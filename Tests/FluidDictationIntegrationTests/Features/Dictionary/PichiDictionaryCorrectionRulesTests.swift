@@ -4,11 +4,12 @@ import XCTest
 
 @MainActor
 final class PichiDictionaryCorrectionRulesTests: XCTestCase {
-    private func detect(_ before: String, _ after: String) -> AutomaticDictionaryCorrectionCandidate? {
+    private func detect(_ before: String, _ after: String, isTypedOn: Bool = false) -> AutomaticDictionaryCorrectionCandidate? {
         AutomaticDictionaryCorrectionDetector.candidate(before: before,
             after: after,
             insertedRange: NSRange(location: 0, length: before.utf16.count),
-            allowsInsertionAtEnd: true)
+            allowsInsertionAtEnd: true,
+            isTypedOn: isTypedOn)
     }
 
     func testNamesAndPhrases() {
@@ -38,6 +39,7 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
                               ("те", "т.е."), ("из за", "из-за"), ("e mail", "e-mail"), ("pichi.ai", "pichi ai"),
                               ("word", "a\nparagraph"), ("hello", "http://example.com"), ("a", "b")] {
             XCTAssertNil(self.detect(heard, fixed), "\(heard) -> \(fixed)")
+            XCTAssertNil(self.detect(heard, fixed, isTypedOn: true), "typed: \(heard) -> \(fixed)")
         }
     }
 

@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon.HIToolbox
 import Foundation
 
 struct DictionarySuggestionPolicyConfig {
@@ -329,6 +330,10 @@ final class AutomaticDictionaryCorrectionTracker {
         self.learning = learning ?? .shared
         self.overlay = overlay ?? .shared
         self.schedule = schedule
+        guard editor == nil else { return }
+        // The person works in another program, and AppKit keeps such news back for as long as this one is not in front.
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(self.layoutChanged),
+            name: .init(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil, suspensionBehavior: .deliverImmediately)
     }
 
     private var secondsSinceLastInput: TimeInterval { self.editor?.secondsSinceLastInput ?? PasteVerifier.secondsSinceLastUserInput() }
@@ -436,6 +441,7 @@ final class AutomaticDictionaryCorrectionTracker {
     func finishForDictation() {
         defer { self.readFieldBeforeDictation() }
         guard let session = self.session, session.pendingCorrection != nil else { return self.finishObservation() }
+        if self.editor?.endsWithModifier ?? PasteVerifier.endsWithModifier() { self.session?.field.countModifier() }
         if let editor = self.editor { return self.finishObservation(reading: editor.snapshot()) }
         let generation = self.observationID, element = session.element, pid = session.pid
         Self.accessibilityProbeQueue.async { [weak self] in
@@ -494,13 +500,17 @@ final class AutomaticDictionaryCorrectionTracker {
     /// a held Backspace, which counts once and deletes the whole text.
     private func endPending() {
         guard let field = self.session?.field, let pending = self.session?.pendingCorrection else { return }
-        let unseen = field.hasLeft ? 1 : self.keysPressed.map { $0 - field.keys } ?? 1
+        let unseen = field.hasLeft ? 1 : self.keysPressed.map { $0 - field.keys + field.guessed } ?? 1
         if unseen == 1 || unseen < 1 && (!pending.isCut || pending.isTyped && self.selectionSettlingTask == nil) {
             // A word that has only lost its end may have been on its way out as well.
             self.evaluate(pending, teaches: !pending.isCut || pending.isTyped)
         } else {
             self.dropPending("word_end_unconfirmed")
         }
+    }
+
+    @objc func layoutChanged() {
+        if let pressed = self.keysPressed { self.session?.field.countLayoutKey(pressed: pressed) }
     }
 
     private func dropPending(_ reason: String) {
@@ -570,7 +580,7 @@ final class AutomaticDictionaryCorrectionTracker {
             return self.leaveField(showing: value)
         }
         if let field = self.session?.field, field.isPaused || field.hasLeft {
-            self.session?.field.hasLeft = false
+            self.session?.field.comeBack(pressed: snapshot.keys)
             self.resume()
         }
         let selection = snapshot.selection.flatMap { DictionaryCorrectionReplacementPlan.isValid($0, in: value) ? $0 : nil }
@@ -685,7 +695,7 @@ final class AutomaticDictionaryCorrectionTracker {
             let continues = pending.correctedRange.map {
                 joinsPhrase || AutomaticDictionaryCorrectionDetector.changeContinuesCandidate(change, after: currentValue, candidateRange: $0)
             } ?? inside
-            if !inside || !continues {
+            if !inside || !continues || DictionaryCorrectionTiming.isFullStop(in: currentValue, before: session.lastValue, typedUpTo: pending.end) {
                 self.finishPending()
                 guard let active = self.session else { return }
                 session = active
@@ -768,7 +778,7 @@ final class AutomaticDictionaryCorrectionTracker {
         if inserted.last == "." {
             // The sentence has ended, or a name goes on: "Node.js".
             self.scheduleCandidateEvaluation(for: pending.id, after: 600_000_000)
-        } else if inserted.last.map({ $0.isNewline || ",!?;:".contains($0) }) == true || joinsPhrase &&
+        } else if inserted.last.map(AutomaticDictionaryCorrectionDetector.endsWord) == true || joinsPhrase &&
             AutomaticDictionaryCorrectionDetector.isNameFinished(before: pending.beforeValue, after: currentValue, endingAt: pending.end) {
             self.finishPending()
         } else {
@@ -1006,7 +1016,7 @@ final class AutomaticDictionaryCorrectionTracker {
         }
     }
 
-    private func scheduleCandidateEvaluation(for pendingID: UUID?, after delay: UInt64) {
+    private func scheduleCandidateEvaluation(for pendingID: UUID?, after delay: UInt64, isLast: Bool = false) {
         guard let pendingID else { return }
         self.debounceTask?.cancel()
         self.debounceTask = self.schedule(.nanoseconds(delay)) { [weak self] in
@@ -1017,9 +1027,26 @@ final class AutomaticDictionaryCorrectionTracker {
             else {
                 return
             }
+            let isEmptied = pending.correctedRange.map { AutomaticDictionaryCorrectionDetector.isEmptied($0, in: pending.afterValue) } == true
+            if !isLast, isEmptied || !pending.isTyped, self.detected(in: pending) == nil {
+                // A word was deleted and none typed yet. The person may be looking the right one up.
+                return self.scheduleCandidateEvaluation(for: pendingID, after: 60_000_000_000, isLast: true)
+            }
             self.evaluate(pending)
             self.propagateAcceptedCorrections()
         }
+    }
+
+    private func detected(in pending: PendingCorrection) -> AutomaticDictionaryCorrectionCandidate? {
+        AutomaticDictionaryCorrectionDetector.candidate(
+            before: pending.beforeValue,
+            after: pending.afterValue,
+            insertedRange: pending.insertedRange,
+            allowsInsertionAtEnd: true,
+            knownCanonicalTerms: self.session?.knownCanonicalTerms ?? [],
+            endingAt: pending.end,
+            isTypedOn: pending.isTypedOn
+        )
     }
 
     private func evaluate(_ pending: PendingCorrection, teaches: Bool = true) {
@@ -1030,28 +1057,22 @@ final class AutomaticDictionaryCorrectionTracker {
             self.skipped("stale_profile")
             return
         }
-        var detected = AutomaticDictionaryCorrectionDetector.candidate(
-            before: pending.beforeValue,
-            after: pending.afterValue,
-            insertedRange: pending.insertedRange,
-            allowsInsertionAtEnd: true,
-            knownCanonicalTerms: self.session?.knownCanonicalTerms ?? [],
-            endingAt: pending.end,
-            isTypedOn: pending.isTypedOn
-        )
+        var detected = self.detected(in: pending)
         // An added or removed word only updates this occurrence in history. It can
         // reject a dictionary substitution, never teach a spelling or cause a repeat.
-        let edited = detected ?? AutomaticDictionaryCorrectionDetector.candidate(
-            before: pending.beforeValue,
-            after: pending.afterValue,
-            insertedRange: pending.insertedRange,
-            allowsInsertionAtEnd: true,
-            allowsAddedWords: true,
-            endingAt: pending.end
-        )
+        let edited = detected ?? (pending.isTyped ? [pending.end] : [pending.end, nil]).lazy.compactMap { end in
+            AutomaticDictionaryCorrectionDetector.candidate(
+                before: pending.beforeValue,
+                after: pending.afterValue,
+                insertedRange: pending.insertedRange,
+                allowsInsertionAtEnd: true,
+                allowsAddedWords: true,
+                endingAt: end
+            )
+        }.first
         if !teaches { detected = nil }
         guard var candidate = edited, let range = candidate.sourceUTF16Range,
-              let original = pending.sourceMap.originalRange(for: range),
+              let original = pending.sourceMap.originalWords(for: range),
               let span = Range(original, in: pending.sourceMap.originalText) else {
             self.skipped(AutomaticDictionaryCorrectionDetector.refusal(before: pending.beforeValue,
                 after: pending.afterValue,
@@ -1060,7 +1081,7 @@ final class AutomaticDictionaryCorrectionTracker {
                 endingAt: pending.end))
             return
         }
-        let heard = String(pending.sourceMap.originalText[span])
+        let heard = String(pending.sourceMap.originalText[span]), addedStart = candidate.addedStart
         let previous = self.session?.approvals.first { $0.isValid && $0.originalRange == original }
         if let previous, previous.text == candidate.correctedText { self.skipped("duplicate_event"); return }
         if heard == candidate.correctedText {
@@ -1131,6 +1152,9 @@ final class AutomaticDictionaryCorrectionTracker {
             let applied = history?.apply(originalDeliveredRange: originalRange,
                 replacement: historyCandidate.correctedText,
                 replacesAllOccurrences: repeatInHistory) == true
+            if !addedStart.isEmpty {
+                _ = history?.apply(originalDeliveredRange: originalRange, replacement: addedStart + historyCandidate.correctedText, replacesAllOccurrences: false)
+            }
             if let hit = dictionaryRejection {
                 let approval = CorrectionApproval(text: historyCandidate.correctedText)
                 approval.originalRange = original

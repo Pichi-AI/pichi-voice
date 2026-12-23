@@ -5,13 +5,13 @@ import XCTest
 #if DEBUG
 /// Whole scenes in front of a field of another program: every key is counted as the Mac counts it, and shown by the program.
 extension PichiDictionaryCorrectionFlowTests {
-    private struct Scene {
+    struct Scene {
         let history: TranscriptionHistoryStore
         let id: UUID
         @MainActor var text: String? { self.history.entries.first { $0.id == self.id }?.processedText }
     }
 
-    private func open(_ text: String) async throws -> (scene: Scene, row: DictationHistoryCorrectionSession) {
+    func open(_ text: String) async throws -> (scene: Scene, row: DictationHistoryCorrectionSession) {
         let defaults = try XCTUnwrap(CorrectionMemoryDefaults(suiteName: nil))
         let folder = self.directory.appendingPathComponent(UUID().uuidString)
         let history = TranscriptionHistoryStore(writer: .init(defaults: defaults, url: folder.appendingPathComponent("history.sqlite3")),
@@ -28,7 +28,7 @@ extension PichiDictionaryCorrectionFlowTests {
     }
 
     /// Records, then pastes the dictated text into what the field shows. A hint is not part of its text.
-    private func dictate(_ text: String, before: String = "", isHint: Bool = false) async throws -> Scene {
+    func dictate(_ text: String, before: String = "", isHint: Bool = false) async throws -> Scene {
         self.tracker.cancel()
         self.panel.dismiss()
         SettingsStore.shared.customDictionaryEntries = []
@@ -36,6 +36,7 @@ extension PichiDictionaryCorrectionFlowTests {
         self.field.answers = true
         self.field.focused = true
         self.field.keysPressed = 100
+        self.field.endsWithModifier = false
         self.field.value = before
         self.field.selection = .init(location: isHint ? 0 : before.utf16.count, length: 0)
         self.tracker.finishForDictation()
@@ -47,7 +48,7 @@ extension PichiDictionaryCorrectionFlowTests {
         return scene
     }
 
-    private func press(shown: Bool = true, _ change: () -> Void = {}) async {
+    func press(shown: Bool = true, _ change: @escaping @MainActor () -> Void = {}) async {
         self.field.keysPressed = (self.field.keysPressed ?? 0) + 1
         self.field.secondsSinceLastInput = 0
         change()
@@ -55,7 +56,7 @@ extension PichiDictionaryCorrectionFlowTests {
         await self.finish(.milliseconds(120))
     }
 
-    private func type(_ text: String) async {
+    func type(_ text: String) async {
         for character in text {
             await self.press {
                 let selection = self.field.selection ?? .init(location: 0, length: 0)
@@ -66,7 +67,7 @@ extension PichiDictionaryCorrectionFlowTests {
     }
 
     /// A held key counts once, however many letters it deletes.
-    private func hold(_ letters: Int) async {
+    func hold(_ letters: Int) async {
         self.field.keysPressed = (self.field.keysPressed ?? 0) + 1
         self.field.secondsSinceLastInput = 0
         for _ in 0..<letters {
@@ -78,19 +79,19 @@ extension PichiDictionaryCorrectionFlowTests {
         }
     }
 
-    private func click(_ selection: NSRange) async {
+    func click(_ selection: NSRange) async {
         self.field.secondsSinceLastInput = 0
         self.field.selection = selection
         self.tracker.observe(self.field.snapshot())
         await self.finish(.milliseconds(120))
     }
 
-    private func retype(_ word: String, as new: String) async {
+    func retype(_ word: String, as new: String) async {
         await self.click((self.field.value as NSString).range(of: word))
         await self.type(new)
     }
 
-    private func send(showing hint: String = "", byKey: Bool = true) async {
+    func send(showing hint: String = "", byKey: Bool = true) async {
         if !byKey { self.field.keysPressed = (self.field.keysPressed ?? 0) - 1 }
         await self.press {
             self.field.value = hint
@@ -98,7 +99,7 @@ extension PichiDictionaryCorrectionFlowTests {
         }
     }
 
-    private func rest(_ time: Duration = .seconds(4)) async {
+    func rest(_ time: Duration = .seconds(4)) async {
         self.field.secondsSinceLastInput = .infinity
         await self.finish(time)
         await self.finish(.seconds(1))
@@ -252,7 +253,7 @@ extension PichiDictionaryCorrectionFlowTests {
     }
 
     /// A busy program shows no key while it prepares its text, and gives the caret after the keys that waited.
-    private func read(_ text: String, caret: Int?, keys: Int, pressed: Int) {
+    func read(_ text: String, caret: Int?, keys: Int, pressed: Int) {
         self.field.keysPressed = pressed
         self.field.secondsSinceLastInput = 0
         self.tracker.observe(.init(value: text, selection: caret.map { .init(location: $0, length: 0) }, keys: keys, isRested: false))

@@ -160,14 +160,25 @@ nonisolated enum DictionarySoundalike {
 
     /// The part of a phrase that corrects the heard text. Who corrects the last word of a dictation and writes on has typed more
     /// than a name: it is the beginning that sounds most like the heard text. Only capitalized words alone can belong to it as well.
-    static func name(in typed: String, heard: String) -> String {
+    /// A small word added in front, "the" or "с", does not belong to it either.
+    static func name(in typed: String, heard: String, isTypedOn: Bool = true) -> String {
         let words = typed.split(whereSeparator: \.isWhitespace), spoken = heard.split(whereSeparator: \.isWhitespace)
-        guard words.count > 1 else { return typed }
-        let distances = words.prefix(8).map { self.distance(heard, String(typed[..<$0.endIndex])) }
-        var last = distances.indices.min { (distances[$0], $0) < (distances[$1], $1) } ?? 0
-        if distances[last] > 0.5 { last = 0 }
+        guard words.count > (isTypedOn ? 1 : spoken.count) else { return typed }
+        // Nothing was added to it: "pichi ai" for "pichi.ai".
+        if words.last?.contains(where: \.isLetter) == true, self.sound(typed) == self.sound(heard) { return typed }
+        let starts = words.indices.prefix(3).prefix { $0 == 0 || words[$0 - 1].first?.isLowercase == true }
+        let ends = starts.map { start in
+            words.indices.dropFirst(start).prefix(8).map { (self.distance(heard, String(typed[words[start].startIndex..<words[$0].endIndex])), start, $0) }
+                .min { ($0.0, $0.2) < ($1.0, $1.2) } ?? (1, 0, 0)
+        }
+        var (distance, first, last) = ends[0]
+        for end in ends.dropFirst() where end.0 < distance && end.0 <= 0.5 { (distance, first, last) = end }
+        if distance > 0.5 {
+            guard isTypedOn else { return typed }
+            last = 0
+        }
         let isName = words[(last + 1)...].allSatisfy { $0.first?.isUppercase == true || spoken.contains($0) }
-        return isName ? typed : String(typed[..<words[last].endIndex])
+        return String(typed[words[first].startIndex..<(isName ? typed.endIndex : words[last].endIndex)])
     }
 
     private static func distance(_ heard: String, _ corrected: String) -> Double {
@@ -268,7 +279,8 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
         self.replacement = replacement
         let ordered = self.ranges
         self.replacements = ordered.map { match in
-            guard matchingCaseVariants, replacement.first?.isLowercase == true,
+            // "iPhone" keeps its letters at the start of a sentence too.
+            guard matchingCaseVariants, replacement.first?.isLowercase == true, !replacement.contains(where: \.isUppercase),
                   source.substring(with: match).first?.isUppercase == true,
                   Self.beginsSentence(match, in: sourceText) else { return replacement }
             return replacement.prefix(1).uppercased() + replacement.dropFirst()

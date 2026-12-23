@@ -51,6 +51,7 @@ final class CorrectionTestField: DictionaryCorrectionEditor {
     var selection: NSRange?
     var secondsSinceLastInput = TimeInterval.infinity
     var keysPressed: Int?
+    var endsWithModifier = false
     var focused = true
     var secure = false
     var answers = true

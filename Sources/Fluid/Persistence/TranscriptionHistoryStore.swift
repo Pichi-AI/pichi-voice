@@ -885,7 +885,8 @@ final class TranscriptionHistoryStore: ObservableObject {
         profile: PrivateProfileSnapshot,
         isOriginal: Bool = false,
         confirmationRange: NSRange? = nil,
-        replacesAllOccurrences: Bool = true
+        replacesAllOccurrences: Bool = true,
+        matchingCaseVariants: Bool = false
     ) -> Bool {
         guard self.canAccess, PrivateProfileStorage.acceptsNewWork,
               PrivateProfileStorage.isReadable(profile),
@@ -911,14 +912,15 @@ final class TranscriptionHistoryStore: ObservableObject {
         let plan = replacesAllOccurrences && !extendsLabel ? DictionaryCorrectionReplacementPlan(sourceText: expectedText,
             range: range,
             replacement: replacement,
-            protectedRanges: protected) : nil
+            protectedRanges: protected,
+            matchingCaseVariants: matchingCaseVariants) : nil
         let final = plan?.text ?? expectedText.replacingCharacters(in: swiftRange, with: replacement)
         guard !final.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               final.utf16.count <= 100_000 else { return false }
         var entry = self.entries[index]
         if isOriginal {
-            for occurrence in (plan?.ranges ?? [range]).reversed() {
-                let updated = (entry.sourceTranscriptText as NSString).replacingCharacters(in: occurrence, with: replacement)
+            for (occurrence, word) in zip(plan?.ranges ?? [range], plan?.replacements ?? [replacement]).reversed() {
+                let updated = (entry.sourceTranscriptText as NSString).replacingCharacters(in: occurrence, with: word)
                 let confirmation = occurrence == range ? confirmationRange : nil
                 if let confirmation {
                     guard confirmation.location >= 0, confirmation.length > 0,
@@ -927,7 +929,7 @@ final class TranscriptionHistoryStore: ObservableObject {
                           confirmation.length <= entry.sourceTranscriptText.utf16.count - confirmation.location,
                           NSMaxRange(confirmation) >= NSMaxRange(occurrence) else { return false }
                 }
-                let fragments = entry.fragmentsAfterReplacing(occurrence, with: replacement, in: updated, confirmationRange: confirmation)
+                let fragments = entry.fragmentsAfterReplacing(occurrence, with: word, in: updated, confirmationRange: confirmation)
                 // Keep intermediate provenance local. Project formatted output
                 // once for the complete plan, rather than once per repetition.
                 entry = entry.replacingSourceText(updated, fragments: fragments, projectFinal: false)

@@ -25,6 +25,9 @@ nonisolated struct DictionaryCorrectionField {
     private(set) var keys = 0
     /// A caret can run ahead of its letters. Its steps count when the next read confirms them.
     private var steps = 0
+    /// Keys counted for letters that were taken back and typed again. A program that is several letters behind can look the same
+    /// until its next read.
+    private(set) var guessed = 0
 
     init(keys: Int = 0) { self.keys = keys }
 
@@ -33,6 +36,9 @@ nonisolated struct DictionaryCorrectionField {
     mutating func count(_ change: AutomaticDictionaryTextChange?, from last: NSRange?, to selection: NSRange?, pressed: Int, began: Int?, isRested: Bool) {
         let steps = self.steps
         self.steps = 0
+        // More letters than keys: it was behind.
+        if let change, change.newRange.length > pressed - self.keys { self.keys -= self.guessed }
+        self.guessed = 0
         guard !isRested, selection.map({ $0.length > 0 }) != true else {
             self.keys = began ?? pressed
             return
@@ -45,12 +51,30 @@ nonisolated struct DictionaryCorrectionField {
             // Several letters can go with one key as well: held down, or pressed over a selection nobody has read.
             explained = max(1, change.newRange.length)
             if last?.location == NSMaxRange(change.oldRange) { explained += steps }
+            // Letters taken back and typed again between two reads, each with a key of its own.
+            let retyped = (last?.location ?? 0) - change.oldRange.location + (selection?.location ?? NSMaxRange(change.newRange)) - change.newRange.location
+            if last != nil, steps == 0, retyped > explained, (retyped...(retyped + 1)).contains(pressed - self.keys) {
+                self.guessed = retyped - explained
+                explained = retyped
+            }
         } else if let last, let selection, selection.location != last.location {
             self.steps = steps + abs(selection.location - last.location)
         } else {
             explained = steps
         }
         self.keys = min(pressed, self.keys + explained)
+    }
+
+    /// This key shows no letter: it has changed the keyboard layout.
+    mutating func countLayoutKey(pressed: Int) { self.keys = min(pressed, self.keys + 1) }
+
+    /// The next recording began with a modifier alone, so every counted key belongs to the word.
+    mutating func countModifier() { self.keys -= 1 }
+
+    /// The focus is back. The keys pressed until then belong to another field.
+    mutating func comeBack(pressed: Int?) {
+        if self.hasLeft, let pressed { self.keys = pressed }
+        self.hasLeft = false
     }
 
     /// Claude, ChatGPT and Slack give the hint of an empty field as its text: the one from before the dictation,
@@ -77,6 +101,7 @@ nonisolated enum DictionaryCorrectionWrite {
 protocol DictionaryCorrectionEditor: AnyObject {
     var secondsSinceLastInput: TimeInterval { get }
     var keysPressed: Int? { get }
+    var endsWithModifier: Bool { get }
     func snapshot() -> DictionaryCorrectionSnapshot
     func replace(_ plan: DictionaryCorrectionReplacementPlan, selection: NSRange) -> Bool
 }
@@ -84,6 +109,7 @@ protocol DictionaryCorrectionEditor: AnyObject {
 extension DictionaryCorrectionEditor {
     var secondsSinceLastInput: TimeInterval { .infinity }
     var keysPressed: Int? { nil }
+    var endsWithModifier: Bool { false }
 }
 
 typealias DictionaryCorrectionSchedule = @MainActor (Duration, @escaping @MainActor () -> Void) -> Task<Void, Never>
@@ -152,6 +178,13 @@ nonisolated enum DictionaryCorrectionAnchor {
 }
 
 nonisolated extension DictionaryCorrectionTextMap {
+    /// The dictated words behind a part of the field. A word typed beside them can have taken over their space.
+    func originalWords(for range: NSRange) -> NSRange? {
+        guard let found = self.originalRange(for: range) else { return nil }
+        let text = self.originalText as NSString, words = text.substring(with: found).trimmingCharacters(in: .whitespaces)
+        return words.isEmpty ? nil : text.range(of: words, options: .literal, range: found)
+    }
+
     /// Keeps the offsets of the delivered text, which history and audio use, when the field shows it differently.
     init?(delivered: String, shown: String) {
         self.init(originalText: delivered)
@@ -198,19 +231,19 @@ nonisolated enum DictionaryCorrectionTiming {
     /// the old one. Prefer the active edit even without a caret notification.
     static func alignSpace(_ change: AutomaticDictionaryTextChange, in text: String, candidate: NSRange?) -> AutomaticDictionaryTextChange {
         let start = change.newRange.location, string = text as NSString
-        guard change.oldRange.length == 0, change.newRange.length == 1,
+        guard change.oldRange.length == 0, change.newRange.length > 0,
               let candidate, NSMaxRange(candidate) == start - 1, start > 0,
-              string.character(at: start) == 32, string.character(at: start - 1) == 32 else { return change }
-        return .init(oldRange: NSRange(location: start - 1, length: 0), newRange: NSRange(location: start - 1, length: 1))
+              string.character(at: NSMaxRange(change.newRange) - 1) == 32, string.character(at: start - 1) == 32 else { return change }
+        return .init(oldRange: NSRange(location: start - 1, length: 0), newRange: NSRange(location: start - 1, length: change.newRange.length))
     }
 
     /// One read can bring the last letters of a word together with what was typed after it, such as "na. Next".
-    /// A sign before another letter belongs to a name: "Node.js", "R&D".
+    /// A sign before another letter belongs to a name: "Node.js", "R&D". "C#" and "C++" end with theirs.
     static func separate(_ change: AutomaticDictionaryTextChange, in text: String, candidate: NSRange?)
         -> (word: AutomaticDictionaryTextChange, rest: AutomaticDictionaryTextChange)? {
         guard let added = Range(change.newRange, in: text).map({ text[$0] }) else { return nil }
         func isLetter(_ index: String.Index) -> Bool { index < added.endIndex && (added[index].isLetter || added[index].isNumber) }
-        let end = added.indices.first { !isLetter($0) && !(".+#&'’-_".contains(added[$0]) && isLetter(added.index(after: $0))) }
+        let end = added.indices.first { !isLetter($0) && !"+#".contains(added[$0]) && !(".&'’-_".contains(added[$0]) && isLetter(added.index(after: $0))) }
         guard let end, end > added.startIndex, change.oldRange.length > 0 ? !added[end...].contains(where: { $0.isLetter || $0.isNumber }) :
             candidate.map(NSMaxRange) == change.oldRange.location else { return nil }
         let word = NSRange(added.startIndex..<end, in: text), rest = NSRange(end..<added.endIndex, in: text)
@@ -224,7 +257,15 @@ nonisolated enum DictionaryCorrectionTiming {
         guard change.oldRange.length == 0, change.oldRange.location == NSMaxRange(candidate),
               let added = Range(change.newRange, in: text), !text[..<added.lowerBound].hasSuffix(".") else { return false }
         let part = text[added]
-        return part.contains(where: \.isWhitespace) && !part.contains { $0.isNewline || ",!?;:.".contains($0) }
+        return part.contains(where: \.isWhitespace) && !part.contains { $0 == "." || AutomaticDictionaryCorrectionDetector.endsWord($0) }
+    }
+
+    /// macOS makes ". " of two spaces. This dot ends the sentence, it does not go on as in "Node.js". A space deleted in front of
+    /// a full stop looks the same, but the text gets shorter.
+    static func isFullStop(in text: String, before: String, typedUpTo end: Int?) -> Bool {
+        let text = text as NSString, before = before as NSString
+        guard let end, end > 0, end <= before.length, before.length < text.length else { return false }
+        return before.character(at: end - 1) == 32 && text.character(at: end - 1) == 46 && text.character(at: end) == 32
     }
 
     static func delay(selection: NSRange?, candidate: NSRange?, inactivity: UInt64) -> UInt64 {

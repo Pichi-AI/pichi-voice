@@ -7,6 +7,12 @@ extension PasteVerifier {
         Int(CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown))
     }
 
+    /// Right Option, Fn or another modifier went down or up after the last counted key.
+    nonisolated static func endsWithModifier() -> Bool {
+        CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .flagsChanged)
+            < CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown)
+    }
+
     nonisolated static func hasQuit(_ pid: pid_t) -> Bool {
         kill(pid, 0) != 0 && errno == ESRCH
     }
