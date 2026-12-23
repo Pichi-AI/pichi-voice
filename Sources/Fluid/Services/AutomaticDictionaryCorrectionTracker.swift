@@ -404,7 +404,7 @@ final class AutomaticDictionaryCorrectionTracker {
         let sourceMap = session.textMap
         if isInside {
             let local = NSRange(location: change.oldRange.location - session.insertedRange.location, length: change.oldRange.length)
-            guard session.textMap.replace(range: local, replacement: (currentValue as NSString).substring(with: change.newRange)) else {
+            guard session.textMap.replace(range: local, replacement: (currentValue as NSString).substring(with: change.newRange), isTyped: true) else {
                 self.cancel(); return
             }
             for approval in session.approvals where approval.isValid {
@@ -733,7 +733,8 @@ final class AutomaticDictionaryCorrectionTracker {
                 history?.dictionaryRejection(originalDeliveredRange: originalRange, replacement: historyCandidate.correctedText)
             let applied = history?.apply(originalDeliveredRange: originalRange, replacement: historyCandidate.correctedText,
                 replacesAllOccurrences: repeated != nil && dictionaryRejection == nil &&
-                    self.session?.repeats.canRepeat(historyCandidate.heardText, correctedAt: originalRange) != false) == true
+                    self.session.map { $0.repeats.canRepeat(historyCandidate.heardText, as: historyCandidate.correctedText,
+                                                            correctedAt: originalRange, in: $0.textMap) } != false) == true
             if let hit = dictionaryRejection {
                 let approval = CorrectionApproval(range: NSRange(location: range.location, length: historyCandidate.correctedText.utf16.count), text: historyCandidate.correctedText)
                 self.session?.approvals.removeAll { !$0.isValid }
@@ -942,7 +943,7 @@ final class AutomaticDictionaryCorrectionTracker {
             return NSRange(location: session.insertedRange.location + range.location, length: range.length)
         }
         let next = session.repeats.next(in: session.lastValue, scope: session.insertedRange, selection: selection,
-                                        protectedRanges: protected)
+                                        protectedRanges: protected, map: session.textMap)
         self.session = session
         if let (plan, restoredSelection) = next {
             let delta = plan.text.utf16.count - session.lastValue.utf16.count
