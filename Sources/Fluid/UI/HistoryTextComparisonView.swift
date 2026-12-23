@@ -162,7 +162,7 @@ struct HistoryTextComparisonView: View {
                         }
                         Spacer(minLength: 8)
                         Button("Use model version") { self.restoreDictionaryReplacement(hit) }
-                            .buttonStyle(.borderless)
+                            .fluidAction(quiet: true)
                             .accessibilityIdentifier("history.dictionary.restore.\(hit.id.uuidString)")
                     }
                 }
@@ -220,7 +220,7 @@ struct HistoryTextComparisonView: View {
                     .foregroundStyle(self.theme.palette.secondaryText)
                 Spacer(minLength: 8)
                 Button("Record pronunciation", action: self.openSavedInlinePronunciation)
-                    .buttonStyle(.borderless)
+                    .fluidAction(quiet: true)
                     .disabled(self.isPreparingPronunciation)
             }
             .font(self.theme.typography.caption)
@@ -242,13 +242,13 @@ struct HistoryTextComparisonView: View {
                 Spacer(minLength: 8)
                 if indices.count == 1, let index = indices.first {
                     Button("Use original audio") { self.learnSavedAudio(fragmentIndex: index) }
-                        .buttonStyle(.borderless)
+                        .fluidAction(quiet: true)
                 } else {
                     Menu("Use original audio") {
                         ForEach(indices, id: \.self) { index in
                             Button(String(index + 1) + ". " + self.entry.sourceFragments[index].text) { self.learnSavedAudio(fragmentIndex: index) }
                         }
-                    }.menuStyle(.borderlessButton).fixedSize()
+                    }.fluidActionMenu()
                 }
             }.font(self.theme.typography.caption)
         }

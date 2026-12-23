@@ -71,7 +71,7 @@ private struct DesktopCloudPublicationPanel: View {
                 Text(AppLocalization.text("cloud.title", defaultValue: "Cloud sync"))
                     .font(self.theme.typography.bodyStrong)
             }
-            .toggleStyle(.switch)
+            .fluidSwitch()
             .disabled(!self.state.isCurrent || self.state.isWorking ||
                       !DesktopCloudPublicationPolicy.canToggle(self.publication.snapshot, accountState: self.account.state))
             .accessibilityIdentifier("cloud.toggle")
@@ -345,16 +345,19 @@ private struct DesktopCloudAssessmentSheet: View {
             if page.participants.isEmpty {
                 Text(AppLocalization.text("cloud.assessment.noParticipants", defaultValue: "No represented participants"))
             } else {
-                Picker(AppLocalization.text("cloud.assessment.participant", defaultValue: "Represented participant"),
-                       selection: Binding(get: { self.state.selectedParticipantID },
-                                          set: { self.state.selectParticipant($0, epoch: self.session.id) })) {
-                    Text(AppLocalization.text("cloud.assessment.chooseParticipant", defaultValue: "Choose a participant"))
-                        .tag(Optional<UUID>.none)
+                let choose = AppLocalization.text("cloud.assessment.chooseParticipant", defaultValue: "Choose a participant")
+                let title = AppLocalization.text("cloud.assessment.participant", defaultValue: "Represented participant")
+                Text(title).font(self.theme.typography.bodySmallStrong)
+                FluidDropdownPicker(title,
+                    selectedTitle: page.participants.first { $0.id == self.state.selectedParticipantID }?.displayName ?? choose,
+                    selection: Binding(get: { self.state.selectedParticipantID },
+                                       set: { self.state.selectParticipant($0, epoch: self.session.id) })) {
+                    Text(choose).tag(Optional<UUID>.none)
                     ForEach(page.participants, id: \.id) { participant in
                         Text(verbatim: participant.displayName).tag(Optional(participant.id))
                     }
                 }
-                .pickerStyle(.menu)
+                .fluidDropdownStyle()
                 .disabled(!page.canResolvePending || self.state.isWorking)
             }
             Text(AppLocalization.text("cloud.assessment.criteria", defaultValue: "Assessment criteria"))
