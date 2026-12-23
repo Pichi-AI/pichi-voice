@@ -1049,6 +1049,27 @@ final class MobileLocalAPITests: XCTestCase {
         XCTAssertEqual(try fixture.probe.lastAnswer()["session_id"], failed.uuidString)
     }
 
+    /// The microphone is off first, and the recognizer finishes the last seconds only then. An app that reads the
+    /// stream gets those words too, before `stopped`.
+    func testWordsRecognizedWhileStoppingReachTheStreamBeforeItsEnd() async throws {
+        let fixture = try Fixture(grace: .seconds(30))
+        let id = try await fixture.startRecording()
+        fixture.recorder.say("Первая фраза", partial: "Послед")
+        let response = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/events", token: fixture.token))
+        let stream = try XCTUnwrap(response.stream)
+        fixture.recorder.state = .stopping(id)
+        fixture.recorder.say(nil, partial: "Последние слова")
+        fixture.recorder.say("Последние слова перед кнопкой")
+        fixture.recorder.liveTranscript = .empty
+        fixture.recorder.state = .processing(id, .transcribing)
+
+        var received: [Frame] = []
+        for await part in stream { received += try frames(part) }
+        XCTAssertEqual(received.filter { $0.event == "utterance" }.compactMap { $0.data["text"] as? String },
+                       ["Первая фраза", "Последние слова перед кнопкой"])
+        XCTAssertEqual(received.last?.event, "stopped")
+    }
+
     /// The text goes away soon after a recording ends; its id still answers a late stop link.
     func testARecordingIsForgottenSoonAfterItEnds() async throws {
         let fixture = try Fixture()

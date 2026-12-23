@@ -3454,9 +3454,11 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.retainedPCMPartials = snapshot.settingPartial(partial, for: source).partials
     }
 
+    /// Stop closes the microphone first: what is recognized after that still belongs to the live text.
     private func canShowRetainedPCM(generation: UUID) -> Bool {
-        self.captureGeneration == generation && self.isRecording
-            && self.activeSession?.events.contains(where: { $0.kind == .liveTranscriptionDeferred }) != true
+        guard self.captureGeneration == generation, let session = self.activeSession,
+              self.isRecording || self.state == .stopping(session.id) else { return false }
+        return !session.events.contains { $0.kind == .liveTranscriptionDeferred }
     }
 
     private func showRetainedPCM(_ value: MeetingLiveTranscriptSnapshot) {
@@ -3486,9 +3488,8 @@ final class MeetingSessionCoordinator: ObservableObject {
 
     private func finishRetainedPCMDelivery() async {
         guard let delivery = self.retainedPCMDelivery else { return }
-        // Stop waits for already admitted protected text. A pending projection
-        // has no durable state and must never hold up capture or finalization.
-        self.retainedPCMProjection?.cancel()
+        // Stop waits for already admitted protected text and for the one projection that shows it.
+        // Capture is closed by now, so a long history holds up neither the microphone nor its files.
         await delivery.finish()
         await self.retainedPCMProjection?.value
         guard self.retainedPCMDelivery === delivery else { return }
