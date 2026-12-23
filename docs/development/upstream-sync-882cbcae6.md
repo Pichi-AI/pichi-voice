@@ -80,7 +80,8 @@ Commits on the branch, first parent order:
 | `91ecd71b6` | Merge of `main` at `560e6e63a` (section 4) |
 | `4ee7b69fb`, `eccb319be`, `2a19c1444` | A page shown by a test has the language and the appearance of the app; two windows are opened in both languages (section 7) |
 | `f730e81db` | Return and Escape in pop-ups (section 9) |
-| `00b8c12ac` | Names of menus on macOS 27 (sections 5 and 7) |
+| `00b8c12ac`, `ee64364fc` | Names of menus on macOS 27 (sections 5 and 7); the test of the Files page speaks the interface language |
+| `9b96ee5db` | Errors and crashes of an earlier version leave the detailed report (section 9) |
 
 ## 3. Owner decisions
 
@@ -392,6 +393,8 @@ Each result belongs to its revision. Builds and tests on the shared Mac go throu
 | `3959788b3` | The whole gate on GitHub | Repository checks, SwiftLint, both probe parts, iPhone and iPad passed. macOS XCTest: 5491 tests, 5359 passed, 112 skipped, 20 failed: 19 did not read the names of macOS 27, one was the word list of section 7. 82.7 percent of the changed lines |
 | `f730e81db` | The 14 classes that open a pop-up, a sheet or a drop-down, 151 tests | Passed |
 | `00b8c12ac` | Type check of the macOS app, its module and all test files; repository checks and SwiftLint | Passed |
+| `fce1cb32f` | The ten classes that read names of menus, started in Russian | 76 of 78 passed. Two of the Files page were in the language of the run before, fixed in `ee64364fc` |
+| `9b96ee5db` | The queue of 0.7.1 with an error, a crash and a setup event, opened by the old and the new file in a small program; the probes `analytics_config` and `analytics_private_profile` | Without the fix the error and the crash stay, with it only the setup event does; the probes passed |
 
 The whole gate (macOS XCTest with the share of tested changed lines, probes, iPhone and iPad) runs on the pull request.
 
@@ -424,14 +427,17 @@ Pictures of the real window in both appearances found another:
 | --- | --- | --- | --- |
 | 10 | A menu or other pop-up of the new design that was first opened after a change of theme or language kept the old ones, for example a dark Help menu in the light window. SwiftUI refreshes a view's copy of the whole environment only for values somebody has read from it | The parent | The pop-up takes the environment at the moment it opens (`FluidPopover.swift`, `PichiPopoverEnvironmentTests`) |
 
-The automatic reader of the pull request found two more, both real:
+The automatic reader of the pull request found three more, all real:
 
 | # | Finding | Came from | Fix |
 | --- | --- | --- | --- |
 | 11 | Up to 0.7.1 a person who switched detailed analytics off and on again before the clean-up ran left only a marker file that asked for it. The parent's identity store does not know that file, so reports from before the opt-out could still have been sent after the update | The merge: Pichi's own opt-out went, its unfinished job stayed on disk | The store takes the request over before it opens (`AnalyticsProfileChoicesTests`) |
 | 12 | Cohere v2 was installed into the FluidAudio library's shared folder, which also holds FluidVoice's copies. Removing a model in Pichi would have removed it there, and the models page, which looks in Pichi's folder, showed a downloaded model as not installed | The merge: for the parent it is the only app in that folder | The catalog uses Pichi's folder (`AppModelPaths.swift`, `CohereV2StorageTests`) |
+| 14 | Up to 0.7.1 one queue held every report. An error or a crash that still waited there at the update stayed in the detailed report, which would have sent it even after the daily report, the one that carries errors and crashes now, had been switched off | The merge: the parent has no such events, its own old activity is deleted at that point | They are deleted with the old activity (`AnalyticsDatabase.swift`, `AnalyticsErrorCodeTests`) |
 
-The tests of step 3, which opens more pop-ups than this one, found the last:
+It also asked to move the choice of Fast mode in `ASRService.swift` behind the contract of the providers. That is the parent's own code, taken as it is, so it stays.
+
+The tests of step 3, which opens more pop-ups than this one, found another:
 
 | # | Finding | Came from | Fix |
 | --- | --- | --- | --- |
