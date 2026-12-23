@@ -76,7 +76,7 @@ final class MeetingReadableSpeakersTests: XCTestCase {
     }
 
     func testOpeningADetailLeavesTimeWithin200Milliseconds() {
-        XCTAssertLessThanOrEqual(FluidPageLayout.detailTransitionDuration, 0.15)
+        XCTAssertLessThanOrEqual(FluidPageLayout.detailTransitionDuration, 0.1)
         XCTAssertNil(FluidPageLayout.detailAnimation(reduceMotion: true))
         XCTAssertNotNil(FluidPageLayout.detailAnimation(reduceMotion: false))
     }
