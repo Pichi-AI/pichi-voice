@@ -61963,6 +61963,91 @@
         }
       }
     },
+    "Could not confirm changes to the other occurrences.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not confirm changes to the other occurrences."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось подтвердить замену остальных вхождений."
+          }
+        }
+      }
+    },
+    "Word and audio saved without automatic replacement.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Word and audio saved without automatic replacement."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Слово и звук сохранены без автозамены."
+          }
+        }
+      }
+    },
+    "Word saved without automatic replacement.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Word saved without automatic replacement."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Слово сохранено без автозамены."
+          }
+        }
+      }
+    },
+    "Spelling saved for future dictations.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spelling saved for future dictations."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вариант сохранён для следующих диктовок."
+          }
+        }
+      }
+    },
+    "Undo removes this save and restores automatic repeats if the text is unchanged.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo removes this save and restores automatic repeats if the text is unchanged."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отмена уберёт это сохранение и вернёт автоматические замены, если текст не изменился."
+          }
+        }
+      }
+    },
     "Word saved. Audio clip not saved.": {
       "extractionState": "manual",
       "localizations": {

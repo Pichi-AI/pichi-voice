@@ -34,7 +34,9 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
     @Published private(set) var isUndoingSavedCorrection = false
     @Published private(set) var didUndoSavedCorrection = false
 
-    private(set) var savedCorrection: DictionaryAudioLearningService.SavedCorrection?
+    @Published var repeatFailed = false
+    var onUndoRepeats: (() -> Void)?
+    @Published private(set) var savedCorrection: DictionaryAudioLearningService.SavedCorrection?
     var isSavedCorrection: Bool { self.savedCorrection != nil }
 
     var onInteraction: (() -> Void)?
@@ -79,7 +81,7 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
         self.archiveSaves = archiveSaves ?? .shared
 
         let replacement = CustomDictionaryTrainingMerge.normalizedReplacement(candidate.correctedText)
-        let savedVariants = SettingsStore.shared.customDictionaryEntries
+        let savedVariants = self.audioLearning.dictionaryEntries
             .filter { $0.replacement.caseInsensitiveCompare(replacement) == .orderedSame }
             .flatMap(\.triggers)
         self.variants = CustomDictionaryTrainingMerge.normalizedTriggers(
@@ -104,12 +106,21 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
         CustomDictionaryTrainingMerge.normalizedReplacement(self.candidate.correctedText)
     }
 
+    func updateSavedCorrection(_ receipt: DictionaryAudioLearningService.SavedCorrection) {
+        guard receipt.id == self.savedCorrection?.id, !self.isCancelled, !self.isUndoingSavedCorrection,
+              !self.didUndoSavedCorrection, receipt.isCurrent else { return }
+        self.savedCorrection = receipt
+        self.successTitle = receipt.wasAlreadyPresent ? "Already in Dictionary" : "Saved to Dictionary"
+    }
+
     func undoSavedCorrection() {
         guard let receipt = self.savedCorrection, receipt.isCurrent, self.isProfileVisible,
               !self.isCancelled, !self.isUndoingSavedCorrection, !self.didUndoSavedCorrection else { return }
         self.onInteraction?()
         if receipt.wasAlreadyPresent {
-            // This acknowledgement owns no new sample. Cancel only its notice.
+            // This acknowledgement owns no existing sample or dictionary rule.
+            self.audioLearning.discardPendingEvidence(receipt.id)
+            self.onUndoRepeats?()
             self.didUndoSavedCorrection = true
             self.onSuccess?()
             return
@@ -124,6 +135,7 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
                 let removed = try await self.audioLearning.undoSavedCorrection(receipt)
                 guard !Task.isCancelled, !self.isCancelled, self.isProfileVisible,
                       self.savedCorrection?.id == receipt.id else { return }
+                self.onUndoRepeats?()
                 self.didUndoSavedCorrection = true
                 self.successTitle = removed ? "Save undone" : "Save already removed"
                 self.onSuccess?()

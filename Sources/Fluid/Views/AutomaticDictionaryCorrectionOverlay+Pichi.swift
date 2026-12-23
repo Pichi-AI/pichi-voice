@@ -56,11 +56,37 @@ enum DictionaryCorrectionOverlayPlacement {
 /// Only geometry is read. No text or selection content is copied into the popup.
 @MainActor
 final class DictionaryCorrectionEditorGeometry {
-    private var retainedElement: AXUIElement?
+    private var cached: CGRect?
+    private var pending = false
+    private var generation = 0
+    private var nextProbe = ContinuousClock.now
 
-    func reset() { self.retainedElement = nil }
+    func reset() {
+        self.generation += 1
+        self.cached = nil
+        self.pending = false
+        self.nextProbe = .now
+    }
 
-    func frame() -> CGRect? {
+    func frame() -> CGRect? { self.cached }
+
+    func refresh(_ changed: @escaping @MainActor () -> Void) {
+        guard !self.pending, ContinuousClock.now >= self.nextProbe, let screen = NSScreen.screens.first else { return }
+        self.pending = true
+        let top = screen.frame.maxY, generation = self.generation
+        Task { [weak self] in
+            let result = await Self.probe()
+            guard let self, self.generation == generation else { return }
+            self.pending = false
+            self.nextProbe = .now.advanced(by: .milliseconds(200))
+            let frame = result.map { DictionaryCorrectionOverlayPlacement.appKitFrame(accessibilityFrame: $0, primaryScreenTop: top) }
+            guard self.cached != frame else { return }
+            self.cached = frame
+            changed()
+        }
+    }
+
+    @concurrent private static func probe() async -> CGRect? {
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.08)
         var value: CFTypeRef?
@@ -69,12 +95,8 @@ final class DictionaryCorrectionEditorGeometry {
         var element = unsafeBitCast(value, to: AXUIElement.self)
         var pid: pid_t = 0
         AXUIElementGetPid(element, &pid)
-        if pid == ProcessInfo.processInfo.processIdentifier,
-           NSApp.keyWindow?.identifier?.rawValue == "DictionaryCorrectionOverlay" {
-            guard let retainedElement else { return nil }
-            element = retainedElement
-        } else {
-            self.retainedElement = nil
+        guard pid != ProcessInfo.processInfo.processIdentifier else { return nil }
+        do {
             var found: AXUIElement?
             for _ in 0..<5 {
                 AXUIElementSetMessagingTimeout(element, 0.08)
@@ -91,7 +113,7 @@ final class DictionaryCorrectionEditorGeometry {
                 element = unsafeBitCast(parent, to: AXUIElement.self)
             }
             guard let found else { return nil }
-            element = found; self.retainedElement = found
+            element = found
         }
         var positionValue: CFTypeRef?, sizeValue: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionValue) == .success,
@@ -102,8 +124,8 @@ final class DictionaryCorrectionEditorGeometry {
         guard AXValueGetValue(unsafeBitCast(positionValue, to: AXValue.self), .cgPoint, &position),
               AXValueGetValue(unsafeBitCast(sizeValue, to: AXValue.self), .cgSize, &size),
               position.x.isFinite, position.y.isFinite, size.width.isFinite, size.height.isFinite,
-              size.width > 0, size.height > 0, let primary = NSScreen.screens.first else { return nil }
-        return DictionaryCorrectionOverlayPlacement.appKitFrame(accessibilityFrame: CGRect(origin: position, size: size), primaryScreenTop: primary.frame.maxY)
+              size.width > 0, size.height > 0 else { return nil }
+        return CGRect(origin: position, size: size)
     }
 }
 
@@ -219,7 +241,7 @@ struct DictionaryCorrectionOverlayGroupView: View {
             .frame(height: self.contentHeight)
             VStack(alignment: .leading, spacing: 7) {
                 if self.state.sessions.contains(where: { $0.isSavedCorrection && !$0.didUndoSavedCorrection && $0.savedCorrection?.wasAlreadyPresent != true }) {
-                    Text("Undo removes this dictionary save. Your text stays as edited.")
+                    Text("Undo removes this save and restores automatic repeats if the text is unchanged.")
                         .font(self.theme.typography.captionSmall)
                         .foregroundStyle(self.theme.palette.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
@@ -265,5 +287,39 @@ struct DictionaryCorrectionOverlayGroupView: View {
         DispatchQueue.main.async {
             withAnimation(.linear(duration: 10)) { self.progress = 0 }
         }
+    }
+}
+
+extension DictionaryAudioLearningService.SavedCorrection {
+    var noticeStatus: String {
+        if self.wasAlreadyPresent { return "Already in Dictionary" }
+        if self.protectedSpelling {
+            return self.audioWasSaved ? "Word and audio saved without automatic replacement." : "Word saved without automatic replacement."
+        }
+        if self.audioWasSaved { return "Word and audio saved" }
+        return self.addedTrigger == nil ? "Word saved. Audio clip not saved." : "Spelling saved for future dictations."
+    }
+}
+
+extension DictionaryCorrectionOverlayController {
+    /// A submitted message or closed window often has no AX geometry by the time a save completes.
+    func showAtScreenEdge(_ panel: NSPanel, hostingView: NSView) {
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        hostingView.layoutSubtreeIfNeeded()
+        let size = hostingView.fittingSize
+        guard size.width > 0, size.height > 0 else { return }
+        let frame = DictionaryCorrectionOverlayPlacement.edgeFrame(size: size, screen: screen.visibleFrame)
+        hostingView.frame = CGRect(origin: .zero, size: frame.size)
+        panel.setFrame(frame, display: true)
+        panel.alphaValue = 1
+        if !panel.isVisible { panel.orderFrontRegardless() }
+    }
+}
+
+extension DictionaryCorrectionOverlayPlacement {
+    static func edgeFrame(size: CGSize, screen: CGRect) -> CGRect {
+        let safe = screen.insetBy(dx: 12, dy: 12)
+        let width = min(ceil(size.width), safe.width), height = min(ceil(size.height), safe.height)
+        return CGRect(x: safe.maxX - width, y: safe.maxY - height, width: width, height: height)
     }
 }

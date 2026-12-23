@@ -1,4 +1,6 @@
 import AppKit
+import SwiftUI
+import WebKit
 @testable import FluidVoice_Debug
 import XCTest
 
@@ -10,6 +12,7 @@ final class CorrectionTestClock {
 
     func schedule(_ delay: Duration, _ block: @escaping @MainActor () -> Void) -> Task<Void, Never> {
         let token = Task<Void, Never> { }
+        self.jobs.removeAll { $0.1.isCancelled }
         self.jobs.append((self.now + delay, token, block))
         return token
     }
@@ -31,6 +34,8 @@ final class CorrectionTestField: DictionaryCorrectionEditor {
     var selection: NSRange?
     var focused = true
     var secure = false
+    enum Response: CaseIterable { case applied, rejected, falseSuccess, falseFailure, normalized, missingEvent }
+    var response = Response.applied
     var writable = true
     var writes = 0
     func snapshot() -> DictionaryCorrectionSnapshot {
@@ -40,9 +45,11 @@ final class CorrectionTestField: DictionaryCorrectionEditor {
     func replace(_ plan: DictionaryCorrectionReplacementPlan, selection: NSRange) -> Bool {
         guard self.writable, self.focused, !self.secure, self.value == plan.sourceText else { return false }
         self.writes += 1
-        self.value = plan.text
+        if self.response == .rejected { return false }
+        if self.response == .falseSuccess { return true }
+        self.value = plan.text + (self.response == .normalized ? "!" : "")
         self.selection = selection
-        return true
+        return self.response != .falseFailure
     }
 }
 
@@ -170,10 +177,218 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
         self.edit(prefix + "Pichi ")
         await self.finish(.zero)
         let immediate = self.shown
-        await self.finish()
+        if immediate == 0 { await self.finish() }
         print("CORRECTION_METRIC length=10000 p50_ms=\(samples.sorted()[20]) p95_ms=\(samples.sorted()[38]) immediate=\(immediate) cpu_to_notice_ms=\(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)")
         self.assertSaved()
         XCTAssertEqual(immediate, 1)
+    }
+
+    func testAllDelaysAndDuplicateEvents() async {
+        for delay in SettingsStore.AutomaticDictionaryPromptDelay.allCases {
+            SettingsStore.shared.automaticDictionaryPromptDelay = delay
+            self.insert("пиччи")
+            self.edit("Pichi")
+            let before = self.shown
+            await self.finish(.milliseconds(delay.rawValue - 1))
+            for _ in 0..<100 { self.tracker.observe(self.field.snapshot()) }
+            XCTAssertEqual(self.shown, before)
+            await self.finish(.milliseconds(1))
+            XCTAssertEqual(self.shown, before + 1)
+        }
+        XCTAssertEqual(self.entries.count, 1)
+        XCTAssertEqual(self.entries.first?.triggers, ["пиччи"])
+    }
+
+    func testCompletionSignals() async {
+        for signal in [" ", ".", ",", "!", "?", "\n", "cursor", "focus", "closed", "recording"] {
+            let count = self.shown
+            self.field.focused = true
+            self.insert("Для пиччи")
+            self.edit("Для Pichi")
+            switch signal {
+            case "cursor": self.edit("Для Pichi", caret: 0)
+            case "focus":
+                self.field.focused = false
+                self.tracker.observe(self.field.snapshot())
+            case "closed": self.tracker.observe(.init(value: nil, selection: nil, focused: false))
+            case "recording": self.tracker.finishForDictation()
+            default: self.edit("Для Pichi" + signal)
+            }
+            await self.finish(.zero)
+            XCTAssertEqual(self.shown, count + 1, signal)
+            await self.finish(.seconds(5))
+            XCTAssertEqual(self.shown, count + 1, signal)
+        }
+    }
+
+    func testLateEditAndEarlierDictation() async {
+        self.insert("пиччи ")
+        self.tracker.finishForDictation()
+        self.insert("чат джи пи ти", prefix: "пиччи ")
+        await self.finish(.seconds(60))
+        self.edit("Pichi чат джи пи ти", caret: 5)
+        await self.finish()
+        self.assertSaved()
+        await self.finish(.seconds(237))
+        self.edit("Pichi ChatGPT")
+        await self.finish()
+        XCTAssertEqual(self.entries.map(\.replacement), ["Pichi", "ChatGPT"])
+        XCTAssertEqual(self.shown, 2)
+    }
+
+    func testNewDictationOverSelectionIsNotAnEdit() async {
+        self.insert("пиччи сегодня")
+        self.field.selection = .init(location: 0, length: 5)
+        self.tracker.observe(self.field.snapshot())
+        self.tracker.finishForDictation()
+        self.insert("рассказ", suffix: " сегодня")
+        await self.finish()
+        XCTAssertTrue(self.entries.isEmpty)
+        XCTAssertEqual(self.shown, 0)
+    }
+
+    func testTwoCorrectionsAndRevisedSpelling() async {
+        self.insert("пиччи и чятжпт")
+        self.edit("Pichii и чятжпт", caret: 6)
+        self.edit("Pichi и чятжпт", caret: 5)
+        self.edit("Pichi и ChatGPT")
+        await self.finish()
+        XCTAssertEqual(self.entries.map(\.replacement), ["Pichi", "ChatGPT"])
+        XCTAssertEqual(self.entries.map(\.triggers), [["пиччи"], ["чятжпт"]])
+        XCTAssertEqual(self.shown, 2)
+        self.edit("PichiPro и ChatGPT", caret: 8)
+        await self.finish()
+        XCTAssertEqual(Set(self.entries.map(\.replacement)), ["PichiPro", "ChatGPT"])
+        XCTAssertEqual(self.entries.first { $0.replacement == "PichiPro" }?.triggers, ["пиччи"])
+        XCTAssertEqual(self.panel.presentedSessions.count, 2)
+    }
+
+    func testExistingVariantsAndSpecificUndo() async throws {
+        let original = SettingsStore.CustomDictionaryEntry(triggers: ["пичьи"], replacement: "Pichi")
+        SettingsStore.shared.customDictionaryEntries = [original]
+        for word in ["пиччи", "пи чи", "ПИ ЧИ"] {
+            self.insert(word)
+            self.edit("Pichi")
+            await self.finish()
+        }
+        XCTAssertEqual(self.entries.map(\.id), [original.id])
+        XCTAssertEqual(self.entries.first?.triggers, ["пичьи", "пиччи", "пи чи"])
+        let rows = self.panel.presentedSessions
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertEqual(rows.last?.savedCorrection?.wasAlreadyPresent, true)
+        XCTAssertEqual(rows.last?.savedCorrection?.noticeStatus, "Already in Dictionary")
+        let first = try XCTUnwrap(rows.first?.savedCorrection)
+        let second = try XCTUnwrap(rows.dropFirst().first?.savedCorrection)
+        _ = try await self.learning.undoSavedCorrection(first)
+        XCTAssertEqual(self.entries.first?.triggers, ["пичьи", "пи чи"])
+        _ = try await self.learning.undoSavedCorrection(second)
+        XCTAssertEqual(self.entries, [original])
+    }
+
+    func testRepeatsAndOneUndo() async throws {
+        self.insert("пи чи, ПИ ЧИ и пи чи. Хпи чи", prefix: "пи чи: ", suffix: " (пи чи)")
+        let edited = "пи чи: Pichi, ПИ ЧИ и пи чи. Хпи чи (пи чи)"
+        self.edit(edited, caret: 12)
+        await self.finish()
+        self.assertSaved()
+        XCTAssertEqual(self.field.writes, 1)
+        XCTAssertEqual(self.field.value, "пи чи: Pichi, Pichi и Pichi. Хпи чи (пи чи)")
+        XCTAssertEqual(self.field.selection, .init(location: 12, length: 0))
+        let row = try XCTUnwrap(self.panel.presentedSessions.first)
+        row.undoSavedCorrection()
+        let limit = ContinuousClock.now.advanced(by: .seconds(3))
+        while row.isUndoingSavedCorrection, ContinuousClock.now < limit { await Task.yield() }
+        XCTAssertTrue(self.entries.isEmpty)
+        XCTAssertEqual(self.field.value, edited)
+        XCTAssertEqual(self.field.writes, 2)
+        XCTAssertEqual(self.shown, 1)
+    }
+
+    func testManualRestoreAlsoRollsBackRepeats() async {
+        self.insert("пиччи, ПИЧЧИ.")
+        self.edit("Pichi, ПИЧЧИ.", caret: 5)
+        await self.finish()
+        XCTAssertEqual(self.field.value, "Pichi, Pichi.")
+        self.edit("пиччи, Pichi.", caret: 5)
+        await self.finish()
+        XCTAssertEqual(self.field.value, "пиччи, ПИЧЧИ.")
+        XCTAssertTrue(self.entries.isEmpty)
+        XCTAssertEqual(self.shown, 1)
+    }
+
+    func testSecureDisabledAndProfileChange() async {
+        self.field.secure = true
+        self.insert("пиччи")
+        self.edit("Pichi")
+        await self.finish()
+        self.field.secure = false
+        SettingsStore.shared.automaticDictionaryLearningEnabled = false
+        self.insert("пиччи")
+        self.edit("Pichi")
+        await self.finish()
+        SettingsStore.shared.automaticDictionaryLearningEnabled = true
+        self.insert("пиччи")
+        self.edit("Pichi")
+        await self.tracker.prepareForPrivateProfileTransition()
+        await self.finish()
+        XCTAssertTrue(self.entries.isEmpty)
+        XCTAssertEqual(self.shown, 0)
+    }
+
+    func testCommonWordDoesNotBecomeRule() async {
+        self.insert("пить")
+        self.edit("Pichi")
+        await self.finish()
+        self.assertSaved()
+        XCTAssertEqual(self.entries.first?.triggers, [])
+        XCTAssertEqual(self.panel.presentedSessions.first?.savedCorrection?.protectedSpelling, true)
+        XCTAssertEqual(ASRService.applyCustomDictionary("Время пить воду"), "Время пить воду")
+    }
+
+    func testUnavailableEditorAndStaleAcknowledgement() async {
+        for response in CorrectionTestField.Response.allCases {
+            self.field.response = response
+            let writes = self.field.writes, notices = self.shown
+            self.insert("пиччи пиччи")
+            self.edit("Pichi пиччи", caret: 5)
+            await self.finish()
+            for _ in 0..<20 where response != .missingEvent { self.tracker.observe(self.field.snapshot()) }
+            await self.finish()
+            XCTAssertEqual(self.field.writes, writes + 1, "\(response)")
+            XCTAssertEqual(self.shown, notices + 1, "\(response)")
+            XCTAssertEqual(self.panel.presentedSessions.last?.repeatFailed, [.falseSuccess, .rejected, .normalized].contains(response))
+        }
+    }
+
+    func testAutocorrectPasteAndOutsideText() async {
+        self.insert("пиччи", prefix: "до ", suffix: " после")
+        self.edit("снаружи пиччи после", caret: 7)
+        await self.finish()
+        XCTAssertEqual(self.shown, 0)
+        self.edit("снаружи Pichi после", caret: 13)
+        await self.finish()
+        self.assertSaved()
+        self.insert("пи чи")
+        self.edit("Pichi")
+        await self.finish()
+        XCTAssertEqual(self.entries.first?.triggers, ["пиччи", "пи чи"])
+        self.insert("пиччи")
+        self.edit("вот совершенно другой текст из буфера")
+        await self.finish()
+        XCTAssertEqual(self.shown, 2)
+    }
+
+    func testRejectedEditsNeverOpenAPanel() async {
+        for (from, to) in [("привет", "привет всем"), ("привет", "привет!"), ("привет", ""),
+                           ("слово", "слова"), ("26", "27"), ("мы будем дома", "теперь надо уходить"),
+                           ("Orbit", "Orbit Desk"), ("Orbit Desk", "Orbit"), ("Orbit", "Orbit\n")] {
+            self.insert(from)
+            self.edit(to)
+            await self.finish()
+            XCTAssertEqual(self.shown, 0, "\(from) -> \(to)")
+            XCTAssertTrue(self.entries.isEmpty)
+            XCTAssertEqual(self.field.writes, 0)
+        }
     }
 }
 #endif
