@@ -13498,23 +13498,6 @@
         }
       }
     },
-    "Closes automatically": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Closes automatically"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Окно закроется автоматически"
-          }
-        }
-      }
-    },
     "Cloud models use provider APIs": {
       "extractionState": "manual",
       "localizations": {
@@ -34191,23 +34174,6 @@
         }
       }
     },
-    "New corrections restart the timer": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New corrections restart the timer"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Новая правка продлевает показ"
-          }
-        }
-      }
-    },
     "New dictation shortcut": {
       "extractionState": "manual",
       "localizations": {
@@ -35253,23 +35219,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Сервер не вернул модели. Загрузите модель на сервере и повторите попытку или введите её идентификатор через «+»."
-          }
-        }
-      }
-    },
-    "No new sample was added. Undo only dismisses this confirmation.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No new sample was added. Undo only dismisses this confirmation."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Новый образец не добавлялся. Отмена закроет только это подтверждение."
           }
         }
       }
@@ -58661,6 +58610,91 @@
         }
       }
     },
+    "Undo replacements": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo replacements"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вернуть слова"
+          }
+        }
+      }
+    },
+    "Puts back the words changed in the other places. The dictionary stays as it is.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puts back the words changed in the other places. The dictionary stays as it is."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вернёт прежние слова в остальных местах. Словарь не изменится."
+          }
+        }
+      }
+    },
+    "Removes this save and puts back the words changed in the other places.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removes this save and puts back the words changed in the other places."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Уберёт это сохранение и вернёт прежние слова в остальных местах."
+          }
+        }
+      }
+    },
+    "Some words in the text could not be put back. Return to that field and try again, or correct them there.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some words in the text could not be put back. Return to that field and try again, or correct them there."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не все слова в тексте удалось вернуть. Вернитесь в то поле и попробуйте ещё раз или исправьте их там."
+          }
+        }
+      }
+    },
+    "Replacements undone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replacements undone"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Слова возвращены"
+          }
+        }
+      }
+    },
     "Undo dictionary save": {
       "extractionState": "manual",
       "localizations": {
@@ -62027,23 +62061,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Вариант сохранён для следующих диктовок."
-          }
-        }
-      }
-    },
-    "Undo removes this save and restores automatic repeats if the text is unchanged.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Undo removes this save and restores automatic repeats if the text is unchanged."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Отмена уберёт это сохранение и вернёт автоматические замены, если текст не изменился."
           }
         }
       }

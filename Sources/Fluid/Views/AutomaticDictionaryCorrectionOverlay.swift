@@ -355,13 +355,14 @@ final class DictionaryCorrectionOverlayController {
     private func resizeAndPositionPanel(animated: Bool) {
         guard !self.isDragging, let panel, let hostingView else { return }
         self.editorGeometry.refresh { [weak self] in self?.resizeAndPositionPanel(animated: false) }
+        guard panel.isVisible || self.editorGeometry.isSettled else { return }
         guard let editor = self.editorGeometry.frame(),
               let editorScreen = NSScreen.screens.max(by: {
                   let a = $0.frame.intersection(editor), b = $1.frame.intersection(editor)
                   return (a.isNull ? 0 : a.width * a.height) < (b.isNull ? 0 : b.width * b.height)
               }), editorScreen.frame.intersects(editor)
         else {
-            self.showAtScreenEdge(panel, hostingView: hostingView)
+            self.showAtScreenEdge(panel, hostingView: hostingView, topLeft: self.manualTopLeft)
             return
         }
         let screen = self.manualTopLeft.flatMap { point in
@@ -372,7 +373,7 @@ final class DictionaryCorrectionOverlayController {
         let size = CGSize(width: ceil(fitting.width), height: ceil(fitting.height))
         guard let region = DictionaryCorrectionOverlayPlacement.region(size: size,
             screen: screen.visibleFrame, editor: editor, minimumHeight: self.state.chromeHeight + 60) else {
-            self.showAtScreenEdge(panel, hostingView: hostingView)
+            self.showAtScreenEdge(panel, hostingView: hostingView, topLeft: self.manualTopLeft)
             return
         }
         let listHeight = min(420, max(60, floor(region.height - self.state.chromeHeight)))
@@ -381,7 +382,7 @@ final class DictionaryCorrectionOverlayController {
         }
         guard let frame = DictionaryCorrectionOverlayPlacement.frame(size: size,
             screen: screen.visibleFrame, editor: editor, manualTopLeft: self.manualTopLeft) else {
-            self.showAtScreenEdge(panel, hostingView: hostingView)
+            self.showAtScreenEdge(panel, hostingView: hostingView, topLeft: self.manualTopLeft)
             return
         }
         hostingView.frame = CGRect(origin: .zero, size: size)
@@ -1064,7 +1065,7 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
     @ViewBuilder
     private var successContent: some View {
         if self.session.isSavedCorrection && self.grouped {
-            self.compactSavedContent
+            DictionaryCorrectionSavedRow(session: self.session, onConfirm: self.onConfirm)
         } else if self.session.isSavedCorrection {
             VStack(alignment: .leading, spacing: 10) {
                 self.header(title: self.session.successTitle, allowsBack: false)
@@ -1100,72 +1101,6 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
         } else {
             self.legacySuccessContent
         }
-    }
-
-    private var compactSavedContent: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            self.correctionPair
-            HStack(spacing: 10) {
-                Label {
-                    Text(AppLocalization.text(self.savedStatus, locale: self.interfaceLocale))
-                } icon: {
-                    Image(systemName: self.session.didUndoSavedCorrection ? "arrow.uturn.backward" :
-                        self.session.savedCorrection?.audioWasSaved == false ? "text.book.closed" : "waveform")
-                }
-                .font(self.theme.typography.captionSmall)
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                if !self.session.didUndoSavedCorrection, self.session.savedCorrection?.wasAlreadyPresent != true || self.session.onUndoRepeats != nil {
-                    Button(action: self.session.undoSavedCorrection) {
-                        Text(AppLocalization.text(self.session.isUndoingSavedCorrection ? "Undoing..." : "Undo dictionary save", locale: self.interfaceLocale))
-                    }
-                    .buttonStyle(FluidOutlinedButtonStyle(height: 28))
-                    .fixedSize()
-                    .disabled(self.session.isUndoingSavedCorrection)
-                    .help(AppLocalization.text(self.session.savedCorrection?.wasAlreadyPresent == true
-                        ? "No new sample was added. Undo only dismisses this confirmation."
-                        : "Undo removes this save and restores automatic repeats if the text is unchanged.", locale: self.interfaceLocale))
-                }
-                Button("Done", action: self.onConfirm)
-                    .buttonStyle(FluidOutlinedButtonStyle(height: 28, foreground: self.theme.palette.accentText))
-                    .disabled(self.session.isUndoingSavedCorrection || self.session.hasError)
-                    .help("Keep this save and dismiss its notification")
-                if !self.session.didUndoSavedCorrection {
-                    Button(action: self.session.openSavedDictionary) {
-                        Image(systemName: "text.book.closed").frame(width: 28, height: 28)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(self.theme.palette.accentText)
-                    .help("Listen to or manage this word in the dictionary")
-                    .accessibilityLabel("Open Dictionary")
-                    .disabled(self.session.isUndoingSavedCorrection)
-                }
-            }
-            if self.session.repeatFailed {
-                Text("Could not confirm changes to the other occurrences.")
-                    .font(self.theme.typography.captionSmall)
-                    .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if let warning = self.session.archiveWarning {
-                Text(warning)
-                    .font(self.theme.typography.captionSmall)
-                    .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if self.session.hasError {
-                Text(AppLocalization.text(self.session.statusMessage, locale: self.interfaceLocale))
-                    .font(self.theme.typography.captionSmall)
-                    .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var savedStatus: String {
-        if self.session.didUndoSavedCorrection { return self.session.successTitle }
-        return self.session.savedCorrection?.noticeStatus ?? self.session.successTitle
     }
 
     private var legacySuccessContent: some View {
@@ -1252,8 +1187,10 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
     private var correctionPair: some View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Recognized").font(self.theme.typography.captionSmall)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                if !self.grouped {
+                    Text("Recognized").font(self.theme.typography.captionSmall)
+                        .foregroundStyle(self.theme.palette.secondaryText)
+                }
                 Text(verbatim: self.session.candidate.heardText)
                     .font(self.theme.typography.bodySmall)
                     .foregroundStyle(self.theme.palette.secondaryText)
@@ -1262,10 +1199,12 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
             Image(systemName: "arrow.right")
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
-                .padding(.top, 20)
+                .padding(.top, self.grouped ? 3 : 20)
             VStack(alignment: .leading, spacing: 3) {
-                Text("Your correction").font(self.theme.typography.captionSmall)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                if !self.grouped {
+                    Text("Your correction").font(self.theme.typography.captionSmall)
+                        .foregroundStyle(self.theme.palette.secondaryText)
+                }
                 Text(verbatim: self.session.candidate.correctedText)
                     .font(self.theme.typography.bodySmallStrong)
                     .foregroundStyle(self.theme.palette.accentText)

@@ -221,6 +221,74 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
         XCTAssertEqual(height([470], 420), 420)
     }
 
+    private func receipt(present: Bool, protected: Bool = false) -> DictionaryAudioLearningService.SavedCorrection {
+        let entry = SettingsStore.CustomDictionaryEntry(triggers: ["пиччи"], replacement: "Pichi")
+        SettingsStore.shared.customDictionaryEntries = [entry]
+        var receipt = DictionaryAudioLearningService.SavedCorrection(id: UUID(),
+            entry: entry,
+            heardText: "пиччи",
+            correctedText: "Pichi",
+            profile: PrivateProfileStorage.current,
+            createdEntry: !present,
+            wasAlreadyPresent: present,
+            audioWasSaved: false)
+        receipt.protectedSpelling = protected
+        return receipt
+    }
+
+    func testUndoIsOfferedOnlyForWhatItCanTakeBack() throws {
+        var isComplete = false, clicks = 0
+        let present = self.receipt(present: true)
+        self.panel.showSavedCorrection(present) { done in clicks += 1; done(isComplete) }
+        let row = try XCTUnwrap(self.panel.presentedSessions.first)
+        XCTAssertFalse(row.canUndo, "A word that was already there and nowhere replaced has nothing to undo")
+        self.panel.setRepeated(receiptID: present.id)
+        XCTAssertTrue(row.canUndo)
+        XCTAssertTrue(row.undoesOnlyRepeats)
+        row.undoSavedCorrection()
+        XCTAssertTrue(row.isUndoIncomplete)
+        XCTAssertFalse(row.didUndoSavedCorrection)
+        XCTAssertTrue(row.canUndo)
+        isComplete = true
+        row.undoSavedCorrection()
+        XCTAssertFalse(row.isUndoIncomplete)
+        XCTAssertTrue(row.didUndoSavedCorrection)
+        XCTAssertFalse(row.canUndo)
+        XCTAssertEqual(row.successTitle, "Replacements undone")
+        XCTAssertEqual(clicks, 2)
+
+        self.panel.dismiss()
+        self.panel.showSavedCorrection(self.receipt(present: false))
+        let added = try XCTUnwrap(self.panel.presentedSessions.first)
+        XCTAssertTrue(added.canUndo)
+        XCTAssertFalse(added.undoesOnlyRepeats)
+    }
+
+    func testAProtectedWordIsNamedBeforeOneAlreadyPresent() {
+        XCTAssertEqual(self.receipt(present: true, protected: true).noticeStatus, "Word saved without automatic replacement.")
+        XCTAssertEqual(self.receipt(present: true).noticeStatus, "Already in Dictionary")
+    }
+
+    func testAWindowWithoutAFieldKeepsThePlaceItWasGiven() {
+        let screen = CGRect(x: 0, y: 0, width: 1200, height: 800), size = CGSize(width: 500, height: 200)
+        let frame = DictionaryCorrectionOverlayPlacement.edgeFrame
+        XCTAssertEqual(frame(size, screen, CGPoint(x: 100, y: 500)), CGRect(x: 100, y: 300, width: 500, height: 200))
+        XCTAssertEqual(frame(size, screen, nil), CGRect(x: 688, y: 588, width: 500, height: 200))
+        XCTAssertTrue(screen.contains(frame(size, screen, CGPoint(x: 5000, y: -50))))
+    }
+
+    func testTheFirstPlaceWaitsForTheFieldButNotForLong() async throws {
+        let geometry = DictionaryCorrectionEditorGeometry()
+        XCTAssertFalse(geometry.isSettled)
+        let settled = self.expectation(description: "The window may appear")
+        settled.assertForOverFulfill = false
+        geometry.refresh { if geometry.isSettled { settled.fulfill() } }
+        XCTAssertFalse(geometry.isSettled, "The window must not appear before the first answer")
+        await self.fulfillment(of: [settled], timeout: 10)
+        geometry.reset()
+        XCTAssertFalse(geometry.isSettled)
+    }
+
     func testOverlayVariants() async throws {
         let output = ProcessInfo.processInfo.environment["PICHI_CORRECTION_EVIDENCE"].map { URL(fileURLWithPath: $0) }
         if let output { try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true) }
@@ -231,23 +299,25 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
         SettingsStore.shared.customDictionaryEntries = entries
         for language in ["ru", "en"] {
             for scheme in [ColorScheme.light, .dark] {
-                for mode in ["new", "audio", "word", "existing", "protected", "protectedAudio", "readonly", "archive", "failed", "group"] {
+                for mode in ["new", "audio", "word", "existing", "protected", "protectedAudio", "readonly", "archive", "failed", "group", "repeated", "undoLeft", "undone"] {
                     self.panel.dismiss()
                     for index in 0..<(mode == "group" ? 12 : 1) {
-                        let entry = entries[index]
+                        let entry = entries[index], present = ["existing", "repeated", "undoLeft", "undone"].contains(mode)
                         var receipt = DictionaryAudioLearningService.SavedCorrection(id: UUID(),
                             entry: entry,
                             heardText: examples[index].0,
                             correctedText: entry.replacement,
                             profile: PrivateProfileStorage.current,
-                            createdEntry: mode != "existing",
-                            wasAlreadyPresent: mode == "existing",
+                            createdEntry: !present,
+                            wasAlreadyPresent: present,
                             audioWasSaved: ["audio", "archive", "protectedAudio"].contains(mode))
                         receipt.protectedSpelling = mode.hasPrefix("protected")
                         if mode == "new" || mode == "group" { receipt.addedTrigger = examples[index].0 }
                         if mode == "failed" { self.panel.show(candidate: .init(heardText: "пи чи", correctedText: "Pichi")) { _ in } } else {
-                            self.panel.showSavedCorrection(receipt)
-                            if mode == "readonly" || index == 1 { self.panel.setRepeatWarning(receiptID: receipt.id) }
+                            self.panel.showSavedCorrection(receipt) { $0(mode == "undone") }
+                            if ["repeated", "undoLeft", "undone"].contains(mode) { self.panel.setRepeated(receiptID: receipt.id) }
+                            if mode.hasPrefix("undo") { self.panel.presentedSessions.first?.undoSavedCorrection() }
+                            if mode == "readonly" || index == 1 { self.panel.setRepeatWarning(true, receiptID: receipt.id) }
                             if mode == "archive" {
                                 self.panel.setArchiveWarning(AppLocalization.text("The correction is saved, but its audio example could not be stored.",
                                     locale: Locale(identifier: language)), receiptID: receipt.id)

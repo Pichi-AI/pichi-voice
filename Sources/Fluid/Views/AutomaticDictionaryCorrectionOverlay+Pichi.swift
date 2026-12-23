@@ -57,6 +57,8 @@ enum DictionaryCorrectionOverlayPlacement {
 @MainActor
 final class DictionaryCorrectionEditorGeometry {
     private var cached: CGRect?
+    /// The first answer decides where the window appears. It waits for one, but not for long.
+    private(set) var isSettled = false
     private var pending = false
     private var generation = 0
     private var nextProbe = ContinuousClock.now
@@ -64,6 +66,7 @@ final class DictionaryCorrectionEditorGeometry {
     func reset() {
         self.generation += 1
         self.cached = nil
+        self.isSettled = false
         self.pending = false
         self.nextProbe = .now
     }
@@ -74,13 +77,22 @@ final class DictionaryCorrectionEditorGeometry {
         guard !self.pending, ContinuousClock.now >= self.nextProbe, let screen = NSScreen.screens.first else { return }
         self.pending = true
         let top = screen.frame.maxY, generation = self.generation
+        if !self.isSettled {
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(150))
+                guard let self, self.generation == generation, !self.isSettled else { return }
+                self.isSettled = true
+                changed()
+            }
+        }
         Task { [weak self] in
             let result = await Self.probe()
             guard let self, self.generation == generation else { return }
             self.pending = false
             self.nextProbe = .now.advanced(by: .milliseconds(200))
             let frame = result.map { DictionaryCorrectionOverlayPlacement.appKitFrame(accessibilityFrame: $0, primaryScreenTop: top) }
-            guard self.cached != frame else { return }
+            guard self.cached != frame || !self.isSettled else { return }
+            self.isSettled = true
             self.cached = frame
             changed()
         }
@@ -89,6 +101,7 @@ final class DictionaryCorrectionEditorGeometry {
     @concurrent private static func probe() async -> CGRect? {
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.08)
+        defer { AccessibilityMessagingTimeout.configure() }
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &value) == .success,
               let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
@@ -221,6 +234,13 @@ struct DictionaryCorrectionOverlayGroupView: View {
             }
             .foregroundStyle(self.theme.palette.secondaryText)
             .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
+            HStack(spacing: 10) {
+                Text("Recognized").frame(maxWidth: .infinity, alignment: .leading)
+                Text("Your correction").frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .font(self.theme.typography.captionSmall)
+            .foregroundStyle(self.theme.palette.secondaryText)
+            .padding(.horizontal, 14).padding(.top, 4)
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(self.state.sessions, id: \.candidate.id) { session in
@@ -247,27 +267,11 @@ struct DictionaryCorrectionOverlayGroupView: View {
                 }
             }
             .frame(height: self.contentHeight)
-            VStack(alignment: .leading, spacing: 7) {
-                if self.state.sessions.contains(where: { $0.isSavedCorrection && !$0.didUndoSavedCorrection && $0.savedCorrection?.wasAlreadyPresent != true }) {
-                    Text("Undo removes this save and restores automatic repeats if the text is unchanged.")
-                        .font(self.theme.typography.captionSmall)
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                HStack {
-                    Text("Closes automatically")
-                    Spacer()
-                    Text("New corrections restart the timer")
-                }
-                .font(self.theme.typography.captionSmall)
-                .foregroundStyle(self.theme.palette.secondaryText)
-            }
-            .padding(.horizontal, 16).padding(.top, 5).padding(.bottom, 8)
             GeometryReader { proxy in
                 Capsule().fill(self.theme.palette.accent)
                     .frame(width: proxy.size.width * self.progress, height: 2)
             }
-            .frame(height: 3).padding(.horizontal, 16).padding(.bottom, 12)
+            .frame(height: 3).padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 12)
             .accessibilityLabel("Time until notification closes")
             .accessibilityValue(Double(self.progress).formatted(.percent.precision(.fractionLength(0)).locale(self.interfaceLocale)))
         }
@@ -300,23 +304,115 @@ struct DictionaryCorrectionOverlayGroupView: View {
 
 extension DictionaryAudioLearningService.SavedCorrection {
     var noticeStatus: String {
-        if self.wasAlreadyPresent { return "Already in Dictionary" }
         if self.protectedSpelling {
             return self.audioWasSaved ? "Word and audio saved without automatic replacement." : "Word saved without automatic replacement."
         }
+        if self.wasAlreadyPresent { return "Already in Dictionary" }
         if self.audioWasSaved { return "Word and audio saved" }
         return self.addedTrigger == nil ? "Word saved. Audio clip not saved." : "Spelling saved for future dictations."
     }
 }
 
+/// One saved correction. The window names the two columns once, and the buttons stay small.
+struct DictionaryCorrectionSavedRow: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.locale) private var interfaceLocale
+    @ObservedObject var session: AutomaticDictionaryTrainingSession
+    let onConfirm: () -> Void
+
+    private var status: String {
+        if self.session.didUndoSavedCorrection || self.session.isSaveUndone { return self.session.successTitle }
+        return self.session.savedCorrection?.noticeStatus ?? self.session.successTitle
+    }
+
+    private var warnings: [String] {
+        [self.session.repeatFailed ? "Could not confirm changes to the other occurrences." : nil,
+         self.session.isUndoIncomplete ? "Some words in the text could not be put back. Return to that field and try again, or correct them there." : nil,
+         self.session.archiveWarning,
+         self.session.hasError ? self.session.statusMessage : nil].compactMap(\.self)
+    }
+
+    private func text(_ key: String) -> String { AppLocalization.text(key, locale: self.interfaceLocale) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(verbatim: self.session.candidate.heardText)
+                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(verbatim: self.session.candidate.correctedText)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(self.theme.palette.accentText)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .font(self.theme.typography.bodySmall)
+            .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Text(self.text(self.status))
+                    .font(self.theme.typography.captionSmall)
+                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                self.actions
+            }
+            ForEach(self.warnings, id: \.self) { warning in
+                Text(self.text(warning))
+                    .font(self.theme.typography.captionSmall)
+                    .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        if self.session.canUndo {
+            let label = self.session.undoesOnlyRepeats ? "Undo replacements" : "Undo dictionary save"
+            Button(action: self.session.undoSavedCorrection) {
+                Text(self.text(self.session.isUndoingSavedCorrection ? "Undoing..." : label))
+                    .font(self.theme.typography.captionStrong)
+                    .frame(minHeight: 24).contentShape(Rectangle())
+            }
+            .fixedSize()
+            .disabled(self.session.isUndoingSavedCorrection)
+            .help(self.text(self.session.undoesOnlyRepeats
+                ? "Puts back the words changed in the other places. The dictionary stays as it is."
+                : "Removes this save and puts back the words changed in the other places."))
+            .buttonStyle(.plain)
+            .foregroundStyle(self.theme.palette.accentText)
+        }
+        if !self.session.didUndoSavedCorrection {
+            self.icon("text.book.closed", action: self.session.openSavedDictionary)
+                .help("Listen to or manage this word in the dictionary")
+                .accessibilityLabel("Open Dictionary")
+                .disabled(self.session.isUndoingSavedCorrection)
+        }
+        self.icon("checkmark", action: self.onConfirm)
+            .help("Keep this save and dismiss its notification")
+            .accessibilityLabel("Done")
+            .disabled(self.session.isUndoingSavedCorrection || self.session.hasError)
+    }
+
+    private func icon(_ name: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: name).font(self.theme.typography.caption)
+                .frame(width: 24, height: 24).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(self.theme.palette.secondaryText)
+    }
+}
+
 extension DictionaryCorrectionOverlayController {
     /// A submitted message or closed window often has no AX geometry by the time a save completes.
-    func showAtScreenEdge(_ panel: NSPanel, hostingView: NSView) {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+    /// A window that is already open or was moved by hand stays where it is.
+    func showAtScreenEdge(_ panel: NSPanel, hostingView: NSView, topLeft: CGPoint? = nil) {
+        let topLeft = topLeft ?? (panel.isVisible ? CGPoint(x: panel.frame.minX, y: panel.frame.maxY) : nil)
+        let own = topLeft.flatMap { point in NSScreen.screens.first { $0.frame.contains(CGPoint(x: point.x, y: point.y - 1)) } }
+        guard let screen = own ?? NSScreen.main ?? NSScreen.screens.first else { return }
         hostingView.layoutSubtreeIfNeeded()
         let size = hostingView.fittingSize
         guard size.width > 0, size.height > 0 else { return }
-        let frame = DictionaryCorrectionOverlayPlacement.edgeFrame(size: size, screen: screen.visibleFrame)
+        let frame = DictionaryCorrectionOverlayPlacement.edgeFrame(size: size, screen: screen.visibleFrame, topLeft: own == nil ? nil : topLeft)
         hostingView.frame = CGRect(origin: .zero, size: frame.size)
         panel.setFrame(frame, display: true)
         panel.alphaValue = 1
@@ -325,9 +421,14 @@ extension DictionaryCorrectionOverlayController {
 }
 
 extension DictionaryCorrectionOverlayPlacement {
-    static func edgeFrame(size: CGSize, screen: CGRect) -> CGRect {
+    static func edgeFrame(size: CGSize, screen: CGRect, topLeft: CGPoint? = nil) -> CGRect {
         let safe = screen.insetBy(dx: 12, dy: 12)
         let width = min(ceil(size.width), safe.width), height = min(ceil(size.height), safe.height)
-        return CGRect(x: safe.maxX - width, y: safe.maxY - height, width: width, height: height)
+        let corner = CGPoint(x: safe.maxX - width, y: safe.maxY - height)
+        guard let topLeft else { return CGRect(origin: corner, size: .init(width: width, height: height)) }
+        return CGRect(x: min(max(topLeft.x, safe.minX), corner.x),
+            y: min(max(topLeft.y - height, safe.minY), corner.y),
+            width: width,
+            height: height)
     }
 }
