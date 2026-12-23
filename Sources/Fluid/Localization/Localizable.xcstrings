@@ -208,6 +208,23 @@
         }
       }
     },
+    "peachy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "peachy"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "пи чи"
+          }
+        }
+      }
+    },
     "Plan for the week": {
       "extractionState": "manual",
       "localizations": {

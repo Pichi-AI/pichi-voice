@@ -55,7 +55,8 @@ struct ReleaseFeaturePreview: View {
             case .liveTranscript: self.liveTranscript
             case .savedRecording: self.savedRecording
             case .callDetection: self.callDetection
-            case .meetingList, .transcriptPages, .browserCalls, .meetingSearch, .meetingNotes, .calendarNames, .closedWindow, .correctedText:
+            case .meetingList, .transcriptPages, .browserCalls, .meetingSearch, .meetingNotes, .calendarNames, .closedWindow, .correctedText,
+                 .wordPlayback, .savedCorrection, .agentAccess:
                 PichiReleaseFeaturePreview(kind: self.kind)
             }
         }

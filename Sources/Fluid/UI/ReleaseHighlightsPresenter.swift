@@ -197,6 +197,8 @@ enum ReleaseHighlightsRoute: Equatable {
         case .meetings: self = meetingsEnabled ? .app(.meetingTranscription) : .settings(.fluidMeet)
         case .meetingSettings: self = .settings(.fluidMeet)
         case .privacy: self = .settings(.dataAndDiagnostics)
+        case .dictionary: self = .app(.customDictionary)
+        case .agents: self = .settings(.agents)
         }
     }
 }
