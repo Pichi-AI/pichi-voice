@@ -34,6 +34,12 @@ final class FluidKeptListTests: XCTestCase {
         await host.settle(timeout: 1) { !model.shown.isEmpty }
         XCTAssertEqual(model.shown.last, "first")
 
+        // SwiftUI prepares the comparison of a new kind of view in the background and until then takes it as changed.
+        for isShown in [false, true] {
+            model.isShown = isShown
+            await host.settle(timeout: 0.3)
+        }
+
         model.text = "second"
         await host.settle(timeout: 1) { model.shown.last == "second" }
         XCTAssertEqual(model.shown.last, "second", "On screen the list follows every change")
