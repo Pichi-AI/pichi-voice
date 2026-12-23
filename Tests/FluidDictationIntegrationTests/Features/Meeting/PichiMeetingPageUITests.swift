@@ -364,6 +364,35 @@ final class PichiMeetingPageUITests: XCTestCase {
         XCTFail("No row can be renamed from \(title); saw \(seen)\n\(host.dump())")
     }
 
+    /// The owner's complaint: about a second after Enter the list still showed the old title.
+    func testRenamedRowShowsItsTitleBeforeTheMeetingIsSaved() async throws {
+        let fixture = try await self.makeFixture()
+        let host = self.host(fixture)
+        defer { host.close() }
+        let home = await host.settle(timeout: 3) { fixture.history.hasLoaded && self.isShowingHome(host) }
+        XCTAssertTrue(home, host.dump())
+        let id = fixture.planning.id
+        let before = try XCTUnwrap(fixture.history.sessions.first { $0.id == id })
+        // Each entry is what the list held until the next change. Only a save moves the modification date.
+        var shown: [(title: String, isSaved: Bool)] = []
+        let observer = fixture.history.objectWillChange.sink { _ in
+            guard let session = fixture.history.sessions.first(where: { $0.id == id }) else { return }
+            shown.append((session.displayTitle, session.updatedAt != before.updatedAt))
+        }
+        defer { observer.cancel() }
+
+        try await self.renameRow(titled: "Planning", to: "Planning, second round", in: host)
+        let saved = await host.settle(timeout: 3) {
+            !fixture.history.isRenaming && fixture.history.sessions.contains { $0.id == id && $0.updatedAt != before.updatedAt }
+        }
+        XCTAssertTrue(saved, "The title is saved\n\(host.dump())")
+        XCTAssertTrue(shown.contains { $0.title == "Planning, second round" && !$0.isSaved }, "The title waited for its save: \(shown)")
+        let first = try XCTUnwrap(shown.firstIndex { $0.title == "Planning, second round" })
+        XCTAssertTrue(shown[first...].allSatisfy { $0.title == "Planning, second round" }, "The old title came back: \(shown)")
+        let stored = try await fixture.store.load(id: id)
+        XCTAssertEqual(stored?.title, "Planning, second round")
+    }
+
     /// The page of a meeting being transcribed offers a new recording a moment after it appears: once the audio is saved.
     private func offersNewRecording(whileProcessing session: MeetingSession, _ fixture: Fixture, in host: PichiMeetingUIHost) async -> Bool {
         let offers = await host.settle(timeout: 3) {

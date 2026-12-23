@@ -50,12 +50,13 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
             PrivateProfileStorage.current == stamp.profile
     }
 
-    func run(_ operation: @escaping @MainActor (Stamp) async -> Void) {
-        guard let stamp = capture() else { return }
+    /// `refused` runs instead of the operation when the profile does not admit it.
+    func run(refused: (@MainActor () -> Void)? = nil, _ operation: @escaping @MainActor (Stamp) async -> Void) {
+        guard let stamp = capture() else { refused?(); return }
         let id = UUID()
         tasks[id] = Task { @MainActor in
             defer { self.tasks.removeValue(forKey: id) }
-            guard self.accepts(stamp) else { return }
+            guard self.accepts(stamp) else { refused?(); return }
             await operation(stamp)
         }
     }
