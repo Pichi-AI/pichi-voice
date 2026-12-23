@@ -81,7 +81,8 @@ final class PichiChangelogPageTests: XCTestCase {
             setenv("PICHI_INTERFACE_LANGUAGE", language, 1)
             for isLatest in [true, false] {
                 let card = ChangelogReleaseCard(release: self.release("Faster start."), isLatest: isLatest, theme: .light, scrollTo: { _ in })
-                let host = NSHostingView(rootView: AnyView(card.frame(width: 640, height: 300).appTheme(.light)))
+                let host = NSHostingView(rootView: AnyView(card.frame(width: 640, height: 300)
+                    .environment(\.locale, AppLocalization.locale).appTheme(.light)))
                 host.frame = NSRect(x: 0, y: 0, width: 640, height: 300)
                 let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 640, height: 300),
                                       styleMask: [.borderless], backing: .buffered, defer: false)

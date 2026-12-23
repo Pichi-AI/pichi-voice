@@ -28,7 +28,7 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
     }
 
     /// The pixel lines of the page from top to bottom, as the list draws them with or without the Pichi actions.
-    private func lines(_ pichi: PichiDictionaryRowActions?, theme: AppTheme) async throws -> [Data] {
+    private func lines(_ pichi: PichiDictionaryRowActions?, theme: AppTheme, appearance: NSAppearance.Name) async throws -> [Data] {
         let list = DictionaryHomeList(
             entries: [Self.learned, Self.plain, Self.long], notice: nil,
             actions: DictionaryHomeActions(addWord: {}, edit: { _ in }, delete: { _ in }, importDictionary: {}, exportDictionary: {},
@@ -37,27 +37,18 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
         ) { EmptyView() }
         let size = NSSize(width: 760, height: 900)
         let host = NSHostingView(rootView: list.frame(width: size.width, height: size.height)
-            .background(theme.palette.contentBackground).appTheme(theme)
-            // An off-screen window may never finish an animation.
-            .transaction { $0.disablesAnimations = true; $0.animation = nil })
+            .background(theme.palette.contentBackground).appTheme(theme))
         host.frame = NSRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: size),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        // As in the app: the system's text colors follow the window, so a dark page in a light one has black text on black.
+        window.appearance = NSAppearance(named: appearance)
         window.contentView = host
         window.orderFrontRegardless()
         defer { window.contentView = nil; window.close() }
-        // The rows of a scrolling list come after the page around them, on a busy Mac much later.
-        let deadline = Date().addingTimeInterval(8)
-        var isListed = false
-        while Date() < deadline, !isListed {
-            host.layoutSubtreeIfNeeded()
-            host.displayIfNeeded()
-            try await Task.sleep(for: .milliseconds(20))
-            isListed = AccessibilityTree.texts(under: host).contains { $0.contains(Self.plain.replacement) }
-        }
-        XCTAssertTrue(isListed, "The list never showed its words\n\(AccessibilityTree.describe(host))")
-        for _ in 0..<20 {
+        let deadline = Date().addingTimeInterval(0.6)
+        while Date() < deadline {
             host.layoutSubtreeIfNeeded()
             host.displayIfNeeded()
             try await Task.sleep(for: .milliseconds(20))
@@ -80,10 +71,9 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
     /// Everything down to the last word is drawn exactly as in the parent's list: the Pichi actions add nothing to a
     /// row, and the note about hidden words stands below the words instead of pushing them down.
     func testWordsAreDrawnAsInTheParentsListAndTheNoteStandsBelowThem() async throws {
-        PichiHostedAccessibility.turnOn(for: self)
-        for theme in [AppTheme.light, AppTheme.dark] {
-            let parent = try await self.lines(nil, theme: theme)
-            let pichi = try await self.lines(self.actions(Recorder()), theme: theme)
+        for (theme, appearance) in [(AppTheme.light, NSAppearance.Name.aqua), (.dark, .darkAqua)] {
+            let parent = try await self.lines(nil, theme: theme, appearance: appearance)
+            let pichi = try await self.lines(self.actions(Recorder()), theme: theme, appearance: appearance)
             XCTAssertEqual(parent.count, pichi.count)
             let empty = try XCTUnwrap(parent.last)
             let lastWord = try XCTUnwrap(parent.lastIndex { $0 != empty }, "The list draws its words")

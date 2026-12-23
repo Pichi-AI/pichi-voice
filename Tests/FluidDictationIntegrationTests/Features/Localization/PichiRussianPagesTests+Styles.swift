@@ -23,7 +23,8 @@ extension PichiRussianPagesTests {
                 self.stylesPage(self.stylesModel())
             }
         }
-        try await self.checkPage("Styles, email", contains: "Приветствие, абзацы и ваша подпись", pressing: "Почта") { self.stylesPage(self.stylesModel()) }
+        // The two cards of the mail tab tell the letter they would write.
+        try await self.checkPage("Styles, email", contains: "Хочу коротко рассказать, как дела.", pressing: "Почта") { self.stylesPage(self.stylesModel()) }
     }
 
     func testRulesForAppsHaveNoEnglishText() async throws {
