@@ -149,7 +149,7 @@ class RegressionResultTests(unittest.TestCase):
 class RegressionCommandTests(unittest.TestCase):
     """Exercise shell failure propagation using fake tools, never Xcode or app/audio."""
 
-    def run_command(self, build_status=0, test_status=0, report_status=0, homes=None, prepare=None, extra=None):
+    def run_command(self, build_status=0, test_status=0, report_status=0, homes=None, prepare=None, extra=None, shared_lock=False):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name) / "worktree"
@@ -208,6 +208,13 @@ else:
         " ".join(sorted(str(path.relative_to(home)) for path in home.rglob("*") if path.is_file()))]))
     sys.exit(int(os.environ["SYNTHETIC_TEST_STATUS"]))
 ''',
+            # Like the real command it fails when there is nothing to delete.
+            "defaults": '''#!/bin/sh
+tests=before; grep -q test-without-building "$SYNTHETIC_ROOT/calls.txt" && tests=after
+[ -d "$HOME/Library/Caches/pichi-voice-regression.lock" ] && lock=held || lock=free
+printf '%s\\n' "$* | lock $lock | $tests the tests" >> "$SYNTHETIC_ROOT/settings.txt"
+exit 1
+''',
             "xcrun": '''#!/usr/bin/env python3
 import json, os, sys
 if int(os.environ["SYNTHETIC_REPORT_STATUS"]): sys.exit(int(os.environ["SYNTHETIC_REPORT_STATUS"]))
@@ -224,6 +231,9 @@ print(json.dumps(dict(result="Failed" if failed else "Passed", totalTestCount=3,
                            PICHI_GIGAAM_APP_TEST_AUDIO="/synthetic fixture.wav", PICHI_REGRESSION_HOMES=str(self.homes),
                            PICHI_REGRESSION_LOCK=str(self.lock), **(extra or {}))
         environment.pop("PICHI_INTERFACE_LANGUAGE", None)
+        if shared_lock:  # the lock of the machine, on a machine of the test's own
+            del environment["PICHI_REGRESSION_LOCK"]
+            environment["HOME"] = temporary.name
         result = subprocess.run(["bash", "scripts/dev/macos.sh", "regression", "-only-testing:SyntheticTests"],
                                 cwd=root, env=environment, capture_output=True, text=True)
         runs = list((root / ".build/regression").iterdir()) if (root / ".build/regression").exists() else []
@@ -341,6 +351,19 @@ print(json.dumps(dict(result="Failed" if failed else "Passed", totalTestCount=3,
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.during_tests()[0], "none")
         self.assertFalse(self.homes.exists())
+
+    def test_a_run_starts_without_the_settings_of_earlier_ones(self):
+        result, _, calls = self.run_command(shared_lock=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        identity = re.search(r"PICHI_BUNDLE_IDENTIFIER=(\S+)", calls)[1]
+        self.assertEqual((self.root / "settings.txt").read_text(), f"delete {identity}.debug | lock held | before the tests\n")
+
+    def test_the_settings_stay_with_the_shared_home_and_under_a_lock_that_does_not_guard_them(self):
+        for options in ({"extra": {"PICHI_REGRESSION_SHARED_HOME": "1"}, "shared_lock": True}, {}):
+            with self.subTest(options):
+                result, _, _ = self.run_command(**options)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse((self.root / "settings.txt").exists())
 
     def test_homes_of_runs_whose_owner_is_gone_are_removed_and_nothing_else(self):
         ended = subprocess.Popen(["true"])

@@ -230,6 +230,12 @@ if [[ "$pichi_action" == "regression" ]]; then
             cp -R "$PICHI_REGRESSION_HOME_SEED/." "$pichi_test_home/"
             printf 'Test home filled from %s\n' "$PICHI_REGRESSION_HOME_SEED" >> "$pichi_run/run.txt"
         fi
+        # Settings do not follow CFFIXED_USER_HOME: every run of every worktree shares one domain. Empty it, so that a
+        # run starts as on a new GitHub machine and a value that an interrupted run left cannot fail this one. Only the
+        # shared lock keeps other runs away from the domain, so a run with a lock of its own leaves it alone.
+        if [[ -z "${PICHI_REGRESSION_LOCK:-}" ]]; then
+            defaults delete ai.pichi.voice.regression.debug > /dev/null 2>&1 || true
+        fi
     fi
     printf 'Regression lock taken after %s s of waiting.\n' "$pichi_lock_waited" >> "$pichi_run/run.txt"
     pichi_test_status=0
