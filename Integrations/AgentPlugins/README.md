@@ -28,12 +28,12 @@ The app writes the plugin to `Application Support/<app>/AgentPlugins/marketplace
 
 | Agent (checked December 2026) | What it takes | Connect from the app | Update | Remove |
 | --- | --- | --- | --- | --- |
-| Claude Code in the terminal and on the Code tab of the Claude app, 2.1.354 | [Plugin](https://code.claude.com/docs/en/plugins): skill and server | One press | The app rewrites the folder, which Claude Code reads in place; a new session sees it | One press |
+| Claude Code in the terminal and on the Code tab of the Claude app, 2.1.354 | [Plugin](https://code.claude.com/docs/en/plugins/loading): skill and server | One press | The app rewrites the folder, which Claude Code reads in place; a new session sees it | One press |
 | Codex in the terminal and in the ChatGPT app, 0.145.0 and 0.180.0-alpha.5 | [Plugin](https://developers.openai.com/codex/plugins/build): skill and server | One press | Repeated `codex plugin add` | One press |
 | Chats in the Claude app | [Desktop extension](https://claude.com/docs/connectors/building/mcpb) `.mcpb`: server only, no skill | A press here, then a confirmation in Claude | The same as connecting | By hand in Claude, Settings > Extensions |
 | Cowork in the Claude app | [Plugins](https://claude.com/docs/plugins/overview) uploaded as a ZIP or from a Git marketplace | Not possible; plugins of Claude Code do not reach it | By hand | By hand |
 | ChatGPT on the web and on a phone | Remote servers only | Not possible: a server on this Mac is out of its reach | | |
-| Cursor | [Plugin folder or a `cursor://` link](https://cursor.com/docs) that asks for confirmation | Possible, not offered: it could not be checked without the owner's settings | | |
+| Cursor | Plugin folder or a `cursor://` link that asks for confirmation | Possible, not offered: it could not be checked without the owner's settings | | |
 | VS Code | `vscode:mcp/install` link that asks for confirmation | Possible, not offered: not on the test Mac | | |
 
 What the code relies on:
