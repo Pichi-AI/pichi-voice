@@ -2176,6 +2176,9 @@ final class MobileNavigationUITests: XCTestCase {
         _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(value: false), object: nil)], timeout: 8)
         stop.tap()
         XCTAssertTrue(app.descendants(matching: .any)["meeting.transcript"].firstMatch.waitForExistence(timeout: 300))
+        // The page shows the recognized text while the recording is still finalized. Closed then, it comes back as interrupted.
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 30))
+        XCTAssertTrue(app.descendants(matching: .any)["meeting.processing"].firstMatch.waitForNonExistence(timeout: 120))
         capture("recovery-start-03-new-transcript")
         app.terminate()
         app.launch()
