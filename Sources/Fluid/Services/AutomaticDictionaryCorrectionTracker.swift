@@ -1103,11 +1103,12 @@ final class AutomaticDictionaryCorrectionTracker {
         var wordCandidate = candidate
         wordCandidate.trainingExample = nil
         let evidence = context.flatMap { self.evidence(for: $0) }
-        let revocations = Array(self.correctionRevocations.values)
+        // Corrections are saved and shown in the order the person made them.
+        let earlier = Array(self.evidencePreparationTasks.values) + Array(self.correctionRevocations.values)
         self.evidencePreparationTasks[preparationID] = Task { @MainActor [weak self, approval] in
             defer { self?.evidencePreparationTasks.removeValue(forKey: preparationID) }
             await DictionaryAudioLearningService.prepareSpellingLookup()
-            for task in revocations {
+            for task in earlier {
                 await task.value
             }
             guard !Task.isCancelled, approval.isValid, let self, self.suggestionGeneration == generation else { return }

@@ -286,7 +286,7 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
             for (heard, typed, learned, suffix) in [
                 ("Orbidesk", "Orbit Desk", true, " now."), ("Desk", "Orbit Desk", false, " now."),
                 ("Voice", "Pichi Voice", false, " now."), ("Orbidesk", "Orbit Desk", true, ""),
-                ("Desk", "Orbit Desk", false, ""), ("Desk", "Orbit", true, "")
+                ("Desk", "Orbit Desk", false, ""), ("Deskor", "Orbit", true, "")
             ] {
                 self.tracker.cancel()
                 SettingsStore.shared.customDictionaryEntries = []

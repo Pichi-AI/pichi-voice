@@ -78,7 +78,7 @@ nonisolated enum DictionaryCorrectionAnchor {
                 } else { result.append((32, range)) }
                 continue
             }
-            let plain = "“”«»„".contains(character) ? "\"" : "‘’".contains(character) ? "'" : "‐‑–—−".contains(character) ? "-" :
+            let plain = "“”«»„".contains(character) ? "\"" : "‘’".contains(character) ? "'" : "\u{2010}\u{2011}\u{2013}\u{2014}\u{2212}".contains(character) ? "-" :
                 character == "…" ? "..." : String(character)
             if plain == String(character) {
                 for (index, unit) in plain.utf16.enumerated() { result.append((unit, NSRange(location: range.location + index, length: 1))) }
