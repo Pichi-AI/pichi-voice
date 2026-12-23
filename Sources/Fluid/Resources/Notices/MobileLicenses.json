@@ -171,6 +171,17 @@
           ]
         },
         {
+          "id": "medicine-dictionary",
+          "name": "Medicine dictionary",
+          "license": "Roszdravnadzor open data",
+          "documents": [
+            {
+              "titleKey": "Attribution",
+              "file": "MedicineDictionary-NOTICE.txt"
+            }
+          ]
+        },
+        {
           "id": "nemotron-runtime",
           "name": "Nemotron Swift runtime",
           "license": "Apache-2.0",
