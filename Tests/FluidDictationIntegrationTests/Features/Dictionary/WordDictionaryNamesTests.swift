@@ -45,6 +45,14 @@ final class WordDictionaryNamesTests: XCTestCase {
         for (form, word) in heard where form != "ревит" { XCTAssertEqual(written[form] ?? word, word, "\(form) is a listed word itself") }
     }
 
+    /// A short name in a list keeps the ends of longer words from being joined: with the buses ПАЗ in it "0 паз" was no Нольпаза.
+    func testANameFromTheListsBreaksNoWordOfThePerson() throws {
+        let corrector = try WordDictionaryCorrector(words: [.init(text: "Нольпаза")], before: Self.dictionary.get())
+        for heard in ["0 паз", "ноль паз", "0 паза", "ноль паза"] {
+            XCTAssertEqual(corrector.corrected("Назначили \(heard) утром"), "Назначили Нольпаза утром", heard)
+        }
+    }
+
     func testWritesCompaniesAsTheyAreWritten() throws {
         try self.check([
             "Заказал на озоне и на вайлдберриз, забрал в пятёрочке": "Заказал на Ozon и на Wildberries, забрал в Пятёрочке",
