@@ -37,10 +37,11 @@ An analytics-enabled app whose bundle version is marked beta also sends
 daily performance summaries. By default it also shares usage counts for dictation, files and live recording
 starts, setup progress, model usage and timing. For meeting recordings it
 also shares the supported call service that was detected and whether that was
-in an app or a browser, how you answered the recording suggestion, the
-recording mode, a length range and how the recording ended, the processing
-result and stage, whether microphone sync was on and working, and whether the
-microphone was muted in the call or in the app. To stop sharing them, turn off **Share Detailed
+in an app or a browser, which recording suggestion was shown and how you
+answered it, the recording mode, a length range and how the recording ended,
+the processing result and stage and whether the transcription was a repeated
+one, whether microphone sync was on and working, and whether the microphone was
+muted in the call or in Pichi Voice. To stop sharing them, turn off **Share Detailed
 Anonymous Analytics** in Settings. Turning it off removes pending detailed
 metrics from this Mac. Installation events, the daily activity signal, error
 and crash reports and any enabled beta signal continue.
