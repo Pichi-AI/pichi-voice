@@ -317,6 +317,40 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
         self.assertSaved("Orbit Desk")
     }
 
+    func testDoNotOverwriteAWordFormedByRemovingAHyphen() async {
+        self.insert("Open Orbit and the Or-bit.")
+        self.edit("Open Orbit and the Orbit.", caret: 21)
+        await self.finish()
+        self.edit("Open Orbis and the Orbit.", caret: 10)
+        await self.finish()
+        XCTAssertEqual(self.field.value, "Open Orbis and the Orbit.")
+        XCTAssertEqual(self.field.writes, 0)
+        self.assertSaved("Orbis")
+    }
+
+    func testHistoryEditorKeepsAnExtendedLabelLocalWithoutRejectingTheRule() async throws {
+        let suite = "CorrectionPage-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let writer = TranscriptionHistoryWriter(defaults: defaults, url: self.directory.appendingPathComponent("history.sqlite3"))
+        let history = TranscriptionHistoryStore(writer: writer, audioStore: DictationAudioHistoryStore(rootDirectory: self.directory),
+            removeDictionaryEvidence: { _ in })
+        try await history.waitUntilLoaded()
+        let hit = DictionaryHistoryReplacement(id: UUID(), entryID: UUID(), label: "Orbit", heard: "Orbeat",
+            location: 5, length: 5, kind: .textRule)
+        let text = "Open Orbit and Orbit.", id = UUID()
+        history.addEntry(id: id, rawText: text, processedText: text, appName: "Fixture", windowTitle: "Fixture", dictionaryReplacements: [hit])
+        let entry = try XCTUnwrap(history.entries.first)
+        XCTAssertEqual(entry.rejectedDictionaryReplacement(at: hit.range, replacement: "Orbis")?.id, hit.id)
+        let rejection = entry.rejectedDictionaryReplacement(at: hit.range, replacement: "Orbit Go")
+        XCTAssertNil(rejection)
+        XCTAssertTrue(history.applyWordCorrection(entryID: id, expectedText: text, range: hit.range, replacement: "Orbit Go",
+            profile: PrivateProfileStorage.current, isOriginal: true, replacesAllOccurrences: rejection == nil))
+        XCTAssertEqual(history.entries.first?.processedText, "Open Orbit Go and Orbit.")
+        XCTAssertEqual(history.entries.first?.rejectionRemainsValid(hit.id), false)
+        await history.finishPendingWrites()
+    }
+
     func testCompletionSignals() async {
         for signal in [".", ",", "!", "?", "\n", "cursor", "focus", "closed", "recording"] {
             let count = self.shown

@@ -288,8 +288,7 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
 
     static func isValid(_ range: NSRange, in text: String) -> Bool {
         guard let span = Range(range, in: text) else { return false }
-        return (span.lowerBound == text.endIndex || text.indices.contains(span.lowerBound)) &&
-            (span.upperBound == text.endIndex || text.indices.contains(span.upperBound))
+        return String.Index(span.lowerBound, within: text) != nil && String.Index(span.upperBound, within: text) != nil
     }
 
     static func confirmedRange(_ range: NSRange, text: String, replacing edit: NSRange,
@@ -317,7 +316,9 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
     }
 
     private static func hasTermBoundaries(_ range: NSRange, in text: String) -> Bool {
-        guard let span = Range(range, in: text) else { return false }
+        guard let span = Range(range, in: text),
+              String.Index(span.lowerBound, within: text) != nil,
+              String.Index(span.upperBound, within: text) != nil else { return false }
         func isTerm(_ character: Character) -> Bool {
             character.unicodeScalars.contains {
                 CharacterSet.alphanumerics.contains($0) || CharacterSet.nonBaseCharacters.contains($0) ||
@@ -498,9 +499,22 @@ nonisolated struct DictionaryCorrectionTextMap {
         }
         let length = replacement.utf16.count
         self.edits.append((range, length, deletedLetters))
+        let erasedDictation = isTyped && length == 0 && range.length > 0 &&
+            !self.typed.contains(integersIn: range.location..<NSMaxRange(range))
         self.typed.remove(integersIn: range.location..<NSMaxRange(range))
         self.typed.shift(startingAt: NSMaxRange(range), by: length - range.length)
         if isTyped { self.typed.insert(integersIn: range.location..<range.location + length) }
+        // Deletion has no inserted units to mark. Protect a surviving letter
+        // on either cut edge, without claiming the next untouched word.
+        if erasedDictation {
+            let left = self.text[..<span.lowerBound].last
+            let right = self.text[span.upperBound...].first
+            func letter(_ character: Character?) -> Bool {
+                character.map { $0.isLetter || $0.isNumber } == true
+            }
+            if letter(left), letter(removed.first) || letter(right) { self.typed.insert(range.location - 1) }
+            if letter(right), letter(removed.last) || letter(left) { self.typed.insert(range.location) }
+        }
         self.text = updated
         return true
     }

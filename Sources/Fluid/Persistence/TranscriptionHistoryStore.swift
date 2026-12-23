@@ -901,8 +901,14 @@ final class TranscriptionHistoryStore: ObservableObject {
               replacement.utf16.count <= 100_000,
               !replacement.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
         else { return false }
-        let protected = isOriginal ? self.entries[index].currentDictionaryReplacements.map(\.range) : []
-        let plan = replacesAllOccurrences ? DictionaryCorrectionReplacementPlan(sourceText: expectedText, range: range,
+        let substitutions = isOriginal ? self.entries[index].currentDictionaryReplacements : []
+        // Extending a correct label is local to the selected occurrence.
+        // It is neither negative feedback nor permission to edit its neighbours.
+        let extendsLabel = substitutions.contains {
+            $0.range == range && !DictionaryCorrectionEditPolicy.rejects($0.label, replacedWith: replacement)
+        }
+        let protected = substitutions.map(\.range)
+        let plan = replacesAllOccurrences && !extendsLabel ? DictionaryCorrectionReplacementPlan(sourceText: expectedText, range: range,
             replacement: replacement, protectedRanges: protected) : nil
         let final = plan?.text ?? expectedText.replacingCharacters(in: swiftRange, with: replacement)
         guard !final.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

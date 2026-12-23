@@ -38,6 +38,30 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
         }
     }
 
+    func testSearchNeverStartsOrEndsInsideACharacter() throws {
+        let text = "क्योम Alfa योम. योम और क्योम."
+        let range = (text as NSString).range(of: "योम", options: .literal, range: NSRange(location: 6, length: text.utf16.count - 6))
+        let plan = try XCTUnwrap(DictionaryCorrectionReplacementPlan(sourceText: text, range: range, replacement: "योन"))
+        XCTAssertEqual(plan.text, "क्योम Alfa योन. योन और क्योम.")
+        XCTAssertEqual(plan.ranges.count, 2)
+        let accented = "Cafe\u{301} Cafe"
+        XCTAssertEqual(DictionaryCorrectionReplacementPlan.exactTermRanges(of: "Cafe", in: accented,
+            scope: NSRange(location: 0, length: accented.utf16.count)), [.init(location: 6, length: 4)])
+    }
+
+    func testDeletingDictatedLettersProtectsTheResultButUndoingAnInsertionDoesNot() {
+        for (before, removed) in [("Or-bit", "-"), ("Or bit", " "), ("Orbits", "s"), ("XOrbit", "X"), ("Orxbit", "x")] {
+            var map = DictionaryCorrectionTextMap(originalText: before)
+            XCTAssertTrue(map.replace(range: (before as NSString).range(of: removed), replacement: "", isTyped: true))
+            XCTAssertTrue(map.hasTyped("Orbit", outside: "Orbis"), before)
+        }
+        var map = DictionaryCorrectionTextMap(originalText: "Orbit now")
+        XCTAssertTrue(map.replace(range: .init(location: 2, length: 0), replacement: "x", isTyped: true))
+        XCTAssertTrue(map.replace(range: .init(location: 2, length: 1), replacement: "", isTyped: true))
+        XCTAssertTrue(map.replace(range: .init(location: 5, length: 4), replacement: "", isTyped: true))
+        XCTAssertFalse(map.hasTyped("Orbit", outside: "Orbis"))
+    }
+
     func testAnchors() {
         let anchor = DictionaryCorrectionAnchor.range
         XCTAssertEqual(anchor("пиччи", "😀 пиччи\n", 9), .init(location: 3, length: 5))
