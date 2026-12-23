@@ -128,9 +128,12 @@ nonisolated struct AgentPluginInstaller: Sendable {
         URL(fileURLWithPath: place).resolvingSymlinksInPath().path == self.environment.marketplace.resolvingSymlinksInPath().path
     }
 
-    /// A folder that is gone holds nobody's plugin, so its name can be taken over. Anything else, such as a repository, counts as there.
+    /// A folder that is gone holds nobody's plugin, so its name can be taken over. Anything else counts as there:
+    /// a repository, or a folder on a disk that is not connected now.
     private static func exists(_ place: String) -> Bool {
-        !place.hasPrefix("/") || FileManager.default.fileExists(atPath: place)
+        guard place.hasPrefix("/"), !FileManager.default.fileExists(atPath: place) else { return true }
+        let parts = URL(fileURLWithPath: place).pathComponents
+        return parts.count > 2 && parts[1] == "Volumes" && !FileManager.default.fileExists(atPath: "/Volumes/" + parts[2])
     }
 
     // MARK: - Changes
@@ -142,6 +145,8 @@ nonisolated struct AgentPluginInstaller: Sendable {
         guard let program = self.environment.program(for: host) else { throw AgentPluginError.agentMissing(host.displayName) }
         let before = try await self.readStatus(of: host)
         if case let .foreign(place) = before { throw AgentPluginError.foreign(place) }
+        // A plugin that the person turned off is theirs to keep as well.
+        let hadPlugin = try await self.plugins(of: host, program).contains { $0.id == Self.pluginID }
         do {
             if !AgentPluginPackage.matches(package.marketplace, in: self.environment.marketplace) {
                 try AgentPluginPackage.write(package.marketplace, to: self.environment.marketplace)
@@ -149,26 +154,30 @@ nonisolated struct AgentPluginInstaller: Sendable {
             try await self.install(host, program)
         } catch {
             // Half a connection is worse than none. An update that failed leaves the plugin that was there.
-            if !before.isInstalled { await self.withoutCancellation { await self.takeBack(host, program) } }
+            if !hadPlugin { await self.withoutCancellation { await self.takeBack(host, program) } }
             throw error
         }
+        self.remember(host, connected: true)
         guard let agent = host.legacySkillAgent, let edited = AgentPluginLegacySkill.retire(for: agent, home: self.environment.home) else { return .done }
         return .keptEditedSkill(edited)
     }
 
     private func install(_ host: AgentPluginHost, _ program: URL) async throws {
         let place = try await self.marketplace(of: host, program)
-        if let place, !self.isOurs(place) { try await self.tell(host, program, ["plugin", "marketplace", "remove", Self.name]) }
         if place.map(self.isOurs) != true {
-            try await self.tell(host, program, ["plugin", "marketplace", "add", self.environment.marketplace.path])
+            try await self.withoutCancellation {
+                if place != nil { try await self.tell(host, program, ["plugin", "marketplace", "remove", Self.name]) }
+                try await self.tell(host, program, ["plugin", "marketplace", "add", self.environment.marketplace.path])
+            }
         }
         try await self.tell(host, program, self.installArguments(host))
         if try await self.readStatus(of: host) == .connected { return }
         // An agent that keeps a copy by version number takes changed files only after a removal.
-        // Between the two there is no plugin at all, so a press on Cancel waits.
+        // Between the two there is no plugin at all, so a press on Cancel waits and a refusal is not taken at once.
         try await self.withoutCancellation {
             try await self.tell(host, program, self.removeArguments(host))
-            try await self.tell(host, program, self.installArguments(host))
+            do { try await self.tell(host, program, self.installArguments(host)) }
+            catch { try await self.tell(host, program, self.installArguments(host)) }
         }
         guard try await self.readStatus(of: host) == .connected else { throw AgentPluginError.notConfirmed(host.displayName) }
     }
@@ -191,6 +200,7 @@ nonisolated struct AgentPluginInstaller: Sendable {
                 try await self.tell(host, program, ["plugin", "marketplace", "remove", Self.name])
             }
             guard try await self.readStatus(of: host) == .notConnected else { throw AgentPluginError.notConfirmed(host.displayName) }
+            self.remember(host, connected: false)
             await self.removeUnusedFiles()
             return .done
         }
@@ -205,12 +215,25 @@ nonisolated struct AgentPluginInstaller: Sendable {
     /// Both agents read the same folder, so it goes only when neither knows it. An agent that does not answer keeps it.
     private func removeUnusedFiles() async {
         for host in [AgentPluginHost.claudeCode, .codex] {
-            guard let program = self.environment.program(for: host) else { continue }
+            guard let program = self.environment.program(for: host) else {
+                // Connected earlier and not found now: perhaps only its program moved.
+                if FileManager.default.fileExists(atPath: self.mark(host).path) { return }
+                continue
+            }
             do {
                 if try await self.marketplace(of: host, program).map(self.isOurs) == true { return }
             } catch { return }
         }
         try? FileManager.default.removeItem(at: self.environment.marketplace)
+    }
+
+    /// The app's own mark that it connected this agent, for the time when the agent cannot be asked.
+    private func mark(_ host: AgentPluginHost) -> URL {
+        self.environment.folder.appendingPathComponent("connected-" + host.rawValue)
+    }
+
+    private func remember(_ host: AgentPluginHost, connected: Bool) {
+        if connected { try? Data().write(to: self.mark(host)) } else { try? FileManager.default.removeItem(at: self.mark(host)) }
     }
 
     private func installArguments(_ host: AgentPluginHost) -> [String] {
@@ -235,18 +258,22 @@ nonisolated struct AgentPluginInstaller: Sendable {
     private func claudeAppStatus() -> AgentPluginStatus {
         guard self.environment.claudeApp != nil else { return .absent }
         let extensions = self.environment.claudeAppData.appendingPathComponent("Claude Extensions", isDirectory: true)
+        var foreign: AgentPluginStatus?
         for id in (try? FileManager.default.contentsOfDirectory(atPath: extensions.path)) ?? [] {
             let folder = extensions.appendingPathComponent(id)
             guard let manifest = Self.object(at: folder.appendingPathComponent("manifest.json")), manifest["name"] as? String == Self.name else { continue }
             let command = Self.command(in: manifest)
-            guard command?.hasSuffix("/Contents/Helpers/" + FluidServeMeetings.toolName) == true else { return .foreign(folder.path) }
+            guard command?.hasSuffix("/Contents/Helpers/" + FluidServeMeetings.toolName) == true else {
+                foreign = .foreign(folder.path)
+                continue
+            }
             let settings = Self.object(at: self.environment.claudeAppData.appendingPathComponent("Claude Extensions Settings/\(id).json"))
             if settings?["isEnabled"] as? Bool == false { return .notConnected }
             let expected = (try? self.package())?.extensionFiles["manifest.json"].flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             let isCurrent = command == expected.flatMap(Self.command) && manifest["version"] as? String == expected?["version"] as? String
             return isCurrent ? .connected : .needsUpdate
         }
-        return .notConnected
+        return foreign ?? .notConnected
     }
 
     private static func command(in manifest: [String: Any]) -> String? {

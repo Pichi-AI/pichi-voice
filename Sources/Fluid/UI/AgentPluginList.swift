@@ -5,10 +5,10 @@ import SwiftUI
 /// It stands on the page right below the permissions, so what an agent can read is seen before it is connected.
 struct AgentPluginList: View {
     @Environment(\.theme) private var theme
-    @StateObject private var model: AgentPluginListModel
+    @ObservedObject private(set) var model: AgentPluginListModel
 
     init(model: AgentPluginListModel? = nil) {
-        _model = StateObject(wrappedValue: model ?? AgentPluginListModel())
+        self.model = model ?? .shared
     }
 
     var body: some View {

@@ -38,6 +38,7 @@ The app writes the plugin to `Application Support/<app>/AgentPlugins/marketplace
 
 What the code relies on:
 
+- An app started from the Dock does not see `CODEX_HOME` or `CLAUDE_CONFIG_DIR` set in a shell profile. It then connects the usual `~/.codex` and `~/.claude`; an agent with another settings folder is connected by hand with its own commands.
 - Codex ignores the server of the newer root `plugin.json` format, so the plugin has `.codex-plugin/plugin.json` and `.mcp.json`. Codex does not expand variables there, so the command is an absolute path.
 - The server is called `pichi-records` inside the plugin. In Codex a person's own server of the same name silently wins over a plugin's, and `pichi-voice` is a likely name for one.
 - `source/plugin.json` names the usual place of the app, so the folder is valid as it is, before the app fills in the real path.

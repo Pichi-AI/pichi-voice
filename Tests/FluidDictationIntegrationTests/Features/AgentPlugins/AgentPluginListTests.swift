@@ -18,6 +18,11 @@ final class AgentPluginListTests: XCTestCase {
 
     // MARK: - Presses
 
+    /// A page that is left and opened again shows the same change under way.
+    func testEveryPageShowsTheSameState() {
+        XCTAssertTrue(AgentPluginList().model === AgentPluginList().model)
+    }
+
     func testSecondPressWhileTheAgentIsBusyDoesNothing() async throws {
         let fixture = try AgentPluginFixture(self)
         let model = self.model(fixture)

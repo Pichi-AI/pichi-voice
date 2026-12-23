@@ -86,6 +86,7 @@ final class AgentPluginFixture: @unchecked Sendable {
     }
 
     /// Reads a plugin in place. With a file `copies` it behaves as older versions did and keeps a copy by version.
+    /// With a file `flaky` the first installation after a removal fails.
     private static let claude = AgentPluginFixture.common("claude") + """
         COPY="$S/cache"
         case "$*" in
@@ -97,9 +98,9 @@ final class AgentPluginFixture: @unchecked Sendable {
             if [ -f "$S/copies" ]; then F="\\"installPath\\":\\"$COPY\\""; else F="\\"installPath\\":\\"$COPY\\",\\"readFromFolder\\":\\"$(cat "$S/market")/plugins/pichi-voice\\""; fi
             printf ',{"id":"%s","scope":"user","enabled":%s,%s}' "$(cat "$S/plugin")" "$([ -f "$S/off" ] && echo false || echo true)" "$F"
           fi; echo ']';;
-        "plugin install pichi-voice@pichi-voice --scope user") [ -f "$S/market" ] || exit 1; rm -f "$S/off"
+        "plugin install pichi-voice@pichi-voice --scope user") [ -f "$S/market" ] || exit 1; [ -f "$S/broken" ] && { rm "$S/broken"; exit 1; }; rm -f "$S/off"
           printf %s "$3" > "$S/plugin"; [ -d "$COPY" ] || cp -R "$(cat "$S/market")/plugins/pichi-voice" "$COPY";;
-        "plugin uninstall pichi-voice@pichi-voice --scope user") rm "$S/plugin" && rm -rf "$COPY";;
+        "plugin uninstall pichi-voice@pichi-voice --scope user") rm "$S/plugin" && rm -rf "$COPY"; [ -f "$S/flaky" ] && mv "$S/flaky" "$S/broken"; true;;
         *) echo "unknown command" >&2; exit 2;;
         esac
         """

@@ -8,6 +8,9 @@ final class AgentPluginListModel: ObservableObject {
     /// Explicitly nonisolated for the same runtime defect as in `FluidServeSettingsModel`.
     nonisolated deinit {}
 
+    /// One for the whole app: a change goes on when the person leaves the page, and is still shown when they return.
+    static let shared = AgentPluginListModel()
+
     enum Change: Equatable {
         case connecting
         case updating

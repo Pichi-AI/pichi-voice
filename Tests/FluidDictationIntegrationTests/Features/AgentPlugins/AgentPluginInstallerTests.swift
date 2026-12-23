@@ -79,6 +79,15 @@ final class AgentPluginInstallerTests: XCTestCase {
         XCTAssertTrue(fixture.exists(self.marketplace))
     }
 
+    /// The agent's program moved to a place the app does not know, and its plugin still reads the files.
+    func testFilesStayWhenTheOtherAgentIsNoLongerFound() async throws {
+        let fixture = try AgentPluginFixture(self)
+        for host in self.agents { _ = try await fixture.installer.connect(host) }
+        try fixture.delete("home/.local/bin/claude")
+        _ = try await fixture.installer.disconnect(.codex)
+        XCTAssertTrue(fixture.exists(self.marketplace))
+    }
+
     // MARK: - States
 
     func testPluginTurnedOffInTheAgentCountsAsNotConnectedAndIsTurnedOnAgain() async throws {
@@ -164,6 +173,29 @@ final class AgentPluginInstallerTests: XCTestCase {
         XCTAssertEqual(status, .needsUpdate)
     }
 
+    func testRefusedConnectionKeepsAPluginThatWasTurnedOff() async throws {
+        let fixture = try AgentPluginFixture(self)
+        _ = try await fixture.installer.connect(.claudeCode)
+        try fixture.write("", to: "home/claude/off")
+        try fixture.refuse("claude", "plugin install")
+        _ = await self.failure { try await fixture.installer.connect(.claudeCode) }
+        XCTAssertTrue(fixture.exists("home/claude/plugin"))
+        XCTAssertTrue(fixture.exists("home/claude/off"))
+        XCTAssertTrue(fixture.exists(self.marketplace))
+    }
+
+    /// An agent that keeps a copy has no plugin between the removal and the installation.
+    func testUpdateIsTriedAgainAfterTheOldCopyIsGone() async throws {
+        let fixture = try AgentPluginFixture(self)
+        try fixture.write("", to: "home/claude/copies")
+        _ = try await fixture.installer.connect(.claudeCode)
+        fixture.environment.helper = fixture.root.appendingPathComponent("moved/pichivoice")
+        try fixture.write("", to: "home/claude/flaky")
+        _ = try await fixture.installer.connect(.claudeCode)
+        let status = await fixture.installer.status(of: .claudeCode)
+        XCTAssertEqual(status, .connected)
+    }
+
     func testRefusedRemovalIsReported() async throws {
         let fixture = try AgentPluginFixture(self)
         _ = try await fixture.installer.connect(.claudeCode)
@@ -234,6 +266,17 @@ final class AgentPluginInstallerTests: XCTestCase {
             _ = try await fixture.installer.connect(host)
             let status = await fixture.installer.status(of: host)
             XCTAssertEqual(status, .connected)
+        }
+    }
+
+    func testPluginOnADiskThatIsNotConnectedIsLeftAlone() async throws {
+        for (host, agent) in [(AgentPluginHost.claudeCode, "claude"), (.codex, "codex")] {
+            let fixture = try AgentPluginFixture(self)
+            let theirs = "/Volumes/No disk \(UUID().uuidString)/plugins"
+            try fixture.write(theirs, to: "home/\(agent)/market")
+            let error = await self.failure { try await fixture.installer.connect(host) }
+            XCTAssertEqual(error, .foreign(theirs))
+            XCTAssertEqual(fixture.changes(agent), [])
         }
     }
 
@@ -330,6 +373,18 @@ final class AgentPluginInstallerTests: XCTestCase {
         let error = await self.failure { try await fixture.installer.connect(.claudeApp) }
         XCTAssertEqual(error, .foreign(place))
         XCTAssertEqual(fixture.opened, [])
+    }
+
+    func testOurClaudeExtensionIsFoundBesideOthersOfTheSameName() async throws {
+        let fixture = try AgentPluginFixture(self)
+        let folder = "home/Library/Application Support/Claude/Claude Extensions/"
+        for id in ["a", "b", "c", "x", "y", "z"] {
+            try fixture.write(#"{"name":"pichi-voice","server":{"mcp_config":{"command":"node"}}}"#, to: folder + id + "/manifest.json")
+        }
+        let ours = try XCTUnwrap(fixture.installer.package().extensionFiles["manifest.json"])
+        try fixture.write(XCTUnwrap(String(bytes: ours, encoding: .utf8)), to: folder + "ours/manifest.json")
+        let status = await fixture.installer.status(of: .claudeApp)
+        XCTAssertEqual(status, .connected)
     }
 
     // MARK: - Does it answer
