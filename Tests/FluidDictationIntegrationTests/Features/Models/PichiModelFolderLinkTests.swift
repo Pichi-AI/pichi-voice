@@ -100,9 +100,9 @@ final class PichiModelFolderLinkTests: XCTestCase {
     }
 
     func testPrivacyModelIsDeletedThroughALinkAboveItsFolderButNotThroughALinkedModel() async throws {
-        try self.makeFolder("OtherDisk/TextPrivacy")
-        try self.makeLink("TextPrivacy", to: "OtherDisk/TextPrivacy")
-        let store = PichiTranscriptPrivacyModelStore(directory: self.url("TextPrivacy"))
+        try self.makeFolder("OtherDisk/app/TextPrivacy")
+        try self.makeLink("app", to: "OtherDisk/app")
+        let store = PichiTranscriptPrivacyModelStore(directory: self.url("app/TextPrivacy"), appFolder: self.url("app"))
         let model = await store.directory
         try FileManager.default.createDirectory(at: model, withIntermediateDirectories: true)
         try await store.deleteInstalledModel()

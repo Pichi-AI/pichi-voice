@@ -11,7 +11,7 @@ final class PichiSmallScreenTests: XCTestCase {
 
     func testWhatsNewStaysInsideAShortWindowWithItsTitleAndCloseButton() async throws {
         PichiHostedAccessibility.turnOn(for: self)
-        let content = try XCTUnwrap(ReleaseHighlightsContent.current)
+        let content = try self.releaseNotes()
         for language in ["en", "ru"] {
             for room in [CGSize(width: 800, height: 500), Self.smallScreen] {
                 let sheet = ReleaseHighlightsView(canExplore: true, content: content, limit: room) { _ in }
@@ -33,7 +33,7 @@ final class PichiSmallScreenTests: XCTestCase {
 
     /// The default window is 1000 x 700, about 648 points under its title bar and toolbar.
     func testWhatsNewKeepsItsSizeWhereThereIsRoom() throws {
-        let content = try XCTUnwrap(ReleaseHighlightsContent.current)
+        let content = try self.releaseNotes()
         for language in ["en", "ru"] {
             func size(_ limit: CGSize?) -> CGSize {
                 NSHostingView(rootView: ReleaseHighlightsView(canExplore: true, content: content, limit: limit) { _ in }
@@ -48,8 +48,10 @@ final class PichiSmallScreenTests: XCTestCase {
 
     func testALayoutMinimumLargerThanTheScreenIsReducedToTheScreen() async {
         let visible = NSRect(x: 0, y: 40, width: 1024, height: 546)
-        let window = SmallScreenWindow(visible: visible, frame: NSRect(x: 20, y: -100, width: 1000, height: 700))
-        window.contentView = FluidWindowSizingNSView(sizing: .minimum(width: 940, height: 700))
+        let window = UnfittedWindow(frame: NSRect(x: 20, y: -100, width: 1000, height: 700))
+        let sizing = FluidWindowSizingNSView(sizing: .minimum(width: 940, height: 700))
+        sizing.visibleFrame = { _ in visible }
+        window.contentView = sizing
         await self.drain()
         XCTAssertEqual(window.minSize, NSSize(width: 940, height: 546))
         XCTAssertEqual(window.frame.height, 546)
@@ -58,8 +60,10 @@ final class PichiSmallScreenTests: XCTestCase {
 
     func testAScreenThatHoldsTheLayoutMinimumKeepsIt() async {
         let visible = NSRect(x: 0, y: 40, width: 1440, height: 860)
-        let window = SmallScreenWindow(visible: visible, frame: NSRect(x: 20, y: 60, width: 800, height: 500))
-        window.contentView = FluidWindowSizingNSView(sizing: .minimum(width: 940, height: 700))
+        let window = UnfittedWindow(frame: NSRect(x: 20, y: 60, width: 800, height: 500))
+        let sizing = FluidWindowSizingNSView(sizing: .minimum(width: 940, height: 700))
+        sizing.visibleFrame = { _ in visible }
+        window.contentView = sizing
         await self.drain()
         XCTAssertEqual(window.minSize, NSSize(width: 940, height: 700))
         XCTAssertEqual(window.frame.size, NSSize(width: 940, height: 700))
@@ -164,6 +168,12 @@ final class PichiSmallScreenTests: XCTestCase {
         return [("management", AnyView(management)), ("meeting settings", AnyView(meeting)), ("share", AnyView(share))]
     }
 
+    /// The 0.7.0 cards the report came with. A test build's own version has no notes to show.
+    private func releaseNotes() throws -> ReleaseHighlightsContent {
+        let info = ["CFBundleShortVersionString": "0.7.0", "CFBundleVersion": "101", "AppReleaseTag": "v0.7.0"]
+        return try XCTUnwrap(ReleaseHighlightsContent.load(info: info, bundle: .main))
+    }
+
     private func window(_ view: some View, size: CGSize) -> (NSWindow, NSView) {
         let host = NSHostingView(rootView: view)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
@@ -205,25 +215,14 @@ final class PichiSmallScreenTests: XCTestCase {
     }
 }
 
-private final class SmallScreen: NSScreen {
-    var area = NSRect.zero
-    override var visibleFrame: NSRect { self.area }
-}
-
-/// A window that reports a screen of the test's size, whatever the Mac's own screen is.
+/// A window of any size and place: AppKit's own fitting to the Mac's real screen is kept out of the test.
 @MainActor
-private final class SmallScreenWindow: NSWindow {
-    private let small = SmallScreen()
-
-    init(visible: NSRect, frame: NSRect) {
+private final class UnfittedWindow: NSWindow {
+    init(frame: NSRect) {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        self.small.area = visible
         self.isReleasedWhenClosed = false
         self.setFrame(frame, display: false)
     }
 
-    override var screen: NSScreen? { self.small }
-
-    /// Keeps AppKit's own fitting to the Mac's real screen out of the test.
     override func constrainFrameRect(_ frameRect: NSRect, to _: NSScreen?) -> NSRect { frameRect }
 }

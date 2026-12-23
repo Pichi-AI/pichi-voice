@@ -58,6 +58,8 @@ final class FluidWindowSizingNSView: NSView {
     private var windowObservers: [NSObjectProtocol] = []
     private var isApplyingSizing = false
     private var isSizingScheduled = false
+    /// The part of the window's screen that the menu bar and the Dock leave free. Tests give a smaller one.
+    var visibleFrame: (NSWindow) -> NSRect? = { $0.screen?.visibleFrame }
 
     init(sizing: FluidWindowSizing) {
         self.sizing = sizing
@@ -119,8 +121,7 @@ final class FluidWindowSizingNSView: NSView {
         self.isApplyingSizing = true
         defer { self.isApplyingSizing = false }
 
-        // The part of the window's screen that the menu bar and the Dock leave free.
-        let visible = window.screen?.visibleFrame
+        let visible = self.visibleFrame(window)
         let minSize = self.sizing.minSize(fitting: visible?.size)
         if window.minSize != minSize { window.minSize = minSize }
         let maximumSize = self.sizing.maximumSize ?? NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)

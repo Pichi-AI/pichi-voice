@@ -12,12 +12,12 @@ actor PichiTranscriptPrivacyModelStore {
     private let download: Download
     private var installation: Task<URL, Error>?
 
-    init(directory: URL? = nil, download: @escaping Download = { source, maximumBytes, progress in
+    init(directory: URL? = nil, appFolder: URL? = nil, download: @escaping Download = { source, maximumBytes, progress in
         try await PichiStagedModelDirectory.download(source, maximumBytes: maximumBytes, progress: progress)
     }) {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let namespace = Bundle.main.bundleIdentifier ?? "ai.pichi.voice"
-        self.appFolder = support.appendingPathComponent(namespace, isDirectory: true)
+        self.appFolder = appFolder ?? support.appendingPathComponent(namespace, isDirectory: true)
         self.root = directory ?? self.appFolder.appendingPathComponent("Models/TextPrivacy", isDirectory: true)
         self.download = download
     }
