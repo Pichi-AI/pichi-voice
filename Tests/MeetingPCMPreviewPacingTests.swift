@@ -33,17 +33,26 @@ struct MeetingPCMPreviewPacingTests {
 
         // Seconds of work and of sound in consecutive windows of an iPad recording: speaker analysis fell on a second of
         // silence, and the phrase of twelve seconds after it was shown only when it had ended.
-        var visit = MeetingPCMPreviewPacing()
+        var visit = MeetingPCMPreviewPacing(judgedAudioSeconds: 10)
         for (compute, audio) in [(1.446, 9.506), (0.18, 1.381), (0.12, 0.908), (0.4, 0.908), (2.199, 0.908), (3.916, 11.795)] {
             visit.record(computeSeconds: compute, audioSeconds: audio)
             try require(visit.permitsIntermediateObservations, "One heavy second of silence must not silence the next phrase")
         }
-        var overloaded = MeetingPCMPreviewPacing()
+        var overloaded = MeetingPCMPreviewPacing(judgedAudioSeconds: 10)
         for _ in 0..<20 { overloaded.record(computeSeconds: 0.7, audioSeconds: 1) }
         try require(!overloaded.permitsIntermediateObservations, "Short windows that stay heavy still give way")
         for _ in 0..<20 { overloaded.record(computeSeconds: 0.3, audioSeconds: 1) }
         try require(overloaded.permitsIntermediateObservations, "Live text returns once the load has been light for a while")
         print("PASS load judged over ten seconds of sound")
+
+        // The Mac, where this check runs, judges every window by itself as before.
+        var mac = MeetingPCMPreviewPacing()
+        mac.record(computeSeconds: 0.1, audioSeconds: 12)
+        mac.record(computeSeconds: 0.7, audioSeconds: 1)
+        try require(!mac.permitsIntermediateObservations, "One heavy window gives way at once")
+        mac.record(computeSeconds: 0.3, audioSeconds: 1)
+        try require(mac.permitsIntermediateObservations, "One light window brings the live text back at once")
+        print("PASS every window judged by itself on macOS")
 
         pacing.record(computeSeconds: 0.1, audioSeconds: 20,
             chargedPendingFrames: 36 * 16_000, maximumPendingFrames: 60 * 16_000)

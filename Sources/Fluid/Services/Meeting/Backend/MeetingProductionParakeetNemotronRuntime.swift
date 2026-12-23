@@ -52,10 +52,18 @@ nonisolated struct MeetingPCMPreviewPacing {
     private var recentAudio: TimeInterval
     private var recentCompute: TimeInterval = 0
 
+    /// Zero judges every window by itself, as macOS does.
+    #if os(iOS)
+    static let platformJudgedAudioSeconds: TimeInterval = 10
+    #else
+    static let platformJudgedAudioSeconds: TimeInterval = 0
+    #endif
+
     /// Speaker analysis runs about once in ten seconds, and its work is charged to whichever window is open then, often
-    /// a single second of silence. The load is judged over ten seconds of sound: judged by that one window alone it
-    /// would take the live text away from the whole phrase that follows. A window of ten seconds or more stands alone.
-    init(judgedAudioSeconds: TimeInterval = 10) {
+    /// a single second of silence. On iPhone and iPad the load is judged over ten seconds of sound: judged by that one
+    /// window alone it would take the live text away from the whole phrase that follows. A window of ten seconds or more
+    /// stands alone.
+    init(judgedAudioSeconds: TimeInterval = Self.platformJudgedAudioSeconds) {
         self.judgedAudioSeconds = judgedAudioSeconds
         self.recentAudio = judgedAudioSeconds
     }
@@ -72,7 +80,7 @@ nonisolated struct MeetingPCMPreviewPacing {
         // Match the compute hysteresis: shed repeated prefixes before the admission ceiling,
         // and restore them only after both processing and the charged queue have headroom.
         let pressure = maximumPendingFrames.map { Double(chargedPendingFrames) / Double($0) } ?? 0
-        let kept = max(0, 1 - audioSeconds / self.judgedAudioSeconds)
+        let kept = self.judgedAudioSeconds > 0 ? max(0, 1 - audioSeconds / self.judgedAudioSeconds) : 0
         self.recentAudio = self.recentAudio * kept + audioSeconds
         self.recentCompute = self.recentCompute * kept + computeSeconds
         if self.permitsIntermediateObservations, self.recentCompute * 5 >= self.recentAudio * 3 || pressure >= 0.6 {
