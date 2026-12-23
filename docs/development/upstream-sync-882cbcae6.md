@@ -69,6 +69,7 @@ Commits on the branch, first parent order:
 | `d0619faef` to `9fdfcb7ed` | Corrections after the first tests and pictures of the merged tree (section 5) |
 | `01c5c860f`, `e69552210` | The filters beside the title of a model page stay whole; menus open in the current theme and language (section 9) |
 | `843cf0e18` | Merge of `main` at `6641d642a` (section 4) |
+| `dac778342` | Two rows of the Settings window (section 5) |
 
 ## 3. Owner decisions
 
@@ -230,6 +231,8 @@ The parent sized its pages for English words, and two of Pichi's cards kept thei
 | --- | --- |
 | Shortcuts | A field without a shortcut uses its whole width, "Auto-send" stands uncut over its switch, the basic cleanup has a shorter Russian name |
 | Model picker | The filters beside the title keep their full width once the line fits. The stack shared the room equally between title and filters and cut a Russian caption that had room |
+| Settings, Accessibility card | The Russian caption of the button was cut. It is "Открыть настройки" now, as on the microphone card, and the step below it has the same words |
+| Settings, Audio | The output menu ends at the right edge of its row. The parent's stood in the middle of its fixed frame |
 | Dictionary | The number of words has Russian plural forms. The counts of spoken formatting go below the title where they do not fit beside it |
 | Overlay | The five looks have Russian names |
 | Edit Mode | Shorter Russian invitations |
