@@ -607,14 +607,10 @@ struct MeetingResultCanvas: View {
     @State private var documentSection: MeetingDocumentSection = .transcript
     @ObservedObject private var appServices = AppServices.shared
 
+    /// A meeting whose summary is being written opens on it. From there every section is free to read.
     static func visibleDocumentSection(selected: MeetingDocumentSection, sessionID: MeetingSessionID,
                                        activeSummarySessionID: MeetingSessionID?) -> MeetingDocumentSection {
         activeSummarySessionID == sessionID ? .summary : selected
-    }
-
-    private var visibleDocumentSection: MeetingDocumentSection {
-        Self.visibleDocumentSection(selected: self.documentSection, sessionID: self.session.id,
-                                    activeSummarySessionID: self.appServices.activeMeetingSummarySession?.id)
     }
 
     @State private var isTitleScrolledOff = false
@@ -672,17 +668,21 @@ struct MeetingResultCanvas: View {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                     self.documentHeader(hasText: pageCount > 0, protectsDraft: protectsDraft)
                         .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).maxY < 0 } action: { self.isTitleScrolledOff = $0 }
-                    MeetingDocumentTabs(selection: Binding(get: { self.visibleDocumentSection }, set: { self.documentSection = $0 }))
+                    MeetingDocumentTabs(selection: self.$documentSection)
                 }
 
-                switch self.visibleDocumentSection {
+                switch self.documentSection {
                 case .summary:
-                    MeetingSummaryWorkflowView(session: self.session, asrService: self.summaryASRService, isQuiescent: self.isAvailable)
+                    MeetingSummaryWorkflowView(session: self.session, asrService: self.summaryASRService,
+                                               isQuiescent: self.isAvailable && MeetingSummaryActivityCoordinator.shared.selectionLock == nil)
                         .id(self.session.id)
                 case .notes:
                     MeetingNotesPane(notes: self.notes, minHeight: 320)
                         .accessibilityIdentifier("meeting-result-notes")
                 case .transcript, .captions:
+                    if MeetingMissingSpeakersNotice.applies(to: self.session) {
+                        MeetingMissingSpeakersNotice(identify: self.canRedoTranscript ? { self.chooseRedo() } : nil)
+                    }
                     if let warning = self.session.microphoneEchoWarning {
                         MeetingAudioTranscriptNotice(
                             text: "Some audio may have an echo.",
@@ -754,7 +754,7 @@ struct MeetingResultCanvas: View {
         let document = VStack(spacing: 0) {
             scroller.id(pageIndex)
             if self.playback.activeSegmentID != nil || self.playback.errorMessage != nil, !self.isShowingAssignSpeakers { self.playerBar }
-            if self.visibleDocumentSection == .transcript, pageCount > 1 {
+            if self.documentSection == .transcript, pageCount > 1 {
                 FluidHairline()
                 HStack(spacing: self.theme.metrics.spacing.lg) {
                     Button(AppLocalization.text("Back")) {
@@ -777,11 +777,7 @@ struct MeetingResultCanvas: View {
         // Separate the document and modifier chains to bound SwiftUI type checking.
         let lifecycle = document.id(self.session.id)
             .onAppear {
-                self.documentSection = self.visibleDocumentSection
                 self.refreshUndoRegistration()
-            }
-            .onChange(of: self.appServices.activeMeetingSummarySession?.id) { _, _ in
-                self.documentSection = self.visibleDocumentSection
             }
             .onDisappear {
                 self.playback.stop()
@@ -878,7 +874,7 @@ struct MeetingResultCanvas: View {
             self.documentSection = Self.visibleDocumentSection(
                 selected: self.resumesSummary ? .summary : self.resumesNotes ? .notes : .transcript,
                 sessionID: self.session.id,
-                activeSummarySessionID: self.appServices.activeMeetingSummarySession?.id
+                activeSummarySessionID: self.isBeingSummarized ? self.session.id : nil
             )
             self.copied = false
             self.showsProbableEchoes = false
@@ -1038,6 +1034,15 @@ struct MeetingResultCanvas: View {
         return AppLocalization.format("%lld speakers found. Above %lld, labels are less reliable: one person may show up twice, or two people as one.", speakerCount, self.reliableSpeakerLimit)
     }
 
+    private var canRedoTranscript: Bool {
+        self.onRetranscribe != nil && (self.canRetranscribe ?? self.isQuiescent) && self.session.hasRetryableAudio && !self.isRetranscribing
+    }
+
+    private func chooseRedo() {
+        self.retranscriptionLanguageCode = self.session.languageCode
+        self.isChoosingRetranscriptionLanguage = true
+    }
+
     private func speakerAccuracyNoteView(_ note: String, speakerCount: Int) -> some View {
         Label {
             Text(note).fixedSize(horizontal: false, vertical: true)
@@ -1139,11 +1144,8 @@ struct MeetingResultCanvas: View {
             if let autoGenerateTitle = self.autoGenerateTitleAction {
                 autoGenerateTitle.button
             }
-            Button("Redo transcript…", systemImage: "arrow.clockwise") {
-                self.retranscriptionLanguageCode = self.session.languageCode
-                self.isChoosingRetranscriptionLanguage = true
-            }
-            .disabled(self.onRetranscribe == nil || !(self.canRetranscribe ?? self.isQuiescent) || !self.session.hasRetryableAudio || self.isRetranscribing)
+            Button("Redo transcript…", systemImage: "arrow.clockwise") { self.chooseRedo() }
+                .disabled(!self.canRedoTranscript)
             Button("Undo correction", systemImage: "arrow.uturn.backward") { Task { _ = await self.undoCorrection() } }
                 .disabled(!self.canUndo || !self.isEditEnabled || self.editedParagraphID != nil)
             if self.hasEchoSegments {
@@ -1186,7 +1188,13 @@ struct MeetingResultCanvas: View {
     var isRenameEnabled: Bool { self.canRename ?? self.isQuiescent }
     /// Nothing else is working on this meeting right now.
     private var isAvailable: Bool { self.canEdit ?? self.isQuiescent }
-    var isEditEnabled: Bool { self.isAvailable && !self.isWaiting }
+    var isEditEnabled: Bool { self.isAvailable && !self.isWaiting && !self.isBeingSummarized }
+    /// A correction would outdate the summary while it is written. Reading and listening go on.
+    private var isBeingSummarized: Bool {
+        let templates = self.appServices.meetingSummaryGeneration
+        return self.appServices.activeMeetingSummarySession?.id == self.session.id
+            || (templates.isRunning && templates.request?.sessionID == self.session.id)
+    }
 
     private var canRegisterUndo: Bool {
         self.canUndo && self.isEditEnabled && self.documentSection == .transcript

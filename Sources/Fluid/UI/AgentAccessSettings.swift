@@ -38,7 +38,7 @@ struct AgentAccessSettings: View {
         if self.isPrivateProfile { return "Recordings of an account profile are never open to agents." }
         return PichiAgentRecordKind.allCases.contains(where: self.settings.isOpenToAgents)
             ? "Agents can only read. What an agent reads is sent to its developer."
-            : "Nothing is open yet: agents you connect can read only what you turn on here."
+            : "Nothing is open yet: agents you connect can read only what you turn on here. What an agent reads is sent to its developer."
     }
 
     private func isOpen(_ kind: PichiAgentRecordKind) -> Binding<Bool> {

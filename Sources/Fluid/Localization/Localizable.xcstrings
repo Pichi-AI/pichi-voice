@@ -21127,23 +21127,6 @@
         }
       }
     },
-    "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. Local Ollama context is limited to 16K; more time does not guarantee better quality. Speech recognition is paused until processing finishes or is cancelled.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. Local Ollama context is limited to 16K; more time does not guarantee better quality. Speech recognition is paused until processing finishes or is cancelled."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Расширенный режим даёт модели больше токенов и времени. Рассуждение использует настройки модели в разделе «Провайдеры ИИ». Контекст локальной Ollama ограничен 16K. Дополнительное время не гарантирует лучшее качество. Распознавание речи приостановлено до завершения или отмены обработки."
-          }
-        }
-      }
-    },
     "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. More time does not guarantee better quality.": {
       "extractionState": "manual",
       "localizations": {
@@ -25245,6 +25228,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Определять участников по голосу"
+          }
+        }
+      }
+    },
+    "Identify speakers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Identify speakers"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Определить участников"
           }
         }
       }
@@ -39089,23 +39089,6 @@
         }
       }
     },
-    "Processing continues while you use other screens in this app. Dictation is temporarily unavailable. Return to this meeting to cancel. Keep the app open.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Processing continues while you use other screens in this app. Dictation is temporarily unavailable. Return to this meeting to cancel. Keep the app open."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Обработка продолжается при переходе на другие экраны приложения. Диктовка временно недоступна. Чтобы отменить обработку, вернитесь к этой встрече. Не закрывайте приложение."
-          }
-        }
-      }
-    },
     "Processing continues while you use other screens in this app. Dictation keeps working. Return to this meeting to cancel. Keep the app open.": {
       "extractionState": "manual",
       "localizations": {
@@ -48081,6 +48064,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Участники"
+          }
+        }
+      }
+    },
+    "Speakers are not identified in this recording.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speakers are not identified in this recording."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Участники в этой записи не определены."
           }
         }
       }
@@ -72275,23 +72275,6 @@
         }
       }
     },
-    "Finish or cancel the summary before returning to your meetings": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Finish or cancel the summary before returning to your meetings"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Завершите или отмените подготовку итогов перед возвратом к встречам"
-          }
-        }
-      }
-    },
     "New recording": {
       "extractionState": "manual",
       "localizations": {
@@ -75151,19 +75134,19 @@
         }
       }
     },
-    "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in Speech & AI. Local Ollama context is limited to 16K; more time does not guarantee better quality. Speech recognition is paused until processing finishes or is cancelled.": {
+    "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in Speech & AI. Local Ollama context is limited to 16K; more time does not guarantee better quality.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in Speech & AI. Local Ollama context is limited to 16K; more time does not guarantee better quality. Speech recognition is paused until processing finishes or is cancelled."
+            "value": "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in Speech & AI. Local Ollama context is limited to 16K; more time does not guarantee better quality."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Расширенный режим даёт модели больше токенов и времени. Рассуждение использует настройки модели в разделе «Речь и ИИ». Контекст локальной Ollama ограничен 16K. Дополнительное время не гарантирует лучшее качество. Распознавание речи приостановлено до завершения или отмены обработки."
+            "value": "Расширенный режим даёт модели больше токенов и времени. Рассуждение использует настройки модели в разделе «Речь и ИИ». Контекст локальной Ollama ограничен 16K. Дополнительное время не гарантирует лучшее качество."
           }
         }
       }
@@ -85254,19 +85237,19 @@
         }
       }
     },
-    "Nothing is open yet: agents you connect can read only what you turn on here.": {
+    "Nothing is open yet: agents you connect can read only what you turn on here. What an agent reads is sent to its developer.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nothing is open yet: agents you connect can read only what you turn on here."
+            "value": "Nothing is open yet: agents you connect can read only what you turn on here. What an agent reads is sent to its developer."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Пока ничего не открыто: подключённые агенты прочитают только то, что вы здесь включите."
+            "value": "Пока ничего не открыто: подключённые агенты прочитают только то, что вы здесь включите. Прочитанное отправляется разработчику агента."
           }
         }
       }

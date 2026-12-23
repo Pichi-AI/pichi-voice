@@ -329,77 +329,42 @@ final class MeetingSummaryInputTests: XCTestCase {
 
 @MainActor
 final class MeetingSummaryActivityTests: XCTestCase {
-    private final class Activity: ASRActivityLeasing {
-        var active: ASRActivityLease?
-        var handoffs = 0
-        var handbacks = 0
-        var onHandback: (() -> Void)?
-        var preparationError: Error?
-        func acquireExclusiveActivity(_ activity: ASRExclusiveActivity) throws -> ASRActivityLease {
-            if let active { throw ASRActivityError.activityInProgress(active.activity) }
-            let lease = ASRActivityLease(id: UUID(), activity: activity)
-            self.active = lease
-            return lease
-        }
-
-        func releaseExclusiveActivity(_ lease: ASRActivityLease) {
-            if self.active == lease { self.active = nil }
-        }
-
-        func prepareMeetingAudioHandoff(_: ASRActivityLease) async throws {
-            self.handoffs += 1
-            if let preparationError { throw preparationError }
-        }
-
-        func completeMeetingAudioHandback(_ lease: ASRActivityLease) async {
-            self.onHandback?()
-            self.handbacks += 1
-            self.releaseExclusiveActivity(lease)
-        }
-    }
-
-    func testSummaryClosesAdmissionAndJoinsOptionalWorkBeforeAcquiringAudio() async throws {
+    func testSummaryClosesAdmissionAndJoinsOptionalWorkBeforeItStarts() async throws {
         let gate = MeetingSummaryActivityCoordinator(isMeetingActive: { false })
-        let activity = Activity()
         let draining = expectation(description: "Optional work cancellation is joining")
         var resume: CheckedContinuation<Void, Never>?
         _ = try XCTUnwrap(gate.beginOptionalProcessing(cancelAndJoin: {
             draining.fulfill()
             await withCheckedContinuation { resume = $0 }
         }))
-        let pending = Task { try await gate.withSummary(activity: activity) { XCTFail("Cancelled summary must not start") } }
+        let pending = Task { try await gate.withSummary { XCTFail("Cancelled summary must not start") } }
         await fulfillment(of: [draining], timeout: 5)
         XCTAssertTrue(gate.isProcessing)
-        XCTAssertNil(activity.active, "No audio or model handoff is allowed before optional work drains")
-        XCTAssertEqual(activity.handoffs, 0)
         XCTAssertNil(gate.beginProcessing(), "New ordinary work cannot enter while cancellation is joining")
         XCTAssertNil(gate.beginOptionalProcessing(cancelAndJoin: {}))
         pending.cancel()
         resume?.resume()
         do { try await pending.value; XCTFail("Cancelled summary cannot succeed") } catch { XCTAssertTrue(error is CancellationError) }
         XCTAssertFalse(gate.isProcessing)
-        XCTAssertNil(activity.active)
         XCTAssertNotNil(gate.beginProcessing(), "Joined cancellation eventually restores ordinary admission")
     }
 
     func testOptionalPreemptionCannotCancelOrUnlockOrdinaryProcessing() async throws {
         let gate = MeetingSummaryActivityCoordinator(isMeetingActive: { false })
-        let activity = Activity()
         let ordinary = try XCTUnwrap(gate.beginProcessing())
         var optionalWasCancelled = false
         _ = try XCTUnwrap(gate.beginOptionalProcessing(cancelAndJoin: { optionalWasCancelled = true }))
         do {
-            try await gate.withSummary(activity: activity) { XCTFail("Ordinary processing still owns admission") }
+            try await gate.withSummary { XCTFail("Ordinary processing still owns admission") }
             XCTFail("An ordinary processing token must still block summary")
         } catch { XCTAssertTrue(error is MeetingModelResidencyError) }
         XCTAssertTrue(optionalWasCancelled)
         XCTAssertTrue(gate.isProcessing)
-        XCTAssertEqual(activity.handoffs, 0)
-        XCTAssertNil(activity.active)
         gate.endProcessing(ordinary)
         XCTAssertFalse(gate.isProcessing)
-        try await gate.withSummary(activity: activity) {}
-        XCTAssertEqual(activity.handbacks, 1)
+        var started = false
+        try await gate.withSummary { started = true }
+        XCTAssertTrue(started)
     }
 
     func testProcessingBlocksSummaryAndStaleReleaseCannotUnlock() async throws {

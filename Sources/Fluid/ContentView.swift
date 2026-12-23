@@ -2942,6 +2942,7 @@ struct ContentView: View {
             summaryActivity = token
         }
         defer { if let summaryActivity { MeetingSummaryActivityCoordinator.shared.endProcessing(summaryActivity) } }
+        guard !MeetingSummaryActivityCoordinator.shared.isSummarizing(onServer: derivedBaseURL) else { throw MeetingModelResidencyError.busy }
         let usePrivateAIProvider = !(stopSnapshot?.hasCustomPrompt ?? (overrideSystemPrompt != nil)) &&
             isDictationCall &&
             (isPrivateAIProvider || PrivateAIIntegrationService.shouldHandleDictation(model: derivedSelectedModel))

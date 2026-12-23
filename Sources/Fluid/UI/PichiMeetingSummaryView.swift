@@ -3,7 +3,6 @@ import SwiftUI
 
 struct PichiMeetingSummaryView: View {
     var session: MeetingSession?
-    var asrService: ASRService?
     var isQuiescent: Bool
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var interfaceLocale
@@ -12,9 +11,8 @@ struct PichiMeetingSummaryView: View {
     @ObservedObject private var settings = SettingsStore.shared
     @State private var showingConfiguration = false
 
-    init(session: MeetingSession?, asrService: ASRService?, isQuiescent: Bool) {
+    init(session: MeetingSession?, isQuiescent: Bool) {
         self.session = session
-        self.asrService = asrService
         self.isQuiescent = isQuiescent
         self.controller = AppServices.shared.meetingSummaryController(for: session?.id)
     }
@@ -71,8 +69,7 @@ struct PichiMeetingSummaryView: View {
                 } else {
                     Button(AppLocalization.text(self.controller.document == nil ? "Generate summary" : "Regenerate")) {
                         guard let session = self.session, let config = self.requestConfiguration else { return }
-                        self.controller.summarize(session: session, configuration: config,
-                                                  asr: self.asrService ?? AppServices.shared.asr)
+                        self.controller.summarize(session: session, configuration: config)
                     }
                     .fluidAction(.primary)
                     .disabled(!self.canGenerate)

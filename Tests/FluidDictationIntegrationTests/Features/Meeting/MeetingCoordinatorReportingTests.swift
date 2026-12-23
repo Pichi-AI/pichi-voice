@@ -916,15 +916,17 @@ private final class ReportingArbiter: MeetingAudioActivityArbitrating {
     func release(_ lease: MeetingAudioActivityLease) async {}
 }
 
-private actor ReportingSaveFailingStore: MeetingSessionStoring {
+actor ReportingSaveFailingStore: MeetingSessionStoring {
     private let inner: MeetingSessionStore
     private let rejectsCompleted: Bool
+    private let rejectsSpeakerLabels: Bool
     private let recoverable: [MeetingSession]?
     private var failsNextSave = false
 
-    init(inner: MeetingSessionStore, rejectsCompleted: Bool = false, recoverable: [MeetingSession]? = nil) {
+    init(inner: MeetingSessionStore, rejectsCompleted: Bool = false, rejectsSpeakerLabels: Bool = false, recoverable: [MeetingSession]? = nil) {
         self.inner = inner
         self.rejectsCompleted = rejectsCompleted
+        self.rejectsSpeakerLabels = rejectsSpeakerLabels
         self.recoverable = recoverable
     }
 
@@ -932,7 +934,8 @@ private actor ReportingSaveFailingStore: MeetingSessionStoring {
 
     func create(_ session: MeetingSession) async throws { try await self.inner.create(session) }
     func save(_ session: MeetingSession) async throws {
-        if self.failsNextSave || (self.rejectsCompleted && session.state == .completed) {
+        if self.failsNextSave || (self.rejectsCompleted && session.state == .completed)
+            || (self.rejectsSpeakerLabels && session.speakerLabelsEnabled == true) {
             self.failsNextSave = false
             throw CocoaError(.fileWriteUnknown)
         }

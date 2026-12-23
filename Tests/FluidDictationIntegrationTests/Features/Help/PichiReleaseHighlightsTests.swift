@@ -187,7 +187,8 @@ final class PichiReleaseHighlightsTests: XCTestCase {
             let cards = release.features(for: locale)
             XCTAssertEqual(cards.map(\.preview), [.wordPlayback, .savedCorrection, .agentAccess])
             XCTAssertEqual(cards.map(\.destination), [.meetings, .dictionary, .agents])
-            XCTAssertTrue(String(cards[2].detail.characters).contains(AppLocalization.text("AI Agents", locale: locale)), "\(language): the card names the page as the app does")
+            XCTAssertTrue(String(cards[2].title.characters).localizedCaseInsensitiveContains(AppLocalization.text("AI Agents", locale: locale)),
+                          "\(language): the card names the page as the app does")
             XCTAssertFalse(cards.contains { $0.title.characters.isEmpty || $0.detail.characters.isEmpty })
             // The picture marks the word that plays, so the sentence must hold it in this language too.
             XCTAssertTrue(AppLocalization.text("I’ll share the numbers first.", locale: locale).contains(AppLocalization.text("numbers", locale: locale)), language)

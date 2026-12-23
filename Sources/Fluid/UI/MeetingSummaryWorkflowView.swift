@@ -71,7 +71,7 @@ struct MeetingSummaryWorkflowView: View {
                     .accessibilityIdentifier("meeting-summary-workflow")
                     switch self.presentedWorkflow {
                     case .grounded:
-                        PichiMeetingSummaryView(session: self.session, asrService: self.asrService, isQuiescent: self.isQuiescent)
+                        PichiMeetingSummaryView(session: self.session, isQuiescent: self.isQuiescent)
                     case .templates:
                         MeetingSummaryView(session: self.session, asrService: self.asrService,
                                            isQuiescent: self.isQuiescent, controller: self.templateController)

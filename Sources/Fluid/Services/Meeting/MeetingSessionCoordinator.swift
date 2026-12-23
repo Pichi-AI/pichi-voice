@@ -1798,6 +1798,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         session.automaticTitle = inputSession.automaticTitle
         session.generatedTitle = inputSession.generatedTitle
         session.speakers = inputSession.speakers
+        session.speakerLabelsEnabled = inputSession.speakerLabelsEnabled
         session.transcriptSegments = inputSession.transcriptSegments
         session.postProcessing = inputSession.postProcessing
         session.transcriptCoverageGaps = inputSession.transcriptCoverageGaps
@@ -3832,6 +3833,16 @@ final class MeetingSessionCoordinator: ObservableObject {
             let sessionDirectory = try await self.store.sessionDirectory(for: session.id)
             var processingSession = session
             processingSession.languageCode = requestedLanguageCode ?? session.languageCode
+            // A recording saved without participants gets them when it is processed again. Until the new
+            // transcript is saved, the stored one keeps saying that it has none.
+            if requestedLanguageCode != nil, session.speakerLabelsEnabled == false, self.settings.meetingSpeakerLabelsEnabled,
+               CPUArchitecture.isAppleSilicon {
+                processingSession.speakerLabelsEnabled = true
+                // Recognized anew with the current model: the files the recording used may be gone by now.
+                processingSession.recordingBackendID = nil
+                processingSession.recordingASRModel = nil
+                processingSession.recordingASRArtifactFingerprint = nil
+            }
             var result = try await MeetingModelContext.$deliversResultFirst.withValue(true) {
                 try await self.processing.process(
                     session: processingSession,
@@ -3851,6 +3862,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             // withheld other captured frames. A later explicit file retry has fresh coverage.
             if liveCoverageIncomplete { result.isComplete = false }
             session.languageCode = processingSession.languageCode
+            session.speakerLabelsEnabled = processingSession.speakerLabelsEnabled
             var completedAttempt = result.attempt
             if requestedLanguageCode != nil { completedAttempt.languageCode = processingSession.languageCode }
             completedAttempt.retainedTranscriptLanguageCode = nil
