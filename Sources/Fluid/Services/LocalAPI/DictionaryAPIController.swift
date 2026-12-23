@@ -133,10 +133,12 @@ struct DictionaryAPIController: LocalAPIRouteHandler {
             let payload = try LocalAPI.decoder.decode(ReplacementWriteRequest.self, from: request.body)
             let incoming = try self.replacementEntries(from: payload)
 
-            var stored = payload.mode == .replace ? [] : SettingsStore.shared.customDictionaryEntries
+            let previous = SettingsStore.shared.customDictionaryEntries
+            var stored = payload.mode == .replace ? [] : previous
             var incomingEntries: [SettingsStore.CustomDictionaryEntry] = []
             for entry in incoming {
-                let normalized = Self.storeEntry(from: entry)
+                let incomingEntry = Self.storeEntry(from: entry)
+                let normalized = entry.id == nil ? DictionaryTransferService.retainingIdentity(incomingEntry, in: previous) : incomingEntry
                 guard !normalized.triggers.isEmpty,
                       !SettingsStore.CustomDictionaryEntry.sanitizedReplacement(normalized.replacement).isEmpty
                 else {

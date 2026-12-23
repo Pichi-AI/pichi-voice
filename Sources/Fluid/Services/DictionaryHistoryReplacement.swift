@@ -45,13 +45,13 @@ extension TranscriptionHistoryEntry {
     func rejectedDictionaryReplacement(at range: NSRange, replacement: String) -> DictionaryHistoryReplacement? {
         guard let original = self.originalSourceRange(for: range) else { return nil }
         return self.dictionaryReplacements.first { $0.range == original &&
-            DictionaryCorrectionEditPolicy.feedbackIdentity($0.label) != DictionaryCorrectionEditPolicy.feedbackIdentity(replacement) }
+            DictionaryCorrectionEditPolicy.rejects($0.label, replacedWith: replacement) }
     }
     func rejectionRemainsValid(_ replacementID: UUID) -> Bool {
         guard let hit = self.dictionaryReplacements.first(where: { $0.id == replacementID }) else { return false }
         return self.sourceFragments.contains { fragment in
             return fragment.originalRange == hit.range && fragment.isValid(in: self.sourceTranscriptText) &&
-                DictionaryCorrectionEditPolicy.feedbackIdentity(fragment.text) != DictionaryCorrectionEditPolicy.feedbackIdentity(hit.label)
+                DictionaryCorrectionEditPolicy.rejects(hit.label, replacedWith: fragment.text)
         }
     }
     /// Manual edits supersede only the overlapping substitution, preserving all

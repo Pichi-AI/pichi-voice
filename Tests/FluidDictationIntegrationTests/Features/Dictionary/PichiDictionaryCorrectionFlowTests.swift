@@ -512,5 +512,74 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
         XCTAssertEqual(self.field.value, "Pich Pich")
         XCTAssertTrue(self.entries.isEmpty)
     }
+
+    func testExplicitEditorAndTrainingOnlyConfirmTheSavedSpellings() async throws {
+        let word = SettingsStore.CustomDictionaryEntry(triggers: ["пиччи", "пичии", "пиччч"], replacement: "Pichi")
+        let other = SettingsStore.CustomDictionaryEntry(triggers: ["ране"], replacement: "Zynoro")
+        let root = self.directory
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "Rejections-" + root.lastPathComponent))
+        defer { defaults.removePersistentDomain(forName: "Rejections-" + root.lastPathComponent) }
+        let store = DictionaryTextRejectionStore(defaults: defaults)
+        let service = DictionaryRejectionService(negatives: DictionaryNegativeExampleStore(url: root.appendingPathComponent("negative.plist"), collectionEnabled: { true }),
+            profiles: { [] },
+            entries: { [word, other] },
+            textRejections: store,
+            enabled: { true })
+        for entry in [word, other] {
+            for alias in entry.triggers { XCTAssertTrue(store.remember(entryID: entry.id, label: entry.replacement, heard: alias)) }
+        }
+        let aliases = DictionaryTrainingSpellingPolicy.confirmed(accepted: word.triggers,
+            attempts: ["ПИЧЧИ"],
+            manual: ["пиччч"])
+        XCTAssertTrue(service.confirm(word, spellings: aliases))
+        XCTAssertFalse(store.rejects(entryID: word.id, label: word.replacement, heard: "пиччи"))
+        XCTAssertFalse(store.rejects(entryID: word.id, label: word.replacement, heard: "пиччч"))
+        XCTAssertTrue(store.rejects(entryID: word.id, label: word.replacement, heard: "пичии"))
+        XCTAssertFalse(service.confirm(word, spellings: []))
+        XCTAssertFalse(service.confirm(.init(triggers: word.triggers, replacement: word.replacement), spellings: word.triggers))
+        XCTAssertTrue(service.confirm(word, spellings: word.triggers))
+        XCTAssertFalse(store.rejects(entryID: word.id, label: word.replacement, heard: "пичии"))
+        XCTAssertTrue(store.rejects(entryID: other.id, label: other.replacement, heard: "ране"))
+        let hit = DictionaryHistoryReplacement(id: UUID(), entryID: word.id, label: word.replacement,
+            heard: "previous", location: 0, length: 5, kind: .textRule, ruleInput: "пиччи")
+        let job = try XCTUnwrap(service.enqueue(hit, corrected: "other", profile: PrivateProfileStorage.current))
+        XCTAssertTrue(service.confirm(word, spellings: ["пиччи"]))
+        let saved = await job.value
+        XCTAssertFalse(saved)
+        XCTAssertFalse(store.rejects(entryID: word.id, label: word.replacement, heard: "пиччи"))
+        let retained = await service.remember(hit, corrected: "Pichi Voice", profile: PrivateProfileStorage.current)
+        XCTAssertFalse(retained)
+        await service.prepareForPrivateProfileTransition()
+    }
+
+    func testImportAndAPISyncDoNotRestoreRejectedSpelling() async throws {
+        let word = SettingsStore.CustomDictionaryEntry(triggers: ["пиччи"], replacement: "Pichi")
+        let prefs = PrivateProfileDefaults.shared
+        let key = "DictionaryRejectedSpellingsV1", previous = prefs.data(forKey: key)
+        defer { prefs.set(previous, forKey: key) }
+        let store = DictionaryTextRejectionStore.shared
+        XCTAssertTrue(store.remember(entryID: word.id, label: word.replacement, heard: "пиччи"))
+        let doc = DictionaryTransferDocument(replacements: [.init(from: word.triggers, to: word.replacement)], customWords: [])
+        for mode in [DictionaryTransferImportMode.merge, .replace] {
+            let state = try DictionaryTransferService.importState(document: doc,
+                mode: mode,
+                currentReplacements: [word],
+                currentCustomWords: [])
+            SettingsStore.shared.customDictionaryEntries = state.replacements
+            ASRService.invalidateDictionaryCache()
+            XCTAssertEqual(self.entries, [word])
+            XCTAssertEqual(ASRService.applyCustomDictionary("пиччи"), "пиччи")
+        }
+        let body = Data(#"{"mode":"replace","entries":[{"triggers":["пиччи"],"replacement":"Pichi"}]}"#.utf8)
+        let response = await DictionaryAPIController().handle(.init(method: "POST",
+            path: "/v1/dictionary/replacements",
+            query: [:],
+            headers: ["content-type": "application/json"],
+            body: body))
+        XCTAssertEqual(response.status, 200)
+        XCTAssertEqual(self.entries, [word])
+        XCTAssertTrue(store.rejects(entryID: word.id, label: word.replacement, heard: "пиччи"))
+        XCTAssertEqual(ASRService.applyCustomDictionary("пиччи"), "пиччи")
+    }
 }
 #endif

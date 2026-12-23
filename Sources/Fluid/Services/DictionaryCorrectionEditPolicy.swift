@@ -137,6 +137,12 @@ nonisolated enum DictionaryCorrectionEditPolicy {
 /// Correcting one spoken occurrence does not authorize replacing that spelling
 /// everywhere. Acoustic correction handoffs require an explicit text-rule choice.
 nonisolated enum DictionaryTrainingSpellingPolicy {
+    /// A list prefilled from the dictionary is not itself a training attempt.
+    static func confirmed(accepted: [String], attempts: [String], manual: Set<String>) -> [String] {
+        let chosen = Set((attempts + Array(manual)).map(DictionaryCorrectionEditPolicy.feedbackIdentity))
+        return accepted.filter { chosen.contains(DictionaryCorrectionEditPolicy.feedbackIdentity($0)) }
+    }
+
     static func exactTriggers(accepted: [String], manuallyConfirmed: Set<String>, acousticCorrection: Bool) -> [String] {
         guard acousticCorrection else { return accepted }
         return accepted.filter { manuallyConfirmed.contains($0) }

@@ -51,6 +51,7 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
     private let archiveExample: (@Sendable (DictionaryCorrectionExample) async throws -> Void)?
     private let archiveSaves: DictionaryCorrectionArchiveSaveCoordinator
     private var stopRequestedDuringStart = false
+    private var trainedSpellings = Set<String>()
     private var didStartAudioCapture = false
     private var discardCurrentCapture = false
     private var isCancelled = false
@@ -277,7 +278,7 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
 
     func addOnlyCorrection() {
         guard self.candidate.negativeCorrection == nil, self.isProfileVisible, !self.isCancelled, self.capturePhase == .idle else { return }
-        self.persist(triggers: [self.candidate.heardText])
+        self.persist(triggers: [self.candidate.heardText], confirmed: [self.candidate.heardText])
     }
 
     func confirmWrongMatch() {
@@ -342,7 +343,8 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
                 self.statusMessage = filtered.rejectionMessage
                 return
             }
-            self.persist(triggers: filtered.accepted)
+            let confirmed = self.trainedSpellings.union([self.candidate.heardText.lowercased()])
+            self.persist(triggers: filtered.accepted, confirmed: filtered.accepted.filter { confirmed.contains($0) })
         }
     }
 
@@ -526,6 +528,7 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
     }
 
     private func resetVerificationAttempts() {
+        self.trainedSpellings.removeAll()
         self.sampleCount = 0
         self.lastOutput = ""
         self.lastOutputIsCovered = false
@@ -544,6 +547,7 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
             return
         }
 
+        self.trainedSpellings.insert(detected)
         self.lastOutput = detected
         self.sampleCount = min(self.sampleCount + 1, CustomDictionaryTrainingMerge.maxSamples)
 
@@ -582,7 +586,7 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
         }
     }
 
-    private func persist(triggers: [String]) {
+    private func persist(triggers: [String], confirmed: [String]) {
         guard self.candidate.negativeCorrection == nil, self.isProfileVisible, !self.isCancelled else { return }
         self.onInteraction?()
         let currentEntries = SettingsStore.shared.customDictionaryEntries
@@ -602,13 +606,18 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
                 entry: entry, evidenceID: self.candidate.id, evidence: evidence
             )
         }
-        guard mergedEntries != currentEntries else {
+        if mergedEntries != currentEntries {
+            SettingsStore.shared.customDictionaryEntries = mergedEntries
+        }
+        let restored = mergedEntries.first {
+            !$0.caseSensitive && $0.replacement.caseInsensitiveCompare(self.intendedText) == .orderedSame
+        }.map { DictionaryRejectionService.shared.confirm($0, spellings: confirmed) } ?? false
+        guard restored || mergedEntries != currentEntries else {
             self.hasError = true
             self.statusMessage = "These spellings are already covered. No new spelling corrections were saved."
             return
         }
 
-        SettingsStore.shared.customDictionaryEntries = mergedEntries
         ASRService.invalidateDictionaryCache()
         NotificationCenter.default.post(name: .parakeetVocabularyDidChange, object: nil)
         self.archiveThenCompleteSave(title: updatedExisting ? "Dictionary Updated" : "Added to Dictionary")
