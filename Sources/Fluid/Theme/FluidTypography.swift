@@ -161,4 +161,18 @@ extension NSFont {
     }
 }
 
+#else
+extension UIFont {
+    static func fluidFont(ofSize size: CGFloat, design: Font.Design = .default, style: BrandStyle? = AppBrand.package.style) -> UIFont {
+        if let name = FluidTypography.name(for: design), let named = UIFont(name: name, size: size) { return named }
+        let nativeDesign: UIFontDescriptor.SystemDesign = switch FluidTypography.systemDesign(for: design, style: style) {
+        case .serif: .serif
+        case .rounded: .rounded
+        case .monospaced: .monospaced
+        default: .default
+        }
+        let base = UIFont.systemFont(ofSize: size)
+        return base.fontDescriptor.withDesign(nativeDesign).map { UIFont(descriptor: $0, size: size) } ?? base
+    }
+}
 #endif

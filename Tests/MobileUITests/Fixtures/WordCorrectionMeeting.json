@@ -1,0 +1,280 @@
+{
+  "schemaVersion": 1,
+  "id": "F0000000-0000-4000-8000-000000000301",
+  "title": "Синтетический приём",
+  "languageCode": "ru",
+  "mode": "inRoom",
+  "selectedMicrophone": {
+    "captureDeviceID": "synthetic-navigation-microphone",
+    "displayName": "Synthetic microphone",
+    "role": "unknown"
+  },
+  "startedAt": "2026-10-19T09:00:00Z",
+  "endedAt": "2026-10-19T09:00:40Z",
+  "updatedAt": "2026-10-19T09:00:40Z",
+  "timebase": {
+    "startedHostTime": 0,
+    "machTimebaseNumerator": 1,
+    "machTimebaseDenominator": 1
+  },
+  "state": "completed",
+  "events": [],
+  "failures": [],
+  "audioStorageMode": "memoryOnly",
+  "audioTracks": [
+    {
+      "id": "F0000000-0000-4000-8000-000000001301",
+      "kind": "microphone",
+      "sourceIdentifier": "synthetic-navigation-microphone",
+      "sourceDisplayName": "Synthetic microphone",
+      "timebase": {
+        "startedHostTime": 0,
+        "machTimebaseNumerator": 1,
+        "machTimebaseDenominator": 1
+      },
+      "health": {
+        "status": "stopped",
+        "level": 0,
+        "droppedSampleCount": 0
+      },
+      "chunks": []
+    }
+  ],
+  "speakers": [
+    {
+      "id": "F0000000-0000-4000-8000-000000002301",
+      "displayName": "Анна",
+      "isLocalUser": false,
+      "trackKind": "microphone",
+      "identityCandidates": [],
+      "generatedParticipantNumber": 1,
+      "usesCustomDisplayName": true
+    },
+    {
+      "id": "F0000000-0000-4000-8000-000000002302",
+      "displayName": "Борис",
+      "isLocalUser": false,
+      "trackKind": "microphone",
+      "identityCandidates": [],
+      "generatedParticipantNumber": 2,
+      "usesCustomDisplayName": true
+    }
+  ],
+  "transcriptSegments": [
+    {
+      "id": "F0000000-0000-4000-8000-000000003301",
+      "sourceTrackID": "F0000000-0000-4000-8000-000000001301",
+      "start": {
+        "value": 0,
+        "timescale": 1000
+      },
+      "end": {
+        "value": 700,
+        "timescale": 1000
+      },
+      "speakerID": "F0000000-0000-4000-8000-000000002301",
+      "text": "Назначили ксорелту,",
+      "revision": 0,
+      "status": "final",
+      "overlap": "none",
+      "completeness": "complete",
+      "attributionState": "assigned"
+    },
+    {
+      "id": "F0000000-0000-4000-8000-000000003302",
+      "sourceTrackID": "F0000000-0000-4000-8000-000000001301",
+      "start": {
+        "value": 800,
+        "timescale": 1000
+      },
+      "end": {
+        "value": 1850,
+        "timescale": 1000
+      },
+      "speakerID": "F0000000-0000-4000-8000-000000002301",
+      "text": "по двадцать миллиграммов",
+      "revision": 0,
+      "status": "final",
+      "overlap": "none",
+      "completeness": "complete",
+      "attributionState": "assigned"
+    },
+    {
+      "id": "F0000000-0000-4000-8000-000000003303",
+      "sourceTrackID": "F0000000-0000-4000-8000-000000001301",
+      "start": {
+        "value": 1950,
+        "timescale": 1000
+      },
+      "end": {
+        "value": 2650,
+        "timescale": 1000
+      },
+      "speakerID": "F0000000-0000-4000-8000-000000002301",
+      "text": "в день.",
+      "revision": 0,
+      "status": "final",
+      "overlap": "none",
+      "completeness": "complete",
+      "attributionState": "assigned"
+    },
+    {
+      "id": "F0000000-0000-4000-8000-000000003304",
+      "sourceTrackID": "F0000000-0000-4000-8000-000000001301",
+      "start": {
+        "value": 3650,
+        "timescale": 1000
+      },
+      "end": {
+        "value": 5050,
+        "timescale": 1000
+      },
+      "speakerID": "F0000000-0000-4000-8000-000000002302",
+      "text": "Эликвиз он пил раньше,",
+      "revision": 0,
+      "status": "final",
+      "overlap": "none",
+      "completeness": "complete",
+      "attributionState": "assigned"
+    },
+    {
+      "id": "F0000000-0000-4000-8000-000000003305",
+      "sourceTrackID": "F0000000-0000-4000-8000-000000001301",
+      "start": {
+        "value": 5150,
+        "timescale": 1000
+      },
+      "end": {
+        "value": 6200,
+        "timescale": 1000
+      },
+      "speakerID": "F0000000-0000-4000-8000-000000002302",
+      "text": "а ксорелту принимает",
+      "revision": 0,
+      "status": "final",
+      "overlap": "none",
+      "completeness": "complete",
+      "attributionState": "assigned"
+    },
+    {
+      "id": "F0000000-0000-4000-8000-000000003306",
+      "sourceTrackID": "F0000000-0000-4000-8000-000000001301",
+      "start": {
+        "value": 6300,
+        "timescale": 1000
+      },
+      "end": {
+        "value": 7000,
+        "timescale": 1000
+      },
+      "speakerID": "F0000000-0000-4000-8000-000000002302",
+      "text": "уже месяц.",
+      "revision": 0,
+      "status": "final",
+      "overlap": "none",
+      "completeness": "complete",
+      "attributionState": "assigned"
+    },
+    {
+      "id": "F0000000-0000-4000-8000-000000003307",
+      "sourceTrackID": "F0000000-0000-4000-8000-000000001301",
+      "start": {
+        "value": 8000,
+        "timescale": 1000
+      },
+      "end": {
+        "value": 9050,
+        "timescale": 1000
+      },
+      "speakerID": "F0000000-0000-4000-8000-000000002301",
+      "text": "Пришлите в пичи",
+      "revision": 0,
+      "status": "final",
+      "overlap": "none",
+      "completeness": "complete",
+      "attributionState": "assigned"
+    },
+    {
+      "id": "F0000000-0000-4000-8000-000000003308",
+      "sourceTrackID": "F0000000-0000-4000-8000-000000001301",
+      "start": {
+        "value": 9150,
+        "timescale": 1000
+      },
+      "end": {
+        "value": 9850,
+        "timescale": 1000
+      },
+      "speakerID": "F0000000-0000-4000-8000-000000002301",
+      "text": "результаты анализов.",
+      "revision": 0,
+      "status": "final",
+      "overlap": "none",
+      "completeness": "complete",
+      "attributionState": "assigned"
+    },
+    {
+      "id": "F0000000-0000-4000-8000-000000003309",
+      "sourceTrackID": "F0000000-0000-4000-8000-000000001301",
+      "start": {
+        "value": 10850,
+        "timescale": 1000
+      },
+      "end": {
+        "value": 11550,
+        "timescale": 1000
+      },
+      "speakerID": "F0000000-0000-4000-8000-000000002302",
+      "text": "Метморфин оставляем,",
+      "revision": 0,
+      "status": "final",
+      "overlap": "none",
+      "completeness": "complete",
+      "attributionState": "assigned"
+    },
+    {
+      "id": "F0000000-0000-4000-8000-000000003310",
+      "sourceTrackID": "F0000000-0000-4000-8000-000000001301",
+      "start": {
+        "value": 11650,
+        "timescale": 1000
+      },
+      "end": {
+        "value": 12350,
+        "timescale": 1000
+      },
+      "speakerID": "F0000000-0000-4000-8000-000000002302",
+      "text": "а омепрозол",
+      "revision": 0,
+      "status": "final",
+      "overlap": "none",
+      "completeness": "complete",
+      "attributionState": "assigned"
+    },
+    {
+      "id": "F0000000-0000-4000-8000-000000003311",
+      "sourceTrackID": "F0000000-0000-4000-8000-000000001301",
+      "start": {
+        "value": 12450,
+        "timescale": 1000
+      },
+      "end": {
+        "value": 13150,
+        "timescale": 1000
+      },
+      "speakerID": "F0000000-0000-4000-8000-000000002302",
+      "text": "пока отменим.",
+      "revision": 0,
+      "status": "final",
+      "overlap": "none",
+      "completeness": "complete",
+      "attributionState": "assigned"
+    }
+  ],
+  "retention": {},
+  "processingAttempts": [],
+  "transcriptTimeDomain": "meetingRelative",
+  "transcriptIsComplete": true,
+  "speakerLabelsEnabled": true,
+  "piiRedactionEnabled": false
+}

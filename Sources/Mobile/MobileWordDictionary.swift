@@ -1,0 +1,423 @@
+import Combine
+import Foundation
+import UIKit
+
+/// A ready-made dictionary: one of ours or a file the person loaded.
+nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
+    fileprivate static let ending = ".csv"
+
+    /// The name of its file. A loaded file keeps its ending and so never meets one of ours.
+    let id: String
+    let url: URL
+
+    var isLoaded: Bool { self.id.hasSuffix(Self.ending) }
+
+    @MainActor var title: String { self.isLoaded ? String(self.id.dropLast(Self.ending.count)) : AppLocalization.text("dictionary.\(self.id)") }
+}
+
+/// The words the app writes right in the open profile: the person's own ones and ready-made dictionaries.
+/// Reading and indexing them happens once, off the main thread, when a recording or a tap first needs them.
+@MainActor final class MobileWordDictionary: ObservableObject {
+    typealias Entry = SettingsStore.CustomDictionaryEntry
+
+    enum Failure: Error { case notAWord, alreadyThere }
+
+    static var shared: MobileWordDictionary {
+        PrivateProfileObjectCache.value(key: "MobileWordDictionary") {
+            MobileWordDictionary(
+                folder: PrivateProfileStorage.current.directory("Dictionaries"),
+                settings: SettingsStore.shared.boundToCurrentPrivateProfile()
+            )
+        }
+    }
+
+    /// The person's own words, the newest first.
+    @Published private(set) var words: [Entry]
+    @Published private(set) var lists: [MobileWordList]
+    @Published private(set) var enabled: Set<String>
+    /// How many words a list holds, known once it has been read.
+    @Published private(set) var counts: [String: Int] = [:]
+
+    private let folder: URL
+    private let settings: SettingsStore
+    private let files = WordListFiles()
+    private var loading: Task<(name: String, file: WordDictionaryFile), Error>?
+
+    /// What recordings are corrected by, and everything the app knows, to suggest from.
+    private(set) var active = WordIndex()
+    private(set) var everything = WordIndex()
+    /// The ready-made part of both, which a new word of the person's own leaves as it is.
+    private var enabledLists = WordIndex()
+    private var allLists = WordIndex()
+
+    /// Corrections of recordings, the latest last. They stay here because the page of a recording comes and goes.
+    private var steps: [Step] = []
+    private static let rememberedSteps = 50
+
+    init(folder: URL, settings: SettingsStore) {
+        self.folder = folder
+        self.settings = settings
+        self.words = settings.customDictionaryEntries
+        self.enabled = settings.enabledWordLists
+        let loaded = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        self.lists = ["medicine"].compactMap { name in
+            Bundle.main.url(forResource: name, withExtension: "csv").map { MobileWordList(id: name, url: $0) }
+        } + loaded.filter { $0.lastPathComponent.hasSuffix(MobileWordList.ending) }.map { MobileWordList(id: $0.lastPathComponent, url: $0) }
+        self.arrangeLists()
+    }
+
+    private func arrangeLists() {
+        self.lists.sort { ($0.isLoaded ? 1 : 0, $0.id.localizedLowercase) < ($1.isLoaded ? 1 : 0, $1.id.localizedLowercase) }
+        let files = self.files, lists = self.lists, enabled = lists.filter { self.enabled.contains($0.id) }
+        self.allLists = WordIndex { lists.flatMap(files.words) }
+        self.enabledLists = enabled == lists ? self.allLists : WordIndex { enabled.flatMap(files.words) }
+        self.arrangeWords()
+    }
+
+    private func arrangeWords() {
+        let own = self.words.map { WordDictionaryFile.Word(text: $0.replacement, heardAs: $0.triggers) }
+        self.everything = WordIndex(before: self.allLists) { own }
+        self.active = self.enabledLists === self.allLists ? self.everything : WordIndex(before: self.enabledLists) { own }
+    }
+
+    // MARK: - Recordings
+
+    /// Restores dictionary words in a finished recording. The dictionary stays as it is now, however
+    /// long the recording takes. Nil when there is nothing to restore.
+    func correction() -> MeetingProcessingPipeline.WordCorrection? {
+        guard !self.words.isEmpty || self.lists.contains(where: { self.enabled.contains($0.id) }) else { return nil }
+        let index = self.active
+        return { turns, languageCode in
+            let dictionary = index.value, isRussian = Self.isRussian(turns.map(\.text), languageCode: languageCode)
+            return turns.map { turn in
+                let corrections = dictionary.corrections(in: turn.text, isRussian: isRussian)
+                return corrections.isEmpty ? nil : WordRowEdits.rows(turn.rows, readAs: turn.text, applying: corrections)
+            }
+        }
+    }
+
+    /// The language of a recording, given its turns or paragraphs. A short answer alone does not tell it, and the first
+    /// forty in Cyrillic letters tell it as well as an hour of them. A talk may begin in another language.
+    nonisolated static func isRussian(_ texts: [String], languageCode: String) -> Bool {
+        self.isRussian(texts.lazy.filter { $0.unicodeScalars.contains(where: self.isCyrillic) }.prefix(40).joined(separator: " "), languageCode: languageCode)
+    }
+
+    private nonisolated static func isCyrillic(_ letter: Unicode.Scalar) -> Bool { ("\u{0400}"..."\u{052F}").contains(letter) }
+
+    /// Sounds, case endings and the list of existing words are Russian. When the model chose the language
+    /// itself, the words of the text tell.
+    nonisolated static func isRussian(_ text: String, languageCode: String) -> Bool {
+        if languageCode.hasPrefix("ru") { return true }
+        guard languageCode == "auto" else { return false }
+        func isForeign(_ letter: Unicode.Scalar) -> Bool { self.isCyrillic(letter) && !("а"..."я").contains(letter) && letter != "ё" }
+        let words = WordDictionaryCorrector.tokens(in: text).map { text[$0].lowercased() }.filter { $0.unicodeScalars.contains(where: self.isCyrillic) }
+        // Related languages share many words with Russian and give themselves away by letters such as "і".
+        guard !words.isEmpty, words.filter({ $0.unicodeScalars.contains(where: isForeign) }).count * 4 < words.count else { return false }
+        return words.filter { WordDictionaryCorrector.kind($0) != nil }.count * 2 >= words.count
+    }
+
+    // MARK: - Learning
+
+    /// What one correction taught, to take it back together with the correction.
+    struct Lesson: Equatable {
+        let words: [String]
+        fileprivate let correction: WordDictionaryLearning.Correction
+        fileprivate let row: MeetingTranscriptSegmentID?
+        /// The person's words before anything was corrected in this place, before this correction and after it.
+        fileprivate let start: [Entry]
+        fileprivate let before: [Entry]
+        fileprivate let after: [Entry]
+    }
+
+    /// Everything one undo takes back.
+    struct Step: Equatable {
+        /// The change of the recording.
+        var correction: UUID?
+        var lesson: Lesson?
+        /// Where the text has changed.
+        var rows: Set<MeetingTranscriptSegmentID> = []
+        /// A dictionary that was turned on.
+        var list: MobileWordList?
+    }
+
+    /// Correcting the same place again replaces what it has taught, so a slip or a wrong suggestion leaves no trace.
+    /// What was heard tells the place in its row. When the recording has forgotten that, the correction that wrote the
+    /// word shown there remembers.
+    func learn(
+        _ correction: WordDictionaryLearning.Correction, in row: MeetingTranscriptSegmentID?, isPlaceKnownByWord: Bool = false,
+        languageCode: String, isRussian: Bool
+    ) async -> Lesson? {
+        let index = self.everything, prepared = await index.prepared(), enabled = await self.active.prepared()
+        guard index === self.everything else {
+            return await self.learn(correction, in: row, isPlaceKnownByWord: isPlaceKnownByWord, languageCode: languageCode, isRussian: isRussian)
+        }
+        let before = self.words, shown = correction.shown
+        var correction = correction, start = before, dictionary = prepared, active = enabled
+        func restate(heard: String, shown: String) {
+            correction = .init(heard: heard, shown: shown, written: correction.written, startsSentence: correction.startsSentence)
+        }
+        // The corrections that wrote what is shown there now. The app may have written the word alone, without the dose beside it.
+        let writers = self.steps.filter { step in
+            guard let last = step.lesson?.correction else { return false }
+            return [last.written, WordDictionaryLearning.said(last.written, as: last.heard)].contains {
+                WordDictionaryIndex.folded($0) == WordDictionaryIndex.folded(shown)
+            }
+        }
+        if isPlaceKnownByWord, let row, let writer = writers.last(where: { $0.rows.contains(row) })?.lesson {
+            restate(heard: writer.correction.heard, shown: shown)
+        }
+        if let last = writers.compactMap(\.lesson).last(where: { $0.row == row && $0.correction.heard == correction.heard }) {
+            restate(heard: last.correction.heard, shown: last.correction.shown)
+            start = self.words(takingBack: last.after, to: last.start)
+            (dictionary, active) = (prepared.replacingOwn(start), enabled.replacingOwn(start))
+        }
+        var taught = correction
+        // A word that is put back is kept from the one it replaces.
+        if correction.isPutBack { taught.shown = shown }
+        let (after, words) = WordDictionaryLearning.learn(taught, into: start, from: dictionary, active: active) {
+            Self.isOrdinary($0, languageCode: languageCode, isRussian: isRussian)
+        }
+        guard after == before || (try? self.save(after)) != nil else { return nil }
+        return Lesson(words: after == before ? [] : words, correction: correction, row: row, start: start, before: before, after: after)
+    }
+
+    func remember(_ step: Step) { self.steps = self.steps.suffix(Self.rememberedSteps - 1) + [step] }
+
+    /// What goes back together with a change of a recording.
+    func step(of correction: UUID) -> Step { self.steps.last { $0.correction == correction } ?? Step(correction: correction) }
+
+    func undo(_ step: Step) throws {
+        self.steps.removeAll { $0 == step }
+        if let lesson = step.lesson { self.undo(lesson) }
+        if let list = step.list { try self.setEnabled(list, false) }
+    }
+
+    func undo(_ lesson: Lesson) {
+        let words = self.words(takingBack: lesson.after, to: lesson.before)
+        if words != self.words { try? self.save(words) }
+    }
+
+    /// The words as they were before a change of some of them. Whatever has changed since then stays: a word with
+    /// another mishearing or name loses only the mishearing that this change gave it.
+    private func words(takingBack after: [Entry], to before: [Entry]) -> [Entry] {
+        guard self.words != after else { return before }
+        func byID(_ words: some Sequence<Entry>) -> [Entry.ID: Entry] { Dictionary(words.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
+        let former = byID(before), changed = byID(Set(after).subtracting(before))
+        let words = self.words.compactMap { word -> Entry? in
+            guard let taught = changed[word.id] else { return word }
+            guard word != taught else { return former[word.id] }
+            let own = former[word.id]?.triggers ?? []
+            var word = word
+            word.triggers.removeAll { taught.triggers.contains($0) && !own.contains($0) }
+            return word
+        }
+        let known = Set(words.map { WordDictionaryIndex.folded($0.replacement) }), kept = Set(after.map(\.id))
+        return before.filter { !kept.contains($0.id) && !known.contains(WordDictionaryIndex.folded($0.replacement)) } + words
+    }
+
+    /// An ordinary word is right in other recordings, whatever it was taken for in this one. So is a word
+    /// that nothing on this device can check.
+    private static func isOrdinary(_ word: String, languageCode: String, isRussian: Bool) -> Bool {
+        if WordSounds(word)?.script == .cyrillic, isRussian { return WordDictionaryCorrector.kind(word) == .word }
+        guard word.allSatisfy({ $0.isLetter || "-'’".contains($0) }) else { return true }
+        let languages = UITextChecker.availableLanguages.filter { $0.hasPrefix("en") || $0.hasPrefix(languageCode) }
+        guard !languages.isEmpty else { return true }
+        let range = NSRange(location: 0, length: word.utf16.count), checker = UITextChecker()
+        return languages.contains { language in
+            checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: language).location == NSNotFound
+        }
+    }
+
+    /// A dictionary that is off and knows the word: the moment to offer it.
+    func listToOffer(for word: String) async -> MobileWordList? {
+        let index = await self.everything.prepared()
+        guard let position = index.position(of: word) else { return nil }
+        let text = index.words[position].text, files = self.files, lists = self.lists.filter { !self.enabled.contains($0.id) }
+        return await Task.detached { lists.first { files.words(of: $0).contains { $0.text == text } } }.value
+    }
+
+    // MARK: - Settings
+
+    func add(_ text: String) throws {
+        let word = try self.checked(text)
+        try self.save([Entry(triggers: [], replacement: word)] + self.words)
+    }
+
+    func change(_ id: UUID, to text: String) throws {
+        guard let index = self.words.firstIndex(where: { $0.id == id }) else { return }
+        var words = self.words
+        words[index].replacement = try self.checked(text, besides: id)
+        try self.save(words)
+    }
+
+    func remove(_ id: UUID) throws { try self.save(self.words.filter { $0.id != id }) }
+
+    private func checked(_ text: String, besides id: UUID? = nil) throws -> String {
+        guard let word = WordDictionaryFile(words: [.init(text: text)]).words.first?.text else { throw Failure.notAWord }
+        let key = WordDictionaryIndex.folded(word)
+        guard !self.words.contains(where: { $0.id != id && WordDictionaryIndex.folded($0.replacement) == key }) else { throw Failure.alreadyThere }
+        return word
+    }
+
+    private func save(_ words: [Entry]) throws {
+        try self.settings.requireDictionaryAdmission()
+        self.settings.customDictionaryEntries = words
+        self.words = words
+        self.arrangeWords()
+    }
+
+    func setEnabled(_ list: MobileWordList, _ isEnabled: Bool) throws {
+        try self.settings.requireDictionaryAdmission()
+        if isEnabled { self.enabled.insert(list.id) } else { self.enabled.remove(list.id) }
+        self.settings.enabledWordLists = self.enabled
+        self.arrangeLists()
+    }
+
+    func count() async {
+        let files = self.files, lists = self.lists
+        let counts = await Task.detached(priority: .userInitiated) { lists.map { ($0.id, files.words(of: $0).count) } }.value
+        self.counts = Dictionary(uniqueKeysWithValues: counts)
+    }
+
+    /// The words of a dictionary as they are written, in alphabetical order.
+    func words(of list: MobileWordList) async -> [String] {
+        let files = self.files
+        return await Task.detached(priority: .userInitiated) {
+            Set(files.words(of: list).map(\.text)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        }.value
+    }
+
+    /// Loads a dictionary and turns it on. A file with the same name replaces the one loaded before.
+    func load(_ url: URL) async throws -> (list: MobileWordList, count: Int) {
+        try self.settings.requireDictionaryAdmission()
+        self.loading?.cancel()
+        let folder = self.folder
+        // The file may still be in the cloud. The coordinator stops waiting for it from any thread.
+        nonisolated(unsafe) let coordinator = NSFileCoordinator()
+        let task = Task.detached(priority: .userInitiated) {
+            try await withTaskCancellationHandler { try WordListFiles.copy(url, into: folder, by: coordinator) } onCancel: { coordinator.cancel() }
+        }
+        self.loading = task
+        let (name, file) = try await task.value
+        let list = MobileWordList(id: name, url: folder.appendingPathComponent(name))
+        self.files.forget(list)
+        self.lists.removeAll { $0.id == name }
+        self.lists.append(list)
+        try self.setEnabled(list, true)
+        await self.count()
+        return (list, file.words.count)
+    }
+
+    func remove(_ list: MobileWordList) throws {
+        guard list.isLoaded else { return }
+        try self.settings.requireDictionaryAdmission()
+        try FileManager.default.removeItem(at: list.url)
+        self.files.forget(list)
+        self.lists.removeAll { $0 == list }
+        try self.setEnabled(list, false)
+    }
+
+    /// A file still being read belongs to the profile that is closing.
+    func prepareForProfileTransition() async {
+        self.loading?.cancel()
+        _ = await self.loading?.result
+    }
+}
+
+// MARK: - Storage
+
+private extension SettingsStore {
+    private static let enabledWordListsKey = "EnabledWordDictionaries"
+
+    var enabledWordLists: Set<String> {
+        get { Set(self.defaults.stringArray(forKey: Self.enabledWordListsKey) ?? []) }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue.sorted(), forKey: Self.enabledWordListsKey)
+        }
+    }
+
+    func requireDictionaryAdmission() throws {
+        guard let scoped = self.defaults as? PrivateProfileDefaults else { return }
+        guard PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(scoped.selectedProfile) else { throw CancellationError() }
+    }
+}
+
+/// Dictionaries on disk. Each is read once.
+private final nonisolated class WordListFiles: @unchecked Sendable {
+    private let lock = NSLock()
+    private var words: [String: [WordDictionaryFile.Word]] = [:]
+
+    @Sendable func words(of list: MobileWordList) -> [WordDictionaryFile.Word] {
+        self.lock.withLock {
+            if let words = self.words[list.id] { return words }
+            // A file that cannot be read now may be readable later, so the failure is not remembered.
+            guard let data = try? Data(contentsOf: list.url), let file = try? WordDictionaryFile(data: data) else { return [] }
+            self.words[list.id] = file.words
+            return file.words
+        }
+    }
+
+    func forget(_ list: MobileWordList) { self.lock.withLock { self.words[list.id] = nil } }
+
+    /// Checks a file from outside and keeps its words in our own format, so that it always reads back.
+    static func copy(_ url: URL, into folder: URL, by coordinator: NSFileCoordinator) throws -> (name: String, file: WordDictionaryFile) {
+        let isScoped = url.startAccessingSecurityScopedResource()
+        defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
+        var data: Result<Data, Error> = .failure(CocoaError(.fileReadUnknown)), failure: NSError?
+        // Coordinated reading brings a file from iCloud first.
+        coordinator.coordinate(readingItemAt: url, options: .withoutChanges, error: &failure) { url in
+            data = Result {
+                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                guard size <= WordDictionaryFile.maximumBytes else { throw WordDictionaryFile.Failure.tooLarge }
+                return try Data(contentsOf: url)
+            }
+        }
+        try Task.checkCancellation()
+        if let failure { throw failure }
+        let file = try WordDictionaryFile(data: data.get())
+        let name = Self.title(of: url) + MobileWordList.ending, written = file.data()
+        // What cannot be read again would be a dictionary without words.
+        _ = try WordDictionaryFile(data: written)
+        try Task.checkCancellation()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let copy = folder.appendingPathComponent(name)
+        try written.write(to: copy, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: copy.path)
+        return (name, file)
+    }
+
+    /// The name the person gave the file, short enough to be a file name again.
+    private static func title(of url: URL) -> String {
+        var title = url.deletingPathExtension().lastPathComponent.precomposedStringWithCanonicalMapping
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".").union(.whitespacesAndNewlines))
+        while title.utf8.count > 200 { title.removeLast() }
+        return title.isEmpty ? "Dictionary" : title
+    }
+}
+
+/// A dictionary that is read and indexed when it is first needed, once.
+final nonisolated class WordIndex: @unchecked Sendable {
+    private let lock = NSLock()
+    private let words: @Sendable () -> [WordDictionaryFile.Word]
+    private let other: WordIndex?
+    private var built: WordDictionaryCorrector?
+
+    /// These words go before those of the other index, which is built once for all who share it.
+    init(before other: WordIndex? = nil, _ words: @escaping @Sendable () -> [WordDictionaryFile.Word] = { [] }) {
+        self.other = other
+        self.words = words
+    }
+
+    /// Takes a moment for a large dictionary, so never asked for on the main thread.
+    var value: WordDictionaryCorrector {
+        self.lock.withLock {
+            let value = self.built ?? self.other.map { WordDictionaryCorrector(words: self.words(), before: $0.value) }
+                ?? WordDictionaryCorrector(words: self.words())
+            self.built = value
+            return value
+        }
+    }
+
+    func prepared() async -> WordDictionaryCorrector { await Task.detached(priority: .userInitiated) { self.value }.value }
+}

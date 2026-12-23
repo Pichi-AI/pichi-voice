@@ -3,7 +3,8 @@ import UniformTypeIdentifiers
 
 /// Settings routes belong to the Settings stack, rather than to the selected app section.
 enum MobileSettingsDestination: Hashable {
-    case recording, participants, models, privacy, account, kiosk, licenses
+    case recording, participants, models, dictionary, privacy, account, kiosk, licenses
+    case words(MobileWordList)
 }
 
 /// The mobile subset keeps the desktop destinations and their existing preference owner.
@@ -23,6 +24,8 @@ struct MobileSettingsRoot: View {
     /// model operation is running.
     let canReplaySetup: Bool
     let reportError: (Error) -> Void
+    /// Opens a further page. The path belongs to the owner of the navigation, so an open page outlives a new layout.
+    let open: (MobileSettingsDestination) -> Void
     @ObservedObject private var settings = SettingsStore.shared
     @ObservedObject private var privateProfile = PrivateProfileService.shared
     @Environment(\.theme) private var theme
@@ -51,6 +54,10 @@ struct MobileSettingsRoot: View {
                         MobileSettingsRowLabel(AppLocalization.text("Voice Engine"),
                             summary: settings.selectedSpeechModel.displayName, systemImage: "waveform")
                     }.accessibilityIdentifier("settings.models")
+                    NavigationLink(value: MobileSettingsDestination.dictionary) {
+                        MobileSettingsRowLabel(AppLocalization.text("Dictionary"),
+                            summary: AppLocalization.text("dictionary.summary"), systemImage: "character.book.closed.fill")
+                    }.accessibilityIdentifier("settings.dictionary")
                     NavigationLink(value: MobileSettingsDestination.privacy) {
                         LabeledContent {
                             privacyAttention
@@ -128,6 +135,8 @@ struct MobileSettingsRoot: View {
                         MobileParticipantSettings(required: required,
                             microphone: microphones.first { $0.coreAudioUID == settings.meetingRecordingDefaults.microphoneCoreAudioUID })
                     case .models: MobileVoiceEngineSettings(asr: asr, reportError: reportError)
+                    case .dictionary: MobileWordDictionarySettings { open(.words($0)) }
+                    case let .words(list): MobileWordListPage(list: list)
                     case .privacy:
                         MobilePrivacySettings(activation: privacyActivation, accountSession: accountSession,
                             cloudPublication: cloudPublication, cloudInteraction: cloudInteraction)

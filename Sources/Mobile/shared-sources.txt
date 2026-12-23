@@ -198,6 +198,14 @@ Sources/Fluid/Services/TranscriptionProvider.swift
 Sources/Fluid/Services/TranscriptionProvider+Pichi.swift
 Sources/Fluid/Services/WhisperDiagnostics.swift
 Sources/Fluid/Services/WhisperProvider.swift
+Sources/Fluid/Services/WordDictionary/TranscriptWords.swift
+Sources/Fluid/Services/WordDictionary/WordDictionaryCorrector.swift
+Sources/Fluid/Services/WordDictionary/WordDictionaryFile.swift
+Sources/Fluid/Services/WordDictionary/WordDictionaryIndex.swift
+Sources/Fluid/Services/WordDictionary/WordDictionaryLearning.swift
+Sources/Fluid/Services/WordDictionary/WordForms.swift
+Sources/Fluid/Services/WordDictionary/WordRowEdits.swift
+Sources/Fluid/Services/WordDictionary/WordSounds.swift
 Sources/Fluid/Theme/AppTheme.swift
 Sources/Fluid/Theme/Components/FluidDropdown.swift
 Sources/Fluid/Theme/Components/FluidGlassControls.swift

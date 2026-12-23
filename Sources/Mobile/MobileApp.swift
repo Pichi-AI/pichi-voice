@@ -69,7 +69,8 @@ final class AppServices: ObservableObject {
          privacy: PichiTranscriptPrivacyService? = nil,
          privacyRedactor: (any TranscriptTextRedacting)? = nil,
          microphoneResolver: (@MainActor (String?) async throws -> MeetingMicrophoneIdentity)? = nil,
-         recordingActivity: MobileRecordingActivityOwner? = nil) {
+         recordingActivity: MobileRecordingActivityOwner? = nil,
+         wordDictionary: @escaping @MainActor () -> MobileWordDictionary = { .shared }) {
         let isProductionComposition = store == nil && settings == nil && accountSession == nil
             && privateProfiles == nil && injectedCapture == nil && privacy == nil && privacyRedactor == nil
             && microphoneResolver == nil && publicationHTTP == nil && recordingCipher == nil
@@ -118,7 +119,9 @@ final class AppServices: ObservableObject {
         let pipeline = MeetingProcessingPipeline(asrServiceProvider: { asr }, settings: settings,
             privacyRedactorProvider: { try settings.transcriptPrivacyRedactor(wrapping: meetingRedactor) },
             prepareDiarizationModel: { _ = try await MeetingDiarizationModelStore.shared.ensureInstalled(includingVoiceEncoder: true) },
-            prepareDiarizationDependencies: { try await MeetingDiarizationModelStore.shared.prepare(dependencies: $0) })
+            prepareDiarizationDependencies: { try await MeetingDiarizationModelStore.shared.prepare(dependencies: $0) },
+            // The person's words are found in any case form here, not as the literal phrases of the Mac app.
+            dictionaryEntriesProvider: { [] }, wordCorrectionProvider: { wordDictionary().correction() })
         self.meetingProcessingPipeline = pipeline
         let capture = injectedCapture ?? IOSMeetingCaptureEngine(memoryConsumerFactory: { session, _, track, event in
             try await pipeline.memoryConsumer(for: session.id, track: track, eventHandler: event)
@@ -226,6 +229,7 @@ final class AppServices: ObservableObject {
                 self.requiredPreparationTask?.cancel(); await self.requiredPreparationTask?.value
                 self.requiredPreparationTask = nil
                 await self.updateIdlePreparation()
+                await MobileWordDictionary.shared.prepareForProfileTransition()
                 try await PrivateProfileSources.prepare(coordinator: self.meetingSessionCoordinator, asr: self.asr)
             }, activate: { [weak self] profile in
                 guard let self else { throw AccountError.isolationRequired }

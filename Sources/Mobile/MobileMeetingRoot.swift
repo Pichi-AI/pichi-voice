@@ -166,16 +166,10 @@ struct MobileMeetingRoot: View {
     @StateObject private var playback = MeetingSegmentPlayback()
     // Projection is independent of microphone meters, pending audio, playback progress
     // and other frequent view invalidations. Keep one result for the visible transcript.
-    private var transcriptReadingSource: MeetingTranscriptExporter.ReadingInput? {
-        get { privatePresentation.transcriptReadingSource }
-        nonmutating set { privatePresentation.transcriptReadingSource = newValue }
+    private var transcriptWords: MobileTranscriptWords? {
+        get { privatePresentation.transcriptWords }
+        nonmutating set { privatePresentation.transcriptWords = newValue }
     }
-    private var transcriptReading: [MeetingTranscriptExporter.DisplayParagraph] {
-        get { privatePresentation.transcriptReading }
-        nonmutating set { privatePresentation.transcriptReading = newValue }
-    }
-
-
 
     init(coordinator: MeetingSessionCoordinator, asr: ASRService, store: any MeetingSessionStoring,
          privacy: PichiTranscriptPrivacyService,
@@ -278,7 +272,7 @@ struct MobileMeetingRoot: View {
                     switch kind {
                     case .segment(let segment):
                         result = try await coordinator.editTranscriptText(sessionID: draft.session.id, segmentID: segment.id, text: updated,
-                            expectedRevision: segment.revision, expectedOwnership: draft.session.profileOwnership ?? .guest)
+                            expectedRevision: segment.revision, expectedText: segment.text, expectedOwnership: draft.session.profileOwnership ?? .guest)
                     case .title, .paragraph:
                         // A title has its own way to be saved, and the picker opens a revision-checked member editor.
                         throw MeetingDomainError.segmentNotFound
@@ -462,7 +456,7 @@ struct MobileMeetingRoot: View {
                     canReplaySetup: coordinator.isQuiescent && !isBusy && asr.activeExclusiveActivity == nil
                         && asr.downloadingModelId == nil && privateProfile.isPrivateDataVisible
                         && !privateProfile.isTransitioning,
-                    reportError: report)
+                    reportError: report) { if settingsPath.last != $0 { settingsPath.append($0) } }
             }
         }
         .navigationTitle(AppLocalization.text(item.title))
@@ -854,8 +848,8 @@ struct MobileMeetingRoot: View {
         let names = Dictionary(uniqueKeysWithValues: session.readableSpeakers.map {
             ($0.id, MeetingTranscriptExporter.speakerDisplayName($0, language: AppLocalization.language))
         })
-        let readingInput = MeetingTranscriptExporter.ReadingInput(session)
-        let paragraphs = transcriptReadingSource == readingInput ? transcriptReading : []
+        // The text stays while a newer reading of the same recording is prepared.
+        let words = transcriptWords.flatMap { $0.isText(of: session) ? $0 : nil }
         return ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
@@ -910,13 +904,14 @@ struct MobileMeetingRoot: View {
                                     .disabled(!coordinator.canDeleteAudio(of: session))
                             }
                             Button(AppLocalization.text("Rename")) { edit = MeetingEditDraft(session: session, kind: .title, text: session.mobileTitle) }
-                            if coordinator.canUndoCorrection(sessionID: session.id) {
-                                Button(AppLocalization.text("Undo correction")) {
-                                    run(session: session) {
-                                        let updated = try await coordinator.undoTranscriptCorrection(sessionID: session.id, expectedOwnership: session.profileOwnership ?? .guest)
-                                        acceptCommittedSession(updated)
-                                    }
-                                }.disabled(!canCorrect(session))
+                            if let words, words.hasDictionary {
+                                Button(AppLocalization.text("transcript.word.all")) { words.correctAll() }
+                                    .disabled(!canCorrect(session))
+                                    .accessibilityIdentifier("transcript.correctAll")
+                            }
+                            if let words, coordinator.canUndoCorrection(sessionID: session.id) {
+                                Button(AppLocalization.text("Undo correction")) { words.undoLatest() }
+                                    .disabled(!canCorrect(session))
                                     .accessibilityIdentifier("transcript.undo")
                             }
                             Button(AppLocalization.text("Delete Recording"), role: .destructive) { deletion = .meeting(session) }
@@ -940,9 +935,11 @@ struct MobileMeetingRoot: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("transcript.incomplete")
                     }
-                    if !session.readableSpeakers.isEmpty {
-                        Text(AppLocalization.text("Speaker labels are automatic and may not be exact. Tap a name to fix it."))
+                    if let words, session.hasTranscriptText, !words.isUnfinished {
+                        Text(AppLocalization.text(session.readableSpeakers.isEmpty ? "transcript.word.hint.words" : "transcript.word.hint"))
                             .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
+                    }
+                    if !session.readableSpeakers.isEmpty {
                         Text(AppLocalization.text("The You label applies only to this recording."))
                             .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                         if UIDevice.current.userInterfaceIdiom == .phone || horizontalSizeClass == .compact {
@@ -980,9 +977,9 @@ struct MobileMeetingRoot: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("transcript.empty")
                     }
-                    LazyVStack(alignment: .leading, spacing: theme.metrics.spacing.xl) {
-                        ForEach(paragraphs) { paragraph in
-                            transcriptParagraph(paragraph, session: session, names: names)
+                    if let words {
+                        MeetingTranscriptParagraphs(words: words) { paragraph in
+                            transcriptParagraph(paragraph, of: words, session: session, names: names)
                         }
                     }
                     // Export cautions follow the text instead of standing between the title and it.
@@ -1000,6 +997,13 @@ struct MobileMeetingRoot: View {
                 }.padding(24).frame(maxWidth: 1000, alignment: .leading).frame(maxWidth: .infinity)
             }.accessibilityIdentifier("meeting.transcript")
                 .scrollDismissesKeyboard(.interactively)
+                .safeAreaInset(edge: .bottom, spacing: 0) { if let words { MobileTranscriptNotice(words: words) } }
+                .background {
+                    // While something else is typed or open, the keyboard belongs to that.
+                    if let words, participantEdit == nil, edit == nil, speakerAssignment == nil, share == nil {
+                        Button(AppLocalization.text("Undo correction")) { words.undoLatest() }.keyboardShortcut("z").opacity(0).accessibilityHidden(true)
+                    }
+                }
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
                     guard let draft = participantEdit, draft.sessionID == session.id else { return }
                     withAnimation { reader.scrollTo(draft.id, anchor: .bottom) }
@@ -1015,12 +1019,15 @@ struct MobileMeetingRoot: View {
                 .onChange(of: session.profileOwnership) { _, _ in
                     playback.stop(); edit = nil; participantEdit = nil; speakerAssignment = nil
                 }
-                .task(id: readingInput) {
+                .task(id: MeetingTranscriptExporter.ReadingInput(session)) {
                     let job = privatePresentation.publications.start(affectsBusy: false, report: report) { admission in
                         let projection = try await MeetingTranscriptExporter.readingParagraphs(for: session)
                         guard privatePresentation.publications.canPublish(admission) else { return }
-                        transcriptReading = projection
-                        transcriptReadingSource = readingInput
+                        if let words = transcriptWords, words.isText(of: session) { return words.show(projection, of: session) }
+                        let words = MobileTranscriptWords(projection, of: session, coordinator: coordinator,
+                                                          dictionary: .shared, accept: acceptCommittedSession)
+                        transcriptWords = words
+                        await words.prepare()
                     }
                     await withTaskCancellationHandler { await job?.value } onCancel: { job?.cancel() }
                 }
@@ -1074,8 +1081,8 @@ struct MobileMeetingRoot: View {
             .disabled(!canCorrect(session))
     }
 
-    private func transcriptParagraph(_ paragraph: MeetingTranscriptExporter.DisplayParagraph, session: MeetingSession,
-                                     names: [SessionSpeakerID: String]) -> some View {
+    private func transcriptParagraph(_ paragraph: MeetingTranscriptExporter.DisplayParagraph, of words: MobileTranscriptWords,
+                                     session: MeetingSession, names: [SessionSpeakerID: String]) -> some View {
         let segment = paragraph.firstSegment
         // The reading projection can bridge an unresolved first fragment to its owner.
         // Style that same readable identity without changing the stored attribution.
@@ -1123,21 +1130,17 @@ struct MobileMeetingRoot: View {
                     }.disabled(!coordinator.canMutateSession(session.id)).accessibilityLabel(AppLocalization.text(isAudioExpanded ? "Close audio player" : "Audio"))
                         .accessibilityIdentifier("transcript.audio.\(segment.id)")
                 }
-                Button {
-                    edit = MeetingEditDraft(session: session,
-                        kind: paragraph.segments.count == 1 ? .segment(segment) : .paragraph(paragraph.segments),
-                        text: paragraph.text)
-                } label: {
-                    Image(systemName: "pencil").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                }.disabled(!coordinator.canCorrectTranscript(session.id)).accessibilityLabel(AppLocalization.text("Edit"))
-                    .accessibilityIdentifier("transcript.edit.\(segment.id)")
             }.buttonStyle(.borderless)
             if let participant, let draft = participantEdit, draft.sessionID == session.id,
                draft.speakerID == participant.id, draft.paragraphID == paragraph.id {
                 participantEditor(participant, session: session, draft: draft, segments: paragraph.segments)
             }
-            Text(paragraph.text).font(theme.typography.body).lineSpacing(theme.metrics.spacing.xs)
-                .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            MobileTranscriptText(paragraph: paragraph, words: words) {
+                guard coordinator.canCorrectTranscript(session.id) else { return }
+                edit = MeetingEditDraft(session: session,
+                    kind: paragraph.segments.count == 1 ? .segment(segment) : .paragraph(paragraph.segments),
+                    text: paragraph.text)
+            }
             if isAudioExpanded {
                 MeetingSegmentAudioPlayer(playback: playback, isLoading: playback.isLoading)
             }
@@ -1379,8 +1382,7 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
     @Published var speakerAssignment: MeetingSpeakerAssignmentDraft?
     @Published var deletion: MobileRecordingConfirmation?
     @Published var share: MeetingSharePayload?
-    @Published var transcriptReadingSource: MeetingTranscriptExporter.ReadingInput?
-    @Published var transcriptReading: [MeetingTranscriptExporter.DisplayParagraph] = []
+    @Published var transcriptWords: MobileTranscriptWords?
     let publications: MobilePrivatePublicationTasks
     /// Signing in or choosing a workspace from Account switches the private profile, which rebuilds
     /// this window's tree. The window's own scene storage carries only that route across it.
@@ -1447,8 +1449,19 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
         historyPath = []; search = ""
         copiedSessionID = nil; edit = nil; participantEdit = nil; speakerAssignment = nil; deletion = nil
         share?.cleanup(); share = nil
-        transcriptReadingSource = nil; transcriptReading = []
+        transcriptWords = nil
         error = nil; showError = false; showMicrophoneSettings = false
+    }
+}
+
+/// Only the paragraphs follow a corrected word, not the whole page.
+private struct MeetingTranscriptParagraphs<Paragraph: View>: View {
+    @ObservedObject var words: MobileTranscriptWords
+    @ViewBuilder let paragraph: (MeetingTranscriptExporter.DisplayParagraph) -> Paragraph
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: theme.metrics.spacing.xl) { ForEach(words.paragraphs) { paragraph($0) } }
     }
 }
 
@@ -1572,7 +1585,7 @@ private struct MeetingTranscriptMemberLinks<Destination: View>: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        ForEach(segments) { segment in
+        ForEach(segments.filter { !$0.text.isEmpty }) { segment in
             NavigationLink {
                 destination(segment)
             } label: {
@@ -1617,7 +1630,8 @@ private struct MeetingSpeakerAssignmentSheet: View {
                         }
                         Section(AppLocalization.text("Individual words or parts")) {
                             MeetingTranscriptMemberLinks(segments: draft.segments, identifierPrefix: "transcript.reassign.fragment") { segment in
-                                participantList(for: [segment])
+                                // The rows a corrected phrase left empty were said by the same person.
+                                participantList(for: [segment] + draft.segments.drop { $0.id != segment.id }.dropFirst().prefix { $0.text.isEmpty })
                             }
                         }
                     }

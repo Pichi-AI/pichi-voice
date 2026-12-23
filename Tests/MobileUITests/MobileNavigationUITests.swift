@@ -1583,10 +1583,13 @@ final class MobileNavigationUITests: XCTestCase {
             try revealParagraphAboveNavigation(paragraph, step: "legacy-attribution-\(language)-portrait")
             XCTAssertFalse(participantControl(labelled: ["Неизвестный участник", "Unknown speaker"]).exists)
             capture("legacy-attribution-\(language)-portrait-merged")
-            app.buttons["transcript.edit.\(firstID)"].tap()
-            XCTAssertTrue(app.descendants(matching: .any)["transcript.edit.fragments"].firstMatch.waitForExistence(timeout: 5))
+            label.tap()
+            let changeSpeaker = app.buttons["transcript.participant.changeSpeaker"]
+            XCTAssertTrue(changeSpeaker.waitForExistence(timeout: 5))
+            changeSpeaker.tap()
+            XCTAssertTrue(app.buttons["transcript.reassign.whole"].waitForExistence(timeout: 5))
             for fragment in 1...3 {
-                XCTAssertTrue(app.descendants(matching: .any)["transcript.edit.fragment.00000000-0000-0000-0000-20261017000\(fragment)"].firstMatch.exists,
+                XCTAssertTrue(app.descendants(matching: .any)["transcript.reassign.fragment.00000000-0000-0000-0000-20261017000\(fragment)"].firstMatch.exists,
                               "Reading grouping must preserve every independently correctable original member")
             }
             capture("legacy-attribution-\(language)-original-members")
