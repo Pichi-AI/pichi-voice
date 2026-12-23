@@ -868,9 +868,7 @@ final class AppServices: ObservableObject {
             let stepFinished = await step.value
             finished = finished && stepFinished
         }
-        // Not earlier: a step that still asks for the speech service must get the closed one, never a new one.
-        self._meetingSessionCoordinator = nil
-        self._asr = nil
+        // The closed services stay: the window still asks for them, and would get new ones.
         return finished
     }
 
