@@ -145,7 +145,14 @@ nonisolated enum PichiAgentMeetings {
             let slots = UnsafeSlots(base: buffer.baseAddress)
             DispatchQueue.concurrentPerform(iterations: names.count) { index in
                 autoreleasepool {
-                    slots.base?[index] = Result { try self.meeting(named: names[index], in: owned, since: since, terms: terms) }
+                    slots.base?[index] = Result {
+                        // The folder itself is already open and safe. One meeting that is being deleted, or that is
+                        // not a plain file, is left out instead of closing every other recording.
+                        func read() throws -> Found? { try self.meeting(named: names[index], in: owned, since: since, terms: terms) }
+                        do { return try read() }
+                        catch FluidServeFileBoundary.Rejection.changed { return try? read() }
+                        catch is FluidServeFileBoundary.Rejection { return nil }
+                    }
                 }
             }
         }

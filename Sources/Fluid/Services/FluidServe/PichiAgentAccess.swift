@@ -19,6 +19,10 @@ nonisolated enum PichiAgentAccess {
 
     /// Only a stored yes opens a kind; a missing or unreadable value keeps it closed.
     static func openKinds(_ preference: (String) -> Any?) -> Set<PichiAgentRecordKind> {
-        Set(PichiAgentRecordKind.allCases.filter { preference(self.key(for: $0)) as? Bool == true })
+        Set(PichiAgentRecordKind.allCases.filter {
+            // The number 1 also converts to `true`; the application never saves one.
+            guard let value = preference(self.key(for: $0)), CFGetTypeID(value as CFTypeRef) == CFBooleanGetTypeID() else { return false }
+            return value as? Bool == true
+        })
     }
 }

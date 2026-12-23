@@ -54,7 +54,7 @@ final class PichiAgentLibraryTests: XCTestCase {
     func testTheEarlierMeetingSwitchOpensMeetingsAloneAndOnlyARealYesCounts() throws {
         self.preferences = ["FluidServeMeetingAccessEnabled": true]
         XCTAssertEqual(PichiAgentAccess.openKinds { self.preferences[$0] }, [.meeting])
-        for value in ["YES", "true", 2, "<true/>", Data([1])] as [Any] {
+        for value in ["YES", "true", 1, 2, "<true/>", Data([1])] as [Any] {
             self.preferences = Dictionary(uniqueKeysWithValues: PichiAgentRecordKind.allCases.map { (PichiAgentAccess.key(for: $0), value) })
             XCTAssertEqual(PichiAgentAccess.openKinds { self.preferences[$0] }, [], "\(value)")
         }
@@ -270,7 +270,7 @@ final class PichiAgentLibraryTests: XCTestCase {
         let stranger = "l1." + Data("{\"limit\":100000}".utf8).base64EncodedString().replacingOccurrences(of: "=", with: "")
         for (tool, arguments) in [
             ("list_records", ["limit": 0]), ("list_records", ["limit": true]), ("list_records", ["limit": 101]),
-            ("list_records", ["since": "вчера"]), ("list_records", ["kinds": ["voice"]]), ("list_records", ["kinds": 5]),
+            ("list_records", ["since": "вчера"]), ("list_records", ["since": "infd"]), ("list_records", ["kinds": ["voice"]]), ("list_records", ["kinds": 5]),
             ("list_records", ["path": "/etc"]), ("list_records", ["cursor": "l1.???"]), ("list_records", ["cursor": "r1.e30"]),
             ("search_records", [:]), ("search_records", ["query": 7]), ("search_records", ["cursor": stranger]),
             ("get_record", [:]), ("get_record", ["id": "../../etc/passwd"]), ("get_record", ["id": "ffffffff"]),
@@ -295,6 +295,71 @@ final class PichiAgentLibraryTests: XCTestCase {
         let refused = self.ask("list_records")
         XCTAssertTrue(refused.isError)
         XCTAssertFalse(refused.text.contains("чужая"), refused.text)
+    }
+
+    /// The quick scan of a list does not check what the full reader checks, so it meets any number.
+    func testImpossibleTimesInASavedFileDoNotStopTheServer() throws {
+        var meeting = self.meeting("Поход", ["ромашка у ручья"])
+        meeting.endedAt = Date(timeIntervalSinceReferenceDate: 1e300)
+        try self.save(meeting)
+        let file = self.root.appendingPathComponent("\(meeting.id.uuidString)/session.json")
+        var saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        var segments = try XCTUnwrap(saved["transcriptSegments"] as? [[String: Any]])
+        self.open([.meeting, .transcription])
+        for start in [["value": Int64.max, "timescale": 1], ["value": 1, "timescale": 0], ["value": 0, "timescale": 0]] as [[String: Any]] {
+            segments[0]["start"] = start
+            saved["transcriptSegments"] = segments
+            saved["endedAt"] = 1e300
+            try JSONSerialization.data(withJSONObject: saved).write(to: file)
+            XCTAssertFalse(self.ask("list_records").isError)
+            XCTAssertFalse(self.ask("search_records", ["query": "ромашка"]).isError)
+            _ = self.ask("get_record", ["id": "latest"])
+        }
+        self.preferences[PichiAgentTranscription.preferenceKey] = try JSONSerialization.data(withJSONObject: [[
+            "id": UUID().uuidString, "timestamp": 1e300, "fileName": "лес.m4a", "duration": 1e300, "text": "ромашка",
+            "speakerSegments": [["speaker": "S1", "startSeconds": 1e300, "text": "ромашка"]],
+        ]])
+        for (tool, arguments) in [("list_records", [:]), ("search_records", ["query": "ромашка"]), ("get_record", ["id": "latest"])] as [(String, [String: Any])] {
+            XCTAssertTrue(self.ask(tool, arguments).text.contains("лес.m4a"), tool)
+        }
+    }
+
+    func testAListStaysShortWhateverIsWrittenInIt() throws {
+        self.open([.dictation, .transcription])
+        self.preferences[PichiAgentTranscription.preferenceKey] = try JSONSerialization.data(withJSONObject: [[
+            "id": UUID().uuidString, "timestamp": self.now.timeIntervalSinceReferenceDate, "fileName": "a.m4a", "duration": 1, "text": "б",
+            "customTitle": String(repeating: "очень длинное имя ", count: 20_000),
+        ]])
+        let words = (0..<20).map { "слово\($0)" }
+        let text = words.map { $0 + String(repeating: " и так далее", count: 60) }.joined(separator: " ")
+        try self.saveDictations((0..<100).map { ["processedText": text, "minutesAgo": $0 + 1] })
+        XCTAssertLessThan(self.ask("list_records", ["limit": 1]).text.count, 1500)
+
+        var arguments: [String: Any] = ["query": words.joined(separator: " "), "limit": 100], shown: [String] = []
+        for _ in 0..<100 {
+            let answer = self.ask("search_records", arguments).text
+            XCTAssertLessThan(answer.count, 30_000)
+            shown += answer.components(separatedBy: "\n").filter { $0.hasPrefix("dictation | ") }.map { String($0.prefix(20)) }
+            guard answer.contains("cursor: ") else { break }
+            arguments = try ["cursor": self.cursor(in: answer)]
+        }
+        XCTAssertEqual(shown.count, 100)
+        XCTAssertEqual(Set(shown).count, 100, "Every recording is shown once although the answers were cut")
+    }
+
+    func testOneUnsafeMeetingHidesNothingElse() throws {
+        try self.saveOneOfEach()
+        self.open(PichiAgentRecordKind.allCases)
+        try Data().write(to: self.root.appendingPathComponent(UUID().uuidString))
+        try FileManager.default.createSymbolicLink(at: self.root.appendingPathComponent(UUID().uuidString), withDestinationURL: self.base)
+        let linked = self.meeting("Чужая", ["теплицы"])
+        try self.save(linked)
+        try FileManager.default.linkItem(at: self.root.appendingPathComponent("\(linked.id.uuidString)/session.json"),
+                                         to: self.base.appendingPathComponent("second-name.json"))
+        let list = self.ask("search_records", ["query": "теплицы"])
+        XCTAssertFalse(list.isError, list.text)
+        XCTAssertTrue(PichiAgentRecordKind.allCases.allSatisfy { list.text.contains("\n\($0.rawValue) | ") }, list.text)
+        XCTAssertFalse(list.text.contains("Чужая"))
     }
 
     func testReadingLeavesTheLibraryUnchanged() throws {

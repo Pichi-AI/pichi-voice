@@ -448,7 +448,7 @@ nonisolated enum FluidServeMeetings {
     }
 
     static func timestampText(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds.rounded(.down)))
+        let total = Self.wholeNumber(seconds.rounded(.down))
         let hours = total / 3600
         let minutes = (total % 3600) / 60
         let secs = total % 60
@@ -552,8 +552,13 @@ nonisolated enum FluidServeMeetings {
         return formatter.string(from: date)
     }
 
+    /// Pichi: a damaged file can hold any number, and converting one that does not fit would stop the process.
+    private static func wholeNumber(_ value: Double) -> Int {
+        value.isNaN ? 0 : Int(min(max(value, 0), 1e12))
+    }
+
     static func lengthText(_ seconds: TimeInterval) -> String {
-        let minutes = Int((seconds / 60).rounded())
+        let minutes = Self.wholeNumber((seconds / 60).rounded())
         return minutes < 1 ? "<1 min" : "\(minutes) min"
     }
 
@@ -578,7 +583,7 @@ nonisolated enum FluidServeMeetings {
     /// `7d`, `24h` or `2026-10-01` as the earliest start time to include.
     static func sinceDate(from text: String, now: Date = Date(), timeZone: TimeZone = .current) -> Date? {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if let unit = value.last, let amount = Double(value.dropLast()), amount >= 0 {
+        if let unit = value.last, let amount = Double(value.dropLast()), amount >= 0, amount.isFinite {
             switch unit {
             case "d": return now.addingTimeInterval(-amount * 86_400)
             case "h": return now.addingTimeInterval(-amount * 3600)

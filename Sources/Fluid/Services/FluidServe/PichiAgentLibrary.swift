@@ -136,7 +136,7 @@ nonisolated struct PichiAgentLibrary {
 
     private func records(_ arguments: Arguments, isSearch: Bool, open: Set<PichiAgentRecordKind>) throws -> Outcome {
         var place: ListCursor
-        let query = isSearch ? try arguments.string("query") : nil
+        let query = isSearch ? try arguments.string("query").map { String($0.prefix(500)) } : nil
         if let cursor = try arguments.string("cursor") {
             guard let decoded = ListCursor(cursor), (decoded.query != nil) == isSearch,
                   query == nil || query == decoded.query else { throw Self.cursorProblem }
@@ -160,13 +160,18 @@ nonisolated struct PichiAgentLibrary {
             }
         } ?? 0
         // A cursor altered on the way must not ask for more than the tool gives.
-        let page = found[first...].prefix(min(max(place.limit, 1), PichiAgentTools.maximumLimit))
+        var shown: [String] = [], length = 0
+        for next in found[first...].prefix(min(max(place.limit, 1), PichiAgentTools.maximumLimit)) where length < PichiAgentTools.listLength {
+            shown.append(self.lines(for: next).joined(separator: "\n"))
+            length += shown.last?.count ?? 0
+        }
+        let page = found[first...].prefix(shown.count)
         var lines: [String] = []
         if let last = page.last {
             let range = "\(first + 1)-\(first + page.count) of \(found.count)"
             lines.append((isSearch ? "Found recordings \(range) with all the words" : "Recordings \(range)")
                 + ", newest first. Times are in \(self.timeZone.identifier).")
-            lines.append(self.recorded(page.map { self.lines(for: $0).joined(separator: "\n") }.joined(separator: "\n")))
+            lines.append(self.recorded(shown.joined(separator: "\n")))
             if first + page.count < found.count {
                 place.afterDate = last.record.date
                 place.afterID = last.record.id
@@ -189,9 +194,9 @@ nonisolated struct PichiAgentLibrary {
         var cells = [record.kind.rawValue, String(record.id.uuidString.prefix(8)),
                      FluidServeMeetings.dateText(record.date, timeZone: self.timeZone)]
         if let seconds = record.seconds { cells.append(FluidServeMeetings.lengthText(seconds)) }
-        cells.append(Self.oneLine(record.title))
-        if let application = record.application { cells.append("in \(Self.oneLine(application))") }
-        if !record.people.isEmpty { cells.append("people: \(Self.oneLine(record.people.joined(separator: ", ")))") }
+        cells.append(Self.cell(record.title))
+        if let application = record.application { cells.append("in \(Self.cell(application))") }
+        if !record.people.isEmpty { cells.append("people: \(Self.cell(record.people.joined(separator: ", ")))") }
         let extras = [record.hasSummary ? "summary" : nil, record.hasNotes ? "notes" : nil].compactMap { $0 }
         if !extras.isEmpty { cells.append("has \(extras.joined(separator: " and "))") }
         // The first line already shows the title, the people and a short dictation.
@@ -200,6 +205,12 @@ nonisolated struct PichiAgentLibrary {
         }.map {
             "    [\($0.start.map(FluidServeMeetings.timestampText) ?? $0.label ?? "text")] \(Self.oneLine($0.text))"
         }
+    }
+
+    /// Any length can be typed or pasted into a name; the recording itself shows it whole.
+    private static func cell(_ text: String) -> String {
+        let line = self.oneLine(text)
+        return line.count > 200 ? line.prefix(200) + "..." : line
     }
 
     private static func oneLine(_ text: String) -> String {

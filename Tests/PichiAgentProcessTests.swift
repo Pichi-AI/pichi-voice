@@ -77,8 +77,14 @@ import Foundation
         set(true, PichiAgentAccess.transcriptionsKey)
         let marker = support.appendingPathComponent("Profiles/active-profile-v1.json")
         try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "profileID": "account", "isReadable": true, "generation": "1"]).write(to: marker)
-        let closed = try run(input: read)
-        check(closed.output.contains("private profile") && !closed.output.contains(secret), "An open account profile closes everything")
+        // Not in the temporary folder: that one is behind a link, which the helper refuses for its own reason.
+        let elsewhere = support.appendingPathComponent("Empty home")
+        try manager.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        for environment in [[:], ["CFFIXED_USER_HOME": elsewhere.path], ["HOME": elsewhere.path]] {
+            let closed = try run(environment: environment, input: read)
+            check(closed.output.contains("private profile") && !closed.output.contains(secret),
+                  "An open account profile closes everything, wherever the environment points: \(environment.keys)")
+        }
         try manager.removeItem(at: marker)
 
         let half = try run(input: read + #"{"jsonrpc":"2.0","id":2,"meth"#)
