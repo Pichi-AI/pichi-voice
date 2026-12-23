@@ -10,6 +10,7 @@ final class DictionaryCorrectionOverlayController {
     private let now: () -> ContinuousClock.Instant
     private let audioLearning: DictionaryAudioLearningService?
     private let state = DictionaryCorrectionOverlayState()
+    private let presentsPanel: Bool
     private var deadline: ContinuousClock.Instant?
     private var panel: NSPanel?
     private var hostingView: NSHostingView<PichiLocalizedContent<DictionaryCorrectionOverlayRoot>>?
@@ -49,7 +50,8 @@ final class DictionaryCorrectionOverlayController {
     var onDismissal: (() -> Void)?
     #endif
 
-    init(now: @escaping () -> ContinuousClock.Instant = { .now }, audioLearning: DictionaryAudioLearningService? = nil) {
+    init(now: @escaping () -> ContinuousClock.Instant = { .now }, audioLearning: DictionaryAudioLearningService? = nil, presentsPanel: Bool = true) {
+        self.presentsPanel = presentsPanel
         self.now = now
         self.audioLearning = audioLearning
         self.profileCancellable = NotificationCenter.default.publisher(for: PrivateProfileService.willConceal)
@@ -268,6 +270,7 @@ final class DictionaryCorrectionOverlayController {
     }
 
     private func presentGroup() {
+        guard self.presentsPanel else { return }
         let profile = PrivateProfileStorage.current
         let view = DictionaryCorrectionOverlayGroupView(state: self.state,
             onDismissAll: { [weak self] in self?.dismiss() },
