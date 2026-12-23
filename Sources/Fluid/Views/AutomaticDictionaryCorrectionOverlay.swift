@@ -907,7 +907,9 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
 
             Button("Stop asking", role: .destructive, action: self.onDisableSuggestions)
         } label: {
+            // Pichi: the name stands on the symbol, as in the list of meetings.
             Image(systemName: "ellipsis")
+                .accessibilityLabel("More correction options")
                 .font(.fluidSystem(size: 12, weight: .semibold))
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .frame(width: 28, height: 28)
@@ -917,7 +919,6 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help("More correction options")
-        .accessibilityLabel("More correction options")
     }
 
     private var trainingContent: some View {

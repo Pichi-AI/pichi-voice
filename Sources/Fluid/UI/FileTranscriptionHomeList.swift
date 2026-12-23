@@ -146,7 +146,9 @@ struct FileTranscriptionHomeList: View {
         .contextMenu { self.actions(for: entry) }
         .overlay(alignment: .trailing) {
             Menu { self.actions(for: entry) } label: {
+                // Pichi: the name stands on the symbol, as in the list of meetings.
                 Image(systemName: "ellipsis")
+                    .accessibilityLabel("Actions for \(entry.displayTitle)")
                     .font(.system(size: 16, weight: .medium))
                     .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
@@ -155,7 +157,6 @@ struct FileTranscriptionHomeList: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .meetingHoverFeedback()
-            .accessibilityLabel("Actions for \(entry.displayTitle)")
             .padding(.trailing, self.theme.metrics.spacing.sm)
         }
     }

@@ -149,7 +149,7 @@ enum AccessibilityTree {
             let told = facts.compactMap { fact -> String? in
                 let selector = NSSelectorFromString("accessibility" + fact)
                 guard node.responds(to: selector), let value = node.perform(selector)?.takeUnretainedValue() else { return nil }
-                let text = "\(value)"
+                let text = self.text(of: value) ?? "\(value)"
                 return text.isEmpty ? nil : "\(fact)=\(text.prefix(80))"
             }
             let frame = self.frame(of: node)
@@ -182,7 +182,12 @@ enum AccessibilityTree {
     private static func string(_ node: NSObject, _ name: String) -> String? {
         let selector = NSSelectorFromString(name)
         guard node.responds(to: selector) else { return nil }
-        return node.perform(selector)?.takeUnretainedValue() as? String
+        return self.text(of: node.perform(selector)?.takeUnretainedValue())
+    }
+
+    /// macOS 27 tells the name of a menu that SwiftUI draws as text with its font, every other fact as a plain string.
+    private static func text(of value: Any?) -> String? {
+        value as? String ?? (value as? NSAttributedString)?.string
     }
 
     private static func children(of node: NSObject) -> [NSObject] {

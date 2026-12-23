@@ -229,8 +229,12 @@ extension PichiRussianPagesTests {
             await host.press("Назад")
 
             await host.press("Свой провайдер, Ваш сервис или сервер")
-            await host.settle(timeout: 5) { host.descendants(NSTextField.self).contains { $0.placeholderString == "https://your-server.com/v1" } }
-            let address = try XCTUnwrap(host.descendants(NSTextField.self).first { $0.placeholderString == "https://your-server.com/v1" })
+            // macOS 27 keeps the example of a field as text with a font.
+            @MainActor func addressField() -> NSTextField? {
+                host.descendants(NSTextField.self).first { ($0.placeholderAttributedString?.string ?? $0.placeholderString) == "https://your-server.com/v1" }
+            }
+            await host.settle(timeout: 5) { addressField() != nil }
+            let address = try XCTUnwrap(addressField())
             try host.type("http://localhost/without-models/v1", into: address)
             await host.settle(timeout: 3) { AccessibilityTree.elements(labelled: "Загрузить модели", under: host.view).first.flatMap(AccessibilityTree.isEnabled) == true }
             await host.press("Загрузить модели")
