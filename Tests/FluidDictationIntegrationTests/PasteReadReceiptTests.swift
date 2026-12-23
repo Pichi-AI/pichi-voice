@@ -132,9 +132,7 @@ final class PasteReadReceiptTests: XCTestCase {
         XCTAssertEqual(board.string(forType: .string), "original")
     }
 
-    func testTimeoutRetainsTextAndReleasesQueue() async throws {
-        // Pichi: an unread dictation stays a temporary private item, see Tests/PrivatePasteRecoveryTests.swift.
-        try XCTSkipIf(true, "Pichi keeps an unread dictation as a temporary private pasteboard item")
+    func testTimeoutRetainsTextAndReleasesQueue() async {
         let board = self.makeBoard()
         defer { board.releaseGlobally() }
         let manager = SystemPasteboardManager(pasteboard: board)
