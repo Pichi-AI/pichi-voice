@@ -654,6 +654,32 @@ final class MobileLocalAPITests: XCTestCase {
         await server.stop().value
     }
 
+    /// Another app that takes the clients' address while Pichi serves would receive their requests, with the tokens.
+    func testNoOtherAppCanTakeTheClientsAddressWhileTheServerListens() async throws {
+        let port = try await Self.unusedPort()
+        let server = MobileLocalAPIServer(router: StreamRouter())
+        server.start(ports: [port])
+        let bound = await server.waitUntilReady()
+        XCTAssertEqual(bound, port)
+        let other = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(other) }
+        var yes: Int32 = 1
+        for option in [SO_REUSEADDR, SO_REUSEPORT] {
+            XCTAssertEqual(setsockopt(other, SOL_SOCKET, option, &yes, socklen_t(MemoryLayout<Int32>.size)), 0)
+        }
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = port.bigEndian
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let taken = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(other, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        let error = errno
+        XCTAssertEqual(taken, -1)
+        XCTAssertEqual(error, EADDRINUSE)
+        await server.stop().value
+    }
+
     func testRequestsAreReadInPartsAndMalformedOrLargeOnesAreRefused() throws {
         func parse(_ text: String, limit: Int = 1024) -> MobileLocalAPI.ParsedRequest {
             MobileLocalAPI.parse(Data(text.utf8), limit: limit)
@@ -1742,7 +1768,7 @@ final class MobileLocalAPITests: XCTestCase {
     }
 
     private static func heldPort() async throws -> (listener: NWListener, port: UInt16) {
-        let listener = try NWListener(using: MobileLocalAPIServer.listenerParameters(), on: .any)
+        let listener = try NWListener(using: MobileLocalAPIServer.listenerParameters(port: .any))
         listener.newConnectionHandler = { $0.cancel() }
         let states = AsyncStream<NWListener.State> { continuation in
             listener.stateUpdateHandler = { continuation.yield($0) }

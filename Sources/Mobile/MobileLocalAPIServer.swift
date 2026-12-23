@@ -182,10 +182,13 @@ final class MobileLocalAPIServer {
         listenerGeneration = nil
     }
 
-    /// The loopback interface only, so the port is neither reachable nor visible from the network.
-    nonisolated static func listenerParameters() -> NWParameters {
+    /// Only 127.0.0.1, the address that clients use, so the port is neither reachable nor visible from the network. Bound to every
+    /// loopback address instead, the server could lose its clients: another app may bind 127.0.0.1 itself afterwards, and the more
+    /// exact address wins, so that app would get the requests with their tokens.
+    nonisolated static func listenerParameters(port: NWEndpoint.Port) -> NWParameters {
         let parameters = NWParameters.tcp
         parameters.requiredInterfaceType = .loopback
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: port)
         return parameters
     }
 
@@ -195,7 +198,7 @@ final class MobileLocalAPIServer {
                 resolveWaiters(nil)
                 return
             }
-            let listener = try NWListener(using: Self.listenerParameters(), on: port)
+            let listener = try NWListener(using: Self.listenerParameters(port: port))
             let generation = UUID()
             listener.newConnectionHandler = { [weak self] connection in
                 guard Self.isLoopback(connection.endpoint) else { return connection.cancel() }
