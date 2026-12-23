@@ -460,6 +460,28 @@ struct ContentView: View {
 
     var isCleanupCancelledForTesting: Bool { self.cleanupCancelledLifecycleID == self.overlayLifecycleID }
 
+    /// Makes `output` the one of the recording in progress, as the start of a dictation does.
+    func ownRecordingForTesting(_ output: PrivateDictationCaptureOutput) {
+        self.privateCaptureStopID = output.id
+        self.privateCaptureOutput = output
+    }
+
+    var ownsRecordingForTesting: Bool { self.privateCaptureStopID != nil }
+
+    func stopDictationForTesting(route: DictationOutputRoute) async {
+        await self.stopAndProcessTranscription(route: route)
+    }
+
+    /// Stands in for typing into the app in front, which a test must never reach.
+    static var pasteLastDeliveryForTesting: ((String) -> Void)?
+
+    func pasteLastForTesting(trigger: PasteLastRecordingPolicy.Trigger) {
+        precondition(Self.pasteLastDeliveryForTesting != nil, "A test must take the text itself")
+        self.pasteLastDictationFromHistory(trigger: trigger)
+    }
+
+    static var isPasteLastPendingForTesting: Bool { self.isPasteLastInProgress }
+
     var isAutoSendActiveForTesting: Bool { self.activeDictationAutoSend }
 
     var dictationModeSwitchStateForTesting: (mode: String, slot: SettingsStore.DictationShortcutSlot?, generation: UInt64) {
@@ -4694,6 +4716,10 @@ struct ContentView: View {
                     DebugLogger.shared.info("Actions: Paste skipped - recording cancelled while stopping", source: "ContentView")
                     return
                 }
+
+                #if DEBUG
+                if let deliver = Self.pasteLastDeliveryForTesting { return deliver(text) }
+                #endif
 
                 // Paste Last is a new insertion at the current cursor, independent of
                 // the previous recording's saved target. Never restore that older focus here.
