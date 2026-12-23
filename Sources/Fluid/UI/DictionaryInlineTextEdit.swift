@@ -1,7 +1,7 @@
 import Foundation
 
 /// Exact displayed text and UTF-16 occurrence owned by one temporary word editor.
-/// The history store remains responsible for checking the profile and persistence.
+/// The store of that text remains responsible for checking the profile and persistence.
 nonisolated struct DictionaryInlineTextEdit: Equatable {
     let sourceText: String
     let range: NSRange
@@ -26,8 +26,23 @@ nonisolated struct DictionaryInlineTextEdit: Equatable {
         return (self.sourceText as NSString).replacingCharacters(in: self.range, with: replacement)
     }
 
+    /// The same words with only their surroundings, so learning from a correction inside
+    /// an hour of speech costs as much as from one inside a sentence.
+    func excerpt(radius: Int = 400) -> DictionaryInlineTextEdit {
+        let source = self.sourceText as NSString
+        let start = max(0, self.range.location - radius)
+        let end = min(source.length, NSMaxRange(self.range) + radius)
+        let window = source.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: end - start))
+        return DictionaryInlineTextEdit(
+            sourceText: source.substring(with: window),
+            range: NSRange(location: self.range.location - window.location, length: self.range.length)
+        ) ?? self
+    }
+
+    private static let word = try? NSRegularExpression(pattern: #"[\p{L}\p{M}\p{N}]+(?:['’\-][\p{L}\p{M}\p{N}]+)*"#)
+
     static func wordRanges(in text: String) -> [NSRange] {
-        guard let regex = try? NSRegularExpression(pattern: #"[\p{L}\p{M}\p{N}]+(?:['’\-][\p{L}\p{M}\p{N}]+)*"#) else { return [] }
+        guard let regex = self.word else { return [] }
         return regex.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length))
             .map(\.range)
     }

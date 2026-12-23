@@ -1,0 +1,1199 @@
+import AppKit
+@testable import FluidVoice_Debug
+import SwiftUI
+import XCTest
+
+/// Pichi: the editor that meetings and file transcripts share with the dictation history, driven the way a person
+/// drives it: with the pointer, with the keyboard and with VoiceOver.
+@MainActor
+final class CorrectableTranscriptTextTests: XCTestCase {
+    @MainActor private final class Model: ObservableObject {
+        @Published var text = "Let us start with queue books today."
+        @Published var identity = "first"
+        @Published var documentID: UUID?
+        @Published var width: CGFloat?
+        @Published var theme = AppTheme.light
+        @Published var isEnabled = true
+        @Published var savingEnabled = true
+        @Published var usesOwnerMenu = false
+        @Published var editRequest = 0
+        @Published var status: TranscriptCorrectionStatus?
+        @Published var isShown = true
+        @Published var teachesDictionary = true
+        /// What the page tells of refused words whose field is gone.
+        var lost: [String] = []
+        var closes = 0
+        /// Why the next corrections are refused, as a store tells it.
+        var refusal: String?
+        /// While true, storing a correction takes until it is set to false.
+        var isStoring = false
+        private(set) var saved: [String] = []
+        var begins = 0
+        var ends = 0
+
+        func save(_ edit: DictionaryInlineTextEdit, _ replacement: String) async -> String? {
+            while self.isStoring { try? await Task.sleep(for: .milliseconds(10)) }
+            if let refusal = self.refusal { return refusal }
+            self.saved.append("\(edit.heardText) > \(replacement)")
+            self.text = edit.replacing(with: replacement) ?? self.text
+            return nil
+        }
+    }
+
+    private struct Page: View {
+        @ObservedObject var model: Model
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    TextField("", text: .constant("before")).frame(width: 200)
+                    Button("Close") { self.model.closes += 1 }.keyboardShortcut(.cancelAction)
+                }
+                if self.model.isShown {
+                    CorrectableTranscriptText(
+                        text: self.model.text, identity: self.model.identity, documentID: self.model.documentID, isEnabled: self.model.isEnabled,
+                        savingEnabled: self.model.savingEnabled, usesOwnerMenu: self.model.usesOwnerMenu,
+                        editRequest: self.model.editRequest, teachesDictionary: self.model.teachesDictionary, status: self.$model.status,
+                        onBegin: { self.model.begins += 1; return true }, onEnd: { self.model.ends += 1 },
+                        onLoseDraft: { self.model.lost.append($0) }, save: self.model.save
+                    )
+                    .frame(width: self.model.width)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(20)
+            .environment(\.theme, self.model.theme)
+        }
+    }
+
+    private var profile: PichiMeetingGuestProfile?
+
+    override func setUp() async throws {
+        try await super.setUp()
+        self.profile = try PichiMeetingGuestProfile()
+    }
+
+    override func tearDown() async throws {
+        self.profile?.restore()
+        try await super.tearDown()
+    }
+
+    private func open(_ model: Model) async throws -> (host: PichiMeetingUIHost, text: DictionarySelectableTextView) {
+        let host = PichiMeetingUIHost(Page(model: model), size: NSSize(width: 700, height: 300))
+        self.addTeardownBlock { @MainActor in host.close() }
+        await host.settle(timeout: 3) { host.transcript(showing: model.text) != nil }
+        let text = try XCTUnwrap(host.transcript(showing: model.text), host.dump())
+        text.pasteboard = NSPasteboard(name: .init("ai.pichi.tests.correction.\(UUID().uuidString)"))
+        self.addTeardownBlock { @MainActor in text.pasteboard.releaseGlobally() }
+        return (host, text)
+    }
+
+    /// One event of the mouse, where a click or a whole drag would say too much.
+    private func send(_ type: NSEvent.EventType, at point: NSPoint, modifiers: NSEvent.ModifierFlags = [], to host: PichiMeetingUIHost) throws {
+        host.window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
+            with: type, location: point, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: host.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)))
+    }
+
+    /// The check mark and the cross beside the field.
+    private func buttons(of text: DictionarySelectableTextView, in host: PichiMeetingUIHost) -> [NSButton] {
+        host.descendants(NSButton.self, in: text).sorted { host.center(of: $0).x < host.center(of: $1).x }
+    }
+
+    // MARK: - Pointer
+
+    func testAClickedWordIsCorrectedWhereItStands() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        host.movePointer(to: try host.point(of: "today", in: text))
+        XCTAssertNil(host.correctionField, "Pointing only highlights the word")
+        let field = try await host.openCorrection(of: "today", in: text)
+        XCTAssertEqual(field.stringValue, "today")
+        XCTAssertNotNil(field.currentEditor(), "Typing goes to the field at once")
+        XCTAssertEqual(model.begins, 1)
+        try host.type("tomorrow", into: field)
+        host.pressReturn()
+        await host.settle(timeout: 2) { host.correctionField == nil }
+        XCTAssertNil(host.correctionField)
+        XCTAssertEqual(model.saved, ["today > tomorrow"])
+        XCTAssertEqual(text.string, "Let us start with queue books tomorrow.")
+        XCTAssertEqual(model.ends, 1)
+    }
+
+    func testADraggedPhraseOpensInOneFieldAndTheCheckMarkSavesIt() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        host.drag(from: try host.point(of: "queue", in: text), to: try host.point(of: "books", in: text))
+        await host.settle(timeout: 2) { host.correctionField != nil }
+        let field = try XCTUnwrap(host.correctionField, host.dump())
+        XCTAssertEqual(field.stringValue, "queue books")
+        try host.type("QuickBooks", into: field)
+        let buttons = self.buttons(of: text, in: host)
+        XCTAssertEqual(buttons.count, 2)
+        host.click(host.center(of: try XCTUnwrap(buttons.first)))
+        await host.settle(timeout: 2) { host.correctionField == nil }
+        XCTAssertEqual(model.saved, ["queue books > QuickBooks"])
+        XCTAssertEqual(text.string, "Let us start with QuickBooks today.")
+    }
+
+    /// A file's transcript can last for hours, so it scrolls by itself. A correction leaves the reader where they are.
+    func testALongTranscriptIsCorrectedWithoutLosingThePlace() async throws {
+        let model = Model()
+        model.documentID = UUID()
+        model.text = (1...300).map { "Line \($0) is about queue books and other things that take more than one line of this page." }.joined(separator: "\n")
+        let (host, text) = try await self.open(model)
+        text.scrollRangeToVisible((text.string as NSString).range(of: "Line 150 "))
+        await host.settle(timeout: 0.3)
+        let place = try host.point(of: "Line 149", in: text)
+        let field = try await host.openCorrection(of: "150", in: text)
+        try host.type("one hundred and fifty", into: field)
+        host.pressReturn()
+        await host.settle(timeout: 2) { host.correctionField == nil }
+        XCTAssertEqual(model.saved, ["150 > one hundred and fifty"])
+        XCTAssertEqual(text.string, model.text)
+        XCTAssertEqual(try host.point(of: "Line 149", in: text).y, place.y, accuracy: 1, "The words around it stay where they are")
+    }
+
+    /// The keys that scroll any other text scroll this one too. The arrows alone choose words.
+    func testTheScrollingKeysReadALongTranscript() async throws {
+        let model = Model()
+        model.documentID = UUID()
+        model.text = (1...300).map { "Line \($0) is about queue books." }.joined(separator: "\n")
+        let (host, text) = try await self.open(model)
+        let page = try XCTUnwrap(text.enclosingScrollView)
+        XCTAssertEqual(text.frame.origin, .zero, "The first line keeps its distance from the edge")
+        XCTAssertEqual(page.documentVisibleRect.origin, .zero)
+        XCTAssertTrue(host.window.makeFirstResponder(text))
+        /// The numbers of the first and the last line in sight.
+        func sight() throws -> ClosedRange<Int> {
+            let manager = try XCTUnwrap(text.layoutManager), container = try XCTUnwrap(text.textContainer)
+            let area = page.documentVisibleRect.offsetBy(dx: -text.textContainerOrigin.x, dy: -text.textContainerOrigin.y)
+            let shown = manager.characterRange(forGlyphRange: manager.glyphRange(forBoundingRect: area, in: container), actualGlyphRange: nil)
+            func line(at place: Int) -> Int { (text.string as NSString).substring(to: place).components(separatedBy: "\n").count }
+            return line(at: shown.location)...line(at: max(shown.location, NSMaxRange(shown) - 1))
+        }
+        let start = try sight(), command: NSEvent.ModifierFlags = [.function, .numericPad, .command]
+        XCTAssertEqual(start.lowerBound, 1)
+        for (key, code, characters, flags, isThere) in [
+            ("Page down", 121, "\u{F72D}", .function, { $0.lowerBound > 5 && $0.lowerBound <= start.upperBound + 1 }),
+            ("Page up", 116, "\u{F72C}", .function, { $0.lowerBound == 1 }),
+            ("End", 119, "\u{F72B}", .function, { $0.upperBound == 300 }),
+            ("Home", 115, "\u{F729}", .function, { $0.lowerBound == 1 }),
+            ("Command with down", 125, "\u{F701}", command, { $0.upperBound == 300 }),
+            ("Command with up", 126, "\u{F700}", command, { $0.lowerBound == 1 }),
+        ] as [(String, UInt16, String, NSEvent.ModifierFlags, (ClosedRange<Int>) -> Bool)] {
+            host.press(code, characters, modifiers: flags)
+            await host.settle(timeout: 3) { (try? sight()).map(isThere) == true }
+            await host.settle(timeout: 0.5)
+            let now = try sight()
+            XCTAssertTrue(isThere(now), "\(key): \(now)")
+        }
+        XCTAssertNil(text.chosenRange)
+    }
+
+    /// A paragraph does not scroll by itself. There the same keys scroll the page it stands on.
+    func testThePageKeysScrollThePageOfAParagraph() async throws {
+        let words = "Let us start with queue books today."
+        let page = ScrollView {
+            CorrectableTranscriptText(text: words, identity: "paragraph", status: .constant(nil)) { _, _ in nil }
+            Color.clear.frame(height: 2000)
+        }
+        let host = PichiMeetingUIHost(page, size: NSSize(width: 500, height: 300))
+        defer { host.close() }
+        await host.settle(timeout: 2) { host.transcript(showing: words) != nil }
+        let text = try XCTUnwrap(host.transcript(showing: words), host.dump()), scroll = try XCTUnwrap(text.enclosingScrollView)
+        XCTAssertTrue(host.window.makeFirstResponder(text))
+        host.press(121, "\u{F72D}", modifiers: .function)
+        await host.settle(timeout: 3) { scroll.documentVisibleRect.minY > 100 }
+        XCTAssertGreaterThan(scroll.documentVisibleRect.minY, 100, "Page down")
+        host.press(116, "\u{F72C}", modifiers: .function)
+        await host.settle(timeout: 3) { scroll.documentVisibleRect.minY < 1 }
+        XCTAssertLessThan(scroll.documentVisibleRect.minY, 1, "Page up")
+
+        // The reader has left the paragraph far behind. Its own ends are of no interest then.
+        let last = (scroll.documentView?.frame.height ?? 0) - scroll.documentVisibleRect.height
+        for (key, code, characters, flags, isEnd) in [
+            ("End", 119, "\u{F72B}", .function, true), ("Home", 115, "\u{F729}", .function, false),
+            ("Command with down", 125, "\u{F701}", [.function, .numericPad, .command], true),
+            ("Command with up", 126, "\u{F700}", [.function, .numericPad, .command], false),
+        ] as [(String, UInt16, String, NSEvent.ModifierFlags, Bool)] {
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: 900))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            host.press(code, characters, modifiers: flags)
+            await host.settle(timeout: 3) { abs(scroll.documentVisibleRect.minY - (isEnd ? last : 0)) < 1 }
+            XCTAssertEqual(scroll.documentVisibleRect.minY, isEnd ? last : 0, accuracy: 1, key)
+        }
+        // These two are for the ends of a line, so the page stays.
+        for (code, characters) in [(123, "\u{F702}"), (124, "\u{F703}")] as [(UInt16, String)] {
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: 900))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            host.press(code, characters, modifiers: [.function, .numericPad, .command])
+            await host.settle(timeout: 0.3) { scroll.documentVisibleRect.minY != 900 }
+            XCTAssertEqual(scroll.documentVisibleRect.minY, 900, "Command with left or right")
+        }
+        XCTAssertNil(text.chosenRange)
+    }
+
+    /// Rows that were not in view yet are only guessed, so the end of such a page moves away while it is approached.
+    func testHomeAndEndReachTheEndsOfAPageThatBuildsItsRowsOneByOne() async throws {
+        // Rows of all heights, and pages whose first rows give a wrong idea of the last ones.
+        for sentences in [{ [1, 3, 1, 2, 6, 1, 4, 2, 1, 5][($0 * 7 + $0 / 10) % 10] }, { $0 < 12 ? 1 : 7 }, { $0 > 190 ? 30 : 2 }] as [(Int) -> Int] {
+            func words(_ row: Int) -> String {
+                (0..<sentences(row)).map { "Sentence \($0) of row \(row) is about queue books." }.joined(separator: " ")
+            }
+            let host = PichiMeetingUIHost(ScrollView {
+                LazyVStack(alignment: .leading, spacing: 16) {
+                    ForEach(0..<200, id: \.self) { row in
+                        CorrectableTranscriptText(text: words(row), identity: "\(row)", status: .constant(nil)) { _, _ in nil }
+                    }
+                }
+                .padding(16)
+            }.pageKeysReachItsEnds(lastRow: 199), size: NSSize(width: 500, height: 400))
+            defer { host.close() }
+            for round in 1...2 {
+                for isEnd in [true, false] {
+                    let near = words(isEnd ? 0 : 199), far = words(isEnd ? 199 : 0)
+                    await host.settle(timeout: 2) { host.transcript(showing: near) != nil }
+                    let text = try XCTUnwrap(host.transcript(showing: near), host.dump()), scroll = try XCTUnwrap(text.enclosingScrollView)
+                    func isThere() -> Bool {
+                        guard let page = scroll.documentView, let last = host.transcript(showing: far) else { return false }
+                        let sight = scroll.documentVisibleRect
+                        return abs(isEnd ? page.frame.height - sight.maxY : sight.minY) < 1 && last.convert(last.bounds, to: page).intersects(sight)
+                    }
+                    XCTAssertTrue(host.window.makeFirstResponder(text))
+                    host.press(isEnd ? 119 : 115, isEnd ? "\u{F72B}" : "\u{F729}", modifiers: .function)
+                    await host.settle(timeout: 2, until: isThere)
+                    await host.settle(timeout: 0.4)
+                    XCTAssertTrue(isThere(), "\(isEnd ? "End" : "Home") \(round): \(scroll.documentVisibleRect) of \(scroll.documentView?.frame.height ?? 0)")
+                }
+            }
+        }
+    }
+
+    /// The way to one end stops when the reader turns round.
+    func testHomeRightAfterEndStaysAtTheBeginning() async throws {
+        let words = (0..<60).map { "Sentence \($0) is about queue books." }.joined(separator: " ")
+        let host = PichiMeetingUIHost(ScrollView {
+            LazyVStack { CorrectableTranscriptText(text: words, identity: "paragraph", status: .constant(nil)) { _, _ in nil }.id(0) }
+        }.pageKeysReachItsEnds(lastRow: 0), size: NSSize(width: 500, height: 200))
+        defer { host.close() }
+        await host.settle(timeout: 2) { host.transcript(showing: words) != nil }
+        let text = try XCTUnwrap(host.transcript(showing: words), host.dump()), scroll = try XCTUnwrap(text.enclosingScrollView)
+        XCTAssertTrue(host.window.makeFirstResponder(text))
+        host.press(119, "\u{F72B}", modifiers: .function)
+        await host.settle(timeout: 1) { scroll.documentVisibleRect.minY > 100 }
+        XCTAssertGreaterThan(scroll.documentVisibleRect.minY, 100, "End")
+        host.press(115, "\u{F729}", modifiers: .function)
+        await host.settle(timeout: 0.5)
+        XCTAssertLessThan(scroll.documentVisibleRect.minY, 1, "Home")
+    }
+
+    /// The words wrap at the width the page gives them, and the page leaves them the height they need.
+    func testALongParagraphFollowsTheWidthOfThePage() async throws {
+        let model = Model()
+        model.text = String(repeating: "Let us start with queue books today. ", count: 12)
+        let (host, text) = try await self.open(model)
+        for width in [660.0, 300, 480] {
+            model.width = width
+            await host.settle(timeout: 2) { abs(text.frame.width - width) < 1 }
+            let manager = try XCTUnwrap(text.layoutManager), container = try XCTUnwrap(text.textContainer)
+            manager.ensureLayout(for: container)
+            let used = manager.usedRect(for: container)
+            XCTAssertLessThanOrEqual(used.maxX, width + 1, "The words wrap")
+            XCTAssertGreaterThan(used.height, 40)
+            XCTAssertEqual(text.frame.height, ceil(used.height), accuracy: 1)
+        }
+    }
+
+    /// The field is taller than a line of text. It reaches into the space around its line and pushes no other one,
+    /// and what is typed stands on the baseline of the words beside it.
+    func testTheFieldMovesNoLine() async throws {
+        let long = String(repeating: "Let us start with queue books today. ", count: 8)
+        for (source, word) in [("Agreed", "Agreed"), ("Let us start today.", "start"), (long + "All of us agreed.", "agreed")] {
+            let model = Model()
+            model.text = source
+            let (host, text) = try await self.open(model)
+            let manager = try XCTUnwrap(text.layoutManager)
+            /// The top of the last line, and the baseline its first letter stands on.
+            func line() -> (top: CGFloat, baseline: CGFloat) {
+                var glyphs = NSRange()
+                let last = manager.glyphIndexForCharacter(at: (text.string as NSString).length - 1)
+                let top = manager.lineFragmentRect(forGlyphAt: last, effectiveRange: &glyphs).minY
+                return (top, top + manager.location(forGlyphAt: glyphs.location).y)
+            }
+            let height = text.frame.height, before = line()
+            let field = try await host.openCorrection(of: word, in: text)
+            await host.settle(timeout: 0.3)
+            let holder = try XCTUnwrap(field.superview)
+            XCTAssertEqual(text.frame.height, height, accuracy: 0.5, source)
+            XCTAssertEqual(line().top, before.top, accuracy: 0.5, source)
+            // A word that is a whole line has no letters beside it to keep the baseline to the point.
+            XCTAssertEqual(holder.frame.minY + field.firstBaselineOffsetFromTop, before.baseline, accuracy: word == source ? 1.1 : 0.5, source)
+            XCTAssertFalse(text.clipsToBounds, "The whole field is seen, also above the first line")
+        }
+    }
+
+    /// What stands behind the check mark and the cross belongs to this window, whatever the appearance of the whole app.
+    func testTheFieldTakesTheAppearanceOfItsOwnWindow() async throws {
+        // The system's own colors look different in each appearance.
+        var words = DictionarySelectableTranscript(text: NSAttributedString(string: "Let us start today."), onCorrect: nil)
+        words.inlineEditingEnabled = true
+        words.onEdit = { _, _ in true }
+        let host = PichiMeetingUIHost(words, size: NSSize(width: 400, height: 200))
+        defer { host.close() }
+        await host.settle(timeout: 3) { host.transcript(showing: "Let us start today.") != nil }
+        let text = try XCTUnwrap(host.transcript(showing: "Let us start today."), host.dump())
+        _ = try await host.openCorrection(of: "start", in: text)
+        for (appearance, light) in [(NSAppearance.Name.aqua, true), (.darkAqua, false), (.aqua, true)] {
+            text.window?.appearance = NSAppearance(named: appearance)
+            await host.settle(timeout: 1) { (try? self.isFieldLight(in: host)) == light }
+            XCTAssertEqual(try self.isFieldLight(in: host), light, appearance.rawValue)
+        }
+    }
+
+    /// A theme has colors of its own. The page can change it while the field is open.
+    func testAnOpenFieldTakesTheNewTheme() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        text.window?.appearance = NSAppearance(named: .aqua)
+        let field = try await host.openCorrection(of: "start", in: text)
+        try host.type("begin", into: field)
+        for (theme, light) in [(AppTheme.light, true), (.dark, false), (.light, true)] {
+            model.theme = theme
+            await host.settle(timeout: 1) { (try? self.isFieldLight(in: host)) == light }
+            XCTAssertEqual(try self.isFieldLight(in: host), light)
+        }
+        XCTAssertEqual(host.correctionField?.stringValue, "begin")
+    }
+
+    private func isFieldLight(in host: PichiMeetingUIHost) throws -> Bool {
+        let fill = try XCTUnwrap(host.correctionField?.superview?.layer?.backgroundColor, host.dump())
+        return try XCTUnwrap(NSColor(cgColor: fill)?.usingColorSpace(.deviceRGB)).brightnessComponent > 0.5
+    }
+
+    func testEscapeAndTheCrossKeepTheText() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        for closes in [{ host.press(53, "\u{1b}") }, { self.buttons(of: text, in: host).last.map { _ = host.click(host.center(of: $0)) } }] as [() -> Void] {
+            let field = try await host.openCorrection(of: "start", in: text)
+            try host.type("draft", into: field)
+            closes()
+            await host.settle(timeout: 2) { host.correctionField == nil }
+            XCTAssertNil(host.correctionField)
+            XCTAssertEqual(text.string, model.text)
+        }
+        XCTAssertEqual(model.saved, [])
+        XCTAssertEqual(model.ends, 2)
+    }
+
+    func testTheSameWordsAreNoCorrection() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        for typed in ["queue books", " queue   books\n"] {
+            host.drag(from: try host.point(of: "queue", in: text), to: try host.point(of: "books", in: text))
+            await host.settle(timeout: 2) { host.correctionField != nil }
+            try host.type(typed, into: try XCTUnwrap(host.correctionField))
+            host.pressReturn()
+            await host.settle(timeout: 1) { host.correctionField == nil }
+            XCTAssertNil(host.correctionField, "Spaces are the text's own")
+            XCTAssertEqual(text.string, model.text)
+        }
+        XCTAssertEqual(model.saved, [])
+        XCTAssertEqual(model.ends, 2)
+    }
+
+    func testAClickElsewhereClosesOnlyAnUntouchedField() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        _ = try await host.openCorrection(of: "start", in: text)
+        host.click(NSPoint(x: 300, y: 40), throughApplication: true)
+        await host.settle(timeout: 1) { host.correctionField == nil }
+        XCTAssertNil(host.correctionField, "Nothing was typed, so nothing is lost")
+
+        let field = try await host.openCorrection(of: "start", in: text)
+        try host.type("draft", into: field)
+        host.click(NSPoint(x: 300, y: 40), throughApplication: true)
+        await host.settle(timeout: 0.5)
+        XCTAssertEqual(host.correctionField?.stringValue, "draft")
+
+        // The same goes for another word of this text. It opens no field of its own.
+        host.click(try host.point(of: "books", in: text), throughApplication: true)
+        await host.settle(timeout: 0.5)
+        XCTAssertEqual(host.correctionField?.stringValue, "draft")
+        host.press(53, "\u{1b}")
+        await host.settle(timeout: 1) { host.correctionField == nil }
+        _ = try await host.openCorrection(of: "start", in: text)
+        host.click(try host.point(of: "books", in: text), throughApplication: true)
+        await host.settle(timeout: 0.5)
+        XCTAssertNil(host.correctionField)
+        XCTAssertNil(text.chosenRange)
+        XCTAssertEqual(model.saved, [])
+    }
+
+    /// Copying needs no field, and a piece that no field can hold is still copied: a long one, or one of several lines.
+    func testAPieceThatFitsNoFieldStaysChosenAndIsCopied() async throws {
+        for piece in [Array(repeating: "слово и ещё одно слово", count: 20).joined(separator: ", "), "слово\nи ещё"] {
+            let model = Model()
+            model.text = "begin " + piece + " finish."
+            let (host, text) = try await self.open(model)
+            func isOffered(_ action: Selector) -> Bool {
+                text.validateUserInterfaceItem(NSMenuItem(title: "", action: action, keyEquivalent: ""))
+            }
+            XCTAssertFalse(isOffered(#selector(NSText.copy(_:))), "Nothing is chosen yet")
+            XCTAssertTrue(isOffered(#selector(NSResponder.selectAll(_:))))
+            host.drag(from: try host.point(of: "begin", in: text), to: try host.point(of: "finish", in: text))
+            await host.settle(timeout: 0.5)
+            XCTAssertNil(host.correctionField)
+            let chosen = String(text.string.dropLast())
+            XCTAssertEqual(text.chosenRange.map { (text.string as NSString).substring(with: $0) }, chosen)
+            XCTAssertTrue(isOffered(#selector(NSText.copy(_:))))
+            text.copy(nil)
+            XCTAssertEqual(text.pasteboard.string(forType: .string), chosen)
+
+            _ = try await host.openCorrection(of: "begin", in: text)
+            XCTAssertFalse(isOffered(#selector(NSResponder.selectAll(_:))), "The field has its own")
+        }
+    }
+
+    /// Beyond the edge a drag scrolls a long transcript, also while the pointer rests there and tells nothing more.
+    func testADragThatRestsBeyondTheEdgeScrollsOn() async throws {
+        let model = Model()
+        model.documentID = UUID()
+        model.text = (1...300).map { "Line \($0) is about queue books." }.joined(separator: "\n")
+        let (host, text) = try await self.open(model)
+        let page = try XCTUnwrap(text.enclosingScrollView), sight = host.frameInWindow(page)
+        let below = NSPoint(x: sight.midX, y: sight.minY - 15)
+        try self.send(.leftMouseDown, at: host.point(of: "Line 2 ", in: text), to: host)
+        try self.send(.leftMouseDragged, at: below, to: host)
+        let distance = 3 * sight.height
+        await host.settle(timeout: 10) { page.documentVisibleRect.minY > distance }
+        XCTAssertGreaterThan(page.documentVisibleRect.minY, distance)
+        try self.send(.leftMouseUp, at: below, to: host)
+        let place = page.documentVisibleRect.minY, chosen = try XCTUnwrap(text.chosenRange)
+        XCTAssertEqual(chosen.location, (text.string as NSString).range(of: "Line 2 ").location)
+        XCTAssertGreaterThan(chosen.length, 1000)
+        await host.settle(timeout: 0.3)
+        XCTAssertEqual(page.documentVisibleRect.minY, place, "The button is up")
+        XCTAssertNil(host.correctionField)
+    }
+
+    /// Beyond the end of a paragraph a drag has nothing to take, and a page that went on would carry the words away.
+    func testADragScrollsThePageOnlyToTheEndOfTheParagraph() async throws {
+        let words = (1...12).map { "Line \($0) is about queue books today." }.joined(separator: " ")
+        let page = ScrollView {
+            Color.clear.frame(height: 220)
+            CorrectableTranscriptText(text: words, identity: "paragraph", status: .constant(nil)) { _, _ in nil }
+            Color.clear.frame(height: 2000)
+        }
+        let host = PichiMeetingUIHost(page, size: NSSize(width: 500, height: 300))
+        defer { host.close() }
+        await host.settle(timeout: 2) { host.transcript(showing: words) != nil }
+        let text = try XCTUnwrap(host.transcript(showing: words), host.dump()), scroll = try XCTUnwrap(text.enclosingScrollView)
+        let sight = host.frameInWindow(scroll), below = NSPoint(x: sight.midX, y: sight.minY - 15)
+        XCTAssertLessThan(host.frameInWindow(text).minY, sight.minY - 20, "It goes on below the edge")
+        for _ in 1...2 {
+            try self.send(.leftMouseDown, at: host.point(of: "Line 1 ", in: text), to: host)
+            try self.send(.leftMouseDragged, at: below, to: host)
+            await host.settle(timeout: 5) { host.frameInWindow(text).minY >= sight.minY }
+            await host.settle(timeout: 0.5)
+            XCTAssertGreaterThanOrEqual(host.frameInWindow(text).minY, sight.minY, "Its end is in view")
+            XCTAssertLessThan(host.frameInWindow(text).minY, sight.minY + 40, "The page goes no further")
+            try self.send(.leftMouseUp, at: below, to: host)
+            let chosen = try XCTUnwrap(text.chosenRange)
+            XCTAssertEqual(chosen.location, 0)
+            XCTAssertGreaterThan(chosen.length, 320)
+        }
+    }
+
+    /// Around a paragraph the pointer belongs to the page. AppKit does not cut the area of a cursor to the view that asks for it.
+    func testTheHandPointsOnlyAtTheTextAndItsButtons() async throws {
+        let words = "Let us start with queue books today."
+        let page = ScrollView {
+            Color.clear.frame(height: 100)
+            CorrectableTranscriptText(text: words, identity: "paragraph", status: .constant(nil)) { _, _ in nil }
+            Color.clear.frame(height: 2000)
+        }
+        let host = PichiMeetingUIHost(page, size: NSSize(width: 500, height: 300))
+        defer { host.close() }
+        await host.settle(timeout: 2) { host.transcript(showing: words) != nil }
+        let text = try XCTUnwrap(host.transcript(showing: words), host.dump())
+        XCTAssertEqual(try self.hands(of: text), [text.bounds])
+        _ = try await host.openCorrection(of: "queue", in: text)
+        let buttons = self.buttons(of: text, in: host)
+        XCTAssertEqual(buttons.count, 2)
+        for button in buttons { XCTAssertEqual(try self.hands(of: button), [button.bounds]) }
+        text.enclosingScrollView?.contentView.scroll(to: NSPoint(x: 0, y: 900))
+        for view in [text] + buttons { XCTAssertEqual(try self.hands(of: view), [], "Out of sight") }
+    }
+
+    /// Where a view asks its window for the pointing hand.
+    private func hands(of view: NSView) throws -> [NSRect] {
+        let method = try XCTUnwrap(class_getInstanceMethod(NSView.self, #selector(NSView.addCursorRect(_:cursor:))))
+        var areas: [NSRect] = []
+        let record: @convention(block) (NSView, NSRect, NSCursor) -> Void = { asking, area, cursor in
+            if asking === view, cursor === NSCursor.pointingHand { areas.append(area) }
+        }
+        let usual = method_setImplementation(method, imp_implementationWithBlock(record))
+        defer { method_setImplementation(method, usual) }
+        view.resetCursorRects()
+        return areas
+    }
+
+    /// A long transcript keeps its layout and the reader's place, because only the changed part of it is replaced.
+    func testOnlyTheDifferingPartOfATextIsReplaced() throws {
+        func change(_ old: NSAttributedString, _ new: NSAttributedString) -> [String]? {
+            DictionarySelectableTextView.change(from: old, to: new).map {
+                [(old.string as NSString).substring(with: $0.old), (new.string as NSString).substring(with: $0.new)]
+            }
+        }
+        func plain(_ text: String) -> NSAttributedString { NSAttributedString(string: text) }
+        XCTAssertEqual(change(plain("one two three"), plain("one 2 three")), ["two", "2"])
+        XCTAssertEqual(change(plain("one two"), plain("one two")), ["", ""])
+        XCTAssertEqual(change(plain("aa"), plain("aaa")), ["", "a"])
+        XCTAssertEqual(change(plain(""), plain("new")), ["", "new"])
+        XCTAssertEqual(change(plain("so 👍🏽 good"), plain("so 👍🏿 good")), ["👍🏽", "👍🏿"], "An emoji is never cut")
+        XCTAssertEqual(change(plain("cafe"), plain("cafe\u{301}")), ["e", "e\u{301}"], "Nor is a letter with its accent")
+        let red = NSAttributedString(string: "one two", attributes: [.foregroundColor: NSColor.red])
+        XCTAssertNil(change(plain("one two"), red), "Another color needs the whole text")
+    }
+
+    /// A new text is laid out once, for its measure and for the screen. Measuring it for another width leaves it alone.
+    func testATextIsMeasuredInPlaceOnlyForItsOwnWidth() {
+        let text = NSAttributedString(string: Array(repeating: "Let us start with queue books today.", count: 12).joined(separator: " "),
+                                      attributes: [.font: NSFont.systemFont(ofSize: 14)])
+        let views = (0..<2).map { _ in DictionarySelectableTextView(frame: .zero) }
+        for view in views {
+            view.textContainer?.lineFragmentPadding = 0
+            view.updateDisplayedText(text)
+        }
+        let wide = views[0].measuredHeight(for: 500), narrow = views[0].measuredHeight(for: 300)
+        XCTAssertEqual(views[0].frame.width, 500, "The first width is taken, the next one is measured apart")
+        XCTAssertGreaterThan(narrow, wide)
+        XCTAssertEqual(views[1].measuredHeight(for: 300), narrow, "Both ways agree")
+        XCTAssertEqual(views[1].measuredHeight(for: 500), wide)
+    }
+
+    // MARK: - Owner
+
+    func testARefusedCorrectionKeepsTheDraftAndSaysWhy() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let model = Model(), (host, text) = try await self.open(model)
+        model.refusal = "This paragraph changed."
+        let field = try await host.openCorrection(of: "today", in: text)
+        try host.type("tomorrow", into: field)
+        host.pressReturn()
+        func isExplained() -> Bool { AccessibilityTree.texts(under: host.view).contains("This paragraph changed.") }
+        await host.settle(timeout: 2, until: isExplained)
+        XCTAssertTrue(isExplained(), host.dump())
+        XCTAssertEqual(host.correctionField?.stringValue, "tomorrow")
+        XCTAssertFalse(field.isHiddenOrHasHiddenAncestor)
+        XCTAssertNotNil(field.currentEditor(), "The draft can be typed on")
+        XCTAssertEqual(model.ends, 0)
+        XCTAssertNil(model.status, "Refused words are not offered to the dictionary")
+        XCTAssertEqual(model.lost, [], "The words wait in the field")
+
+        model.refusal = nil
+        host.pressReturn()
+        await host.settle(timeout: 2) { host.correctionField == nil }
+        XCTAssertEqual(model.saved, ["today > tomorrow"], "The same draft is stored on the next attempt")
+        await host.settle(timeout: 2) { !isExplained() }
+        XCTAssertFalse(isExplained())
+    }
+
+    /// The reader goes on while a correction is stored. When it is refused, its field comes back into sight.
+    func testARefusedDraftIsShownToAReaderWhoHasScrolledOn() async throws {
+        let model = Model()
+        model.documentID = UUID()
+        model.text = (1...300).map { "Line \($0) is about queue books and other things that take more than one line of this page." }.joined(separator: "\n")
+        let (host, text) = try await self.open(model)
+        try host.type("One", into: try await host.openCorrection(of: "Line", in: text))
+        model.isStoring = true
+        model.refusal = "This paragraph changed."
+        host.pressReturn()
+        text.scrollRangeToVisible((text.string as NSString).range(of: "Line 200 "))
+        await host.settle(timeout: 0.3)
+        let field = try XCTUnwrap(text.inlineEditor)
+        XCTAssertFalse(text.visibleRect.intersects(field.convert(field.bounds, to: text)))
+        model.isStoring = false
+        await host.settle(timeout: 2) { text.visibleRect.contains(field.convert(field.bounds, to: text)) }
+        XCTAssertTrue(text.visibleRect.contains(field.convert(field.bounds, to: text)))
+        XCTAssertEqual(field.stringValue, "One")
+    }
+
+    /// Another window or a late transcription can change the text under an open field.
+    func testTextThatChangesUnderAnOpenFieldKeepsTheDraft() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        let field = try await host.openCorrection(of: "today", in: text)
+        try host.type("tomorrow", into: field)
+        model.text = "Let us begin with queue books today."
+        await host.settle(timeout: 0.5)
+        XCTAssertEqual(host.correctionField?.stringValue, "tomorrow")
+        host.press(53, "\u{1b}")
+        await host.settle(timeout: 1) { host.correctionField == nil }
+        XCTAssertEqual(text.string, "Let us begin with queue books today.", "The new text appears once the field closes")
+    }
+
+    func testABusyOwnerDelaysOnlySaving() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        let field = try await host.openCorrection(of: "today", in: text)
+        try host.type("tomorrow", into: field)
+        model.savingEnabled = false
+        await host.settle(timeout: 0.3)
+        host.pressReturn()
+        await host.settle(timeout: 0.3)
+        XCTAssertEqual(host.correctionField?.stringValue, "tomorrow")
+        XCTAssertEqual(model.saved, [])
+        XCTAssertEqual(self.buttons(of: text, in: host).map(\.isEnabled), [false, true], "Only the check mark waits")
+
+        model.savingEnabled = true
+        await host.settle(timeout: 0.3)
+        host.pressReturn()
+        await host.settle(timeout: 2) { host.correctionField == nil }
+        XCTAssertEqual(model.saved, ["today > tomorrow"])
+    }
+
+    /// A long meeting takes time to store. The reader sees the typed words at once and never the old ones again.
+    func testTypedWordsStandInTheTextWhileTheyAreStored() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        let height = text.frame.height
+        let field = try await host.openCorrection(of: "today", in: text)
+        try host.type("tomorrow", into: field)
+        model.isStoring = true
+        host.pressReturn()
+        let corrected = "Let us start with queue books tomorrow."
+        XCTAssertEqual(text.string, corrected, "The next picture on the screen already has them")
+        XCTAssertTrue(field.isHiddenOrHasHiddenAncestor)
+        await host.settle(timeout: 0.3)
+        XCTAssertEqual(text.frame.height, height, "The line is as tall as before")
+
+        // Nothing here interrupts what is being stored.
+        host.pressReturn()
+        host.press(53, "\u{1b}")
+        XCTAssertFalse(text.beginInlineEdit(range: NSRange(location: 0, length: 3)))
+        XCTAssertEqual(text.string, corrected)
+        XCTAssertEqual(model.ends, 0)
+
+        var shown: Set<String> = []
+        model.isStoring = false
+        await host.settle(timeout: 2) { shown.insert(text.string); return host.correctionField == nil }
+        XCTAssertEqual(shown, [corrected], "The old word never returns to the screen")
+        XCTAssertEqual(text.string, corrected)
+        XCTAssertEqual(model.saved, ["today > tomorrow"], "One Return stores one correction")
+        XCTAssertEqual(model.ends, 1)
+        _ = try await host.openCorrection(of: "start", in: text)
+    }
+
+    /// Corrections follow each other faster than a long meeting is written.
+    func testTheNextWordsOpenRightAfterTheLastOnesAreStored() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        let first = try await host.openCorrection(of: "today", in: text)
+        try host.type("next Friday", into: first)
+        model.isStoring = true
+        host.pressReturn()
+        let shown = "Let us start with queue books next Friday." as NSString
+        host.click(try host.point(of: "Friday", in: text), throughApplication: true)
+        await host.settle(timeout: 0.2)
+        XCTAssertEqual(text.chosenRange, shown.range(of: "Friday"), "A typed word is pointed at like any other")
+        host.drag(from: try host.point(of: "queue", in: text), to: try host.point(of: "books", in: text))
+        await host.settle(timeout: 0.2)
+        XCTAssertEqual(text.chosenRange, shown.range(of: "queue books"), "The words asked for last wait")
+        XCTAssertEqual(model.begins, 1)
+
+        model.isStoring = false
+        await host.settle(timeout: 2) { host.correctionField?.stringValue == "queue books" }
+        let next = try XCTUnwrap(host.correctionField, host.dump())
+        XCTAssertEqual(next.stringValue, "queue books")
+        XCTAssertNotNil(next.currentEditor())
+        XCTAssertEqual(model.begins, 2)
+        try host.type("QuickBooks", into: next)
+        host.pressReturn()
+        await host.settle(timeout: 2) { model.saved.count == 2 && host.correctionField == nil }
+        XCTAssertEqual(model.saved, ["today > next Friday", "queue books > QuickBooks"])
+        XCTAssertEqual(text.string, "Let us start with QuickBooks next Friday.")
+    }
+
+    /// A meeting shows the corrected text before it is stored. The next word waits for that text only, and the end of the
+    /// first save, stored or refused, leaves the field open by then alone.
+    func testTheNextWordOpensWhileTheLastOneIsStillStored() async throws {
+        for refusal in [nil, "The meeting could not be saved."] {
+            let model = Model(), (host, text) = try await self.open(model)
+            let source = model.text
+            let first = try await host.openCorrection(of: "today", in: text)
+            try host.type("tomorrow", into: first)
+            model.isStoring = true
+            model.refusal = refusal
+            host.pressReturn()
+            XCTAssertFalse(text.beginInlineEdit(range: NSRange(location: 0, length: 3)), "The page has not taken the new text yet")
+            model.text = "Let us start with queue books tomorrow."
+            await host.settle(timeout: 0.2)
+            host.click(try host.point(of: "start", in: text), throughApplication: true)
+            await host.settle(timeout: 2) { text.inlineEditor?.stringValue == "start" }
+            let next = try XCTUnwrap(text.inlineEditor, host.dump())
+            XCTAssertEqual(next.stringValue, "start")
+            XCTAssertEqual(model.saved, [], "The first correction is still being stored")
+            XCTAssertEqual([model.begins, model.ends], [2, 1])
+
+            try host.type("begin", into: next)
+            model.isStoring = false
+            if refusal != nil { model.text = source }
+            await host.settle(timeout: 2) { refusal == nil ? model.saved.count == 1 : !model.lost.isEmpty }
+            let expected = refusal.map { [AppLocalization.format("“%@” was not saved. %@", "tomorrow", $0)] } ?? []
+            XCTAssertEqual(model.lost, expected, "The reader hears which words are gone and why")
+            XCTAssertTrue(text.inlineEditor === next)
+            XCTAssertEqual(next.stringValue, "begin")
+            guard refusal == nil else { continue }
+            host.pressReturn()
+            await host.settle(timeout: 2) { model.saved.count == 2 && host.correctionField == nil }
+            XCTAssertEqual(model.saved, ["today > tomorrow", "start > begin"])
+            XCTAssertEqual(text.string, "Let us begin with queue books tomorrow.")
+        }
+    }
+
+    /// A page can join a paragraph with its neighbor while a correction is still being stored. The words that came with it
+    /// are there at once and can be corrected, but a text without the typed words does not bring the old ones back.
+    func testWordsThatJoinTheTextWhileItIsStoredAreShownAtOnce() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        try host.type("tomorrow", into: try await host.openCorrection(of: "today", in: text))
+        model.isStoring = true
+        host.pressReturn()
+        model.text = "Let us start with queue books today. Agreed."
+        await host.settle(timeout: 0.3)
+        XCTAssertEqual(text.string, "Let us start with queue books tomorrow.")
+        model.text = "Let us start with queue books tomorrow. Agreed."
+        await host.settle(timeout: 2) { text.string == model.text }
+        XCTAssertEqual(text.string, "Let us start with queue books tomorrow. Agreed.")
+        host.click(try host.point(of: "Agreed", in: text), throughApplication: true)
+        await host.settle(timeout: 2) { text.inlineEditor?.stringValue == "Agreed" }
+        XCTAssertEqual(text.inlineEditor?.stringValue, "Agreed")
+        XCTAssertEqual(model.saved, [])
+        model.isStoring = false
+    }
+
+    /// An owner can take a correction back while it is still being stored: it was undone. Its text counts then.
+    func testWordsTakenBackWhileTheyAreStoredLeaveTheTextAtOnce() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        let source = model.text
+        for refusal in [nil, "The meeting could not be saved."] {
+            try host.type("tomorrow", into: try await host.openCorrection(of: "today", in: text))
+            model.isStoring = true
+            model.refusal = refusal
+            host.pressReturn()
+            model.text = "Let us start with queue books tomorrow."
+            await host.settle(timeout: 0.2)
+            XCTAssertEqual(text.string, "Let us start with queue books tomorrow.")
+            model.text = source
+            await host.settle(timeout: 1) { text.string == source }
+            XCTAssertEqual(text.string, source, "Nobody waits for the end of the save to see it")
+            guard refusal == nil else { break }
+            host.click(try host.point(of: "queue", in: text), throughApplication: true)
+            await host.settle(timeout: 2) { text.inlineEditor?.stringValue == "queue" }
+            XCTAssertEqual(text.inlineEditor?.stringValue, "queue", "The next word opens")
+            host.press(53, "\u{1b}")
+            await host.settle(timeout: 1) { host.correctionField == nil }
+        }
+        // Refused after all, the words are not lost.
+        model.isStoring = false
+        await host.settle(timeout: 2) { host.correctionField?.isHiddenOrHasHiddenAncestor == false }
+        XCTAssertEqual(host.correctionField?.stringValue, "tomorrow", host.dump())
+    }
+
+    /// A recording that begins stops all corrections. What is being stored by then still finds its field when it is refused.
+    func testARefusalFindsItsFieldAlthoughNothingMayBeCorrectedMeanwhile() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        try host.type("tomorrow", into: try await host.openCorrection(of: "today", in: text))
+        model.isStoring = true
+        model.refusal = "The meeting could not be saved."
+        host.pressReturn()
+        model.isEnabled = false
+        await host.settle(timeout: 0.3)
+        XCTAssertEqual(text.string, "Let us start with queue books tomorrow.")
+        model.isStoring = false
+        model.isEnabled = true
+        await host.settle(timeout: 2) { host.correctionField?.isHiddenOrHasHiddenAncestor == false }
+        XCTAssertEqual(host.correctionField?.stringValue, "tomorrow", host.dump())
+        XCTAssertEqual(model.lost, [])
+        model.isEnabled = false
+        await host.settle(timeout: 1) { host.correctionField == nil }
+        XCTAssertNil(host.correctionField, "An open field closes")
+    }
+
+    /// The reader can turn the page before a save ends. A refusal finds no field to open again, so the page tells the
+    /// words with the reason, and an owner that counts on a field hears that this edit is over.
+    func testARefusalAfterTheTextIsGoneEndsTheEdit() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        try host.type("tomorrow", into: try await host.openCorrection(of: "today", in: text))
+        model.isStoring = true
+        model.refusal = "The meeting could not be saved."
+        host.pressReturn()
+        model.isShown = false
+        await host.settle(timeout: 2) { text.window == nil }
+        XCTAssertNil(text.window)
+        await host.settle(timeout: 0.2)
+        let ends = model.ends
+        model.isStoring = false
+        await host.settle(timeout: 2) { model.ends > ends }
+        XCTAssertEqual(model.ends, ends + 1)
+        XCTAssertEqual(model.lost, [AppLocalization.format("“%@” was not saved. %@", "tomorrow", "The meeting could not be saved.")])
+    }
+
+    /// Another section of the app takes the page out of the window, where nothing is drawn, and the page is built anew for
+    /// the reader who comes back. The refused words are told instead of waiting in a field that nobody has seen.
+    func testARefusalWhileThePageIsOutOfTheWindowTellsTheWords() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        try host.type("tomorrow", into: try await host.openCorrection(of: "today", in: text))
+        model.isStoring = true
+        model.refusal = "The meeting could not be saved."
+        host.pressReturn()
+        await host.settle(timeout: 0.2)
+        host.window.contentView = NSView()
+        XCTAssertNil(text.window)
+        model.isStoring = false
+        for _ in 0..<100 where model.lost.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(model.lost, [AppLocalization.format("“%@” was not saved. %@", "tomorrow", "The meeting could not be saved.")])
+        XCTAssertEqual(model.ends, 1)
+        host.window.contentView = host.view
+        await host.settle(timeout: 0.5)
+        XCTAssertNil(host.correctionField, "The words are told once")
+        XCTAssertEqual(text.string, model.text)
+        let next = try await host.openCorrection(of: "today", in: text)
+        XCTAssertEqual(next.stringValue, "today")
+    }
+
+    func testARefusedDraftComesBeforeTheWordThatWaits() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        let field = try await host.openCorrection(of: "today", in: text)
+        try host.type("tomorrow", into: field)
+        model.isStoring = true
+        model.refusal = "This paragraph changed."
+        host.pressReturn()
+        host.click(try host.point(of: "start", in: text), throughApplication: true)
+        await host.settle(timeout: 0.2)
+        XCTAssertNotNil(text.chosenRange)
+        model.isStoring = false
+        await host.settle(timeout: 0.5)
+        XCTAssertEqual(host.correctionField?.stringValue, "tomorrow")
+        XCTAssertFalse(field.isHiddenOrHasHiddenAncestor)
+        XCTAssertNil(text.chosenRange)
+    }
+
+    /// Two paragraphs of a page that lets one of them be corrected at a time.
+    private struct Pair: View {
+        @State private var edited: String?
+
+        var body: some View {
+            VStack(alignment: .leading) {
+                ForEach(["Hello there.", "Let us start."], id: \.self) { text in
+                    CorrectableTranscriptText(
+                        text: text, identity: text, status: .constant(nil),
+                        onBegin: {
+                            guard self.edited == nil || self.edited == text else { return false }
+                            self.edited = text
+                            return true
+                        },
+                        onEnd: { self.edited = nil }
+                    ) { _, _ in nil }
+                }
+            }
+            .padding(20)
+        }
+    }
+
+    /// The word that waits for its turn has the focus, also when the menu asked for it, so whoever goes back to the first
+    /// field has forgotten it.
+    func testAWordOfAnotherTextWaitsOnlyWhileItHasTheFocus() async throws {
+        let host = PichiMeetingUIHost(Pair(), size: NSSize(width: 600, height: 300))
+        defer { host.close() }
+        await host.settle(timeout: 3) { host.transcript(showing: "Let us start.") != nil }
+        let first = try XCTUnwrap(host.transcript(showing: "Hello there.")), second = try XCTUnwrap(host.transcript(showing: "Let us start."))
+        let field = try await host.openCorrection(of: "Hello", in: first)
+        try host.type("Draft", into: field)
+        host.click(try host.point(of: "start", in: second), throughApplication: true)
+        // Its turn is asked for in the next event, when something else can have the focus.
+        host.window.makeFirstResponder(field)
+        await host.settle(timeout: 0.2)
+        XCTAssertEqual(second.chosenRange, (second.string as NSString).range(of: "start"))
+        XCTAssertTrue(host.window.firstResponder === second)
+        host.window.makeFirstResponder(field)
+        XCTAssertNil(second.chosenRange)
+        host.press(53, "\u{1b}")
+        await host.settle(timeout: 0.3)
+        XCTAssertNil(host.correctionField, "Nothing opens by itself")
+    }
+
+    /// The corrected text arrives while SwiftUI updates the page, and a page must not change its state then.
+    func testThePageHearsOfTheEndOfACorrectionAfterItsOwnUpdate() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        let field = try await host.openCorrection(of: "today", in: text)
+        try host.type("tomorrow", into: field)
+        text.onSave = { _, _ in nil }
+        host.pressReturn()
+        await host.settle(timeout: 0.2)
+        XCTAssertNotNil(host.correctionField, "It waits for the corrected text")
+        text.updateDisplayedText(NSAttributedString(string: "Let us start with queue books tomorrow."))
+        XCTAssertNil(host.correctionField)
+        XCTAssertEqual(model.ends, 0)
+        await host.settle(timeout: 1) { model.ends == 1 }
+        XCTAssertEqual(model.ends, 1)
+    }
+
+    func testAnotherTextClosesTheFieldAndTellsTheOwner() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        let field = try await host.openCorrection(of: "today", in: text)
+        try host.type("tomorrow", into: field)
+        model.identity = "second"
+        model.text = "Another meeting."
+        await host.settle(timeout: 1) { host.correctionField == nil && model.ends == 1 }
+        XCTAssertNil(host.correctionField)
+        XCTAssertEqual(text.string, "Another meeting.")
+        XCTAssertEqual(model.ends, 1)
+        XCTAssertEqual(model.saved, [])
+    }
+
+    func testATextThatMayNotBeCorrectedIsPlainText() async throws {
+        let model = Model()
+        model.isEnabled = false
+        let (host, text) = try await self.open(model)
+        XCTAssertTrue(text.isSelectable)
+        XCTAssertFalse(text.isEditable)
+        host.click(try host.point(of: "today", in: text))
+        await host.settle(timeout: 0.3)
+        XCTAssertNil(host.correctionField)
+        XCTAssertNil(text.accessibilityCustomActions())
+        model.isEnabled = true
+        await host.settle(timeout: 1) { !text.isSelectable }
+        _ = try await host.openCorrection(of: "today", in: text)
+    }
+
+    // MARK: - Keyboard, VoiceOver and copying
+
+    func testWordsAreCorrectedWithoutAPointer() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        let before = try XCTUnwrap(host.descendants(NSTextField.self).first(where: \.isEditable))
+        XCTAssertTrue(host.window.makeFirstResponder(before))
+        host.press(48, "\t")
+        await host.settle(timeout: 1) { host.window.firstResponder === text }
+        XCTAssertTrue(host.window.firstResponder === text, "Tab reaches the text: \(String(describing: host.window.firstResponder))")
+        XCTAssertEqual(text.chosenRange.map { (text.string as NSString).substring(with: $0) }, "Let")
+
+        func chosen() -> String? { text.chosenRange.map { (text.string as NSString).substring(with: $0) } }
+        let right = "\u{F703}", left = "\u{F702}"
+        for expected in ["us", "start", "with", "queue"] {
+            host.press(124, right, modifiers: [.function, .numericPad])
+            XCTAssertEqual(chosen(), expected)
+        }
+        host.press(124, right, modifiers: [.function, .numericPad, .shift])
+        XCTAssertEqual(chosen(), "queue books", "Shift extends the choice")
+        text.copy(nil)
+        XCTAssertEqual(text.pasteboard.string(forType: .string), "queue books")
+        host.press(123, left, modifiers: [.function, .numericPad, .shift])
+        XCTAssertEqual(chosen(), "queue")
+        host.press(124, right, modifiers: [.function, .numericPad, .shift])
+
+        host.press(36, "\r")
+        await host.settle(timeout: 1) { host.correctionField != nil }
+        let field = try XCTUnwrap(host.correctionField, "Return opens the chosen words")
+        XCTAssertEqual(field.stringValue, "queue books")
+        try host.type("QuickBooks", into: field)
+        model.isStoring = true
+        host.pressReturn()
+        XCTAssertEqual(chosen(), "QuickBooks", "The keyboard is at its place at once")
+        host.press(124, right, modifiers: [.function, .numericPad])
+        XCTAssertEqual(chosen(), "today")
+        host.press(36, "\r")
+        model.isStoring = false
+        await host.settle(timeout: 2) { host.correctionField?.stringValue == "today" }
+        XCTAssertEqual(host.correctionField?.stringValue, "today", "The next word opens once the last one is stored")
+        XCTAssertEqual(model.saved, ["queue books > QuickBooks"])
+        host.press(53, "\u{1b}")
+        XCTAssertTrue(host.window.firstResponder === text, "The keyboard stays in the text")
+        XCTAssertEqual(chosen(), "today", "And at its place")
+        host.press(53, "\u{1b}")
+        XCTAssertNil(text.chosenRange, "Escape drops the choice")
+        XCTAssertEqual(model.closes, 0)
+        host.press(53, "\u{1b}")
+        XCTAssertEqual(model.closes, 1, "Without a choice it is meant for the page")
+    }
+
+    func testUpAndDownWalkBetweenLines() async throws {
+        let model = Model()
+        model.text = Array(repeating: "слово и ещё одно слово", count: 20).joined(separator: ", ") + "."
+        let (host, text) = try await self.open(model)
+        XCTAssertTrue(host.window.makeFirstResponder(text))
+        let words = DictionaryInlineTextEdit.wordRanges(in: text.string)
+        host.press(124, "\u{F703}")
+        XCTAssertEqual(text.chosenRange, words[0], "The first key chooses the first word")
+        host.press(125, "\u{F701}")
+        let below = try XCTUnwrap(text.chosenRange)
+        XCTAssertGreaterThan(below.location, words[4].location, "Down goes to the next line")
+        host.press(126, "\u{F700}")
+        XCTAssertEqual(text.chosenRange, words[0])
+        text.selectAll(nil)
+        XCTAssertEqual(text.chosenRange, NSRange(location: 0, length: text.string.utf16.count))
+        text.copy(nil)
+        XCTAssertEqual(text.pasteboard.string(forType: .string), text.string, "A piece too long for the field is still copied")
+    }
+
+    func testVoiceOverOpensTheWordsWithAnAction() async throws {
+        let model = Model(), (_, text) = try await self.open(model)
+        let action = try XCTUnwrap(text.accessibilityCustomActions()?.first)
+        XCTAssertEqual(action.name, AppLocalization.text("Edit text"))
+        XCTAssertEqual(text.accessibilityHelp(), AppLocalization.text("Choose a word with the arrow keys and press Return to correct it."))
+        XCTAssertEqual(action.handler?(), true)
+        XCTAssertTrue(text.window?.firstResponder === text)
+        XCTAssertEqual(text.chosenRange, NSRange(location: 0, length: 3))
+    }
+
+    func testTheOwnersMenuAsksForAWordAndTheTextOffersOnlyCopying() async throws {
+        let model = Model()
+        model.usesOwnerMenu = true
+        let (host, text) = try await self.open(model)
+        func menu(at phrase: String) throws -> NSMenu? {
+            text.menu(for: try XCTUnwrap(NSEvent.mouseEvent(
+                with: .rightMouseDown, location: host.point(of: phrase, in: text), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: host.window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        XCTAssertNil(try menu(at: "queue"), "The owner's own menu opens there")
+        model.editRequest += 1
+        await host.settle(timeout: 1) { host.correctionField != nil }
+        XCTAssertEqual(host.correctionField?.stringValue, "queue", "The word the menu was opened on")
+        host.press(53, "\u{1b}")
+        await host.settle(timeout: 1) { host.correctionField == nil }
+
+        text.selectAll(nil)
+        XCTAssertEqual(try menu(at: "queue")?.items.map(\.title), [AppLocalization.text("Copy")])
+
+        // A text without such an owner offers the word itself.
+        host.press(53, "\u{1b}")
+        XCTAssertNil(text.chosenRange)
+        model.usesOwnerMenu = false
+        await host.settle(timeout: 0.3)
+        let own = try XCTUnwrap(menu(at: "books"))
+        XCTAssertEqual(text.chosenRange, (text.string as NSString).range(of: "books"), "A right click takes the word under it")
+        own.performActionForItem(at: try XCTUnwrap(own.items.firstIndex { $0.title == AppLocalization.text("Copy") }, "\(own.items.map(\.title))"))
+        XCTAssertEqual(text.pasteboard.string(forType: .string), "books")
+        own.performActionForItem(at: try XCTUnwrap(own.items.firstIndex { $0.title == AppLocalization.text("Edit selected word") }, "\(own.items.map(\.title))"))
+        await host.settle(timeout: 1) { host.correctionField != nil }
+        XCTAssertEqual(host.correctionField?.stringValue, "books")
+        host.press(53, "\u{1b}")
+        await host.settle(timeout: 1) { host.correctionField == nil }
+
+        // Within the chosen words the menu is about all of them. Beside them it lets go of them.
+        for (place, expected) in [("queue", "Let us start with queue books today."), ("today", "today")] {
+            text.selectAll(nil)
+            if place == "today" { host.press(123, "\u{F702}", modifiers: [.function, .numericPad]) }
+            let offered = try XCTUnwrap(menu(at: place))
+            offered.performActionForItem(at: try XCTUnwrap(offered.items.firstIndex { $0.title == AppLocalization.text("Copy") }))
+            XCTAssertEqual(text.pasteboard.string(forType: .string), expected)
+        }
+        XCTAssertEqual(try menu(at: "start")?.items.first?.title, AppLocalization.text("Copy"))
+        XCTAssertEqual(text.chosenRange, (text.string as NSString).range(of: "start"), "A second right click takes its own word")
+    }
+
+    /// A text that is only read can still teach the dictionary: the word under the pointer or the selected phrase.
+    func testTheTextsOwnMenuTeachesTheDictionary() async throws {
+        let words = "Let us start with queue books today." as NSString
+        var asked: [String] = []
+        let transcript = DictionarySelectableTranscript(text: NSAttributedString(string: words as String)) { asked.append(words.substring(with: $0)) }
+        let host = PichiMeetingUIHost(transcript.frame(width: 400), size: NSSize(width: 500, height: 200))
+        defer { host.close() }
+        await host.settle(timeout: 2) { host.transcript(showing: words as String) != nil }
+        let text = try XCTUnwrap(host.transcript(showing: words as String), host.dump())
+        func teach(at phrase: String) throws {
+            let menu = try XCTUnwrap(host.contextMenu(at: host.point(of: phrase, in: text)))
+            let title = AppLocalization.text("Correct word in dictionary…")
+            menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == title }, "\(menu.items.map(\.title))"))
+        }
+        try teach(at: "start")
+        text.setSelectedRange(words.range(of: "queue books"))
+        try teach(at: "queue")
+        XCTAssertEqual(asked, ["start", "queue books"])
+    }
+
+    /// The field is taller than the line it stands in. Dictation goes to it on the first and the last line too.
+    func testTheFieldTakesDictationOnEveryLine() async throws {
+        let model = Model()
+        for (source, word) in [("Agreed.", "Agreed"), (String(repeating: "Let us start with queue books today. ", count: 8) + "Agreed.", "Let")] {
+            model.text = source
+            let (host, text) = try await self.open(model)
+            let field = try await host.openCorrection(of: word, in: text)
+            await host.settle(timeout: 0.3)
+            XCTAssertTrue(DictationTextTarget.accepts(try XCTUnwrap(field.currentEditor() as? NSTextView)), source)
+            host.press(53, "\u{1b}")
+            await host.settle(timeout: 1) { host.correctionField == nil }
+        }
+    }
+
+    // MARK: - Dictionary
+
+    /// The offer comes with the corrected words, so a correction that is undone before it is stored does not bring it back.
+    func testTheDictionaryIsOfferedAWordOnceAndOnlyWhereItMayLearn() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        try host.type("QuickBooks", into: try await host.openCorrection(of: "queue", in: text))
+        model.isStoring = true
+        host.pressReturn()
+        await host.settle(timeout: 1) { model.status != nil }
+        XCTAssertEqual(model.status?.candidate.correctedText, "QuickBooks")
+        model.status = nil
+        model.isStoring = false
+        await host.settle(timeout: 2) { model.saved.count == 1 && host.correctionField == nil }
+        XCTAssertNil(model.status)
+
+        model.teachesDictionary = false
+        await host.settle(timeout: 0.2)
+        try host.type("Skype", into: try await host.openCorrection(of: "books", in: text))
+        host.pressReturn()
+        await host.settle(timeout: 2) { model.saved.count == 2 && host.correctionField == nil }
+        XCTAssertEqual(model.saved, ["queue > QuickBooks", "books > Skype"])
+        XCTAssertNil(model.status)
+    }
+
+    func testASavedCorrectionOffersToRecordThePronunciation() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        var requests: [DictionaryWordTrainingRequest] = []
+        let observer = NotificationCenter.default.addObserver(forName: .openDictionaryWordTraining, object: nil, queue: nil) { note in
+            MainActor.assumeIsolated { if let request = note.object as? DictionaryWordTrainingRequest { requests.append(request) } }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        host.drag(from: try host.point(of: "queue", in: text), to: try host.point(of: "books", in: text))
+        await host.settle(timeout: 2) { host.correctionField != nil }
+        try host.type("QuickBooks", into: try XCTUnwrap(host.correctionField))
+        host.pressReturn()
+        await host.settle(timeout: 2) { model.status != nil }
+        XCTAssertEqual(model.status?.candidate.correctedText, "QuickBooks")
+
+        await host.settle(timeout: 0.3)
+        let line = host.frameInWindow(text)
+        for point in host.candidatePoints(in: NSRect(x: line.maxX - 120, y: line.minY - 24, width: 120, height: 18)) where requests.isEmpty {
+            host.click(point)
+            await host.settle(timeout: 0.1) { !requests.isEmpty }
+        }
+        XCTAssertEqual(requests.map(\.candidate.correctedText), ["QuickBooks"], host.dump())
+        XCTAssertEqual(requests.map(\.candidate.heardText), ["queue books"])
+        XCTAssertNil(model.status, "The offer goes once it is taken")
+    }
+
+    /// A paragraph of a meeting has its own buttons. The offer is one more of them, on the paragraph it belongs to.
+    func testAmongAParagraphsButtonsTheOfferIsOnlyAButton() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let candidate = AutomaticDictionaryCorrectionCandidate(heardText: "queue books", correctedText: "QuickBooks")
+        let status = TranscriptCorrectionStatus(identity: "first", candidate: candidate)
+        for (identity, isShown) in [("first", true), ("second", false)] {
+            let host = PichiMeetingUIHost(
+                TranscriptCorrectionOffer(identity: identity, status: .constant(status), isAmongButtons: true),
+                size: NSSize(width: 400, height: 40))
+            defer { host.close() }
+            await host.settle(timeout: 0.4)
+            let texts = AccessibilityTree.texts(under: host.view)
+            XCTAssertEqual(texts.contains(AppLocalization.text("Record pronunciation")), isShown, "\(identity): \(texts)")
+            XCTAssertFalse(texts.contains(AppLocalization.text("Correction saved")), "The corrected text stands right there: \(texts)")
+        }
+    }
+
+    func testAnOfferUnderAnotherTextIsNotShownHere() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let model = Model(), (host, _) = try await self.open(model)
+        let candidate = AutomaticDictionaryCorrectionCandidate(heardText: "queue books", correctedText: "QuickBooks")
+        func isOffered() -> Bool { AccessibilityTree.texts(under: host.view).contains(AppLocalization.text("Record pronunciation")) }
+        model.status = TranscriptCorrectionStatus(identity: "another", candidate: candidate)
+        await host.settle(timeout: 0.4)
+        XCTAssertFalse(isOffered())
+        model.status = TranscriptCorrectionStatus(identity: "first", candidate: candidate)
+        await host.settle(timeout: 2, until: isOffered)
+        XCTAssertTrue(isOffered())
+    }
+}

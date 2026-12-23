@@ -12208,6 +12208,23 @@
         }
       }
     },
+    "Choose a word with the arrow keys and press Return to correct it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a word with the arrow keys and press Return to correct it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите слово стрелками и нажмите Enter, чтобы исправить его."
+          }
+        }
+      }
+    },
     "Choose the Enter behavior expected by the destination app.": {
       "extractionState": "manual",
       "localizations": {
@@ -69604,6 +69621,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "«%@» распознано"
+          }
+        }
+      }
+    },
+    "“%@” was not saved. %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” was not saved. %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Правка «%@» не сохранена. %@"
           }
         }
       }

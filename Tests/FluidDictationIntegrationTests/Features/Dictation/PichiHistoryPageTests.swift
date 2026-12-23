@@ -150,4 +150,40 @@ final class PichiHistoryPageTests: XCTestCase {
         XCTAssertEqual(store.selectedEntryID, older, "A click selects the second note; list at \(listFrame)")
         XCTAssertEqual(store.search(query: tag).map(\.id), [newer, older], "Selecting changes neither note nor their order")
     }
+
+    /// The history keeps its own way of saving behind the editor it shares with meetings and file transcripts.
+    func testAClickOnAWordCorrectsTheStoredNote() async throws {
+        let store = TranscriptionHistoryStore.shared
+        let previousSelection = store.selectedEntryID
+        let spoken = "Pichitag start with queue books today.", note = UUID()
+        store.addEntry(id: note, rawText: spoken, processedText: spoken, appName: "Notes", windowTitle: "")
+        store.selectedEntryID = note
+        defer {
+            store.deleteEntry(id: note)
+            store.selectedEntryID = previousSelection
+        }
+        let host = PichiMeetingUIHost(TranscriptionHistoryView(), size: NSSize(width: 1000, height: 760))
+        defer { host.close() }
+        func words(_ text: String) -> DictionarySelectableTextView? {
+            host.descendants(DictionarySelectableTextView.self).last { $0.string == text && !$0.isSelectable && !$0.isHiddenOrHasHiddenAncestor }
+        }
+        await host.settle(timeout: 4) { words(spoken) != nil }
+        let text = try XCTUnwrap(words(spoken), host.dump())
+
+        _ = try await host.openCorrection(of: "today", in: text)
+        host.press(53, "\u{1b}")
+        await host.settle(timeout: 1) { host.correctionField == nil }
+        XCTAssertEqual(store.entries.first { $0.id == note }?.sourceTranscriptText, spoken, "Escape stores nothing")
+
+        host.drag(from: try host.point(of: "queue", in: text), to: try host.point(of: "books", in: text))
+        await host.settle(timeout: 2) { host.correctionField != nil }
+        let field = try XCTUnwrap(host.correctionField, host.dump())
+        XCTAssertEqual(field.stringValue, "queue books")
+        try host.type("QuickBooks", into: field)
+        host.pressReturn()
+        let corrected = "Pichitag start with QuickBooks today."
+        await host.settle(timeout: 3) { host.correctionField == nil && words(corrected) != nil }
+        XCTAssertEqual(store.entries.first { $0.id == note }?.sourceTranscriptText, corrected)
+        XCTAssertNotNil(words(corrected), "The page shows what is stored\n\(host.dump())")
+    }
 }

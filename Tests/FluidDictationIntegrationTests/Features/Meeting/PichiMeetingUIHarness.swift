@@ -4,6 +4,11 @@ import CoreMedia
 import SwiftUI
 import XCTest
 
+/// The test host stays in the background, where AppKit keeps the click that activates a window from its text.
+extension DictionarySelectableTextView {
+    override public func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
+}
+
 /// Pichi: hosts a meeting view in an ordered-in, off-screen window, where synthesized clicks, key equivalents
 /// and context menus reach SwiftUI controls. The SwiftUI accessibility tree is empty in the test host, so the
 /// tests find native controls by type and read user data from them, never translated labels.
@@ -130,22 +135,90 @@ final class PichiMeetingUIHost {
 
     /// Clicks at a point in window coordinates. Points over a pop-up button are refused: clicking one
     /// starts a modal menu-tracking loop that a test cannot end.
+    /// Event monitors see only a click that comes `throughApplication`, as every real one does.
     @discardableResult
-    func click(_ point: NSPoint, count: Int = 1) -> Bool {
-        if let hit = self.hitView(at: point), Self.isInsidePopUp(hit) { return false }
+    func click(_ point: NSPoint, count: Int = 1, throughApplication: Bool = false) -> Bool {
+        let hit = self.hitView(at: point)
+        if let hit, Self.isInsidePopUp(hit) { return false }
+        // A selectable text and an AppKit button follow the pointer themselves until the release, which must already wait in the queue.
+        let followsPointer = hit is NSButton || (hit as? NSTextView)?.isSelectable == true
         let timestamp = ProcessInfo.processInfo.systemUptime
-        for (offset, type) in [NSEvent.EventType.leftMouseDown, .leftMouseUp].enumerated() {
+        for (offset, type) in (followsPointer ? [NSEvent.EventType.leftMouseUp, .leftMouseDown] : [.leftMouseDown, .leftMouseUp]).enumerated() {
             self.eventNumber += 1
             guard let event = NSEvent.mouseEvent(
                 with: type, location: point, modifierFlags: [], timestamp: timestamp + Double(offset) * 0.05,
                 windowNumber: self.window.windowNumber, context: nil, eventNumber: self.eventNumber,
                 clickCount: count, pressure: type == .leftMouseDown ? 1 : 0
             ) else { return false }
-            self.window.sendEvent(event)
+            if followsPointer, type == .leftMouseUp { NSApp.postEvent(event, atStart: false); continue }
+            if throughApplication { NSApp.sendEvent(event) } else { self.window.sendEvent(event) }
             // Let SwiftUI's gesture recognizer observe the press before the release.
             for _ in 0..<5 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
         }
         return true
+    }
+
+    /// Presses at one point, moves to another in steps and releases there, as a person drags over a phrase.
+    func drag(from start: NSPoint, to end: NSPoint, steps: Int = 6) {
+        let points = (0...steps).map { step in
+            let part = CGFloat(step) / CGFloat(steps)
+            return NSPoint(x: start.x + (end.x - start.x) * part, y: start.y + (end.y - start.y) * part)
+        }
+        let events = [(NSEvent.EventType.leftMouseDown, start)] + points.map { (.leftMouseDragged, $0) } + [(.leftMouseUp, end)]
+        for (type, point) in events {
+            self.eventNumber += 1
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: self.window.windowNumber, context: nil, eventNumber: self.eventNumber,
+                clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1
+            ) else { return }
+            self.window.sendEvent(event)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+    }
+
+    /// The transcript corrected in place that shows this text. An open field stands in it as one placeholder.
+    func transcript(showing text: String) -> DictionarySelectableTextView? {
+        self.descendants(DictionarySelectableTextView.self).first { $0.string == text && !$0.isHiddenOrHasHiddenAncestor }
+    }
+
+    /// The field of a correction, on whichever text it was opened. It stays, unseen, until its correction is stored.
+    var correctionField: NSTextField? {
+        self.descendants(DictionarySelectableTextView.self).compactMap(\.inlineEditor).first
+    }
+
+    /// The window point in the middle of a phrase of a text, or at its start or end for a drag.
+    func point(of phrase: String, in text: NSTextView, at part: CGFloat = 0.5) throws -> NSPoint {
+        let range = (text.string as NSString).range(of: phrase)
+        XCTAssertNotEqual(range.location, NSNotFound, "\(phrase) is in \(text.string.prefix(80))")
+        let manager = try XCTUnwrap(text.layoutManager), container = try XCTUnwrap(text.textContainer)
+        manager.ensureLayout(for: container)
+        let box = manager.boundingRect(forGlyphRange: manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil), in: container)
+        let x = min(max(box.minX + box.width * part, box.minX + 1), box.maxX - 1)
+        return text.convert(NSPoint(x: x + text.textContainerOrigin.x, y: box.midY + text.textContainerOrigin.y), to: nil)
+    }
+
+    /// Clicks a word of a transcript and waits for its field.
+    func openCorrection(of word: String, in text: NSTextView) async throws -> NSTextField {
+        self.click(try self.point(of: word, in: text))
+        await self.settle(timeout: 2) { self.correctionField != nil }
+        return try XCTUnwrap(self.correctionField, "A click on \(word) opens its field\n\(self.dump())")
+    }
+
+    /// Presses a key as the keyboard does. The event goes through the application's queue, so it is the current one while the window handles it.
+    func press(_ keyCode: UInt16, _ characters: String, modifiers: NSEvent.ModifierFlags = []) {
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            self.eventNumber += 1
+            guard let event = NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: self.window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
+            ) else { return }
+            NSApp.postEvent(event, atStart: false)
+            while let next = NSApp.nextEvent(matching: [.keyDown, .keyUp], until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) {
+                self.window.sendEvent(next)
+            }
+        }
     }
 
     /// Moves the pointer to a point in window coordinates. SwiftUI's hover starts when the hosting view's tracking
@@ -166,6 +239,8 @@ final class PichiMeetingUIHost {
                                              windowNumber: self.window.windowNumber, context: nil, eventNumber: self.eventNumber,
                                              clickCount: 0, pressure: 0) else { return }
         self.view.mouseMoved(with: moved)
+        // An embedded AppKit view has a tracking area of its own.
+        if let text = self.hitView(at: point) as? DictionarySelectableTextView { text.mouseMoved(with: moved) }
         for _ in 0..<5 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
     }
 
@@ -207,14 +282,15 @@ final class PichiMeetingUIHost {
 
     /// Sends a key equivalent such as Command-N to the window, as the keyboard would.
     @discardableResult
-    func keyEquivalent(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = .command) -> Bool {
+    func keyEquivalent(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = .command, in window: NSWindow? = nil) -> Bool {
+        let window = window ?? self.window
         self.eventNumber += 1
         guard let event = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: self.window.windowNumber, context: nil, characters: characters,
+            windowNumber: window.windowNumber, context: nil, characters: characters,
             charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
         ) else { return false }
-        return self.window.performKeyEquivalent(with: event)
+        return window.performKeyEquivalent(with: event)
     }
 
     /// Presses and releases Return in the key window's first responder, as the keyboard does.
@@ -262,8 +338,9 @@ final class PichiMeetingUIHost {
     /// items of its pop-up buttons only while they open, and draws some menus without a pop-up button, so
     /// this is the one way to read and pick them. Returns the visible item titles, or nil if no menu opened.
     /// A menu that stays open past `timeout` is closed, and Escape is sent, so a failed test cannot hang.
+    /// A right click, or a click with Control, opens a context menu.
     @discardableResult
-    func chooseFromMenu(at point: NSPoint, timeout: TimeInterval = 3,
+    func chooseFromMenu(at point: NSPoint, rightClick: Bool = false, modifiers: NSEvent.ModifierFlags = [], timeout: TimeInterval = 3,
                         choose: @escaping @MainActor ([NSMenuItem]) -> Int? = { _ in nil }) -> [String]? {
         final class Tracking {
             var menu: NSMenu?
@@ -306,12 +383,13 @@ final class PichiMeetingUIHost {
             NotificationCenter.default.removeObserver(observer)
         }
         let timestamp = ProcessInfo.processInfo.systemUptime
-        for (offset, type) in [NSEvent.EventType.leftMouseDown, .leftMouseUp].enumerated() {
+        let press: [NSEvent.EventType] = rightClick ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp]
+        for (offset, type) in press.enumerated() {
             self.eventNumber += 1
             guard let event = NSEvent.mouseEvent(
-                with: type, location: point, modifierFlags: [], timestamp: timestamp + Double(offset) * 0.05,
+                with: type, location: point, modifierFlags: modifiers, timestamp: timestamp + Double(offset) * 0.05,
                 windowNumber: self.window.windowNumber, context: nil, eventNumber: self.eventNumber,
-                clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
+                clickCount: 1, pressure: offset == 0 ? 1 : 0
             ) else { return nil }
             self.window.sendEvent(event)
             for _ in 0..<5 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
@@ -454,6 +532,27 @@ enum PichiMeetingUIFixtures {
         )
         session.state = state
         if ![.recording, .recordingDegraded, .preparing].contains(state) { session.endedAt = startedAt.addingTimeInterval(1800) }
+        return session
+    }
+
+    /// The same meeting stored word by word, as a finished transcription stores it.
+    static func wordByWord(_ base: MeetingSession) -> MeetingSession {
+        var session = base
+        session.transcriptSegments = base.transcriptSegments.flatMap { line in
+            let words = line.text.split(separator: " ").map(String.init)
+            let length = (line.end.seconds - line.start.seconds) / Double(max(1, words.count))
+            return words.enumerated().map { index, word in
+                var part = line
+                let start = line.start.seconds + Double(index) * length
+                part.id = UUID()
+                part.text = word
+                part.start = .init(value: Int64((start * 1000).rounded()), timescale: 1000)
+                part.end = .init(value: Int64(((start + length) * 1000).rounded()), timescale: 1000)
+                part.nativeUnitID = "\(line.nativeUnitID ?? "synthetic")-\(index)"
+                part.nativeTiming = .init(start: part.start.seconds, end: part.end.seconds)
+                return part
+            }
+        }
         return session
     }
 
