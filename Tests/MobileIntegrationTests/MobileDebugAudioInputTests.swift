@@ -371,26 +371,29 @@ final class MobileDebugAudioInputTests: XCTestCase {
             microphone: .init(captureDeviceID: "synthetic-live-rejection", coreAudioUID: nil, displayName: "Synthetic PCM"),
             writer: writer, memoryConsumer: probe, eventHandler: { events.record($0) },
             liveAudioHandler: { _, sample in live.add(CMSampleBufferGetNumSamples(sample)) })
-        for second in 1...3 {
-            runtime.acceptForTesting(try Self.pcm(), time: AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: Double(second))))
+        // Half a second each: the intake holds two seconds, so a slow machine cannot overflow it before the rejection.
+        for packet in 0..<3 {
+            runtime.acceptForTesting(try Self.pcm(frames: 8_000),
+                time: AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: 1 + Double(packet) / 2)))
         }
         try await runtime.stop()
         let stopped = await writer.stop()
         XCTAssertEqual(events.interruptions, [.liveTranscriptionDeferred], "Only live text ends; nothing stops the recording")
         XCTAssertEqual(live.frames, probe.snapshot.acceptedFrames, "Only PCM live recognition took reaches the live tee")
-        XCTAssertLessThan(live.frames, 48_000)
+        XCTAssertLessThan(live.frames, 24_000)
         let chunk = try XCTUnwrap(stopped.chunks.first)
         XCTAssertEqual(chunk.finalizationState, .finalized)
         let audio = try AVAudioFile(forReading: directory.appendingPathComponent(chunk.relativeFilePath))
-        XCTAssertEqual(audio.length, 48_000, "Every second after the rejection is in the file")
+        XCTAssertEqual(audio.length, 24_000, "Every packet after the rejection is in the file")
 
         let strictEvents = DebugAudioEventProbe()
         let strict = try IOSMeetingMicrophoneRuntime(trackID: UUID(),
             microphone: .init(captureDeviceID: "synthetic-live-rejection", coreAudioUID: nil, displayName: "Synthetic PCM"),
             writer: nil, memoryConsumer: DebugAudioRejectingProbe(acceptedPackets: 1),
             eventHandler: { strictEvents.record($0) }, liveAudioHandler: nil)
-        for second in 1...3 {
-            strict.acceptForTesting(try Self.pcm(), time: AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: Double(second))))
+        for packet in 0..<3 {
+            strict.acceptForTesting(try Self.pcm(frames: 8_000),
+                time: AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: 1 + Double(packet) / 2)))
         }
         do {
             try await strict.stop()
@@ -841,13 +844,13 @@ final class MobileDebugAudioInputTests: XCTestCase {
             presentationTime: CMTime(value: Int64(second * 16_000), timescale: 16_000))
     }
 
-    private nonisolated static func pcm() throws -> AVAudioPCMBuffer {
+    private nonisolated static func pcm(frames: AVAudioFrameCount = 16_000) throws -> AVAudioPCMBuffer {
         let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32,
                                                 sampleRate: 16_000, channels: 1, interleaved: false))
-        let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000))
-        pcm.frameLength = 16_000
+        let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+        pcm.frameLength = frames
         let output = try XCTUnwrap(pcm.floatChannelData?[0])
-        for index in 0..<16_000 { output[index] = 0.05 * sin(Float(index) * 2 * .pi * 180 / 16_000) }
+        for index in 0..<Int(frames) { output[index] = 0.05 * sin(Float(index) * 2 * .pi * 180 / 16_000) }
         return pcm
     }
 }
