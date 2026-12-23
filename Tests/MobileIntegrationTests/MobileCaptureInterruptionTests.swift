@@ -410,7 +410,7 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         addTeardownBlock { await rig.cleanup() }
         let session = try await rig.coordinator.startRecording(configuration: rig.configuration)
         rig.loseMicrophone()
-        try await self.wait(seconds: 30) { rig.coordinator.state == .completed(session.id) }
+        try await self.wait { rig.coordinator.state == .completed(session.id) }
         XCTAssertEqual(rig.processing.runs, 1)
         let events = try XCTUnwrap(rig.coordinator.latestCompletedSession?.events.map(\.kind))
         XCTAssertTrue(events.contains(.captureStoppedUnexpectedly))
@@ -437,7 +437,7 @@ final class MobileCaptureInterruptionTests: XCTestCase {
             rig.processing.isHeld = false
             rig.processing.failing = [second.id]
             rig.loseMicrophone(afterSpeaking: hasAudio)
-            try await self.wait(seconds: 30) { coordinator.state == .completed(first.id) }
+            try await self.wait { coordinator.state == .completed(first.id) }
             XCTAssertEqual(status(), "Recording could not be completed. Contact your administrator.", "audio \(hasAudio)")
 
             rig.input.failStarts(0)
@@ -451,7 +451,7 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         addTeardownBlock { await rig.cleanup() }
         let session = try await rig.coordinator.startRecording(configuration: rig.configuration)
         rig.loseMicrophone()
-        try await self.wait(seconds: 30) {
+        try await self.wait {
             rig.coordinator.state == .interrupted(session.id) && rig.coordinator.activeSession?.endedAt != nil
         }
         let stopped = try XCTUnwrap(rig.coordinator.activeSession)
