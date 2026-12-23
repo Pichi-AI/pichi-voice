@@ -108,6 +108,12 @@ final nonisolated class DebugLogger: @unchecked Sendable {
         }
     }
 
+    /// Pichi: lines are written on two queues in turn. A quit waits for both, or its last lines never reach the file.
+    func finishWriting() {
+        self.queue.sync {}
+        FileLogger.shared.finishWriting()
+    }
+
     private func write(_ message: String, level: LogLevel, source: String, pipelineID: String?, profile: PrivateProfileSnapshot) {
         let timestampString = Self.logFormatter.string(from: Date())
         let formattedLine = self.formatLogLine(

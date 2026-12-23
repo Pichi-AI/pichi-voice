@@ -21,6 +21,7 @@ if '--archive-carriers' in sys.argv:
 if '--operation-owner' in sys.argv:
     service = Path('Sources/Fluid/Account/PrivateProfileService.swift').read_text()
     types += '\n' + declaration(service, '@MainActor protocol PrivateProfileTransitionParticipant:')
+    types += '\n' + declaration(service, '@MainActor protocol PrivateProfileOutsideWork:')
     # Keep the real weak registration contract without starting account services.
     types += '\n@MainActor final class PrivateProfileService {\n'
     types += '    static let shared = PrivateProfileService()\n'
