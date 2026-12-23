@@ -6,9 +6,12 @@ import XCTest
 @MainActor
 final class MeetingMissingSpeakersTests: XCTestCase {
     private var settings: SettingsStore!
+    private var profile: PichiMeetingGuestProfile?
 
     override func setUp() async throws {
         PichiHostedAccessibility.turnOn(for: self)
+        // The meeting's page shows the account's cloud status.
+        self.profile = try PichiMeetingGuestProfile(composingAccount: true)
         self.settings = try PichiMeetingEnglishSpeechSettings.make()
     }
 
@@ -133,6 +136,7 @@ final class MeetingMissingSpeakersTests: XCTestCase {
     override func tearDown() async throws {
         try? FileManager.default.removeItem(at: self.root)
         self.settings = nil
+        self.profile?.restore()
     }
 
     /// Completed, with its audio and one attempt that recognized text alone.

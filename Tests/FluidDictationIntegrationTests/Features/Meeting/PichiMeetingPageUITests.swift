@@ -292,17 +292,57 @@ final class PichiMeetingPageUITests: XCTestCase {
         XCTAssertTrue(self.isShowingHome(host))
     }
 
-    /// A summary of a long meeting takes minutes. Meanwhile its transcript, the list and the other meetings
-    /// can be read, and dictation starts.
-    func testEverythingButTheSummarizedWordsStaysFreeWhileASummaryIsWritten() async throws {
-        let fixture = try await self.makeFixture()
+    /// A summary whose model answers only when `end` is called.
+    private func heldSummary(of session: MeetingSession) -> (controller: PichiMeetingSummaryController, begin: () async -> Void, end: () -> Void) {
         let entered = expectation(description: "The model is writing")
         let gate = AsyncStream<Void>.makeStream()
-        let controller = AppServices.shared.meetingSummaryController(for: fixture.planning.id, generator: .init { _ in
+        let controller = AppServices.shared.meetingSummaryController(for: session.id, generator: .init { _ in
             entered.fulfill()
             for await _ in gate.stream {}
             throw CancellationError()
         })
+        return (controller, {
+            controller.summarize(session: session, configuration: .init(
+                providerID: "fixture", modelID: "fixture-model", baseURL: "http://127.0.0.1:11434/v1", apiKey: "", language: "ru"))
+            await self.fulfillment(of: [entered], timeout: 5)
+        }, { controller.cancel(); gate.continuation.finish() })
+    }
+
+    /// The meeting that was just recorded is still the recorder's own page when its summary begins.
+    func testBackLeavesAJustFinishedMeetingWhileItsSummaryIsWritten() async throws {
+        let fixture = try await self.makeFixture()
+        fixture.processing.spoken = ["We ship on Friday."]
+        let host = self.host(fixture)
+        defer { host.close() }
+        let home = await host.settle(timeout: 3) { fixture.history.hasLoaded && self.isShowingHome(host) }
+        XCTAssertTrue(home, host.dump())
+        let (_, stop) = try await self.recordAndStop(fixture, title: "Standup")
+        fixture.processing.finish()
+        let recorded = try await stop.value
+        let result = await host.settle(timeout: 3) { self.isShowingParagraph("We ship on Friday.", in: host) }
+        XCTAssertTrue(result, host.dump())
+
+        let (controller, begin, end) = self.heldSummary(of: recorded)
+        defer { end() }
+        await begin()
+        let summary = await host.settle(timeout: 3) { !self.isShowingParagraph("We ship on Friday.", in: host) && !self.isShowingHome(host) }
+        XCTAssertTrue(summary, host.dump())
+        XCTAssertTrue(host.keyEquivalent("[", keyCode: 33))
+        let list = await host.settle(timeout: 2) { self.isShowingHome(host) }
+        XCTAssertTrue(list, "One Back is enough\n\(host.dump())")
+        XCTAssertTrue(controller.generating)
+        end()
+        let ended = await host.settle(timeout: 3) { !controller.generating }
+        XCTAssertTrue(ended)
+    }
+
+    /// A summary of a long meeting takes minutes. Meanwhile its transcript, the list and the other meetings
+    /// can be read, and dictation starts.
+    func testEverythingButTheSummarizedWordsStaysFreeWhileASummaryIsWritten() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let fixture = try await self.makeFixture()
+        let (controller, begin, end) = self.heldSummary(of: fixture.planning)
+        defer { end() }
         let model = RouteModel()
         let host = self.host(fixture, model: model)
         defer { host.close() }
@@ -316,9 +356,7 @@ final class PichiMeetingPageUITests: XCTestCase {
                 && !self.isShowingParagraph("Hello there.", in: host)
         }
 
-        controller.summarize(session: fixture.planning, configuration: .init(
-            providerID: "fixture", modelID: "fixture-model", baseURL: "http://127.0.0.1:11434/v1", apiKey: "", language: "ru"))
-        await self.fulfillment(of: [entered], timeout: 5)
+        await begin()
         let opened = await host.settle(timeout: 3) { isShowingSummary() }
         XCTAssertTrue(opened, "The page shows the summary that began\n\(host.dump())")
 
@@ -338,11 +376,19 @@ final class PichiMeetingPageUITests: XCTestCase {
         XCTAssertTrue(other, "Another meeting opens\n\(host.dump())")
         XCTAssertTrue(controller.generating)
 
+        // Transcription waits for the model, and says so.
+        let asr = AppServices.shared.asr
+        defer { asr.showError = false }
+        try press("Record again")
+        let told = await host.settle(timeout: 2) { asr.showError }
+        XCTAssertTrue(told, "A button that has to wait says why\n\(host.dump())")
+        XCTAssertEqual(asr.errorTitle, "Summary in Progress")
+
         model.route = .meeting(fixture.planning.id)
         let again = await host.settle(timeout: 2) { isShowingSummary() }
         XCTAssertTrue(again, "The meeting opens on its running summary\n\(host.dump())")
         try press("Cancel")
-        gate.continuation.finish()
+        end()
         let ended = await host.settle(timeout: 3) { !controller.generating }
         XCTAssertTrue(ended)
         XCTAssertNil(AppServices.shared.activeMeetingSummarySession)

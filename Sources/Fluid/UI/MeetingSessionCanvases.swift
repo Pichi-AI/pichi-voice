@@ -680,7 +680,7 @@ struct MeetingResultCanvas: View {
                 switch self.documentSection {
                 case .summary:
                     MeetingSummaryWorkflowView(session: self.session, asrService: self.summaryASRService,
-                                               isQuiescent: self.isQuiescent && self.isAvailable)
+                                               isQuiescent: self.isAvailable && MeetingSummaryActivityCoordinator.shared.selectionLock == nil)
                         .id(self.session.id)
                 case .notes:
                     MeetingNotesPane(notes: self.notes, minHeight: 320)
@@ -880,7 +880,7 @@ struct MeetingResultCanvas: View {
             self.documentSection = Self.visibleDocumentSection(
                 selected: self.resumesSummary ? .summary : self.resumesNotes ? .notes : .transcript,
                 sessionID: self.session.id,
-                activeSummarySessionID: self.appServices.activeMeetingSummarySession?.id
+                activeSummarySessionID: self.isBeingSummarized ? self.session.id : nil
             )
             self.copied = false
             self.showsProbableEchoes = false

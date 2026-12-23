@@ -255,6 +255,46 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
         }
     }
 
+    /// The cleanup of a dictation by the same server would wait behind a part of the summary.
+    @MainActor
+    func testOnlyTheServerThatWritesASummaryIsBusy() async throws {
+        let activity = MeetingSummaryActivityCoordinator(isMeetingActive: { false })
+        try await activity.withSummary(onServer: "http://127.0.0.1:11434/v1") {
+            XCTAssertTrue(activity.isSummarizing(onServer: "http://localhost:11434/v1"))
+            XCTAssertFalse(activity.isSummarizing(onServer: "http://localhost:1234/v1"), "Another local server answers")
+            XCTAssertFalse(activity.isSummarizing(onServer: "https://summary.example.invalid:11434/v1"))
+        }
+        XCTAssertFalse(activity.isSummarizing(onServer: "http://127.0.0.1:11434/v1"))
+    }
+
+    /// An encrypted meeting writes no summary file. Leaving the Summary section must not lose the result.
+    @MainActor
+    func testTheSummaryOfAnEncryptedMeetingOutlivesItsPage() async throws {
+        var session = self.session()
+        session.requiresEncryptedPersistence = true
+        let segment = try XCTUnwrap(session.transcriptSegments.first)
+        let document = PichiMeetingSummaryDocument(summary: [.init(text: "Обсудили отчёт.",
+            evidence: [.init(segmentID: segment.id, quote: segment.text)])], decisions: [], actions: [], openQuestions: [])
+        let response = String(decoding: try JSONEncoder().encode(document), as: UTF8.self)
+        let configuration = self.configuration()
+        let settled = expectation(description: "The summary is written")
+        do {
+            let page = AppServices.shared.meetingSummaryController(for: session.id, generator: .init { _ in response })
+            let done = page.$generating.dropFirst().filter { !$0 }.first().sink { _ in settled.fulfill() }
+            page.summarize(session: session, configuration: configuration)
+            await fulfillment(of: [settled], timeout: 5)
+            done.cancel()
+        }
+        // The page is gone; the reader comes back later.
+        let reopened = AppServices.shared.meetingSummaryController(for: session.id)
+        await reopened.refresh(session: session, configuration: configuration)
+        XCTAssertEqual(reopened.document, document)
+        var corrected = session
+        corrected.transcriptSegments[0].text = "Другой текст."
+        await reopened.refresh(session: corrected, configuration: configuration)
+        XCTAssertNil(reopened.document, "A summary of other words is not shown")
+    }
+
     private struct AdmissionObservation {
         var activity: ASRExclusiveActivity?
         var exclusiveResidency = false

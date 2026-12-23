@@ -337,6 +337,7 @@ final class DictationPostProcessingService {
             throw AIProcessingError.noVerifiedProvider
         }
 
+        guard !MeetingSummaryActivityCoordinator.shared.isSummarizing(onServer: resolved.baseURL) else { throw MeetingModelResidencyError.busy }
         if allowsPrivateAIRoute,
            resolved.usesPrivateAI || PrivateAIIntegrationService.shouldHandleDictation(model: resolved.model)
         {

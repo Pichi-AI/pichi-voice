@@ -244,6 +244,15 @@ import Foundation
         self.check(AdmissionURLProtocol.lastAuthorization == "Bearer synthetic-warm-key" && AdmissionURLProtocol.lastURL == "http://127.0.0.1:11434/api/chat", "Actual warm operation uses its admitted credential")
         self.check(try await !LocalAIModelResidencyTransport.isReady(route), "Actual readiness HTTP decodes the intercepted empty residency result")
         self.check(AdmissionURLProtocol.lastAuthorization == "Bearer synthetic-warm-key" && AdmissionURLProtocol.lastURL == "http://127.0.0.1:11434/api/ps", "Actual readiness uses the same admitted credential")
+        MeetingSummaryActivityCoordinator.shared.summarizingServer = endpoint
+        let requests = AdmissionURLProtocol.requestCount
+        do {
+            _ = try await NormalDictationAdmissionOwner().processTextWithAIMetrics(self.normalInput, dictationSlot: .primary, client: self.commandClient)
+            self.check(false, "A dictation must not queue its cleanup behind a meeting summary")
+        } catch MeetingModelResidencyError.busy {}
+        self.check(AdmissionURLProtocol.requestCount == requests && MeetingSummaryActivityCoordinator.shared.activeCount == 0,
+            "The local server that writes a summary gets no cleanup request")
+        MeetingSummaryActivityCoordinator.shared.summarizingServer = nil
         backend.failNextReadWhileBlocked()
         var settled = false
         self.check(service.loadInBackground { _ in settled = true }, "Warm refresh admitted")

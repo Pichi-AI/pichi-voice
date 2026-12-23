@@ -1293,7 +1293,7 @@ struct MeetingTranscriptionView: View {
 
     private func retryProcessingSession(id: MeetingSessionID, restarting: Bool = false, languageCode: String? = nil) {
         guard let stamp = self.privateState.capture() else { return }
-        guard self.summaryActivity.selectionLock == nil else { return }
+        guard self.summaryActivity.selectionLock == nil else { return MeetingSummaryActivityCoordinator.presentBusyError() }
         if self.coordinator.canQueueProcessing, id != self.pageFocus.busySessionID {
             self.queueProcessing(id: id, restarting: restarting, languageCode: languageCode)
             return
@@ -1527,7 +1527,7 @@ struct MeetingTranscriptionView: View {
     private func recordAgain(_ session: MeetingSession) {
         guard !session.isLocalContentConcealed else { return }
         guard let stamp = self.privateState.capture() else { return }
-        guard self.summaryActivity.selectionLock == nil else { return }
+        guard self.summaryActivity.selectionLock == nil else { return MeetingSummaryActivityCoordinator.presentBusyError() }
         guard let configuration = self.recordAgainConfiguration(from: session) else { return }
         self.privateState.actionErrorMessage = nil
         Task {
@@ -1706,7 +1706,7 @@ struct MeetingTranscriptionView: View {
     }
 
     private func openRecordingView() {
-        guard self.summaryActivity.selectionLock == nil else { return }
+        guard self.summaryActivity.selectionLock == nil else { return MeetingSummaryActivityCoordinator.presentBusyError() }
         if self.pageFocus.busySessionID != nil {
             guard self.coordinator.canStartNewRecording, self.privateState.capture() != nil else { return }
             self.leaveBusyMeeting()
@@ -1746,6 +1746,10 @@ struct MeetingTranscriptionView: View {
     /// Leaving an open meeting must not resolve a recovery offer waiting underneath it.
     private func goHome() {
         self.leaveSummary()
+        // The page of a meeting that has just ended stays under its running summary, and is left with it.
+        if case let .completed(finished) = self.coordinator.state, finished == self.route.meetingID, !self.pageFocus.isLeft {
+            guard self.startNewMeeting() else { return }
+        }
         if self.route.meetingID != nil || self.pageFocus.busySessionID != nil {
             self.privateState.actionErrorMessage = nil
             self.leaveBusyMeeting()

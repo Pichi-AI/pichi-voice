@@ -74,10 +74,10 @@ final class PichiSmallScreenTests: XCTestCase {
     func testTheAppsWindowsFollowTheirOwnScreen() async throws {
         let window = UnfittedWindow(frame: NSRect(x: 20, y: 60, width: 800, height: 500))
         window.contentView = NSHostingView(rootView: Color.clear.fluidWindowSizing(.minimum(width: 20_000, height: 20_000)))
-        // SwiftUI makes the sizing view in a later turn, which a loaded machine reaches after more than one short wait.
+        // SwiftUI writes a minimum of its own into the window, sometimes after the app's. What the app asks for counts.
         let fitted = try XCTUnwrap(window.screen).visibleFrame.size
-        for _ in 0..<200 where window.minSize != fitted { await self.drain() }
-        XCTAssertEqual(window.minSize, fitted)
+        for _ in 0..<200 where !window.minimums.contains(fitted) { await self.drain() }
+        XCTAssertTrue(window.minimums.contains(fitted), "\(window.minimums)")
     }
 
     /// The player at the lower edge makes a page lower. The bar that a Mac with a mouse then shows takes nothing from the text.
@@ -314,6 +314,10 @@ final class PichiSmallScreenTests: XCTestCase {
 /// A window of any size and place: AppKit's own fitting to the Mac's real screen is kept out of the test.
 @MainActor
 private final class UnfittedWindow: NSWindow {
+    /// Every minimum that the code under test asked for.
+    private(set) var minimums: [NSSize] = []
+    override var minSize: NSSize { didSet { self.minimums.append(self.minSize) } }
+
     init(frame: NSRect) {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         self.isReleasedWhenClosed = false
