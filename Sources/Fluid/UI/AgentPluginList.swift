@@ -79,7 +79,6 @@ struct AgentPluginList: View {
                 ))
                 .labelsHidden()
                 .toggleStyle(.switch)
-                .controlSize(.small)
             case .unreadable:
                 Button("Check again") { Task { await self.model.refresh([host]) } }.controlSize(.small)
             case .absent, .foreign, nil:
