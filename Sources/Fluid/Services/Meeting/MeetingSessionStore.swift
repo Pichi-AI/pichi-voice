@@ -361,7 +361,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             return named
         } catch {
             // A cosmetic title upgrade must not remove otherwise readable history.
-            DebugLogger.shared.warning("Could not update automatic meeting title: \(error.localizedDescription)",
+            DebugLogger.shared.warning("Could not update automatic meeting title: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                 source: "MeetingSessionStore")
             return session
         }
@@ -391,7 +391,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             } catch {
                 hadReadFailure = true
                 DebugLogger.shared.error(
-                    "Failed to load meeting session \(id): \(error.localizedDescription)",
+                    "Failed to load meeting session \(id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                     source: "MeetingSessionStore"
                 )
             }
@@ -415,7 +415,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 }
             } catch {
                 DebugLogger.shared.warning(
-                    "Could not inspect interrupted meeting \(candidate.id): \(error.localizedDescription)",
+                    "Could not inspect interrupted meeting \(candidate.id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                     source: "MeetingSessionStore"
                 )
             }
@@ -626,7 +626,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             verifiedOrigin = nil
             DebugLogger.shared.warning(
                 "Could not verify canonical transcript sidecar while migrating timeline for "
-                    + "\(inputSession.id): \(error.localizedDescription)",
+                    + "\(inputSession.id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                 source: "MeetingSessionStore"
             )
         }
@@ -807,7 +807,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 // A crash-window track manifest is subordinate to the last valid session snapshot.
                 // Never let one malformed track make its sibling audio and recovery state unloadable.
                 DebugLogger.shared.warning(
-                    "Ignored invalid \(kind.rawValue) track recovery manifest: \(error.localizedDescription)",
+                    "Ignored invalid \(kind.rawValue) track recovery manifest: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                     source: "MeetingSessionStore"
                 )
             }

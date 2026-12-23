@@ -352,7 +352,7 @@ final class MeetingModelResidencyCoordinator {
                     // participant restores, and report the unloaded fallback without losing output.
                     try? await participant.suspend()
                     self.restorationErrors.append("\(participant.owner): \(error.localizedDescription)")
-                    DebugLogger.shared.warning("Meeting saved; \(participant.owner) model could not reload: \(error.localizedDescription)", source: "MeetingModelResidency")
+                    DebugLogger.shared.warning("Meeting saved; \(participant.owner) model could not reload: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "MeetingModelResidency")
                 }
             }
         }

@@ -6121,7 +6121,7 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
                 }
             )
         } catch {
-            self.abortUpgrade(candidateMicCapture: candidateMicCapture, reason: error.localizedDescription)
+            self.abortUpgrade(candidateMicCapture: candidateMicCapture, reason: "errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
             return
         }
         if case .unavailable = outcome {
@@ -6466,7 +6466,8 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             await self.restoreAVCaptureAfterRecoveryFailure(
                 generation: generation,
                 boundary: boundary,
-                detail: "Voice processing could not restart: \(error.localizedDescription)"
+                detail: "Voice processing could not restart: \(error.localizedDescription)",
+                error: error
             )
             return
         }
@@ -6563,7 +6564,8 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             await self.restoreAVCaptureAfterRecoveryFailure(
                 generation: generation,
                 boundary: boundary,
-                detail: "Could not persist voice-processing recovery: \(error.localizedDescription)"
+                detail: "Could not persist voice-processing recovery: \(error.localizedDescription)",
+                error: error
             )
             return
         }
@@ -6633,7 +6635,8 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
     private func restoreAVCaptureAfterRecoveryFailure(
         generation: UInt64,
         boundary: MeetingMediaTime?,
-        detail: String
+        detail: String,
+        error: Error? = nil
     ) async {
         guard self.ownsSafeRecovery(generation) else {
             self.finishTransition(generation)
@@ -6851,8 +6854,9 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             self.finishTransition(generation)
             return
         }
+        let errorCode = error.map { " errorCode=\(MeetingSessionFailure.diagnosticCode(for: $0))" } ?? ""
         DebugLogger.shared.warning(
-            "\(detail) Continued with fallback microphone capture.",
+            "\(detail.prefix(while: { $0 != ":" })) Continued with fallback microphone capture.\(errorCode)",
             source: "MeetingCaptureEngine"
         )
         self.startAVCaptureWatchdog(generation: generation, component: component)
