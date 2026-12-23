@@ -50,6 +50,7 @@ final class CorrectionTestField: DictionaryCorrectionEditor {
     var value = ""
     var selection: NSRange?
     var secondsSinceLastInput = TimeInterval.infinity
+    var keysPressed: Int?
     var focused = true
     var secure = false
     var answers = true
@@ -60,11 +61,12 @@ final class CorrectionTestField: DictionaryCorrectionEditor {
     var writes = 0
     func snapshot() -> DictionaryCorrectionSnapshot {
         defer { self.nextSnapshotSelection = nil }
-        guard self.answers else { return .init(value: nil, selection: nil, focused: false, isAnswered: false) }
+        guard self.answers else { return .init(value: nil, selection: nil, focused: false, isAnswered: false, keys: self.keysPressed) }
         return .init(value: self.secure ? nil : self.value,
             selection: self.nextSnapshotSelection ?? self.selection,
             focused: self.focused,
-            secure: self.secure)
+            secure: self.secure,
+            keys: self.keysPressed)
     }
 
     func replace(_ plan: DictionaryCorrectionReplacementPlan, selection: NSRange) -> Bool {
@@ -199,7 +201,7 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
             samples.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
         }
         let start = DispatchTime.now().uptimeNanoseconds
-        self.edit(prefix + "Pichi.")
+        self.edit(prefix + "Pichi,")
         await self.finish(.zero)
         let immediate = self.shown
         if immediate == 0 { await self.finish() }
@@ -427,16 +429,26 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
     }
 
     func testCompletionSignals() async {
-        for signal in [".", ",", "!", "?", "\n", "cursor", "recording"] {
+        // A dot may go on as "pichi.ai", and a look into another program does not end the word.
+        for (signal, delay) in [(",", 0), ("!", 0), ("?", 0), ("\n", 0), ("cursor", 0), ("recording", 0), ("closed", 0), (".", 600), ("focus", 3_000)] {
             let count = self.shown
             self.insert("Для пиччи")
             self.edit("Для Pichi")
             switch signal {
             case "cursor": self.edit("Для Pichi", caret: 0)
             case "recording": self.tracker.finishForDictation()
+            case "closed": self.tracker.observe(.init(value: nil, selection: nil))
+            case "focus":
+                self.field.focused = false
+                self.tracker.observe(self.field.snapshot())
+                self.field.focused = true
             default: self.edit("Для Pichi" + signal)
             }
-            await self.finish(.zero)
+            if delay > 0 {
+                await self.finish(.milliseconds(delay - 1))
+                XCTAssertEqual(self.shown, count, signal)
+            }
+            await self.finish(.milliseconds(min(delay, 1)))
             XCTAssertEqual(self.shown, count + 1, signal)
             await self.finish(.seconds(5))
             XCTAssertEqual(self.shown, count + 1, signal)
@@ -637,7 +649,7 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
         self.edit("Orbit and Orbis.", caret: 5)
         await self.finish()
         await self.finish(.milliseconds(40))
-        self.field.secondsSinceLastInput = 0.04
+        self.field.secondsSinceLastInput = 0.4
         self.edit("Orbitx and Orbit.", caret: 6)
         self.field.secondsSinceLastInput = 1
         await self.finish()

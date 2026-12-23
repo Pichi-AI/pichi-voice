@@ -75,6 +75,20 @@ enum AutomaticDictionaryCorrectionDetector {
         )
     }
 
+    /// The same diff can lie in several places. With the first "JS" gone from "Node JS and Node JS" the text lost either
+    /// " JS" before "and" or "JS " after "Node ". `end` is where the person typed last.
+    static func textChange(before: String, after: String, endingAt end: Int?) -> AutomaticDictionaryTextChange? {
+        let change = self.textChange(before: before, after: after)
+        guard let change, let end, change.oldRange.length == 0 || change.newRange.length == 0 else { return change }
+        let isInsertion = change.oldRange.length == 0, steps = NSMaxRange(change.newRange) - end
+        let source = (isInsertion ? after : before) as NSString, moved = isInsertion ? change.newRange : change.oldRange
+        guard steps > 0, steps <= moved.location, (1...steps).allSatisfy({
+            source.character(at: moved.location - $0) == source.character(at: NSMaxRange(moved) - $0)
+        }) else { return change }
+        return .init(oldRange: .init(location: change.oldRange.location - steps, length: change.oldRange.length),
+                     newRange: .init(location: change.newRange.location - steps, length: change.newRange.length))
+    }
+
     static func isChangeInsideInsertedRange(
         _ change: AutomaticDictionaryTextChange,
         insertedRange: NSRange,
@@ -101,9 +115,11 @@ enum AutomaticDictionaryCorrectionDetector {
         insertedRange: NSRange,
         allowsInsertionAtEnd: Bool = false,
         knownCanonicalTerms: [String] = [],
-        allowsAddedWords: Bool = false
+        allowsAddedWords: Bool = false,
+        endingAt end: Int? = nil,
+        isTypedOn: Bool = false
     ) -> AutomaticDictionaryCorrectionCandidate? {
-        guard let change = self.textChange(before: before, after: after),
+        guard let change = self.textChange(before: before, after: after, endingAt: end),
               self.isChangeInsideInsertedRange(
                   change,
                   insertedRange: insertedRange,
@@ -124,6 +140,7 @@ enum AutomaticDictionaryCorrectionDetector {
         var sourceRange = oldTokenRange
         var heard = self.cleanedCandidate((before as NSString).substring(with: oldTokenRange))
         var corrected = self.cleanedCandidate((after as NSString).substring(with: newTokenRange))
+        if isTypedOn { corrected = DictionarySoundalike.name(in: corrected, heard: heard) }
         let knownRanges = self.canonicalTermRanges(
             in: after, change: change, insertedRange: insertedRange, terms: knownCanonicalTerms
         )
@@ -168,8 +185,18 @@ enum AutomaticDictionaryCorrectionDetector {
         )
     }
 
-    static func refusal(before: String, after: String, insertedRange: NSRange, knownCanonicalTerms: [String]) -> String {
-        guard let change = self.textChange(before: before, after: after) else { return "unchanged" }
+    /// True once the person has finished the corrected name and written whole words after it.
+    static func isNameFinished(before: String, after: String, endingAt end: Int?) -> Bool {
+        guard let change = self.textChange(before: before, after: after, endingAt: end) else { return false }
+        let heard = self.cleanedCandidate((before as NSString).substring(with: self.expandedTokenRange(in: before, around: change.oldRange)))
+        let typed = (after as NSString).substring(with: self.expandedTokenRange(in: after, around: change.newRange))
+        guard let space = typed.lastIndex(where: \.isWhitespace) else { return false }
+        let words = self.cleanedCandidate(String(typed[..<space]))
+        return DictionarySoundalike.name(in: words, heard: heard) != words
+    }
+
+    static func refusal(before: String, after: String, insertedRange: NSRange, knownCanonicalTerms: [String], endingAt end: Int? = nil) -> String {
+        guard let change = self.textChange(before: before, after: after, endingAt: end) else { return "unchanged" }
         if !self.isChangeInsideInsertedRange(change, insertedRange: insertedRange, allowsInsertionAtEnd: true) { return "outside_dictation" }
         let old = self.cleanedCandidate((before as NSString).substring(with: self.expandedTokenRange(in: before, around: change.oldRange)))
         let new = self.cleanedCandidate((after as NSString).substring(with: self.expandedTokenRange(in: after, around: change.newRange)))
@@ -242,8 +269,8 @@ enum AutomaticDictionaryCorrectionDetector {
         }
     }
 
-    static func correctedTokenRange(before: String, after: String) -> NSRange? {
-        guard let change = self.textChange(before: before, after: after) else { return nil }
+    static func correctedTokenRange(before: String, after: String, endingAt end: Int? = nil) -> NSRange? {
+        guard let change = self.textChange(before: before, after: after, endingAt: end) else { return nil }
         return self.expandedTokenRange(in: after, around: change.newRange)
     }
 
@@ -280,7 +307,7 @@ enum AutomaticDictionaryCorrectionDetector {
             return false
         }
         let insertedText = text.substring(with: change.newRange)
-        return insertedText != "." && insertedText.unicodeScalars.allSatisfy { !self.boundaryCharacters.contains($0) }
+        return insertedText.unicodeScalars.allSatisfy { !self.boundaryCharacters.contains($0) }
     }
 
     private static func expandedTokenRange(in text: String, around range: NSRange) -> NSRange {

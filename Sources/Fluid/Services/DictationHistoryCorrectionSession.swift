@@ -12,6 +12,8 @@ final class DictationHistoryCorrectionSession {
     private var expectedFinal: String
     private var sourceMap: DictionaryCorrectionTextMap
     private var finalMap: DictionaryCorrectionTextMap?
+    /// Places that were changed alone, with the text the same words still have elsewhere.
+    private var changedAlone: [NSRange: String] = [:]
 
     init?(history: TranscriptionHistoryStore, entryID: UUID, deliveredText: String,
           profile: PrivateProfileSnapshot) {
@@ -30,6 +32,11 @@ final class DictationHistoryCorrectionSession {
 
     @discardableResult
     func apply(originalDeliveredRange: NSRange, replacement: String, replacesAllOccurrences: Bool = true) -> Bool {
+        // The other places are found by the text of this one.
+        if replacesAllOccurrences, let heard = self.changedAlone[originalDeliveredRange] {
+            _ = self.apply(originalDeliveredRange: originalDeliveredRange, replacement: heard, replacesAllOccurrences: false)
+            self.changedAlone[originalDeliveredRange] = nil
+        }
         guard PrivateProfileStorage.isReadable(self.profile), PrivateProfileStorage.acceptsNewWork,
               let entry = self.history.entries.first(where: { $0.id == self.entryID }),
               entry.sourceTranscriptText == self.expectedSource, entry.processedText == self.expectedFinal else { return false }
@@ -46,6 +53,9 @@ final class DictationHistoryCorrectionSession {
         guard self.history.applyWordCorrection(entryID: self.entryID, expectedText: before, range: range,
             replacement: replacement, profile: self.profile, isOriginal: isOriginal, replacesAllOccurrences: replacesAllOccurrences),
               let updated = self.history.entries.first(where: { $0.id == self.entryID }) else { return false }
+        if !replacesAllOccurrences, self.changedAlone[originalDeliveredRange] == nil {
+            self.changedAlone[originalDeliveredRange] = (before as NSString).substring(with: range)
+        }
         if isOriginal {
             for edit in (plan?.ranges ?? [range]).reversed() { _ = self.sourceMap.replace(range: edit, replacement: replacement) }
         }

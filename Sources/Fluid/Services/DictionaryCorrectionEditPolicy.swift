@@ -24,26 +24,27 @@ nonisolated enum DictionaryCorrectionEditPolicy {
         let oldWords = before.split(whereSeparator: \.isWhitespace)
         let newWords = after.split(whereSeparator: \.isWhitespace)
         if before.filter(\.isNumber) != after.filter(\.isNumber) { return false }
+        if !inSavedCompound, oldWords.count == newWords.count,
+           zip(oldWords, newWords).allSatisfy({ $0 == $1 || self.isAnotherForm(String($0), String($1)) }) { return false }
         if oldWords.count > 1 || newWords.count > 1 {
             if self.containsWords(oldWords, in: newWords) || self.containsWords(newWords, in: oldWords) { return addedWords }
             let differentScripts = self.crossesAlphabets(before, after)
             if differentScripts {
-                // A short spoken name or a sequence of letter names, never two unrelated sentences.
-                guard min(oldWords.count, newWords.count) == 1 || inSavedCompound else { return false }
+                // A short spoken name, a sequence of letter names or a phrase that sounds the same, never two unrelated sentences.
+                guard min(oldWords.count, newWords.count) == 1 || inSavedCompound || DictionarySoundalike.matches(heard, corrected) else { return false }
             } else {
                 let left = before.filter { !$0.isWhitespace }
-                let right = after.filter { !$0.isWhitespace }
+                // Signs are spoken as words: "C plus plus", "C sharp", "R and D".
+                let right = [("+", "plus"), ("#", "sharp"), ("&", "and")].reduce(after.filter { !$0.isWhitespace }) {
+                    $0.replacingOccurrences(of: $1.0, with: $1.1)
+                }
                 let longest = max(left.count, right.count)
                 guard self.editDistance(left, right) <= max(2, Int((Double(longest) * 0.4).rounded(.up))) else { return false }
             }
         } else if !inSavedCompound {
             #if canImport(PichiRussianMorphology)
-            if let forms = try? SensitiveDictionaryMorphologySnapshot().forms(for: before) {
-                if forms.contains(after) { return false }
-                if corrected.first?.isLowercase == true, (try? SensitiveDictionaryMorphologySnapshot().forms(for: after)) != nil {
-                    return false
-                }
-            }
+            if corrected.first?.isLowercase == true, (try? SensitiveDictionaryMorphologySnapshot().forms(for: before)) != nil,
+               (try? SensitiveDictionaryMorphologySnapshot().forms(for: after)) != nil { return false }
             #endif
             if after.contains("."), !before.contains("."), !self.crossesAlphabets(before, after),
                !after.hasPrefix(before), !before.contains(after.split(separator: ".").first.map(String.init) ?? after),
@@ -115,6 +116,25 @@ nonisolated enum DictionaryCorrectionEditPolicy {
         return previous[right.count]
     }
 
+    /// The same word with another ending: "Маша" and "Маше", but also names and loanwords the lexicon does not know, such as
+    /// "джира" and "джиру", "задеплоить" and "задеплоил".
+    private static func isAnotherForm(_ word: String, _ other: String) -> Bool {
+        #if canImport(PichiRussianMorphology)
+        if (try? SensitiveDictionaryMorphologySnapshot().forms(for: word))?.contains(other) == true { return true }
+        #endif
+        if self.isInflection(base: word, changed: other) || self.isInflection(base: other, changed: word) { return true }
+        let stem = word.commonPrefix(with: other)
+        guard stem.count >= 3, (word + other).unicodeScalars.allSatisfy({ (0x0400...0x04ff).contains($0.value) }) else { return false }
+        let endings = [word, other].map { String($0.dropFirst(stem.count)) }
+        return self.russianEndings.contains { $0.isSuperset(of: endings) }
+    }
+
+    /// Of names and things, and of verbs. Any other difference is a spelling: "Квантела" and "Квантелла".
+    private static let russianEndings: [Set<String>] = [
+        ["", "а", "я", "у", "ю", "ы", "и", "е", "о", "й", "ь", "ой", "ей", "ом", "ем", "ов", "ев", "ам", "ям", "ами", "ями", "ах", "ях"],
+        ["ть", "л", "ла", "ло", "ли"]
+    ]
+
     private static func isInflection(base: String, changed: String) -> Bool {
         // These are narrow English spelling patterns, not arbitrary suffix/substring matching.
         // Do not apply English suffix rules to other scripts or short names such as Jo → Jos.
@@ -131,6 +151,78 @@ nonisolated enum DictionaryCorrectionEditPolicy {
             return changed == base + "d" || changed == String(base.dropLast()) + "ing"
         }
         return false
+    }
+}
+
+/// Compares two spellings by letters after a rough transliteration.
+nonisolated enum DictionarySoundalike {
+    static func matches(_ heard: String, _ corrected: String) -> Bool { self.distance(heard, corrected) <= 0.5 }
+
+    /// The part of a phrase that corrects the heard text. Who corrects the last word of a dictation and writes on has typed more
+    /// than a name: it is the beginning that sounds most like the heard text. Only capitalized words alone can belong to it as well.
+    static func name(in typed: String, heard: String) -> String {
+        let words = typed.split(whereSeparator: \.isWhitespace), spoken = heard.split(whereSeparator: \.isWhitespace)
+        guard words.count > 1 else { return typed }
+        let distances = words.prefix(8).map { self.distance(heard, String(typed[..<$0.endIndex])) }
+        var last = distances.indices.min { (distances[$0], $0) < (distances[$1], $1) } ?? 0
+        if distances[last] > 0.5 { last = 0 }
+        let isName = words[(last + 1)...].allSatisfy { $0.first?.isUppercase == true || spoken.contains($0) }
+        return isName ? typed : String(typed[..<words[last].endIndex])
+    }
+
+    private static func distance(_ heard: String, _ corrected: String) -> Double {
+        let spoken = self.variants(heard)
+        return self.variants(corrected).flatMap { wanted in
+            spoken.map { max(self.difference($0, wanted), self.difference(self.consonants($0), self.consonants(wanted))) }
+        }.min() ?? 1
+    }
+
+    private static func difference(_ left: String, _ right: String) -> Double {
+        let longest = max(left.count, right.count)
+        return longest == 0 ? 0 : Double(DictionaryCorrectionEditPolicy.editDistance(left, right)) / Double(longest)
+    }
+
+    /// As written, with abbreviations read letter by letter, and without an ending such as ".js".
+    private static func variants(_ text: String) -> Set<String> {
+        let name = text.split(separator: ".").first.map(String.init) ?? text
+        return Set([text, self.spelledOut(text), name].map(self.sound).filter { !$0.isEmpty })
+    }
+
+    private static let letterNames: [Character: String] = [
+        "A": "ei", "B": "bi", "C": "si", "D": "di", "E": "i", "F": "ef", "G": "ji", "H": "eich", "I": "ai", "J": "jei", "K": "kei",
+        "L": "el", "M": "em", "N": "en", "O": "o", "P": "pi", "Q": "kiu", "R": "ar", "S": "es", "T": "ti", "U": "iu", "V": "vi",
+        "W": "dablu", "X": "eks", "Y": "uai", "Z": "zed", "+": "plus", "#": "sharp", "&": "end"
+    ]
+
+    private static func spelledOut(_ text: String) -> String {
+        let letters = Array(text)
+        return letters.indices.map { index in
+            let around = [index - 1, index + 1].filter(letters.indices.contains).map { letters[$0] }
+            let isLetterName = !letters[index].isLetter || around.isEmpty || around.contains { $0.isUppercase || "+#&".contains($0) }
+            let startsWord = index + 1 < letters.count && letters[index + 1].isLowercase
+            return isLetterName && !startsWord ? self.letterNames[letters[index]] ?? String(letters[index]) : String(letters[index])
+        }.joined()
+    }
+
+    private static let cyrillic: [Character: String] = [
+        "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e", "ж": "j", "з": "z", "и": "i", "й": "i", "к": "k",
+        "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u", "ф": "f", "х": "h", "ц": "ts",
+        "ч": "ch", "ш": "sh", "щ": "sh", "ъ": "", "ы": "i", "ь": "", "э": "e", "ю": "iu", "я": "ia"
+    ]
+    private static let sounds = [("tion", "shen"), ("tch", "C"), ("ch", "C"), ("sh", "S"), ("ph", "f"), ("ck", "k"), ("qu", "kv"), ("dj", "j"),
+                                 ("x", "ks"), ("w", "v"), ("y", "i"), ("ce", "se"), ("ci", "si"), ("c", "k"), ("oo", "u"), ("ee", "i")]
+
+    private static func sound(_ text: String) -> String {
+        var result = text.lowercased().replacingOccurrences(of: "йо", with: "ё").filter { $0.isLetter }
+            .map { self.cyrillic[$0] ?? String($0) }.joined()
+        if result.count > 3, result.hasSuffix("e") { result.removeLast() }
+        for (spelling, sound) in self.sounds { result = result.replacingOccurrences(of: spelling, with: sound) }
+        return result.reduce(into: "") { if $0.last != $1 { $0.append($1) } }
+    }
+
+    private static func consonants(_ sound: String) -> String {
+        let voiceless: [Character: Character] = ["b": "p", "d": "t", "g": "k", "z": "s", "v": "f", "j": "C"]
+        return String(sound.filter { !"aeiou".contains($0) }.map { voiceless[$0] ?? $0 })
     }
 }
 
@@ -190,7 +282,7 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
         self.text = result as String
     }
 
-    private static func beginsSentence(_ range: NSRange, in text: String) -> Bool {
+    static func beginsSentence(_ range: NSRange, in text: String) -> Bool {
         guard let span = Range(range, in: text) else { return false }
         let preceding = text[..<span.lowerBound].reversed().first { !" \t«“\"(’".contains($0) }
         return preceding.map { ".!?…\n\r".contains($0) } ?? true
@@ -368,6 +460,15 @@ nonisolated struct DictionaryCorrectionRepeats {
             self.corrections[index].isWaiting = false
         }
         return nil
+    }
+
+    /// The corrections whose other places still hold the heard text.
+    func waiting(in map: DictionaryCorrectionTextMap) -> [UUID] {
+        self.corrections.filter {
+            $0.isWaiting && self.canRepeat($0.heard, as: $0.corrected, correctedAt: $0.sourceRange, in: map) &&
+                !DictionaryCorrectionReplacementPlan.unfinishedRanges(of: $0.heard, replacement: $0.corrected, in: map.text,
+                    scope: NSRange(location: 0, length: map.text.utf16.count), ignoringCase: true).isEmpty
+        }.map(\.id)
     }
 
     /// Nothing of the last offered repetition was sent to the field: it waits for the next edit.

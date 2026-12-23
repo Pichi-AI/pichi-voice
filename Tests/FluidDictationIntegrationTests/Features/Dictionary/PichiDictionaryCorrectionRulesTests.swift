@@ -38,6 +38,87 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
         }
     }
 
+    func testAnotherEndingIsNotACorrection() {
+        // Also of names and loanwords that no lexicon knows.
+        for (heard, fixed) in [("джира", "джиру"), ("Зорбина", "Зорбину"), ("коммит", "коммиты"), ("задеплоить", "задеплоил"),
+                              ("Зорбина Войс", "Зорбину Войс")] {
+            XCTAssertNil(self.detect(heard, fixed), "\(heard) -> \(fixed)")
+            XCTAssertNil(self.detect(fixed, heard), "\(fixed) -> \(heard)")
+        }
+        for (heard, fixed) in [("Квантела", "Квантелла"), ("Зарбина", "Зорбина"), ("Зарбина", "Зорбину")] {
+            XCTAssertEqual(self.detect(heard, fixed)?.correctedText, fixed)
+        }
+    }
+
+    func testAPhraseMayChangeItsAlphabetOnlyWhenItSoundsTheSame() {
+        for (heard, fixed) in [("клод код", "Claude Code"), ("пичи войс", "Pichi Voice"), ("C plus plus", "C++"), ("C sharp", "C#"), ("R and D", "R&D")] {
+            XCTAssertEqual(self.detect(heard, fixed)?.correctedText, fixed)
+        }
+        XCTAssertNil(self.detect("новый день", "Orbit Desk"))
+    }
+
+    func testTextTypedAfterANameIsNoPartOfIt() {
+        for (typed, heard, name) in [("Zorbina and then we go", "Zarbina", "Zorbina"), ("Pichi Voice", "пиччи", "Pichi Voice"),
+                                     ("Node.js JS", "Node JS", "Node.js JS"), ("Pichi и потом", "пиччи", "Pichi"), ("Orbit", "Orbidesk", "Orbit")] {
+            XCTAssertEqual(DictionarySoundalike.name(in: typed, heard: heard), name)
+        }
+        typealias Detector = AutomaticDictionaryCorrectionDetector
+        XCTAssertFalse(Detector.isNameFinished(before: "Open Zarbina", after: "Open Zorbina", endingAt: 12))
+        XCTAssertTrue(Detector.isNameFinished(before: "Open Zarbina", after: "Open Zorbina and ", endingAt: 17))
+    }
+
+    func testTheSameLettersInARowBelongToThePlaceOfTheCaret() throws {
+        typealias Detector = AutomaticDictionaryCorrectionDetector
+        let before = "Node JS and Node JS", after = "Node and Node JS"
+        XCTAssertEqual(Detector.textChange(before: before, after: after)?.oldRange, .init(location: 5, length: 3))
+        XCTAssertEqual(Detector.textChange(before: before, after: after, endingAt: 4)?.oldRange, .init(location: 4, length: 3))
+        XCTAssertEqual(Detector.textChange(before: "aa", after: "aaa", endingAt: 1)?.newRange, .init(location: 0, length: 1))
+        // A caret elsewhere proves nothing.
+        XCTAssertEqual(Detector.textChange(before: before, after: after, endingAt: 0)?.oldRange, .init(location: 5, length: 3))
+    }
+
+    func testOneReadWithSeveralWordsIsTakenApart() throws {
+        let candidate = NSRange(location: 5, length: 2)
+        func parts(_ added: String) throws -> [String] {
+            let text = "Open Zo" + added
+            let change = AutomaticDictionaryTextChange(oldRange: .init(location: 7, length: 0), newRange: .init(location: 7, length: added.utf16.count))
+            guard let (word, rest) = DictionaryCorrectionTiming.separate(change, in: text, candidate: candidate) else { return [] }
+            return [word, rest].map { (text as NSString).substring(with: $0.newRange) }
+        }
+        XCTAssertEqual(try parts("na. Next"), ["na", ". Next"])
+        XCTAssertEqual(try parts("na and"), ["na", " and"])
+        XCTAssertEqual(try parts("de.js, then"), ["de.js", ", then"])
+        XCTAssertEqual(try parts("R&D now"), ["R&D", " now"])
+        XCTAssertEqual(try parts("de.js"), [])
+        XCTAssertEqual(try parts(" now"), [])
+        // After a dot a new sentence begins. It is no part of the name.
+        let space = AutomaticDictionaryTextChange(oldRange: .init(location: 7, length: 0), newRange: .init(location: 7, length: 1))
+        XCTAssertTrue(DictionaryCorrectionTiming.joinsPhrase(space, in: "Open Zo ", candidate: candidate))
+        XCTAssertFalse(DictionaryCorrectionTiming.joinsPhrase(space, in: "Open Z. ", candidate: candidate))
+    }
+
+    func testAProgramThatHasQuitIsNotABusyOne() throws {
+        let program = Process()
+        program.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try program.run()
+        program.waitUntilExit()
+        XCTAssertTrue(PasteVerifier.hasQuit(program.processIdentifier))
+        XCTAssertFalse(PasteVerifier.hasQuit(getpid()))
+        XCTAssertGreaterThanOrEqual(PasteVerifier.keysPressed(), 0)
+    }
+
+    func testAChangedMeaningIsTheWishOfOnePlace() async {
+        await DictionaryAudioLearningService.prepareSpellingLookup()
+        for (heard, fixed, startsSentence, expected) in [
+            ("Monday", "Tuesday", false, true), ("files", "documents", false, true),
+            // Only a name is written with a capital letter in the middle of a sentence.
+            ("soon", "Zoom", false, false), ("soon", "Zoom", true, true),
+            ("home", "Hume", true, false), ("Orbidesk", "documents", false, false)
+        ] {
+            XCTAssertEqual(DictionaryKnownWords.changesMeaning(heard, fixed, startsSentence: startsSentence), expected, "\(heard) -> \(fixed)")
+        }
+    }
+
     func testSearchNeverStartsOrEndsInsideACharacter() throws {
         let text = "क्योम Alfa योम. योम और क्योम."
         let range = (text as NSString).range(of: "योम", options: .literal, range: NSRange(location: 6, length: text.utf16.count - 6))
@@ -164,7 +245,8 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
         let target = try XCTUnwrap(Worker.correctionTarget(heard: "йожыык", corrected: " ежик про ", entries: [entry]))
         XCTAssertEqual(target.entry.id, entry.id)
         XCTAssertEqual(target.entry.replacement, entry.replacement)
-        XCTAssertEqual(target.entry.triggers, ["ежык", "йожыык"])
+        // Without the Russian language data of macOS a first name looks like any unknown word, and no rule is made of it.
+        XCTAssertEqual(target.entry.triggers, DictionaryKnownWords.tellsRussianNames ? ["ежык", "йожыык"] : ["ежык"])
         let duplicate = try XCTUnwrap(Worker.correctionTarget(heard: "  ЁЖЫК ", corrected: "Ежик про", entries: [target.entry]))
         XCTAssertNil(duplicate.addedTrigger)
         XCTAssertEqual(duplicate.entry, target.entry)
@@ -203,13 +285,14 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
         for (heard, corrected) in [("пиччи", "Pichi"), ("пи чи", "Pichi"), ("Pichhii", "Pichi"), ("питчи", "Pichi"), ("пичьи", "pichi.ai"),
                                    ("чат джи пи ти", "ChatGPT"), ("чятжпт", "ChatGPT"), ("нодаа", "Node.js"), ("сиплюсс", "C++"),
                                    ("сишарпп", "C#"), ("кубернетис", "Kubernetes"), ("эйч ти эм эль", "HTML"), ("клауд", "Claude"),
-                                   ("Orbidesk", "Orbit Desk"), ("орбид деск", "Орбит Деск")] {
+                                   ("Orbidesk", "Orbit Desk"), ("дедлайн", "Deadline")] {
             XCTAssertTrue(Worker.safeSpelling(heard, for: corrected), "\(heard) -> \(corrected)")
         }
+        XCTAssertEqual(Worker.safeSpelling("орбид деск", for: "Орбит Деск"), DictionaryKnownWords.tellsRussianNames)
         // Known words, their forms and names, also when the other word sounds alike.
         for (heard, corrected) in [("files", "documents"), ("files", "Fyles"), ("emails", "Emayls"), ("backend", "Backent"),
                                    ("Маше", "Пете"), ("Маше", "Маще"), ("Маша", "Даша"), ("Monday", "Mondey"), ("John", "Jon"),
-                                   ("пить", "Pichi"), ("cloud", "Claude")] {
+                                   ("пить", "Pichi"), ("cloud", "Claude"), ("дедлайн", "deadline")] {
             XCTAssertFalse(Worker.safeSpelling(heard, for: corrected), "\(heard) -> \(corrected)")
         }
         // Unknown words that do not sound alike.

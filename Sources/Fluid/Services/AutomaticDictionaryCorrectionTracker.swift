@@ -197,6 +197,24 @@ final class AutomaticDictionaryCorrectionTracker {
         let sourceMap: DictionaryCorrectionTextMap
         var followsEcho = false
         var outsideSelection: NSRange?
+        /// Where the person typed last, and whether more words followed the first one.
+        var end: Int?
+        var isTypedOn = false
+        /// Letters were typed for it, and the last change took some away at the end of the dictation.
+        var isTyped = false
+        var isCut = false
+    }
+
+    /// What is known about the field itself, whichever of its dictations is corrected.
+    private struct WatchedField {
+        /// What it showed before the dictation: often the hint of an empty field.
+        var textBefore: String?
+        /// The keys pressed when its text was last known to show all of them.
+        var keys = 0
+        /// It does not answer. That does not say that a word is finished.
+        var isPaused = false
+        /// Another field has the focus.
+        var hasLeft = false
     }
 
     private final class CorrectionApproval {
@@ -262,8 +280,7 @@ final class AutomaticDictionaryCorrectionTracker {
         var pendingRepeat: PendingRepeat?
         /// A write nobody confirmed in time. The field may still show it later.
         var lateRepeat: PendingRepeat?
-        /// The field does not answer or another one has the focus: neither says that a word is finished.
-        var isPaused = false
+        var field = WatchedField()
     }
 
     private nonisolated static let maximumFieldLength = 100_000
@@ -286,6 +303,7 @@ final class AutomaticDictionaryCorrectionTracker {
     }
 
     private var previousField: ObservationSession?
+    private var fieldBeforeDictation: (element: AXUIElement, text: String)?
     private var expirePrevious: Task<Void, Never>?
     private var evidenceExpiry: Task<Void, Never>?
     private var polling: Task<Void, Never>?
@@ -324,6 +342,9 @@ final class AutomaticDictionaryCorrectionTracker {
         self.overlay = overlay ?? .shared
         self.schedule = schedule
     }
+
+    private var secondsSinceLastInput: TimeInterval { self.editor?.secondsSinceLastInput ?? PasteVerifier.secondsSinceLastUserInput() }
+    private var keysPressed: Int? { self.editor == nil ? PasteVerifier.keysPressed() : self.editor?.keysPressed }
 
     func settleCorrections() async {
         for task in Array(self.evidencePreparationTasks.values) + Array(self.correctionRevocations.values) {
@@ -402,6 +423,7 @@ final class AutomaticDictionaryCorrectionTracker {
 
     func cancel() {
         self.previousField = nil
+        self.fieldBeforeDictation = nil
         self.expirePrevious?.cancel()
         self.suggestionGeneration = UUID()
         self.evidencePreparationTasks.values.forEach { $0.cancel() }
@@ -424,6 +446,7 @@ final class AutomaticDictionaryCorrectionTracker {
     /// Recording and delivery finish the old edit without cancelling its admitted save.
     /// The last keystrokes may not have been read yet, so an unfinished word is read once more.
     func finishForDictation() {
+        defer { self.readFieldBeforeDictation() }
         guard let session = self.session, session.pendingCorrection != nil else { return self.finishObservation() }
         if let editor = self.editor { return self.finishObservation(reading: editor.snapshot()) }
         let generation = self.observationID, element = session.element, pid = session.pid
@@ -436,10 +459,26 @@ final class AutomaticDictionaryCorrectionTracker {
         }
     }
 
+    /// The field shows this text again once the dictation has been sent. A longer one is not the hint of an empty field.
+    private func readFieldBeforeDictation() {
+        self.fieldBeforeDictation = nil
+        guard SettingsStore.shared.automaticDictionaryLearningEnabled else { return }
+        if let editor = self.editor {
+            self.fieldBeforeDictation = editor.snapshot().value.flatMap { $0.utf16.count > 300 ? nil : (AXUIElementCreateApplication(getpid()), $0) }
+            return
+        }
+        Self.accessibilityProbeQueue.async { [weak self] in
+            guard let element = Self.focusedElementAndPID()?.element, !Self.isSecureTextInput(element),
+                  let text = Self.stringValue(of: element), text.utf16.count <= 300 else { return }
+            DispatchQueue.main.async { self?.fieldBeforeDictation = (element, text) }
+        }
+    }
+
     private func finishObservation(reading snapshot: DictionaryCorrectionSnapshot? = nil) {
         self.isClosing = true
         if let snapshot { self.observe(snapshot) }
-        if self.session?.isPaused == true { self.dropPending("word_end_unconfirmed") } else { self.finishPending() }
+        self.endPending()
+        self.warnAboutOtherPlaces()
         if var previous = session {
             for index in previous.earlier.indices {
                 previous.earlier[index].learningRecording = nil
@@ -449,7 +488,7 @@ final class AutomaticDictionaryCorrectionTracker {
             previous.correctionRecording = nil
             previous.pendingRepeat = nil
             previous.lateRepeat = nil
-            previous.isPaused = false
+            previous.field = WatchedField()
             self.previousField = previous
         }
         self.stopObservation("next_dictation")
@@ -462,6 +501,20 @@ final class AutomaticDictionaryCorrectionTracker {
         self.evaluate(pending)
     }
 
+    /// The text can no longer be read. One key more than it showed has sent it or closed its window.
+    /// More of them can be the last letters of the word, and half a word must not be learned. None at all can be
+    /// a held Backspace, which counts once and deletes the whole text.
+    private func endPending() {
+        guard let field = self.session?.field, let pending = self.session?.pendingCorrection else { return }
+        let unseen = field.hasLeft ? 1 : self.keysPressed.map { $0 - field.keys } ?? 1
+        if unseen == 1 || unseen < 1 && (!pending.isCut || pending.isTyped && self.selectionSettlingTask == nil) {
+            // A word that has only lost its end may have been on its way out as well.
+            self.evaluate(pending, teaches: !pending.isCut || pending.isTyped)
+        } else {
+            self.dropPending("word_end_unconfirmed")
+        }
+    }
+
     private func dropPending(_ reason: String) {
         guard self.session?.pendingCorrection != nil else { return }
         self.session?.pendingCorrection = nil
@@ -469,15 +522,42 @@ final class AutomaticDictionaryCorrectionTracker {
         self.skipped(reason)
     }
 
-    /// Keeps the unfinished word until the field answers again and has the focus.
-    private func pause(silent: Bool) {
-        self.session?.isPaused = true
-        guard silent else { return }
+    /// Keeps the unfinished word until the field answers again.
+    private func pause() {
+        if self.session?.field.hasLeft == false { self.session?.field.isPaused = true }
         guard self.silence == nil else { return }
         self.silence = self.schedule(DictionaryCorrectionTiming.silenceLimit) { [weak self] in
-            self?.dropPending("word_end_unconfirmed")
+            if self?.session?.field.hasLeft == true { self?.finishPending() } else { self?.dropPending("word_end_unconfirmed") }
             self?.stopObservation("no_answer")
         }
+    }
+
+    private func resume() {
+        self.session?.field.isPaused = false
+        self.scheduleCandidateEvaluation(for: self.session?.pendingCorrection?.id, after: Self.inactivityFallbackNanoseconds)
+    }
+
+    /// A look into another program does not finish the word at once. Nobody types it on there either, so its time runs on.
+    private func leaveField(showing value: String) {
+        self.session?.field.hasLeft = true
+        if self.session?.field.isPaused == true { self.resume() }
+        // The field can show the last letters only now.
+        if self.session?.pendingCorrection != nil { self.handleObservedValueChange(value) }
+    }
+
+    /// Sent, cleared or taken back as a whole. Claude, ChatGPT and Slack then give the hint of the empty field as its text:
+    /// the one from before the dictation, or another one with more letters than keys were pressed.
+    private func isDictationGone(from value: String) -> Bool {
+        let shown = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !shown.isEmpty else { return true }
+        guard let session = self.session, session.pendingRepeat == nil,
+              let change = AutomaticDictionaryCorrectionDetector.textChange(before: session.lastValue, after: value),
+              NSIntersectionRange(change.oldRange, session.insertedRange).length * 2 > session.insertedRange.length else { return false }
+        if shown == session.field.textBefore { return true }
+        guard let keys = self.keysPressed, session.lastSelection.length == 0, change.newRange.length > max(1, keys - session.field.keys) else { return false }
+        // One undo in that program can also bring back an earlier text.
+        let place = (value as NSString).substring(from: min(session.insertedRange.location, value.utf16.count))
+        return value != session.pendingCorrection?.beforeValue && !place.hasPrefix(session.textMap.originalText)
     }
 
     func observe(_ snapshot: DictionaryCorrectionSnapshot, valueChanged: Bool = false) {
@@ -485,39 +565,56 @@ final class AutomaticDictionaryCorrectionTracker {
             self.cancel()
             return
         }
+        guard self.session != nil else { return }
         guard !snapshot.secure else { return self.stopObservation("secure_field") }
-        guard snapshot.isAnswered else { return self.pause(silent: true) }
+        guard snapshot.isAnswered else { return self.pause() }
         self.silence?.cancel()
         self.silence = nil
         guard let value = snapshot.value, value.utf16.count <= Self.maximumFieldLength else {
-            self.dropPending("word_end_unconfirmed")
+            self.endPending()
             self.stopObservation(snapshot.value == nil ? "field_gone" : "oversize")
             return
         }
         // Sending or clearing the text ends the word. It may move the focus as well.
-        guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            self.finishPending()
+        guard !self.isDictationGone(from: value) else {
+            self.endPending()
             self.stopObservation("cleared")
             return
         }
         guard snapshot.focused || self.session?.pendingRepeat?.plan.text.utf16.elementsEqual(value.utf16) == true else {
-            return self.pause(silent: false)
+            return self.leaveField(showing: value)
         }
-        if self.session?.isPaused == true {
-            self.session?.isPaused = false
-            self.scheduleCandidateEvaluation(for: self.session?.pendingCorrection?.id, after: Self.inactivityFallbackNanoseconds)
+        if let field = self.session?.field, field.isPaused || field.hasLeft {
+            self.session?.field.hasLeft = false
+            self.resume()
         }
         let selection = snapshot.selection.flatMap { DictionaryCorrectionReplacementPlan.isValid($0, in: value) ? $0 : nil }
-        let moved = selection.map { $0 != self.session?.lastSelection } ?? false
-        let sameText = self.session?.lastValue.utf16.elementsEqual(value.utf16) == true
+        let last = self.session?.lastSelection
+        let moved = selection.map { $0 != last } ?? false
+        let before = self.session?.lastValue ?? value
+        var change = AutomaticDictionaryCorrectionDetector.textChange(before: before, after: value,
+            endingAt: selection.flatMap { $0.length == 0 ? $0.location : nil })
+        let sameText = change == nil
+        // The keys this read explains: letters, deleted ones, or steps of the caret.
+        var keys = change.map { $0.newRange.length > 0 ? $0.newRange.length : $0.oldRange.length } ??
+            abs((selection?.location ?? 0) - (moved ? last?.location ?? 0 : selection?.location ?? 0))
         // A paste can retain the selected prefix or even reproduce every
         // selected letter. A minimal string diff cannot identify those units.
         if let previous = self.session?.lastSelection, previous.length > 0, let selection, selection.length == 0,
            let scope = self.session?.insertedRange, previous.location >= scope.location, NSMaxRange(previous) <= NSMaxRange(scope),
-           self.session?.pendingRepeat == nil, let before = self.session?.lastValue,
+           self.session?.pendingRepeat == nil,
            selection.location == NSMaxRange(previous) + value.utf16.count - before.utf16.count,
            !sameText || valueChanged, previous.length <= 320 {
             self.session?.textMap.protectSelection(.init(location: previous.location - scope.location, length: previous.length))
+            if let part = change?.oldRange, part.location >= previous.location, NSMaxRange(part) <= NSMaxRange(previous) {
+                keys = selection.location - previous.location
+                change = .init(oldRange: previous, newRange: .init(location: previous.location, length: keys))
+            }
+        }
+        // A letter can appear later than its key was counted. After a rest nothing is on the way.
+        if let pressed = self.keysPressed, let shown = self.session?.field.keys {
+            self.session?.field.keys = selection.map { $0.length > 0 } == true ? snapshot.keys ?? pressed :
+                self.secondsSinceLastInput >= 0.35 ? pressed : min(pressed, shown + keys)
         }
         if valueChanged, sameText, moved, let selection, selection.length == 0,
            self.session?.pendingRepeat == nil, let scope = self.session?.insertedRange,
@@ -532,7 +629,7 @@ final class AutomaticDictionaryCorrectionTracker {
         if moved || !sameText, self.session?.pendingRepeat == nil {
             self.waitForStableField()
         }
-        self.handleObservedValueChange(value)
+        self.handleObservedValueChange(value, change: change)
         if let pending = self.session?.pendingCorrection, self.session?.hasExactCaret == true {
             let delay = DictionaryCorrectionTiming.delay(selection: selection,
                 candidate: pending.correctedRange,
@@ -565,7 +662,7 @@ final class AutomaticDictionaryCorrectionTracker {
         DebugLogger.shared.info("DICTIONARY_CORRECTION skipped reason=\(reason)", source: "DictionaryLearning")
     }
 
-    private func handleObservedValueChange(_ currentValue: String) {
+    private func handleObservedValueChange(_ currentValue: String, change known: AutomaticDictionaryTextChange? = nil) {
         guard var session = self.session, !currentValue.utf16.elementsEqual(session.lastValue.utf16) else { return }
         if let late = session.lateRepeat, session.pendingRepeat == nil {
             session.lateRepeat = nil
@@ -580,6 +677,11 @@ final class AutomaticDictionaryCorrectionTracker {
                 self.session = session
                 self.echoSettlingTask?.cancel()
                 self.echoSettlingTask = self.schedule(.milliseconds(350)) { [weak self] in self?.echoSettlingTask = nil }
+            } else if self.pendingUndo == nil, self.secondsSinceLastInput < 0.35, Self.isWritten(pending, in: currentValue, before: session.lastValue) {
+                // The person has typed on since. That is an edit like any other.
+                guard self.commitRepeat(pending, to: &session) else { return self.stopObservation("repeat_mapping") }
+                self.session = session
+                self.handleObservedValueChange(currentValue)
             } else {
                 // A normalized echo or an edit racing the write is not a new approval.
                 let undo = self.pendingUndo
@@ -591,7 +693,12 @@ final class AutomaticDictionaryCorrectionTracker {
             }
             return
         }
-        guard let difference = AutomaticDictionaryCorrectionDetector.textChange(before: session.lastValue, after: currentValue) else { return }
+        guard let difference = known ?? AutomaticDictionaryCorrectionDetector.textChange(before: session.lastValue, after: currentValue,
+            endingAt: session.lastSelection.length == 0 ? session.lastSelection.location : nil) else { return }
+        if let (word, rest) = DictionaryCorrectionTiming.separate(difference, in: currentValue, candidate: session.pendingCorrection?.correctedRange) {
+            self.handleObservedValueChange((currentValue as NSString).replacingCharacters(in: rest.newRange, with: ""), change: word)
+            return self.handleObservedValueChange(currentValue, change: rest)
+        }
         let change = DictionaryCorrectionTiming.alignSpace(difference, in: currentValue, candidate: session.pendingCorrection?.correctedRange)
         let joinsPhrase = session.pendingCorrection?.correctedRange.map {
             DictionaryCorrectionTiming.joinsPhrase(change, in: currentValue, candidate: $0)
@@ -626,6 +733,7 @@ final class AutomaticDictionaryCorrectionTracker {
             var earlier = session.earlier.remove(at: index)
             earlier.lastValue = session.lastValue
             earlier.lastSelection = session.lastSelection
+            earlier.field = session.field
             earlier.earlier = session.earlier
             session.earlier = []
             earlier.earlier.append(session)
@@ -677,14 +785,21 @@ final class AutomaticDictionaryCorrectionTracker {
             insertedRange: insertion,
             correctedRange: nil,
             sourceMap: sourceMap)
-        pending.followsEcho = self.echoSettlingTask != nil && (self.editor?.secondsSinceLastInput ??
-            PasteVerifier.secondsSinceLastUserInput()) < 0.35
+        pending.followsEcho = self.echoSettlingTask != nil && self.secondsSinceLastInput >= 0.35
         pending.outsideSelection = nil
         pending.afterValue = currentValue
-        pending.correctedRange = AutomaticDictionaryCorrectionDetector.correctedTokenRange(before: pending.beforeValue, after: currentValue)
+        pending.end = NSMaxRange(change.newRange)
+        pending.isTypedOn = pending.isTypedOn || joinsPhrase
+        pending.isTyped = pending.isTyped || !inserted.isEmpty
+        pending.isCut = inserted.isEmpty && change.newRange.location == NSMaxRange(session.insertedRange)
+        pending.correctedRange = AutomaticDictionaryCorrectionDetector.correctedTokenRange(before: pending.beforeValue, after: currentValue, endingAt: pending.end)
         session.pendingCorrection = pending
         self.session = session
-        if inserted.last.map({ $0.isNewline || ",!?;:.".contains($0) }) == true {
+        if inserted.last == "." {
+            // The sentence has ended, or a name goes on: "Node.js".
+            self.scheduleCandidateEvaluation(for: pending.id, after: 600_000_000)
+        } else if inserted.last.map({ $0.isNewline || ",!?;:".contains($0) }) == true || joinsPhrase &&
+            AutomaticDictionaryCorrectionDetector.isNameFinished(before: pending.beforeValue, after: currentValue, endingAt: pending.end) {
             self.finishPending()
         } else {
             self.scheduleCandidateEvaluation(for: pending.id, after: Self.inactivityFallbackNanoseconds)
@@ -714,7 +829,9 @@ final class AutomaticDictionaryCorrectionTracker {
     }
 
     private nonisolated static func readSnapshot(element: AXUIElement, pid: pid_t) -> DictionaryCorrectionSnapshot {
-        let silent = DictionaryCorrectionSnapshot(value: nil, selection: nil, isAnswered: false)
+        let keys = PasteVerifier.keysPressed()
+        // A program that has quit gives the same error as a busy one.
+        let silent = DictionaryCorrectionSnapshot(value: nil, selection: nil, isAnswered: PasteVerifier.hasQuit(pid), keys: keys)
         var subrole: CFTypeRef?
         if AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole) == .cannotComplete { return silent }
         guard !self.isSecureTextInput(element) else { return .init(value: nil, selection: nil, secure: true) }
@@ -725,7 +842,8 @@ final class AutomaticDictionaryCorrectionTracker {
         let focus = self.focusedElementAndPID()
         return .init(value: value as? String,
             selection: selection,
-            focused: focus.map { $0.pid == pid && CFEqual($0.element, element) } ?? false)
+            focused: focus.map { $0.pid == pid && CFEqual($0.element, element) } ?? false,
+            keys: keys)
     }
 
     private nonisolated static let accessibilityProbeQueue = DispatchQueue(
@@ -865,6 +983,11 @@ final class AutomaticDictionaryCorrectionTracker {
             textMap: seed.textMap,
             hasExactCaret: seed.selection.location >= NSMaxRange(seed.insertedRange)
         )
+        self.session?.field.keys = self.keysPressed ?? 0
+        if let before = self.fieldBeforeDictation, CFEqual(before.element, seed.element), before.text != seed.expectedValue {
+            self.session?.field.textBefore = before.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        self.fieldBeforeDictation = nil
         // Such a caret cannot be put back after a write.
         if self.session?.hasExactCaret == false { self.session?.repeats.stop() }
 
@@ -891,9 +1014,11 @@ final class AutomaticDictionaryCorrectionTracker {
             self.requestSnapshot()
             self.polling = Task { @MainActor [weak self] in
                 while !Task.isCancelled {
-                    do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                    // Some programs tell nothing about their changes, and a word can be sent as soon as it is typed.
+                    let delay = self?.session?.pendingCorrection == nil ? 250 : 100
+                    do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
                     guard let self, self.session != nil else { return }
-                    self.requestSnapshot()
+                    if !self.reading { self.requestSnapshot() }
                 }
             }
         }
@@ -903,7 +1028,7 @@ final class AutomaticDictionaryCorrectionTracker {
         )
         self.timeoutTask = self.schedule(duration) { [weak self] in
             guard let self else { return }
-            if self.session?.isPaused == true { self.dropPending("word_end_unconfirmed") } else { self.finishPending() }
+            self.endPending()
             self.stopObservation("expired")
         }
     }
@@ -913,7 +1038,7 @@ final class AutomaticDictionaryCorrectionTracker {
         self.debounceTask?.cancel()
         self.debounceTask = self.schedule(.nanoseconds(delay)) { [weak self] in
             guard let self,
-                  self.session?.isPaused == false,
+                  self.session?.field.isPaused == false,
                   let pending = self.session?.pendingCorrection,
                   pending.id == pendingID
             else {
@@ -924,7 +1049,7 @@ final class AutomaticDictionaryCorrectionTracker {
         }
     }
 
-    private func evaluate(_ pending: PendingCorrection) {
+    private func evaluate(_ pending: PendingCorrection, teaches: Bool = true) {
         self.debounceTask?.cancel()
         self.debounceTask = nil
         self.session?.pendingCorrection = nil
@@ -937,7 +1062,9 @@ final class AutomaticDictionaryCorrectionTracker {
             after: pending.afterValue,
             insertedRange: pending.insertedRange,
             allowsInsertionAtEnd: true,
-            knownCanonicalTerms: self.session?.knownCanonicalTerms ?? []
+            knownCanonicalTerms: self.session?.knownCanonicalTerms ?? [],
+            endingAt: pending.end,
+            isTypedOn: pending.isTypedOn
         )
         // An added or removed word only updates this occurrence in history. It can
         // reject a dictionary substitution, never teach a spelling or cause a repeat.
@@ -946,15 +1073,18 @@ final class AutomaticDictionaryCorrectionTracker {
             after: pending.afterValue,
             insertedRange: pending.insertedRange,
             allowsInsertionAtEnd: true,
-            allowsAddedWords: true
+            allowsAddedWords: true,
+            endingAt: pending.end
         )
+        if !teaches { detected = nil }
         guard var candidate = edited, let range = candidate.sourceUTF16Range,
               let original = pending.sourceMap.originalRange(for: range),
               let span = Range(original, in: pending.sourceMap.originalText) else {
             self.skipped(AutomaticDictionaryCorrectionDetector.refusal(before: pending.beforeValue,
                 after: pending.afterValue,
                 insertedRange: pending.insertedRange,
-                knownCanonicalTerms: self.session?.knownCanonicalTerms ?? []))
+                knownCanonicalTerms: self.session?.knownCanonicalTerms ?? [],
+                endingAt: pending.end))
             return
         }
         let heard = String(pending.sourceMap.originalText[span])
@@ -962,11 +1092,12 @@ final class AutomaticDictionaryCorrectionTracker {
         if let previous, previous.text == candidate.correctedText { self.skipped("duplicate_event"); return }
         if heard == candidate.correctedText {
             self.session?.repeats.accept(heard: candidate.heardText, corrected: heard, sourceRange: original, isRepeated: false)
+            let wasRepeated = previous?.repeats.isEmpty == false
             if let previous {
                 self.revoke(previous)
                 self.undoRepeats(previous)
-                _ = self.session?.historyCorrection?.apply(originalDeliveredRange: original, replacement: heard)
             }
+            _ = self.session?.historyCorrection?.apply(originalDeliveredRange: original, replacement: heard, replacesAllOccurrences: wasRepeated)
             self.skipped("restored_original")
             return
         }
@@ -976,9 +1107,8 @@ final class AutomaticDictionaryCorrectionTracker {
             self.skipped("possible_editor_echo")
             return
         }
-        // After an ignored editor reaction the other occurrences still have
-        // the last confirmed spelling. Keep the dictated origin for learning.
-        let repeatSource = previous?.repeats.isEmpty != false ? candidate.heardText : (previous?.text ?? candidate.heardText)
+        // The other occurrences hold the dictated spelling until a repeat has reached them.
+        let repeatSource = previous.map { $0.repeats.isEmpty ? heard : $0.text } ?? heard
         if heard != candidate.heardText {
             guard DictionaryCorrectionEditPolicy.isTerm(heard) else { self.skipped("no_spoken_origin"); return }
             candidate = .init(heardText: heard, correctedText: candidate.correctedText, sourceUTF16Range: range)
@@ -986,6 +1116,11 @@ final class AutomaticDictionaryCorrectionTracker {
         if detected != nil, let previous { self.revoke(previous) }
         if detected != nil, DictionaryKnownWords.isOnlyCapitalized(heard, candidate.correctedText) {
             self.skipped("ordinary_capital")
+            detected = nil
+        } else if detected != nil, DictionaryKnownWords.changesMeaning(heard, candidate.correctedText,
+            startsSentence: DictionaryCorrectionReplacementPlan.beginsSentence(
+                NSRange(location: pending.insertedRange.location + range.location, length: range.length), in: pending.beforeValue)) {
+            self.skipped("ordinary_words")
             detected = nil
         }
         candidate.observationID = "\(self.session?.learningRecording?.id.uuidString ?? self.observationID.uuidString):\(original.location):\(original.length)"
@@ -1087,7 +1222,6 @@ final class AutomaticDictionaryCorrectionTracker {
             sourceRange: original,
             isRepeated: true,
             id: approval.id)
-        if DictionaryKnownWords.changesMeaning(heard, candidate.correctedText) { return self.skipped("ordinary_words") }
         if let map = self.session?.textMap, self.session?.repeats.isStopped == true,
            !DictionaryCorrectionReplacementPlan.unfinishedRanges(of: repeatSource, replacement: candidate.correctedText, in: map.text,
                scope: NSRange(location: 0, length: map.text.utf16.count), ignoringCase: true).isEmpty { approval.failedRepeat = true }
@@ -1222,12 +1356,12 @@ final class AutomaticDictionaryCorrectionTracker {
         guard SettingsStore.shared.automaticDictionaryLearningEnabled,
               PrivateProfileStorage.isReadable(self.profile), PrivateProfileStorage.acceptsNewWork,
               self.selectionSettlingTask == nil, !self.isClosing,
-              var session = self.session, session.pendingCorrection == nil, session.pendingRepeat == nil,
+              var session = self.session, session.pendingCorrection == nil, session.pendingRepeat == nil, !session.field.hasLeft,
               session.insertedRange.length > 0 else { return }
         // Both AX attributes may lag together. A key or click since this
         // snapshot invalidates the permission to replace even if AX agrees.
         guard session.repeats.hasWaiting else { return }
-        guard (self.editor?.secondsSinceLastInput ?? PasteVerifier.secondsSinceLastUserInput()) >= 0.35 else {
+        guard self.secondsSinceLastInput >= 0.35 else {
             self.waitForStableField()
             return
         }
@@ -1248,7 +1382,7 @@ final class AutomaticDictionaryCorrectionTracker {
         guard let next, let id = session.repeats.dispatchedID else { return }
         let pending = PendingRepeat(id: id,
             plan: next.plan,
-            scope: session.insertedRange,
+            scope: next.plan.ranges.dropFirst().reduce(next.plan.ranges[0], NSUnionRange),
             selectionBefore: session.lastSelection,
             selectionAfter: next.selection)
         session.pendingRepeat = pending
@@ -1262,7 +1396,7 @@ final class AutomaticDictionaryCorrectionTracker {
         guard !approval.repeats.isEmpty else { return done(true) }
         guard PrivateProfileStorage.isReadable(self.profile), PrivateProfileStorage.acceptsNewWork else { return done(false) }
         // The click on Undo is itself recent input, and one write at a time may change the field.
-        guard (self.editor?.secondsSinceLastInput ?? PasteVerifier.secondsSinceLastUserInput()) >= 0.35,
+        guard self.secondsSinceLastInput >= 0.35,
               self.session?.pendingRepeat == nil, self.session?.pendingCorrection == nil else {
             return self.retryUndo(approval, attempts: attempts, done: done)
         }
@@ -1359,6 +1493,17 @@ final class AutomaticDictionaryCorrectionTracker {
         self.session?.repeats.stop()
         self.session?.approvals.first { $0.id == pending.id }?.failedRepeat = true
         self.overlay.setRepeatWarning(true, receiptID: pending.id)
+    }
+
+    /// The next dictation ends the watch. The window tells which words were not replaced everywhere by then.
+    private func warnAboutOtherPlaces() {
+        guard let session = self.session else { return }
+        var missing = Set(session.repeats.waiting(in: session.textMap))
+        if let pending = session.pendingRepeat, !pending.isUndo { missing.insert(pending.id) }
+        for approval in session.approvals where approval.isValid && missing.contains(approval.id) {
+            approval.failedRepeat = true
+            self.overlay.setRepeatWarning(true, receiptID: approval.id)
+        }
     }
 
     /// Nothing reached the field: the person or the program changed it first.
@@ -1465,12 +1610,18 @@ final class AutomaticDictionaryCorrectionTracker {
         return true
     }
 
+    /// True when the field differs less from our write than from the text before it.
+    private static func isWritten(_ pending: PendingRepeat, in value: String, before: String) -> Bool {
+        func size(from text: String) -> Int {
+            AutomaticDictionaryCorrectionDetector.textChange(before: text, after: value).map { $0.oldRange.length + $0.newRange.length } ?? 0
+        }
+        return size(from: pending.plan.text) < size(from: before)
+    }
+
     /// Follows a field that changed its text while our write was on the way. It teaches nothing.
     private func absorb(_ value: String, after pending: PendingRepeat, into session: inout ObservationSession) -> Bool {
         typealias Detector = AutomaticDictionaryCorrectionDetector
-        guard let kept = Detector.textChange(before: session.lastValue, after: value) else { return true }
-        if let written = Detector.textChange(before: pending.plan.text, after: value),
-           written.oldRange.length + written.newRange.length < kept.oldRange.length + kept.newRange.length {
+        if Self.isWritten(pending, in: value, before: session.lastValue) {
             guard self.commitRepeat(pending, to: &session) else { return false }
         }
         guard let change = Detector.textChange(before: session.lastValue, after: value) else { return true }

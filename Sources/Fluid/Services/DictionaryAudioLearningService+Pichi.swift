@@ -56,6 +56,8 @@ extension DictionaryAudioLearningService {
         guard DictionaryCorrectionEditPolicy.isTerm(text), text.count >= 3, !text.contains(where: \.isNumber),
               DictionarySoundalike.matches(text, corrected) else { return false }
         let isTransliteration = DictionaryKnownWords.script(text) != DictionaryKnownWords.script(corrected)
+        // "дизайн" written as "design" is the wish of one sentence. "Design" is a name.
+        if isTransliteration, corrected == corrected.lowercased(), DictionaryKnownWords.isOrdinary(corrected) { return false }
         var unknown = false
         for part in text.lowercased().split(whereSeparator: \.isWhitespace).map(String.init) {
             guard let known = DictionaryKnownWords.knows(part, names: !isTransliteration) else { return false }
@@ -102,12 +104,16 @@ nonisolated enum DictionaryKnownWords {
         return tagger.tag(at: word.startIndex, unit: .word, scheme: .lemma).0?.rawValue
     }
 
+    /// A Mac can lack the Russian language data. A first name then looks like any unknown word.
+    static let tellsRussianNames = DictionaryKnownWords.lemma("маше", .russian) != nil
+
     /// One lowercase word. nil when there is no list to ask.
     static func knows(_ word: String, names: Bool) -> Bool? {
         switch self.script(word) {
         case .cyrillic:
             do { if try SensitiveDictionaryMorphologySnapshot().forms(for: word) != nil { return true } } catch { return nil }
-            return names && self.lemma(word, .russian) != nil
+            guard names else { return false }
+            return self.tellsRussianNames ? self.lemma(word, .russian) != nil : nil
         case .latin:
             guard self.english != nil else { return nil }
             if self.calendarNames.contains(word) || self.vocabulary?.contains(word) == true || self.isListed(word) { return true }
@@ -126,66 +132,9 @@ nonisolated enum DictionaryKnownWords {
         heard != corrected && heard.lowercased() == corrected.lowercased() && self.isOrdinary(heard)
     }
 
-    /// "Monday" to "Tuesday": the person changed the meaning.
-    static func changesMeaning(_ heard: String, _ corrected: String) -> Bool {
-        !DictionarySoundalike.matches(heard, corrected) && self.isOrdinary(heard) && self.isOrdinary(corrected)
-    }
-}
-
-/// Compares two spellings by letters after a rough transliteration.
-nonisolated enum DictionarySoundalike {
-    static func matches(_ heard: String, _ corrected: String) -> Bool {
-        let spoken = self.variants(heard)
-        return self.variants(corrected).contains { wanted in
-            spoken.contains { self.distance($0, wanted) <= 0.5 && self.distance(self.consonants($0), self.consonants(wanted)) <= 0.5 }
-        }
-    }
-
-    private static func distance(_ left: String, _ right: String) -> Double {
-        let longest = max(left.count, right.count)
-        return longest == 0 ? 0 : Double(DictionaryCorrectionEditPolicy.editDistance(left, right)) / Double(longest)
-    }
-
-    /// As written, with abbreviations read letter by letter, and without an ending such as ".js".
-    private static func variants(_ text: String) -> Set<String> {
-        let name = text.split(separator: ".").first.map(String.init) ?? text
-        return Set([text, self.spelledOut(text), name].map(self.sound).filter { !$0.isEmpty })
-    }
-
-    private static let letterNames: [Character: String] = [
-        "A": "ei", "B": "bi", "C": "si", "D": "di", "E": "i", "F": "ef", "G": "ji", "H": "eich", "I": "ai", "J": "jei", "K": "kei",
-        "L": "el", "M": "em", "N": "en", "O": "o", "P": "pi", "Q": "kiu", "R": "ar", "S": "es", "T": "ti", "U": "iu", "V": "vi",
-        "W": "dablu", "X": "eks", "Y": "uai", "Z": "zed", "+": "plus", "#": "sharp", "&": "end"
-    ]
-
-    private static func spelledOut(_ text: String) -> String {
-        let letters = Array(text)
-        return letters.indices.map { index in
-            let around = [index - 1, index + 1].filter(letters.indices.contains).map { letters[$0] }
-            let isLetterName = !letters[index].isLetter || around.isEmpty || around.contains { $0.isUppercase || "+#&".contains($0) }
-            let startsWord = index + 1 < letters.count && letters[index + 1].isLowercase
-            return isLetterName && !startsWord ? self.letterNames[letters[index]] ?? String(letters[index]) : String(letters[index])
-        }.joined()
-    }
-
-    private static let cyrillic: [Character: String] = [
-        "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e", "ж": "j", "з": "z", "и": "i", "й": "i", "к": "k",
-        "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u", "ф": "f", "х": "h", "ц": "ts",
-        "ч": "ch", "ш": "sh", "щ": "sh", "ъ": "", "ы": "i", "ь": "", "э": "e", "ю": "iu", "я": "ia"
-    ]
-    private static let sounds = [("tion", "shen"), ("tch", "C"), ("ch", "C"), ("sh", "S"), ("ph", "f"), ("ck", "k"), ("qu", "kv"), ("dj", "j"),
-                                 ("x", "ks"), ("w", "v"), ("y", "i"), ("ce", "se"), ("ci", "si"), ("c", "k"), ("oo", "u"), ("ee", "i")]
-
-    private static func sound(_ text: String) -> String {
-        var result = text.lowercased().replacingOccurrences(of: "йо", with: "ё").filter { $0.isLetter }
-            .map { self.cyrillic[$0] ?? String($0) }.joined()
-        if result.count > 3, result.hasSuffix("e") { result.removeLast() }
-        for (spelling, sound) in self.sounds { result = result.replacingOccurrences(of: spelling, with: sound) }
-        return result.reduce(into: "") { if $0.last != $1 { $0.append($1) } }
-    }
-
-    private static func consonants(_ sound: String) -> String {
-        let voiceless: [Character: Character] = ["b": "p", "d": "t", "g": "k", "z": "s", "v": "f", "j": "C"]
-        return String(sound.filter { !"aeiou".contains($0) }.map { voiceless[$0] ?? $0 })
+    /// "Monday" to "Tuesday": the person changed the meaning. "soon" to "Zoom" is a name, unless a sentence begins there.
+    static func changesMeaning(_ heard: String, _ corrected: String, startsSentence: Bool) -> Bool {
+        let isName = !startsSentence && heard.first?.isLowercase == true && corrected.first?.isUppercase == true
+        return !isName && !DictionarySoundalike.matches(heard, corrected) && self.isOrdinary(heard) && self.isOrdinary(corrected)
     }
 }

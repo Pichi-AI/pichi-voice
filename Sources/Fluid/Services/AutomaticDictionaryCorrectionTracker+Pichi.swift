@@ -7,6 +7,8 @@ nonisolated struct DictionaryCorrectionSnapshot: Sendable {
     var secure = false
     /// False when the program did not answer in time. That says nothing about the text or the focus.
     var isAnswered = true
+    /// The keys pressed before this read began, nil when nobody counts them.
+    var keys: Int?
 }
 
 nonisolated enum DictionaryCorrectionWrite {
@@ -17,12 +19,14 @@ nonisolated enum DictionaryCorrectionWrite {
 @MainActor
 protocol DictionaryCorrectionEditor: AnyObject {
     var secondsSinceLastInput: TimeInterval { get }
+    var keysPressed: Int? { get }
     func snapshot() -> DictionaryCorrectionSnapshot
     func replace(_ plan: DictionaryCorrectionReplacementPlan, selection: NSRange) -> Bool
 }
 
 extension DictionaryCorrectionEditor {
     var secondsSinceLastInput: TimeInterval { .infinity }
+    var keysPressed: Int? { nil }
 }
 
 typealias DictionaryCorrectionSchedule = @MainActor (Duration, @escaping @MainActor () -> Void) -> Task<Void, Never>
@@ -123,11 +127,25 @@ nonisolated enum DictionaryCorrectionTiming {
         return .init(oldRange: NSRange(location: start - 1, length: 0), newRange: NSRange(location: start - 1, length: 1))
     }
 
+    /// One read can bring the last letters of a word together with what was typed after it, such as "na. Next".
+    /// A sign before another letter belongs to a name: "Node.js", "R&D".
+    static func separate(_ change: AutomaticDictionaryTextChange, in text: String, candidate: NSRange?)
+        -> (word: AutomaticDictionaryTextChange, rest: AutomaticDictionaryTextChange)? {
+        guard let added = Range(change.newRange, in: text).map({ text[$0] }) else { return nil }
+        func isLetter(_ index: String.Index) -> Bool { index < added.endIndex && (added[index].isLetter || added[index].isNumber) }
+        let end = added.indices.first { !isLetter($0) && !(".+#&'’-_".contains(added[$0]) && isLetter(added.index(after: $0))) }
+        guard let end, end > added.startIndex, change.oldRange.length > 0 ? !added[end...].contains(where: { $0.isLetter || $0.isNumber }) :
+            candidate.map(NSMaxRange) == change.oldRange.location else { return nil }
+        let word = NSRange(added.startIndex..<end, in: text), rest = NSRange(end..<added.endIndex, in: text)
+        return (.init(oldRange: change.oldRange, newRange: word),
+                .init(oldRange: NSRange(location: rest.location, length: 0), newRange: rest))
+    }
+
     /// A single token has ended, but a replacement name may contain more words.
     /// Only an edit already in progress may grow past the dictated end this way.
     static func joinsPhrase(_ change: AutomaticDictionaryTextChange, in text: String, candidate: NSRange) -> Bool {
         guard change.oldRange.length == 0, change.oldRange.location == NSMaxRange(candidate),
-              let added = Range(change.newRange, in: text) else { return false }
+              let added = Range(change.newRange, in: text), !text[..<added.lowerBound].hasSuffix(".") else { return false }
         let part = text[added]
         return part.contains(where: \.isWhitespace) && !part.contains { $0.isNewline || ",!?;:.".contains($0) }
     }

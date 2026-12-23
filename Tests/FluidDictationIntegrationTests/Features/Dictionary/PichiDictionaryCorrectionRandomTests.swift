@@ -75,12 +75,12 @@ final class PichiDictionaryCorrectionRandomTests: XCTestCase {
             switch continuation {
             case 0: field.value = ""; tracker.observe(field.snapshot())
             case 1:
-                // A look into another program in the middle of the word finishes nothing.
+                // A look into another program only lets the usual time run on.
                 field.focused = false
                 tracker.observe(field.snapshot())
                 clock.advance(.seconds(4))
                 await tracker.settleCorrections()
-                XCTAssertEqual(defaults.writes, 0)
+                XCTAssertEqual(defaults.writes, real ? 1 : 0)
                 field.focused = true
                 tracker.observe(field.snapshot())
             case 2: tracker.finishForDictation()

@@ -31,24 +31,37 @@ extension PichiDictionaryCorrectionFlowTests {
     }
 
     func testALookIntoAnotherProgramDoesNotFinishAHalfTypedWord() async {
-        for shownValue in ["Open Orb now", nil] {
+        // A short look changes nothing. After a longer one the row of the half word gives way to the whole one.
+        for (away, rows) in [(2, 1), (4, 2)] {
             self.tracker.cancel()
+            self.panel.dismiss()
             SettingsStore.shared.customDictionaryEntries = []
             let count = self.shown
             self.insert("Open Orbidesk now")
             self.edit("Open Orb now", caret: 8)
             self.field.focused = false
-            self.field.answers = shownValue != nil
             self.tracker.observe(self.field.snapshot())
-            await self.finish(.seconds(4))
-            XCTAssertEqual(self.shown, count)
+            await self.finish(.seconds(away))
+            XCTAssertEqual(self.shown, count + rows - 1)
             self.field.focused = true
-            self.field.answers = true
             self.edit("Open Orbit now", caret: 10)
             await self.finish()
-            XCTAssertEqual(self.shown, count + 1)
+            XCTAssertEqual(self.shown, count + rows)
             XCTAssertEqual(self.entries.map(\.replacement), ["Orbit"])
+            XCTAssertEqual(self.panel.presentedSessions.count, 1)
         }
+    }
+
+    func testAWordIsKeptWhenTheProgramIsLeftForGood() async {
+        self.insert("Open Orbidesk now")
+        self.edit("Open Orbit now", caret: 10)
+        self.field.focused = false
+        self.tracker.observe(self.field.snapshot())
+        self.field.answers = false
+        self.tracker.observe(self.field.snapshot())
+        await self.finish(.seconds(5))
+        self.assertSaved("Orbit")
+        XCTAssertEqual(self.tracker.endReason, "no_answer")
     }
 
     func testTheWatchTeachesTheNextWordAfterALookAway() async {
@@ -93,20 +106,22 @@ extension PichiDictionaryCorrectionFlowTests {
     }
 
     func testTheNextDictationDropsAWordNobodySawFinished() async {
-        for answers in [true, false] {
+        // One key can have started the recording. More of them are letters the program has not shown yet.
+        for (keys, isSaved) in [(1, true), (3, false)] {
             self.tracker.cancel()
+            SettingsStore.shared.customDictionaryEntries = []
+            let count = self.shown
+            self.field.secondsSinceLastInput = 0
+            self.field.keysPressed = 10
             self.insert("Open Orbidesk now")
-            self.edit("Open Orb now", caret: 8)
-            self.field.focused = false
-            self.field.answers = answers
-            self.tracker.observe(self.field.snapshot())
+            self.field.keysPressed = 20
+            self.edit("Open Orbit now", caret: 10)
+            self.field.keysPressed = 20 + keys
             self.tracker.finishForDictation()
             await self.finish(.seconds(5))
-            self.field.focused = true
-            self.field.answers = true
+            XCTAssertEqual(self.shown, count + (isSaved ? 1 : 0))
+            XCTAssertEqual(self.entries.map(\.replacement), isSaved ? ["Orbit"] : [])
         }
-        XCTAssertEqual(self.shown, 0)
-        XCTAssertTrue(self.entries.isEmpty)
     }
 
     func testAFailedRepeatDoesNotEndTheWatch() async throws {
@@ -236,12 +251,16 @@ extension PichiDictionaryCorrectionFlowTests {
         self.assertSaved("Orbidesk")
     }
 
-    func testAReplacedMeaningIsStillRepeated() async {
-        self.insert("Monday or Monday")
-        self.edit("Tuesday or Monday", caret: 7)
-        await self.finish()
-        XCTAssertEqual(self.field.value, "Tuesday or Tuesday")
+    func testAnotherOrdinaryWordStaysInItsPlace() async {
+        for (heard, corrected) in [("Monday", "Tuesday"), ("так", "вот"), ("джира", "джиру")] {
+            self.insert("\(heard) or \(heard)")
+            self.edit("\(corrected) or \(heard)", caret: corrected.utf16.count)
+            await self.finish()
+            XCTAssertEqual(self.field.value, "\(corrected) or \(heard)")
+        }
+        XCTAssertEqual(self.field.writes, 0)
         XCTAssertEqual(self.shown, 0)
+        XCTAssertTrue(self.entries.isEmpty)
     }
 
     func testParagraphsOfAWebEditorAreWatched() async {
