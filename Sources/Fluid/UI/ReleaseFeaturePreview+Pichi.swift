@@ -18,6 +18,7 @@ struct PichiReleaseFeaturePreview: View {
         case .wordPlayback: self.wordPlayback
         case .savedCorrection: self.savedCorrection
         case .agentAccess: self.agentAccess
+        case .newLook: self.newLook
         default: EmptyView()
         }
     }
@@ -213,6 +214,38 @@ struct PichiReleaseFeaturePreview: View {
                     Text(self.text(kind)).font(.fluidSystem(size: 10))
                     Spacer(minLength: 0)
                     self.toggle(isOn: kind == "Meetings")
+                }
+            }
+        }
+    }
+
+    /// The window with its short side panel, a search field with the main button beside it, and quiet rows.
+    private var newLook: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 9) {
+                ForEach(["Meetings", "Speech & AI", "Dictionary"], id: \.self) { page in
+                    Text(self.text(page)).font(.fluidSystem(size: 9, weight: .medium)).lineLimit(1)
+                        .foregroundStyle(page == "Meetings" ? self.theme.palette.accentForeground : self.theme.look.text)
+                        .padding(.vertical, 4).padding(.horizontal, 7)
+                        .frame(width: 74, alignment: .leading)
+                        .background(page == "Meetings" ? self.theme.palette.accent : .clear, in: RoundedRectangle(cornerRadius: 5))
+                }
+            }
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").font(.fluidSystem(size: 9))
+                        .foregroundStyle(self.theme.look.secondaryText)
+                        .padding(.vertical, 5).padding(.horizontal, 7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(self.theme.look.quietFill, in: Capsule())
+                    Image(systemName: "record.circle").font(.fluidSystem(size: 9, weight: .semibold))
+                        .foregroundStyle(self.theme.palette.accentForeground)
+                        .padding(.vertical, 5).padding(.horizontal, 10)
+                        .background(self.theme.palette.accent, in: Capsule())
+                }
+                ForEach(["Team sync", "Interview"], id: \.self) { title in
+                    FluidHairline()
+                    Text(self.text(title)).font(.fluidSystem(size: 10, weight: .medium)).lineLimit(1)
                 }
             }
         }

@@ -195,6 +195,22 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         }
     }
 
+    func testNewLookLeadsTheCardsInBothLanguages() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v0.9.0", withExtension: "md"))
+        let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
+                                                             displayVersion: "0.9.0", tag: "v0.9.0"))
+        for language in ["en", "ru"] {
+            let locale = Locale(identifier: language)
+            let cards = release.features(for: locale)
+            XCTAssertEqual(cards.map(\.preview), [.newLook, .wordPlayback, .agentAccess])
+            XCTAssertEqual(cards.map(\.destination), [nil, .meetings, .agents], "The new look is on every page, so its card opens nothing")
+            XCTAssertFalse(cards.contains { $0.title.characters.isEmpty || $0.detail.characters.isEmpty })
+            let bullets = release.notes(for: locale).filter { $0.kind == .bullet }.map { String($0.text.characters) }
+            let page = AppLocalization.text("Speech & AI", locale: locale)
+            XCTAssertTrue(bullets[0].contains(page), "\(language): the card names the page as the app does")
+        }
+    }
+
     func testReleaseWithoutCardEntriesShowsTextOnlyWithoutButtons() throws {
         let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
         let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "9.9.9"))
@@ -211,7 +227,7 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
         let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "0.5.3"))
         for kind in [ReleaseHighlightsContent.Preview.savedRecording, .callDetection, .meetingList, .transcriptPages, .browserCalls,
-                     .meetingSearch, .meetingNotes, .calendarNames, .meeting, .privacy, .wordPlayback, .savedCorrection, .agentAccess] {
+                     .meetingSearch, .meetingNotes, .calendarNames, .meeting, .privacy, .wordPlayback, .savedCorrection, .agentAccess, .newLook] {
             for language in ["en", "ru"] {
                 let preview = ReleaseFeaturePreview(kind: kind, content: content)
                     .frame(width: 240, height: 156)
@@ -265,7 +281,7 @@ final class PichiReleaseHighlightsTests: XCTestCase {
     /// Russian, so the cards either fit or scroll. Nothing is cut.
     func testShippedCardsFitOrScrollInBothLanguagesAndAppearances() throws {
         func scrolls(_ view: NSView) -> Bool { view is NSScrollView || view.subviews.contains(where: scrolls) }
-        for version in ["0.7.0", "0.7.1"] {
+        for version in ["0.7.0", "0.7.1", "0.8.0", "0.9.0"] {
             let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v\(version)", withExtension: "md"))
             let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
                                                                  displayVersion: version, tag: "v\(version)"))
