@@ -47,8 +47,8 @@ final class QuitWithoutWaitingTests: XCTestCase {
         transport.release()
     }
 
-    /// The app's own profile change. A complete one asks every window and builds them anew, which took most of the time of
-    /// a quit and also asks macOS for the calendar permission on the main thread.
+    /// The app's own profile change. A complete one asks every window and builds them anew, which also asks macOS for the
+    /// calendar permission on the main thread.
     func testAnOrdinaryQuitDoesNotBuildTheWindowsAnew() async throws {
         _ = try self.temporaryProfile()
         let library = try self.library(), window = OpenWindow(), profiles = PrivateProfileService()
