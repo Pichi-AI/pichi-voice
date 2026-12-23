@@ -207,7 +207,7 @@ final class MobileAutomaticSettingsUITests: XCTestCase {
             XCTAssertTrue(recipient.label.contains("automatic-settings.example") && recipient.label.contains("Aspirity Inc"))
             XCTAssertEqual(app.buttons["cloud.sharing.decline"].label, language == "ru" ? "Не сейчас" : "Not now")
             let policy = app.descendants(matching: .any)["cloud.sharing.privacyPolicy"].firstMatch
-            for _ in 0..<5 where !policy.isHittable { app.scrollViews["cloud.sharing.consent"].firstMatch.swipeUp() }
+            for _ in 0..<5 where !policy.isHittable { app.descendants(matching: .any)["cloud.sharing.consent"].firstMatch.swipeUp() }
             XCTAssertTrue(policy.isHittable && app.descendants(matching: .any)["cloud.sharing.providers"].firstMatch.exists)
             capture("bottom")
         }
