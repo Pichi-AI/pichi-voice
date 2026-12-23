@@ -64,7 +64,7 @@ Commits on the branch, first parent order:
 | `ee00bfda6` | The Russian page test opens every page and keeps a light and a dark picture of each |
 | `596be3127`, `3cbb54821` | Layout of four places the merge touched, one of them the parent's text again; the common branch at `5e028d769` |
 | `fcac66d11` | The retry of a failed Nemotron load clears only Pichi's own compiled models (section 9) |
-| The commit after `5abdc2880` | Merge of `main` at `5f888a39f` (section 4) |
+| `710ccb9b7` | Merge of `main` at `5f888a39f` (section 4) |
 
 ## 3. Owner decisions
 
@@ -253,7 +253,7 @@ Kept on purpose:
 | Area | Files |
 | --- | --- |
 | Analytics choices per profile, hidden profile, restored backup | `Features/Analytics/AnalyticsProfileChoicesTests.swift` |
-| Every models, settings, history, statistics, feedback and dictionary page in Russian shows no English; the words of shared controls, mode names and shortcut keys | `Features/Localization/PichiRussianPagesTests.swift`, `PichiSharedControlsCopyTests.swift` |
+| Every models, settings, history, statistics, feedback, meetings, files and dictionary page in Russian shows no English and no time with a minus sign, with ten rows in each list; the words of shared controls, mode names and shortcut keys | `Features/Localization/PichiRussianPagesTests.swift`, `PichiSharedControlsCopyTests.swift` |
 | Generated meeting titles: owner, a title typed meanwhile, also during another transcription, cancellation, default names in both languages | `Features/Meeting/PichiMeetingGeneratedTitleTests.swift` |
 | Model advice for Russian and other languages, Cohere, makers' names in the provider filter; hardware, source and folder import in the model picker | `Features/Models/PichiModelRecommendationTests.swift`, `SpeechModelPickerPichiTests.swift` |
 | Russian abbreviations and the final full stop in the casual style | `Features/Dictation/PichiRussianDictationStyleTests.swift` |
@@ -351,9 +351,9 @@ Swift files that exist in the parent, compared with the parent revision of the t
 
 | | Parent files | Files that differ | Lines Pichi adds | Parent lines missing |
 | --- | --- | --- | --- | --- |
-| Sources, common branch at `c5c4aab08` against `39b49777b` | 452 | 313 | 38 886 | 12 523 |
-| Sources, this branch against `882cbcae6` | 484 | 330 | 38 357 | 12 159 |
-| Tests, common branch at `c5c4aab08` against `39b49777b` | 192 | 100 | 30 213 | 1 324 |
+| Sources, `main` at `5f888a39f` (0.7.0) against `39b49777b` | 452 | 313 | 39 049 | 12 641 |
+| Sources, this branch with it against `882cbcae6` | 484 | 330 | 38 510 | 12 209 |
+| Tests, `main` at `5f888a39f` against `39b49777b` | 192 | 100 | 30 213 | 1 324 |
 | Tests, this branch against `882cbcae6` | 201 | 101 | 29 920 | 1 335 |
 
 The parent changed 259 files in this step (24 thousand lines added, 10 thousand removed) and Pichi's own lines in parent files still became fewer. Of the parent's 33 new Swift source files 14 are identical in Pichi. The others differ by translation, brand or private profiles. The largest differences are in `MeetingRecordingSettings.swift` (Pichi's own groups), `ModelsScreen.swift`, `FluidModelLogo.swift` (typed provider marks), `CleanupModesCard.swift` and `SpeechModelPicker.swift`.
