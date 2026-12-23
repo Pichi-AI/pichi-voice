@@ -1,0 +1,189 @@
+# Word dictionary on iPhone and iPad
+
+A person taps a wrong word in a finished transcript and picks the right one. The app corrects the
+recording, remembers the word and writes it right in later recordings. Ready-made dictionaries do the
+same for a whole field, such as medicine.
+
+This is not the word list of private data cleanup, which hides words. The two share no storage and no
+code.
+
+## What a person sees
+
+| Place | Behaviour |
+| --- | --- |
+| A word in a transcript | A tap opens a menu beside the word, which stays in sight: up to three suggestions, **Correct** to type another spelling in place, and **Change Back to** when the word was corrected before |
+| Several words | Native text selection, then **Correct** in the system menu |
+| After a correction | One line at the bottom for ten seconds: **Saved to Dictionary** when the app learned a word, otherwise **Corrected**, the number of places when there are several, **Undo** and at most one offer (correct the same word elsewhere, or turn on the dictionary that knows it). With VoiceOver or Switch Control a line that offers something stays until it is closed |
+| Corrected words | A dotted underline. The recognized word stays one tap away. Neighbours are separate places, also when they were corrected together |
+| A recording that is still transcribed or waits for that | The text recognized so far can only be read. A tap on a word says when it can be corrected |
+| More menu of a recording | **Correct with Dictionary** applies the dictionaries that are on to an older recording as one step with one undo |
+| Settings, Dictionary | Ready-made dictionaries with a switch each, **Load from File**, and the person's own words |
+| A dictionary in that list | A tap on its name shows its words under their first letters, with a search by any part of a word |
+
+Saving needs no confirmation. Undo takes back the text together with what the dictionary learned from that
+correction, also after the page of the recording was left. Words the person added or changed since then stay.
+
+## One dictionary for every speech model
+
+The mobile models return only text: no alternatives, no confidence and no way to hint a word. So the
+dictionary is a text step after recognition and knows nothing about the model that ran. It needs no
+audio samples, unlike the [acoustic dictionary of the Mac](gigaam-dictionary.md).
+
+`WordDictionaryCorrector` changes a word when one of these holds:
+
+1. The dictionary lists the heard spelling (`heard_as`), in any of its case forms.
+2. The speech is Russian, the heard word is not an existing Russian word
+   (`PichiRussianMorphology`), and exactly one dictionary word sounds clearly closest to it. Only
+   vowels, voiced and voiceless pairs, signs, doubled letters and drawled vowels (`омиепразол`) may differ. The
+   allowed distance grows with the length of the word; words under six letters are never guessed.
+3. Two neighbouring words, at least one of them unknown, sound like one dictionary word only together
+   (`при габалин`, прегабалин). Two existing words have to be spelled just like it (`ноль паза`, Нольпаза).
+
+A lost or different consonant is never guessed, however long the word is. It usually makes another name: `спондилодез` is an
+operation and not a misheard спондилёз, `суфентанил` is not фентанил, and Левченко is not Шевченко. Such a word is suggested
+after a tap. Mishearings that recognition was seen to write, such as `аметрозол`, are listed in the ready-made dictionary.
+
+The case ending that was said is kept. A word listed in any form protects its other right forms, so
+`нейросети` stays next to a listed `нейросетей`. A word that was heard right is written as listed, `ксарелто` as
+Ксарелто, unless it is an ordinary word: `заря` stays also when the person listed Заря. A word listed in small letters
+says nothing about capital ones, so `МРТ` stays for a listed `мрт`. A name of two words is declined in both: `Нины
+Ефремцевой` is right for a listed Нина Ефремцева. The letter `ё` comes back from the list, also in `Соловьев` with a
+capital letter, and is never taken away. A word of the person's own
+is always right and wins over a ready-made one. Labels that cleanup leaves, such as `[ИМЯ]`, are never touched.
+
+Recognition writes some names in digits and letters of its own choice:
+
+- Numbers come in digits, also the one a name begins with. `0 паза` is Нольпаза when both halves together sound
+  just like it, and so is `0 паз`, where the end was lost. Doses, dates and decimals stay as they are. A number before
+  an existing word counts it: `3 соли` are not Трисоль. A number after a word is its dose and never a part of its name.
+- A word in both alphabets at once (`Asпениti`) is compared like any other. A name written right after the word
+  before it is set apart where the alphabet changes (`гарантиейAsпениti`) or a capital letter stands inside
+  (`нашУрсосан`). Without such a sign only the exact word is taken for one (`иаторвастатин`).
+- In Russian speech a word in one alphabet is compared with the listed words of the other as well: `Aspenity` is
+  Аспенити and `Кубернетис` is Kubernetes. There is no list of existing English words here, so one of the two has to
+  sound twice as close as usual: `accused` is not Аккузид, and `Aspirin` is аспирин. A heard word in Latin letters
+  stands in no Russian case: `Sergey` is Сергей, and `Ivanov` is not Иван. For the same reason a word in small letters
+  beside another English word keeps them: `keep it simple` holds no IT, and neither does `It depends`.
+
+A listed word in Latin letters takes no Russian endings, so `Кубернетиса` is written right only after it was corrected
+once, or when a list says how it is heard.
+
+When the model chose the language itself, the first forty turns in Cyrillic letters tell whether the recording is
+Russian: at least half of their Cyrillic words exist in Russian, and fewer than a quarter have letters Russian does
+not use. So an answer of one misheard word is corrected like the rest, also when the talk began in English. A short
+recording in Bulgarian can still be taken for Russian, and so can a Ukrainian answer within a Russian talk.
+
+Suggestions after a tap use the same comparison with wider limits and may come from the other alphabet,
+because the person decides. They also include the names of the participants. A dictionary that is off offers
+only a word it would have written by itself. A form nobody listed or said is never offered.
+
+The step runs once, on the final text of a recording, before private data cleanup. Live captions show the
+text as recognized.
+
+## What a correction teaches
+
+| The heard word | What the app remembers |
+| --- | --- |
+| Is no word at all (`пичи`, `Эфремцев`) | The right word and the mishearing: every other place and later recordings are corrected in any case form |
+| Is an ordinary word (`печи`), an abbreviation or a name that sounds different | Only the right word. The other places stay and the line offers them, because the heard word may be right elsewhere |
+| Was put back (**Change Back to**) | The mishearing is forgotten. The heard word becomes the person's own only when a dictionary that is on would still change it, or when it is a name |
+
+Several words may be selected and written anew at once, and the right word may take more or fewer words than recognition
+wrote. The app finds what was written for which heard words by their letters, as the cheapest way to make one text of
+the other, and learns each match by itself: `ома премазол двадцать` corrected to `омепразол 20 мг` teaches `омепразол`
+for `ома премазол`, and `иван питров` corrected to `Иван Петрович Петров` teaches `Петров` for `питров`. A name in
+another alphabet is found by its sound, so `пичи` corrected to `ООО Pichi` or `Pichi Voice` teaches `Pichi`. When it holds
+an ordinary word it is learned as a whole, because that word alone teaches nothing: `пул реквест` corrected to `pull request`.
+A comma sets names apart: `Mac, Windows` are two.
+
+Words with nothing in common are matched by their place, all of the heard ones with the typed ones. So `гит хаб` is
+learned as `GitHub`, and `опять клод` corrected to `Claude` is learned as a whole too: the app cannot tell a word that
+was erased from a part of a name, and recognition splits names often.
+
+What is typed beside the right word stays in that place: a dose after a medicine, a company form before a name, a
+comma. Other places and later recordings get the word alone. A word that was erased beside it had been heard right, so
+later recordings keep it. When several words are corrected together and the app learns one of them, that one is
+corrected in the other places too.
+
+One ordinary word in place of another, an amount such as `850 мг`, a unit such as `мкг` and a shortening such as `т.д.`
+teach nothing. A changed dose is meant for its place alone: `метфармин 500 мг` corrected to `метформин 1000 мг` teaches
+`метформин`, and every other place keeps its dose.
+Correcting the same place again replaces what it has taught, so a slip or a wrong suggestion leaves no trace. When one
+of the person's own words turns out to be misspelled by a letter, the correction renames it. The capital letter of a
+sentence is not taken for a part of the word when the dictionary or another place of the recording has the word small.
+
+## File format
+
+UTF-8 text. One correct word or phrase per line; an optional second column says how it is heard, with
+variants separated by `|`. A file with that column starts with the heading `word,heard_as`. The file name is
+the name of the dictionary.
+
+```csv
+word,heard_as
+метформин,медформин|метфармин
+Нурофен
+```
+
+A plain list of words without a heading works too. The app also reads tab or semicolon separated tables,
+UTF-16 and Windows-1251, headings in Russian (`слово`, `слышится как`) and the dictionary exported by the
+Mac app. A table with several filled columns needs a heading, otherwise its meaning would be a guess.
+Bullets, list numbers, quotes around a word and trademark signs are dropped. Limits: 5 MB, 20,000 words, 80
+characters in a word, 50 variants. A loaded file is checked and stored as a clean copy in the private profile;
+the original is not needed again.
+
+A ready-made dictionary of the app is the same kind of file in `Sources/Mobile/Resources`, named in
+`MobileWordDictionary` and titled by `dictionary.<name>` in the String Catalog. It is off until the person
+turns it on.
+
+## The medicine dictionary
+
+`medicine.csv` lists Russian names of medicines and clinical words. The names of medicines come from the
+open data of Roszdravnadzor and from general knowledge; `MedicineDictionary-NOTICE.txt` names the source.
+About eighty words are listed only to protect them: without them a right word such as `тиротропин` would
+turn into its neighbour. The second column does the same for a misheard word that sounds closer to another name:
+`процтамал` is парацетамол, not Простамол. Do not remove a rare word or a variant without repeating the measurements.
+
+The list is a spelling aid. It is not a register of medicines and gives no medical advice.
+
+## Storage and privacy
+
+- Own words are the existing `SettingsStore.customDictionaryEntries` of the private profile.
+- Loaded files live in `Dictionaries` of the private profile and are removed with it. Which dictionaries
+  are on is the setting `EnabledWordDictionaries`.
+- Everything works offline. Words are never logged or sent.
+- A row of the transcript keeps what was recognized in `MeetingTranscriptSegment.heardText`. Speakers, time and
+  the revision of the row stay as they are.
+- Recognition often gives every word a row of its own. Several rows corrected into one word keep it in the row
+  where it begins; the others become empty and stay marked by `heardText`. Reading and export skip them and
+  put the next word where it would stand without them. A row emptied by text normalization on the Mac has no
+  such mark and joins its neighbours as before.
+- With private data cleanup on, the recognized wording is forgotten. Only a mark remains in a row that was emptied
+  or now holds a sign, such as `%`. What was heard there is then known only from the corrections the open app still
+  remembers. A protected copy is refused while a row still holds recognized wording.
+- Cleanup never runs beside a recording or a transcription, so the words of a protected recording are corrected when
+  those end.
+
+## Code
+
+| Piece | Place |
+| --- | --- |
+| File format, sounds, case forms, search, corrections, learning, words of a paragraph | `Sources/Fluid/Services/WordDictionary` |
+| Lookup of existing Russian words | `Vendor/RussianMorphology`, `RussianLexicon` |
+| Step after recognition | `MeetingProcessingPipeline.wordCorrectionProvider` |
+| Saving and undoing a correction | `MeetingSessionCoordinator.correctTranscriptWords`, `undoTranscriptCorrection` |
+| Library of the profile | `Sources/Mobile/MobileWordDictionary.swift` |
+| An opened recording, its text and the notice | `MobileTranscriptWords.swift`, `MobileTranscriptText.swift`, `MobileTranscriptNotice.swift` |
+| Settings page | `MobileWordDictionarySettings.swift` |
+
+The shared step is off unless a provider is given, so the Mac keeps its behaviour. The reasons for a
+separate step are recorded in [Upstream strategy](upstream.md#deliberate-pichi-extensions).
+
+A dictionary is read and indexed once, off the main thread, when a recording or a tap first needs it.
+
+## Tests
+
+| What | Where |
+| --- | --- |
+| Rules, file format, learning, saving, privacy | `Tests/FluidDictationIntegrationTests/Features/Dictionary` |
+| Library, opened recording, text view | `Tests/MobileIntegrationTests/MobileWordDictionaryTests.swift`, `MobileTranscriptWordsTests.swift`, `MobileTranscriptTextTests.swift` |
+| The whole path on iPhone and iPad | `Tests/MobileUITests/MobileWordCorrectionUITests.swift` with the `word-correction` set of `scripts/dev/stage-mobile-ui-fixtures.py` |
