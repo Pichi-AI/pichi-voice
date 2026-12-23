@@ -74,8 +74,10 @@ final class PichiSmallScreenTests: XCTestCase {
     func testTheAppsWindowsFollowTheirOwnScreen() async throws {
         let window = UnfittedWindow(frame: NSRect(x: 20, y: 60, width: 800, height: 500))
         window.contentView = NSHostingView(rootView: Color.clear.fluidWindowSizing(.minimum(width: 20_000, height: 20_000)))
-        await self.drain()
-        XCTAssertEqual(window.minSize, try XCTUnwrap(window.screen).visibleFrame.size)
+        // SwiftUI makes the sizing view in a later turn, which a loaded machine reaches after more than one short wait.
+        let fitted = try XCTUnwrap(window.screen).visibleFrame.size
+        for _ in 0..<200 where window.minSize != fitted { await self.drain() }
+        XCTAssertEqual(window.minSize, fitted)
     }
 
     /// The player at the lower edge makes a page lower. The bar that a Mac with a mouse then shows takes nothing from the text.

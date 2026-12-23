@@ -689,6 +689,9 @@ struct MeetingResultCanvas: View {
                     MeetingNotesPane(notes: self.notes, minHeight: 320)
                         .accessibilityIdentifier("meeting-result-notes")
                 case .transcript, .captions:
+                    if MeetingMissingSpeakersNotice.applies(to: self.session) {
+                        MeetingMissingSpeakersNotice(identify: self.canRedoTranscript ? { self.chooseRedo() } : nil)
+                    }
                     if let warning = self.session.microphoneEchoWarning {
                         MeetingAudioTranscriptNotice(
                             text: "Some audio may have an echo.",
@@ -1045,6 +1048,15 @@ struct MeetingResultCanvas: View {
         return AppLocalization.format("%lld speakers found. Above %lld, labels are less reliable: one person may show up twice, or two people as one.", speakerCount, self.reliableSpeakerLimit)
     }
 
+    private var canRedoTranscript: Bool {
+        self.onRetranscribe != nil && (self.canRetranscribe ?? self.isQuiescent) && self.session.hasRetryableAudio && !self.isRetranscribing
+    }
+
+    private func chooseRedo() {
+        self.retranscriptionLanguageCode = self.session.languageCode
+        self.isChoosingRetranscriptionLanguage = true
+    }
+
     private func speakerAccuracyNoteView(_ note: String, speakerCount: Int) -> some View {
         Label {
             Text(note).fixedSize(horizontal: false, vertical: true)
@@ -1143,11 +1155,8 @@ struct MeetingResultCanvas: View {
             .disabled(!hasText || self.documentSection != .transcript)
             Divider()
             self.renameMeetingAction
-            Button("Redo transcript…", systemImage: "arrow.clockwise") {
-                self.retranscriptionLanguageCode = self.session.languageCode
-                self.isChoosingRetranscriptionLanguage = true
-            }
-            .disabled(self.onRetranscribe == nil || !(self.canRetranscribe ?? self.isQuiescent) || !self.session.hasRetryableAudio || self.isRetranscribing)
+            Button("Redo transcript…", systemImage: "arrow.clockwise") { self.chooseRedo() }
+                .disabled(!self.canRedoTranscript)
             Button("Undo correction", systemImage: "arrow.uturn.backward") { Task { _ = await self.undoCorrection() } }
                 .disabled(!self.canUndo || !self.isEditEnabled || self.editedParagraphID != nil)
             if self.hasEchoSegments {

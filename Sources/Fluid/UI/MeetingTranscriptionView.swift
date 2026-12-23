@@ -2387,7 +2387,8 @@ struct MeetingTranscriptionCanvas: View {
                                 .padding(.top, FluidPageLayout.inset)
                                 .accessibilityIdentifier("meeting-result-action-error")
                         }
-                        if PichiMeetingProviderFactory.isTranscriptOnlyDiarizationFingerprint(session.processingAttempts.last?.diarizationModel) {
+                        if PichiMeetingProviderFactory.isTranscriptOnlyDiarizationFingerprint(session.processingAttempts.last?.diarizationModel),
+                           !MeetingMissingSpeakersNotice.applies(to: session) {
                             Label("Automatic speaker separation was unavailable. Source tracks and transcript timing are preserved.", systemImage: "person.crop.circle.badge.questionmark")
                                 .font(self.theme.typography.bodySmall)
                                 .foregroundStyle(self.theme.palette.secondaryText)

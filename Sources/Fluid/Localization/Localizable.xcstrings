@@ -26647,6 +26647,23 @@
         }
       }
     },
+    "Identify speakers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Identify speakers"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Определить участников"
+          }
+        }
+      }
+    },
     "Identify speakers during recording": {
       "extractionState": "manual",
       "localizations": {
@@ -50787,6 +50804,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Участники"
+          }
+        }
+      }
+    },
+    "Speakers are not identified in this recording.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speakers are not identified in this recording."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Участники в этой записи не определены."
           }
         }
       }

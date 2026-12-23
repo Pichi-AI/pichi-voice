@@ -441,6 +441,8 @@ final class MobileCaptureInterruptionTests: XCTestCase {
             XCTAssertEqual(status(), "Recording could not be completed. Contact your administrator.", "audio \(hasAudio)")
 
             rig.input.failStarts(0)
+            // The finished meeting is shown a moment before its task ends; the kiosk offers Start by this property.
+            try await self.wait { coordinator.canStartNewRecording }
             _ = try await coordinator.startRecording(configuration: rig.configuration)
             XCTAssertEqual(status(), "Recording", "The next recording answers for itself")
         }
