@@ -827,18 +827,33 @@ final class AppServices: ObservableObject {
             }
         }
         let steps = [
-            Task { await QuitStep.run("speech model") { await self._asr?.shutdownForTermination() } },
+            Task { await QuitStep.run("speech model") {
+                // A file is transcribed outside the queue that the speech service joins. `exit` must not meet it running.
+                let file = Task { try? await self._fileTranscriptionService?.prepareForPrivateProfileTransition() }
+                await self._asr?.shutdownForTermination()
+                await file.value
+            } },
             Task { await QuitStep.run("meetings") { await self._meetingSessionCoordinator?.shutdownForTermination() } },
             Task {
                 // The queue pauses while the account that owns it is still open.
                 let cloud = await QuitStep.run("cloud queue") { await self._cloudPublicationActivation?.shutdown() }
-                let account = await QuitStep.run("account") {
+                let closing = Task {
                     await self.accountRestorationTask?.value
                     await self.accountValidationTask?.value
                     await self.accountSession.shutdown()
                 }
+                var account = await QuitStep.run("account") { await closing.value }
+                if !account, self.accountSession.isRotatingGrant {
+                    // Its own limits are those of the request and of the whole quit: a lost answer means a new sign-in.
+                    await QuitStep.run("account refresh", limit: nil) {
+                        while self.accountSession.isRotatingGrant { try? await Task.sleep(nanoseconds: 20_000_000) }
+                    }
+                    account = await QuitStep.run("account") { await closing.value }
+                }
                 return cloud && account
             },
+            // A dictation nobody has read yet lies on the clipboard. What the person had copied exists only in memory.
+            Task { await QuitStep.run("clipboard") { try? await self.pasteDelivery.prepareForPrivateProfileTransition() } },
             Task { await QuitStep.run("saves", self.finishSavesBeforeQuit) },
             Task { await QuitStep.run("local AI") {
                 await self.privateAIStartupWarmup?.value
@@ -857,15 +872,19 @@ final class AppServices: ObservableObject {
     }
 
     private var finishSavesBeforeQuit: @MainActor () async -> Void = PrivateProfileSources.finishSavesBeforeQuit
+    private lazy var pasteDelivery = PasteDeliveryCoordinator.shared
 
     #if DEBUG
     /// Quitting ends the services for good, so a quit test closes its own set of them, never the shared one.
     static func forQuitTests(asr: ASRService, meetings: MeetingSessionCoordinator?, account: AccountSessionService,
+                             files: FileTranscriptionService? = nil, pasteDelivery: PasteDeliveryCoordinator? = nil,
                              finishSaves: @escaping @MainActor () async -> Void = {}) -> AppServices {
         let services = AppServices()
         services._asr = asr
         services._meetingSessionCoordinator = meetings
         services.accountSession = account
+        services._fileTranscriptionService = files
+        if let pasteDelivery { services.pasteDelivery = pasteDelivery }
         services.finishSavesBeforeQuit = finishSaves
         return services
     }
