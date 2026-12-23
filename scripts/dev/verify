@@ -358,6 +358,10 @@ def xctest_results(row):
     summary = directory / "summary.txt" if directory else None
     if not results and summary and summary.is_file() and "Build failed" in summary.read_text(errors="replace"):
         row["note"] = BUILD_FAILED_NOTE
+    run = directory / "run.txt" if directory else None
+    if run and run.is_file():
+        row["secondsFor"] = {name: int(seconds) for name, seconds
+                             in re.findall(r"^Seconds for (\w+): (\d+)$", run.read_text(errors="replace"), re.MULTILINE)}
     return results
 
 

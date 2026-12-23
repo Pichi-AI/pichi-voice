@@ -1032,6 +1032,18 @@ verify.run_guarded(receipt, work)
                 self.assertEqual(VERIFY.xctest_results(row), {})
             self.assertEqual(row["note"], "the build failed, so no test ran")
 
+    def test_the_receipt_says_where_the_time_of_a_run_went(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            for text, expected in (("Revision: abc\nSeconds for packages: 120\nSeconds for build: 640\nSeconds for tests: 700\n",
+                                    {"packages": 120, "build": 640, "tests": 700}), ("Revision: abc\n", {})):
+                (directory / "run.txt").write_text(text)
+                row = {"status": "passed"}
+                with patch.object(VERIFY, "artifact_directory", return_value=directory), \
+                        patch.object(VERIFY, "bundle_results", return_value={PASSING: "Passed"}):
+                    self.assertEqual(VERIFY.xctest_results(row), {PASSING: "Passed"})
+                self.assertEqual(row, {"status": "passed", "secondsFor": expected})
+
     def test_the_fingerprint_follows_content_and_not_only_status(self):
         def run(*arguments):
             subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *arguments], cwd=root, check=True, capture_output=True)

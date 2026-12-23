@@ -162,6 +162,13 @@ if [[ "$pichi_action" == "regression" ]]; then
             | tee "$pichi_run/summary.txt"
         exit "$pichi_build_status"
     fi
+    # Where the time of a run goes. verify copies these lines into its receipt, which GitHub prints for a green run too.
+    # Xcode writes the state of the packages when it has fetched them, and leaves the file alone when nothing was missing.
+    pichi_build_start="$(date -r "$pichi_run/build-start" +%s)"
+    pichi_packages_ready="$(date -r "$pichi_root/.build/SourcePackages/workspace-state.json" +%s 2>/dev/null || printf 0)"
+    if (( pichi_packages_ready < pichi_build_start )); then pichi_packages_ready="$pichi_build_start"; fi
+    printf 'Seconds for packages: %s\nSeconds for build: %s\n' "$((pichi_packages_ready - pichi_build_start))" \
+        "$(($(date +%s) - pichi_packages_ready))" >> "$pichi_run/run.txt"
     # Each run gets its own home, outside the worktree (see above), so Application Support, Caches and model
     # folders start empty and nothing a run downloads or writes reaches the shared regression identity.
     # PICHI_REGRESSION_SHARED_HOME=1 keeps the shared identity for a deliberate real-model replay.
@@ -226,6 +233,7 @@ if [[ "$pichi_action" == "regression" ]]; then
     fi
     printf 'Regression lock taken after %s s of waiting.\n' "$pichi_lock_waited" >> "$pichi_run/run.txt"
     pichi_test_status=0
+    pichi_test_start="$SECONDS"
     xcodebuild -xctestrun "$pichi_xctestrun" -destination "$pichi_destination" \
         -derivedDataPath "$pichi_derived_data" \
         -resultBundlePath "$pichi_run/tests.xcresult" -parallel-testing-enabled NO \
@@ -233,6 +241,7 @@ if [[ "$pichi_action" == "regression" ]]; then
         "${pichi_test_args[@]}" test-without-building 2>&1 | tee "$pichi_run/test.log" \
         || pichi_test_status=$?
     rm -rf "$pichi_lock"
+    printf 'Seconds for tests: %s\n' "$((SECONDS - pichi_test_start))" >> "$pichi_run/run.txt"
     if [[ -n "$pichi_test_home" ]]; then
         printf 'Test home held %s before removal.\n' "$(du -sh "$pichi_test_home" 2>/dev/null | cut -f1)" >> "$pichi_run/run.txt"
         pichi_remove_home "$pichi_test_home"

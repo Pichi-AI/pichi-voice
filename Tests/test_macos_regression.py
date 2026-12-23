@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -179,13 +180,20 @@ case "$*" in
 esac
 ''',
             "xcodebuild": '''#!/usr/bin/env python3
-import os, pathlib, plistlib, sys
+import os, pathlib, plistlib, sys, time
 root = pathlib.Path(os.environ["SYNTHETIC_ROOT"])
 with (root / "calls.txt").open("a") as out: out.write(" ".join(sys.argv[1:]) + "\\n")
 if "build-for-testing" in sys.argv:
     if int(os.environ["SYNTHETIC_BUILD_STATUS"]): sys.exit(int(os.environ["SYNTHETIC_BUILD_STATUS"]))
     products = root / ".build/XcodeRegression/Build/Products"
     products.mkdir(parents=True)
+    if "SYNTHETIC_TIMES" in os.environ:
+        # The build began this many seconds ago, and the packages were there this many seconds ago.
+        began, ready = (time.time() - int(seconds) for seconds in os.environ["SYNTHETIC_TIMES"].split())
+        os.utime(next(root.glob(".build/regression/*/build-start")), (began, began))
+        (root / ".build/SourcePackages").mkdir(exist_ok=True)
+        (root / ".build/SourcePackages/workspace-state.json").touch()
+        os.utime(root / ".build/SourcePackages/workspace-state.json", (ready, ready))
     (products / "Fluid_macosx-synthetic.xctestrun").write_bytes(plistlib.dumps({"TestConfigurations": [{"TestTargets": [{"TestBundlePath": "__TESTROOT__/Synthetic.xctest"}]}]}))
 else:
     spec = pathlib.Path(sys.argv[sys.argv.index("-xctestrun")+1])
@@ -292,6 +300,17 @@ print(json.dumps(dict(result="Failed" if failed else "Passed", totalTestCount=3,
         self.assertFalse((run / "home").exists())
         self.assertEqual(list(self.homes.iterdir()), [])
         self.assertIn("Test home held", (run / "run.txt").read_text())
+
+    def test_the_run_says_where_its_time_went(self):
+        # Packages fetched during the build, packages that were there before it, and no packages at all.
+        for times, packages, build in (("100 70", 30, 70), ("40 5000", 0, 40), (None, 0, 0)):
+            with self.subTest(times):
+                _, run, _ = self.run_command(extra={"SYNTHETIC_TIMES": times} if times else {})
+                found = dict(re.findall(r"^Seconds for (\w+): (\d+)$", (run / "run.txt").read_text(), re.MULTILINE))
+                self.assertEqual(sorted(found), ["build", "packages", "tests"])
+                self.assertAlmostEqual(int(found["packages"]), packages, delta=1)
+                self.assertAlmostEqual(int(found["build"]), build, delta=15)
+                self.assertLess(int(found["tests"]), 15)
 
     def test_a_given_folder_fills_the_home_and_stays_as_it_was(self):
         with tempfile.TemporaryDirectory() as temporary:
