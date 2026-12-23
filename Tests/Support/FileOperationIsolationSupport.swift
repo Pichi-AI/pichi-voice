@@ -5,7 +5,7 @@ import Foundation
 // This harness compiles the real service and provider protocol. Only unrelated app
 // infrastructure and decoding are synthetic. It never opens or creates audio files.
 nonisolated struct PronunciationEnrollmentCapture: Sendable {}
-nonisolated struct DictionaryLearningAlignment: Sendable {}
+nonisolated struct DictionaryLearningAlignment: Sendable { let words: [ASRWordTiming] }
 nonisolated final class DebugLogger: Sendable {
     static let shared = DebugLogger()
     func info(_ message: String, source: String) {}
@@ -136,7 +136,8 @@ nonisolated final class SyntheticFileProvider: TranscriptionProvider, @unchecked
         lock.withLock { returnedCanceled = Task.isCancelled }
         if throwsAfterGate { throw NSError(domain: "SyntheticPrivateAError", code: 1) }
         // Deliberately ignores Task cancellation to exercise the production owner join.
-        return .init(text: "\(name) result \(ordinal)", confidence: 1)
+        let text = "\(name) result \(ordinal)"
+        return .init(text: text, confidence: 1, segmentTimings: [.init(text: text, start: 0.25, end: 1)])
     }
 }
 

@@ -34,7 +34,17 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
     @Published private(set) var isUndoingSavedCorrection = false
     @Published private(set) var didUndoSavedCorrection = false
 
-    private(set) var savedCorrection: DictionaryAudioLearningService.SavedCorrection?
+    @Published var repeatFailed = false
+    /// Other places of this word were changed in the text.
+    @Published var hasRepeats = false
+    @Published private(set) var isSaveUndone = false
+    @Published private(set) var isUndoIncomplete = false
+    /// Answers whether every changed place is back.
+    var onUndoRepeats: ((@escaping (Bool) -> Void) -> Void)?
+    /// Nothing of the dictionary is left to undo, only the places in the text.
+    var undoesOnlyRepeats: Bool { self.isSaveUndone || self.savedCorrection?.wasAlreadyPresent == true }
+    var canUndo: Bool { !self.didUndoSavedCorrection && (!self.undoesOnlyRepeats || self.hasRepeats) }
+    @Published private(set) var savedCorrection: DictionaryAudioLearningService.SavedCorrection?
     var isSavedCorrection: Bool { self.savedCorrection != nil }
 
     var onInteraction: (() -> Void)?
@@ -49,6 +59,7 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
     private let archiveExample: (@Sendable (DictionaryCorrectionExample) async throws -> Void)?
     private let archiveSaves: DictionaryCorrectionArchiveSaveCoordinator
     private var stopRequestedDuringStart = false
+    private var trainedSpellings = Set<String>()
     private var didStartAudioCapture = false
     private var discardCurrentCapture = false
     private var isCancelled = false
@@ -79,7 +90,7 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
         self.archiveSaves = archiveSaves ?? .shared
 
         let replacement = CustomDictionaryTrainingMerge.normalizedReplacement(candidate.correctedText)
-        let savedVariants = SettingsStore.shared.customDictionaryEntries
+        let savedVariants = self.audioLearning.dictionaryEntries
             .filter { $0.replacement.caseInsensitiveCompare(replacement) == .orderedSame }
             .flatMap(\.triggers)
         self.variants = CustomDictionaryTrainingMerge.normalizedTriggers(
@@ -104,36 +115,58 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
         CustomDictionaryTrainingMerge.normalizedReplacement(self.candidate.correctedText)
     }
 
+    func updateSavedCorrection(_ receipt: DictionaryAudioLearningService.SavedCorrection) {
+        guard receipt.id == self.savedCorrection?.id, !self.isCancelled, !self.isUndoingSavedCorrection,
+              !self.didUndoSavedCorrection, receipt.isCurrent else { return }
+        self.savedCorrection = receipt
+        self.successTitle = receipt.wasAlreadyPresent ? "Already in Dictionary" : "Saved to Dictionary"
+    }
+
     func undoSavedCorrection() {
         guard let receipt = self.savedCorrection, receipt.isCurrent, self.isProfileVisible,
               !self.isCancelled, !self.isUndoingSavedCorrection, !self.didUndoSavedCorrection else { return }
         self.onInteraction?()
-        if receipt.wasAlreadyPresent {
-            // This acknowledgement owns no new sample. Cancel only its notice.
-            self.didUndoSavedCorrection = true
-            self.onSuccess?()
-            return
-        }
         self.isUndoingSavedCorrection = true
+        self.isUndoIncomplete = false
         self.hasError = false
         self.statusMessage = ""
+        if self.undoesOnlyRepeats {
+            // This acknowledgement owns no existing sample or dictionary rule.
+            self.audioLearning.discardPendingEvidence(receipt.id)
+            self.undoRepeats(of: receipt)
+            return
+        }
         self.undoTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.isUndoingSavedCorrection = false; self.undoTask = nil }
+            defer { self.undoTask = nil }
             do {
                 let removed = try await self.audioLearning.undoSavedCorrection(receipt)
                 guard !Task.isCancelled, !self.isCancelled, self.isProfileVisible,
                       self.savedCorrection?.id == receipt.id else { return }
-                self.didUndoSavedCorrection = true
+                self.isSaveUndone = true
                 self.successTitle = removed ? "Save undone" : "Save already removed"
-                self.onSuccess?()
+                self.undoRepeats(of: receipt)
             } catch {
                 guard !Task.isCancelled, !self.isCancelled, self.isProfileVisible,
                       self.savedCorrection?.id == receipt.id else { return }
+                self.isUndoingSavedCorrection = false
                 self.hasError = true
                 self.statusMessage = "Couldn't undo this save. Try again."
             }
         }
+    }
+
+    private func undoRepeats(of receipt: DictionaryAudioLearningService.SavedCorrection) {
+        let finish: (Bool) -> Void = { [weak self] isComplete in
+            guard let self, !self.isCancelled, self.isProfileVisible, self.savedCorrection?.id == receipt.id else { return }
+            self.isUndoingSavedCorrection = false
+            self.isUndoIncomplete = !isComplete
+            self.didUndoSavedCorrection = isComplete
+            if isComplete, receipt.wasAlreadyPresent { self.successTitle = "Replacements undone" }
+            self.onSuccess?()
+        }
+        guard let onUndoRepeats = self.onUndoRepeats else { return finish(true) }
+        onUndoRepeats(finish)
     }
 
     func openSavedDictionary() {
@@ -265,7 +298,7 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
 
     func addOnlyCorrection() {
         guard self.candidate.negativeCorrection == nil, self.isProfileVisible, !self.isCancelled, self.capturePhase == .idle else { return }
-        self.persist(triggers: [self.candidate.heardText])
+        self.persist(triggers: [self.candidate.heardText], confirmed: [self.candidate.heardText])
     }
 
     func confirmWrongMatch() {
@@ -330,7 +363,8 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
                 self.statusMessage = filtered.rejectionMessage
                 return
             }
-            self.persist(triggers: filtered.accepted)
+            let confirmed = self.trainedSpellings.union([self.candidate.heardText.lowercased()])
+            self.persist(triggers: filtered.accepted, confirmed: filtered.accepted.filter { confirmed.contains($0) })
         }
     }
 
@@ -514,6 +548,7 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
     }
 
     private func resetVerificationAttempts() {
+        self.trainedSpellings.removeAll()
         self.sampleCount = 0
         self.lastOutput = ""
         self.lastOutputIsCovered = false
@@ -532,6 +567,7 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
             return
         }
 
+        self.trainedSpellings.insert(detected)
         self.lastOutput = detected
         self.sampleCount = min(self.sampleCount + 1, CustomDictionaryTrainingMerge.maxSamples)
 
@@ -570,7 +606,7 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
         }
     }
 
-    private func persist(triggers: [String]) {
+    private func persist(triggers: [String], confirmed: [String]) {
         guard self.candidate.negativeCorrection == nil, self.isProfileVisible, !self.isCancelled else { return }
         self.onInteraction?()
         let currentEntries = SettingsStore.shared.customDictionaryEntries
@@ -590,13 +626,18 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
                 entry: entry, evidenceID: self.candidate.id, evidence: evidence
             )
         }
-        guard mergedEntries != currentEntries else {
+        if mergedEntries != currentEntries {
+            SettingsStore.shared.customDictionaryEntries = mergedEntries
+        }
+        let restored = mergedEntries.first {
+            !$0.caseSensitive && $0.replacement.caseInsensitiveCompare(self.intendedText) == .orderedSame
+        }.map { DictionaryRejectionService.shared.confirm($0, spellings: confirmed) } ?? false
+        guard restored || mergedEntries != currentEntries else {
             self.hasError = true
             self.statusMessage = "These spellings are already covered. No new spelling corrections were saved."
             return
         }
 
-        SettingsStore.shared.customDictionaryEntries = mergedEntries
         ASRService.invalidateDictionaryCache()
         NotificationCenter.default.post(name: .parakeetVocabularyDidChange, object: nil)
         self.archiveThenCompleteSave(title: updatedExisting ? "Dictionary Updated" : "Added to Dictionary")

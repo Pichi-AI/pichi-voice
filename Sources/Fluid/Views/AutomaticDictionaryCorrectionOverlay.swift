@@ -9,7 +9,8 @@ final class DictionaryCorrectionOverlayController {
     private static let displayDuration: Duration = .seconds(10)
     private let now: () -> ContinuousClock.Instant
     private let audioLearning: DictionaryAudioLearningService?
-    private let state = DictionaryCorrectionOverlayState()
+    let state = DictionaryCorrectionOverlayState()
+    private let presentsPanel: Bool
     private var deadline: ContinuousClock.Instant?
     private var panel: NSPanel?
     private var hostingView: NSHostingView<PichiLocalizedContent<DictionaryCorrectionOverlayRoot>>?
@@ -49,7 +50,8 @@ final class DictionaryCorrectionOverlayController {
     var onDismissal: (() -> Void)?
     #endif
 
-    init(now: @escaping () -> ContinuousClock.Instant = { .now }, audioLearning: DictionaryAudioLearningService? = nil) {
+    init(now: @escaping () -> ContinuousClock.Instant = { .now }, audioLearning: DictionaryAudioLearningService? = nil, presentsPanel: Bool = true) {
+        self.presentsPanel = presentsPanel
         self.now = now
         self.audioLearning = audioLearning
         self.profileCancellable = NotificationCenter.default.publisher(for: PrivateProfileService.willConceal)
@@ -89,13 +91,28 @@ final class DictionaryCorrectionOverlayController {
         for id in ids { self.remove(id: id) }
     }
 
-    func showSavedCorrection(_ receipt: DictionaryAudioLearningService.SavedCorrection) {
-        guard receipt.isCurrent, SettingsStore.shared.customDictionaryEntries.contains(receipt.entry),
+    func showSavedCorrection(_ receipt: DictionaryAudioLearningService.SavedCorrection, undoRepeats: ((@escaping (Bool) -> Void) -> Void)? = nil) {
+        guard receipt.isCurrent, (self.audioLearning ?? .shared).dictionaryEntries.contains(receipt.entry),
               !self.state.sessions.contains(where: { $0.savedCorrection?.id == receipt.id }) else { return }
         let candidate = AutomaticDictionaryCorrectionCandidate(heardText: receipt.heardText, correctedText: receipt.correctedText)
-        self.append(AutomaticDictionaryTrainingSession(candidate: candidate, asr: AppServices.shared.asr,
-            audioLearning: self.audioLearning, savedCorrection: receipt),
-            outcome: { _ in })
+        let row = AutomaticDictionaryTrainingSession(candidate: candidate,
+            asr: AppServices.shared.asr,
+            audioLearning: self.audioLearning,
+            savedCorrection: receipt)
+        row.onUndoRepeats = undoRepeats
+        self.append(row, outcome: { _ in })
+    }
+
+    func updateSavedCorrection(_ receipt: DictionaryAudioLearningService.SavedCorrection) {
+        self.state.sessions.first { $0.savedCorrection?.id == receipt.id }?.updateSavedCorrection(receipt)
+    }
+
+    func setRepeatWarning(_ failed: Bool, receiptID: UUID) {
+        self.state.sessions.first { $0.savedCorrection?.id == receiptID }?.repeatFailed = failed
+    }
+
+    func setRepeated(receiptID: UUID) {
+        self.state.sessions.first { $0.savedCorrection?.id == receiptID }?.hasRepeats = true
     }
 
     func setArchiveWarning(_ warning: String?, receiptID: UUID) {
@@ -150,7 +167,14 @@ final class DictionaryCorrectionOverlayController {
 
     private func append(_ session: AutomaticDictionaryTrainingSession,
                         outcome: @escaping (AutomaticDictionarySuggestionOutcome) -> Void) {
-        guard self.state.sessions.count < 32 else { return }
+        if self.state.sessions.count >= 32 {
+            guard let oldest = self.state.sessions.first(where: { $0.isSavedCorrection && !$0.isUndoingSavedCorrection && !$0.hasError }) else {
+                DebugLogger.shared.info("DICTIONARY_CORRECTION notice_skipped reason=all_rows_busy", source: "DictionaryLearning")
+                return
+            }
+            self.remove(id: oldest.candidate.id)
+            DebugLogger.shared.info("DICTIONARY_CORRECTION notice_retired reason=row_limit", source: "DictionaryLearning")
+        }
         self.configure(session, outcome: outcome)
         self.state.sessions.append(session)
         self.didAdd(session)
@@ -168,6 +192,8 @@ final class DictionaryCorrectionOverlayController {
             if session.screen == .success, session.archiveWarning == nil, !session.isSavedCorrection || session.didUndoSavedCorrection {
                 self?.remove(id: id)
             } else {
+                // A place that could not be put back is news of its own.
+                if session.isUndoIncomplete { self?.restartCountdown() }
                 self?.rowDidChange()
             }
         }
@@ -178,6 +204,14 @@ final class DictionaryCorrectionOverlayController {
     }
 
     private func didAdd(_ session: AutomaticDictionaryTrainingSession) {
+        self.restartCountdown()
+        self.presentGroup()
+        #if DEBUG
+        self.onPresentation?(session)
+        #endif
+    }
+
+    private func restartCountdown() {
         self.generation &+= 1
         self.deadline = self.now().advanced(by: Self.displayDuration)
         self.state.progressGeneration &+= 1
@@ -188,10 +222,6 @@ final class DictionaryCorrectionOverlayController {
             guard let self, self.generation == admittedGeneration else { return }
             self.expireIfDue()
         }
-        self.presentGroup()
-        #if DEBUG
-        self.onPresentation?(session)
-        #endif
     }
 
     /// The timer defers closing an active Undo/training operation or its error.
@@ -268,6 +298,7 @@ final class DictionaryCorrectionOverlayController {
     }
 
     private func presentGroup() {
+        guard self.presentsPanel else { return }
         let profile = PrivateProfileStorage.current
         let view = DictionaryCorrectionOverlayGroupView(state: self.state,
             onDismissAll: { [weak self] in self?.dismiss() },
@@ -323,14 +354,16 @@ final class DictionaryCorrectionOverlayController {
 
     private func resizeAndPositionPanel(animated: Bool) {
         guard !self.isDragging, let panel, let hostingView else { return }
+        self.editorGeometry.refresh { [weak self] in self?.resizeAndPositionPanel(animated: false) }
+        guard panel.isVisible || self.editorGeometry.isSettled else { return }
         guard let editor = self.editorGeometry.frame(),
               let editorScreen = NSScreen.screens.max(by: {
                   let a = $0.frame.intersection(editor), b = $1.frame.intersection(editor)
                   return (a.isNull ? 0 : a.width * a.height) < (b.isNull ? 0 : b.width * b.height)
               }), editorScreen.frame.intersects(editor)
         else {
-            // If the editor cannot provide geometry, avoid guessing over its text.
-            panel.orderOut(nil); return
+            self.showAtScreenEdge(panel, hostingView: hostingView, topLeft: self.manualTopLeft)
+            return
         }
         let screen = self.manualTopLeft.flatMap { point in
             NSScreen.screens.first { $0.frame.contains(CGPoint(x: point.x, y: point.y - 1)) }
@@ -340,7 +373,8 @@ final class DictionaryCorrectionOverlayController {
         let size = CGSize(width: ceil(fitting.width), height: ceil(fitting.height))
         guard let region = DictionaryCorrectionOverlayPlacement.region(size: size,
             screen: screen.visibleFrame, editor: editor, minimumHeight: self.state.chromeHeight + 60) else {
-            panel.orderOut(nil); return
+            self.showAtScreenEdge(panel, hostingView: hostingView, topLeft: self.manualTopLeft)
+            return
         }
         let listHeight = min(420, max(60, floor(region.height - self.state.chromeHeight)))
         if self.state.maximumListHeight != listHeight {
@@ -348,7 +382,8 @@ final class DictionaryCorrectionOverlayController {
         }
         guard let frame = DictionaryCorrectionOverlayPlacement.frame(size: size,
             screen: screen.visibleFrame, editor: editor, manualTopLeft: self.manualTopLeft) else {
-            panel.orderOut(nil); return
+            self.showAtScreenEdge(panel, hostingView: hostingView, topLeft: self.manualTopLeft)
+            return
         }
         hostingView.frame = CGRect(origin: .zero, size: size)
         // A straight animation between safe positions could cross the editor.
@@ -855,7 +890,7 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
             } else {
                 Text(AppLocalization.text(self.session.candidate.trainingExample?.recording.archiveAdmission != nil
                     ? "Saves this correction and its complete dictation audio on this Mac."
-                    : "Couldn't save this correction automatically."))
+                    : "Couldn't save this correction automatically.", locale: self.interfaceLocale))
                     .font(self.theme.typography.captionSmall)
                     .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
                     .fixedSize(horizontal: false, vertical: true)
@@ -863,7 +898,7 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
             HStack {
                 Spacer()
                 if self.session.candidate.negativeCorrection == nil {
-                    Button(AppLocalization.text("Save correction"), action: self.session.addOnlyCorrection)
+                    Button(AppLocalization.text("Save correction", locale: self.interfaceLocale), action: self.session.addOnlyCorrection)
                         .buttonStyle(FluidOutlinedButtonStyle(height: 28))
                         .disabled(self.session.capturePhase != .idle)
                 }
@@ -1030,7 +1065,7 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
     @ViewBuilder
     private var successContent: some View {
         if self.session.isSavedCorrection && self.grouped {
-            self.compactSavedContent
+            DictionaryCorrectionSavedRow(session: self.session, onConfirm: self.onConfirm)
         } else if self.session.isSavedCorrection {
             VStack(alignment: .leading, spacing: 10) {
                 self.header(title: self.session.successTitle, allowsBack: false)
@@ -1066,68 +1101,6 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
         } else {
             self.legacySuccessContent
         }
-    }
-
-    private var compactSavedContent: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            self.correctionPair
-            HStack(spacing: 10) {
-                Label {
-                    Text(AppLocalization.text(self.savedStatus, locale: self.interfaceLocale))
-                } icon: {
-                    Image(systemName: self.session.didUndoSavedCorrection ? "arrow.uturn.backward" :
-                        self.session.savedCorrection?.audioWasSaved == false ? "text.book.closed" : "waveform")
-                }
-                .font(self.theme.typography.captionSmall)
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                if !self.session.didUndoSavedCorrection {
-                    Button(action: self.session.undoSavedCorrection) {
-                        Text(AppLocalization.text(self.session.isUndoingSavedCorrection ? "Undoing..." : "Undo dictionary save", locale: self.interfaceLocale))
-                    }
-                    .buttonStyle(FluidOutlinedButtonStyle(height: 28))
-                    .fixedSize()
-                    .disabled(self.session.isUndoingSavedCorrection)
-                    .help(AppLocalization.text(self.session.savedCorrection?.wasAlreadyPresent == true
-                        ? "No new sample was added. Undo only dismisses this confirmation."
-                        : "Undo removes this dictionary save. Your text stays as edited.", locale: self.interfaceLocale))
-                }
-                Button("Done", action: self.onConfirm)
-                    .buttonStyle(FluidOutlinedButtonStyle(height: 28, foreground: self.theme.palette.accentText))
-                    .disabled(self.session.isUndoingSavedCorrection || self.session.hasError)
-                    .help("Keep this save and dismiss its notification")
-                if !self.session.didUndoSavedCorrection {
-                    Button(action: self.session.openSavedDictionary) {
-                        Image(systemName: "text.book.closed").frame(width: 28, height: 28)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(self.theme.palette.accentText)
-                    .help("Listen to or manage this word in the dictionary")
-                    .accessibilityLabel("Open Dictionary")
-                    .disabled(self.session.isUndoingSavedCorrection)
-                }
-            }
-            if let warning = self.session.archiveWarning {
-                Text(warning)
-                    .font(self.theme.typography.captionSmall)
-                    .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if self.session.hasError {
-                Text(AppLocalization.text(self.session.statusMessage, locale: self.interfaceLocale))
-                    .font(self.theme.typography.captionSmall)
-                    .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var savedStatus: String {
-        if self.session.didUndoSavedCorrection { return self.session.successTitle }
-        if self.session.savedCorrection?.audioWasSaved == false { return "Word saved. Audio clip not saved." }
-        if self.session.savedCorrection?.wasAlreadyPresent == true { return "Word and audio already saved" }
-        return "Word and audio saved"
     }
 
     private var legacySuccessContent: some View {
@@ -1214,20 +1187,27 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
     private var correctionPair: some View {
         HStack(alignment: .top, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Recognized").font(self.theme.typography.captionSmall)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                if !self.grouped {
+                    Text("Recognized").font(self.theme.typography.captionSmall)
+                        .foregroundStyle(self.theme.palette.secondaryText)
+                }
                 Text(verbatim: self.session.candidate.heardText)
                     .font(self.theme.typography.bodySmall)
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: "arrow.right")
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .padding(.top, 20)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Your correction").font(self.theme.typography.captionSmall)
+            // The columns of the window name both sides already.
+            if !self.grouped {
+                Image(systemName: "arrow.right")
+                    .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
+                    .padding(.top, 20)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                if !self.grouped {
+                    Text("Your correction").font(self.theme.typography.captionSmall)
+                        .foregroundStyle(self.theme.palette.secondaryText)
+                }
                 Text(verbatim: self.session.candidate.correctedText)
                     .font(self.theme.typography.bodySmallStrong)
                     .foregroundStyle(self.theme.palette.accentText)

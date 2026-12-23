@@ -51,7 +51,7 @@ final class PichiDictationAudioSaveRetryTests: XCTestCase {
                                                 audioStore: DictationAudioHistoryStore(rootDirectory: audioRoot, profile: owner))
         try await history.waitUntilLoaded()
 
-        let pcm = DictationAudioSnapshot(samples: [0.125, -0.125, 0.25, -0.25], sampleRate: 16_000, channels: 1)
+        let pcm = DictationAudioSnapshot(samples: [0.125, -0.125, 0.25, -0.25], sampleRate: 16_000, channels: 1, wordTimes: "20 45")
         let timestamp = Date(timeIntervalSince1970: 500)
         let output = try PrivateDictationCaptureOutput(id: UUID(), savesHistory: true, savesAudio: true,
                                                        transcriptionModel: "synthetic", history: history)
@@ -74,5 +74,15 @@ final class PichiDictationAudioSaveRetryTests: XCTestCase {
         let metadata = try XCTUnwrap(row.audio, "The row references the retried audio")
         let wav = audioRoot.appendingPathComponent("DictationAudioHistory").appendingPathComponent(metadata.fileName)
         XCTAssertEqual(try Data(contentsOf: wav).count, metadata.byteCount, "The audio on disk is the retained recording")
+        XCTAssertEqual(metadata.wordTimes, "20 45", "A click on a word plays from it for as long as the recording exists")
+    }
+
+    func testARecordingSavedWithoutWordTimesIsStillRead() throws {
+        let saved = #"{"fileName":"a.wav","durationMilliseconds":900,"byteCount":44,"sampleRate":16000,"channels":1,"model":"synthetic"}"#
+        let metadata = try JSONDecoder().decode(DictationAudioMetadata.self, from: Data(saved.utf8))
+        XCTAssertEqual(metadata.durationMilliseconds, 900)
+        XCTAssertNil(metadata.wordTimes)
+        let written = try JSONEncoder().encode(metadata)
+        XCTAssertFalse(String(decoding: written, as: UTF8.self).contains("wordTimes"), "An older version reads it as before")
     }
 }

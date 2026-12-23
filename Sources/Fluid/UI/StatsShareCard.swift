@@ -213,6 +213,7 @@ struct StatsShareSheet: View {
     let close: () -> Void
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.pichiSheetRoom) private var sheetRoom
     @AppStorage("StatsShareSelectedStats", store: PrivateProfileDefaults.shared) private var storedSelection = ""
     @AppStorage("StatsShareShowsActivity", store: PrivateProfileDefaults.shared) private var showsActivity = true
     @State private var copied = false
@@ -237,6 +238,9 @@ struct StatsShareSheet: View {
         return renderer.nsImage
     }
 
+    /// The header, three rows of Russian chips and the buttons take about 275 points beside the card, on macOS 27 about 292.
+    private var cardScale: CGFloat { min(1, max(0.5, (self.sheetRoom.height - 300) / StatsShareCard.size.height)) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
@@ -252,6 +256,8 @@ struct StatsShareSheet: View {
             self.card
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(self.theme.palette.cardBorder, lineWidth: 1))
+                .scaleEffect(self.cardScale)
+                .frame(width: StatsShareCard.size.width, height: StatsShareCard.size.height * self.cardScale)
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("Show on card · up to \(StatsShareStat.maxSelected)")

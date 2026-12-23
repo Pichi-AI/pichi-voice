@@ -83,6 +83,7 @@ struct FileTranscriptionView: View {
     // Other presentation state lives in privateProjection. Concealment clears these in body.
     @State private var openTranscriptID: UUID?
     @State private var speakerEditor: SpeakerEditorRequest?
+    @State private var correctionStatus: TranscriptCorrectionStatus?
 
     private struct SpeakerEditorRequest: Identifiable {
         let entry: FileTranscriptionEntry
@@ -153,6 +154,11 @@ struct FileTranscriptionView: View {
                 self.librarySections = []
             }
         }
+        .onChange(of: self.openTranscriptID) { _, _ in
+            self.correctionStatus = nil
+            self.privateProjection.findSource(of: self.selectedEntry)
+        }
+        .onDisappear { self.privateProjection.audioEntryID = nil }
     }
 
     @ViewBuilder
@@ -165,6 +171,8 @@ struct FileTranscriptionView: View {
                 .modifier(FluidKeptBehindDetail(isShown: isShowingHome))
             if let entry {
                 self.transcriptDetail(entry: entry)
+                    .searched(for: self.privateProjection.searchQuery, in: entry.id, opened: AppSearchService.shared.openedResults,
+                              elsewhere: { AppSearchService.shared.takeWords(thatOpened: .transcript(entry.id)) })
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
@@ -640,10 +648,10 @@ struct FileTranscriptionView: View {
                         self.speakerNotice(notice)
                             .padding(self.theme.metrics.spacing.lg)
                     }
-                    FileTranscriptTextView(entryID: entry.id, text: entry.text)
+                    self.transcriptText(entry.text, of: entry)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    FluidScrollView {
+                    TranscriptPage(inset: self.theme.metrics.spacing.lg) {
                         LazyVStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
                             if let notice = entry.speakerLabelingNotice {
                                 self.speakerNotice(notice)
@@ -666,9 +674,13 @@ struct FileTranscriptionView: View {
                                         .help("Edit speaker name for every segment")
                                         .accessibilityLabel("Edit speaker name: \(entry.speakerDisplayName(for: segment.speaker))")
                                         Text(segment.timestampText).foregroundStyle(self.theme.palette.secondaryText)
+                                        Spacer(minLength: self.theme.metrics.spacing.md)
+                                        TranscriptCorrectionOffer(identity: self.textIdentity(of: entry, segmentID: segment.id),
+                                                                  status: self.$correctionStatus, isAmongButtons: true)
+                                            .frame(height: 0)
                                     }
                                     .font(self.theme.typography.captionStrong)
-                                    Text(segment.text)
+                                    self.transcriptText(segment.text, of: entry, segmentID: segment.id)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             }
@@ -676,18 +688,51 @@ struct FileTranscriptionView: View {
                         .font(self.theme.typography.body)
                         .textSelection(.enabled)
                         .lineSpacing(4)
-                        .padding(self.theme.metrics.spacing.lg)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .pageKeysReachItsEnds(lastRow: entry.speakerSegments.last?.id)
                     .frame(maxHeight: .infinity)
+                    .scrolledToSearchedRow(entry.speakerSegments.map(\.id)) { entry.speakerSegments.map(\.text) }
                     .id(entry.id)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .padding(.horizontal, FluidPageLayout.inset)
             .padding(.top, FluidPageLayout.inset)
+            if self.privateProjection.audioEntryID == entry.id {
+                HistoryInlineAudioView(playback: self.privateProjection.playback) { self.privateProjection.audioEntryID = nil }
+            }
         }
         .background(self.theme.palette.contentBackground)
+    }
+
+    private func textIdentity(of entry: FileTranscriptionEntry, segmentID: String?) -> String { "\(entry.id):\(segmentID ?? "")" }
+
+    /// Pichi: the whole transcript, or one speaker's part of it, corrected in place as in history and meetings.
+    private func transcriptText(_ text: String, of entry: FileTranscriptionEntry, segmentID: String? = nil) -> some View {
+        CorrectableTranscriptText(
+            text: text, identity: self.textIdentity(of: entry, segmentID: segmentID), documentID: segmentID == nil ? entry.id : nil,
+            lineSpacing: 4, sound: self.sound(of: entry, segmentID: segmentID),
+            status: self.$correctionStatus, showsOffer: segmentID == nil
+        ) { edit, replacement in
+            do {
+                let corrected = try MeetingTranscriptTextCorrection.text(for: edit, replacement: replacement)
+                let isStored = self.privateProjection.isCurrent && self.fileHistoryStore.correctText(
+                    entryID: entry.id, segmentID: segmentID, from: edit.sourceText, to: corrected)
+                return isStored ? nil : AppLocalization.text("This transcription changed. Select the word again.")
+            } catch {
+                return error.localizedDescription
+            }
+        }
+    }
+
+    /// A click on a word plays the transcribed file from there, while it can still be found.
+    private func sound(of entry: FileTranscriptionEntry, segmentID: String?) -> TranscriptSound? {
+        guard self.privateProjection.canPlaySource else { return nil }
+        return TranscriptSound(
+            self.privateProjection.playback, times: { entry.times(ofSegment: segmentID) },
+            isOpen: { self.privateProjection.audioEntryID == entry.id },
+            open: { self.privateProjection.openSource() }, close: { self.privateProjection.audioEntryID = nil }
+        )
     }
 
     private func transcriptMetadata(entry: FileTranscriptionEntry) -> some View {

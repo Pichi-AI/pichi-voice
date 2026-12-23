@@ -100,17 +100,17 @@ final class MeetingTypedTitleTests: XCTestCase {
             }
         }
         await gate.reached()
-        await MeetingHistorySnapshot.finishSavingTitles(within: .milliseconds(60))
+        await MeetingHistorySnapshot.finishSavingEdits(within: .milliseconds(60))
         XCTAssertEqual(saved, [], "A save that does not end holds the app only for a while")
 
-        let quit = Task { await MeetingHistorySnapshot.finishSavingTitles(); return saved }
+        let quit = Task { await MeetingHistorySnapshot.finishSavingEdits(); return saved }
         for _ in 0..<20 { await Task.yield() }
         await gate.open()
         let savedBeforeQuitting = await quit.value
         XCTAssertEqual(savedBeforeQuitting, ["A", "B"], "The title waiting for its turn is saved too")
         for save in saves { try await save.value }
         let start = ContinuousClock.now
-        await MeetingHistorySnapshot.finishSavingTitles()
+        await MeetingHistorySnapshot.finishSavingEdits()
         XCTAssertLessThan(ContinuousClock.now - start, .seconds(1), "Nothing to wait for")
     }
 

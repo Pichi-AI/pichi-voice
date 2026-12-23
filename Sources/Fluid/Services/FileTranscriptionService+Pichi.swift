@@ -48,3 +48,14 @@ nonisolated extension SpeakerLabeledTranscriptionPolicy {
         return AppLocalization.format("Speaker %lld", language: language, bundle: .main, arguments: [number])
     }
 }
+
+nonisolated extension ASRTranscriptionResult {
+    /// What the model tells about the time of its words: of each one, or only of its phrases. For dictations too.
+    /// From a model that tells nothing, a later piece of a long sound is at least known to begin there. The first piece
+    /// stands before it without a time, or its words would be looked for in the second one.
+    func heard(from offset: TimeInterval = 0) -> [TranscriptWordTimes.Heard] {
+        if !self.wordTimings.isEmpty { return self.wordTimings.map { .init(text: $0.text, start: $0.start + offset) } }
+        if !self.segmentTimings.isEmpty { return self.segmentTimings.map { .init(text: $0.text, start: $0.start + offset) } }
+        return [.init(text: self.text, start: offset > 0 ? offset : nil)]
+    }
+}

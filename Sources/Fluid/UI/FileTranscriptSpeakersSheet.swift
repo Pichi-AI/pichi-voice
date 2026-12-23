@@ -85,7 +85,7 @@ struct FileTranscriptSpeakersSheet: View {
             }
             .padding(self.theme.metrics.spacing.xl)
         }
-        .frame(width: 560, height: min(640, 220 + CGFloat(self.speakers.count) * 140))
+        .pichiSheetFrame(width: 560, height: min(640, 220 + CGFloat(self.speakers.count) * 140))
         .background(self.theme.palette.windowBackground)
         .task {
             await Task.yield()

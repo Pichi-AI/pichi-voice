@@ -4,16 +4,16 @@ import Foundation
 /// Owned by the window, so leaving FluidMeet does not discard its last loaded history.
 @MainActor
 final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionParticipant {
-    /// A title just typed is part of its meeting here before the save ends.
+    /// An edit just confirmed is part of its meeting here before the save ends.
     var sessions: [MeetingSession] {
-        self.typedTitles.isEmpty ? self.saved : self.saved.map(self.titled)
+        self.typedEdits.isEmpty ? self.saved : self.saved.map(self.edited)
     }
     @Published private var saved: [MeetingSession] = []
-    @Published private var typedTitles: [MeetingSessionID: TypedTitle] = [:]
-    private var isSavingTitle = false
-    private var waitingTitleSaves: [CheckedContinuation<Void, Never>] = []
-    /// Titles on screen as accepted whose save has not ended, in every window.
-    private static var unsavedTitles = 0
+    @Published private var typedEdits: [TypedEdit] = []
+    private var isSavingEdit = false
+    private var waitingSaves: [CheckedContinuation<Void, Never>] = []
+    /// Edits on screen as accepted whose save has not ended, in every window.
+    private static var unsavedEdits = 0
     @Published private(set) var errorMessage: String?
     @Published private(set) var hasLoaded = false
     private let load: @Sendable () async throws -> [MeetingSession]
@@ -61,68 +61,159 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
         if self.refreshTask != nil { self.refreshRequested = true }
     }
 
-    // MARK: - Renaming
+    // MARK: - Edits shown before they are saved
 
-    /// A title the person confirmed, shown in place of the saved one until its save ends.
-    struct TypedTitle {
+    /// What the person confirmed, shown over the saved meeting until its save ends.
+    final class TypedEdit {
         fileprivate let id: MeetingSessionID
-        fileprivate let title: String
-        fileprivate let token = UUID()
+        fileprivate let kind: Kind
+        fileprivate var isBeingSaved = false
+        fileprivate var isSaved = false
+        /// Taken back before it was saved, so nobody needs to hear how its save ended.
+        fileprivate(set) var isUndone = false
+        private let change: (inout MeetingSession) throws -> Void
+        /// Every update of a page asks for the meeting again, and a long transcript is not copied for each.
+        private var last: (session: MeetingSession, edited: MeetingSession)?
+
+        /// Only the last title typed for a meeting is saved. Corrections are all saved, in their order.
+        /// An undo takes back the last saved correction, or the one it names, which was being saved then.
+        fileprivate enum Kind { case title, correction, undo(TypedEdit?) }
+
+        fileprivate init(id: MeetingSessionID, kind: Kind = .correction, change: @escaping (inout MeetingSession) throws -> Void) {
+            self.id = id
+            self.kind = kind
+            self.change = change
+        }
+
+        fileprivate var isTitle: Bool { if case .title = self.kind { true } else { false } }
+
+        fileprivate func edited(_ session: MeetingSession) throws -> MeetingSession {
+            if let last, last.session == session { return last.edited }
+            var edited = session
+            try self.change(&edited)
+            self.last = (session, edited)
+            return edited
+        }
+
+        /// Puts back what stood where this edit changed something, unless that was changed again since.
+        fileprivate func takeBack(from session: inout MeetingSession) {
+            guard let last else { return }
+            let changed = zip(last.session.transcriptSegments, last.edited.transcriptSegments).filter { $0 != $1 }
+            let previous = Dictionary(changed.map { ($1.id, (new: $1, old: $0)) }, uniquingKeysWith: { first, _ in first })
+            for index in session.transcriptSegments.indices {
+                guard let segment = previous[session.transcriptSegments[index].id], segment.new == session.transcriptSegments[index] else { continue }
+                session.transcriptSegments[index] = segment.old
+            }
+            if session.speakers == last.edited.speakers { session.speakers = last.session.speakers }
+        }
     }
 
-    /// One rename at a time holds every meeting's edits, and the next one takes its turn after it,
-    /// so a rename in progress is no reason to lock the other titles.
-    var isRenaming: Bool { !self.typedTitles.isEmpty }
+    /// One save at a time holds every meeting's edits, and the next one takes its turn after it,
+    /// so an edit being saved is no reason to lock the others.
+    var isSavingEdits: Bool { !self.typedEdits.isEmpty }
+
+    /// Something the person can undo in this meeting is shown but not stored yet. A title cannot be undone.
+    func isSavingCorrections(of id: MeetingSessionID) -> Bool { self.typedEdits.contains { $0.id == id && !$0.isTitle } }
 
     /// The meeting as every list and page shows it. Saving reads and writes the whole meeting and can
-    /// take a second, so the old title must not come back meanwhile.
-    func titled(_ session: MeetingSession) -> MeetingSession {
-        guard let typed = self.typedTitles[session.id], !session.isLocalContentConcealed else { return session }
-        var session = session
-        session.title = typed.title
-        session.defaultTitleBase = nil
-        session.automaticTitle = nil
-        return session
+    /// take a second, so what stood there before must not come back meanwhile.
+    func edited(_ session: MeetingSession) -> MeetingSession {
+        guard !session.isLocalContentConcealed else { return session }
+        // A saved meeting that already has the edit refuses it again and stays as it is.
+        return self.typedEdits.reduce(session) { shown, edit in
+            edit.id == session.id ? (try? edit.edited(shown)) ?? shown : shown
+        }
     }
 
-    /// Call it from the action itself, before any await. Nil for a title without text.
-    func showTitle(_ title: String, for id: MeetingSessionID) -> TypedTitle? {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, PrivateProfileStorage.isReadable(self.profile) else { return nil }
-        let typed = TypedTitle(id: id, title: trimmed)
-        self.typedTitles[id] = typed
-        return typed
+    /// The stored meeting and its folder, for a file made from it. The store has the old title and words until a save
+    /// ends, and nobody sends out what the screen no longer shows.
+    func storedSource(of session: MeetingSession, in store: any MeetingSessionStoring) async throws -> (session: MeetingSession, directory: URL)? {
+        let source = try await store.loadExistingSource(id: session.id, expectedOwnership: session.profileOwnership ?? .guest)
+        return source.map { (self.edited($0.session), $0.directory) }
     }
 
-    /// Saves after the renames before it, then the saved meeting takes over. A failed save brings the
-    /// saved title back. A title typed over this one meanwhile stays, and only that one is saved.
-    func saveTitle(_ typed: TypedTitle, by save: @MainActor () async throws -> MeetingSession) async throws {
-        Self.unsavedTitles += 1
-        defer { Self.unsavedTitles -= 1 }
-        if self.isSavingTitle {
-            await withCheckedContinuation { self.waitingTitleSaves.append($0) }
+    /// Call it from the action itself, before any await, with the meeting as the page shows it. Throws when it cannot
+    /// be edited so. Nil when its profile is gone.
+    func showEdit(of session: MeetingSession, _ change: @escaping (inout MeetingSession) throws -> Void) throws -> TypedEdit? {
+        try self.show(TypedEdit(id: session.id, change: change), in: session)
+    }
+
+    /// Takes the last correction of a meeting back at once, saved or not. One that still waits for its save is given up,
+    /// and nothing is left to save: nil. One that is being saved now is taken back after that. `undoSaved` takes back
+    /// the last saved one.
+    func showUndo(in session: MeetingSession, ofSaved undoSaved: @escaping (inout MeetingSession) -> Void) -> TypedEdit? {
+        guard let last = self.typedEdits.last(where: { $0.id == session.id && !$0.isTitle }) else {
+            return try? self.show(TypedEdit(id: session.id, kind: .undo(nil), change: undoSaved), in: session)
+        }
+        // One undo at a time: what an undo took away is not brought back by the next one.
+        if case .undo = last.kind { return nil }
+        last.isUndone = true
+        guard last.isBeingSaved else { self.dropEdit(last); return nil }
+        return try? self.show(TypedEdit(id: session.id, kind: .undo(last), change: last.takeBack), in: session)
+    }
+
+    private func show(_ edit: TypedEdit, in session: MeetingSession) throws -> TypedEdit? {
+        guard PrivateProfileStorage.isReadable(self.profile) else { return nil }
+        _ = try edit.edited(session)
+        self.typedEdits.append(edit)
+        return edit
+    }
+
+    /// Saves after the edits before it, then the saved meeting takes over. A failed save brings the saved meeting
+    /// back. A title typed over this one meanwhile stays, and only that one is saved.
+    func saveEdit(_ edit: TypedEdit, by save: @MainActor () async throws -> MeetingSession) async throws {
+        Self.unsavedEdits += 1
+        defer { Self.unsavedEdits -= 1 }
+        if self.isSavingEdit {
+            await withCheckedContinuation { self.waitingSaves.append($0) }
         } else {
-            self.isSavingTitle = true
+            self.isSavingEdit = true
         }
         defer {
-            self.dropTitle(typed)
-            // The turn is handed over directly, so a rename started now cannot overtake a waiting one.
-            if self.waitingTitleSaves.isEmpty { self.isSavingTitle = false } else { self.waitingTitleSaves.removeFirst().resume() }
+            self.dropEdit(edit)
+            // The turn is handed over directly, so an edit confirmed now cannot overtake a waiting one.
+            if self.waitingSaves.isEmpty { self.isSavingEdit = false } else { self.waitingSaves.removeFirst().resume() }
         }
-        guard self.typedTitles[typed.id]?.token == typed.token else { return }
+        guard self.typedEdits.contains(where: { $0 === edit }) else { return }
+        // The correction this one takes back was refused, so there is nothing to take back.
+        if case let .undo(correction?) = edit.kind, !correction.isSaved { return }
+        edit.isBeingSaved = true
         self.applyCommitted(try await save())
+        edit.isSaved = true
     }
 
-    /// Quitting waits for titles the person already saw as accepted, but not for a save that never ends.
-    static func finishSavingTitles(within limit: Duration = .seconds(5)) async {
+    /// Quitting waits for edits the person already saw as accepted, but not for a save that never ends.
+    static func finishSavingEdits(within limit: Duration = .seconds(5)) async {
         let end = ContinuousClock.now + limit
-        while self.unsavedTitles > 0, ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(20)) }
+        while self.unsavedEdits > 0, ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(20)) }
     }
 
     /// The save never started, or it ended.
-    func dropTitle(_ typed: TypedTitle) {
-        if self.typedTitles[typed.id]?.token == typed.token { self.typedTitles[typed.id] = nil }
+    func dropEdit(_ edit: TypedEdit) {
+        if let index = self.typedEdits.firstIndex(where: { $0 === edit }) { self.typedEdits.remove(at: index) }
     }
+
+    // MARK: - Titles
+
+    /// Call it from the action itself, before any await. Nil for a title without text.
+    func showTitle(_ title: String, for id: MeetingSessionID) -> TypedEdit? {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, PrivateProfileStorage.isReadable(self.profile) else { return nil }
+        let edit = TypedEdit(id: id, kind: .title) { session in
+            session.title = trimmed
+            session.defaultTitleBase = nil
+            session.automaticTitle = nil
+        }
+        self.typedEdits.removeAll { $0.id == id && $0.isTitle }
+        self.typedEdits.append(edit)
+        return edit
+    }
+
+    // The iPhone and iPad app edits only titles this way.
+    var isRenaming: Bool { self.isSavingEdits }
+    func titled(_ session: MeetingSession) -> MeetingSession { self.edited(session) }
+    func saveTitle(_ title: TypedEdit, by save: @MainActor () async throws -> MeetingSession) async throws { try await self.saveEdit(title, by: save) }
+    func dropTitle(_ title: TypedEdit) { self.dropEdit(title) }
 
     /// A load decodes every saved meeting, so visits to a page and returns to the app cause at most
     /// one per 30 seconds, as on the Meetings page. One asked for sooner runs when that time is
@@ -186,6 +277,6 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
         postponedRefresh?.cancel(); postponedRefresh = nil; loadedAt = nil
         let task = refreshTask; task?.cancel()
         await task?.value
-        refreshTask = nil; saved = []; typedTitles = [:]; errorMessage = nil; hasLoaded = false
+        refreshTask = nil; saved = []; typedEdits = []; errorMessage = nil; hasLoaded = false
     }
 }

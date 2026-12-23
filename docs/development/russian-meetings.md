@@ -24,6 +24,34 @@ Identical task, decision and correction wording from distinct source occurrences
 
 The saved artifact is `pichi-meeting-summary.json` inside the existing session directory. It stores the transcript fingerprint, configuration identity, generation time and structured result. It contains no API credentials. Generation errors and cancellation do not replace or delete the transcript or audio. Existing upstream postprocessing artifacts remain compatible.
 
+## Listening from a word
+
+A click on a word of a transcript plays its recording from there, and a double click corrects the word. `DictionarySelectableTranscript` tells them apart without making the first click wait: it plays at once, and a second one opens the field of the word under the first, closes the player that the first one opened and pauses one that was open before. Whoever types does not listen. The page hands its text a `TranscriptSound`, or none when there is no recording; then a click only chooses the word. The keyboard and VoiceOver reach the same: Space plays from the chosen word and pauses, in a text that is only read from its caret, and every paragraph has the action **Listen from this word**.
+
+The microphone hears what the Mac plays. While a dictation, a meeting recording or the sample of the owner's voice uses it, or is about to, words start no sound, as if there were none, the tip says why, and what plays pauses. `MicrophoneUse` knows this from the three that open it. The activity of `ASRService` would say too much: it also covers work without a microphone, such as the transcription after a meeting, a file or the loading of a model. The buttons of the player and **Audio** play all the same, as in FluidVoice, because nobody presses them by accident.
+
+In a meeting every word is a segment with its own time. `MeetingSegmentPlayback.play(session:segmentIDs:from:isApproximate:)` loads a paragraph like its Audio button and begins at the word; the next word of the same paragraph needs no loading. The page has grouped the words into paragraphs already, so a click does not repeat that while the stored words are the ones on the page. The sound ends with the paragraph.
+
+Dictations and file transcripts keep the times of their words beside the text, as `TranscriptWordTimes`. They come from the model, in `ASRTranscriptionResult.wordTimings`, or in `segmentTimings` where it knows only its phrases. Nothing is recognized twice for them, and nothing is recognized in another way. A correction keeps the times of all other words. A word without a time of its own is looked for between its neighbors, in proportion to the letters, and the player says **Approximate place**. That happens in entries of older versions, with models that give no times and in words that AI Enhancement rewrote. A file transcript finds its file through a bookmark, also under another name or in another folder. The bookmark keeps the size of the file, so another recording saved under the same name is not played for it; a file that was edited since is not found either.
+
+`TranscriptSearch` marks the words a reader searched for and brings the first of them into view. They come from the search field of the list, or once from the search of the whole app, through `AppSearchService.takeWords(thatOpened:)`. A list finds a phrase as a whole, and so it is marked. The search of the whole app also finds words that stand apart: a text without the phrase has each of its words marked, words of one or two letters only when nothing longer was typed. The page opens at the phrase if any of its paragraphs has it.
+
+`MeetingWordPlaybackTests` and `TranscriptWordTimesTests` cover the places in the sound, `CorrectableTranscriptTextTests` the clicks, the keys and the search, and the tests of the three pages the way from a click to the sound.
+
+## Correcting a transcript
+
+A finished meeting is stored word by word: every word is a `MeetingTranscriptSegment` with its own time and speaker. The page shows paragraphs, and a word or a phrase is corrected where it is read. `CorrectableTranscriptText` puts the editor of the dictation history, `DictionarySelectableTranscript`, around a paragraph; file transcripts use the same view. One paragraph has an open field at a time, and it waits with its draft while the reader is in another section.
+
+`MeetingTranscriptTextCorrection` turns the typed phrase into the smallest set of stored words to change. Every word keeps its identity, time and speaker. A phrase with fewer words leaves the rest of them blank, so playback and the sources of a summary still find them. `MeetingSessionCoordinator.editTranscriptTexts` compares the revision of each word before it changes any, saves once and adds one undo step. If a word changed in the meantime, nothing is stored, the field opens again with what was typed, and the page reads the stored words for the next try. When that field is gone by then, the page tells the typed words together with the reason.
+
+Everything confirmed is on the page before it is stored: words, speaker names, a paragraph given to another participant, titles and Undo. `MeetingHistorySnapshot` puts the edits that are not stored yet over the saved meetings, for every list and page, and stores them one after another. The page and `MeetingSessionCoordinator` change a meeting with the same functions of `MeetingSession`, so nothing on the page changes when the stored meeting takes over. An edit that cannot be stored is taken back, the later ones stay. Undo gives up a correction that still waits for its save and takes back one that is being saved right after that. Corrected words are grouped into paragraphs again when no field is open, so a draft keeps its place. The app waits for unfinished saves before it quits.
+
+In a meeting that hides personal data the corrected phrase passes the same filter before it is stored. Until then only its paragraph shows what was typed; a copy, an export or a summary made in between has the stored words.
+
+Copy, export, search, summaries and playback read the meeting's words and follow a correction by themselves. A summary written before it is out of date. An unknown paragraph gets its speaker's name as a whole, with `nameUnknownSegments`.
+
+A corrected term is offered to the dictionary as in history, through **Record pronunciation**. The offer is one more button in the paragraph's line, so no text moves for it. The pronunciation is not taken from the meeting's own audio.
+
 ## Verification
 
 `PichiMeetingSummaryTests` covers Russian evidence, invented citations/owners/dates, long turns, chunk reduction, cancellation, endpoint policy, invalidation and final reconciled-document limits. Deterministic tests accept 15 original citations plus one later citation and reject 16 plus one. The controller failure test checks rejection before publication and resource restoration; it does not preload an existing saved artifact. The suite is offline by default.

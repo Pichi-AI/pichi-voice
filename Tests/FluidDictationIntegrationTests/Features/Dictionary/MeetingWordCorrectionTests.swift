@@ -252,6 +252,13 @@ final class MeetingWordCorrectionTests: XCTestCase {
         XCTAssertNil(rewritten.transcriptSegments[1].heardText)
         let undone = try await coordinator.undoTranscriptCorrection(sessionID: session.id)
         XCTAssertEqual(undone.transcriptSegments, corrected.transcriptSegments)
+        // A phrase typed in the transcript is stored word by word, by the same rules.
+        let typed = try await coordinator.editTranscriptTexts(
+            sessionID: session.id, edits: [.init(segmentID: row.id, text: "нурофен.", expectedRevision: row.revision)]
+        )
+        XCTAssertEqual(typed.transcriptSegments, rewritten.transcriptSegments)
+        let undoneAgain = try await coordinator.undoTranscriptCorrection(sessionID: session.id)
+        XCTAssertEqual(undoneAgain.transcriptSegments, corrected.transcriptSegments)
     }
 
     func testUndoTakesBackOnlyTheCorrectionItWasOfferedFor() async throws {

@@ -67,6 +67,10 @@ nonisolated struct TranscriptionResult: Identifiable, Codable {
     let speakerLabelingNotice: String?
     /// Exact intervals omitted from an otherwise accepted speaker-attributed transcript.
     let speakerLabelingGaps: [SpeakerTranscriptGap]
+    /// Pichi: finds the transcribed file again to play it from a word. Not exported.
+    var sourceBookmark: Data?
+    /// Pichi: `TranscriptWordTimes` of the text, or of each speaker's part in turn. Not exported.
+    var wordTimes: [String] = []
 
     init(
         id: UUID = UUID(),

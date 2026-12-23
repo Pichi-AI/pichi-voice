@@ -298,6 +298,22 @@ final class WordDictionaryCorrectorTests: XCTestCase {
         XCTAssertEqual(corrector.corrected("net, дом.рф"), ".NET, «Дом.РФ»")
     }
 
+    /// A person writes the name of their company in Russian letters, and its address has Latin ones.
+    func testAnAddressKeepsItsLatinLetters() {
+        let corrector = WordDictionaryCorrector(words: [.init(text: "Лумеко"), .init(text: "Аптека.ру", heardAs: ["apteca.ru"])])
+        for address in [
+            "info@lumeko.example", "lumeko.example", "(www.lumeko.example)", "https://lumeko.example/about", "github.com/lumeko", "lumeko-team.example", "lumeko.pdf",
+        ] {
+            XCTAssertEqual(corrector.corrected("Пишите на \(address)."), "Пишите на \(address).")
+        }
+        XCTAssertEqual(corrector.corrected("Работаю в lumeko. Lumeko.Потом"), "Работаю в Лумеко. Лумеко.Потом")
+        XCTAssertEqual(corrector.corrected("Заказал на apteca.ru."), "Заказал на Аптека.ру.", "A listed way to hear the name")
+        let company = WordDictionaryCorrector(words: [.init(text: "Ромашка и Ко.", heardAs: ["romashka"])])
+        XCTAssertEqual(company.corrected("Сайт romashka.example, а romashka работает"), "Сайт romashka.example, а Ромашка и Ко. работает")
+        let quoted = WordDictionaryCorrector(words: [.init(text: "«Ромашка»", heardAs: ["romashka"])])
+        XCTAssertEqual(quoted.corrected("«romashka.example» и romashka"), "«romashka.example» и «Ромашка»")
+    }
+
     func testAWordThatStandsThereWithItsSignIsNoSuggestion() {
         let corrector = WordDictionaryCorrector(words: [.init(text: ".NET", heardAs: ["net"]), .init(text: "Booking.com", heardAs: ["booking"])])
         for (word, text, offered) in [

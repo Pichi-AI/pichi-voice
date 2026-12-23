@@ -195,6 +195,23 @@ final class MeetingNemotronModelLocatorTests: XCTestCase {
         XCTAssertEqual(artifact.manifestSHA256, try MeetingNemotronModelLocator(injectedURL: package).locate().manifestSHA256)
     }
 
+    func testAppFolderPackageAcceptsALinkAboveTheAppFolderAndRefusesOneInside() throws {
+        let root = try self.makeTempDirectory()
+        let package = try self.makeFakePackage(at: root.appendingPathComponent("disk/app/MeetingModels"))
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("home"),
+                                                   withDestinationURL: root.appendingPathComponent("disk"))
+        let app = root.appendingPathComponent("home/app", isDirectory: true)
+        let linkedAbove = app.appendingPathComponent("MeetingModels/\(package.lastPathComponent)", isDirectory: true)
+        XCTAssertEqual(try MeetingNemotronModelLocator(injectedURL: linkedAbove, appFolder: app).locate().fileCount, 3)
+
+        try FileManager.default.createSymbolicLink(at: app.appendingPathComponent("Alias"),
+                                                   withDestinationURL: app.appendingPathComponent("MeetingModels"))
+        let linkedInside = app.appendingPathComponent("Alias/\(package.lastPathComponent)", isDirectory: true)
+        XCTAssertThrowsError(try MeetingNemotronModelLocator(injectedURL: linkedInside, appFolder: app).locate()) {
+            XCTAssertEqual(($0 as? PichiModelFolderLink)?.link.lastPathComponent, "Alias")
+        }
+    }
+
     func testSymlinkedParentRemainsRejected() throws {
         let root = try self.makeTempDirectory()
         let real = root.appendingPathComponent("real")

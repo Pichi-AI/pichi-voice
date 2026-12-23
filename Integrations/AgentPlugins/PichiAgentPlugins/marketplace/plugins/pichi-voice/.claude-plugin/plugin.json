@@ -1,0 +1,19 @@
+{
+  "name": "pichi-voice",
+  "version": "1.0.0",
+  "description": "Read the meetings, file transcripts and dictations that Pichi Voice keeps on this Mac.",
+  "author": {
+    "name": "Pichi AI",
+    "url": "https://pichi.ai"
+  },
+  "homepage": "https://github.com/Pichi-AI/pichi-voice",
+  "license": "GPL-3.0-only",
+  "keywords": [
+    "meetings",
+    "transcripts",
+    "dictation",
+    "local",
+    "macos"
+  ],
+  "displayName": "Pichi Voice"
+}

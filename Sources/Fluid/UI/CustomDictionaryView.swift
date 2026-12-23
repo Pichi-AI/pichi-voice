@@ -400,7 +400,7 @@ struct CustomDictionaryView: View {
                 let pronunciationStore = PronunciationDictionaryStore.shared
                 if let index = self.entries.firstIndex(where: { $0.id == updatedEntry.id }) {
                     self.entries[index] = updatedEntry
-                    self.saveEntries()
+                    self.saveEntries(confirming: updatedEntry, spellings: updatedEntry.triggers)
                     Task {
                         guard self.isProfileVisible else { return }
                         if PronunciationProfileEditPolicy.shouldDiscardProfile(
@@ -1631,7 +1631,7 @@ struct CustomDictionaryView: View {
                 .padding(.horizontal, self.theme.metrics.spacing.lg)
                 .padding(.bottom, self.theme.metrics.spacing.lg)
             }
-            .frame(maxHeight: 650)
+            .pichiSheetHeight(max: 650)
         }
         .frame(width: 680, alignment: .leading)
         .foregroundStyle(self.theme.palette.primaryText)
@@ -2028,9 +2028,10 @@ struct CustomDictionaryView: View {
 
     // MARK: - Actions
 
-    private func saveEntries() {
+    private func saveEntries(confirming entry: SettingsStore.CustomDictionaryEntry? = nil, spellings: [String] = []) {
         guard self.isProfileVisible else { return }
         SettingsStore.shared.customDictionaryEntries = self.entries
+        if let entry { DictionaryRejectionService.shared.confirm(entry, spellings: spellings) }
         // Invalidate cached regex patterns so changes take effect immediately
         ASRService.invalidateDictionaryCache()
         NotificationCenter.default.post(name: .parakeetVocabularyDidChange, object: nil)
@@ -2052,7 +2053,7 @@ struct CustomDictionaryView: View {
 
     private func addReplacementEntry(_ entry: SettingsStore.CustomDictionaryEntry) {
         self.entries.insert(entry, at: 0)
-        self.saveEntries()
+        self.saveEntries(confirming: entry, spellings: entry.triggers)
         self.showReplacementConfirmation(
             title: "Replacement added",
             detail: "It is at the top of the list."
@@ -2698,13 +2699,19 @@ struct CustomDictionaryView: View {
             triggers: exactTriggers,
             savePronunciation: savePronunciation
         )
-        guard savePronunciation || updatedEntries != originalEntries else {
+        let confirmed = DictionaryTrainingSpellingPolicy.confirmed(accepted: filtered.accepted,
+            attempts: self.trainingAttempts,
+            manual: self.manualTrainingSpellings)
+        let entry = updatedEntries.first {
+            !$0.caseSensitive && $0.replacement.caseInsensitiveCompare(replacementText) == .orderedSame
+        }
+        let restoresRule = entry.map { word in
+            confirmed.contains { DictionaryTextRejectionStore.shared.rejects(entryID: word.id, label: word.replacement, heard: $0) }
+        } ?? false
+        guard savePronunciation || updatedEntries != originalEntries || restoresRule else {
             self.trainingHasError = true
             self.trainingStatusMessage = "These spellings are already covered. Nothing new was saved."
             return
-        }
-        let entry = updatedEntries.first {
-            $0.caseSensitive == false && $0.replacement.caseInsensitiveCompare(replacementText) == .orderedSame
         }
         if savePronunciation, let entry, let modelKey = enrollments.first?.modelKey {
             do {
@@ -2766,7 +2773,7 @@ struct CustomDictionaryView: View {
             return
         }
         self.entries = updatedEntries
-        self.saveEntries()
+        self.saveEntries(confirming: entry, spellings: confirmed)
         self.wizardSavedWord = replacementText
         self.resetTraining()
         self.wizardStep = .saved
@@ -4279,7 +4286,7 @@ struct AddDictionaryEntrySheet: View {
         }
         .padding(20)
         .frame(minWidth: 400, idealWidth: 480, maxWidth: 560)
-        .frame(minHeight: 360, idealHeight: 500, maxHeight: 600)
+        .pichiSheetHeight(min: 360, ideal: 500, max: 600)
         .dismissTextFocusOnBackgroundTap()
     }
 
@@ -4500,7 +4507,7 @@ struct EditDictionaryEntrySheet: View {
         }
         .padding(20)
         .frame(minWidth: 400, idealWidth: 480, maxWidth: 560)
-        .frame(minHeight: 360, idealHeight: self.isTestingWord ? 680 : 500, maxHeight: self.isTestingWord ? 780 : 600)
+        .pichiSheetHeight(min: 360, ideal: self.isTestingWord ? 680 : 500, max: self.isTestingWord ? 780 : 600)
         .background(self.theme.palette.windowBackground)
         .appTheme(self.theme)
         .dismissTextFocusOnBackgroundTap()
