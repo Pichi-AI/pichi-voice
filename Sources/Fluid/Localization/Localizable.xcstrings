@@ -37129,19 +37129,19 @@
         }
       }
     },
-    "Meeting recordings: which supported call service was detected, your answer to the recording suggestion, recording length range, processing result and stage, and whether call mute was detected.": {
+    "Meeting recordings: which supported call service was detected and whether in an app or a browser, your answer to the recording suggestion, the recording mode, length range and how the recording ended, processing result and stage, whether microphone sync was on and working, and whether the microphone was muted in the call or in this app.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Meeting recordings: which supported call service was detected, your answer to the recording suggestion, recording length range, processing result and stage, and whether call mute was detected."
+            "value": "Meeting recordings: which supported call service was detected and whether in an app or a browser, your answer to the recording suggestion, the recording mode, length range and how the recording ended, processing result and stage, whether microphone sync was on and working, and whether the microphone was muted in the call or in this app."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Записи встреч: какая из поддерживаемых ВКС определилась, ваш ответ на предложение записать встречу, диапазон длительности записи, итог и этап обработки, заметило ли приложение выключенный микрофон в звонке."
+            "value": "Записи встреч: какая из поддерживаемых ВКС определилась и где, в приложении или в браузере, ваш ответ на предложение записать встречу, режим записи, диапазон её длительности и чем она закончилась, итог и этап обработки, была ли включена и работала ли синхронизация микрофона с ВКС, выключался ли микрофон в звонке или в самом приложении."
           }
         }
       }

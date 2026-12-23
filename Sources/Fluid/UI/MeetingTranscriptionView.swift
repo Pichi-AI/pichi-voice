@@ -547,9 +547,6 @@ struct MeetingTranscriptionView: View {
                 self.selectPreferredApplication(from: self.applications.map(\.identity))
                 self.privateState.run { _ in await self.refreshSources(requestPermissions: false) }
             }
-            .onChange(of: self.coordinator.isRecording) { _, isRecording in
-                if isRecording { self.privateState.recordingsBegun += 1 }
-            }
             .onChange(of: self.coordinator.state) { _, state in
                 if MeetingTranscriptionCanvasState.reloadsHistory(on: state) {
                     self.privateState.run { _ in await self.loadMeetingHistory() }
@@ -737,7 +734,7 @@ struct MeetingTranscriptionView: View {
                 MeetingPageFocus.activityText(for: $0, state: self.coordinator.state,
                                               isWaiting: self.coordinator.waitingProcessing.contains($0))
             },
-            recordingsBegun: self.privateState.recordingsBegun
+            recordingsBegun: self.coordinator.recordingsBegun
         )
         // The list keeps its search and rename drafts in view state; a profile change starts them over.
         .id(self.profileService.projectionRevision)

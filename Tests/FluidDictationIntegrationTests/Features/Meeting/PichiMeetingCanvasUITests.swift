@@ -174,18 +174,15 @@ final class PichiMeetingCanvasUITests: XCTestCase {
             onRenameSession: { renamed.append($0) }, onAssignSpeakers: { _ in nil }, onClose: nil
         ), size: NSSize(width: 1000, height: 900))
         defer { host.close() }
-        let shown = await host.settle(timeout: 3) { !host.popUpButtons().isEmpty || PichiMeetingUIHost.menusMayBeDrawnInSwiftUI }
-        XCTAssertTrue(shown, host.dump())
-        let title = AppLocalization.text("Rename meeting…")
-        var isChosen = false
-        for popUp in host.popUpButtons() where !isChosen {
-            host.chooseFromMenu(at: host.center(of: popUp)) { items in
-                let index = items.firstIndex { $0.title == title }
-                isChosen = index != nil
-                return index
-            }
+        let shown = await host.settle(timeout: 3) {
+            session.transcriptSegments.allSatisfy { self.isRowParagraph($0.text, in: host) }
         }
-        if !isChosen, PichiMeetingUIHost.menusMayBeDrawnInSwiftUI { throw XCTSkip("This system draws the menu without AppKit") }
+        XCTAssertTrue(shown, host.dump())
+        // The "More" menu ends the row of the title. It is drawn without a pop-up button.
+        let more = NSPoint(x: host.view.bounds.width - 59, y: host.view.bounds.height - 42)
+        let title = AppLocalization.text("Rename meeting…")
+        let items = host.chooseFromMenu(at: more) { items in items.firstIndex { $0.title == title } }
+        if items == nil, PichiMeetingUIHost.menusMayBeDrawnInSwiftUI { throw XCTSkip("This system draws the menu without AppKit") }
         let sheet = await host.presentedSheet()
         let alert = try XCTUnwrap(sheet, "The menu opens the dialog\n\(host.dump())")
         let field = try XCTUnwrap(PichiMeetingUIHost.allDescendants(NSTextField.self, in: alert.contentView).first { $0.isEditable })

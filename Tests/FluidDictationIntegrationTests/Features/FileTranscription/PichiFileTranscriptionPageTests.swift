@@ -480,10 +480,19 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
         defer { self.close(window) }
         try await self.settle(host) { self.visibleMenus(in: host).count == 1 }
         let row = self.frame(of: try XCTUnwrap(self.visibleMenus(in: host).first), in: host)
-        try self.contextMenu(at: NSPoint(x: 200, y: row.midY), in: window, host: host).performActionForItem(at: 0)
+        let menu = try self.contextMenu(at: NSPoint(x: 200, y: row.midY), in: window, host: host)
+        menu.performActionForItem(at: 0)
         try await self.settle(host) { window.attachedSheet != nil }
+        XCTAssertNotNil(window.attachedSheet, "Rename opens an alert")
         model.isShown = false
-        try await self.settle(host) { window.attachedSheet == nil }
+        try await self.settle(host, timeout: 3) { window.attachedSheet == nil }
+        XCTAssertNil(window.attachedSheet, "The alert goes with its list, whose buttons no longer work")
+        menu.performActionForItem(at: 0)
+        try await self.settle(host, timeout: 0.5) { window.attachedSheet != nil }
+        XCTAssertNil(window.attachedSheet, "A menu still open when the page came asks for no alert either")
+        model.isShown = true
+        try await self.settle(host, timeout: 0.5) { window.attachedSheet != nil }
+        XCTAssertNil(window.attachedSheet, "Nor does the alert come back with the list")
     }
 
     func testRowContextMenuExportsTheChosenFormatAndRowTimesFollowTheInterfaceLanguage() async throws {

@@ -32,7 +32,7 @@ struct MeetingHomeList: View {
     var canRetry: Bool? = nil
     /// What a meeting still being finished is doing; nil for every other meeting.
     var activityText: ((MeetingSessionID) -> String?)? = nil
-    /// Grows with every recording begun since the list was built.
+    /// Grows with every recording that starts.
     var recordingsBegun = 0
 
     @State private var renameSessionID: MeetingSessionID?
@@ -89,11 +89,14 @@ struct MeetingHomeList: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(self.theme.palette.contentBackground)
         // Behind a page the list is disabled, its alert with it, and an alert nobody can close blocks the window.
-        .onChange(of: self.isEnabled) { _, isEnabled in if !isEnabled { self.renameSessionID = nil } }
+        // A row's menu that was open when the page came can still ask for one.
+        .onChange(of: self.renameSessionID != nil && !self.isEnabled) { _, isBlocked in
+            if isBlocked { self.renameSessionID = nil }
+        }
         // An older search would hide the meeting just recorded.
         .onChange(of: self.recordingsBegun) { _, _ in self.searchText = "" }
         .alert("Rename Meeting", isPresented: Binding(
-            get: { self.renameSessionID != nil },
+            get: { self.renameSessionID != nil && self.isEnabled },
             set: { if !$0 { self.renameSessionID = nil } }
         )) {
             // SwiftUI leaves the field of an alert empty from the second time on, unless the field is a new one.
