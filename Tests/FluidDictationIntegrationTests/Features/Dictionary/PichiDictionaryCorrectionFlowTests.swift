@@ -457,6 +457,29 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
         XCTAssertEqual(self.shown, 1)
     }
 
+    func testUndoClickWaitsForIdleAndNeverRollsBackANewerEdit() async throws {
+        for changed in [false, true] {
+            self.tracker.cancel()
+            self.panel.dismiss()
+            self.field.secondsSinceLastInput = .infinity
+            self.insert("Orbis and Orbis.")
+            self.edit("Orbit and Orbis.", caret: 5)
+            await self.finish()
+            XCTAssertEqual(self.field.value, "Orbit and Orbit.")
+            let row = try XCTUnwrap(self.panel.presentedSessions.first)
+            self.field.secondsSinceLastInput = 0
+            row.undoSavedCorrection()
+            let limit = ContinuousClock.now.advanced(by: .seconds(3))
+            while row.isUndoingSavedCorrection, ContinuousClock.now < limit { await Task.yield() }
+            await self.finish(.milliseconds(349))
+            XCTAssertEqual(self.field.value, "Orbit and Orbit.")
+            if changed { self.edit("Orbit and Orbit. New") }
+            self.field.secondsSinceLastInput = 0.4
+            await self.finish(.milliseconds(1))
+            XCTAssertEqual(self.field.value, changed ? "Orbit and Orbit. New" : "Orbit and Orbis.")
+        }
+    }
+
     func testManualRestoreAlsoRollsBackRepeats() async {
         self.insert("пиччи, ПИЧЧИ.")
         self.edit("Pichi, ПИЧЧИ.", caret: 5)

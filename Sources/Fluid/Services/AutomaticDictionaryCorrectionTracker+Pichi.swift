@@ -133,14 +133,14 @@ extension DictionaryCorrectionReplacementPlan {
     /// caret, write after a changed snapshot, or retry a dispatched write.
     nonisolated func writeOnce(scope: NSRange, before: NSRange, after: NSRange,
                                canSelect: Bool, canSetValue: Bool,
-                               read: () -> DictionaryCorrectionSnapshot,
+                               canWrite: () -> Bool = { true }, read: () -> DictionaryCorrectionSnapshot,
                                select: (NSRange) -> Bool, send: (String, Bool) -> Bool) -> Bool {
         func current() -> DictionaryCorrectionSnapshot? {
             let snapshot = read()
             return snapshot.focused && !snapshot.secure ? snapshot : nil
         }
         guard canSelect || canSetValue, let initial = current(),
-              self.isCurrent(in: initial.value), initial.selection == before else { return false }
+              self.isCurrent(in: initial.value), initial.selection == before, canWrite() else { return false }
         let updated = NSRange(location: scope.location, length: scope.length + self.text.utf16.count - self.sourceText.utf16.count)
         guard Self.isValid(updated, in: self.text) else { return false }
         if canSelect {
@@ -151,7 +151,7 @@ extension DictionaryCorrectionReplacementPlan {
                 return false
             }
         }
-        let sent = send(canSelect ? (self.text as NSString).substring(with: updated) : self.text, canSelect)
+        let sent = canWrite() && send(canSelect ? (self.text as NSString).substring(with: updated) : self.text, canSelect)
         guard let echo = current(), let caret = echo.selection else { return sent }
         let matches = echo.value?.utf16.elementsEqual(self.text.utf16) == true
         if matches, caret == before || caret == scope || caret == NSRange(location: NSMaxRange(updated), length: 0) ||

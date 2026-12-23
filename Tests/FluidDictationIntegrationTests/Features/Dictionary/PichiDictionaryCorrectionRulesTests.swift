@@ -77,6 +77,26 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
         XCTAssertEqual(undo.ranges, [.init(location: 6, length: 5), .init(location: 12, length: 5)])
     }
 
+    func testInputDuringSelectionPreventsTheWriteButAllowsACaretRestore() throws {
+        let text = "Orbit and Orbis.", caret = NSRange(location: 5, length: 0)
+        let scope = NSRange(location: 0, length: text.utf16.count)
+        let plan = try XCTUnwrap(DictionaryCorrectionReplacementPlan(sourceText: text,
+            range: (text as NSString).range(of: "Orbis"), replacement: "Orbit"))
+        for moved in [false, true] {
+            let other = NSRange(location: 2, length: 0)
+            var selection = caret, requests = 0
+            XCTAssertFalse(plan.writeOnce(scope: scope, before: caret, after: caret, canSelect: true, canSetValue: true,
+                canWrite: { requests == 0 }, read: { .init(value: text, selection: selection) },
+                select: { range in
+                    requests += 1
+                    selection = moved ? other : range
+                    return true
+                }, send: { _, _ in XCTFail("Key pressed during selection"); return true }))
+            XCTAssertEqual(selection, moved ? other : caret)
+            XCTAssertEqual(requests, moved ? 1 : 2)
+        }
+    }
+
     func testAnchors() {
         let anchor = DictionaryCorrectionAnchor.range
         XCTAssertEqual(anchor("пиччи", "😀 пиччи\n", 9), .init(location: 3, length: 5))
