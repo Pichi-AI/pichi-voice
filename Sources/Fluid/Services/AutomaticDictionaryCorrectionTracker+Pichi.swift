@@ -9,8 +9,13 @@ nonisolated struct DictionaryCorrectionSnapshot: Sendable {
 
 @MainActor
 protocol DictionaryCorrectionEditor: AnyObject {
+    var secondsSinceLastInput: TimeInterval { get }
     func snapshot() -> DictionaryCorrectionSnapshot
     func replace(_ plan: DictionaryCorrectionReplacementPlan, selection: NSRange) -> Bool
+}
+
+extension DictionaryCorrectionEditor {
+    var secondsSinceLastInput: TimeInterval { .infinity }
 }
 
 typealias DictionaryCorrectionSchedule = @MainActor (Duration, @escaping @MainActor () -> Void) -> Task<Void, Never>
@@ -119,5 +124,43 @@ extension DictionaryCorrectionReplacementPlan {
             edits.append(projected)
         }
         return Self(source: value, ranges: edits.reversed(), replacements: inverse.replacements, text: result as String)
+    }
+}
+
+extension DictionaryCorrectionReplacementPlan {
+    /// Selection can be applied or reported later than the successful AX call.
+    /// Pair an unconfirmed selection with a restore, but never move a different
+    /// caret, write after a changed snapshot, or retry a dispatched write.
+    nonisolated func writeOnce(scope: NSRange, before: NSRange, after: NSRange,
+                               canSelect: Bool, canSetValue: Bool,
+                               read: () -> DictionaryCorrectionSnapshot,
+                               select: (NSRange) -> Bool, send: (String, Bool) -> Bool) -> Bool {
+        func current() -> DictionaryCorrectionSnapshot? {
+            let snapshot = read()
+            return snapshot.focused && !snapshot.secure ? snapshot : nil
+        }
+        guard canSelect || canSetValue, let initial = current(),
+              self.isCurrent(in: initial.value), initial.selection == before else { return false }
+        let updated = NSRange(location: scope.location, length: scope.length + self.text.utf16.count - self.sourceText.utf16.count)
+        guard Self.isValid(updated, in: self.text) else { return false }
+        if canSelect {
+            guard select(scope) else { return false }
+            guard let checked = current(), self.isCurrent(in: checked.value) else { return false }
+            guard checked.selection == scope else {
+                if checked.selection == before { _ = select(before) }
+                return false
+            }
+        }
+        let sent = send(canSelect ? (self.text as NSString).substring(with: updated) : self.text, canSelect)
+        guard let echo = current(), let caret = echo.selection else { return sent }
+        let matches = echo.value?.utf16.elementsEqual(self.text.utf16) == true
+        if matches, caret == before || caret == scope || caret == NSRange(location: NSMaxRange(updated), length: 0) ||
+            caret == NSRange(location: self.text.utf16.count, length: 0) {
+            _ = select(after)
+        } else if canSelect, self.isCurrent(in: echo.value) {
+            if caret == scope { _ = select(before) }
+            else if sent, caret == NSRange(location: NSMaxRange(updated), length: 0) { _ = select(after) }
+        }
+        return sent || matches
     }
 }

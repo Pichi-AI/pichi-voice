@@ -194,6 +194,7 @@ final class AutomaticDictionaryCorrectionTracker {
         let insertedRange: NSRange
         var correctedRange: NSRange?
         let sourceMap: DictionaryCorrectionTextMap
+        var followsEcho = false
     }
 
     private final class CorrectionApproval {
@@ -280,6 +281,8 @@ final class AutomaticDictionaryCorrectionTracker {
     private var timeoutTask: Task<Void, Never>?
     private var debounceTask: Task<Void, Never>?
     private var evidencePreparationTasks: [UUID: Task<Void, Never>] = [:]
+    private var echoSettlingTask: Task<Void, Never>?
+    private var selectionSettlingTask: Task<Void, Never>?
     private var repeatVerificationTask: Task<Void, Never>?
     private var suggestionGeneration = UUID()
     private var correctionRevocations: [UUID: Task<Void, Never>] = [:]
@@ -381,7 +384,7 @@ final class AutomaticDictionaryCorrectionTracker {
     }
 
     func prepareForPrivateProfileTransition() async {
-        let tasks = [verificationTask, timeoutTask, debounceTask, repeatVerificationTask, polling, evidenceExpiry, expirePrevious] +
+        let tasks = [verificationTask, timeoutTask, debounceTask, repeatVerificationTask, selectionSettlingTask, echoSettlingTask, polling, evidenceExpiry, expirePrevious] +
             (Array(self.evidencePreparationTasks.values) + Array(self.correctionRevocations.values)).map(Optional.some)
         self.cancel()
         for task in tasks {
@@ -432,6 +435,11 @@ final class AutomaticDictionaryCorrectionTracker {
         let moved = snapshot.selection.map { $0 != self.session?.lastSelection } ?? false
         let sameText = self.session?.lastValue.utf16.elementsEqual(value.utf16) == true
         if let selection = snapshot.selection { self.session?.lastSelection = selection }
+        // AX can expose a new caret before the text of that keystroke. Never
+        // replace the whole dictation from this mixed snapshot.
+        if moved || !sameText, self.session?.pendingRepeat == nil {
+            self.waitForStableField()
+        }
         self.handleObservedValueChange(value)
         if !snapshot.focused {
             self.finishPending()
@@ -443,12 +451,23 @@ final class AutomaticDictionaryCorrectionTracker {
                 candidate: pending.correctedRange,
                 inactivity: Self.inactivityFallbackNanoseconds)
             if delay == 0 {
-                self.finishPending()
+                // A different value and a caret already past its end may be
+                // from two consecutive keystrokes. Wait for a consistent read.
+                if self.selectionSettlingTask == nil || (sameText && moved) { self.finishPending() }
             } else if sameText, moved, pending.correctedRange != nil {
                 self.scheduleCandidateEvaluation(for: pending.id, after: delay)
             }
         }
         self.propagateAcceptedCorrections()
+    }
+
+    private func waitForStableField() {
+        self.selectionSettlingTask?.cancel()
+        self.selectionSettlingTask = self.schedule(.milliseconds(350)) { [weak self] in
+            guard let self else { return }
+            self.selectionSettlingTask = nil
+            if let editor = self.editor { self.observe(editor.snapshot()) } else { self.requestSnapshot() }
+        }
     }
 
     private func skipped(_ reason: String) {
@@ -471,6 +490,8 @@ final class AutomaticDictionaryCorrectionTracker {
                     return
                 }
                 self.session = session
+                self.echoSettlingTask?.cancel()
+                self.echoSettlingTask = self.schedule(.milliseconds(350)) { [weak self] in self?.echoSettlingTask = nil }
                 return
             } else {
                 // A normalized echo or an edit racing the write is not a new approval.
@@ -570,6 +591,8 @@ final class AutomaticDictionaryCorrectionTracker {
             insertedRange: insertion,
             correctedRange: nil,
             sourceMap: sourceMap)
+        pending.followsEcho = self.echoSettlingTask != nil && (self.editor?.secondsSinceLastInput ??
+            PasteVerifier.secondsSinceLastUserInput()) < 0.35
         pending.afterValue = currentValue
         pending.correctedRange = AutomaticDictionaryCorrectionDetector.correctedTokenRange(before: pending.beforeValue, after: currentValue)
         session.pendingCorrection = pending
@@ -840,6 +863,12 @@ final class AutomaticDictionaryCorrectionTracker {
             self.skipped("restored_original")
             return
         }
+        // A field may autocorrect the just-written batch and emit another
+        // input. Do not amplify that immediate reaction into a new rule.
+        if pending.followsEcho, previous != nil {
+            self.skipped("possible_editor_echo")
+            return
+        }
         if heard != candidate.heardText {
             guard DictionaryCorrectionEditPolicy.isTerm(heard) else { self.skipped("no_spoken_origin"); return }
             candidate = .init(heardText: heard, correctedText: candidate.correctedText, sourceUTF16Range: range)
@@ -1067,8 +1096,16 @@ final class AutomaticDictionaryCorrectionTracker {
     private func propagateAcceptedCorrections() {
         guard SettingsStore.shared.automaticDictionaryLearningEnabled,
               PrivateProfileStorage.isReadable(self.profile), PrivateProfileStorage.acceptsNewWork,
+              self.selectionSettlingTask == nil,
               var session = self.session, session.pendingCorrection == nil, session.pendingRepeat == nil,
               session.insertedRange.length > 0 else { return }
+        // Both AX attributes may lag together. A key or click since this
+        // snapshot invalidates the permission to replace even if AX agrees.
+        guard session.repeats.hasWaiting else { return }
+        guard (self.editor?.secondsSinceLastInput ?? PasteVerifier.secondsSinceLastUserInput()) >= 0.35 else {
+            self.waitForStableField()
+            return
+        }
         let protected = session.dictionaryReplacements.compactMap { hit -> NSRange? in
             guard let range = session.textMap.currentRange(forOriginal: hit.range) else { return nil }
             var current = hit
@@ -1128,14 +1165,8 @@ final class AutomaticDictionaryCorrectionTracker {
                 return
             }
             _ = editor.replace(plan, selection: pending.selectionAfter)
-            let echo = editor.snapshot()
-            guard echo.value?.utf16.elementsEqual(plan.text.utf16) == true else {
-                self.session?.pendingRepeat = nil
-                self.reportRepeatFailure(pending.id)
-                if !plan.isCurrent(in: echo.value) { self.stopObservation() }
-                return
-            }
-            self.observe(echo)
+            self.observe(editor.snapshot())
+            if self.session?.pendingRepeat?.id == pending.id { self.verifyRepeat(pending.id) }
             return
         }
         let generation = self.observationID, profile = self.profile
@@ -1160,40 +1191,25 @@ final class AutomaticDictionaryCorrectionTracker {
                                           profile: PrivateProfileSnapshot, lease: DictionaryCorrectionLease) -> Bool {
         let plan = pending.plan
         let selection = pending.selectionBefore
-        func current(_ selected: NSRange, afterWrite: Bool = false) -> Bool {
-            guard lease.active, PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork,
-                  let focus = self.focusedElementAndPID(), focus.pid == pid, CFEqual(focus.element, target),
-                  !self.isSecureTextInput(target), let value = self.stringValue(of: target),
-                  afterWrite ? value.utf16.elementsEqual(plan.text.utf16) : plan.isCurrent(in: value),
-                  self.selectedRange(of: target) == selected else { return false }
-            return lease.active && PrivateProfileStorage.isReadable(profile) && PrivateProfileStorage.acceptsNewWork
-        }
         var selected = DarwinBoolean(false), value = DarwinBoolean(false)
         let canSelect = AXUIElementIsAttributeSettable(target, kAXSelectedTextAttribute as CFString, &selected) == .success && selected.boolValue
         let canSet = AXUIElementIsAttributeSettable(target, kAXValueAttribute as CFString, &value) == .success && value.boolValue
-        guard canSelect || canSet, current(selection) else { return false }
-        let delta = plan.text.utf16.count - plan.sourceText.utf16.count
-        let updated = NSRange(location: scope.location, length: scope.length + delta)
-        let replacement = (plan.text as NSString).substring(with: updated)
-        let result: AXError
-        if canSelect {
-            guard self.setSelectedRange(scope, of: target) else { return false }
-            guard current(scope) else { return false }
-            result = AXUIElementSetAttributeValue(target, kAXSelectedTextAttribute as CFString, replacement as CFString)
-        } else {
-            result = AXUIElementSetAttributeValue(target, kAXValueAttribute as CFString, plan.text as CFString)
-        }
-        if result != .success, self.stringValue(of: target)?.utf16.elementsEqual(plan.text.utf16) != true {
-            if canSelect, current(scope) { _ = self.setSelectedRange(selection, of: target) }
-            return false
-        }
-        if let caret = self.selectedRange(of: target),
-           caret == selection || caret == scope || caret == NSRange(location: NSMaxRange(updated), length: 0) ||
-            caret == NSRange(location: plan.text.utf16.count, length: 0),
-           current(caret, afterWrite: true) {
-            _ = self.setSelectedRange(pending.selectionAfter, of: target)
-        }
-        return true
+        return plan.writeOnce(scope: scope, before: selection, after: pending.selectionAfter, canSelect: canSelect, canSetValue: canSet,
+            read: {
+                guard lease.active, PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork,
+                      PasteVerifier.secondsSinceLastUserInput() >= 0.35 else {
+                    return .init(value: nil, selection: nil, focused: false)
+                }
+                return self.readSnapshot(element: target, pid: pid)
+            }, select: { range in
+                lease.active && PrivateProfileStorage.isReadable(profile) && PrivateProfileStorage.acceptsNewWork &&
+                    self.setSelectedRange(range, of: target)
+            }, send: { text, selected in
+                guard lease.active, PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork,
+                      PasteVerifier.secondsSinceLastUserInput() >= 0.35 else { return false }
+                let attribute = selected ? kAXSelectedTextAttribute : kAXValueAttribute
+                return AXUIElementSetAttributeValue(target, attribute as CFString, text as CFString) == .success
+            })
     }
 
     private func commitRepeat(_ plan: DictionaryCorrectionReplacementPlan, to session: inout ObservationSession) -> Bool {
@@ -1214,18 +1230,19 @@ final class AutomaticDictionaryCorrectionTracker {
         return true
     }
 
-    private func verifyRepeat(_ id: UUID) {
+    private func verifyRepeat(_ id: UUID, remaining: Int = 16) {
         self.repeatVerificationTask?.cancel()
-        self.repeatVerificationTask = Task { @MainActor [weak self] in
-            for _ in 0..<10 {
-                do { try await Task.sleep(for: .milliseconds(25)) } catch { return }
-                guard let self, self.session?.pendingRepeat?.id == id else { return }
-                self.requestSnapshot()
-            }
+        self.repeatVerificationTask = self.schedule(.milliseconds(25)) { [weak self] in
             guard let self, self.session?.pendingRepeat?.id == id else { return }
-            self.reportRepeatFailure(id)
-            // A late echo must never be interpreted as another user correction.
-            self.stopObservation()
+            if let editor = self.editor { self.observe(editor.snapshot()) } else { self.requestSnapshot() }
+            guard self.session?.pendingRepeat?.id == id else { return }
+            if remaining > 1 {
+                self.verifyRepeat(id, remaining: remaining - 1)
+            } else {
+                self.reportRepeatFailure(id)
+                // No retry: a field can acknowledge the single dispatch even later.
+                self.stopObservation()
+            }
         }
     }
 
@@ -1301,6 +1318,10 @@ final class AutomaticDictionaryCorrectionTracker {
         self.readAgain = false
         self.polling?.cancel()
         self.polling = nil
+        self.echoSettlingTask?.cancel()
+        self.echoSettlingTask = nil
+        self.selectionSettlingTask?.cancel()
+        self.selectionSettlingTask = nil
         self.evidenceExpiry?.cancel()
         self.evidenceExpiry = nil
         self.repeatVerificationTask?.cancel()

@@ -67,6 +67,41 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
         await tracker.prepareForPrivateProfileTransition()
     }
 
+    private func delayedSelection() throws -> [NSRange] {
+        let scope = NSRange(location: 0, length: self.edited.utf16.count)
+        let caret = NSRange(location: 5, length: 0)
+        let plan = try XCTUnwrap(DictionaryCorrectionReplacementPlan(sourceText: self.edited,
+            range: (self.edited as NSString).range(of: "Пиччи"), replacement: "Pichi"))
+        var requests: [NSRange] = []
+        XCTAssertFalse(plan.writeOnce(scope: scope, before: caret, after: caret, canSelect: true, canSetValue: true,
+            read: { .init(value: self.edited, selection: caret) },
+            select: { requests.append($0); return true },
+            send: { _, _ in XCTFail("Unconfirmed selection"); return true }))
+        XCTAssertEqual(requests, [scope, caret])
+        return requests
+    }
+
+    func testDelayedSelectionInTextViewAndTextField() async throws {
+        for field in [false, true] {
+            let view = NSTextView(frame: .init(x: 0, y: 0, width: 420, height: 80))
+            let control = NSTextField(string: self.edited)
+            if field {
+                view.isFieldEditor = true
+                control.cell?.select(withFrame: control.bounds, in: control, editor: view, delegate: nil, start: 5, length: 0)
+            } else {
+                view.string = self.edited
+            }
+            XCTAssertEqual(view.string, self.edited)
+            let delayed = try self.delayedSelection()
+            try await Task.sleep(for: .milliseconds(30))
+            for range in delayed { view.setSelectedRange(range) }
+            XCTAssertEqual(view.selectedRange(), NSRange(location: 5, length: 0))
+            view.insertText("x", replacementRange: view.selectedRange())
+            XCTAssertEqual(view.string, "Pichix, Пиччи!")
+            if field { control.cell?.endEditing(view) }
+        }
+    }
+
     func testTextView() async {
         let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 450, height: 80))
         view.string = self.initial
@@ -143,6 +178,32 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
         XCTAssertEqual(text as? String, self.expected)
         let offset = try await web.evaluateJavaScript(contentEditable ? "getSelection().anchorOffset" : "document.getElementById('field').selectionStart")
         XCTAssertEqual(offset as? Int, 5)
+        let delayed = try self.delayedSelection()
+        let result = try await web.callAsyncJavaScript("""
+            const field = document.getElementById("field")
+            field[property] = original
+            await new Promise(resolve => setTimeout(resolve, 30))
+            for (const [start, end] of requests) {
+                if (property === "value") field.setSelectionRange(start, end)
+                else {
+                    const r = document.createRange()
+                    r.setStart(field.firstChild, start)
+                    r.setEnd(field.firstChild, end)
+                    const s = getSelection()
+                    s.removeAllRanges()
+                    s.addRange(r)
+                }
+            }
+            if (property === "value") field.setRangeText("x")
+            else {
+                const r = getSelection().getRangeAt(0)
+                r.deleteContents()
+                r.insertNode(document.createTextNode("x"))
+            }
+            return field[property]
+            """, arguments: ["property": property, "original": self.edited,
+                             "requests": delayed.map { [$0.location, NSMaxRange($0)] }], in: nil, contentWorld: .page)
+        XCTAssertEqual(result as? String, "Pichix, Пиччи!")
         XCTAssertEqual(self.panel.presentedSessions.count, 1)
         XCTAssertEqual(self.worker.dictionaryEntries.first?.triggers, ["пиччи"])
     }

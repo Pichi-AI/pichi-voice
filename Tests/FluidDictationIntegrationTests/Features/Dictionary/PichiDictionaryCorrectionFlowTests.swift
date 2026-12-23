@@ -30,6 +30,7 @@ final class CorrectionTestClock {
 final class CorrectionTestField: DictionaryCorrectionEditor {
     var value = ""
     var selection: NSRange?
+    var secondsSinceLastInput = TimeInterval.infinity
     var focused = true
     var secure = false
     enum Response: CaseIterable { case applied, rejected, falseSuccess, falseFailure, normalized, missingEvent }
@@ -495,6 +496,61 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
         XCTAssertEqual(self.entries.first?.triggers, [])
         XCTAssertEqual(self.panel.presentedSessions.first?.savedCorrection?.protectedSpelling, true)
         XCTAssertEqual(ASRService.applyCustomDictionary("Время пить воду"), "Время пить воду")
+    }
+
+    func testASelectionNotificationBeforeTheValueDoesNotOverwriteTheNextEdit() async {
+        self.insert("Orbis and Orbis.")
+        self.edit("Orbit and Orbis.", caret: 5)
+        self.edit("Orbit and Orbis.", caret: 0)
+        await self.finish(.milliseconds(299))
+        XCTAssertEqual(self.field.writes, 0)
+        self.edit("Orbit and Orbits.", caret: 15)
+        await self.finish()
+        XCTAssertEqual(self.field.value, "Orbit and Orbits.")
+        XCTAssertEqual(self.field.writes, 0)
+    }
+
+    func testBothValueAndCaretCanBeStaleAfterTheNextKeystroke() async {
+        self.insert("Orbis and Orbis.")
+        self.edit("Orbit and Orbis.", caret: 5)
+        self.field.secondsSinceLastInput = 0.02
+        await self.finish()
+        XCTAssertEqual(self.field.writes, 0)
+        self.edit("Orbit and Orbits.", caret: 15)
+        self.field.secondsSinceLastInput = 1
+        await self.finish()
+        XCTAssertEqual(self.field.value, "Orbit and Orbits.")
+        XCTAssertEqual(self.field.writes, 0)
+    }
+
+    func testDelayedConfirmationIsConsumedOnceAndLaterEditsStillWork() async {
+        self.insert("Orbis and Orbis.")
+        self.field.response = .falseSuccess
+        self.edit("Orbit and Orbis.", caret: 5)
+        await self.finish()
+        await self.finish(.milliseconds(300))
+        self.edit("Orbit and Orbit.", caret: 5)
+        await self.finish(.milliseconds(400))
+        self.field.response = .applied
+        self.edit("Orbita and Orbit.", caret: 6)
+        await self.finish()
+        XCTAssertEqual(self.field.writes, 2)
+        XCTAssertEqual(self.field.value, "Orbita and Orbita.")
+        XCTAssertEqual(self.entries.map(\.replacement), ["Orbita"])
+    }
+
+    func testImmediateEditorReactionCannotCreateARepeatLoop() async {
+        self.insert("Orbis and Orbis.")
+        self.edit("Orbit and Orbis.", caret: 5)
+        await self.finish()
+        await self.finish(.milliseconds(40))
+        self.field.secondsSinceLastInput = 0.04
+        self.edit("Orbitx and Orbit.", caret: 6)
+        self.field.secondsSinceLastInput = 1
+        await self.finish()
+        XCTAssertEqual(self.field.writes, 1)
+        XCTAssertEqual(self.field.value, "Orbitx and Orbit.")
+        self.assertSaved("Orbit")
     }
 
     func testUnavailableEditorAndStaleAcknowledgement() async {

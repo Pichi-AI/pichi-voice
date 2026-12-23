@@ -356,6 +356,7 @@ nonisolated struct DictionaryCorrectionRepeats {
     private var corrections: [Correction] = []
 
     private(set) var dispatchedID: UUID?
+    var hasWaiting: Bool { self.writes < Self.maximumWrites && self.corrections.contains(where: \.isWaiting) }
 
     /// False when the user has written this very word by hand as well: the places are meant to differ.
     func canRepeat(_ heard: String, as corrected: String, correctedAt sourceRange: NSRange, in map: DictionaryCorrectionTextMap) -> Bool {
