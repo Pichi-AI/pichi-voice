@@ -44,12 +44,29 @@ final nonisolated class AnalyticsIdentityStore: @unchecked Sendable {
     ) -> AnalyticsIdentityStore {
         let profile = PrivateProfileStorage.current
         let create = { (profile: PrivateProfileSnapshot) in
-            AnalyticsIdentityStore(defaults: PrivateProfileDefaults.bound(to: profile), report: report) {
+            let defaults = PrivateProfileDefaults.bound(to: profile)
+            if report == .detailed, profile.isReadable { self.adoptUnfinishedOptOut(of: profile, into: defaults) }
+            return AnalyticsIdentityStore(defaults: defaults, report: report) {
                 PrivateProfileStorage.isReadable(profile)
             }
         }
         // A concealed profile reads as switched off. Keep that answer out of the cache: the profile may return.
         return profile.isReadable ? profiles.value(for: profile, create: create) : create(profile)
+    }
+
+    /// Pichi: versions up to 0.7 kept the cleanup after an opt-out as a file beside the reports. If the choice was
+    /// switched on again before that cleanup ran, only the file says that the older reports must be deleted unsent.
+    private static func adoptUnfinishedOptOut(of profile: PrivateProfileSnapshot, into defaults: UserDefaults) {
+        let request = profile.directory("Analytics").appendingPathComponent("pending-detailed-consent-revocation")
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: request.path)
+        } catch CocoaError.fileReadNoSuchFile {
+            return
+        } catch {
+            // A file that cannot be read may still be a request.
+        }
+        defaults.set(true, forKey: "AnalyticsPurgePending")
+        try? FileManager.default.removeItem(at: request)
     }
 
     init(
