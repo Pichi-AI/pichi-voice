@@ -142,7 +142,7 @@ struct PichiMeetingRatingQuestion: View {
                 if self.model.comment.isEmpty {
                     Text(verbatim: "\(label) (\(AppLocalization.text("optional")))")
                         .font(self.theme.typography.body)
-                        .foregroundStyle(self.theme.palette.tertiaryText)
+                        .foregroundStyle(self.theme.palette.secondaryText)
                         // Lines the text up with the insertion point of the editor.
                         .padding(.leading, 5)
                         .allowsHitTesting(false)
