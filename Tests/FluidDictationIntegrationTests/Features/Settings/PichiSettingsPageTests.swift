@@ -48,7 +48,7 @@ final class PichiSettingsPageTests: XCTestCase {
     }
 
     private func settingsPage(_ section: SettingsSection, dictationKeys: [HotkeyShortcut], theme: AppTheme,
-                              width: CGFloat = 900) -> (NSWindow, NSView)
+                              width: CGFloat = 900, language: String? = nil) -> (NSWindow, NSView)
     {
         let settings = SettingsStore.shared
         let page = SettingsView(
@@ -88,7 +88,9 @@ final class PichiSettingsPageTests: XCTestCase {
         )
         .environmentObject(AppServices.shared)
         let size = NSSize(width: width, height: 1600)
-        let host = NSHostingView(rootView: AnyView(page.frame(width: size.width, height: size.height).appTheme(theme)))
+        var root = AnyView(page.frame(width: size.width, height: size.height).appTheme(theme))
+        if let language { root = AnyView(root.environment(\.locale, Locale(identifier: language))) }
+        let host = NSHostingView(rootView: root)
         host.frame = NSRect(origin: .zero, size: size)
         let window = ClickWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: size),
                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -129,11 +131,13 @@ final class PichiSettingsPageTests: XCTestCase {
         setenv("PICHI_INTERFACE_LANGUAGE", "ru", 1)
         let keys = SettingsStore.shared.primaryDictationShortcuts
         func heights(width: CGFloat) async throws -> [CGFloat] {
-            let (window, host) = self.settingsPage(.dataAndDiagnostics, dictationKeys: keys, theme: .light, width: width)
+            let (window, host) = self.settingsPage(.dataAndDiagnostics, dictationKeys: keys, theme: .light,
+                                                   width: width, language: "ru")
             defer { self.close(window) }
-            try await self.settle(host, timeout: 0.6)
+            try await self.settle(host) { self.element(labelled: AppLocalization.text("Import"), under: host) != nil }
             return try ["Export", "Import"].map { title in
-                let button = try XCTUnwrap(self.element(labelled: AppLocalization.text(title), under: host), title)
+                let button = try XCTUnwrap(self.element(labelled: AppLocalization.text(title), under: host),
+                                           "\(title): \(AccessibilityTree.texts(under: host))")
                 return try XCTUnwrap(button.value(forKey: "accessibilityFrame") as? NSValue).rectValue.height
             }
         }
