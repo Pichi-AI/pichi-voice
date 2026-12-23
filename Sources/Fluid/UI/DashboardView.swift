@@ -7,6 +7,10 @@ struct DashboardLayout {
     static let inset = FluidPageLayout.inset
     static let gap: CGFloat = 28
     static let actionWidth: CGFloat = 300
+    /// Pichi: the width every setup symbol takes, so the texts beside them start on one line.
+    static let setupIconWidth: CGFloat = 20
+    /// Pichi: a quiet button has no visible edge, so its text stands on the page's edge instead of its padding.
+    static let quietButtonOutset = -FluidActionSize.regular.horizontalPadding
     let contentWidth: CGFloat
 
     init(width: CGFloat) {
@@ -191,6 +195,7 @@ struct DashboardView: View {
             .fluidAction(quiet: true)
             .disabled(self.busy)
             .help(AppLocalization.text("Open speech recognition settings"))
+            .padding(.leading, DashboardLayout.quietButtonOutset)
         }
     }
 
@@ -268,6 +273,7 @@ struct DashboardView: View {
                 Button("View all") { self.selectedSidebarItem = .history }
                     .fluidAction(quiet: true)
                     .disabled(self.busy)
+                    .padding(.trailing, DashboardLayout.quietButtonOutset)
             }
             FluidSurfaceCard(padding: 0) {
                 if self.history.isLoading && self.history.entries.isEmpty {
@@ -304,6 +310,7 @@ struct DashboardView: View {
                     .fluidAction(quiet: true)
                     .disabled(self.busy)
                     .accessibilityLabel("View all meetings")
+                    .padding(.trailing, DashboardLayout.quietButtonOutset)
             }
             FluidSurfaceCard(padding: 0) {
                 if !self.meetingHistory.hasLoaded {
@@ -598,7 +605,7 @@ private struct DashboardRecentMeetingRow: View {
     }
 }
 
-private struct DashboardSetupCard: View {
+struct DashboardSetupCard: View {
     let title: String
     let detail: String
     let icon: String
@@ -611,6 +618,7 @@ private struct DashboardSetupCard: View {
             HStack(spacing: 12) {
                 Image(systemName: self.icon)
                     .foregroundStyle(self.theme.look.secondaryText)
+                    .frame(width: DashboardLayout.setupIconWidth)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(AppLocalization.text(self.title)).font(self.theme.typography.bodySmallStrong).lineLimit(1)
@@ -624,6 +632,8 @@ private struct DashboardSetupCard: View {
                     .foregroundStyle(self.theme.look.secondaryText)
                     .fixedSize()
             }
+            // Pichi: as far from the card's sides as the figures in the card below.
+            .padding(.horizontal, FluidSurfaceCard<EmptyView>.standardPadding - self.theme.metrics.spacing.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .fluidCardButton(padding: self.theme.metrics.spacing.sm)
