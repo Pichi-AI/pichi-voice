@@ -4,16 +4,16 @@ import SwiftUI
 struct AgentAccessSettings: View {
     @Environment(\.theme) private var theme
     @ObservedObject private var settings: SettingsStore
-    @StateObject private var agents: FluidServeSettingsModel
+    private let agents: AgentPluginListModel?
     private let isPrivateProfile: Bool
 
     init(
         settings: SettingsStore = .shared,
-        agents: FluidServeSettingsModel? = nil,
+        agents: AgentPluginListModel? = nil,
         isPrivateProfile: Bool = !PrivateProfileStorage.current.isGuest
     ) {
         self.settings = settings
-        self._agents = StateObject(wrappedValue: agents ?? .followingSwitches(in: settings))
+        self.agents = agents
         self.isPrivateProfile = isPrivateProfile
     }
 
@@ -36,9 +36,8 @@ struct AgentAccessSettings: View {
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            MeetingAgentIntegrations(model: self.agents)
+            AgentPluginList(model: self.agents)
         }
-        .onChange(of: self.settings.isOpenToAgents(.meeting)) { Task { await self.agents.refresh() } }
     }
 
     private var notice: String {
@@ -61,22 +60,5 @@ struct AgentAccessSettings: View {
         case .transcription: ("File transcriptions", "Text of the audio and video you transcribed")
         case .dictation: ("Dictations", "Final text, date and the app you dictated in")
         }
-    }
-}
-
-extension FluidServeSettingsModel {
-    /// The parent opens meetings when an agent is added and closes them with the last one. Here the
-    /// user decides with the switches, so adding or removing an agent changes no access.
-    static func followingSwitches(
-        in settings: SettingsStore,
-        home: URL = FileManager.default.homeDirectoryForCurrentUser,
-        toolURL: @escaping () -> URL? = { FluidServeSkillInstaller.bundledToolURL() },
-        selfCheck: @escaping @Sendable (URL) -> FluidServeSelfCheck.Outcome = { FluidServeSelfCheck.run(tool: $0) }
-    ) -> FluidServeSettingsModel {
-        FluidServeSettingsModel(
-            home: home, toolURL: toolURL, selfCheck: selfCheck,
-            isSharing: { settings.isOpenToAgents(.meeting) }, setSharing: { _ in },
-            isOtherAgentsShared: { false }, setOtherAgentsShared: { _ in }
-        )
     }
 }

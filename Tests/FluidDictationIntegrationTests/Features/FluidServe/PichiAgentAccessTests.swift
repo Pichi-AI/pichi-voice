@@ -15,7 +15,7 @@ final class PichiAgentAccessTests: XCTestCase {
         let physical = try XCTUnwrap(realpath(FileManager.default.temporaryDirectory.path, nil))
         defer { free(physical) }
         self.base = URL(fileURLWithPath: String(cString: physical)).appendingPathComponent("PichiAgentAccessTests-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: self.base.appendingPathComponent(".claude"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: self.base, withIntermediateDirectories: true)
         self.suite = "PichiAgentAccessTests-\(UUID().uuidString)"
         self.defaults = try XCTUnwrap(UserDefaults(suiteName: self.suite))
         self.settings = SettingsStore(defaults: self.defaults, initializeDesktop: false)
@@ -45,24 +45,27 @@ final class PichiAgentAccessTests: XCTestCase {
         XCTAssertEqual(PichiAgentRecordKind.allCases.filter(self.settings.isOpenToAgents), [.meeting])
     }
 
-    func testAddingOrRemovingAnAgentChangesNoSwitch() async {
-        let model = self.model()
-        for isOpen in [false, true] {
-            self.settings.setOpenToAgents(.meeting, isOpen)
-            await model.refresh()
-            await model.install(.claudeCode)
-            XCTAssertEqual(model.statuses[.claudeCode], .installed)
-            XCTAssertEqual(self.settings.isOpenToAgents(.meeting), isOpen)
-            await model.remove(.claudeCode)
-            XCTAssertEqual(model.statuses[.claudeCode], .notInstalled)
-            XCTAssertEqual(self.settings.isOpenToAgents(.meeting), isOpen)
-        }
-        XCTAssertFalse(model.sharedOnlyWithOtherAgents)
+    /// The list of agents stands on the same page; what an agent may read is decided only by the switches above it.
+    func testConnectingAnAgentOnThePageChangesNoSwitch() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let agents = try self.agents()
+        let page = self.host(AgentAccessSettings(settings: self.settings, agents: agents, isPrivateProfile: false))
+        await self.settle(page) { agents.statuses[.codex] == .notConnected && AccessibilityTree.element("agentPlugin.codex", under: page) != nil }
+        XCTAssertNotNil(AccessibilityTree.element("agentPlugin.codex", under: page))
+        self.settings.setOpenToAgents(.dictation, true)
+        agents.connect(.codex)
+        await agents.settle()
+        XCTAssertEqual(agents.statuses[.codex], .connected)
+        XCTAssertEqual(PichiAgentRecordKind.allCases.filter(self.settings.isOpenToAgents), [.dictation])
+        agents.disconnect(.codex)
+        await agents.settle()
+        XCTAssertEqual(agents.statuses[.codex], .notConnected)
+        XCTAssertEqual(PichiAgentRecordKind.allCases.filter(self.settings.isOpenToAgents), [.dictation])
     }
 
     func testPressingASwitchOnThePageOpensThatKindAlone() async throws {
         PichiHostedAccessibility.turnOn(for: self)
-        let page = self.host(AgentAccessSettings(settings: self.settings, agents: self.model(), isPrivateProfile: false))
+        let page = self.host(AgentAccessSettings(settings: self.settings, agents: try self.agents(), isPrivateProfile: false))
         for kind in PichiAgentRecordKind.allCases {
             let control = try await self.toggle(kind, in: page)
             AccessibilityTree.press(control)
@@ -77,9 +80,9 @@ final class PichiAgentAccessTests: XCTestCase {
     func testAnAccountProfileCannotBeOpened() async throws {
         PichiHostedAccessibility.turnOn(for: self)
         self.settings.setOpenToAgents(.dictation, true)
-        let page = self.host(AgentAccessSettings(settings: self.settings, agents: self.model(), isPrivateProfile: true))
+        let page = self.host(AgentAccessSettings(settings: self.settings, agents: try self.agents(), isPrivateProfile: true))
         AccessibilityTree.press(try await self.toggle(.meeting, in: page))
-        await self.settle(page) { false }
+        await self.settle(page, attempts: 40) { false }
         XCTAssertFalse(self.settings.isOpenToAgents(.meeting))
         XCTAssertTrue(AccessibilityTree.texts(under: page).contains(AppLocalization.text("Recordings of an account profile are never open to agents.")))
     }
@@ -119,9 +122,10 @@ final class PichiAgentAccessTests: XCTestCase {
 
     // MARK: - Fixtures
 
-    private func model() -> FluidServeSettingsModel {
-        .followingSwitches(in: self.settings, home: self.base, toolURL: { URL(fileURLWithPath: "/fixture/pichivoice") },
-                           selfCheck: { _ in .working(meetings: 0) })
+    /// Stand-ins for the agents in folders of their own, so that the page never asks the ones on this Mac.
+    private func agents() throws -> AgentPluginListModel {
+        let fixture = try AgentPluginFixture(self, agents: [.codex])
+        return AgentPluginListModel(installer: { fixture.installer }, probe: { _ in .answers })
     }
 
     private func host(_ page: some View) -> NSView {
@@ -140,8 +144,8 @@ final class PichiAgentAccessTests: XCTestCase {
         return try XCTUnwrap(AccessibilityTree.element(name, under: page), name)
     }
 
-    private func settle(_ page: NSView, until isDone: () -> Bool) async {
-        for _ in 0..<40 where !isDone() {
+    private func settle(_ page: NSView, attempts: Int = 200, until isDone: () -> Bool) async {
+        for _ in 0..<attempts where !isDone() {
             try? await Task.sleep(for: .milliseconds(25))
             page.layoutSubtreeIfNeeded()
         }
