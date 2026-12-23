@@ -84,7 +84,8 @@ final class PichiMeetingSummaryPanelTests: XCTestCase {
     func testASavedSummaryStaysWhileTheNextAttemptRunsIsCancelledAndFails() async throws {
         let port = try SilentPort()
         defer { port.close() }
-        var session = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Planning", state: .completed))
+        let recorded = PichiMeetingUIFixtures.withFinalizedAudio(PichiMeetingUIFixtures.session("Planning", state: .completed))
+        var session = PichiMeetingUIFixtures.withTranscript(recorded)
         session.profileOwnership = .guest
         session.transcriptCoverageGaps = [MeetingTranscriptCoverageGap(trackID: session.transcriptSegments[0].sourceTrackID,
                                                                       start: 8, end: 12, reason: .processingFailed)]
