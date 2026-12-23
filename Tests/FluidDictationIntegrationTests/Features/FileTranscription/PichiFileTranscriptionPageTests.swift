@@ -73,7 +73,9 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
 
     /// A titled window, so alerts and sheets attach to it as sheets, ordered in off screen.
     private func host(_ view: some View, size: NSSize = NSSize(width: 900, height: 700), theme: AppTheme = .light) -> (NSWindow, NSView) {
-        let host = ClickHostingView(rootView: AnyView(view.frame(width: size.width, height: size.height).appTheme(theme)))
+        let page = view.frame(width: size.width, height: size.height).appTheme(theme)
+        // Without it the page speaks the language that an earlier run left for this test program.
+        let host = ClickHostingView(rootView: AnyView(page.environment(\.locale, AppLocalization.locale)))
         host.frame = NSRect(origin: .zero, size: size)
         let window = ClickWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: size),
                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
