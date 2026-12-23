@@ -207,6 +207,7 @@ Each result belongs to its revision.
 | `e06b8150e`, `672c388be` | Type check of the changed files; project settings, mobile project, localization, skip policy | Passed |
 | `672c388be` | Type check of the macOS app (733 files) without `DEBUG`, as a release build compiles it | Passed |
 | `e06b8150e`, `672c388be` | The five classes changed after that run: errors and crashes in the reports, events of the meetings page, both classes of the meeting summary, the Russian pages. 57 tests | Passed. In the first try the new test of the summary panel had invented a meeting without a recording |
+| `bb0d55dd9` against `main` at `560e6e63a` | How long the main thread works after the click that opens a page, with the same temporary test on both, in a Debug build with invented data: twice with 300 dictations and 200 meetings, once with 3000 and 800. Rounds with the same data differ by 8 ms at most, the meetings on `main` by up to 23 | Faster by 5 to 50 ms: statistics (220 ms instead of 240), models (197 instead of 238), settings, one meeting (354 instead of 392) and the way back to the list. The same: files (92 and 89). Slower by 25 to 40 ms, the meetings with the large data by 55: Home (229 instead of 199), the meetings (155 instead of 117), the dictionary (109 instead of 81), the history (131 instead of 105). The first opening after a start takes less work on Home, the meetings and settings. Statistics takes more while the cover of Year in Review plays its 4.2 seconds, once |
 
 ## 9. Independent review
 
@@ -216,6 +217,7 @@ One independent reader, another model that had not worked on the merge, read the
 
 - The app in a person's hands. The pages were looked at as pictures (section 8); nobody has worked with the running app yet.
 - A signed build, a real iPhone or iPad, and an update of an installed copy.
+- How fast the pages open in a release build with a person's own data. Section 8 compares Debug builds with invented data.
 - Spoken Send in Slack and Discord themselves, and the memory of the Cohere decoder over many dictations. Their rules have the parent's tests.
 - Real services and models, and the notification of Year in Review from the system.
 - The wiring that closes the story when a profile is concealed, in `ContentView` and `PrivateProfileSources`, was checked by reading; the invitation itself has tests.
