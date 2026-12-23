@@ -624,9 +624,7 @@ final class CleanupModesTests: XCTestCase {
 
     /// Splash and Ripple's current releases bring email writing; it only counts once the update installs it.
     func testEmailComesWithTheLatestSplashAndRippleReleases() throws {
-        // Pichi: S1 Mini is available here, but it is not Fluid Intelligence and has none of its models.
-        guard PrivateAIProviderFeature.shared.isAvailable, PrivateAIProviderFeature.shared.providerID != S1MiniProviderFeature.shared.providerID
-        else { throw XCTSkip("Needs Fluid Intelligence") }
+        guard PrivateAIProviderFeature.shared.isAvailable else { throw XCTSkip("Needs Fluid Intelligence") }
         let provider = PrivateAIProviderRegistry.integration
         for id in ["fluid-1.1-splash", "fluid-1.1-ripple"] {
             XCTAssertTrue(provider.offersEmail(model: id), id)
