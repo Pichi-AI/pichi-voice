@@ -6,20 +6,22 @@ import XCTest
 @MainActor
 final class GigaAMPreviewFinalizationXCTests: XCTestCase {
     private actor PreparationGate {
-        private var suspended: CheckedContinuation<Void, Never>?
+        private(set) var preparations = 0
+        private var suspended: [CheckedContinuation<Void, Never>] = []
         private var waiter: CheckedContinuation<Void, Never>?
         func suspend() async {
+            self.preparations += 1
             await withCheckedContinuation {
-                self.suspended = $0
+                self.suspended.append($0)
                 self.waiter?.resume()
                 self.waiter = nil
             }
         }
         func waitUntilSuspended() async {
-            if self.suspended != nil { return }
+            if !self.suspended.isEmpty { return }
             await withCheckedContinuation { self.waiter = $0 }
         }
-        func resume() { self.suspended?.resume(); self.suspended = nil }
+        func resume() { self.suspended.forEach { $0.resume() }; self.suspended = [] }
     }
 
     private actor NativeFixture: PichiGigaAMInferenceRuntime {
@@ -91,6 +93,7 @@ final class GigaAMPreviewFinalizationXCTests: XCTestCase {
         descriptor: GigaAMModelDescriptor = GigaAMModelCatalog.downloadableModel,
         output: GigaAMTranscript,
         liveDictation: Bool = false,
+        isLoaded: Bool = true,
         body: (PichiGigaAMProvider, NativeFixture, PronunciationDictionaryStore) async throws -> Void
     ) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("gigaam-preview-\(UUID().uuidString)")
@@ -105,7 +108,7 @@ final class GigaAMPreviewFinalizationXCTests: XCTestCase {
         let provider = PichiGigaAMProvider(modelStore: .init(directory: root, downloadDescriptor: descriptor),
             expectedModelFingerprint: liveDictation ? nil : descriptor.fingerprint, pronunciationStore: store)
         let native = NativeFixture(output: output)
-        await provider.usePreparedRuntimeForTesting(native, fingerprint: descriptor.fingerprint)
+        if isLoaded { provider.usePreparedRuntimeForTesting(native, fingerprint: descriptor.fingerprint) }
         defer {
             PrivateProfileStorage.select(priorProfile)
             SettingsStore.shared.customDictionaryEntries = priorEntries
@@ -367,6 +370,159 @@ final class GigaAMPreviewFinalizationXCTests: XCTestCase {
         }
     }
 
+    // MARK: - Pronunciations saved with the older model
+
+    /// Three recordings of one term made with the older model: the current one runs them through its encoder again.
+    private func savePronunciationsOfTheOlderModel(in store: PronunciationDictionaryStore) async throws {
+        let entry = SettingsStore.CustomDictionaryEntry(triggers: ["fixture"], replacement: "Fixture")
+        SettingsStore.shared.customDictionaryEntries = [entry]
+        let modelKey = GigaAMEncoderDictionaryStorage.modelKey(fingerprint: GigaAMModelCatalog.downloadableModel.fingerprint)
+        let window = try XCTUnwrap(self.transcript().encoderWindows.first)
+        let frames = DictionaryLearningFeatureFrames(extractorVersion: GigaAMEncoderFeatures.extractorVersion,
+            frames: .init(offset: 0, frameDuration: GigaAMEncoderFeatures.frameDuration,
+                          hiddenSize: GigaAMEncoderFeatures.dimension, values: window.features.values))
+        var captures: [PronunciationEnrollmentCapture] = []
+        for _ in 0..<3 {
+            let capture = try await GigaAMEncoderDictionaryStorage.enrollment(samples: [Float](repeating: 0.2, count: 16_000),
+                modelKey: modelKey, featureFrames: [frames], words: [], focalRange: 0..<16_000)
+            captures.append(try XCTUnwrap(capture))
+        }
+        try await store.upsert(dictionaryEntryID: entry.id, label: entry.replacement, modelKey: modelKey, enrollments: captures)
+    }
+
+    private func wait(for what: String, until condition: () async -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while await !condition() {
+            guard ContinuousClock.now < deadline else { throw TimedOut(what: what) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    private struct TimedOut: Error { let what: String }
+    @MainActor private final class Flag { var isSet = false }
+
+    /// Longer than a saved recording, so the requests of a test can be told apart by their length.
+    private static let dictation = [Float](repeating: 0.1, count: 24_000)
+
+    func testPronunciationsOfTheOlderModelArePreparedWhileThePersonSpeaks() async throws {
+        try await self.withProvider(descriptor: GigaAMModelCatalog.coreMLModel, output: self.transcript()) { provider, native, store in
+            try await self.savePronunciationsOfTheOlderModel(in: store)
+            for index in 0..<2 {
+                let lease = UUID()
+                try provider.beginAdmittedTranscription(leaseID: lease)
+                // Nothing has been asked of the model yet: the person is still speaking.
+                try await self.wait(for: "the saved pronunciations") { await native.calls.count >= 3 + index }
+                _ = try await provider.transcribeFinal(Self.dictation)
+                let metrics = try XCTUnwrap(provider.lastFinalizationMetrics)
+                XCTAssertEqual(metrics.retryableReferenceIssues, 0)
+                XCTAssertEqual(metrics.referenceCacheHit, index == 1)
+                await provider.endAdmittedTranscription(leaseID: lease)
+            }
+            let calls = await native.calls
+            XCTAssertEqual(calls.map(\.samples), [16_000, 16_000, 16_000, 24_000, 24_000],
+                "The text of the first dictation must not wait for work that fits into the recording")
+            XCTAssertTrue(calls.prefix(3).allSatisfy { $0.features && $0.session == nil })
+            let attempts = await native.attempts
+            XCTAssertEqual(attempts, 2, "Only the dictation itself starts an attempt")
+        }
+    }
+
+    /// Right after launch the person can start speaking before the model is in memory.
+    func testModelLoadedDuringTheRecordingPreparesPronunciationsAtOnce() async throws {
+        let descriptor = GigaAMModelCatalog.coreMLModel
+        try await self.withProvider(descriptor: descriptor, output: self.transcript(), isLoaded: false) { provider, native, store in
+            try await self.savePronunciationsOfTheOlderModel(in: store)
+            let lease = UUID()
+            try provider.beginAdmittedTranscription(leaseID: lease)
+            await Task.yield()
+            let early = await native.calls
+            XCTAssertTrue(early.isEmpty, "Nothing can be prepared without a model")
+            provider.usePreparedRuntimeForTesting(native, fingerprint: descriptor.fingerprint)
+            try await self.wait(for: "the saved pronunciations") { await native.calls.count == 3 }
+            _ = try await provider.transcribeFinal(Self.dictation)
+            let calls = await native.calls
+            XCTAssertEqual(calls.map(\.samples), [16_000, 16_000, 16_000, 24_000])
+            await provider.endAdmittedTranscription(leaseID: lease)
+        }
+    }
+
+    func testStopWaitsForThePreparationStartedDuringTheRecording() async throws {
+        try await self.withProvider(descriptor: GigaAMModelCatalog.coreMLModel, output: self.transcript()) { provider, native, store in
+            try await self.savePronunciationsOfTheOlderModel(in: store)
+            let gate = PreparationGate(), lease = UUID()
+            provider.beforeReferencePreparationForTesting = { await gate.suspend() }
+            try provider.beginAdmittedTranscription(leaseID: lease)
+            try await self.wait(for: "the preparation") { await gate.preparations == 1 }
+            let final = Task { try await provider.transcribeFinal(Self.dictation) }
+            try await self.wait(for: "the dictation itself") { await native.calls.count == 1 }
+            await gate.resume()
+            let result = try await final.value
+            XCTAssertEqual(result.text, "Ёжик здесь.")
+            let preparations = await gate.preparations
+            XCTAssertEqual(preparations, 1, "Stop must join the running preparation instead of starting a second one")
+            let calls = await native.calls
+            XCTAssertEqual(calls.map(\.samples), [24_000, 16_000, 16_000, 16_000])
+            XCTAssertEqual(provider.lastFinalizationMetrics?.retryableReferenceIssues, 0)
+            await provider.endAdmittedTranscription(leaseID: lease)
+        }
+    }
+
+    func testEndingTheDictationOrUnloadingTheModelClosesThePreparation() async throws {
+        for unloads in [false, true] {
+            try await self.withProvider(descriptor: GigaAMModelCatalog.coreMLModel, output: self.transcript()) { provider, native, store in
+                try await self.savePronunciationsOfTheOlderModel(in: store)
+                let gate = PreparationGate(), lease = UUID()
+                provider.beforeReferencePreparationForTesting = { await gate.suspend() }
+                try provider.beginAdmittedTranscription(leaseID: lease)
+                try await self.wait(for: "the preparation") { await gate.preparations == 1 }
+                let key = provider.pronunciationProfileModelKey
+                let closed = Flag()
+                let closing = Task {
+                    if unloads { await provider.unloadModel() } else { await provider.endAdmittedTranscription(leaseID: lease) }
+                    closed.isSet = true
+                }
+                try await self.wait(for: "the end of the dictation") { provider.pronunciationProfileModelKey != key }
+                let staysReady = await native.isReady
+                XCTAssertTrue(staysReady && !closed.isSet, "The model must stay in memory until the preparation has left it")
+                await gate.resume()
+                await closing.value
+                let calls = await native.calls
+                XCTAssertTrue(calls.isEmpty, "A closed dictation must not run saved recordings through the model")
+                guard !unloads else {
+                    await provider.endAdmittedTranscription(leaseID: lease)
+                    return
+                }
+                provider.beforeReferencePreparationForTesting = nil
+                let next = UUID()
+                try provider.beginAdmittedTranscription(leaseID: next)
+                _ = try await provider.transcribeFinal(Self.dictation)
+                XCTAssertEqual(provider.lastFinalizationMetrics?.referenceCacheHit, false)
+                XCTAssertEqual(provider.lastFinalizationMetrics?.retryableReferenceIssues, 0)
+                await provider.endAdmittedTranscription(leaseID: next)
+            }
+        }
+    }
+
+    func testPreparationThatFailedIsRepeatedByTheNextDictation() async throws {
+        try await self.withProvider(descriptor: GigaAMModelCatalog.coreMLModel, output: self.transcript()) { provider, native, store in
+            try await self.savePronunciationsOfTheOlderModel(in: store)
+            await native.setFailure()
+            for issues in [1, 0] {
+                let lease = UUID()
+                try provider.beginAdmittedTranscription(leaseID: lease)
+                try await self.wait(for: "the saved pronunciations") { await native.calls.count >= (issues == 1 ? 1 : 5) }
+                let result = try await provider.transcribeFinal(Self.dictation)
+                XCTAssertEqual(result.text, "Ёжик здесь.", "A failed preparation must not cost the text of the dictation")
+                let metrics = try XCTUnwrap(provider.lastFinalizationMetrics)
+                XCTAssertEqual(metrics.retryableReferenceIssues, issues)
+                XCTAssertFalse(metrics.referenceCacheHit)
+                await provider.endAdmittedTranscription(leaseID: lease)
+            }
+            let calls = await native.calls
+            XCTAssertEqual(calls.map(\.samples), [16_000, 24_000, 16_000, 16_000, 16_000, 24_000])
+        }
+    }
+
     func testFinalizationStillAppliesSavedAcousticPronunciations() async throws {
         func tone(_ frequency: Float, seconds: Double) -> [Float] {
             (0..<Int(seconds * 16_000)).map { 0.2 * sin(2 * .pi * frequency * Float($0) / 16_000) }
@@ -505,7 +661,7 @@ final class GigaAMPreviewFinalizationXCTests: XCTestCase {
         let lease = UUID()
         do {
             try await runtime.load(descriptor: descriptor, directory: URL(fileURLWithPath: modelPath))
-            await provider.usePreparedRuntimeForTesting(runtime, fingerprint: descriptor.fingerprint)
+            provider.usePreparedRuntimeForTesting(runtime, fingerprint: descriptor.fingerprint)
             try provider.beginAdmittedTranscription(leaseID: lease)
             let lastPreviewCount = samples.count - 16_000
             for end in stride(from: 10 * 16_000, to: lastPreviewCount, by: 10 * 16_000) {

@@ -12,7 +12,7 @@ import Foundation
 /// One speaker-active interval from a single Nemotron epoch run, in seconds from that epoch's
 /// materialized audio start. Slot indices are Nemotron's own and are meaningful only inside the
 /// epoch that produced them.
-nonisolated struct MeetingNemotronSpeakerSegment: Codable, Equatable, Sendable {
+nonisolated struct MeetingNemotronSpeakerSegment: Codable, Equatable {
     let slotIndex: Int
     let start: TimeInterval
     let end: TimeInterval
@@ -92,7 +92,7 @@ extension MeetingParakeetASRSession {
     nonisolated func allowsIntermediatePCMObservations() async -> Bool { true }
 }
 
-nonisolated struct MeetingNemotronPhaseResult: Sendable {
+nonisolated struct MeetingNemotronPhaseResult {
     var activity: [MeetingBackendSpeakerActivity] = []
     var failures: [MeetingAnalysisEpochID: String] = [:]
     var voiceSamples: [MeetingSpeakerVoiceSamples] = []
@@ -104,13 +104,13 @@ nonisolated struct MeetingNemotronPhaseResult: Sendable {
 
 /// One bounded core whose provider could not supply usable word timing. Native segment
 /// times remain native; an absent segmentation falls back only to this input core's range.
-nonisolated struct MeetingUntimedASRChunk: Codable, Sendable {
+nonisolated struct MeetingUntimedASRChunk: Codable {
     let sampleRange: Range<Int>
     let text: String
     let segmentTimings: [ASRSegmentTiming]
 }
 
-nonisolated struct MeetingParakeetEpochOutput: Sendable {
+nonisolated struct MeetingParakeetEpochOutput {
     let epochID: MeetingAnalysisEpochID
     let text: String
     let words: [ASRWordTiming]
@@ -134,7 +134,7 @@ nonisolated struct MeetingParakeetEpochOutput: Sendable {
     }
 }
 
-nonisolated struct MeetingParakeetPhaseResult: Sendable {
+nonisolated struct MeetingParakeetPhaseResult {
     var outputs: [MeetingParakeetEpochOutput] = []
     var failures: [MeetingAnalysisEpochID: String] = [:]
     /// Ownership transfers from a progressive ASR body to the subsequent speaker
@@ -243,12 +243,19 @@ extension MeetingParakeetNemotronRunning {
             configuration: configuration, onProgress: { try await onProgress(trackID, $0) },
             body: { try await body([trackID: $0]) })
     }
-    nonisolated var ownerVoiceProfileSnapshot: MeetingOwnerVoiceProfileSnapshot? { nil }
 
-    nonisolated func recognizePCM(window: MeetingPCMProgressiveWindow, offset: TimeInterval,
-                                 trackID: MeetingAudioTrackID, attemptID: UUID,
-                                 configuration: MeetingFinalProcessingConfiguration,
-                                 preview: (@Sendable (MeetingPCMTranscriptBatch) async throws -> Void)?) async throws -> MeetingPCMTranscriptBatch {
+    nonisolated var ownerVoiceProfileSnapshot: MeetingOwnerVoiceProfileSnapshot? {
+        nil
+    }
+
+    nonisolated func recognizePCM(
+        window: MeetingPCMProgressiveWindow,
+        offset: TimeInterval,
+        trackID: MeetingAudioTrackID,
+        attemptID: UUID,
+        configuration: MeetingFinalProcessingConfiguration,
+        preview: (@Sendable (MeetingPCMTranscriptBatch) async throws -> Void)?
+    ) async throws -> MeetingPCMTranscriptBatch {
         throw MeetingPCMInputError.unsupportedRuntime
     }
     nonisolated func recognizePCM(samples: [Float], offset: TimeInterval, trackID: MeetingAudioTrackID,
@@ -280,7 +287,9 @@ extension MeetingParakeetNemotronRunning {
     /// Existing injected runtimes without a voice encoder retain separate speaker identities.
     nonisolated func speakerVoiceProfiles(
         samples _: [MeetingSpeakerVoiceSamples]
-    ) async throws -> [MeetingSpeakerVoiceProfile] { [] }
+    ) async throws -> [MeetingSpeakerVoiceProfile] {
+        []
+    }
 }
 
 nonisolated enum MeetingPCMInputError: LocalizedError {

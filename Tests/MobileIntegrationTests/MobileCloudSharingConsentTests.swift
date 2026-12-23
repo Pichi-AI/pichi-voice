@@ -54,14 +54,20 @@ final class MobileCloudSharingConsentTests: XCTestCase {
         }
     }
 
+    private func deliver(_ enabled: Bool, _ acceptedDisclosure: Int?) {
+        interaction.run(.toggle(enabled)) { [service] _ in
+            try await service!.setCloudSyncEnabled(enabled, acceptedDisclosure: acceptedDisclosure)
+        }
+    }
+
     private func newRecordingsAreSent() async throws -> Bool { try await service.prepareAutomaticCapture() }
 
     func testOnlyAnExplicitAgreementTurnsSendingOn() async throws {
         let request = MobileCloudSharingRequest()
-        request.agree(service: service, interaction: interaction)
+        request.agree(deliver: deliver)
         XCTAssertNil(interaction.action, "An answer without a question does nothing")
 
-        request.setEnabled(true, service: service, interaction: interaction)
+        request.setEnabled(true, service: service, deliver: deliver)
         XCTAssertTrue(request.isAsking)
         XCTAssertNil(interaction.action, "The switch alone starts no command")
         request.isAsking = false // Not now, or the sheet is swiped away.
@@ -70,8 +76,8 @@ final class MobileCloudSharingConsentTests: XCTestCase {
         var sends = try await newRecordingsAreSent()
         XCTAssertFalse(sends)
 
-        request.setEnabled(true, service: service, interaction: interaction)
-        request.agree(service: service, interaction: interaction)
+        request.setEnabled(true, service: service, deliver: deliver)
+        request.agree(deliver: deliver)
         XCTAssertFalse(request.isAsking)
         try await finishCommand()
         XCTAssertFalse(interaction.failed)
@@ -79,11 +85,11 @@ final class MobileCloudSharingConsentTests: XCTestCase {
         sends = try await newRecordingsAreSent()
         XCTAssertTrue(sends)
 
-        request.setEnabled(false, service: service, interaction: interaction)
+        request.setEnabled(false, service: service, deliver: deliver)
         XCTAssertFalse(request.isAsking, "Turning sending off needs no agreement")
         try await finishCommand()
         XCTAssertFalse(service.snapshot.cloudSyncEnabled)
-        request.setEnabled(true, service: service, interaction: interaction)
+        request.setEnabled(true, service: service, deliver: deliver)
         XCTAssertTrue(request.isAsking, "Turning it on again asks again")
         let requests = await transport.performed
         XCTAssertEqual(requests, 0, "Changing this setting sends no recording")
@@ -100,8 +106,8 @@ final class MobileCloudSharingConsentTests: XCTestCase {
         XCTAssertFalse(sends)
 
         let request = MobileCloudSharingRequest()
-        request.setEnabled(true, service: service, interaction: interaction)
-        request.agree(service: service, interaction: interaction)
+        request.setEnabled(true, service: service, deliver: deliver)
+        request.agree(deliver: deliver)
         try await finishCommand()
         XCTAssertTrue(service.snapshot.cloudSyncEnabled)
         XCTAssertFalse(service.snapshot.needsSharingReview)

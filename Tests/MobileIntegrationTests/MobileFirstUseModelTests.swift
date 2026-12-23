@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreMedia
 import Foundation
 import PichiGigaAM
@@ -255,6 +256,58 @@ final class MobileFirstUseModelTests: XCTestCase {
 
     /// Setup renders preparation errors through the catalog. The vendor text is the key,
     /// so the Russian interface must not fall back to the English GigaAM message.
+    func testACancelledActionShowsNoAlert() {
+        XCTAssertNil(MobileMeetingRoot.alertText(for: CancellationError()))
+        XCTAssertEqual(MobileMeetingRoot.alertText(for: MeetingOwnerVoiceCaptureError.interrupted),
+                       MeetingOwnerVoiceCaptureError.interrupted.localizedDescription)
+    }
+
+    func testRecordingSettingsFollowConnectedMicrophones() throws {
+        XCTAssertTrue(MobileMeetingRoot.listsMicrophones(.recording))
+        XCTAssertTrue(MobileMeetingRoot.listsMicrophones(.participants))
+        XCTAssertFalse(MobileMeetingRoot.listsMicrophones(.models))
+        XCTAssertFalse(MobileMeetingRoot.listsMicrophones(nil))
+        func note(_ reason: AVAudioSession.RouteChangeReason) -> Notification {
+            Notification(name: AVAudioSession.routeChangeNotification, userInfo: [AVAudioSessionRouteChangeReasonKey: reason.rawValue])
+        }
+        XCTAssertTrue(MobileMeetingRoot.changesMicrophones(note(.newDeviceAvailable)))
+        XCTAssertTrue(MobileMeetingRoot.changesMicrophones(note(.oldDeviceUnavailable)))
+        XCTAssertFalse(MobileMeetingRoot.changesMicrophones(note(.categoryChange)), "Listing microphones changes the category itself")
+
+        XCTAssertNil(MobileRecordingSettings.disconnectedMicrophone(saved: "", connected: []))
+        XCTAssertEqual(MobileRecordingSettings.disconnectedMicrophone(saved: "synthetic-headset", connected: []), "synthetic-headset")
+    }
+
+    func testWhisperDownloadErrorsAreInTheInterfaceLanguage() {
+        for code in [NSURLErrorNotConnectedToInternet, NSURLErrorTimedOut, NSURLErrorCannotFindHost, NSURLErrorBadServerResponse] {
+            let error = NSError(domain: NSURLErrorDomain, code: code)
+            XCTAssertNotEqual(WhisperProvider.downloadFailureMessage(error, modelName: "Tiny", language: .russian),
+                              WhisperProvider.downloadFailureMessage(error, modelName: "Tiny", language: .english))
+        }
+        XCTAssertEqual(WhisperProvider.downloadFailureMessage(NSError(domain: NSURLErrorDomain, code: NSURLErrorNotConnectedToInternet),
+            modelName: "Tiny", language: .russian), "Нет подключения к интернету. Подключитесь к нему, чтобы загрузить Tiny.")
+    }
+
+    func testFirstDownloadWithoutSpaceDoesNotTalkAboutAnInstalledModel() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        do {
+            _ = try await ParakeetArchiveDownloader.ensurePresent(descriptor: ParakeetSpeechModelCatalog.mini, in: directory,
+                transport: { _, _ in XCTFail("Space is checked before the network"); throw CancellationError() },
+                capacityReader: { _ in 0 })
+            XCTFail("There is no space")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, AppLocalization.text(
+                "There is not enough free disk space to download this voice model. Free some space and try again."))
+        }
+    }
+
+    func testDataCleanupModelHasTimeToArriveOnASlowConnection() {
+        let configuration = PichiStagedModelDirectory.downloadConfiguration()
+        XCTAssertEqual(configuration.timeoutIntervalForResource, 3600)
+        XCTAssertEqual(configuration.timeoutIntervalForRequest, 60, "A stalled connection still ends soon")
+    }
+
     func testGigaAMMemoryErrorResolvesThroughTheInterfaceCatalog() {
         let message = GigaAMError.memoryBudgetExceeded.localizedDescription
         XCTAssertEqual(AppLocalization.text(message, language: .russian, bundle: .main),
@@ -289,8 +342,10 @@ final class MobileFirstUseModelTests: XCTestCase {
         await self.assertCapture(capture)
     }
 
+    /// Without saved audio nothing could recognize the recording later, so Start installs the model first.
     func testFirstRecordingInstallsAndPreparesDefaultBeforePermissionOrCapture() async throws {
         let (settings, _, name) = try self.settings()
+        settings.meetingSaveAudio = false
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         defer { try? FileManager.default.removeItem(at: root) }
         let provider = FirstUseProvider()
@@ -319,6 +374,7 @@ final class MobileFirstUseModelTests: XCTestCase {
         let (settings, _, name) = try self.settings()
         settings.selectedSpeechModel = .whisperTiny
         settings.interfaceLanguage = .russian
+        settings.meetingSaveAudio = false
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         defer { try? FileManager.default.removeItem(at: root) }
         let provider = FirstUseProvider(installed: true)
@@ -338,6 +394,7 @@ final class MobileFirstUseModelTests: XCTestCase {
 
     func testCancelledInstallationJoinsProviderCleanupBeforeAllowingNewModelOperation() async throws {
         let (settings, _, name) = try self.settings()
+        settings.meetingSaveAudio = false
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         defer { try? FileManager.default.removeItem(at: root) }
         let provider = FirstUseProvider(blocked: true)
@@ -369,6 +426,7 @@ final class MobileFirstUseModelTests: XCTestCase {
 
     func testSelectionChangedDuringInstallationDoesNotPrepareReplacementOrAdmitCapture() async throws {
         let (settings, _, name) = try self.settings()
+        settings.meetingSaveAudio = false
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         defer { try? FileManager.default.removeItem(at: root) }
         let original = FirstUseProvider(blocked: true)
@@ -528,8 +586,10 @@ final class MobileFirstUseModelTests: XCTestCase {
         let capture = FirstUsePermissionProbe()
         let services = self.services(settings: settings, capture: capture, root: root)
         services.asr.modelProvidersForTesting[.gigaam] = provider
-        let configuration = try await self.configuration(services)
+        var configuration = try await self.configuration(services)
         XCTAssertEqual(configuration.audioStorageMode, .retainedFiles)
+        // Recognition after Stop. A recording that streams does not install anything at Start, see below.
+        configuration.speakerProcessingMode = nil
         do { _ = try await services.meetingSessionCoordinator.startRecording(configuration: configuration); XCTFail("The probe stops at permissions") }
         catch is FirstUsePermissionProbe.PermissionReached { }
         XCTAssertEqual(provider.prepareCount, 1)
@@ -539,6 +599,30 @@ final class MobileFirstUseModelTests: XCTestCase {
         XCTAssertFalse(services.asr.hasActiveModelPreparation)
         let sessions = try await services.meetingStore.loadAll()
         XCTAssertTrue(sessions.isEmpty)
+        XCTAssertTrue(services.meetingSessionCoordinator.isQuiescent)
+    }
+
+    /// Without speaker labels a recording streams too. With saved audio its missing model does not hold
+    /// the microphone back: Start asks for the permission at once, downloads nothing and defers speech.
+    func testFirstRecordingWithoutLabelsAsksForTheMicrophoneBeforeInstallingItsModel() async throws {
+        let (settings, _, name) = try self.settings()
+        settings.meetingSaveAudio = true
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let provider = FirstUseProvider()
+        let capture = FirstUsePermissionProbe()
+        let services = self.services(settings: settings, capture: capture, root: root)
+        services.asr.modelProvidersForTesting[.gigaam] = provider
+        let configuration = try await self.configuration(services)
+        XCTAssertEqual(configuration.audioStorageMode, .retainedFiles)
+        XCTAssertEqual(configuration.effectiveSpeakerProcessingMode, .streaming)
+        do { _ = try await services.meetingSessionCoordinator.startRecording(configuration: configuration); XCTFail("The probe stops at permissions") }
+        catch is FirstUsePermissionProbe.PermissionReached { }
+        XCTAssertEqual(provider.installCount, 0)
+        XCTAssertEqual(provider.prepareCount, 0)
+        await self.assertCapture(capture, permissions: 1)
+        XCTAssertNil(services.asr.activeExclusiveActivity)
+        XCTAssertFalse(services.asr.hasActiveModelPreparation)
         XCTAssertTrue(services.meetingSessionCoordinator.isQuiescent)
     }
 }

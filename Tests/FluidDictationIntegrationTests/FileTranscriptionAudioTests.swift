@@ -9,6 +9,7 @@ final class FileTranscriptionAudioTests: XCTestCase {
         let isAvailable = true
         let isReady = true
         private(set) var inputs: [[Float]] = []
+        var recognized = ""
 
         func prepare(progressHandler: ((ModelPreparationProgress) -> Void)?) async throws {
             XCTFail("An already-ready provider must not prepare models")
@@ -17,7 +18,7 @@ final class FileTranscriptionAudioTests: XCTestCase {
         func transcribe(_ samples: [Float]) async throws -> ASRTranscriptionResult {
             self.inputs.append(samples)
             // Observe the real file path without adding synthetic text to shared history.
-            return ASRTranscriptionResult(text: "", confidence: 0)
+            return ASRTranscriptionResult(text: self.recognized, confidence: 0)
         }
     }
 
@@ -31,6 +32,24 @@ final class FileTranscriptionAudioTests: XCTestCase {
                 XCTAssertEqual(Array(input.dropFirst(frameCount)), Array(repeating: 0, count: 16_000 - frameCount))
                 XCTAssertEqual(result.duration, Double(frameCount) / 16_000, accuracy: 0.0001)
             }
+        }
+    }
+
+    /// The Local API cleans filler words; a file transcribed in the app keeps every
+    /// recognized word, and the settings and file screens say so.
+    func testFileTextKeepsEveryRecognizedWordWhileFillerRemovalIsOn() async throws {
+        let spoken = "um so, uh, comma we agreed"
+        let original = SettingsStore.shared.removeFillerWordsEnabled
+        SettingsStore.shared.removeFillerWordsEnabled = true
+        defer { SettingsStore.shared.removeFillerWordsEnabled = original }
+        XCTAssertNotEqual(ASRService.removeFillerWords(spoken), spoken, "The fixture must be cleanable")
+        let suite = "FileTranscriptionText.\(UUID().uuidString)"
+        let backing = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { backing.removePersistentDomain(forName: suite) }
+        let history = FileTranscriptionHistoryStore(defaults: PrivateProfileDefaults(guestDefaults: backing))
+        try await self.withTranscription(frameCount: 16_000, recognized: spoken, history: history) { result, _ in
+            XCTAssertEqual(result.text, spoken)
+            XCTAssertEqual(history.entries.map(\.text), [spoken])
         }
     }
 
@@ -150,6 +169,8 @@ final class FileTranscriptionAudioTests: XCTestCase {
     private func withTranscription(
         frameCount: Int,
         sample: Float = 0.25,
+        recognized: String = "",
+        history: FileTranscriptionHistoryStore? = nil,
         check: (TranscriptionResult, RecordingProvider) throws -> Void
     ) async throws {
         let defaults = UserDefaults.standard
@@ -175,12 +196,15 @@ final class FileTranscriptionAudioTests: XCTestCase {
         try Self.writeAudio(to: fileURL, frameCount: frameCount, sample: sample)
 
         let provider = RecordingProvider()
+        provider.recognized = recognized
         let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
         asr.modelProvidersForTesting[.whisperTiny] = provider
         asr.isAsrReady = true
-        let service = FileTranscriptionService(asrService: asr)
+        let service = FileTranscriptionService(asrService: asr, historyStore: history)
         do {
             let result = try await service.transcribeFile(fileURL)
+            // An empty transcript is still a result for the Local API; the page has to name it.
+            XCTAssertEqual(service.error, recognized.isEmpty ? AppLocalization.text("No speech was recognized in this file.") : nil)
             XCTAssertEqual(service.currentFileURL, fileURL)
             XCTAssertFalse(service.isTranscribing)
             XCTAssertNil(asr.activeExclusiveActivity)

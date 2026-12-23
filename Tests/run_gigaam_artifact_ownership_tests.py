@@ -23,7 +23,8 @@ protocol = (repo / "Sources/Fluid/Services/TranscriptionProvider.swift").read_te
 protocol_extensions = (repo / "Sources/Fluid/Services/TranscriptionProvider+Pichi.swift").read_text()
 progress = protocol[protocol.index("nonisolated enum ModelPreparationPhase:"):protocol.index("// MARK: - Transcription Result")]
 execution_status = protocol_extensions[protocol_extensions.index("nonisolated struct TranscriptionExecutionStatus:"):protocol_extensions.index("enum IncrementalPreviewRequest")]
-result_values = protocol[protocol.index("nonisolated struct ASRTranscriptionResult:"):protocol.index("// MARK: - Transcription Provider Protocol")]
+# SwiftFormat (parent #1385) dropped the redundant Sendable, so the result struct has no conformance list.
+result_values = protocol[protocol.index("nonisolated struct ASRTranscriptionResult {"):protocol.index("// MARK: - Transcription Provider Protocol")]
 result_values += protocol_extensions[protocol_extensions.index("/// A provider's actual segment boundary"):protocol_extensions.index("/// The prepared execution policy")]
 pronunciation = (repo / "Sources/Fluid/Services/PronunciationDictionaryStore.swift").read_text()
 enrollment = pronunciation[pronunciation.index("nonisolated struct PronunciationEnrollmentCapture:"):pronunciation.index("nonisolated struct PronunciationDictionaryProfile:")]

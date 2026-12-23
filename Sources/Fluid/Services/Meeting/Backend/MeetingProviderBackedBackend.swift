@@ -73,7 +73,9 @@ final class MeetingProviderBackedBackend: MeetingTranscriptionBackend {
         }
         let policy: MeetingBackendDiarizationPolicy
         #if arch(arm64)
-        policy = request.configuration.effectiveSpeakerProcessingMode == .streaming ? .required
+        // Streaming recognition without speaker labels never locates a speaker model.
+        policy = !request.configuration.speakerLabelsEnabled ? .disabled
+            : request.configuration.effectiveSpeakerProcessingMode == .streaming ? .required
             : request.configuration.diarizationFingerprint.hasPrefix("unavailable:") ? .disabled : .ifInstalled
         #else
         policy = .disabled

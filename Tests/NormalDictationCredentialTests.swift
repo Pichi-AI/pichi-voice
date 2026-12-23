@@ -153,7 +153,39 @@ import Foundation
         }
         try await self.normalProfileAndPrivateAdmission()
         try await self.normalWarmAdmission()
+        await self.normalEscapeDuringAI()
         self.resetNormalMetadata()
+    }
+    /// Escape must end the request itself: nobody releases the held answer until the stop has finished.
+    private static func normalEscapeDuringAI() async {
+        self.resetNormalMetadata()
+        let key = "synthetic-escape-key"
+        let backend = AdmissionBackend(["custom:normal-escape": key])
+        let (settings, service, _) = self.fixture(backend, provider: "normal-escape", endpoint: "https://alias.example/v1", key: key)
+        await self.load(service)
+        SettingsStore.shared = settings
+        let owner = NormalDictationAdmissionOwner(client: self.commandClient)
+        let snapshot = self.normalSnapshot(settings: settings)
+        AdmissionURLProtocol.holdNextResponse()
+        var output: String?
+        let stop = Task { output = await owner.finish(self.normalInput, snapshot: snapshot) }
+        await self.waitUntil { AdmissionURLProtocol.hasDeferredResponse }
+        self.check(output == nil && owner.cancelOutputAI != nil, "The stop waits for the model and Escape can reach the request")
+        owner.cancelledOutputLifecycleID = 1
+        owner.cleanupCancelledLifecycleID = 1
+        owner.cancelOutputAI?()
+        await self.waitUntil { output != nil }
+        await stop.value
+        self.check(output == self.normalInput, "Escape finishes the stop at once with the recognized text")
+        self.check(owner.finishedFailure == nil && owner.finishedModel == nil, "A step cancelled by the person is neither an AI failure nor an AI result")
+        self.check(owner.cancelOutputAI == nil && MeetingSummaryActivityCoordinator.shared.activeCount == 0, "The cancelled request leaves nothing that blocks the next dictation")
+        AdmissionURLProtocol.releaseResponse()
+        let requests = AdmissionURLProtocol.requestCount
+        self.check(await owner.finish(self.normalInput, snapshot: snapshot) == self.normalInput && AdmissionURLProtocol.requestCount == requests,
+            "Escape before the AI step sends no request")
+        owner.cancelledOutputLifecycleID = nil
+        owner.cleanupCancelledLifecycleID = nil
+        self.check(await owner.finish(self.normalInput, snapshot: snapshot) == "Synthetic summary" && owner.finishedModel != nil, "The next dictation is processed as usual")
     }
     private static func normalProfileAndPrivateAdmission() async throws {
         self.resetNormalMetadata()
@@ -173,6 +205,14 @@ import Foundation
         self.check(await owner.finish(self.normalInput, snapshot: snapshot, slot: .secondary) == "Synthetic summary"
             && AdmissionURLProtocol.lastModel == "profile-model" && AdmissionURLProtocol.lastSystemPrompt == "Frozen secondary app prompt.",
             "Admitted secondary profile retains its prompt and model after app metadata changes")
+        settings.syntheticProfiles = ["synthetic.other": .init(id: "profile", name: "Synthetic profile", prompt: "Unused", providerID: "normal-profile", model: "profile-model")]
+        DictationAppSession.shared.appID = "synthetic.editor"
+        DictationAppSession.shared.selected = .profile("profile")
+        self.check(await owner.finishReprocess(self.normalInput, slot: .secondary, systemPrompt: "Frozen secondary app prompt.") == "Synthetic summary"
+            && AdmissionURLProtocol.lastModel == "profile-model" && AdmissionURLProtocol.lastSystemPrompt == "Frozen secondary app prompt.",
+            "A repeat uses the key, model and prompt of the dictation that failed")
+        self.check(await owner.finishReprocess(self.normalInput) == "Synthetic summary" && AdmissionURLProtocol.lastModel != "profile-model",
+            "A repeat of the main key stays with the main key")
         self.resetNormalMetadata()
         let privateBackend = AdmissionBackend([:])
         let (privateSettings, privateService, _) = self.fixture(privateBackend)

@@ -33,16 +33,26 @@ nonisolated protocol MeetingSessionStoring: Sendable {
     func deleteAudioFiles(for id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws
 }
 
-// Test/custom stores retain their existing behavior unless they provide the lighter reads.
+/// Test/custom stores retain their existing behavior unless they provide the lighter reads.
 nonisolated extension MeetingSessionStoring {
     func prepareAutomaticCapture() async throws -> Bool { false }
     func prepareCapturePersistencePolicy() async throws -> MeetingCapturePersistencePolicy {
         let protectedPublication = try await self.prepareAutomaticCapture()
         return .init(requiresEncryptedPersistence: protectedPublication, requiresPIIRedaction: protectedPublication)
     }
-    func loadHistory() async throws -> [MeetingSession] { try await self.loadAll() }
-    func loadHistoryForMaintenance() async throws -> [MeetingSession] { try await self.loadHistory() }
-    func loadTranscript(id: MeetingSessionID) async throws -> MeetingSession? { try await self.load(id: id) }
+
+    func loadHistory() async throws -> [MeetingSession] {
+        try await self.loadAll()
+    }
+
+    func loadHistoryForMaintenance() async throws -> [MeetingSession] {
+        try await self.loadHistory()
+    }
+
+    func loadTranscript(id: MeetingSessionID) async throws -> MeetingSession? {
+        try await self.load(id: id)
+    }
+
     func loadExistingSource(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws -> (session: MeetingSession, directory: URL)? {
         // A custom facade must promise source identity, rather than split unrelated lookups.
         throw CocoaError(.featureUnsupported)
@@ -69,7 +79,6 @@ nonisolated extension MeetingSessionStoring {
     func deleteAudioFiles(for id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws {
         throw CocoaError(.featureUnsupported)
     }
-
 }
 
 private final nonisolated class MeetingSessionFileSystem: @unchecked Sendable {
@@ -99,8 +108,28 @@ actor MeetingSessionStore: MeetingSessionStoring {
     private var tombstonedIDs: Set<MeetingSessionID> = []
     private var encryptedSessionIDs: Set<MeetingSessionID> = []
     private var encryptionCipher: MeetingRecordingCipher?
+    /// Startup recovery, the retention sweep and the history page read the same library one after
+    /// another. A file is parsed again only when it is another file on disk; the values share their
+    /// storage with the history a window already holds. Decrypted sessions are never kept.
+    private var parsedSessions: [MeetingSessionID: (file: FileSignature, session: MeetingSession)] = [:]
+    private var parsedIndex: (file: FileSignature, index: SessionIndex)?
+
+    private struct FileSignature: Equatable {
+        let inode: UInt64, size: Int64
+        let modified: [Int], changed: [Int]
+
+        init?(of url: URL) {
+            var status = stat()
+            guard lstat(url.path, &status) == 0 else { return nil }
+            self.inode = status.st_ino
+            self.size = status.st_size
+            self.modified = [status.st_mtimespec.tv_sec, status.st_mtimespec.tv_nsec]
+            self.changed = [status.st_ctimespec.tv_sec, status.st_ctimespec.tv_nsec]
+        }
+    }
 
     #if DEBUG
+    private(set) var parsedFilesForTesting: [String] = []
     /// XCTest launches the real app host as well as the fixture coordinators. Its startup
     /// maintenance must never see recordings belonging to the person running the tests.
     private static let testHostRoot: URL? = {
@@ -163,7 +192,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         guard self.fileSystem.manager.fileExists(atPath: self.rootDirectory.path) else { return false }
         let indexURL = self.rootDirectory.appendingPathComponent("index.json")
         if self.fileSystem.manager.fileExists(atPath: indexURL.path) {
-            let indexBytes = try self.readEncryptionProbeFile(indexURL, maximumBytes: 8 * 1_024 * 1_024)
+            let indexBytes = try self.readEncryptionProbeFile(indexURL, maximumBytes: 8 * 1024 * 1024)
             let index = try self.decoder.decode(SessionIndex.self, from: indexBytes)
             if index.encryptedSessionIDs?.isEmpty == false { return true }
         }
@@ -224,7 +253,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
         var data = Data()
         while data.count < maximumBytes {
-            let next = try handle.read(upToCount: min(64 * 1_024, maximumBytes - data.count)) ?? Data()
+            let next = try handle.read(upToCount: min(64 * 1024, maximumBytes - data.count)) ?? Data()
             if next.isEmpty { break }
             data.append(next)
         }
@@ -435,6 +464,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
 
     func delete(id: MeetingSessionID) throws {
         self.tombstonedIDs.insert(id)
+        self.parsedSessions[id] = nil
         let directory = self.sessionDirectoryURL(for: id)
         if self.fileSystem.manager.fileExists(atPath: directory.path) {
             try self.fileSystem.manager.removeItem(at: directory)
@@ -509,6 +539,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 maximumPlaintextBytes: MeetingRecordingCipher.maximumManifestBytes)
         }
         // Ciphertext is complete before Foundation can create an atomic temporary file.
+        self.parsedSessions[session.id] = nil
         try self.atomicPrivateWrite(data, to: self.sessionManifestURL(for: session.id))
         if encrypted { self.encryptedSessionIDs.insert(session.id) }
     }
@@ -517,11 +548,20 @@ actor MeetingSessionStore: MeetingSessionStoring {
         guard let id = UUID(uuidString: url.deletingLastPathComponent().lastPathComponent) else {
             throw MeetingRecordingCipher.Failure.invalidConfiguration
         }
+        // Taken before reading, so a file replaced meanwhile is parsed again next time.
+        let signature = FileSignature(of: url)
+        let knownEncrypted = self.requiresEncryption(for: id)
+        if !knownEncrypted, let signature, let parsed = self.parsedSessions[id], parsed.file == signature {
+            return parsed.session
+        }
+        self.parsedSessions[id] = nil
+        #if DEBUG
+        self.parsedFilesForTesting.append(id.uuidString)
+        #endif
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         let prefix = try file.read(upToCount: MeetingRecordingCipher.envelopePrefixBytes) ?? Data()
         let isEnvelope = MeetingRecordingCipher.isEncryptedEnvelope(prefix)
-        let knownEncrypted = self.requiresEncryption(for: id)
         let data: Data
         if isEnvelope || knownEncrypted {
             guard isEnvelope else { throw MeetingRecordingCipher.Failure.invalidEnvelope }
@@ -529,7 +569,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             let maximum = MeetingRecordingCipher.maximumManifestBytes + MeetingRecordingCipher.envelopeOverhead
             var envelope = prefix
             while envelope.count <= maximum {
-                let next = try file.read(upToCount: min(64 * 1_024, maximum + 1 - envelope.count)) ?? Data()
+                let next = try file.read(upToCount: min(64 * 1024, maximum + 1 - envelope.count)) ?? Data()
                 if next.isEmpty { break }
                 envelope.append(next)
             }
@@ -551,6 +591,8 @@ actor MeetingSessionStore: MeetingSessionStoring {
             self.encryptedSessionIDs.insert(id)
         } else if session.requiresEncryptedPersistence == true {
             throw MeetingRecordingCipher.Failure.invalidEnvelope
+        } else if let signature {
+            self.parsedSessions[id] = (signature, session)
         }
         return session
     }
@@ -953,8 +995,16 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 updatedAt: Date()
             )
         }
+        let signature = FileSignature(of: url)
+        if let signature, let parsed = self.parsedIndex, parsed.file == signature { return parsed.index }
+        self.parsedIndex = nil
+        #if DEBUG
+        self.parsedFilesForTesting.append("index")
+        #endif
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        return try self.decoder.decode(SessionIndex.self, from: data)
+        let index = try self.decoder.decode(SessionIndex.self, from: data)
+        if let signature { self.parsedIndex = (signature, index) }
+        return index
     }
 
     private func addToIndex(_ id: MeetingSessionID, encrypted: Bool = false) throws {

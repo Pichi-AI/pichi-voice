@@ -245,6 +245,8 @@ final class MeetingRetainedPCMSilentWindowTests: XCTestCase {
             else { configuration.speakerLabelsEnabled = false }
             _ = try await coordinator.startRecording(configuration: configuration)
             XCTAssertNil(coordinator.lastLiveSpeechAt, "\(storage): nobody has spoken yet")
+            XCTAssertEqual(coordinator.liveTranscript.availability, .available, "\(storage): a quiet start is listening, not a fault")
+            XCTAssertGreaterThan(coordinator.liveTranscript.revision, 0, "\(storage): a poller learns that captions work")
 
             var heard: [Date] = []
             for count in 1...2 {

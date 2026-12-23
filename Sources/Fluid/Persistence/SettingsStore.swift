@@ -1,5 +1,5 @@
-import Foundation
 import Combine
+import Foundation
 #if os(macOS)
 import AppKit
 import ApplicationServices
@@ -113,6 +113,8 @@ final class SettingsStore: ObservableObject {
     private var providerCredentialCleanupNeedsPersistence = false
     private(set) var launchAtStartupEnabled = false
     private(set) var launchAtStartupErrorMessage: String?
+    /// Pichi: tells an answer from macOS that it is older than the person's choice.
+    var launchAtStartupChanges = 0
     private(set) var launchAtStartupStatusMessage =
         "FluidVoice reflects the actual macOS login item state. Unsigned or development builds may fail to enable this."
 
@@ -133,7 +135,9 @@ final class SettingsStore: ObservableObject {
         self.migratePrivateAIContextDefaultTo4KIfNeeded()
         Self.migrateTextInsertionModeToReliablePasteIfNeeded(defaults: self.defaults)
         Self.migrateFillerWordDefaultsIfNeeded(defaults: self.defaults)
-        if refreshDeviceState { self.refreshLaunchAtStartupStatus(clearError: true, logMismatch: false) }
+        Self.migrateSpokenSendImmediatelyIfNeeded(defaults: self.defaults)
+        // The last answer from macOS is enough for the first frame; `initializeAppSettings` asks again.
+        if refreshDeviceState { self.launchAtStartupEnabled = UserDefaults.standard.bool(forKey: Keys.launchAtStartup) }
         // Do not dispatch while shared initialization owns its once token. Provider
         // canonicalization may consult ModelRepository/SettingsStore again.
         DispatchQueue.main.async { self.refreshProviderAPIKeys() }
@@ -547,6 +551,7 @@ final class SettingsStore: ObservableObject {
             } else {
                 self.defaults.removeObject(forKey: Keys.dictationPromptConfigurations)
             }
+            self.pruneAutoSendDictationShortcuts()
         }
     }
 
@@ -618,7 +623,7 @@ final class SettingsStore: ObservableObject {
     func dictationPromptConfigurationKey(for selection: DictationPromptSelection) -> String? {
         switch selection {
         case .off:
-            return nil
+            return "__off__"
         case .privateAI:
             return "__privateAI__"
         case .default:
@@ -630,6 +635,9 @@ final class SettingsStore: ObservableObject {
     }
 
     func dictationPromptSelection(forConfigurationKey key: String) -> DictationPromptSelection? {
+        if key == "__off__" {
+            return .off
+        }
         if key == "__privateAI__" {
             return .privateAI
         }
@@ -679,19 +687,10 @@ final class SettingsStore: ObservableObject {
 
     func dictationPromptShortcutAssignments() -> [(selection: DictationPromptSelection, shortcut: HotkeyShortcut)] {
         self.dictationPromptConfigurations.compactMap { key, configuration in
-            guard let shortcut = configuration.shortcut, !shortcut.requiresModifierForRecording else { return nil }
-            if key == "__default__" {
-                return (.default, shortcut)
-            }
-            if key == "__privateAI__" {
-                return (.privateAI, shortcut)
-            }
-            if key.hasPrefix("profile:") {
-                let id = String(key.dropFirst("profile:".count))
-                guard self.dictationPromptProfiles.contains(where: { $0.id == id && $0.mode.normalized == .dictate }) else { return nil }
-                return (.profile(id), shortcut)
-            }
-            return nil
+            guard let shortcut = configuration.shortcut, !shortcut.requiresModifierForRecording,
+                  let selection = self.dictationPromptSelection(forConfigurationKey: key)
+            else { return nil }
+            return (selection, shortcut)
         }
     }
 
@@ -1643,6 +1642,7 @@ final class SettingsStore: ObservableObject {
     var availableModelsByProvider: [String: [String]] {
         get { (self.defaults.dictionary(forKey: Keys.availableModelsByProvider) as? [String: [String]]) ?? [:] }
         set {
+            guard newValue != self.availableModelsByProvider else { return }
             objectWillChange.send()
             self.defaults.set(newValue, forKey: Keys.availableModelsByProvider)
         }
@@ -1677,6 +1677,7 @@ final class SettingsStore: ObservableObject {
     var selectedModelByProvider: [String: String] {
         get { (self.defaults.dictionary(forKey: Keys.selectedModelByProvider) as? [String: String]) ?? [:] }
         set {
+            guard newValue != self.selectedModelByProvider else { return }
             objectWillChange.send()
             self.defaults.set(newValue, forKey: Keys.selectedModelByProvider)
         }
@@ -1825,7 +1826,9 @@ final class SettingsStore: ObservableObject {
         case thirtyMinutes = 30
         case oneHour = 60
 
-        var id: Int { self.rawValue }
+        var id: Int {
+            self.rawValue
+        }
 
         var title: String {
             switch self {
@@ -2008,6 +2011,30 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    var autoSendDictationShortcuts: [HotkeyShortcut] {
+        get { DictationAutoSendPreferences(defaults: self.defaults).shortcuts }
+        set {
+            self.objectWillChange.send()
+            DictationAutoSendPreferences(defaults: self.defaults).shortcuts = newValue
+            self.pruneAutoSendDictationShortcuts()
+        }
+    }
+
+    func autoSendEnabled(for shortcut: HotkeyShortcut?) -> Bool {
+        DictationAutoSendPreferences(defaults: self.defaults).isEnabled(for: shortcut)
+    }
+
+    func setAutoSendEnabled(_ enabled: Bool, for shortcut: HotkeyShortcut) {
+        var shortcuts = self.autoSendDictationShortcuts.filter { $0 != shortcut }
+        if enabled { shortcuts.append(shortcut) }
+        self.autoSendDictationShortcuts = shortcuts
+    }
+
+    private func pruneAutoSendDictationShortcuts() {
+        let configured = self.primaryDictationShortcuts + self.dictationPromptShortcutAssignments().map(\.shortcut) + [self.promptModeHotkeyShortcut]
+        DictationAutoSendPreferences(defaults: self.defaults).retain(configured)
+    }
+
     private static var defaultPrimaryDictationShortcut: HotkeyShortcut {
         HotkeyShortcut(keyCode: 61, modifierFlags: [])
     }
@@ -2034,6 +2061,7 @@ final class SettingsStore: ObservableObject {
     private func storePrimaryDictationShortcuts(_ shortcuts: [HotkeyShortcut]) {
         if let data = try? JSONEncoder().encode(shortcuts) {
             self.defaults.set(data, forKey: Keys.primaryDictationShortcutsKey)
+            self.pruneAutoSendDictationShortcuts()
         }
     }
 
@@ -2102,7 +2130,7 @@ final class SettingsStore: ObservableObject {
         }
     }
 
-    /// Lets the bundled `fv-serve` command read saved meetings. Off until the user turns it on;
+    /// Lets the bundled `pichivoice` command read saved meetings. Off until the user turns it on;
     /// the command reads this same key from the app's preferences.
     var fluidServeMeetingAccessEnabled: Bool {
         get { self.defaults.bool(forKey: FluidServeMeetings.accessDefaultsKey) }
@@ -2342,6 +2370,40 @@ final class SettingsStore: ObservableObject {
         set {
             objectWillChange.send()
             self.defaults.set(newValue, forKey: Keys.meetingAutoDetectBrowserEnabled)
+        }
+    }
+
+    /// Off until the user connects a calendar in meeting settings.
+    var meetingCalendarEnabled: Bool {
+        get { self.defaults.bool(forKey: Keys.meetingCalendarEnabled) }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue, forKey: Keys.meetingCalendarEnabled)
+        }
+    }
+
+    var meetingCalendarPromptDismissed: Bool {
+        get { self.defaults.bool(forKey: Keys.meetingCalendarPromptDismissed) }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue, forKey: Keys.meetingCalendarPromptDismissed)
+        }
+    }
+
+    var meetingCalendarDisabledIDs: Set<String> {
+        get { Set(self.defaults.stringArray(forKey: Keys.meetingCalendarDisabledIDs) ?? []) }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue.sorted(), forKey: Keys.meetingCalendarDisabledIDs)
+        }
+    }
+
+    /// Calendar IDs the user ranked, most preferred first. Unranked calendars follow in default order.
+    var meetingCalendarOrder: [String] {
+        get { self.defaults.stringArray(forKey: Keys.meetingCalendarOrder) ?? [] }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue, forKey: Keys.meetingCalendarOrder)
         }
     }
 
@@ -3002,7 +3064,7 @@ final class SettingsStore: ObservableObject {
 
     func initializeAppSettings() {
         #if os(macOS)
-        self.refreshLaunchAtStartupStatus(clearError: true)
+        Task { await self.refreshLaunchAtStartupStatusInBackground(logMismatch: true) }
 
         // Apply dock visibility setting on app launch
         let dockVisible = self.showInDock
@@ -3127,7 +3189,7 @@ final class SettingsStore: ObservableObject {
             return true // Never snoozed, show prompt
         }
 
-        return Date() >= snoozedUntil
+        return Date().timeIntervalSinceReferenceDate >= snoozedUntil.timeIntervalSinceReferenceDate
     }
 
     /// Snooze update prompts for 24 hours for the given version
@@ -3377,6 +3439,7 @@ final class SettingsStore: ObservableObject {
             objectWillChange.send()
             if let data = try? JSONEncoder().encode(newValue) {
                 self.defaults.set(data, forKey: Keys.promptModeHotkeyShortcut)
+                self.pruneAutoSendDictationShortcuts()
             }
         }
     }
@@ -3992,9 +4055,9 @@ final class SettingsStore: ObservableObject {
             copyTranscriptionToClipboard: self.copyTranscriptionToClipboard,
             textInsertionMode: self.textInsertionMode,
             spokenSendEnabled: self.spokenSendEnabled,
-            spokenSendImmediatelyEnabled: self.spokenSendImmediatelyEnabled,
             spokenSendPhrase: self.spokenSendPhrase,
             spokenSendKey: self.spokenSendKey,
+            spokenSendWait: self.spokenSendWait,
             preferredInputDeviceUID: self.preferredInputDeviceUID,
             microphonePriority: self.microphonePriority,
             suppressedMicrophoneUIDs: self.suppressedMicrophoneUIDs.sorted(),
@@ -4054,7 +4117,9 @@ final class SettingsStore: ObservableObject {
             privateAIIdleUnload: self.privateAIIdleUnload,
             dictationPromptConfigurations: self.dictationPromptConfigurations,
             automaticDictionaryPromptDelay: self.automaticDictionaryPromptDelay,
-            providerConnectionOptions: self.providerConnectionOptions
+            autoSendDictationShortcuts: self.autoSendDictationShortcuts,
+            providerConnectionOptions: self.providerConnectionOptions,
+            pichiPreferences: self.pichiBackupPreferences
         )
     }
 
@@ -4170,16 +4235,16 @@ final class SettingsStore: ObservableObject {
         self.copyTranscriptionToClipboard = payload.copyTranscriptionToClipboard
         self.textInsertionMode = payload.textInsertionMode
         if let spokenSendEnabled = payload.spokenSendEnabled {
-            self.spokenSendEnabled = spokenSendEnabled
-        }
-        if let spokenSendImmediatelyEnabled = payload.spokenSendImmediatelyEnabled {
-            self.spokenSendImmediatelyEnabled = spokenSendImmediatelyEnabled
+            self.spokenSendEnabled = spokenSendEnabled && payload.spokenSendImmediatelyEnabled != false
         }
         if let spokenSendPhrase = payload.spokenSendPhrase {
             self.spokenSendPhrase = spokenSendPhrase
         }
         if let spokenSendKey = payload.spokenSendKey {
             self.spokenSendKey = spokenSendKey
+        }
+        if let spokenSendWait = payload.spokenSendWait {
+            self.spokenSendWait = spokenSendWait
         }
         self.preferredInputDeviceUID = payload.preferredInputDeviceUID
         self.suppressedMicrophoneUIDs = Set(payload.suppressedMicrophoneUIDs ?? [])
@@ -4309,6 +4374,8 @@ final class SettingsStore: ObservableObject {
         }
         self.purgeRetiredAppleIntelligenceState()
         self.makeEditModeIndependentIfNeeded()
+        if let shortcuts = payload.autoSendDictationShortcuts { self.autoSendDictationShortcuts = shortcuts }
+        self.restorePichiPreferences(from: payload.pichiPreferences)
     }
 
     // MARK: - Private Methods
@@ -4642,7 +4709,7 @@ final class SettingsStore: ObservableObject {
             let dedupeKey = "\(normalizedMode.rawValue)|\(normalizedBundleID)"
             if let existing = dedupe[dedupeKey] {
                 // Keep the most recently updated binding when duplicates exist.
-                if cleaned.updatedAt >= existing.updatedAt {
+                if cleaned.updatedAt.timeIntervalSinceReferenceDate >= existing.updatedAt.timeIntervalSinceReferenceDate {
                     dedupe[dedupeKey] = cleaned
                 }
                 didMutateBindings = true
@@ -4668,7 +4735,7 @@ final class SettingsStore: ObservableObject {
 
     private func normalizeDictationPromptConfigurationsIfNeeded() {
         let validKeys = Set(
-            ["__default__", "__privateAI__"] + self.dictationPromptProfiles
+            ["__off__", "__default__", "__privateAI__"] + self.dictationPromptProfiles
                 .filter { $0.mode.normalized == .dictate }
                 .map { "profile:\($0.id)" }
         )
@@ -5002,9 +5069,9 @@ final class SettingsStore: ObservableObject {
         "ugh",
     ]
 
-    // Include hesitation sounds in both languages regardless of the interface language.
-    // Words such as "ну", "это" and "типа", and the unit "мм", must remain opt-in.
-    // Keep the first multilingual preset unchanged as the second migration's snapshot.
+    /// Include hesitation sounds in both languages regardless of the interface language.
+    /// Words such as "ну", "это" and "типа", and the unit "мм", must remain opt-in.
+    /// Keep the first multilingual preset unchanged as the second migration's snapshot.
     private static let initialMultilingualDefaultFillerWords = SettingsStore.legacyDefaultFillerWords + [
         "э",
         "ээ",
@@ -5026,16 +5093,16 @@ final class SettingsStore: ObservableObject {
     static func migrateFillerWordDefaultsIfNeeded(defaults: UserDefaults) {
         if !defaults.bool(forKey: Keys.fillerWordDefaultsMigrationV1) {
             // Upgrade only the unchanged old defaults. An empty or customized list is intentional.
-            if defaults.array(forKey: Keys.fillerWords) as? [String] == Self.legacyDefaultFillerWords {
-                defaults.set(Self.defaultFillerWords, forKey: Keys.fillerWords)
+            if defaults.array(forKey: Keys.fillerWords) as? [String] == self.legacyDefaultFillerWords {
+                defaults.set(self.defaultFillerWords, forKey: Keys.fillerWords)
             }
             defaults.set(true, forKey: Keys.fillerWordDefaultsMigrationV1)
         }
 
         guard !defaults.bool(forKey: Keys.fillerWordDefaultsMigrationV2) else { return }
         // Existing installations may already have completed the first migration.
-        if defaults.array(forKey: Keys.fillerWords) as? [String] == Self.initialMultilingualDefaultFillerWords {
-            defaults.set(Self.defaultFillerWords, forKey: Keys.fillerWords)
+        if defaults.array(forKey: Keys.fillerWords) as? [String] == self.initialMultilingualDefaultFillerWords {
+            defaults.set(self.defaultFillerWords, forKey: Keys.fillerWords)
         }
         defaults.set(true, forKey: Keys.fillerWordDefaultsMigrationV2)
     }
@@ -5450,23 +5517,55 @@ final class SettingsStore: ObservableObject {
 
     /// A custom dictionary entry that maps multiple misheard/alternate spellings to a correct replacement.
     /// For example: ["fluid voice", "fluid boys"] -> "FluidVoice"
-    nonisolated struct CustomDictionaryEntry: Codable, Identifiable, Hashable, Sendable {
+    nonisolated struct CustomDictionaryEntry: Codable, Identifiable, Hashable {
         let id: UUID
-        /// Words/phrases to look for (case-insensitive matching)
+        /// Words/phrases to look for, preserving the capitalization the user entered.
         var triggers: [String]
         /// The correct replacement text
         var replacement: String
+        var caseSensitive: Bool
 
-        init(triggers: [String], replacement: String) {
-            self.id = UUID()
-            self.triggers = triggers.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
-            self.replacement = replacement
+        init(triggers: [String], replacement: String, caseSensitive: Bool = false) {
+            self.init(id: UUID(), triggers: triggers, replacement: replacement, caseSensitive: caseSensitive)
         }
 
-        init(id: UUID, triggers: [String], replacement: String) {
+        init(id: UUID, triggers: [String], replacement: String, caseSensitive: Bool = false) {
             self.id = id
-            self.triggers = triggers.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            self.triggers = triggers.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             self.replacement = replacement
+            self.caseSensitive = caseSensitive
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case id, triggers, replacement, caseSensitive
+        }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            try self.init(
+                id: values.decode(UUID.self, forKey: .id),
+                triggers: values.decode([String].self, forKey: .triggers),
+                replacement: values.decode(String.self, forKey: .replacement),
+                caseSensitive: values.decodeIfPresent(Bool.self, forKey: .caseSensitive) ?? false
+            )
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var values = encoder.container(keyedBy: CodingKeys.self)
+            try values.encode(self.id, forKey: .id)
+            try values.encode(self.triggers, forKey: .triggers)
+            try values.encode(self.replacement, forKey: .replacement)
+            if self.caseSensitive { try values.encode(true, forKey: .caseSensitive) }
+        }
+
+        /// A broad rule conflicts with every case variant; exact rules conflict only with the same spelling.
+        static func triggersOverlap(_ lhs: String, caseSensitive lhsSensitive: Bool, _ rhs: String, caseSensitive rhsSensitive: Bool) -> Bool {
+            let exact = lhsSensitive && rhsSensitive
+            return self.triggerKey(lhs, caseSensitive: exact) == self.triggerKey(rhs, caseSensitive: exact)
+        }
+
+        static func triggerKey(_ trigger: String, caseSensitive: Bool) -> String {
+            caseSensitive ? trigger : trigger.folding(options: .caseInsensitive, locale: nil)
         }
 
         /// Trims padding around visible replacement text while preserving an intentional
@@ -5494,7 +5593,9 @@ final class SettingsStore: ObservableObject {
         case second = 2
         case third = 3
 
-        var id: Int { self.rawValue }
+        var id: Int {
+            self.rawValue
+        }
 
         var displayName: String {
             switch self {
@@ -5511,7 +5612,10 @@ final class SettingsStore: ObservableObject {
         case two = 2000
         case three = 3000
 
-        var id: Int { self.rawValue }
+        var id: Int {
+            self.rawValue
+        }
+
         var displayName: String {
             switch self {
             case .threeQuarters: AppLocalization.text("0.75 seconds")
@@ -5521,9 +5625,14 @@ final class SettingsStore: ObservableObject {
             }
         }
 
-        var inactivityNanoseconds: UInt64 { UInt64(self.rawValue) * 1_000_000 }
-        // Leaving the corrected word should never wait longer than inactivity.
-        var completionNanoseconds: UInt64 { min(self.inactivityNanoseconds, 1_000_000_000) }
+        var inactivityNanoseconds: UInt64 {
+            UInt64(self.rawValue) * 1_000_000
+        }
+
+        /// Leaving the corrected word should never wait longer than inactivity.
+        var completionNanoseconds: UInt64 {
+            min(self.inactivityNanoseconds, 1_000_000_000)
+        }
     }
 
     var automaticDictionaryPromptDelay: AutomaticDictionaryPromptDelay {
@@ -6462,6 +6571,10 @@ extension SettingsStore {
         static let fluidMeetEnabled = "FluidMeetEnabled"
         static let meetingAutoDetectEnabled = "MeetingAutoDetectEnabled"
         static let meetingAutoDetectBrowserEnabled = "MeetingAutoDetectBrowserEnabled"
+        static let meetingCalendarEnabled = "MeetingCalendarEnabled"
+        static let meetingCalendarDisabledIDs = "MeetingCalendarDisabledIDs"
+        static let meetingCalendarPromptDismissed = "MeetingCalendarPromptDismissed"
+        static let meetingCalendarOrder = "MeetingCalendarOrder"
         static let microphoneSelectionMode = "MicrophoneSelectionMode"
         // Keep the original persisted key so existing installs migrate in place.
         static let microphoneSelectionMigrationVersion = "AppOnlyMicrophoneSelectionMigrationVersion"
@@ -6488,9 +6601,9 @@ extension SettingsStore {
         static let copyTranscriptionToClipboard = "CopyTranscriptionToClipboard"
         static let textInsertionMode = "TextInsertionMode"
         static let spokenSendEnabled = "SpokenSendEnabled"
-        static let spokenSendImmediatelyEnabled = "SpokenSendImmediatelyEnabled"
         static let spokenSendPhrase = "SpokenSendPhrase"
         static let spokenSendKey = "SpokenSendKey"
+        static let spokenSendWait = "SpokenSendWait"
         static let reliablePasteMigrationV1 = "TextInsertionModeMigratedToReliablePasteV1"
         static let autoUpdateCheckEnabled = UpdateKeys.autoUpdateCheckEnabled
         static let showUpdatePopups = UpdateKeys.showUpdatePopups
@@ -6664,19 +6777,44 @@ extension SettingsStore {
         }
     }
 
+    /// How long Spoken Send waits after the phrase before it stops and sends.
+    enum SpokenSendWait: String, CaseIterable, Identifiable, Codable {
+        case short
+        case normal
+        case long
+
+        var id: String {
+            self.rawValue
+        }
+
+        var seconds: TimeInterval {
+            switch self {
+            case .short:
+                return 0.5
+            case .normal:
+                return 1.5
+            case .long:
+                return 3
+            }
+        }
+
+        var displayName: String {
+            switch self {
+            case .short:
+                return "0.5 seconds"
+            case .normal:
+                return "1.5 seconds"
+            case .long:
+                return "3 seconds"
+            }
+        }
+    }
+
     var spokenSendEnabled: Bool {
         get { self.defaults.object(forKey: Keys.spokenSendEnabled) as? Bool ?? false }
         set {
             objectWillChange.send()
             self.defaults.set(newValue, forKey: Keys.spokenSendEnabled)
-        }
-    }
-
-    var spokenSendImmediatelyEnabled: Bool {
-        get { self.defaults.object(forKey: Keys.spokenSendImmediatelyEnabled) as? Bool ?? true }
-        set {
-            objectWillChange.send()
-            self.defaults.set(newValue, forKey: Keys.spokenSendImmediatelyEnabled)
         }
     }
 
@@ -6700,6 +6838,21 @@ extension SettingsStore {
         set {
             objectWillChange.send()
             self.defaults.set(newValue.rawValue, forKey: Keys.spokenSendKey)
+        }
+    }
+
+    var spokenSendWait: SpokenSendWait {
+        get {
+            guard let raw = self.defaults.string(forKey: Keys.spokenSendWait),
+                  let wait = SpokenSendWait(rawValue: raw)
+            else {
+                return .normal
+            }
+            return wait
+        }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue.rawValue, forKey: Keys.spokenSendWait)
         }
     }
 
@@ -6944,6 +7097,7 @@ extension SettingsStore {
             objectWillChange.send()
             let model = newValue == .nemotronStreaming320 ? SpeechModel.nemotronStreaming : newValue
             self.defaults.set(model.rawValue, forKey: Keys.selectedSpeechModel)
+            self.adoptOnboardingLanguage(for: model)
         }
     }
 

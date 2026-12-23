@@ -56,53 +56,6 @@ nonisolated enum LLMError: Error, LocalizedError, @unchecked Sendable {
 
 // MARK: - LLMClient
 
-/// Joins the owned session's invalidation notification. Callers separately join
-/// their request tasks before cleanup: invalidateAndCancel can notify the delegate
-/// immediately and does not guarantee URLProtocol.stopLoading has already run.
-/// Each owned session needs its own completion rather than the redirect singleton
-/// shared by unrelated transports.
-final nonisolated class LLMClientSessionLifetime: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    private let lock = NSLock()
-    private var invalidationRequested = false
-    private var invalidated = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-
-    var hasInvalidated: Bool { self.lock.withLock { self.invalidated } }
-
-    func invalidateAndWait(for session: URLSession) async {
-        // Cleanup deliberately survives caller cancellation and is always joined.
-        await withCheckedContinuation { continuation in
-            let shouldInvalidate: Bool? = self.lock.withLock {
-                if self.invalidated { return nil }
-                self.waiters.append(continuation)
-                if self.invalidationRequested { return false }
-                self.invalidationRequested = true
-                return true
-            }
-            if let shouldInvalidate {
-                if shouldInvalidate { session.invalidateAndCancel() }
-            } else { continuation.resume() }
-        }
-    }
-
-    func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {
-        let pending = self.lock.withLock {
-            self.invalidated = true
-            let pending = self.waiters
-            self.waiters.removeAll()
-            return pending
-        }
-        for continuation in pending { continuation.resume() }
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        CloudTextProviderTransport.redirectPolicy.urlSession(session, task: task,
-            willPerformHTTPRedirection: response, newRequest: request, completionHandler: completionHandler)
-    }
-}
-
 /// Unified LLM communication layer for all modes (Transcription, Command, Rewrite).
 /// Handles HTTP requests, SSE streaming, thinking token extraction, and tool call parsing.
 /// Stateless, thread-safe transport. Keeping streaming decode off MainActor prevents
@@ -113,8 +66,12 @@ final nonisolated class LLMClient: @unchecked Sendable {
     /// Default timeout for LLM requests (30 seconds)
     static let defaultTimeoutSeconds: TimeInterval = 30
 
-    /// Idle refresh applies separately to the client's standard and redirect-safe cloud pools.
+    /// Pooled connections idle longer than this can be dead on some network paths: the next
+    /// request stalls ~6.5 s before failing with -1005 (#1016). Requests under ~60 s apart were fine.
     static let idleConnectionLimit: TimeInterval = 45
+
+    /// URLSession configured with appropriate timeouts; replaced after an idle gap.
+    /// The redirect-safe cloud pool is refreshed the same way, on its own.
     private var session: URLSession
     private let localSession: URLSession
     private var cloudSession: URLSession
@@ -149,9 +106,12 @@ final nonisolated class LLMClient: @unchecked Sendable {
     }
 
     /// Test seam for deterministic transport fixtures; callers own the session configuration.
-    init(session: URLSession, temperatureSupport: ModelTemperatureSupport = .shared,
-         idleConnectionLimit: TimeInterval = LLMClient.idleConnectionLimit,
-         ownedSessionDidCreate: (@Sendable (LLMClientSessionLifetime) -> Void)? = nil) {
+    init(
+        session: URLSession,
+        temperatureSupport: ModelTemperatureSupport = .shared,
+        idleConnectionLimit: TimeInterval = LLMClient.idleConnectionLimit,
+        ownedSessionDidCreate: (@Sendable (LLMClientSessionLifetime) -> Void)? = nil
+    ) {
         self.session = session
         self.localSession = session
         self.cloudSession = URLSession(configuration: session.configuration,
@@ -686,6 +646,11 @@ final nonisolated class LLMClient: @unchecked Sendable {
                     "role": role,
                     "content": content,
                 ])
+            } else if let parts = message["content"] as? [[String: Any]], !parts.isEmpty {
+                input.append([
+                    "role": role,
+                    "content": parts.map(self.responsesContentPart),
+                ])
             }
 
             guard let toolCalls = message["tool_calls"] as? [[String: Any]] else { continue }
@@ -704,6 +669,19 @@ final nonisolated class LLMClient: @unchecked Sendable {
         }
 
         return input
+    }
+
+    /// Chat Completions content parts use different type names in the Responses API.
+    private func responsesContentPart(_ part: [String: Any]) -> [String: Any] {
+        switch part["type"] as? String {
+        case "text":
+            return ["type": "input_text", "text": part["text"] as? String ?? ""]
+        case "image_url":
+            let url = (part["image_url"] as? [String: Any])?["url"] as? String ?? ""
+            return ["type": "input_image", "image_url": url]
+        default:
+            return part
+        }
     }
 
     /// Native calls have a finite total response lifetime, including streams that
@@ -744,8 +722,23 @@ final nonisolated class LLMClient: @unchecked Sendable {
 
     private func httpFailure(status: Int, body: (data: Data, complete: Bool), request: URLRequest) -> Error {
         let outward = LLMError.httpError(status, self.safeHTTPErrorBody(body.data, request: request))
-        guard status == 400, body.complete, Self.temperatureWasRejected(in: body.data) else { return outward }
-        return HTTPRejection(reason: .temperatureRejected, outwardError: outward)
+        if status == 400, body.complete, Self.temperatureWasRejected(in: body.data) {
+            return HTTPRejection(reason: .temperatureRejected, outwardError: outward)
+        }
+        // The outward error hides a registered cloud reply, so Command Mode cannot read an image
+        // rejection in it. Recognize one in the raw reply and carry only that fact.
+        if body.complete, CloudTextProvider.descriptor(forEndpoint: request.url?.absoluteString ?? "") != nil,
+           ModelImageRejection.isRejection(status: status, rawReply: String(decoding: body.data, as: UTF8.self)),
+           ModelImageRejection.sendsImage(Self.sentMessages(request)) {
+            return ModelImageRejection(status: status, outwardError: outward)
+        }
+        return outward
+    }
+
+    private static func sentMessages(_ request: URLRequest) -> [[String: Any]]? {
+        guard let body = request.httpBody,
+              let root = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return nil }
+        return root["messages"] as? [[String: Any]]
     }
 
     private static func temperatureWasRejected(in data: Data) -> Bool {

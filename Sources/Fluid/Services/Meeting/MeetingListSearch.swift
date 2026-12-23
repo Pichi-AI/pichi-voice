@@ -1,0 +1,92 @@
+import SwiftUI
+
+/// What the meeting list search looks at, shared by the Mac and mobile lists. Titles,
+/// applications and names are matched as the reader types. The words said are matched off
+/// the main actor, because a long history holds far more text than its titles.
+nonisolated enum MeetingListSearch {
+    /// Meetings whose transcript or notes matched `query`.
+    struct Found: Equatable, Sendable {
+        var query = ""
+        var sessionIDs: Set<UUID> = []
+    }
+
+    static func normalized(_ query: String) -> String {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// While new words are still being matched, the previous matches stay only if the reader
+    /// is typing or erasing the same search. Matches for replaced words are never shown.
+    private static func stillApplies(_ found: Found, to query: String) -> Bool {
+        query.localizedStandardContains(found.query) || found.query.localizedStandardContains(query)
+    }
+
+    static func includes(_ session: MeetingSession, query: String, found: Found) -> Bool {
+        let query = self.normalized(query)
+        let isNamed = { (speaker: MeetingSessionSpeaker) in speaker.displayName.localizedCaseInsensitiveContains(query) }
+        return query.isEmpty || (self.stillApplies(found, to: query) && found.sessionIDs.contains(session.id))
+            || session.displayTitle.localizedCaseInsensitiveContains(query)
+            || session.capturedApplication?.displayName.localizedCaseInsensitiveContains(query) == true
+            // Finding who actually spoke reads the whole transcript, so only a matching name asks for it.
+            || (session.speakers.contains(where: isNamed) && session.readableSpeakers.contains(where: isNamed))
+    }
+
+    /// Only the notes and the transcript shown on screen are read: no echo, no text from before a redaction
+    /// or correction, and nothing from an encrypted meeting whose content is concealed.
+    static func transcriptMatches(_ query: String, in sessions: [MeetingSession]) -> Set<UUID> {
+        let query = self.normalized(query)
+        guard !query.isEmpty else { return [] }
+        var matches = Set<UUID>()
+        for session in sessions where !session.isLocalContentConcealed {
+            guard !Task.isCancelled else { break }
+            if session.notes?.localizedStandardContains(query) == true
+                || session.transcriptSegments.contains(where: { !$0.isEcho && $0.text.localizedStandardContains(query) }) {
+                matches.insert(session.id)
+            }
+        }
+        return matches
+    }
+}
+
+private struct MeetingTranscriptSearching: ViewModifier {
+    private struct Key: Equatable {
+        struct Revision: Equatable {
+            let id: UUID
+            let updatedAt: Date
+        }
+
+        let query: String
+        let revisions: [Revision]
+    }
+
+    let query: String
+    let sessions: [MeetingSession]
+    @Binding var found: MeetingListSearch.Found
+
+    func body(content: Content) -> some View {
+        let query = MeetingListSearch.normalized(self.query)
+        let revisions = query.isEmpty ? [] : self.sessions.map { Key.Revision(id: $0.id, updatedAt: $0.updatedAt) }
+        content.task(id: Key(query: query, revisions: revisions)) {
+            guard !query.isEmpty else { self.found = .init(); return }
+            // Let a typing burst settle before reading every transcript.
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            let sessions = self.sessions
+            let search = Task.detached(priority: .userInitiated) {
+                MeetingListSearch.transcriptMatches(query, in: sessions)
+            }
+            let matches = await withTaskCancellationHandler { await search.value } onCancel: { search.cancel() }
+            guard !Task.isCancelled else { return }
+            self.found = .init(query: query, sessionIDs: matches)
+        }
+    }
+}
+
+extension View {
+    /// Keeps `found` current for the search field above a meeting list.
+    func meetingTranscriptSearch(
+        _ query: String,
+        in sessions: [MeetingSession],
+        found: Binding<MeetingListSearch.Found>
+    ) -> some View {
+        self.modifier(MeetingTranscriptSearching(query: query, sessions: sessions, found: found))
+    }
+}

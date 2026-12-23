@@ -206,14 +206,7 @@ final nonisolated class IOSMeetingDebugFileRuntime: IOSMeetingCaptureRuntime, @u
     }
 
     private func diagnostic(event: String, frames: Int64, began: Double, totalSeconds: Double? = nil) {
-        var info = task_vm_info_data_t()
-        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
-        let status = withUnsafeMutablePointer(to: &info) { pointer in
-            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
-            }
-        }
-        let footprint = status == KERN_SUCCESS ? String(info.phys_footprint) : "unavailable"
+        let footprint = MeetingPCMRuntimeDiagnostics.physicalFootprintBytes().map(String.init) ?? "unavailable"
         let wall = ProcessInfo.processInfo.systemUptime - began
         let total = totalSeconds.map { " totalAudioSeconds=\($0)" } ?? ""
         DebugLogger.shared.log("debug_audio_input event=\(event) acceptedFrames=\(frames) audioSeconds=\(Double(frames) / 16_000) wallSeconds=\(wall) speed=\(self.input.speed) physicalFootprintBytes=\(footprint)\(total)", source: "IOSMeetingDebugFileRuntime")

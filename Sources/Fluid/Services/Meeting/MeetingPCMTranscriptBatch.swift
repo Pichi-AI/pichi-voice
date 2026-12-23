@@ -108,6 +108,28 @@ nonisolated struct MeetingPCMTranscriptBatch: Sendable {
         self.isComplete = isComplete
     }
 
+    /// Where the stored words this batch names are. This runs on the main thread for every
+    /// batch, so it keeps no index of the whole meeting, reads the newest words first and
+    /// stops once every named word is found. The array stays a concrete type read in place:
+    /// through a closure or a generic collection each read copies the whole word.
+    func storedPositions(in stored: [MeetingTranscriptSegment]) -> [MeetingTranscriptSegmentID: Int] {
+        var missing = Set(self.segments.map(\.id))
+        missing.formUnion(self.speakerRevisions.lazy.map(\.segmentID))
+        missing.formUnion(self.echoRevisions.lazy.map(\.segmentID))
+        var positions: [MeetingTranscriptSegmentID: Int] = [:]
+        stored.withUnsafeBufferPointer { words in
+            var index = words.count
+            while index > 0, !missing.isEmpty {
+                index -= 1
+                if missing.contains(words[index].id) {
+                    positions[words[index].id] = index
+                    missing.remove(words[index].id)
+                }
+            }
+        }
+        return positions
+    }
+
     /// Trusted presentation template frozen by the producing attempt. Ephemeral metadata
     /// lets a durable merge preserve the same generated labels after an interface change.
     var speakerNameFormat: String? = nil

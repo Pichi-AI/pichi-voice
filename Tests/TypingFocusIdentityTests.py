@@ -45,7 +45,8 @@ def mutate(text, old, new, count=1):
 source = read('Sources/Fluid/Services/TypingService.swift',args.ax_reference or args.direct_reference)
 declarations = [block(source, '    struct '+name+' {') for name in ('CapturedFocusTarget','RecordingTargetContext')]
 declarations += [block(source, '    enum '+name+': '+base+' {') for name,base in [('DeliveryOutcome','Equatable'),('FocusPreparationResult','String')]]
-declarations += [block(read('Sources/Fluid/Services/TypingService.swift'),'    nonisolated enum DirectDispatchOutcome: Equatable, Sendable {')]
+# SwiftFormat (parent #1385) dropped the redundant Sendable from this nested enum.
+declarations += [block(read('Sources/Fluid/Services/TypingService.swift'),'    nonisolated enum DirectDispatchOutcome: Equatable {')]
 static_names = ('currentFocusedPID','captureSystemFocusTarget','copyAXElementAttribute','isExactFocusTargetActive','prepareTargetForDelivery','restoreExactTarget','isCapturedFocusStillActive','activateAppForRecovery','canDispatchPostInsertionAction','canInsertBeforePostInsertionAction','stringAXAttribute','isCurrentlyFocusedElement','elapsedMs','unicodeChunkEnd','isHighSurrogate','isLowSurrogate')
 methods = [method(source,name,static=True) for name in static_names]
 if args.reference:
@@ -106,6 +107,7 @@ fixture+='@MainActor final class DeliveryFailureOverlayController {\n'+failure_c
 fixture+=(repo/'Tests/Support/TypingNativeTransportFixture.swift').read_text()+'\n'+clipboard_doubles+'\n@MainActor '+coord_body+'\n'
 fixture+='extension PasteDeliveryCoordinator { var fixtureWaiterCount:Int { self.deliveryWaiters.count }; var fixtureHasLease:Bool { self.lease != nil }; var fixtureIsDelivering:Bool { self.isDelivering } }\n'
 methods += [method(read('Sources/Fluid/Services/TypingService.swift'), name) for name in ('verifyPasteLanded', 'capturePasteBaseline')]
+methods += [method(read('Sources/Fluid/Services/TypingService.swift'), 'preparePostInsertionAction', static=True)]
 fixture+='@MainActor final class TypingService {\n'+'\n'.join(declarations+methods)+'''
     nonisolated static let directInsertionQueue = DispatchQueue(label: "test.synthetic.direct-insertion")
     nonisolated static let cgEventUnicodeChunkSize = 200
@@ -158,7 +160,7 @@ for production_name,fixture_name in [('applyHistoryTextOutput','historyProjectio
     function=block(history_source,'    private func '+production_name+'(')
     validity=''
     if '    private func '+production_name+'Bound(' in history_source:
-        assert 'privateOutputOperations.perform {' in function and 'self.'+production_name+'Bound(' in function
+        assert re.search(r'privateOutputOperations\.perform \{|performCancellableReprocess \{',function) and 'self.'+production_name+'Bound(' in function
         function=block(history_source,'    private func '+production_name+'Bound(')
         validity_line='        let isOutputValid: @MainActor () -> Bool = { self.privateOutputOperations.isCurrent && !Task.isCancelled }'
         assert function.count(validity_line)==1

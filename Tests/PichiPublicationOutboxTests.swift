@@ -11,6 +11,7 @@ struct PichiPublicationOutboxTests {
         defer { try? manager.removeItem(at: root) }
         if CommandLine.arguments.contains("--draft-only") {
             let checks = try await Self.checkAutomaticCloudPublication(root: root.appendingPathComponent("free-draft"), draftsOnly: true)
+                + Self.checkRefusedLaunch(root: root.appendingPathComponent("refused-launch"))
             print("Free mobile draft: \(checks) synthetic capture and delivery checks passed")
             return
         }
@@ -390,6 +391,7 @@ struct PichiPublicationOutboxTests {
         let legacyChecks = try await Self.checkLegacyCloudPublicationService(root: root.appendingPathComponent("legacy-facade", isDirectory: true))
         print("Pichi legacy facade: \(legacyChecks) synthetic integration checks passed; no live transport")
         _ = try await Self.checkAutomaticCloudPublication(root: root.appendingPathComponent("free-draft"), draftsOnly: true)
+        _ = try await Self.checkRefusedLaunch(root: root.appendingPathComponent("refused-launch"))
         let migrationRoot = root.appendingPathComponent("upgrade-frozen")
         try manager.createDirectory(at: migrationRoot, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let migrationProfile = PrivateProfileSnapshot(id: "upgrade", context: legacyContext, generation: UUID(),

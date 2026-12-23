@@ -42,19 +42,24 @@ PY_SUPPORT
 # The fixtures compare generated titles across interface languages, so Bundle.main needs the real entry.
 python3 -S -B Tests/Support/write_localized_title_resources.py "$task_test_dir" "In-room meeting"
 python3 -S -B Tests/Support/write_attribution_standalone_types.py "$task_test_dir/AttributionTypes.swift"
+# PICHI_MEETING_MODELS_STANDALONE leaves out the call link reader, which needs the app's
+# meeting detection code, as the bundled CLI target does.
 xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor \
+    -D PICHI_MEETING_MODELS_STANDALONE \
     -module-cache-path "$task_test_dir/ModuleCache" \
     Sources/Fluid/Persistence/ProtectedDataAccessError.swift \
     Sources/Fluid/Localization/AppLocalization.swift Sources/Fluid/Branding/AppBrand.swift \
     Sources/Fluid/Branding/BrandPackage.swift Sources/Fluid/Branding/BrandDistribution.swift \
     Sources/Fluid/Account/AccountDomain.swift Sources/Fluid/Account/AccountPKCE.swift \
-    Sources/Fluid/Account/AccountPublicationConfiguration.swift Sources/Fluid/Account/AccountLegacyTransport.swift  Sources/Fluid/Account/AccountLegacySessionStore.swift Sources/Fluid/Account/AccountSessionService.swift Sources/Fluid/Account/PrivateProfileStorage.swift \
+    Sources/Fluid/Account/AccountPublicationConfiguration.swift Sources/Fluid/Networking/RedirectRefusal.swift Sources/Fluid/Account/AccountLegacyTransport.swift  Sources/Fluid/Account/AccountLegacySessionStore.swift Sources/Fluid/Account/AccountSessionService.swift Sources/Fluid/Account/PrivateProfileStorage.swift \
     Sources/Fluid/Account/PrivateProfileService.swift Sources/Fluid/Account/PrivateProfileMeetingStore.swift \
     Sources/Fluid/Services/Meeting/MeetingRecordingCipher.swift \
     Sources/Fluid/Services/Meeting/MeetingRecordingKeychainStore.swift \
     Sources/Fluid/Services/Meeting/MeetingAudioAsset.swift \
     Sources/Fluid/Services/Meeting/MeetingPersistedMetadata.swift \
     Sources/Fluid/Services/Meeting/MeetingModels.swift \
+    Sources/Fluid/Services/Meeting/Calendar/MeetingCalendarModels.swift \
+    Sources/Fluid/Services/Meeting/Calendar/MeetingCallLink.swift \
     Sources/Fluid/Services/Meeting/MeetingSpeakerPresentation.swift \
     Sources/Fluid/Services/Meeting/MeetingTranscriptExporter.swift \
     Sources/Fluid/Services/Meeting/MeetingTranscriptReadingParagraphs.swift \

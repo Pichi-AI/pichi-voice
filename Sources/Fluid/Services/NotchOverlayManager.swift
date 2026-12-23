@@ -68,11 +68,15 @@ final class NotchOverlayManager {
 
     /// Track if expanded command output is showing
     private(set) var isCommandOutputExpanded: Bool = false
-    var hasCommandOutputToDismiss: Bool { self.isCommandOutputExpanded || self.commandOutputPresentationTask != nil }
+    var hasCommandOutputToDismiss: Bool {
+        self.isCommandOutputExpanded || self.commandOutputPresentationTask != nil
+    }
 
     /// Track if bottom overlay is visible
     private(set) var isBottomOverlayVisible: Bool = false
-    var isOverlayVisible: Bool { self.state == .visible }
+    var isOverlayVisible: Bool {
+        self.state == .visible
+    }
 
     // Callbacks for command output interaction
     var onCommandOutputDismiss: (() -> Void)?
@@ -103,7 +107,7 @@ final class NotchOverlayManager {
     private(set) var currentNotchPresentationPolicy = NotchPresentationPolicy.standard
     private(set) var currentScreenSupportsCompactPresentation = false
     private var presentationPolicyScreen: NSScreen?
-    private static let transientOverlayStatusTexts: Set<String> = [
+    private static var transientOverlayStatusTexts: Set<String> { [
         "Transcribing",
         "Refining",
         "Thinking",
@@ -113,7 +117,9 @@ final class NotchOverlayManager {
         "Thinking...",
         "Working...",
         "Reprocessing...",
-    ]
+        // ContentView passes this one already translated, because no overlay view translates it.
+        AppLocalization.text("Reprocessing..."),
+    ] }
 
     private init() {
         self.refreshNotchPresentationPolicy()
@@ -385,6 +391,7 @@ final class NotchOverlayManager {
                 NotchContentState.shared.updateTranscription("")
                 cleanupTrace.mark("clearTranscription")
                 NotchContentState.shared.setSpokenSendIndicatorState(.hidden)
+                NotchContentState.shared.isAutoSendArmed = false
                 cleanupTrace.mark("clearIndicator")
                 Self.overlayBench("hide_immediate_cleanup_complete")
             }
@@ -443,6 +450,7 @@ final class NotchOverlayManager {
         // Safety: reset processing state when hiding
         NotchContentState.shared.setProcessing(false)
         NotchContentState.shared.setSpokenSendIndicatorState(.hidden)
+        NotchContentState.shared.isAutoSendArmed = false
 
         // Handle visible or showing states (can hide while still expanding)
         guard self.state == .visible || self.state == .showing, self.notch != nil else {
@@ -533,7 +541,9 @@ final class NotchOverlayManager {
         }
         let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedText.isEmpty || Self.transientOverlayStatusTexts.contains(trimmedText) {
-            Self.overlayBench("text_update status=\(trimmedText.isEmpty ? "empty" : trimmedText)")
+            // The log keeps the English name of the translated status.
+            let status = trimmedText == AppLocalization.text("Reprocessing...") ? "Reprocessing..." : trimmedText
+            Self.overlayBench("text_update status=\(trimmedText.isEmpty ? "empty" : status)")
         }
 
         guard self.shouldShowOrTrackLivePreviewText else {

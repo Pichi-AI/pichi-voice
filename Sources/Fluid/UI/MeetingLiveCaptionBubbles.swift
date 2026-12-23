@@ -53,7 +53,6 @@ struct MeetingLiveBubbleScrollList: View {
     @State var isPinnedToBottom = true
     @State var paragraphs: [MeetingLiveCaptionParagraphs.Paragraph] = []
     @State var renderedParagraphRevision: UInt64 = 0
-    @Namespace var scrollViewport
     let bottomAnchor = "meeting.liveTranscript.bottom"
 
     enum PresentationKey: Equatable {
@@ -144,7 +143,9 @@ struct MeetingLiveBubbleRow: View, Equatable {
             && lhs.isTail == rhs.isTail && lhs.pending == rhs.pending && lhs.continuation == rhs.continuation
     }
 
-    private var isMicrophone: Bool { self.row.speaker == .you }
+    private var isMicrophone: Bool {
+        self.row.speaker == .you
+    }
 
     private var sourceLabel: String {
         self.row.captionLabel
@@ -156,7 +157,9 @@ struct MeetingLiveBubbleRow: View, Equatable {
 
     /// The composer orders protected words before partials, so a paragraph whose first
     /// row is partial holds only partials and `fill` can keep reading the first row.
-    private var isPartial: Bool { self.paragraph.isPartial }
+    private var isPartial: Bool {
+        self.paragraph.isPartial
+    }
 
     /// Distinguish capture sources without claiming that either source belongs to a person.
     private var fill: Color {

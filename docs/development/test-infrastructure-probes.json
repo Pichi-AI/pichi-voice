@@ -2788,7 +2788,11 @@
   "xctestDuplicates": [
    {
     "file": "Tests/FluidDictationIntegrationTests/MeetingAPIControllerTests.swift",
-    "note": "частично: LocalAPIRequestLifetimeTests проверяют остановку сервера и удержание аренды ASR, TranscriptionExecutorCancellationTests - отмену исполнителя; без дополнения сэмплов и границ нативного файла"
+    "note": "частично: TranscriptionExecutorCancellationTests проверяют отмену исполнителя; без дополнения сэмплов и границ нативного файла"
+   },
+   {
+    "file": "Tests/FluidDictationIntegrationTests/Features/LocalAPI/LocalAPIRequestLifetimeTests.swift",
+    "note": "частично: LocalAPIRequestLifetimeTests проверяют, что остановка сервера ждёт ответа уже запущенного маршрута, а отменённый файловый запрос держит аренду ASR до возврата распознавания и не запускает следующий фрагмент; без дополнения сэмплов и границ нативного файла"
    }
   ],
   "probeDuplicates": [],

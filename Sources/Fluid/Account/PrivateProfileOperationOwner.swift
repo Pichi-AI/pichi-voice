@@ -41,6 +41,11 @@ import Foundation
         return value
     }
 
+    /// Ends the current work without retiring the owner: the next request is admitted as usual.
+    func cancelCurrentWork() {
+        for operation in Array(self.work.values) { operation.cancel() }
+    }
+
     func retireAndJoin() async {
         retired = true
         let operations = Array(work.values)

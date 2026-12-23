@@ -96,13 +96,24 @@ final class PrivateAISettingsController: ObservableObject {
         self.privateTasks[id] = task
     }
 
-    private var settings: SettingsStore { self.viewModel.settings }
+    private var settings: SettingsStore {
+        self.viewModel.settings
+    }
 
     @Published private var session: PrivateAISettingsSession
 
-    var privateAISelectedModelID: String { self.session.selectedModelID }
-    var previewModelID: String { self.session.previewModelID }
-    var isBusy: Bool { self.session.isBusy || self.viewModel.isTestingConnection }
+    var privateAISelectedModelID: String {
+        self.session.selectedModelID
+    }
+
+    var previewModelID: String {
+        self.session.previewModelID
+    }
+
+    var isBusy: Bool {
+        self.session.isBusy || self.viewModel.isTestingConnection
+    }
+
     @Published var privateAILoadState: PrivateAIModelLoadState = .idle
     private var runtimeObserver: NSObjectProtocol?
     @Published var privateAIModelUpdateStatusByID: [String: PrivateAIModelUpdateStatus] = [:]
@@ -161,7 +172,9 @@ final class PrivateAISettingsController: ObservableObject {
 
     /// Drives the Deactivate affordance: stays true after the idle unloader frees the runtime,
     /// because dictation would still reload Fluid Intelligence on the next run.
-    var routesDictationThroughPrivateAI: Bool { self.viewModel.routesDictationThroughPrivateAI }
+    var routesDictationThroughPrivateAI: Bool {
+        self.viewModel.routesDictationThroughPrivateAI
+    }
 
     /// Inverse of `usePreviewModel`: stops routing dictation through Fluid Intelligence
     /// and frees the loaded runtime. The model stays installed and selected.
@@ -220,7 +233,7 @@ final class PrivateAISettingsController: ObservableObject {
         guard let operation = self.beginOperation(for: model.id) else { return }
         guard model.canDownload else {
             self.session.finish(operation)
-            self.privateAILoadState = .failed(modelID: model.id, message: "Download URL is not configured yet.")
+            self.privateAILoadState = .failed(modelID: model.id, message: AppLocalization.text("Download URL is not configured yet."))
             return
         }
 
@@ -259,7 +272,7 @@ final class PrivateAISettingsController: ObservableObject {
                     onReady?()
                 } else {
                     let message = self.viewModel.connectionErrorMessage(for: PrivateAIProviderFeature.shared.providerID).isEmpty
-                        ? "Model downloaded, but verification failed."
+                        ? AppLocalization.text("Model downloaded, but verification failed.")
                         : self.viewModel.connectionErrorMessage(for: PrivateAIProviderFeature.shared.providerID)
                     self.recordFailure(modelID: model.id, message: message)
                 }
@@ -326,14 +339,14 @@ final class PrivateAISettingsController: ObservableObject {
                     }
                     self.privateAILoadState = .failed(
                         modelID: model.id,
-                        message: "The new model failed verification. The previous model is still active. \(detail)"
+                        message: AppLocalization.format("The new model failed verification. The previous model is still active. %@", detail)
                     )
                 }
             } catch {
                 guard self.viewModel.profileIsCurrent else { return }
                 self.privateAILoadState = .failed(
                     modelID: model.id,
-                    message: "Update failed. The previous model is still active. \(Self.errorMessage(for: error))"
+                    message: AppLocalization.format("Update failed. The previous model is still active. %@", Self.errorMessage(for: error))
                 )
             }
         }
@@ -359,11 +372,13 @@ final class PrivateAISettingsController: ObservableObject {
                 onCompletion?(nil)
             } else {
                 let message = self.viewModel.connectionErrorMessage(for: PrivateAIProviderFeature.shared.providerID).isEmpty
-                    ? "Model verification failed."
+                    ? AppLocalization.text("Model verification failed.")
                     : self.viewModel.connectionErrorMessage(for: PrivateAIProviderFeature.shared.providerID)
                 self.recordFailure(modelID: model.id, message: message)
-                onCompletion?(self.privateAILoadState.needsDownload(model.id)
-                    ? "Model files are missing. Download again to repair." : message)
+                onCompletion?(
+                    self.privateAILoadState.needsDownload(model.id)
+                        ? AppLocalization.text("Model files are missing. Download again to repair.") : message
+                )
             }
             self.viewModel.refreshProviderItems()
         }
@@ -426,7 +441,7 @@ final class PrivateAISettingsController: ObservableObject {
                 case .ready:
                     self.privateAILoadState = .loaded(modelID: model.id, latencyMilliseconds: latencyMilliseconds)
                 default:
-                    self.recordFailure(modelID: model.id, message: status.message ?? "Model did not report ready.")
+                    self.recordFailure(modelID: model.id, message: status.message ?? AppLocalization.text("Model did not report ready."))
                 }
             } catch {
                 guard self.viewModel.profileIsCurrent, self.privateAISelectedModelID == model.id else { return }
@@ -483,7 +498,9 @@ final class PrivateAISettingsController: ObservableObject {
 
     private struct MaintenanceError: LocalizedError {
         let message: String
-        var errorDescription: String? { self.message }
+        var errorDescription: String? {
+            self.message
+        }
     }
 
     /// Inspect or update a downloaded model without publishing it as the active provider.

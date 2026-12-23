@@ -87,8 +87,10 @@ def main():
     delivery = typing[delivery_start:typing.index("    func typeOutputPlanInstantly(", delivery_start + 1)]
     assert delivery.index("let profile = PrivateProfileStorage.current") < delivery.index("await ")
     assert "callerIsOutputValid() && PrivateProfileStorage.isReadable(profile) && PrivateProfileStorage.acceptsNewWork" in delivery
-    assert "self.verifyPasteLanded(text, before: verificationBefore, profile: profile," in delivery
-    assert "verificationID: verificationID, postedAt: completedAt, isOutputValid: isOutputValid, evidence: evidence)" in delivery
+    # SwiftFormat puts each argument on its own line, so compare the call with whitespace collapsed.
+    compact_delivery = " ".join(delivery.split())
+    assert "self.verifyPasteLanded( text, before: verificationBefore, profile: profile," in compact_delivery
+    assert "verificationID: verificationID, postedAt: completedAt, isOutputValid: isOutputValid, evidence: evidence )" in compact_delivery
     evidence_closure = declaration(delivery, "        let evidence = PasteRecoveryEvidence { recovery in")
     if args.unguarded_verifier == "post":
         fence = "guard !Task.isCancelled, owner.isCurrent, isOutputValid(), PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork else { return }"
@@ -213,6 +215,7 @@ struct MeetingSessionFailure: Equatable { let message: String }
 struct MeetingSession {
     struct Application { let displayName: String }
     var capturedApplication: Application?
+    var captureSourceName: String { capturedApplication?.displayName ?? "Synthetic source" }
     var startedAt: Date?
     var requiresEncryptedPersistence: Bool? = nil
     var profileOwnership: MeetingProfileOwnership? = nil
@@ -228,6 +231,8 @@ struct MeetingSession {
     var configurationLanguages: [String?] = []
     var captureGate: MenuStartGate?
     var captureWasCancelled = false
+    var canStartNewRecording = true
+    @Published var waitingProcessing: Set<UUID> = []
     func stopAndTranscribe() async throws { stops += 1 }
     func startRecording(configuration: MeetingCaptureConfiguration) async throws {
         starts += 1; configurationOwners.append(configuration.owner); configurationLanguages.append(configuration.languageCode)
@@ -318,6 +323,9 @@ enum MeetingCoordinatorError: Error { case featureDisabled }
         var text = ""
         func updateTranscription(_ text: String) { self.text = text }
     }
+}
+nonisolated enum AppLocalization {
+    static func format(_ source: String, _ arguments: CVarArg...) -> String { String(format: source, arguments: arguments) }
 }
 @MainActor enum AccessibilityNotification {
     struct Announcement {

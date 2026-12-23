@@ -92,8 +92,7 @@ actor MeetingStreamingTranscriptState {
          privacyContext: MeetingTranscriptPrivacyContext?,
          priorSpeakers: [MeetingSessionSpeaker] = [], limits: Limits = .init(),
          speakerNameFormat: String = AppLocalization.text("Speaker %lld")) throws {
-        guard configuration.speakerLabelsEnabled,
-              configuration.effectiveSpeakerProcessingMode == .streaming,
+        guard configuration.effectiveSpeakerProcessingMode == .streaming,
               (track.kind == .microphone || track.kind == .applicationAudio),
               limits.maximumPendingWords > 0, limits.maximumPendingTextBytes > 0,
               limits.maximumPendingSeconds.isFinite, limits.maximumPendingSeconds > 0 else {
@@ -105,8 +104,11 @@ actor MeetingStreamingTranscriptState {
         self.privacyContext = privacyContext
         self.limits = limits
         self.speakers = Self.identityOnly(priorSpeakers)
+        // Without speaker labels the tail keeps its publication checks and assigns nobody.
+        let policy = configuration.speakerLabelsEnabled
+            ? configuration.speakerAttributionPolicy ?? .standard : .withoutSpeakers
         self.tail = try .init(attemptID: attemptID, epoch: self.epoch,
-            speakerNameFormat: speakerNameFormat, policy: configuration.speakerAttributionPolicy ?? .standard,
+            speakerNameFormat: speakerNameFormat, policy: policy,
             limits: limits.tail, priorSpeakers: priorSpeakers)
     }
 

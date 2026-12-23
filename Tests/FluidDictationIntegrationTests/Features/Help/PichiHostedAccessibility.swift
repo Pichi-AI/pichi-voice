@@ -33,6 +33,19 @@ enum AccessibilityTree {
         return nil
     }
 
+    /// The labels and values under a hosted view: what a person hears of the page.
+    static func texts(under root: NSObject) -> [String] {
+        var found: [String] = []
+        var pending: [NSObject] = [root]
+        var visited = 0
+        while let node = pending.popLast(), visited < 10_000 {
+            visited += 1
+            found += ["accessibilityLabel", "accessibilityValue"].compactMap { self.string(node, $0) }
+            pending.append(contentsOf: self.children(of: node))
+        }
+        return found
+    }
+
     static func press(_ element: NSObject) {
         let selector = NSSelectorFromString("accessibilityPerformPress")
         guard element.responds(to: selector) else { return XCTFail("The element cannot be pressed") }

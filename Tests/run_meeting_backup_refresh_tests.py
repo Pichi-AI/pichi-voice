@@ -6,20 +6,11 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from swift_source import declaration
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "Sources/Fluid/UI/MeetingTranscriptionView.swift"
 PROJECTION = ROOT / "Sources/Fluid/UI/MeetingViewPrivateProjection.swift"
-
-
-def declaration(source: str, marker: str) -> str:
-    start = source.index(marker)
-    brace = source.index("{", start)
-    depth = 1
-    end = brace + 1
-    while depth:
-        depth += (source[end] == "{") - (source[end] == "}")
-        end += 1
-    return source[start:end]
 
 
 def array_literal(source: str, marker: str) -> str:
@@ -50,7 +41,7 @@ def main() -> None:
             cwd=ROOT, text=True, timeout=10,
         )
         assert "settingsBackupDidRestore" not in baseline
-    assert "self.appDetailContent\n" in (ROOT / "Sources/Fluid/ContentView.swift").read_text()
+    assert "AppPageHost(\n" in (ROOT / "Sources/Fluid/ContentView.swift").read_text()
     assert ".onReceive(NotificationCenter.default.publisher(for: .settingsBackupDidRestore))" in source
     assert ".onReceive(NotificationCenter.default.publisher(for: .meetingRecordingSourceChoiceDidChange))" in source
     assert ".onChange(of: self.canRefreshSetupAfterBackupRestore)" in source
@@ -75,7 +66,7 @@ def main() -> None:
     factory_source = (ROOT / "Sources/Fluid/Services/Meeting/PichiMeetingProviderFactory.swift").read_text()
     factory = factory_source[factory_source.index("enum PichiMeetingProviderFactory {"):
                              factory_source.index("    static func validateRecordingConfiguration(")] + "}\n"
-    for field in ("providerFactory", "configurationSnapshot", "modelsExistOnDisk",
+    for field in ("providerFactory", "installedArtifact", "modelsExistOnDisk",
                   "admissionArtifactFingerprint", "installedArtifactFingerprint"):
         factory = "\n".join(line for line in factory.splitlines()
                             if not line.strip().startswith((f"let {field}:", f"var {field}:")))
@@ -91,11 +82,6 @@ def main() -> None:
     # Keep descriptor capabilities below, without importing inference model locators.
     factory = "\n".join(line for line in factory.splitlines()
                         if not line.strip().startswith(("let speakerProcessingProfiles:", "speakerProcessingProfiles:")))
-    # The shared Parakeet registration builds those profiles in a local before the descriptor (138).
-    profiles_marker = "        let profiles: [MeetingSpeakerProcessingMode: MeetingNemotronModelProfile] = ["
-    while profiles_marker in factory:
-        begin = factory.index(profiles_marker)
-        factory = factory[:begin] + factory[factory.index("\n        ]\n", begin) + len("\n        ]\n"):]
     factory += "\n" + declaration(factory_source, "extension MeetingBackendID {") + "\n"
     backend_source = (ROOT / "Sources/Fluid/Services/Meeting/Backend/MeetingTranscriptionBackend.swift").read_text()
     metadata = "\n".join(declaration(backend_source, marker) for marker in (
@@ -210,7 +196,7 @@ struct MeetingApplicationIcon: Equatable, Sendable {}
 enum MeetingAutoDetector {
     struct ResolvedTarget { let bundleIdentifier: String; let pid: Int32; let windowID: UInt32? }
 }
-enum MeetingCaptureError: Error { case applicationNotSelected, applicationUnavailable(String) }
+enum MeetingCaptureError: Error { case applicationNotSelected, applicationUnavailable(String), applicationAmbiguous(String) }
 enum MeetingCaptureSourceCatalog {
 ''' + application_resolver + r'''
 }
@@ -352,6 +338,9 @@ struct StartReadiness {
     init() { setupDraft.mode = .onlineCall; setupDraft.chooseApplication(applications[0].identity) }
     func waitForStart() async { while coordinator.continuation == nil { await Task.yield() } }
     func finish() async { coordinator.finish(); while isStarting { await Task.yield() } }
+    // The extracted start saves the open meeting's notes first (#1432); nothing is typed here.
+    final class NotesFlush { func flushAndWait() async {} }
+    let notes = NotesFlush()
 ''' + recording_start + r'''
     func start() { startRecording() }
 }

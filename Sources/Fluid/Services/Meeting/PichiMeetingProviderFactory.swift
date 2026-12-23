@@ -24,7 +24,9 @@ enum PichiMeetingProviderFactory {
         let onboardingPriority: Int
         let defaultLanguageCode: String
         let providerFactory: @MainActor @Sendable (MeetingFinalProcessingConfiguration) throws -> any TranscriptionProvider
-        let configurationSnapshot: @MainActor @Sendable (String, String?, Bool, MeetingSpeakerProcessingMode) -> MeetingFinalProcessingConfiguration
+        /// The complete installed export an attempt freezes. Its identity is present only when it
+        /// comes from catalog metadata; `installedArtifactFingerprint` covers the others.
+        let installedArtifact: @MainActor @Sendable () -> (directory: URL?, fingerprint: String?)
         let speakerProcessingProfiles: [MeetingSpeakerProcessingMode: MeetingNemotronModelProfile]
         let modelsExistOnDisk: @MainActor @Sendable () -> Bool
         let liveAdmission: LiveAdmission
@@ -69,9 +71,11 @@ enum PichiMeetingProviderFactory {
                 let store = configuration.asrArtifactDirectory.map { PichiGigaAMModelStore(directory: $0) } ?? .shared
                 return PichiGigaAMProvider(modelStore: store, expectedModelFingerprint: configuration.asrArtifactFingerprint)
             },
-            configurationSnapshot: { languageCode, artifactFingerprintOverride, diarizationEnabled, processingMode in
-                PichiMeetingProviderFactory.gigaamConfiguration(languageCode: languageCode, artifactFingerprintOverride: artifactFingerprintOverride,
-                                                               diarizationEnabled: diarizationEnabled, speakerProcessingMode: processingMode)
+            installedArtifact: {
+                let installed = try? PichiGigaAMModelStore.shared.installedModel()
+                return (installed?.directory, installed.flatMap {
+                    try? PichiGigaAMModelStore(directory: $0.directory).installedModelFingerprint()
+                })
             },
             speakerProcessingProfiles: [.afterRecording: .fast32SplitW8A8, .streaming: .experimentalFast128FP16CPU],
             modelsExistOnDisk: { PichiGigaAMModelStore.shared.modelsExistOnDisk() },
@@ -108,18 +112,7 @@ enum PichiMeetingProviderFactory {
             onboardingPriority: 2,
             defaultLanguageCode: "auto",
             providerFactory: { try WhisperProvider(meetingConfiguration: $0) },
-            configurationSnapshot: { languageCode, fingerprint, diarizationEnabled, processingMode in
-                MeetingFinalProcessingConfiguration(
-                    asrModel: SettingsStore.SpeechModel.whisperTiny.rawValue,
-                    asrArtifactFingerprint: fingerprint,
-                    asrArtifactDirectory: PichiMeetingProviderFactory.whisperArtifactDirectory,
-                    languageCode: languageCode,
-                    diarizationFingerprint: PichiMeetingProviderFactory.availableDiarizationFingerprint(enabled: diarizationEnabled,
-                        profile: PichiMeetingProviderFactory.registrations[SettingsStore.SpeechModel.whisperTiny.rawValue]?.speakerProcessingProfiles[processingMode] ?? .fast32SplitW8A8,
-                        speakerProcessingMode: processingMode),
-                    speakerLabelsEnabled: diarizationEnabled, speakerProcessingMode: processingMode
-                )
-            },
+            installedArtifact: { (PichiMeetingProviderFactory.whisperArtifactDirectory, nil) },
             speakerProcessingProfiles: [.afterRecording: .fast32SplitW8A8, .streaming: .experimentalFast128FP16CPU],
             modelsExistOnDisk: { SettingsStore.SpeechModel.whisperTiny.isInstalled },
             liveAdmission: LiveAdmission(minimumPhysicalMemoryBytes: 2 * 1_073_741_824, maximumTrackCount: 2),
@@ -144,9 +137,6 @@ enum PichiMeetingProviderFactory {
         backendID: MeetingBackendID,
         onboardingPriority: Int
     ) -> Registration {
-        let profiles: [MeetingSpeakerProcessingMode: MeetingNemotronModelProfile] = [
-            .afterRecording: .fast32SplitW8A8, .streaming: .experimentalFast128FP16CPU,
-        ]
         let languages = Set(catalog.supportedLanguageCodes).union(catalog.isEnglishOnly ? [] : ["auto"])
         return Registration(
             descriptor: MeetingBackendDescriptor(
@@ -169,19 +159,11 @@ enum PichiMeetingProviderFactory {
             onboardingPriority: onboardingPriority,
             defaultLanguageCode: catalog.isEnglishOnly ? "en" : "auto",
             providerFactory: { try FluidAudioProvider(meetingConfiguration: $0) },
-            configurationSnapshot: { languageCode, fingerprint, diarizationEnabled, processingMode in
+            installedArtifact: {
                 let directory = catalog.cacheDirectory(in: AppBrand.modelsDirectory)
-                return MeetingFinalProcessingConfiguration(
-                    asrModel: catalog.modelID, asrArtifactFingerprint: fingerprint,
-                    asrArtifactDirectory: catalog.artifactsAreComplete(at: directory) ? directory : nil,
-                    languageCode: languageCode,
-                    diarizationFingerprint: PichiMeetingProviderFactory.availableDiarizationFingerprint(
-                        enabled: diarizationEnabled, profile: profiles[processingMode] ?? .fast32SplitW8A8,
-                        speakerProcessingMode: processingMode),
-                    speakerLabelsEnabled: diarizationEnabled, speakerProcessingMode: processingMode
-                )
+                return (catalog.artifactsAreComplete(at: directory) ? directory : nil, nil)
             },
-            speakerProcessingProfiles: profiles,
+            speakerProcessingProfiles: [.afterRecording: .fast32SplitW8A8, .streaming: .experimentalFast128FP16CPU],
             modelsExistOnDisk: { SettingsStore.SpeechModel(rawValue: catalog.modelID)?.isInstalled == true },
             liveAdmission: LiveAdmission(minimumPhysicalMemoryBytes: 4 * 1_073_741_824, maximumTrackCount: 2),
             admissionArtifactFingerprint: { nil }, supportsInstalledIdlePreparation: false,
@@ -222,6 +204,14 @@ enum PichiMeetingProviderFactory {
         self.registrations[modelID]?.modelsExistOnDisk()
     }
 
+    /// The saved meeting language when the model knows it, otherwise the model's own default, which
+    /// may be automatic detection. An unregistered model has no list to check against.
+    nonisolated static func meetingLanguageCode(saved: String?, modelID: String) -> String {
+        guard let registration = self.registrations[modelID] else { return saved ?? "ru" }
+        return saved.flatMap { registration.descriptor.supportedLanguageCodes.contains($0) ? $0 : nil }
+            ?? registration.defaultLanguageCode
+    }
+
     nonisolated static func registeredLiveAdmission(for modelID: String) -> LiveAdmission? {
         self.registrations[modelID]?.liveAdmission
     }
@@ -241,7 +231,9 @@ enum PichiMeetingProviderFactory {
         } else if configuration.effectiveSpeakerProcessingMode == .streaming {
             throw MeetingBackendError.unsupportedSpeakerProcessingMode(backend: .productionDefault, mode: .streaming)
         }
-        if configuration.effectiveSpeakerProcessingMode == .streaming { _ = try self.modelLocator(for: configuration) }
+        if configuration.speakerLabelsEnabled, configuration.effectiveSpeakerProcessingMode == .streaming {
+            _ = try self.modelLocator(for: configuration)
+        }
         let options = try MeetingProviderOptions.resolve(configuration)
         guard isAppleSilicon || !options.model.requiresAppleSilicon else {
             throw MeetingProviderOptionsError.unsupportedArchitecture
@@ -252,11 +244,37 @@ enum PichiMeetingProviderFactory {
         }
     }
 
+    /// Speaker separation is an optional participant of streaming recognition. A recording without
+    /// speaker labels streams exactly where its model already streams, and keeps recognition after
+    /// Stop everywhere else instead of refusing to record. The streaming runtime needs Apple silicon.
+    nonisolated static func applyingTranscriptOnlyStreamingSupport(
+        to configuration: MeetingCaptureConfiguration, selectedModelID: String, isAppleSilicon: Bool
+    ) -> MeetingCaptureConfiguration {
+        guard configuration.speakerLabelsEnabled == false,
+              configuration.effectiveSpeakerProcessingMode == .streaming else { return configuration }
+        let descriptor: MeetingBackendDescriptor?
+        if let requested = configuration.transcriptionBackendID {
+            descriptor = self.registrations.values.first { $0.descriptor.id.rawValue == requested }?.descriptor
+        } else {
+            descriptor = self.registrations[selectedModelID]?.descriptor
+        }
+        let admission = MeetingFinalProcessingConfiguration(languageCode: configuration.languageCode,
+            speakerLabelsEnabled: false, speakerProcessingMode: .streaming)
+        if isAppleSilicon, let descriptor,
+           (try? descriptor.validatePCMInput(configuration: admission, mode: configuration.mode)) != nil {
+            return configuration
+        }
+        var fallback = configuration
+        fallback.speakerProcessingMode = nil
+        return fallback
+    }
+
     /// Concrete model selection remains below the generic attempt and capture owners.
     /// Unknown streaming identities are refused instead of choosing the offline graph.
+    /// Without speaker labels no speaker model is ever located or opened.
     static func modelLocator(for configuration: MeetingFinalProcessingConfiguration) throws -> MeetingNemotronModelLocator {
         let matched = MeetingNemotronModelProfile.matching(implementationFingerprint: configuration.diarizationFingerprint)
-        if configuration.effectiveSpeakerProcessingMode == .streaming {
+        if configuration.speakerLabelsEnabled, configuration.effectiveSpeakerProcessingMode == .streaming {
             guard let registration = self.registrations[configuration.asrModel],
                   let expected = registration.speakerProcessingProfiles[.streaming], matched == expected,
                   expected.acceptsStreamingImplementationFingerprint(configuration.diarizationFingerprint) else {
@@ -289,6 +307,56 @@ enum PichiMeetingProviderFactory {
             ? [.speakerSeparation] : (locator.supportsOwnerVoiceVerification
                 ? [.speakerSeparation, .voiceMatching] : [.speakerSeparation])
         try await MeetingDiarizationModelStore.shared(for: locator.profile).prepare(dependencies: dependencies)
+    }
+
+    // MARK: - The model and language a meeting really uses
+
+    /// Meetings transcribe with a registered model. A registered dictation choice is used as is; any
+    /// other one is served by Fluid Speech Pro, or Parakeet v3 when only that one is installed. Intel
+    /// and an explicitly saved backend keep the choice, which recording admission judges as before.
+    static func meetingModelID(
+        for selectedModelID: String,
+        savedBackendID: MeetingBackendID,
+        isInstalled: @MainActor (String) -> Bool? = { PichiMeetingProviderFactory.registeredModelsExistOnDisk(for: $0) },
+        isAppleSilicon: Bool = CPUArchitecture.isAppleSilicon
+    ) -> String {
+        guard self.registrations[selectedModelID] == nil, isAppleSilicon,
+              savedBackendID == .productionDefault || savedBackendID == .legacyCompatibility else { return selectedModelID }
+        let installed = [SettingsStore.SpeechModel.fluidParakeetPro.rawValue, self.parakeetV3ModelID].filter { isInstalled($0) == true }
+        return MeetingProviderOptions.defaultModel(installedModelIDs: Set(installed)).rawValue
+    }
+
+    static func meetingModelID(for settings: SettingsStore) -> String {
+        self.meetingModelID(for: settings.selectedSpeechModel.rawValue, savedBackendID: settings.meetingTranscriptionBackendID)
+    }
+
+    /// The registered model for a saved recording that its own backend can never process: the
+    /// recording's language is one it does not know, or it cannot run the recording's speaker mode
+    /// (a dictation-only model was selected). Recognition after Stop without speaker labels asks for
+    /// no mode, as in recording admission. Nil keeps the recording's backend.
+    static func replacementModelID(
+        for descriptor: MeetingBackendDescriptor,
+        languageCode: String,
+        speakerMode: MeetingSpeakerProcessingMode,
+        speakerLabelsEnabled: Bool,
+        preferredModelIDs: [String],
+        isInstalled: @MainActor (String) -> Bool? = { PichiMeetingProviderFactory.registeredModelsExistOnDisk(for: $0) },
+        isAppleSilicon: Bool = CPUArchitecture.isAppleSilicon
+    ) -> String? {
+        let asksForMode = speakerLabelsEnabled || speakerMode == .streaming
+        func canProcess(_ candidate: MeetingBackendDescriptor) -> Bool {
+            candidate.supportedLanguageCodes.contains(languageCode)
+                && (!asksForMode || candidate.supportedSpeakerProcessingModes.contains(speakerMode))
+        }
+        guard descriptor.id == .productionDefault || self.registrations.values.contains(where: { $0.descriptor.id == descriptor.id }),
+              !canProcess(descriptor)
+        else { return nil }
+        let others = self.registrations.sorted { $0.value.onboardingPriority < $1.value.onboardingPriority }.map(\.key)
+        let installed = others.filter { isInstalled($0) == true }
+        return (preferredModelIDs + installed + others).first { modelID in
+            self.registrations[modelID].map { canProcess($0.descriptor) } == true
+                && (isAppleSilicon || SettingsStore.SpeechModel(rawValue: modelID)?.requiresAppleSilicon != true)
+        }
     }
 
     static func registerBackends(in registry: MeetingTranscriptionBackendRegistry) {
@@ -375,9 +443,10 @@ enum PichiMeetingProviderFactory {
         diarizationEnabled: Bool = true,
         speakerProcessingMode: MeetingSpeakerProcessingMode = .afterRecording
     ) -> MeetingFinalProcessingConfiguration {
-        if let registration = self.registrations.values.first(where: { $0.descriptor.id == backendID }) {
-            let fingerprint = artifactFingerprintOverride ?? registration.installedArtifactFingerprint.flatMap { try? $0()() }
-            return registration.configurationSnapshot(languageCode, fingerprint, diarizationEnabled, speakerProcessingMode)
+        if let modelID = self.registrations.first(where: { $0.value.descriptor.id == backendID })?.key {
+            return self.configuration(asrModel: modelID, languageCode: languageCode,
+                artifactFingerprintOverride: artifactFingerprintOverride, diarizationEnabled: diarizationEnabled,
+                speakerProcessingMode: speakerProcessingMode)
         }
         return MeetingFinalProcessingConfiguration(
             asrArtifactFingerprint: artifactFingerprintOverride,
@@ -395,7 +464,8 @@ enum PichiMeetingProviderFactory {
     ) -> MeetingFinalProcessingConfiguration {
         if let registration = self.registrations[asrModel] {
             let fingerprint = artifactFingerprintOverride ?? registration.installedArtifactFingerprint.flatMap { try? $0()() }
-            return registration.configurationSnapshot(languageCode, fingerprint, diarizationEnabled, speakerProcessingMode)
+            return self.snapshot(of: registration, modelID: asrModel, languageCode: languageCode, fingerprint: fingerprint,
+                diarizationEnabled: diarizationEnabled, speakerProcessingMode: speakerProcessingMode)
         }
         return MeetingFinalProcessingConfiguration(asrModel: asrModel, languageCode: languageCode,
                                                   diarizationFingerprint: diarizationEnabled ? MeetingProcessingCheckpoint.currentDiarizationFingerprint : self.transcriptOnlyDiarizationFingerprint,
@@ -433,7 +503,7 @@ enum PichiMeetingProviderFactory {
                 speakerLabelsEnabled: diarizationEnabled, speakerProcessingMode: speakerProcessingMode)
         }
         guard artifactFingerprintOverride == nil,
-              let registration = self.registrations.values.first(where: { $0.descriptor.id == backendID }),
+              let (modelID, registration) = self.registrations.first(where: { $0.value.descriptor.id == backendID }),
               let fingerprint = registration.installedArtifactFingerprint else {
             return self.configuration(backendID: backendID, languageCode: languageCode,
                 preferredASRModel: preferredASRModel,
@@ -441,7 +511,8 @@ enum PichiMeetingProviderFactory {
                 speakerProcessingMode: speakerProcessingMode)
         }
         let resolved = try await self.detachedFingerprint(fingerprint())
-        return registration.configurationSnapshot(languageCode, resolved, diarizationEnabled, speakerProcessingMode)
+        return self.snapshot(of: registration, modelID: modelID, languageCode: languageCode, fingerprint: resolved,
+            diarizationEnabled: diarizationEnabled, speakerProcessingMode: speakerProcessingMode)
     }
 
     static func frozenConfiguration(asrModel: String, languageCode: String) async throws -> MeetingFinalProcessingConfiguration {
@@ -449,7 +520,8 @@ enum PichiMeetingProviderFactory {
             return self.configuration(asrModel: asrModel, languageCode: languageCode)
         }
         let resolved = try await self.detachedFingerprint(fingerprint())
-        return registration.configurationSnapshot(languageCode, resolved, true, .afterRecording)
+        return self.snapshot(of: registration, modelID: asrModel, languageCode: languageCode, fingerprint: resolved,
+            diarizationEnabled: true, speakerProcessingMode: .afterRecording)
     }
 
     /// Unreadable or partial exports keep the synchronous builder's nil identity. Cancellation
@@ -463,32 +535,25 @@ enum PichiMeetingProviderFactory {
         return fingerprint
     }
 
-    private static func gigaamConfiguration(
-        languageCode: String,
-        artifactFingerprintOverride: String?,
-        diarizationEnabled: Bool,
-        speakerProcessingMode: MeetingSpeakerProcessingMode
+    private static func snapshot(
+        of registration: Registration, modelID: String, languageCode: String, fingerprint: String?,
+        diarizationEnabled: Bool, speakerProcessingMode: MeetingSpeakerProcessingMode
     ) -> MeetingFinalProcessingConfiguration {
-        let installed = try? PichiGigaAMModelStore.shared.installedModel()
-        let artifactFingerprint = installed.flatMap {
-            try? PichiGigaAMModelStore(directory: $0.directory).installedModelFingerprint()
-        }
-        let profile = self.registrations[self.gigaamModelID]?.speakerProcessingProfiles[speakerProcessingMode]
-        let diarizationFingerprint = PichiMeetingProviderFactory.availableDiarizationFingerprint(
-            enabled: diarizationEnabled, profile: profile ?? .fast32SplitW8A8, speakerProcessingMode: speakerProcessingMode)
+        let artifact = registration.installedArtifact()
         return MeetingFinalProcessingConfiguration(
-            asrModel: self.gigaamModelID,
-            asrArtifactFingerprint: artifactFingerprintOverride ?? artifactFingerprint,
-            asrArtifactDirectory: installed?.directory,
+            asrModel: modelID,
+            asrArtifactFingerprint: fingerprint ?? artifact.fingerprint,
+            asrArtifactDirectory: artifact.directory,
             languageCode: languageCode,
-            diarizationFingerprint: diarizationFingerprint,
+            diarizationFingerprint: self.availableDiarizationFingerprint(enabled: diarizationEnabled,
+                profile: registration.speakerProcessingProfiles[speakerProcessingMode] ?? .fast32SplitW8A8,
+                speakerProcessingMode: speakerProcessingMode),
             speakerLabelsEnabled: diarizationEnabled, speakerProcessingMode: speakerProcessingMode
         )
     }
 
     private static func availableDiarizationFingerprint(
-        enabled: Bool, profile: MeetingNemotronModelProfile = .fast32SplitW8A8,
-        speakerProcessingMode: MeetingSpeakerProcessingMode = .afterRecording
+        enabled: Bool, profile: MeetingNemotronModelProfile, speakerProcessingMode: MeetingSpeakerProcessingMode
     ) -> String {
         guard enabled else { return self.transcriptOnlyDiarizationFingerprint }
         // Streaming requires preparation of this exact profile before capture. A missing

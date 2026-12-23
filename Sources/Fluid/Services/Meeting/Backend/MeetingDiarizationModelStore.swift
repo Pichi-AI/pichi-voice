@@ -20,7 +20,9 @@ final class MeetingDiarizationModelStore: ObservableObject {
     /// waited on a failed download explains itself instead of showing a raw network code.
     struct DownloadError: LocalizedError {
         let message: String
-        var errorDescription: String? { self.message }
+        var errorDescription: String? {
+            self.message
+        }
     }
 
     static let shared = MeetingDiarizationModelStore()
@@ -40,8 +42,8 @@ final class MeetingDiarizationModelStore: ObservableObject {
     /// Pinned so a later push to the repository can never change an installed app's model.
     static let repositoryRevision = MeetingNemotronModelProfile.repositoryRevision
 
-    // This author-compiled graph has no metadata.json. Declare the pinned files rather
-    // than applying the downloader's generic compiled-directory completeness contract.
+    /// This author-compiled graph has no metadata.json. Declare the pinned files rather
+    /// than applying the downloader's generic compiled-directory completeness contract.
     static let requiredDownloadItems = MeetingDiarizationModelStore.requiredDownloadItems(for: .fast32SplitW8A8)
 
     nonisolated static func requiredDownloadItems(for profile: MeetingNemotronModelProfile) -> [HuggingFaceModelDownloader.ModelItem] {
@@ -194,7 +196,7 @@ final class MeetingDiarizationModelStore: ObservableObject {
             return installed
         }
         guard CPUArchitecture.isAppleSilicon else {
-            self.state = .failed(message: "Speaker labels need an Apple silicon Mac.")
+            self.state = .failed(message: AppLocalization.text("Speaker labels need an Apple silicon Mac."))
             throw MeetingParakeetNemotronRuntimeError.unsupportedArchitecture
         }
         guard self.canDownload() else {

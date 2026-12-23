@@ -35,7 +35,7 @@ def meeting_metadata():
     factory_source = (ROOT / "Sources/Fluid/Services/Meeting/PichiMeetingProviderFactory.swift").read_text()
     factory = factory_source[factory_source.index("enum PichiMeetingProviderFactory {"):
                              factory_source.index("    static func validateRecordingConfiguration(")] + "}\n"
-    for field in ("providerFactory", "configurationSnapshot", "modelsExistOnDisk",
+    for field in ("providerFactory", "installedArtifact", "modelsExistOnDisk",
                   "admissionArtifactFingerprint", "installedArtifactFingerprint"):
         factory = "\n".join(line for line in factory.splitlines()
                             if not line.strip().startswith((f"let {field}:", f"var {field}:")))
@@ -51,11 +51,6 @@ def meeting_metadata():
     # Keep descriptor capabilities below, without importing inference model locators.
     factory = "\n".join(line for line in factory.splitlines()
                         if not line.strip().startswith(("let speakerProcessingProfiles:", "speakerProcessingProfiles:")))
-    # The shared Parakeet registration builds those profiles in a local before the descriptor (138).
-    profiles_marker = "        let profiles: [MeetingSpeakerProcessingMode: MeetingNemotronModelProfile] = ["
-    while profiles_marker in factory:
-        begin = factory.index(profiles_marker)
-        factory = factory[:begin] + factory[factory.index("\n        ]\n", begin) + len("\n        ]\n"):]
     factory += "\n" + declaration(factory_source, "extension MeetingBackendID {") + "\n"
     backend_source = (ROOT / "Sources/Fluid/Services/Meeting/Backend/MeetingTranscriptionBackend.swift").read_text()
     metadata = "\n".join(declaration(backend_source, marker) for marker in (

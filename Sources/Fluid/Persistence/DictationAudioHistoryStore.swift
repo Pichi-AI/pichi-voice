@@ -1,6 +1,6 @@
 import Foundation
 
-nonisolated struct DictationAudioSnapshot: Sendable {
+nonisolated struct DictationAudioSnapshot {
     let samples: [Float]
     let sampleRate: Int
     let channels: Int
@@ -12,7 +12,7 @@ nonisolated struct DictationAudioSnapshot: Sendable {
     }
 }
 
-nonisolated struct DictationAudioMetadata: Codable, Equatable, Sendable {
+nonisolated struct DictationAudioMetadata: Codable, Equatable {
     let fileName: String
     let durationMilliseconds: Int
     let byteCount: Int
@@ -43,7 +43,7 @@ enum DictationAudioHistoryError: LocalizedError {
 
 /// A concrete reserved audio destination. Construction is confined to the store's checked
 /// admission path, before a background worker is scheduled. Complete after metadata enqueue.
-nonisolated final class DictationAudioSaveAdmission: @unchecked Sendable {
+final nonisolated class DictationAudioSaveAdmission: @unchecked Sendable {
     let fileName: String
     let entryID: UUID
     fileprivate let id = UUID()
@@ -68,7 +68,7 @@ final nonisolated class DictationAudioHistoryStore: @unchecked Sendable {
     private static let cache = PrivateProfileStoreCache<DictationAudioHistoryStore>()
     static var shared: DictationAudioHistoryStore { scoped(to: PrivateProfileStorage.current) }
     static func scoped(to profile: PrivateProfileSnapshot) -> DictationAudioHistoryStore {
-        cache.value(for: profile) { profile in DictationAudioHistoryStore(rootDirectory: profile.rootDirectory, profile: profile) }
+        self.cache.value(for: profile) { profile in DictationAudioHistoryStore(rootDirectory: profile.rootDirectory, profile: profile) }
     }
 
     private let rootDirectory: URL
@@ -88,6 +88,7 @@ final nonisolated class DictationAudioHistoryStore: @unchecked Sendable {
         var completionRequested = false
         var waiters: [CheckedContinuation<Void, Never>] = []
     }
+
     private var pendingSaves: [UUID: PendingSave] = [:]
 
     init(rootDirectory: URL? = nil, profile: PrivateProfileSnapshot? = nil) {
@@ -127,8 +128,12 @@ final nonisolated class DictationAudioHistoryStore: @unchecked Sendable {
         return try self.reserve(entryID: history.entryID, timestamp: timestamp, history: history, profile: history.profile)
     }
 
-    private func reserve(entryID: UUID, timestamp: Date, history: TranscriptionHistoryWriteAdmission?,
-                         profile: PrivateProfileSnapshot) throws -> DictationAudioSaveAdmission {
+    private func reserve(
+        entryID: UUID,
+        timestamp: Date,
+        history: TranscriptionHistoryWriteAdmission?,
+        profile: PrivateProfileSnapshot
+    ) throws -> DictationAudioSaveAdmission {
         try self.pendingSaveLock.withLock {
             guard !self.retired else { throw CancellationError() }
             let name = self.audioFileName(entryID: entryID, timestamp: timestamp)
@@ -151,8 +156,11 @@ final nonisolated class DictationAudioHistoryStore: @unchecked Sendable {
         return try admission.save(snapshot: snapshot, model: model)
     }
 
-    fileprivate func save(snapshot: DictationAudioSnapshot, model: String?,
-                          admission: DictationAudioSaveAdmission) throws -> DictationAudioMetadata {
+    fileprivate func save(
+        snapshot: DictationAudioSnapshot,
+        model: String?,
+        admission: DictationAudioSaveAdmission
+    ) throws -> DictationAudioMetadata {
         try self.pendingSaveLock.withLock {
             let current = PrivateProfileStorage.current
             guard admission.store === self, var pending = self.pendingSaves[admission.id],

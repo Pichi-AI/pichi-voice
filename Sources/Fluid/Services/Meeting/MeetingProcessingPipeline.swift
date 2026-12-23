@@ -1419,6 +1419,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
     let backendRegistry: MeetingTranscriptionBackendRegistry
     private let backendIDProvider: @MainActor (String) -> MeetingBackendID
     private let usesRecordingBackendPin: Bool
+    private let hasFixedBackend: Bool
     let dictionaryEntriesProvider: @MainActor () -> [SettingsStore.CustomDictionaryEntry]
     private let preferredASRModelProvider: @MainActor () async throws -> SettingsStore.SpeechModel
     /// Canonical path only: observes chunk files for the analysis manifest. `nil` uses the real
@@ -1432,9 +1433,8 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
     /// inject a fake here; production wires ASRService and the Nemotron model locator.
     let meetingRuntimeFactory: MeetingParakeetNemotronRuntimeFactory
     let idleResourcePreparation: (@MainActor @Sendable (MeetingFinalProcessingConfiguration) async throws -> (any MeetingIdlePreparedResource)?)?
-    lazy var idlePreparedResourceOwner: MeetingIdlePreparedResourceOwner? = {
-        asrServiceProvider().idleModelResidency.map { MeetingIdlePreparedResourceOwner(residency: $0) }
-    }()
+    lazy var idlePreparedResourceOwner: MeetingIdlePreparedResourceOwner? = asrServiceProvider().idleModelResidency.map { MeetingIdlePreparedResourceOwner(residency: $0) }
+
     /// Parakeet+Nemotron path only: makes the diarization model available before planning, which
     /// requires it installed. Production downloads it here when the background download has not
     /// finished; tests inject nothing and supply the model themselves.
@@ -1469,6 +1469,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         self.asrServiceProvider = asrServiceProvider
         self.privacyRedactorProvider = privacyRedactorProvider
         self.usesRecordingBackendPin = backendID == nil && backendIDProvider == nil && backendRegistry == nil
+        self.hasFixedBackend = backendID != nil || backendIDProvider != nil
         self.preferredASRModelProvider = preferredASRModelProvider ?? { settings.selectedSpeechModel }
         self.dictionaryEntriesProvider = dictionaryEntriesProvider ?? { settings.customDictionaryEntries }
         self.managesModelResidency = managesModelResidency
@@ -1476,9 +1477,9 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         self.chunkObserver = chunkObserver
         self.echoVerdictProvider = echoVerdictProvider
         self.meetingRuntimeFactory = meetingRuntimeFactory ?? { [asrServiceProvider] request in
-            MeetingParakeetNemotronRuntime(
+            try MeetingParakeetNemotronRuntime(
                 asrServiceProvider: asrServiceProvider,
-                modelLocator: try PichiMeetingProviderFactory.modelLocator(for: request.configuration)
+                modelLocator: PichiMeetingProviderFactory.modelLocator(for: request.configuration)
             )
         }
         // The existing runtime factory is request-bound. An optional, registered resource
@@ -1486,8 +1487,10 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         self.idleResourcePreparation = idleResourcePreparation ?? (meetingRuntimeFactory == nil ? { [asrServiceProvider] configuration in
             let service = asrServiceProvider()
             guard service.supportsPreparedProviderAdoption, try await service.retireIdleSpeechResidency() else { return nil }
-            let runtime = MeetingParakeetNemotronRuntime(asrServiceProvider: asrServiceProvider,
-                modelLocator: try PichiMeetingProviderFactory.modelLocator(for: configuration))
+            let runtime = try MeetingParakeetNemotronRuntime(
+                asrServiceProvider: asrServiceProvider,
+                modelLocator: PichiMeetingProviderFactory.modelLocator(for: configuration)
+            )
             return try await runtime.prepareIdleResources(configuration: configuration)
         } : nil)
         self.diarizationSupported = diarizationSupported
@@ -1564,6 +1567,21 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         return MeetingProviderOptions.defaultModel(installedModelIDs: installed)
     }
 
+    /// The registered backend that takes over a saved recording its own backend cannot process.
+    private func replacementBackendID(for backendID: MeetingBackendID, session: MeetingSession) -> MeetingBackendID? {
+        guard let descriptor = self.backendRegistry.descriptor(for: backendID),
+              let modelID = PichiMeetingProviderFactory.replacementModelID(
+                  for: descriptor, languageCode: session.languageCode, speakerMode: session.effectiveSpeakerProcessingMode,
+                  speakerLabelsEnabled: session.speakerLabelsEnabled ?? true,
+                  preferredModelIDs: [session.recordingASRModel, PichiMeetingProviderFactory.meetingModelID(for: self.settings)]
+                      .compactMap { $0 }),
+              let replacement = PichiMeetingProviderFactory.registeredBackendDescriptor(for: modelID)?.id,
+              self.backendRegistry.descriptor(for: replacement) != nil else { return nil }
+        DebugLogger.shared.info("Meeting final processing replaced backend=\(backendID.rawValue) with=\(replacement.rawValue)",
+            source: "MeetingProcessingPipeline")
+        return replacement
+    }
+
     func process(
         session: MeetingSession,
         sessionDirectory: URL,
@@ -1634,19 +1652,36 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         // The selection is read exactly once, here, and every later decision in this attempt uses
         // the local copy. Re-reading the preference after an await could split one attempt across
         // two backends — planning under one, failing the legacy callback against another.
-        let backendID: MeetingBackendID
+        var backendID: MeetingBackendID
         // A restored streaming recording keeps its original model even when preferences
         // for new captures changed. Live PCM finalization has no retained inference pin.
-        let usesRecordingPin = self.usesRecordingBackendPin && (
-            session.effectiveSpeakerProcessingMode == .streaming
-                || (session.processingAttempts.count <= 1
-                    && session.processingAttempts.allSatisfy({ $0.completedAt == nil })))
+        // Without speaker labels a later attempt follows the current selection, as it does for a
+        // recording recognized after Stop (another language may need another model), unless that
+        // selection cannot serve a streaming recording.
+        let selectedBackendID = retainedPin == nil ? self.backendIDProvider(session.languageCode) : nil
+        let keepsStreamingModel = session.effectiveSpeakerProcessingMode == .streaming
+            && (session.speakerLabelsEnabled != false || selectedBackendID.flatMap {
+                self.backendRegistry.descriptor(for: $0)?.supportedSpeakerProcessingModes.contains(.streaming)
+            } != true)
+        var usesRecordingPin = self.usesRecordingBackendPin && (
+            keepsStreamingModel
+                || (
+                    session.processingAttempts.count <= 1
+                        && session.processingAttempts.allSatisfy { $0.completedAt == nil }
+                )
+        )
         if let retainedPin {
             backendID = retainedPin.backendID
         } else if usesRecordingPin, let recordingBackendID = session.recordingBackendID {
             backendID = MeetingBackendID(rawValue: recordingBackendID)
         } else {
-            backendID = self.backendIDProvider(session.languageCode)
+            backendID = selectedBackendID ?? self.backendIDProvider(session.languageCode)
+        }
+        // A redo in another language, or a recording its backend can never process, moves to a
+        // registered model that can. A resumed attempt and a fixed backend stay as they are.
+        if retainedPin == nil, !self.hasFixedBackend, let replacement = self.replacementBackendID(for: backendID, session: session) {
+            backendID = replacement
+            usesRecordingPin = false
         }
         if let descriptor = self.backendRegistry.descriptor(for: backendID),
            !descriptor.supportedLanguageCodes.contains(session.languageCode) {
@@ -1880,7 +1915,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         privacyRuleHits: [MeetingPrivacyRuleHit] = []
     ) async throws -> [MeetingTranscriptSegment] {
         try Task.checkCancellation()
-        if configuration.customDictionaryRewritingEnabled && configuration.customDictionaryEntries.isEmpty {
+        if configuration.customDictionaryRewritingEnabled, configuration.customDictionaryEntries.isEmpty {
             throw MeetingRetainedProcessingCheckpoint.Failure.changedConfiguration
         }
         let worker = Task.detached(priority: .utility) {
@@ -1982,7 +2017,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
                next.start.seconds - previous.end.seconds <= Self.canonicalTurnMergeGapSeconds,
                next.end.seconds - groups[index][0].start.seconds <= Self.canonicalTurnMaximumDurationSeconds,
                // Bound the character diff as well as the normalizer's own input budget.
-               lengths[index] + next.text.utf8.count + 1 <= 4_096,
+               lengths[index] + next.text.utf8.count + 1 <= 4096,
                !latestCompleted.contains(where: {
                    !next.isEcho && $0.sourceTrackID != next.sourceTrackID && $0.start >= previous.end
                }),

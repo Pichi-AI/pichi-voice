@@ -83,6 +83,8 @@ private struct EditableTitleModifier: ViewModifier {
         .onChange(of: self.enabled && self.isEnabled) { _, enabled in
             if !enabled { self.cancel() }
         }
+        .modifier(EditableTitleDraftKeeper(id: self.identity, title: self.title, enabled: self.enabled && self.isEnabled,
+                                           editing: self.$editing, draft: self.$draft, focused: self.focused))
     }
 
     private var renameHelp: String {

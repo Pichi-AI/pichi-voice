@@ -15,7 +15,7 @@ final class DashboardRecommendationsController: ObservableObject {
         init(settings: SettingsStore) {
             self.speech = settings.selectedSpeechModel
             self.language = DashboardModelRecommendationPolicy.speechLanguage(settings: settings)
-            let stored = UserDefaults.standard.string(forKey: PrivateAIIntegrationService.selectedModelDefaultsKey) ?? PrivateAIModelRegistry.defaultModelID
+            let stored = settings.defaults.string(forKey: PrivateAIIntegrationService.selectedModelDefaultsKey) ?? PrivateAIModelRegistry.defaultModelID
             self.verification = PrivateAIProviderPromptFormat.VerificationInput(settings: settings)
             let selected = self.verification.selectedModelID ?? stored
             self.cleanupID = PrivateAIModelRegistry.canonicalModelID(for: selected) ?? selected
@@ -64,9 +64,10 @@ final class DashboardRecommendationsController: ObservableObject {
                 kind: .speech,
                 modelID: model.id,
                 name: model.humanReadableName,
-                detail: model == .fluidParakeetPro ? "Our most accurate speech model, running privately on your Mac." : "Accurate on-device dictation with a lighter memory footprint.",
+                detail: Self.speechDetail(for: model, languageID: selection.language),
                 downloadSize: model.downloadSize,
-                installed: false
+                installed: false,
+                languageID: selection.language
             ))
         }
         if let cleanupID = PrivateAIModelRegistry.recommendedModelID(for: .dictation, on: hardware),
@@ -91,7 +92,7 @@ final class DashboardRecommendationsController: ObservableObject {
                     kind: .cleanup,
                     modelID: model.id,
                     name: model.presentation?.shortName ?? model.displayName,
-                    detail: model.presentation?.useCase ?? "Polish your words privately on your Mac.",
+                    detail: AppLocalization.text(model.presentation?.useCase ?? "Polish your words privately on your Mac."),
                     downloadSize: model.artifact.byteCount.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "",
                     installed: installed
                 ))
@@ -99,6 +100,22 @@ final class DashboardRecommendationsController: ObservableObject {
         }
         guard !Task.isCancelled, !self.operation.isBusy, revision == self.refreshRevision, selection == Selection(settings: self.settings) else { return }
         self.recommendations = result
+    }
+
+    static func speechDetail(for model: SettingsStore.SpeechModel, languageID: String?) -> String {
+        switch model {
+        case .fluidParakeetPro:
+            return AppLocalization.text("Our most accurate speech model, running privately on your Mac.")
+        case .fluidParakeetMini:
+            return AppLocalization.text("Accurate on-device dictation with a lighter memory footprint.")
+        default:
+            let language = languageID.flatMap { VoiceEngineLanguageCatalog.language(id: $0) }.map {
+                AppLocalization.language == .english ? $0.displayName : $0.localizedDisplayName(locale: AppLocalization.locale)
+            }
+            let match = language.map { AppLocalization.format("The best match for %@ on your Mac.", $0) }
+                ?? AppLocalization.text("A strong match for your language.")
+            return model.supportsStreaming ? match : AppLocalization.format("%@ Your words appear when you stop talking.", match)
+        }
     }
 
     func dismiss(_ recommendation: DashboardModelRecommendation) {
@@ -110,6 +127,7 @@ final class DashboardRecommendationsController: ObservableObject {
     func use(_ recommendation: DashboardModelRecommendation) {
         guard !self.actionsBlocked, self.recommendations.contains(recommendation) else { return }
         let selection = Selection(settings: self.settings)
+        guard recommendation.kind != .speech || selection.language == recommendation.languageID else { return }
         self.operation.start(
             id: recommendation.id,
             prepare: {
@@ -141,7 +159,7 @@ final class DashboardRecommendationsController: ObservableObject {
                     self.operation.report("Checking model…")
                     let status = try await PrivateAIIntegrationService.shared.verifyModel(model)
                     guard status.state == .ready else {
-                        throw NSError(domain: "DashboardRecommendation", code: 1, userInfo: [NSLocalizedDescriptionKey: status.message ?? "The model could not be activated. Please try again."])
+                        throw NSError(domain: "DashboardRecommendation", code: 1, userInfo: [NSLocalizedDescriptionKey: status.message ?? AppLocalization.text("The model could not be activated. Please try again.")])
                     }
                 }
             },
@@ -149,9 +167,17 @@ final class DashboardRecommendationsController: ObservableObject {
             activate: {
                 switch recommendation.kind {
                 case .speech:
-                    try await self.activateSpeech(recommendation.modelID, replacing: selection.speech)
+                    guard let model = SettingsStore.SpeechModel(rawValue: recommendation.modelID) else { throw CancellationError() }
+                    self.releaseLease()
+                    try await Self.activateSpeech(
+                        model,
+                        languageID: recommendation.languageID,
+                        settings: self.settings,
+                        reset: { self.asr.resetTranscriptionProvider() },
+                        prepare: { try await self.asr.ensureAsrReady(source: .settings) }
+                    )
                 case .cleanup:
-                    DashboardCleanupActivation.commit(modelID: recommendation.modelID, settings: self.settings, defaults: .standard)
+                    DashboardCleanupActivation.commit(modelID: recommendation.modelID, settings: self.settings, defaults: self.settings.defaults)
                 }
             },
             finished: {
@@ -162,18 +188,25 @@ final class DashboardRecommendationsController: ObservableObject {
         )
     }
 
-    private func activateSpeech(_ modelID: String, replacing previous: SettingsStore.SpeechModel) async throws {
-        guard let model = SettingsStore.SpeechModel(rawValue: modelID) else { throw CancellationError() }
-        // Reset takes its own lease and drains the old provider before ensureAsrReady loads the new one.
-        self.releaseLease()
-        self.settings.selectedSpeechModel = model
-        self.asr.resetTranscriptionProvider()
+    static func activateSpeech(
+        _ model: SettingsStore.SpeechModel, languageID: String?, settings: SettingsStore,
+        reset: () -> Void, prepare: () async throws -> Void
+    ) async throws {
+        let previous = settings.selectedSpeechModel
+        let previousLanguage = settings.selectedWhisperLanguageCode
+        let whisperLanguage = model.isWhisperModel ? languageID.flatMap(VoiceEngineLanguageCatalog.whisperLanguageCode(for:)) : nil
+        if let whisperLanguage { settings.selectedWhisperLanguageCode = whisperLanguage }
+        settings.selectedSpeechModel = model
+        reset()
         do {
-            try await self.asr.ensureAsrReady(source: .settings)
+            try await prepare()
         } catch {
-            if self.settings.selectedSpeechModel == model {
-                self.settings.selectedSpeechModel = previous
-                self.asr.resetTranscriptionProvider()
+            if settings.selectedSpeechModel == model {
+                if let whisperLanguage, settings.selectedWhisperLanguageCode == whisperLanguage {
+                    settings.selectedWhisperLanguageCode = previousLanguage
+                }
+                settings.selectedSpeechModel = previous
+                reset()
             }
             throw error
         }

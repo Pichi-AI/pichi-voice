@@ -57,7 +57,7 @@ final class SearchIndexCoordinator {
     }
 
     /// Chat metadata stays on the main actor; only immutable text fields cross it.
-    private nonisolated struct ChatFields: Sendable {
+    private nonisolated struct ChatFields {
         let id: UUID
         let revision: UInt64
         let timestamp: Date
@@ -98,15 +98,16 @@ final class SearchIndexCoordinator {
     }
 
     /// Explicit callers retain write-through behavior. Production calls this lazily.
-    func start(historyStore: TranscriptionHistoryStore? = nil) {
+    func start(historyStore: TranscriptionHistoryStore? = nil, fileStore: FileTranscriptionHistoryStore? = nil) {
         guard !self.stopped, self.cancellables.isEmpty else { return }
         let historyStore = historyStore ?? .shared
         // This publisher never treats an incomplete or failed load as empty history.
         historyStore.loadedEntriesPublisher
             .sink { [weak self] in self?.submit(.history($0)) }
             .store(in: &self.cancellables)
-        FileTranscriptionHistoryStore.shared.entriesPublisher
-            .sink { [weak self] in self?.submit(.transcripts($0)) }
+        (fileStore ?? .shared).entriesPublisher
+            // The index is a file on disk, so results kept only for this run stay out of it.
+            .sink { [weak self] in self?.submit(.transcripts($0.filter { !$0.isSessionOnly })) }
             .store(in: &self.cancellables)
         ChatHistoryStore.shared.$sessions
             .sink { [weak self] in self?.submit(.chats($0)) }
@@ -210,7 +211,9 @@ final class SearchIndexCoordinator {
         }
         for debounce in debounces { await debounce.value }
         if let historyLoad { await historyLoad.value }
-        for worker in workers { await worker.value }
+        for worker in workers {
+            await worker.value
+        }
         self.states.removeAll()
     }
 

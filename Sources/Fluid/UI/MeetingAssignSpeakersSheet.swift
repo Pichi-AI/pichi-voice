@@ -2,16 +2,22 @@ import SwiftUI
 
 /// Sample-quote extraction, kept separate from the view so it stays trivially testable.
 nonisolated enum MeetingAssignSpeakersQuoteSource {
+    /// Keeps the source paragraph so the sheet can play the quote's audio.
+    nonisolated struct Quote: Hashable {
+        let segmentID: MeetingTranscriptSegmentID
+        let text: String
+    }
+
     private static let maxQuoteLength = 180
 
     /// First two things a speaker actually said: final, non-echo, in time order.
-    static func sampleQuotes(for speakerID: SessionSpeakerID, in segments: [MeetingTranscriptSegment]) -> [String] {
+    static func sampleQuotes(for speakerID: SessionSpeakerID, in segments: [MeetingTranscriptSegment]) -> [Quote] {
         segments
             .filter { $0.speakerID == speakerID && !$0.isEcho && $0.status == .final }
             .sorted { $0.start.seconds < $1.start.seconds }
-            .compactMap { segment -> String? in
+            .compactMap { segment -> Quote? in
                 let trimmed = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                return trimmed.isEmpty ? nil : Self.truncated(trimmed)
+                return trimmed.isEmpty ? nil : Quote(segmentID: segment.id, text: Self.truncated(trimmed))
             }
             .prefix(2)
             .map { $0 }
@@ -60,9 +66,12 @@ struct MeetingAssignSpeakersSheet: View {
     }
 
     let speakers: [MeetingSessionSpeaker]
-    let quotesBySpeaker: [SessionSpeakerID: [String]]
+    let quotesBySpeaker: [SessionSpeakerID: [MeetingAssignSpeakersQuoteSource.Quote]]
+    /// Nil when the meeting's audio is deleted or not ready, so quotes show no play button.
+    let audioPlayback: (player: MeetingSegmentPlayback, sessionID: MeetingSessionID)?
     let tints: [SessionSpeakerID: Color]
     let focusedSpeakerID: SessionSpeakerID?
+    let session: MeetingSession?
     let onSave: (MeetingSpeakerEdits) async -> String?
     let onCancel: () -> Void
 
@@ -75,19 +84,23 @@ struct MeetingAssignSpeakersSheet: View {
 
     init(
         speakers: [MeetingSessionSpeaker],
-        quotesBySpeaker: [SessionSpeakerID: [String]],
+        quotesBySpeaker: [SessionSpeakerID: [MeetingAssignSpeakersQuoteSource.Quote]],
+        audioPlayback: (player: MeetingSegmentPlayback, sessionID: MeetingSessionID)? = nil,
         tints: [SessionSpeakerID: Color],
         focusedSpeakerID: SessionSpeakerID? = nil,
+        session: MeetingSession? = nil,
         onSave: @escaping (MeetingSpeakerEdits) async -> String?,
         onCancel: @escaping () -> Void
     ) {
         self.speakers = speakers
         self.quotesBySpeaker = quotesBySpeaker
+        self.audioPlayback = audioPlayback
         self.tints = tints
         self.focusedSpeakerID = focusedSpeakerID
+        self.session = session
         self.onSave = onSave
         self.onCancel = onCancel
-        self._edits = State(initialValue: MeetingSpeakerEdits(names: Dictionary(uniqueKeysWithValues: speakers.map { ($0.id, $0.displayName) })))
+        self._edits = State(initialValue: MeetingSpeakerEdits(names: [:]))
     }
 
     var body: some View {
@@ -97,7 +110,7 @@ struct MeetingAssignSpeakersSheet: View {
             Divider()
 
             ScrollViewReader { proxy in
-                ScrollView {
+                FluidScrollView {
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                         ForEach(self.speakers) { speaker in
                             self.row(for: speaker).id(speaker.id)
@@ -110,6 +123,10 @@ struct MeetingAssignSpeakersSheet: View {
                     proxy.scrollTo(focusedSpeakerID, anchor: .center)
                     self.focusedField = focusedSpeakerID
                 }
+            }
+
+            if let audioPlayback = self.audioPlayback {
+                MeetingSamplePlaybackError(playback: audioPlayback.player)
             }
 
             if let errorMessage {
@@ -183,6 +200,36 @@ struct MeetingAssignSpeakersSheet: View {
     }
 
     @ViewBuilder
+    private func calendarContext(for speaker: MeetingSessionSpeaker) -> some View {
+        if MeetingCalendarSpeakerNamer.isCalendarNamed(speaker) {
+            Text("Name from calendar invite")
+                .font(self.theme.typography.caption)
+                .foregroundStyle(self.theme.palette.secondaryText)
+        }
+    }
+
+    @ViewBuilder
+    private func inviteeMenu(for speaker: MeetingSessionSpeaker) -> some View {
+        if let session = self.session, self.edits.merges[speaker.id] == nil {
+            let invitees = MeetingCalendarSpeakerNamer.suggestions(for: speaker, in: session, draftNames: self.edits.names)
+            if !invitees.isEmpty {
+                Menu("Invitees") {
+                    ForEach(invitees) { attendee in
+                        // Pichi: the name stays verbatim; only the "(you)" mark is interface copy.
+                        Button(attendee.isCurrentUser ? AppLocalization.format("%@ (you)", attendee.displayName) : attendee.displayName) {
+                            self.edits.names[speaker.id] = attendee.displayName
+                        }
+                    }
+                }
+                .meetingGlassAction()
+                .fixedSize()
+                .disabled(self.isSaving)
+                .accessibilityLabel("Choose a name for \(self.edits.label(of: speaker)) from the invite")
+            }
+        }
+    }
+
+    @ViewBuilder
     private func row(for speaker: MeetingSessionSpeaker) -> some View {
         let tint = self.tints[speaker.id] ?? self.theme.palette.secondaryText
         let targets = self.mergeTargets(for: speaker)
@@ -191,7 +238,7 @@ struct MeetingAssignSpeakersSheet: View {
                 Circle()
                     .fill(tint)
                     .frame(width: 10, height: 10)
-                Text(speaker.displayName)
+                Text(self.edits.label(of: speaker))
                     .font(self.theme.typography.captionSmall)
                     .tracking(1.1)
                     .textCase(.uppercase)
@@ -209,24 +256,38 @@ struct MeetingAssignSpeakersSheet: View {
                     }
             } else {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-                    ForEach(Array(quotes.enumerated()), id: \.offset) { _, quote in
-                        Text(quote)
-                            .font(self.theme.typography.bodySmall)
-                            .foregroundStyle(self.theme.palette.secondaryText)
-                            .padding(.leading, self.theme.metrics.spacing.md)
-                            .overlay(alignment: .leading) {
-                                Rectangle().fill(tint.opacity(0.35)).frame(width: 2)
+                    ForEach(quotes, id: \.self) { quote in
+                        HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
+                            Text(quote.text)
+                                .font(self.theme.typography.bodySmall)
+                                .foregroundStyle(self.theme.palette.secondaryText)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if let audioPlayback = self.audioPlayback {
+                                MeetingQuotePlayButton(
+                                    playback: audioPlayback.player,
+                                    progress: audioPlayback.player.progress,
+                                    sessionID: audioPlayback.sessionID,
+                                    session: self.session,
+                                    segmentID: quote.segmentID,
+                                    speakerName: self.speakerName(speaker.id)
+                                )
+                                .disabled(self.isSaving)
                             }
+                        }
+                        .padding(.leading, self.theme.metrics.spacing.md)
+                        .overlay(alignment: .leading) {
+                            Rectangle().fill(tint.opacity(0.35)).frame(width: 2)
+                        }
                     }
                 }
             }
 
             HStack(spacing: self.theme.metrics.spacing.md) {
                 TextField(
-                    speaker.displayName,
+                    self.edits.label(of: speaker),
                     text: Binding(
-                        get: { self.edits.names[speaker.id] ?? speaker.displayName },
-                        set: { self.edits.names[speaker.id] = $0 }
+                        get: { self.edits.shownName(of: speaker) },
+                        set: { self.edits.setShownName($0, of: speaker) }
                     ),
                     prompt: Text(verbatim: "")
                 )
@@ -237,8 +298,8 @@ struct MeetingAssignSpeakersSheet: View {
                 .font(self.theme.typography.body)
                 .foregroundStyle(self.theme.palette.primaryText)
                 .overlay(alignment: .leading) {
-                    if (self.edits.names[speaker.id] ?? speaker.displayName).isEmpty {
-                        Text(verbatim: speaker.displayName)
+                    if self.edits.shownName(of: speaker).isEmpty {
+                        Text(verbatim: self.edits.label(of: speaker))
                             .foregroundStyle(self.theme.palette.secondaryText)
                             .lineLimit(1)
                             .allowsHitTesting(false)
@@ -253,9 +314,11 @@ struct MeetingAssignSpeakersSheet: View {
                         .allowsHitTesting(false)
                 }
                 .controlSize(.large)
-                .accessibilityLabel("Name for \(speaker.displayName)")
+                .accessibilityLabel("Name for \(self.edits.label(of: speaker))")
                 .focused(self.$focusedField, equals: speaker.id)
                 .disabled(self.isSaving || self.edits.merges[speaker.id] != nil)
+
+                self.inviteeMenu(for: speaker)
 
                 if self.edits.merges[speaker.id] == nil, !speaker.isLocalUser, !targets.isEmpty {
                     Menu("Merge…") {
@@ -272,6 +335,8 @@ struct MeetingAssignSpeakersSheet: View {
                 }
             }
 
+            self.calendarContext(for: speaker)
+
             if let target = self.edits.merges[speaker.id] {
                 HStack(spacing: self.theme.metrics.spacing.md) {
                     Text(AppLocalization.format("Will merge into %@", self.speakerName(target)))
@@ -284,10 +349,12 @@ struct MeetingAssignSpeakersSheet: View {
                         .disabled(self.isSaving)
                 }
             } else if speaker.isLocalUser || targets.isEmpty {
-                Text(AppLocalization.text(speaker.isLocalUser ? "Your microphone voice is kept separate" :
-                    (speaker.trackKind == .microphone ? "No other microphone speakers" : "No other meeting-audio speakers")))
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.tertiaryText)
+                Text(AppLocalization.text(
+                    speaker.isLocalUser ? "Your microphone voice is kept separate" :
+                        (speaker.trackKind == .microphone ? "No other microphone speakers" : "No other meeting-audio speakers")
+                ))
+                .font(self.theme.typography.caption)
+                .foregroundStyle(self.theme.palette.tertiaryText)
             }
         }
     }
@@ -300,8 +367,9 @@ struct MeetingAssignSpeakersSheet: View {
     }
 
     private func speakerName(_ id: SessionSpeakerID) -> String {
-        let name = self.edits.names[id]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return name.isEmpty ? (self.speakers.first { $0.id == id }?.displayName ?? AppLocalization.text("Speaker")) : name
+        guard let speaker = self.speakers.first(where: { $0.id == id }) else { return AppLocalization.text("Speaker") }
+        let name = self.edits.shownName(of: speaker).trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? self.edits.label(of: speaker) : name
     }
 
     private func save() async {
@@ -325,5 +393,84 @@ struct MeetingAssignSpeakersSheet: View {
             // No separate "dismiss" callback: onCancel is just "close the sheet" either way.
             self.onCancel()
         }
+    }
+}
+
+/// Plays the whole source paragraph of a quote; shares the transcript's single player.
+private struct MeetingQuotePlayButton: View {
+    @ObservedObject var playback: MeetingSegmentPlayback
+    /// The player keeps the segment active after it ends; only progress says it stopped sounding.
+    @ObservedObject var progress: MeetingPlaybackProgress
+    let sessionID: MeetingSessionID
+    /// Pichi: pins the profile of the meeting on screen, like the transcript's own play buttons.
+    let session: MeetingSession?
+    let segmentID: MeetingTranscriptSegmentID
+    let speakerName: String
+
+    private var isSounding: Bool {
+        self.playback.activeSegmentID == self.segmentID && (self.playback.isLoading || self.progress.isPlaying)
+    }
+
+    var body: some View {
+        Button {
+            if self.isSounding {
+                self.playback.stop()
+            } else {
+                // For a finished sample this replays it from the start.
+                if let session = self.session, session.id == self.sessionID {
+                    self.playback.toggle(session: session, segmentIDs: [self.segmentID])
+                } else {
+                    self.playback.toggle(sessionID: self.sessionID, segmentID: self.segmentID)
+                }
+            }
+        } label: {
+            Group {
+                if self.isSounding, self.playback.isLoading {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: self.isSounding ? "stop.fill" : "play.fill")
+                }
+            }
+            .frame(width: 16, height: 16)
+        }
+        .meetingGlassAction(circular: true)
+        .help(self.isSounding ? "Stop" : "Play this sample")
+        .accessibilityLabel(self.isSounding ? "Stop sample from \(self.speakerName)" : "Play sample from \(self.speakerName)")
+    }
+}
+
+/// The transcript behind the sheet shows playback errors too, but the sheet covers it.
+private struct MeetingSamplePlaybackError: View {
+    @Environment(\.theme) private var theme
+    @ObservedObject var playback: MeetingSegmentPlayback
+
+    var body: some View {
+        if let errorMessage = self.playback.errorMessage {
+            Divider()
+            Label(AppLocalization.text(errorMessage), systemImage: "exclamationmark.triangle")
+                .font(self.theme.typography.caption)
+                .foregroundStyle(self.theme.palette.warning)
+                .padding(.horizontal, self.theme.metrics.spacing.xl)
+                .padding(.vertical, self.theme.metrics.spacing.sm)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// The saved marker for the person at this Mac stays the English "You"; the sheet shows it translated, like the
+/// transcript, and never turns the translation into a name the person typed. A draft holds typed names only:
+/// "You" on the way to "Youssef" is text, not the marker.
+extension MeetingSpeakerEdits {
+    func label(of speaker: MeetingSessionSpeaker, language: PichiInterfaceLanguage = AppLocalization.language) -> String {
+        speaker.shownName(language: language)
+    }
+
+    func shownName(of speaker: MeetingSessionSpeaker, language: PichiInterfaceLanguage = AppLocalization.language) -> String {
+        self.names[speaker.id] ?? self.label(of: speaker, language: language)
+    }
+
+    mutating func setShownName(_ name: String, of speaker: MeetingSessionSpeaker,
+                               language: PichiInterfaceLanguage = AppLocalization.language) {
+        self.names[speaker.id] = name == self.label(of: speaker, language: language) ? nil : name
     }
 }

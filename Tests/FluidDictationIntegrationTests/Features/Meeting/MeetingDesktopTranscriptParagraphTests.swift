@@ -291,6 +291,29 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         XCTAssertEqual(rows.flatMap { $0.paragraph.segments }, source.transcriptSegments)
     }
 
+    func testMarkdownHeadingsFollowTheReadersLanguageAndTheAPIStaysEnglish() {
+        var source = self.session()
+        source.notes = "# Agenda\n- one"
+        let russian = MeetingTranscriptExporter.markdown(for: source, language: .russian)
+        XCTAssertTrue(russian.contains("## Заметки\n\n# Agenda\n- one\n\n## Расшифровка\n"), russian)
+        XCTAssertFalse(russian.contains("## Notes"))
+        XCTAssertFalse(russian.contains("## Transcript"))
+        // The Local API and the command-line tool pass no language.
+        XCTAssertTrue(MeetingTranscriptExporter.markdown(for: source).contains("## Notes\n\n# Agenda\n- one\n\n## Transcript\n"))
+    }
+
+    @MainActor
+    func testAPlaybackFailureHasARussianText() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("playback-failure-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let playback = MeetingSegmentPlayback(store: MeetingSessionStore(rootDirectory: root))
+        playback.toggle(sessionID: UUID(), segmentID: UUID())
+        for _ in 0..<150 where playback.errorMessage == nil { try await Task.sleep(for: .milliseconds(20)) }
+        for message in try [XCTUnwrap(playback.errorMessage), "This audio chunk could not be played."] {
+            XCTAssertNotEqual(AppLocalization.text(message, language: .russian, bundle: .main), message)
+        }
+    }
+
     func testEqualStartTimesUseTheSameStableOrderInEveryReadingSurface() async throws {
         var source = self.session()
         source.transcriptSegments = Array(source.transcriptSegments.prefix(2))
@@ -375,6 +398,8 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
             NSApplication.shared.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
             let content = AdaptiveAppTheme(accent: SettingsStore.shared.accentColor) {
                 MeetingResultCanvas(session: source, isQuiescent: true, canUndo: false,
+                    // A preview never saves notes; the source session stays unchanged.
+                    notes: MeetingNotesModel { _, _ in throw CancellationError() },
                     onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in },
                     onReassignSegments: { _, _ in }, onEditTranscriptSegment: { _, _, _ in nil },
                     onNameUnknownSegment: { _, _ in }, onUndo: { false }, onRenameSession: { _ in },
@@ -460,6 +485,8 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
                 session: source,
                 isQuiescent: true,
                 canUndo: false,
+                // A preview never saves notes; the source session stays unchanged.
+                notes: MeetingNotesModel { _, _ in throw CancellationError() },
                 onCopyTranscript: { _, _ in },
                 onExportTranscript: { _, _, _ in },
                 onReassignSegments: { _, _ in },

@@ -106,15 +106,12 @@ final class MobileRecordingScreenAwakeTests: XCTestCase {
 
         _ = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
         XCTAssertTrue(fixture.coordinator.isRecording)
-        try await settle()
-        guard case .unavailable = fixture.coordinator.liveTranscript.availability else {
-            return XCTFail("No caption has been published yet")
-        }
-        XCTAssertFalse(timer.disabled, "Recording alone must not keep the screen on")
-
-        try await fixture.processing.publish("Synthetic live caption")
+        // A streaming recording listens from its first sample: the wait for the first word is not a missing caption.
         XCTAssertEqual(fixture.coordinator.liveTranscript.availability, .available)
         try await waitUntil { timer.disabled }
+        try await fixture.processing.publish("Synthetic live caption")
+        try await settle()
+        XCTAssertEqual(timer.writes, [true], "The first word changes nothing")
 
         host.model.showsTranscript = false
         try await waitUntil { !timer.disabled }
@@ -133,7 +130,7 @@ final class MobileRecordingScreenAwakeTests: XCTestCase {
         }
         XCTAssertTrue(fixture.coordinator.isRecording)
         try await waitUntil { !timer.disabled }
-        XCTAssertEqual(timer.writes, [true, false, true, false, true, false])
+        XCTAssertEqual(timer.writes, [true, false, true, false, true, false], "Recording alone must not keep the screen on")
 
         _ = try await fixture.coordinator.stopAndTranscribe()
         try await settle()
@@ -230,8 +227,8 @@ final class MobileRecordingScreenAwakeTests: XCTestCase {
     }
 
     /// The production recording screen inside the root, which maps a concealed session to a hidden
-    /// transcript: no hold while recording without captions, a hold after the first caption, a
-    /// release when the profile conceals the session and when capture ends.
+    /// transcript: a hold while captions run, a release when the profile conceals the session and
+    /// when capture ends.
     func testMeetingRootHoldsTheDisplayOnlyWhileItShowsCaptions() async throws {
         #if !targetEnvironment(simulator)
         throw XCTSkip("The synthetic recording window belongs on a task-owned simulator")
@@ -250,12 +247,9 @@ final class MobileRecordingScreenAwakeTests: XCTestCase {
         _ = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
         let host = try RootWindow(fixture: fixture, registry: timer.registry)
         defer { host.close() }
-        try await settle()
         XCTAssertTrue(fixture.coordinator.isRecording)
-        XCTAssertFalse(timer.disabled, "Recording without captions leaves the screen to the system")
-
-        try await fixture.processing.publish("Synthetic live caption")
         try await waitUntil { timer.disabled }
+        try await fixture.processing.publish("Synthetic live caption")
 
         // A profile switch conceals the session; the root hides its transcript on its next update.
         PrivateProfileStorage.conceal(generation: UUID())

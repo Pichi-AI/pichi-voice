@@ -1,9 +1,10 @@
 import Combine
 import SwiftUI
 
-/// The recording screen keeps the display on only while it shows live captions. Background
-/// audio keeps capture running with the screen off, so a recording without captions, with a
-/// concealed transcript, in the background or after it ends leaves the idle timer to the system.
+/// The recording screen keeps the display on only while it shows live captions, which a streaming
+/// recording does from its start, before the first word. Background audio keeps capture running
+/// with the screen off, so a recording without captions, with a concealed transcript, in the
+/// background or after it ends leaves the idle timer to the system.
 @MainActor
 final class MobileRecordingScreenAwake: ObservableObject {
     struct Inputs: Equatable {

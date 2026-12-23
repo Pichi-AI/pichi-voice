@@ -1,8 +1,4 @@
 import SwiftUI
-#if os(iOS)
-import UIKit
-
-#endif
 
 /// Presentation only. Timed word-sized rows flow together without changing their source,
 /// text, IDs or the canonical transcript. Boundaries depend on committed preceding text,
@@ -178,22 +174,6 @@ extension MeetingLiveBubbleScrollList {
                         }
                         Color.clear.frame(height: 1).id(self.bottomAnchor).accessibilityHidden(true)
                     }
-                    .background {
-                        if #available(iOS 18, macOS 15, *) {
-                            EmptyView()
-                        } else {
-                            GeometryReader { geometry in
-                                Color.clear.preference(
-                                    key: MeetingCaptionScrollTracking.GeometryKey.self,
-                                    value: .init(contentBottom: geometry.frame(in: .named(self.scrollViewport)).maxY,
-                                                 contentHeight: geometry.size.height,
-                                                 contentOffset: -geometry.frame(in: .named(self.scrollViewport)).minY)
-                                )
-                            }
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                        }
-                    }
                 }
                 .task(id: self.presentationKey) {
                     do {
@@ -207,7 +187,7 @@ extension MeetingLiveBubbleScrollList {
                 .accessibilityIdentifier("meeting.liveTranscript.viewport")
                 .animation(self.documentStyle || self.reduceMotion ? nil : .easeInOut(duration: 0.2), value: insertionKey)
                 .modifier(MeetingCaptionScrollTracking(
-                    viewport: self.scrollViewport, isPinnedToBottom: self.$isPinnedToBottom,
+                    isPinnedToBottom: self.$isPinnedToBottom,
                     onLayoutChange: { self.scrollToBottomIfPinned(proxy: proxy) }
                 ))
                 .onChange(of: self.renderedParagraphRevision) {
@@ -256,47 +236,31 @@ extension MeetingLiveBubbleScrollList {
         }
     }
 }
-#endif
 
-/// iOS 17 has no scroll-geometry callback. This adapter measures the same scroll viewport
-/// through preferences; rendering, IDs, follow actions and transcript ownership remain shared.
+/// Follows new captions until the reader scrolls toward earlier text, and again once they return to the end.
 struct MeetingCaptionScrollTracking: ViewModifier {
-    let viewport: Namespace.ID
     @Binding var isPinnedToBottom: Bool
     let onLayoutChange: () -> Void
     @State private var isUserScrolling = false
-    @State private var isDraggingUp = false
-    @State private var previousGeometry: Geometry?
-
-    private var accessibilityOffsetIntent: Bool {
-        #if os(iOS)
-        UIAccessibility.isVoiceOverRunning
-        #else
-        false
-        #endif
-    }
 
     nonisolated struct Geometry: Equatable, Sendable {
-        var contentBottom: CGFloat? = nil
-        var viewportHeight: CGFloat? = nil
-        var viewportWidth: CGFloat? = nil
-        var contentHeight: CGFloat? = nil
-        var contentOffset: CGFloat? = nil
+        let contentBottom: CGFloat
+        let viewportHeight: CGFloat
+        var viewportWidth: CGFloat = 0
+        let contentHeight: CGFloat
+        let contentOffset: CGFloat
 
         var isPinnedToBottom: Bool? {
-            guard let contentBottom, let viewportHeight,
-                  contentBottom.isFinite, viewportHeight.isFinite, viewportHeight > 0 else { return nil }
+            guard contentBottom.isFinite, viewportHeight.isFinite, viewportHeight > 0 else { return nil }
             return contentBottom <= viewportHeight + 4
         }
 
         func offsetChanged(from previous: Self) -> Bool {
-            guard let contentOffset, let oldOffset = previous.contentOffset else { return false }
-            return abs(contentOffset - oldOffset) > 0.5
+            abs(contentOffset - previous.contentOffset) > 0.5
         }
 
         func movedTowardEarlierText(from previous: Self) -> Bool {
-            guard let contentOffset, let oldOffset = previous.contentOffset else { return false }
-            return contentOffset < oldOffset - 0.5
+            contentOffset < previous.contentOffset - 0.5
         }
 
         func layoutChanged(from previous: Self) -> Bool {
@@ -307,36 +271,11 @@ struct MeetingCaptionScrollTracking: ViewModifier {
             viewportHeight != previous.viewportHeight || viewportWidth != previous.viewportWidth
         }
 
-        func fallbackFollowPreference(after previous: Self, currentlyFollowing: Bool,
-                                      upwardDrag: Bool, accessibilityOffsetIntent: Bool = false) -> Bool {
-            // On iOS 17 a LazyVStack/TextKit layout correction can move the offset
-            // after its height preference has settled. Offset-only movement therefore
-            // does not establish user intent. The actual drag latches reading mode;
-            // momentum retains that choice, and reaching the end resumes following.
-            // Preserve the prior semantic-scroll behavior for VoiceOver without
-            // replacing its native scroll action. Its layout ambiguity remains;
-            // ordinary touch must not infer a gesture from that ambiguity.
-            let clampedToBottom: Bool
-            if let contentHeight, let viewportHeight, let contentOffset,
-               let previousOffset = previous.contentOffset {
-                let bottomOffset = max(0, contentHeight - viewportHeight)
-                clampedToBottom = previousOffset > bottomOffset + 0.5 && abs(contentOffset - bottomOffset) < 2
-            } else { clampedToBottom = false }
-            let semanticMotion = accessibilityOffsetIntent && !layoutChanged(from: previous) && !clampedToBottom
-            return followPreference(after: previous, currentlyFollowing: currentlyFollowing,
-                userIsScrolling: upwardDrag || semanticMotion, upwardDrag: upwardDrag)
-        }
-
-        func followPreference(after previous: Self, currentlyFollowing: Bool,
-                              userIsScrolling: Bool, upwardDrag: Bool = false) -> Bool {
+        func followPreference(after previous: Self, currentlyFollowing: Bool, userIsScrolling: Bool) -> Bool {
             guard let nearBottom = isPinnedToBottom else { return currentlyFollowing }
-            let crossedDuringGrowth: Bool
-            if viewportHeight == previous.viewportHeight,
-               let offset = contentOffset, let oldOffset = previous.contentOffset,
-               let height = contentHeight, let oldHeight = previous.contentHeight,
-               offset.isFinite, oldOffset.isFinite, height.isFinite, oldHeight.isFinite {
-                crossedDuringGrowth = offset - oldOffset > max(0, height - oldHeight) + 0.5
-            } else { crossedDuringGrowth = false }
+            let crossedDuringGrowth = viewportHeight == previous.viewportHeight
+                && [contentOffset, previous.contentOffset, contentHeight, previous.contentHeight].allSatisfy(\.isFinite)
+                && contentOffset - previous.contentOffset > max(0, contentHeight - previous.contentHeight) + 0.5
             // Reaching the end is a position, not a scroll phase. SwiftUI may publish the
             // final kinetic offset after the phase has already become idle. Once reached,
             // rubber-band recoil moves toward earlier offsets while still at the end;
@@ -350,16 +289,8 @@ struct MeetingCaptionScrollTracking: ViewModifier {
             guard userIsScrolling, offsetChanged(from: previous) else { return currentlyFollowing }
             // Actual upward movement wins over a simultaneous caption wrap or rotation.
             // Layout changes alone cannot pause following because no user scroll is active.
-            if let contentHeight, let viewportHeight, contentHeight > viewportHeight + 1,
-               movedTowardEarlierText(from: previous) { return false }
+            if contentHeight > viewportHeight + 1, movedTowardEarlierText(from: previous) { return false }
             guard !layoutChanged(from: previous) else { return currentlyFollowing }
-            if upwardDrag {
-                // A finger gesture may belong to the outer recording view or bounce a short
-                // document. Pause only when older text in this viewport actually moves.
-                if let contentHeight, let viewportHeight, contentHeight > viewportHeight + 1,
-                   movedTowardEarlierText(from: previous) { return false }
-                return currentlyFollowing
-            }
             // The latest-button animation moves downward through older positions. It must
             // not suspend its own follow choice before reaching the bottom.
             if !currentlyFollowing {
@@ -370,81 +301,28 @@ struct MeetingCaptionScrollTracking: ViewModifier {
         }
     }
 
-    struct GeometryKey: PreferenceKey {
-        static let defaultValue = Geometry()
-        static func reduce(value: inout Geometry, nextValue: () -> Geometry) {
-            let next = nextValue()
-            if let bottom = next.contentBottom { value.contentBottom = bottom }
-            if let height = next.viewportHeight { value.viewportHeight = height }
-            if let width = next.viewportWidth { value.viewportWidth = width }
-            if let height = next.contentHeight { value.contentHeight = height }
-            if let offset = next.contentOffset { value.contentOffset = offset }
-        }
-    }
-
-    @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 18, macOS 15, *) {
-            content
-                .onScrollPhaseChange { _, phase in
-                    self.isUserScrolling = phase == .interacting || phase == .decelerating
-                }
-                .onScrollGeometryChange(for: Geometry.self) { geometry in
-                    .init(contentBottom: geometry.contentSize.height - geometry.visibleRect.minY,
-                          viewportHeight: geometry.visibleRect.height, viewportWidth: geometry.visibleRect.width,
-                          contentHeight: geometry.contentSize.height,
-                          contentOffset: geometry.contentOffset.y)
-                } action: { previous, current in
-                    let following = current.followPreference(after: previous,
-                        currentlyFollowing: self.isPinnedToBottom, userIsScrolling: self.isUserScrolling)
-                    if following != self.isPinnedToBottom { self.isPinnedToBottom = following }
-                    // Lazy realization can change estimated document height while browsing
-                    // older paragraphs. Content updates have their own rendered revision;
-                    // only a viewport resize warrants an independent layout follow request.
-                    if current.viewportChanged(from: previous) { self.onLayoutChange() }
-                }
-        } else {
-            content
-                .coordinateSpace(name: self.viewport)
-                .background {
-                    GeometryReader { geometry in
-                        Color.clear.preference(key: GeometryKey.self,
-                            value: .init(viewportHeight: geometry.size.height, viewportWidth: geometry.size.width))
-                    }
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                }
-                .onPreferenceChange(GeometryKey.self) { geometry in
-                    defer { self.previousGeometry = geometry }
-                    if let previous = self.previousGeometry {
-                        // Geometry observes position, while the drag below owns the
-                        // decision to pause. Layout corrections must not become gestures.
-                        let wasFollowing = self.isPinnedToBottom
-                        self.isPinnedToBottom = geometry.fallbackFollowPreference(after: previous,
-                            currentlyFollowing: self.isPinnedToBottom,
-                            upwardDrag: self.isDraggingUp,
-                            accessibilityOffsetIntent: self.accessibilityOffsetIntent)
-                        if wasFollowing != self.isPinnedToBottom {
-                            DebugLogger.shared.debug("following=\(self.isPinnedToBottom) upwardDrag=\(self.isDraggingUp) layoutChanged=\(geometry.layoutChanged(from: previous)) offset=\(geometry.contentOffset ?? 0) previousOffset=\(previous.contentOffset ?? 0) height=\(geometry.contentHeight ?? 0)", source: "MeetingCaptionScroll")
-                        }
-                        if geometry.viewportChanged(from: previous) { self.onLayoutChange() }
-                    }
-                }
-                .simultaneousGesture(DragGesture(minimumDistance: 2)
-                    .onChanged { value in
-                        self.isDraggingUp = value.translation.height > 2
-                        // Latch manual reading before the next layout preference or queued
-                        // auto-follow callback can move the same viewport back to the tail.
-                        if self.isDraggingUp,
-                           let geometry = self.previousGeometry,
-                           let height = geometry.contentHeight, let viewport = geometry.viewportHeight,
-                           height > viewport + 1 {
-                            self.isPinnedToBottom = false
-                        }
-                    }
-                    .onEnded { _ in self.isDraggingUp = false })
-        }
+    func body(content: Content) -> some View {
+        content
+            .onScrollPhaseChange { _, phase in
+                self.isUserScrolling = phase == .interacting || phase == .decelerating
+            }
+            .onScrollGeometryChange(for: Geometry.self) { geometry in
+                .init(contentBottom: geometry.contentSize.height - geometry.visibleRect.minY,
+                      viewportHeight: geometry.visibleRect.height, viewportWidth: geometry.visibleRect.width,
+                      contentHeight: geometry.contentSize.height,
+                      contentOffset: geometry.contentOffset.y)
+            } action: { previous, current in
+                let following = current.followPreference(after: previous,
+                    currentlyFollowing: self.isPinnedToBottom, userIsScrolling: self.isUserScrolling)
+                if following != self.isPinnedToBottom { self.isPinnedToBottom = following }
+                // Lazy realization can change estimated document height while browsing
+                // older paragraphs. Content updates have their own rendered revision;
+                // only a viewport resize warrants an independent layout follow request.
+                if current.viewportChanged(from: previous) { self.onLayoutChange() }
+            }
     }
 }
+#endif
 
 // Like bubble rows, unchanged paragraphs should not rebuild their attributed
 // text when only microphone health or pending capture feedback changes.

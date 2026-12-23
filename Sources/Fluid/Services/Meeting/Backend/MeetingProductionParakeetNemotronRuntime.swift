@@ -46,7 +46,7 @@ nonisolated enum MeetingParakeetNemotronRuntimeError: LocalizedError, Equatable 
 /// Buffered providers decode each growing prefix again. Keep optional observations only
 /// while the measured whole window leaves headroom for the next captured audio window.
 /// Scalar scheduling state contains no audio/text and resets with the frozen attempt identity.
-nonisolated struct MeetingPCMPreviewPacing: Sendable {
+nonisolated struct MeetingPCMPreviewPacing {
     private(set) var permitsIntermediateObservations = true
 
     static func shouldInfer(hasNewPCM: Bool, isFinal: Bool, permitsIntermediateObservations: Bool) -> Bool {
@@ -249,24 +249,25 @@ final nonisolated class MeetingRetainedDiarizationScope: Sendable {
 /// transcript exists until the normal meeting controller consumes this exact pair.
 private final nonisolated class MeetingIdleParakeetNemotronResources: MeetingIdlePreparedResource, @unchecked Sendable {
     let configuration: MeetingFinalProcessingConfiguration
-    let artifact: MeetingNemotronModelArtifact
+    /// Absent together when the recording requests no speaker labels.
+    let artifact: MeetingNemotronModelArtifact?
     let asr: MeetingASRPreparedProvider
-    let speakerScope: MeetingRetainedDiarizationScope
+    let speakerScope: MeetingRetainedDiarizationScope?
     var configurationIdentity: String { self.configuration.identityFingerprint }
     private let lock = NSLock()
     private var adopted = false
     private var claimed = false
     private var closed = false
 
-    init(configuration: MeetingFinalProcessingConfiguration, artifact: MeetingNemotronModelArtifact,
-         asr: MeetingASRPreparedProvider, speakerScope: MeetingRetainedDiarizationScope) {
+    init(configuration: MeetingFinalProcessingConfiguration, artifact: MeetingNemotronModelArtifact?,
+         asr: MeetingASRPreparedProvider, speakerScope: MeetingRetainedDiarizationScope?) {
         self.configuration = configuration
         self.artifact = artifact
         self.asr = asr
         self.speakerScope = speakerScope
     }
 
-    func adopt(configuration: MeetingFinalProcessingConfiguration, artifact: MeetingNemotronModelArtifact) throws {
+    func adopt(configuration: MeetingFinalProcessingConfiguration, artifact: MeetingNemotronModelArtifact?) throws {
         try self.lock.withLock {
             guard !self.closed, !self.adopted, !self.claimed,
                   self.configuration == configuration, self.artifact == artifact else {
@@ -276,7 +277,7 @@ private final nonisolated class MeetingIdleParakeetNemotronResources: MeetingIdl
         }
     }
 
-    func claim(configuration: MeetingFinalProcessingConfiguration, artifact: MeetingNemotronModelArtifact) throws {
+    func claim(configuration: MeetingFinalProcessingConfiguration, artifact: MeetingNemotronModelArtifact?) throws {
         try self.lock.withLock {
             guard !self.closed, self.adopted, !self.claimed,
                   self.configuration == configuration, self.artifact == artifact else {
@@ -288,7 +289,7 @@ private final nonisolated class MeetingIdleParakeetNemotronResources: MeetingIdl
 
     func cleanup() async {
         self.lock.withLock { self.closed = true }
-        await self.speakerScope.cleanup()
+        await self.speakerScope?.cleanup()
         await self.asr.cleanup()
     }
 }
@@ -298,7 +299,7 @@ private final nonisolated class MeetingIdleNativeResourceSlot: @unchecked Sendab
     private var resource: MeetingIdleParakeetNemotronResources?
 
     func adopt(_ resource: MeetingIdleParakeetNemotronResources, configuration: MeetingFinalProcessingConfiguration,
-               artifact: MeetingNemotronModelArtifact) throws {
+               artifact: MeetingNemotronModelArtifact?) throws {
         try self.lock.withLock {
             guard self.resource == nil else { throw MeetingModelResidencyError.busy }
             try resource.adopt(configuration: configuration, artifact: artifact)
@@ -335,7 +336,7 @@ private final nonisolated class NemotronDiarizerFactory: MeetingNemotronDiarizer
         // Retain only enough raw probabilities for post-processing context. Final speaker
         // intervals remain available for whole-recording assignment; model cache stays fixed.
         var timelineConfig = DiarizerTimelineConfig.sortformerDefault
-        timelineConfig.maxStoredFrames = 4_096
+        timelineConfig.maxStoredFrames = 4096
         let diarizer = SortformerDiarizer(config: self.config, timelineConfig: timelineConfig)
         diarizer.initialize(models: self.models)
         self.lock.withLock { self.created.append(diarizer) }
@@ -355,7 +356,7 @@ private final nonisolated class NemotronDiarizerFactory: MeetingNemotronDiarizer
 }
 
 private nonisolated struct NemotronDiarizerSession: MeetingNemotronDiarizerSession, @unchecked Sendable {
-    // The diarizer is used strictly serially: one epoch, one caller, one call.
+    /// The diarizer is used strictly serially: one epoch, one caller, one call.
     let diarizer: SortformerDiarizer
 
     func diarize(source: any MeetingPCMReplaySource) async throws -> [MeetingNemotronSpeakerSegment] {
@@ -481,6 +482,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
         self.voiceModelDirectory = voiceModelDirectory ?? MeetingSpeakerVoiceModelArtifacts.packageURL()
         self.usesDefaultVoiceModelDirectory = voiceModelDirectory == nil
     }
+
     func preparePCMResources(attemptID: UUID, configuration: MeetingFinalProcessingConfiguration) async throws {
         try Task.checkCancellation()
         _ = try MeetingProviderOptions.resolve(configuration)
@@ -528,10 +530,22 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
     func prepareIdleResources(configuration: MeetingFinalProcessingConfiguration) async throws -> (any MeetingIdlePreparedResource)? {
         #if arch(arm64)
         try Task.checkCancellation()
-        guard configuration.speakerLabelsEnabled, configuration.effectiveSpeakerProcessingMode == .streaming,
+        guard configuration.effectiveSpeakerProcessingMode == .streaming,
               await self.asrServiceProvider().supportsPreparedProviderAdoption else { return nil }
         DebugLogger.shared.info("idle_preparation=started resources=streaming", source: "MeetingPCMRuntime")
         _ = try MeetingProviderOptions.resolve(configuration)
+        // Without speaker labels only speech is kept ready; no speaker model is located.
+        guard configuration.speakerLabelsEnabled else {
+            guard let asr = try await Self.prepareIdleASR(configuration: configuration) else { return nil }
+            let resources = MeetingIdleParakeetNemotronResources(configuration: configuration, artifact: nil,
+                asr: asr, speakerScope: nil)
+            do { try Task.checkCancellation() } catch {
+                await resources.cleanup()
+                throw error
+            }
+            DebugLogger.shared.info("idle_preparation=ready resources=speech", source: "MeetingPCMRuntime")
+            return resources
+        }
         let artifact = try self.modelLocator.locate()
         try Self.validateStreamingSelection(artifact: artifact, configuration: configuration)
         guard let asr = try await Self.prepareIdleASR(configuration: configuration) else { return nil }
@@ -602,12 +616,16 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
         guard let resources = resource as? MeetingIdleParakeetNemotronResources else {
             throw MeetingModelResidencyError.unsupportedProvider
         }
-        let artifact = try self.modelLocator.locate()
-        try Self.validateStreamingSelection(artifact: artifact, configuration: configuration)
-        guard try self.modelLocator.recheck(artifact) == artifact else {
-            throw MeetingNemotronModelReadinessError.artifactChanged(path: artifact.packageURL.path)
+        var artifact: MeetingNemotronModelArtifact?
+        if configuration.speakerLabelsEnabled {
+            let located = try self.modelLocator.locate()
+            try Self.validateStreamingSelection(artifact: located, configuration: configuration)
+            guard try self.modelLocator.recheck(located) == located else {
+                throw MeetingNemotronModelReadinessError.artifactChanged(path: located.packageURL.path)
+            }
+            try await resources.speakerScope?.waitUntilReady()
+            artifact = located
         }
-        try await resources.speakerScope.waitUntilReady()
         try Task.checkCancellation()
         try self.idleResources.adopt(resources, configuration: configuration, artifact: artifact)
         DebugLogger.shared.info("idle_preparation=adopted resources=streaming", source: "MeetingPCMRuntime")
@@ -665,30 +683,35 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
             throw MeetingPCMInputError.unsupportedRuntime
         }
         _ = try MeetingProviderOptions.resolve(configuration)
-        guard let artifact = try self.pcmIdentityState.pinnedArtifact(
-            attemptID: attemptID, configuration: configuration.identityFingerprint) else {
+        // The preparation pin is required either way. It holds a speaker artifact exactly when
+        // the attempt requests speaker labels.
+        let artifact = try self.pcmIdentityState.pinnedArtifact(
+            attemptID: attemptID, configuration: configuration.identityFingerprint)
+        guard (artifact != nil) == configuration.speakerLabelsEnabled,
+              configuration.effectiveSpeakerProcessingMode == .streaming else {
             throw MeetingModelResidencyError.staleGrant
         }
-        try Self.validateStreamingSelection(artifact: artifact, configuration: configuration)
+        if let artifact { try Self.validateStreamingSelection(artifact: artifact, configuration: configuration) }
         _ = try self.pcmIdentityState.begin(attemptID: attemptID)
         defer { self.pcmIdentityState.end() }
         let ownerEvidence = Dictionary(uniqueKeysWithValues: trackIDs.map { ($0, StreamingOwnerEvidenceBox()) })
         // The single-source path retains its established call ordering. Multiple source
         // adapters share only installed weights and this native admission, never cursors.
         let inferenceGate = trackIDs.count > 1 ? MeetingStreamingInferenceGate() : nil
-        let adaptiveOwnerEvidence = artifact.profile.usesAdaptiveStreamingOwnerEvidence(
-            implementationFingerprint: configuration.diarizationFingerprint)
-        let ownerPolicy: MeetingOwnerVoiceVerifier.Policy = artifact.profile.requiresFullStreamingOwnerEvidence(
-            implementationFingerprint: configuration.diarizationFingerprint) ? .streamingV4
+        let profile = artifact?.profile
+        let fingerprint = configuration.diarizationFingerprint
+        let adaptiveOwnerEvidence = profile?.usesAdaptiveStreamingOwnerEvidence(
+            implementationFingerprint: fingerprint) ?? false
+        let ownerPolicy: MeetingOwnerVoiceVerifier.Policy = profile?.requiresFullStreamingOwnerEvidence(
+            implementationFingerprint: fingerprint) == true ? .streamingV4
             : adaptiveOwnerEvidence ? .streamingV2 : .legacy
         let collectOwnerEvidence = self.ownerVoiceProfileSnapshot != nil
-            && artifact.profile.verifiesStreamingOwner(implementationFingerprint: configuration.diarizationFingerprint)
-        let liveOwnerVerification = artifact.profile.verifiesLiveStreamingOwner(
-            implementationFingerprint: configuration.diarizationFingerprint)
-        let preserveOwnerCadenceAtEOF = artifact.profile.preservesStreamingOwnerCadenceAtEOF(
-            implementationFingerprint: configuration.diarizationFingerprint)
-        let preserveOwnerEvidenceOnInconclusiveRefresh = artifact.profile.preservesStreamingOwnerEvidenceOnInconclusiveRefresh(
-            implementationFingerprint: configuration.diarizationFingerprint)
+            && profile?.verifiesStreamingOwner(implementationFingerprint: fingerprint) == true
+        let liveOwnerVerification = profile?.verifiesLiveStreamingOwner(implementationFingerprint: fingerprint) ?? false
+        let preserveOwnerCadenceAtEOF = profile?.preservesStreamingOwnerCadenceAtEOF(
+            implementationFingerprint: fingerprint) ?? false
+        let preserveOwnerEvidenceOnInconclusiveRefresh = profile?.preservesStreamingOwnerEvidenceOnInconclusiveRefresh(
+            implementationFingerprint: fingerprint) ?? false
         let idleResources = self.takeIdleResources()
         do {
             try idleResources?.claim(configuration: configuration, artifact: artifact)
@@ -724,7 +747,9 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                         // body must have joined all commands, including an empty source's EOF.
                         for trackID in trackIDs { try sessions[trackID]?.requireFinished() }
                         if !liveOwnerVerification {
-                            for trackID in trackIDs { ownerEvidence[trackID]?.set(try sessions[trackID]?.ownerEvidence()) }
+                            for trackID in trackIDs {
+                                try ownerEvidence[trackID]?.set(sessions[trackID]?.ownerEvidence())
+                            }
                         }
                     } catch {
                         for trackID in trackIDs { await sessions[trackID]?.cleanup() }
@@ -733,10 +758,12 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                     for trackID in trackIDs { await sessions[trackID]?.cleanup() }
                     return MeetingNemotronPhaseResult()
                 }
-                if let idleResources {
-                    _ = try await idleResources.speakerScope.withFactory(consume)
-                } else {
+                if let speakerScope = idleResources?.speakerScope {
+                    _ = try await speakerScope.withFactory(consume)
+                } else if let artifact {
                     _ = try await self.withNemotronDiarization(artifact: artifact, consume)
+                } else {
+                    _ = try await consume(MeetingSpeakerFreeDiarizerFactory())
                 }
                 return MeetingParakeetPhaseResult()
             }
@@ -793,7 +820,8 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
         preview: (@Sendable (MeetingPCMTranscriptBatch) async throws -> Void)?
     ) async throws -> MeetingPCMTranscriptBatch {
         guard !samples.isEmpty, samples.count <= 320_000, samples.allSatisfy(\.isFinite),
-              offset.isFinite, offset >= 0, offset <= 31_536_000 else {
+              offset.isFinite, offset >= 0, offset <= 31_536_000
+        else {
             throw MeetingParakeetNemotronRuntimeError.invalidPCMWindow
         }
         _ = try MeetingProviderOptions.resolve(configuration)
@@ -860,9 +888,11 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                 }
                 DebugLogger.shared.info("progressive_coverage offset=\(offset) coveredFrames=\(output.sampleCount) physicalFrames=\(physicalSampleCount) complete=\(batch.isComplete)", source: "MeetingPCMRuntime")
                 let computeSeconds = timing.computeSeconds
-                self.pcmIdentityState.recordCompute(computeSeconds: computeSeconds,
-                    audioSeconds: Double(physicalSampleCount) / 16_000)
-                let computeMS = Int64(min(86_400, computeSeconds) * 1_000)
+                self.pcmIdentityState.recordCompute(
+                    computeSeconds: computeSeconds,
+                    audioSeconds: Double(physicalSampleCount) / 16_000
+                )
+                let computeMS = Int64(min(86_400, computeSeconds) * 1000)
                 DebugLogger.shared.info("preview_headroom computeMS=\(computeMS) physicalFrames=\(physicalSampleCount) intermediate=\(permitsIntermediateObservations)", source: "MeetingPCMRuntime")
                 return batch
             }
@@ -962,18 +992,35 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                 }
                 try Task.checkCancellation()
                 inferredSampleCount = samples.count
-                let observed = MeetingParakeetEpochOutput(epochID: epoch, text: recognized.result.text,
-                    words: recognized.words, segmentTimings: recognized.result.segmentTimings,
-                    sampleRate: 16_000, sampleCount: samples.count, spanSamples: [])
-                MeetingTimelineTrace.shared?.record("asr_hypothesis", fields: ["attemptID": attemptID.uuidString,
-                    "windowOrdinal": String(epoch.ordinal), "inferenceID": inferenceID,
-                    "sourceOffsetSample": String(Int((offset * 16_000).rounded())), "sampleCount": String(samples.count),
-                    "sealed": String(update.isFinal), "skippedConfidentNonSpeech": String(skippedNonSpeech),
-                    "wallMilliseconds": String((ProcessInfo.processInfo.systemUptime - inferenceStarted) * 1_000),
-                    "confidence": String(recognized.result.confidence),
-                    "acceptedByPrefixPolicy": String(!observed.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || output == nil || output?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true)],
-                    text: observed.text, words: observed.words.map { .init(text: $0.text, start: $0.start, end: $0.end) })
+                let observed = MeetingParakeetEpochOutput(
+                    epochID: epoch,
+                    text: recognized.result.text,
+                    words: recognized.words,
+                    segmentTimings: recognized.result.segmentTimings,
+                    sampleRate: 16_000,
+                    sampleCount: samples.count,
+                    spanSamples: []
+                )
+                MeetingTimelineTrace.shared?.record(
+                    "asr_hypothesis",
+                    fields: [
+                        "attemptID": attemptID.uuidString,
+                        "windowOrdinal": String(epoch.ordinal),
+                        "inferenceID": inferenceID,
+                        "sourceOffsetSample": String(Int((offset * 16_000).rounded())),
+                        "sampleCount": String(samples.count),
+                        "sealed": String(update.isFinal),
+                        "skippedConfidentNonSpeech": String(skippedNonSpeech),
+                        "wallMilliseconds": String((ProcessInfo.processInfo.systemUptime - inferenceStarted) * 1000),
+                        "confidence": String(recognized.result.confidence),
+                        "acceptedByPrefixPolicy": String(
+                            !observed.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                || output == nil || output?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true
+                        ),
+                    ],
+                    text: observed.text,
+                    words: observed.words.map { .init(text: $0.text, start: $0.start, end: $0.end) }
+                )
                 // An empty observation can be silence or a provider's rejected
                 // hypothesis. Neither invalidates speech already accepted for
                 // a shorter prefix. Keep its original coverage and timings.
@@ -1223,8 +1270,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
             // CoreML errors remain errors; this route never substitutes legacy weights.
             let configuration = MLModelConfiguration()
             configuration.computeUnits = artifact.profile.computePreference == .cpuOnly ? .cpuOnly
-                : MeetingFast32ComputePolicy.diagnosticUnits(
-                    preferred: MeetingFast32ComputePolicy.preferredUnits, environment: ProcessInfo.processInfo.environment)
+                : MeetingFast32ComputePolicy.preferredUnits
             let computeName = configuration.computeUnits == .cpuOnly ? "cpuOnly"
                 : configuration.computeUnits == .cpuAndNeuralEngine ? "cpuAndNeuralEngine" : "cpuAndGPU"
             DebugLogger.shared.log("[meeting/pcm] model=\(artifact.profile.rawValue) computeUnits=\(computeName)", source: "MeetingPCMRuntime")
@@ -1251,18 +1297,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
             })
             defer { factory.cleanup() }
             try Task.checkCancellation()
-            let result = try await body(factory)
-            if MeetingCoreMLComputeDiagnostics.enabled {
-                // Inspect after inference so plan specialization cannot warm the measured
-                // model load or predictions. Its memory and wall time are diagnostic overhead.
-                factory.cleanup()
-                try Task.checkCancellation()
-                let began = MeetingPCMRuntimeDiagnostics.begin(.computePlan)
-                await MeetingCoreMLComputeDiagnostics.logPlan(for: compiledURL, configuration: configuration, role: .diarizer)
-                MeetingPCMRuntimeDiagnostics.completed(.computePlan, since: began)
-                try Task.checkCancellation()
-            }
-            return result
+            return try await body(factory)
         }
         // The checkpoint's trained cache settings: one silence frame per speaker, filled with its
         // learned silence embedding. Anything else splits one voice across several slots.
@@ -1345,7 +1380,10 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
 /// validation and cancellation; the wrapped source retains all audio/cache ownership.
 private nonisolated struct MeetingProfiledPCMReplaySource: MeetingPCMReplaySource {
     let wrapping: any MeetingPCMReplaySource
-    var totalSampleCount: Int { wrapping.totalSampleCount }
+    var totalSampleCount: Int {
+        self.wrapping.totalSampleCount
+    }
+
     func readSamples(in range: Range<Int>) async throws -> [Float] {
         let began = MeetingPCMRuntimeDiagnostics.begin(.replayRead)
         var succeeded = false

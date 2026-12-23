@@ -67,21 +67,25 @@ final class MobileRequiredResources: ObservableObject {
     enum Phase: Equatable { case idle, speechActivity, speakers, speakerVoice, ready, failed(String) }
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var modelID: String?
-    private var operation: (id: UUID, modelID: String, task: Task<Void, Never>)?
+    private var operation: (id: UUID, modelID: String, includesSpeakers: Bool, task: Task<Void, Never>)?
+    private var preparedSpeakers = false
     private var waiters: [UUID: CheckedContinuation<Void, Error>] = [:]
     private var progressObservers: Set<AnyCancellable> = []
     private let speech: MeetingSpeechActivityResources
     private let prepareSpeech: () async throws -> Void
     private let voiceStore: MeetingDiarizationModelStore
     private let speakerStore: @MainActor (String) -> MeetingDiarizationModelStore?
+    private let speakerLabelsEnabled: @MainActor () -> Bool
 
     init(speech: MeetingSpeechActivityResources = .shared,
          prepareSpeech: (() async throws -> Void)? = nil,
          voiceStore: MeetingDiarizationModelStore = .shared,
          speakerStore: @escaping @MainActor (String) -> MeetingDiarizationModelStore? = {
              PichiMeetingProviderFactory.speakerModelStore(for: $0, speakerProcessingMode: .streaming)
-         }) {
+         },
+         speakerLabelsEnabled: @escaping @MainActor () -> Bool = { true }) {
         self.speech = speech; self.speakerStore = speakerStore; self.voiceStore = voiceStore
+        self.speakerLabelsEnabled = speakerLabelsEnabled
         self.prepareSpeech = prepareSpeech ?? { try await speech.prepare() }
     }
 
@@ -104,10 +108,11 @@ final class MobileRequiredResources: ObservableObject {
         if let current = operation {
             try await join()
             try Task.checkCancellation()
-            if current.modelID == requested { return }
+            if current.modelID == requested, current.includesSpeakers || !speakerLabelsEnabled() { return }
             return try await prepare(modelID: requested)
         }
-        if modelID == requested, phase == .ready { return }
+        let includesSpeakers = speakerLabelsEnabled()
+        if modelID == requested, phase == .ready, preparedSpeakers || !includesSpeakers { return }
         // The existing stores validate and join installs, including enrollment/capture.
         // Cancelling a foreground waiter leaves the app-owned background job intact.
         modelID = requested
@@ -123,16 +128,27 @@ final class MobileRequiredResources: ObservableObject {
                 try await self.prepareSpeech()
                 try Task.checkCancellation()
                 guard let store = self.speakerStore(requested) else { throw MeetingProcessingError.modelUnavailable }
-                self.phase = .speakers
-                _ = try await store.ensureInstalled()
-                try Task.checkCancellation()
-                if store.supportsOwnerVoiceVerification {
-                    // The same canonical operation as enrollment owns the shared encoder
-                    // destination. Profile-specific separation stores must not race it.
-                    self.phase = .speakerVoice
-                    try await self.voiceStore.prepare(dependencies: [.voiceMatching])
+                // Without speaker labels no speaker model or voice encoder is checked or downloaded.
+                if includesSpeakers {
+                    self.phase = .speakers
+                    _ = try await store.ensureInstalled()
                     try Task.checkCancellation()
+                    if store.supportsOwnerVoiceVerification {
+                        // The same canonical operation as enrollment owns the shared encoder
+                        // destination. Profile-specific separation stores must not race it.
+                        self.phase = .speakerVoice
+                        do { try await self.voiceStore.prepare(dependencies: [.voiceMatching]) }
+                        catch {
+                            // Owner recognition is optional: streaming capture needs only the speaker graph,
+                            // and enrollment and Settings install the encoder themselves.
+                            try Task.checkCancellation()
+                            DebugLogger.shared.warning("Optional owner voice model preparation failed; recording remains available.",
+                                source: "MobileRequiredResources")
+                        }
+                        try Task.checkCancellation()
+                    }
                 }
+                self.preparedSpeakers = includesSpeakers
                 self.phase = .ready
                 result = .success(())
             } catch {
@@ -145,7 +161,7 @@ final class MobileRequiredResources: ObservableObject {
             self.waiters.removeAll()
             for waiter in joined { waiter.resume(with: result) }
         }
-        operation = (id, requested, task)
+        operation = (id, requested, includesSpeakers, task)
         try await join()
         try Task.checkCancellation()
     }
@@ -287,5 +303,22 @@ final class MobilePrivacyActivation: ObservableObject {
         let joined = Array(waiters.values)
         waiters.removeAll()
         for waiter in joined { waiter.resume(with: result) }
+    }
+
+    /// Protected delivery refuses to record while data cleanup is off. Cleanup is prepared first
+    /// and `dependent` runs only once it is ready. A failed preparation restores the earlier choice,
+    /// so asking for delivery cannot leave recording behind a cleanup model that does not load.
+    func enable(requiredBy dependent: () async throws -> Void) async throws {
+        let wasRequested = isRequested
+        setEnabled(true)
+        do {
+            try await waitUntilReadyIfRequested()
+            guard state == .active else { throw MeetingProcessingError.modelUnavailable }
+        } catch {
+            // Cancellation is either the user turning cleanup off or a profile change; neither is ours to undo.
+            if !wasRequested, !(error is CancellationError) { setEnabled(false) }
+            throw error
+        }
+        try await dependent()
     }
 }

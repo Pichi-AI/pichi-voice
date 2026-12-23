@@ -14,7 +14,8 @@ struct MobileAutomaticSettingsReview: View {
             if let fixture = state.fixture {
                 VStack(spacing: 0) {
                     MobileAccountSettings(session: fixture.account, interaction: fixture.accountUI,
-                        cloudPublication: fixture.cloud, cloudInteraction: fixture.cloudUI)
+                        cloudPublication: fixture.cloud, cloudInteraction: fixture.cloudUI,
+                        privacyActivation: fixture.privacyActivation)
                 }.accessibilityElement(children: .contain).accessibilityIdentifier("automatic.review.ready")
                     .toolbar {
                         ToolbarItem(placement: .primaryAction) {
@@ -29,6 +30,10 @@ struct MobileAutomaticSettingsReview: View {
                     .sheet(isPresented: $showsDataCleanup) {
                         NavigationStack {
                             Form {
+                                Section(AppLocalization.text("Audio storage")) {
+                                    MobileAudioPrivacyControls(asFormRows: true, cloudPublication: fixture.cloud,
+                                        settings: fixture.settings)
+                                }
                                 Section(AppLocalization.text("recording.protection.section")) {
                                     MobileRecordingDataControls(session: fixture.account, service: fixture.cloud,
                                         interaction: fixture.cloudUI, settings: fixture.settings, profiles: fixture.profiles)
@@ -61,6 +66,7 @@ struct MobileAutomaticSettingsReview: View {
         let cloudUI: MobileCloudInteraction
         let settings: SettingsStore
         let profiles: PrivateProfileService
+        let privacyActivation: MobilePrivacyActivation
     }
     @Published private(set) var fixture: Fixture?
     @Published private(set) var closed = false
@@ -113,7 +119,8 @@ struct MobileAutomaticSettingsReview: View {
                 settingsSuite = suite
                 let settings = SettingsStore(defaults: defaults, initializeDesktop: false)
                 fixture = Fixture(account: account, accountUI: MobileAccountInteraction(session: account,
-                    requireTransitionAdmission: { [profiles] in try profiles.requireTransitionAdmission() }), cloud: cloud, cloudUI: cloudUI, settings: settings, profiles: profiles)
+                    requireTransitionAdmission: { [profiles] in try profiles.requireTransitionAdmission() }), cloud: cloud, cloudUI: cloudUI, settings: settings, profiles: profiles,
+                    privacyActivation: MobilePrivacyActivation(settings: settings, prepare: { _ in }))
             } catch {
                 failurePending = true
                 close() // Cleanup joins this setup task after it returns, without a self-await.

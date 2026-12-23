@@ -1,5 +1,5 @@
 // Compiled with actual UI selection/action bodies and production preferences.
-// Only controller/route effect boundaries are recorders; no inference or app stores are used.
+// Only controller, summary job and route effect boundaries are recorders; no inference or app stores are used.
 @main enum SummaryUIParityTests {
     @MainActor static var checks = 0
     @MainActor static func check(_ value: @autoclosure () -> Bool, _ message: String) {
@@ -29,17 +29,27 @@
         owner.preferences.customPrompt = "  Перечисли задачи для Ёжика. Keep this wording.  "
         let identity = owner.refreshID
         owner.preferences.customPrompt += " Follow up tomorrow."
-        check(owner.refreshID != identity, "Editing a custom prompt invalidates the saved custom summary")
+        check(owner.refreshID == identity, "Editing a custom prompt keeps the saved custom summary on screen")
+        owner.generation.savedRevision += 1
+        check(owner.refreshID != identity, "A finished summary job reloads the saved summary")
         let rawPrompt = owner.preferences.customPrompt
         owner.generate()
-        check(owner.controller.requests.count == 1, "Original Generate action calls the existing controller")
-        let request = owner.controller.requests[0]
-        check(request.kind == .custom && request.prompt == rawPrompt && request.model == "template-model", "Custom instructions and selected model reach the controller without translation")
+        check(owner.generation.requests.count == 1, "Original Generate action starts the app-wide summary job")
+        let request = owner.generation.requests[0]
+        check(request.kind == .custom && request.prompt == rawPrompt && request.model == "template-model", "Custom instructions and selected model reach the summary job without translation")
         owner.preferences.customPrompt = " \n\t "
         check(owner.needsCustomPrompt, "Whitespace-only prompts remain unavailable")
         owner.generate()
-        check(owner.controller.requests.count == 1, "Empty custom instructions cannot dispatch a controller request")
+        check(owner.generation.requests.count == 1, "Empty custom instructions cannot dispatch a summary job")
         owner.preferences.customPrompt = rawPrompt
+        owner.generation.request = .init(sessionID: owner.session!.id, kind: .custom, promptHash: nil)
+        owner.generation.isRunning = true
+        owner.generate()
+        check(owner.busy && owner.generation.requests.count == 1, "This meeting's running job blocks a second Generate")
+        owner.generation.request = .init(sessionID: UUID(), kind: .custom, promptHash: nil)
+        check(!owner.busy, "Another meeting's running job does not lock this meeting's controls")
+        owner.generation.isRunning = false
+        owner.generation.request = nil
         owner.preferences.thinksFirst = false
         let restored = MeetingSummaryPreferences(defaults: defaults)
         check(restored.kind == .custom && restored.customPrompt == rawPrompt && !restored.thinksFirst, "Template kind, prompt and thinking survive recreation")
@@ -62,18 +72,22 @@
         owner.selectModel(owner.modelOptions[0])
         check(owner.usesOnDevice && owner.selectedOption?.displayName == "Synthetic on-device model", "On-device selection displays registry metadata")
         check(owner.preferences.selection.modelsByProvider == oldModels, "On-device selection does not rewrite any remote model")
+        let notInstalled = owner.generation.requests.count
         owner.generate()
-        check(owner.controller.requests.last?.thinking == false && owner.controller.requests.last?.prompt == rawPrompt, "Original on-device action keeps thinking and custom instructions")
-        check(owner.controller.receivedASR === owner.asrService, "Owner-provided ASR is used for on-device residency")
+        check(owner.generation.requests.count == notInstalled, "An on-device summary waits until its model is installed")
+        owner.controller.installed = true
+        owner.generate()
+        check(owner.generation.requests.last?.thinking == false && owner.generation.requests.last?.prompt == rawPrompt
+            && owner.generation.requests.last?.model == "Synthetic on-device model", "Original on-device action keeps thinking, custom instructions and the registry model")
         owner.isQuiescent = false
-        let activeBefore = owner.controller.requests.count
+        let activeBefore = owner.generation.requests.count
         owner.generate()
-        check(owner.controller.requests.count == activeBefore, "An active capture cannot admit an on-device summary")
+        check(owner.generation.requests.count == activeBefore, "An active capture cannot admit an on-device summary")
         owner.isQuiescent = true
         owner.session = nil
-        let before = owner.controller.requests.count
+        let before = owner.generation.requests.count
         owner.generate()
-        check(owner.controller.requests.count == before, "No meeting means no controller request")
+        check(owner.generation.requests.count == before, "No meeting means no summary job")
 
         let workflow = WorkflowOwner(defaults)
         check(workflow.presentedWorkflow == .grounded, "Grounded summaries remain the default")
@@ -81,7 +95,7 @@
         check(workflow.presentedWorkflow == .templates, "The template workflow can be selected")
         workflow.templateController.busy = true
         workflow.workflowSelection.wrappedValue = .grounded
-        check(workflow.workflow == .templates && workflow.presentedWorkflow == .templates, "Download, generation and deletion prevent hiding their owner")
+        check(workflow.workflow == .templates && workflow.presentedWorkflow == .templates, "Download and deletion prevent hiding their owner")
         workflow.workflow = .grounded
         check(workflow.presentedWorkflow == .templates, "Another window's stored choice cannot hide an active template operation")
         workflow.templateController.busy = false
@@ -95,6 +109,17 @@
         workflow.groundedController.generating = false
         workflow.workflowSelection.wrappedValue = .templates
         check(workflow.presentedWorkflow == .templates, "Switching unlocks after the existing controller drains")
+        workflow.templateGeneration.request = .init(sessionID: workflow.session!.id, kind: .executive, promptHash: nil)
+        workflow.templateGeneration.isRunning = true
+        workflow.workflowSelection.wrappedValue = .grounded
+        check(workflow.workflow == .templates && workflow.presentedWorkflow == .templates, "This meeting's template job keeps its cancel button reachable after its view closed")
+        workflow.workflow = .grounded
+        check(workflow.presentedWorkflow == .templates, "Another window's stored choice cannot hide this meeting's template job")
+        workflow.templateGeneration.request = .init(sessionID: UUID(), kind: .executive, promptHash: nil)
+        check(workflow.presentedWorkflow == .grounded, "Another meeting's template job does not lock this meeting's workflow")
+        workflow.templateGeneration.isRunning = false
+        workflow.workflowSelection.wrappedValue = .templates
+        check(workflow.presentedWorkflow == .templates, "Switching unlocks after the template job ends")
         check(WorkflowOwner(defaults).workflow == .templates, "The real AppStorage workflow choice survives recreation in an isolated suite")
 
         let container = NSView(frame: .init(x: 0, y: 0, width: 300, height: 120))

@@ -10,6 +10,7 @@ struct VoiceEngineSettingsView: View {
     @State var whisperLanguageSearchText = ""
     @State var isShowingAppleSpeechLocalePicker = false
     @State var appleSpeechLocaleSearchText = ""
+    @State var pendingModelDeletion: ModelDeletionRequest?
     @State var appleSpeechLocaleOptions: [AppleSpeechLocaleOption] = []
     let theme: AppTheme
 
@@ -27,7 +28,9 @@ struct VoiceEngineSettingsView: View {
 
     var body: some View {
         self.speechRecognitionCard
+            .confirmsModelDeletion(self.$pendingModelDeletion)
             .onAppear { self.viewModel.onAppear() }
+            .onFluidPagePresented { self.viewModel.refreshCatalog() }
             .onChange(of: self.settings.selectedSpeechModel) { _, newValue in
                 self.viewModel.handleSelectedSpeechModelChange(newValue)
             }

@@ -146,7 +146,7 @@ final class PichiMeetingSummaryTests: XCTestCase {
     }
 
     func testActionSchemaRequiresTypedMetadataWithoutAddingFieldsToRecap() throws {
-        let schema = PichiMeetingSummaryTransport.schema(ledger: false, sourceIndexes: [0])
+        let schema = PichiMeetingSummaryTransport.schema(sourceIndexes: [0])
         let fields = try XCTUnwrap(schema["properties"] as? [String: Any])
         let action = try XCTUnwrap((fields["actions"] as? [String: Any])?["items"] as? [String: Any])
         let properties = try XCTUnwrap(action["properties"] as? [String: Any])
@@ -186,6 +186,19 @@ final class PichiMeetingSummaryTests: XCTestCase {
         let historical = document.copyMarkdown(language: .english)
         XCTAssertFalse(historical.contains("Status\\: Requested"), "A superseded entry must not advertise an unchanged current state")
         XCTAssertTrue(historical.contains("Superseded"))
+    }
+
+    func testCopiedTasksNameOnlyWhatTheMeetingStated() {
+        let evidence = [PichiMeetingSummaryEvidence(segmentID: self.id, quote: self.turns[0].text)]
+        func copied(_ status: PichiMeetingSummaryActionStatus?, _ urgency: PichiMeetingSummaryActionUrgency?) -> [String] {
+            let action = PichiMeetingSummaryItem(text: "Подготовить отчёт.", evidence: evidence, status: status, urgency: urgency)
+            return PichiMeetingSummaryDocument(summary: [], decisions: [], actions: [action], openQuestions: [])
+                .copyMarkdown(language: .english).components(separatedBy: "\n").filter { $0.hasPrefix("- ") }
+        }
+        XCTAssertEqual(copied(nil, nil), [], "A task saved before statuses existed has no lines for them")
+        XCTAssertEqual(copied(.agreed, .unspecified), ["- Status\\: Agreed"], "An urgency nobody stated is not repeated on every task")
+        XCTAssertEqual(copied(nil, .urgent), ["- Urgency\\: Urgent"])
+        XCTAssertEqual(copied(.completed, .normal), ["- Status\\: Completed", "- Urgency\\: Not urgent"])
     }
 
     func testStructuredMarkdownEvidencePreservesLiteralHTMLURLsAndEscapes() {
@@ -236,7 +249,7 @@ final class PichiMeetingSummaryTests: XCTestCase {
                            PichiMeetingSummaryInput.normalized(chunk.map(\.text).joined()))
             XCTAssertTrue(choices.contains { $0.quote.contains("Ёж") })
             let indexes = Array(choices.indices)
-            let schema = PichiMeetingSummaryTransport.schema(ledger: false, sourceIndexes: indexes)
+            let schema = PichiMeetingSummaryTransport.schema(sourceIndexes: indexes)
             XCTAssertLessThanOrEqual(try JSONSerialization.data(withJSONObject: schema).count, 64_000)
             let definitions = try XCTUnwrap(schema["$defs"] as? [String: Any])
             let evidence = try XCTUnwrap(definitions["evidence"] as? [String: Any])
@@ -272,9 +285,10 @@ final class PichiMeetingSummaryTests: XCTestCase {
 
     func testLedgerSchemaRestrictsSparseCandidateIDsAndRequiresExplicitPerChangeReceipts() throws {
         for candidates in [[4, 11, 27], []] {
-            let schema = PichiMeetingSummaryTransport.schema(ledger: true, sourceIndexes: [0, 2, 9], candidateIndexes: candidates,
+            let schema = PichiMeetingSummaryTransport.ledgerSchema(candidateIndexes: candidates,
+                candidateSourceIndexes: Dictionary(uniqueKeysWithValues: candidates.map { ($0, [2, 9]) }),
                 candidateOriginalSourceIndexes: Dictionary(uniqueKeysWithValues: candidates.map { ($0, [0]) }),
-                changeSourceIndexes: [7: [2, 9]])
+                changeSourceIndexes: [7: [2, 9]], actionStates: false)
             let properties = try XCTUnwrap(schema["properties"] as? [String: Any])
             let resolutions = try XCTUnwrap(properties["resolutions"] as? [String: Any])
             XCTAssertEqual(resolutions["minItems"] as? Int, 1)
@@ -422,6 +436,81 @@ final class PichiMeetingSummaryTests: XCTestCase {
         XCTAssertNotEqual(language, PichiMeetingSummaryInput.fingerprint(session))
     }
 
+    func testRenamingTheMeetingKeepsTheSavedSummaryButAChangedTranscriptDoesNot() throws {
+        var session = self.session()
+        let artifact = PichiMeetingSummaryArtifact(version: 6,
+            transcriptHash: PichiMeetingSummaryInput.fingerprint(session), configurationIdentity: "fixture",
+            generatedAt: Date(), document: self.document())
+        session.title = "Новое название"
+        XCTAssertEqual(PichiMeetingSummaryInput.fingerprint(session), artifact.transcriptHash)
+        XCTAssertNoThrow(try artifact.validated(for: session))
+        session.transcriptSegments[0].text += " Ещё одна фраза."
+        XCTAssertThrowsError(try artifact.validated(for: session))
+    }
+
+    func testOlderSummaryFileIsRestampedForARenameOnlyWhileItStillMatches() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PichiMeetingSummaryRestamp-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("pichi-meeting-summary.json")
+        var session = self.session()
+        session.startedAt = Date(timeIntervalSinceReferenceDate: 0)
+        session.endedAt = nil
+        // The exact bytes older builds hashed, so files already on disk stay readable.
+        let legacy = #"{"language":"ru","startedAt":0,"title":"Synthetic meeting","turns":[{"id":""#
+            + self.id.uuidString + #"","seconds":0,"speaker":"Иван","text":""# + self.turns[0].text + #""}]}"#
+        let legacyHash = SHA256.hash(data: Data(legacy.utf8)).map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(PichiMeetingSummaryInput.titledFingerprint(session), legacyHash)
+        func write(hash: String) throws {
+            try JSONEncoder().encode(PichiMeetingSummaryArtifact(version: 6, transcriptHash: hash,
+                configurationIdentity: "fixture", generatedAt: Date(), document: self.document()))
+                .write(to: url, options: .atomic)
+        }
+        func read() throws -> PichiMeetingSummaryArtifact {
+            try JSONDecoder().decode(PichiMeetingSummaryArtifact.self, from: Data(contentsOf: url))
+        }
+
+        XCTAssertNoThrow(try PichiMeetingSummaryArtifact.migrateTitledFingerprint(in: directory, for: session))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path), "A meeting without a summary stays without one")
+
+        try write(hash: legacyHash)
+        XCTAssertNoThrow(try read().validated(for: session), "An older file is current before any rename")
+        try PichiMeetingSummaryArtifact.migrateTitledFingerprint(in: directory, for: session)
+        session.title = "Новое название"
+        XCTAssertNoThrow(try read().validated(for: session))
+
+        try write(hash: legacyHash)
+        let outdated = try Data(contentsOf: url)
+        try PichiMeetingSummaryArtifact.migrateTitledFingerprint(in: directory, for: session)
+        XCTAssertEqual(try Data(contentsOf: url), outdated, "A file that no longer matches is not made current")
+        XCTAssertThrowsError(try read().validated(for: session))
+    }
+
+    func testTheOwnerIsNamedInTheReadersLanguageWhileMachineFormatsStayEnglish() {
+        var session = self.session()
+        session.speakers[0].isLocalUser = true
+        let turns = PichiMeetingSummaryInput.turns(for: session)
+        XCTAssertEqual(turns.map(\.speaker), ["You"], "Model input and fingerprints stay stable")
+
+        // What copy and export on a Russian screen produce.
+        let text = MeetingTranscriptExporter.text(for: session, language: .russian)
+        XCTAssertTrue(text.contains("Вы: "), text)
+        XCTAssertFalse(text.contains("You"), text)
+        let markdown = MeetingTranscriptExporter.markdown(for: session, language: .russian)
+        XCTAssertTrue(markdown.contains("Вы"), markdown)
+        XCTAssertFalse(markdown.contains("You"), markdown)
+        let document = self.document(owner: "You")
+        let summary = document.copyMarkdown(language: .russian, sources: turns)
+        XCTAssertTrue(summary.contains("Вы"), summary)
+        XCTAssertFalse(summary.contains("You"), summary)
+
+        // The Local API and the command-line tool call these without a language.
+        XCTAssertTrue(MeetingTranscriptExporter.text(for: session).contains("You: "))
+        XCTAssertTrue(document.copyMarkdown(language: .english, sources: turns).contains("You"))
+        XCTAssertEqual(PichiMeetingSummaryDocument.readableName("Иван", language: .russian), "Иван")
+    }
+
     func testProvisionalAndEchoTurnsAreExcluded() {
         var session = self.session()
         XCTAssertEqual(PichiMeetingSummaryInput.turns(for: session).count, 1)
@@ -525,8 +614,9 @@ final class PichiMeetingSummaryTests: XCTestCase {
     }
 
     func testNativeOllamaBoundsContextAndUsesStructuredNonThinkingOutput() throws {
-        let config = LLMClient.Config(messages: [["role": "system", "content": "Summarize a meeting"]], model: "fixture-model",
-                                      baseURL: "http://127.0.0.1:11434/v1", apiKey: "", streaming: false)
+        var config = LLMClient.Config(messages: [["role": "system", "content": "Summarize a meeting"]], model: "fixture-model",
+                                      baseURL: "http://127.0.0.1:11434/v1", apiKey: "", streaming: false, maxTokens: 3000)
+        config.extraParameters["response_format"] = ["json_schema": ["schema": PichiMeetingSummaryTransport.schema(sourceIndexes: [0])]]
         let request = try PichiMeetingSummaryTransport.ollamaRequest(config)
         XCTAssertEqual(request.url?.path, "/api/chat")
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: Any])
@@ -547,13 +637,15 @@ final class PichiMeetingSummaryTests: XCTestCase {
     func testNativeCanonicalRequestPreservesMessagesSchemaAndBounds() throws {
         let messages: [[String: Any]] = [["role": "system", "content": "Summarize a meeting"],
                                        ["role": "user", "content": #"Ёж: \"quotes\", C:\reports, https://example.org/a?x=1&y=2"#]]
-        let config = LLMClient.Config(messages: messages, model: "fixture-model",
-                                      baseURL: "http://127.0.0.1:11434/v1", apiKey: "", streaming: false)
+        var config = LLMClient.Config(messages: messages, model: "fixture-model",
+                                      baseURL: "http://127.0.0.1:11434/v1", apiKey: "", streaming: false, maxTokens: 3000)
+        let expectedSchema = PichiMeetingSummaryTransport.schema(sourceIndexes: [0, 1])
+        config.extraParameters["response_format"] = ["json_schema": ["schema": expectedSchema]]
         let request = try PichiMeetingSummaryTransport.ollamaRequest(config)
         let data = try XCTUnwrap(request.httpBody)
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let schema = try XCTUnwrap(body["format"] as? [String: Any])
-        XCTAssertEqual(schema as NSDictionary, PichiMeetingSummaryTransport.schema(ledger: false) as NSDictionary,
+        XCTAssertEqual(schema as NSDictionary, expectedSchema as NSDictionary,
                        "Canonical encoding must preserve every schema field, required value and validation limit")
         XCTAssertEqual(try XCTUnwrap(body["messages"] as? [[String: Any]]) as NSArray, messages as NSArray,
                        "Quotes, backslashes, URLs and Cyrillic source data must remain literal")
@@ -1934,10 +2026,10 @@ final class PichiMeetingSummaryTests: XCTestCase {
     }
 
     func testRecapOnlySchemaForcesEmptyLedgersAndLeavesExtractionSchemaUnchanged() throws {
-        let regular = PichiMeetingSummaryTransport.schema(ledger: false, sourceIndexes: [0, 1])
-        let explicitRegular = PichiMeetingSummaryTransport.schema(ledger: false, sourceIndexes: [0, 1], recapOnly: false)
+        let regular = PichiMeetingSummaryTransport.schema(sourceIndexes: [0, 1])
+        let explicitRegular = PichiMeetingSummaryTransport.schema(sourceIndexes: [0, 1], recapOnly: false)
         XCTAssertEqual(try Self.wireJSON(regular), try Self.wireJSON(explicitRegular))
-        let recap = PichiMeetingSummaryTransport.schema(ledger: false, sourceIndexes: [0, 1], recapOnly: true)
+        let recap = PichiMeetingSummaryTransport.schema(sourceIndexes: [0, 1], recapOnly: true)
         let fields = try XCTUnwrap(recap["properties"] as? [String: Any])
         let summary = try XCTUnwrap(fields["summary"] as? [String: Any])
         XCTAssertEqual(summary["minItems"] as? Int, 1)
@@ -2084,7 +2176,7 @@ final class PichiMeetingSummaryTests: XCTestCase {
 
     func testLedgerScopedSchemaBindsEventCandidateAndBothWitnessRolesWithTaskState() throws {
         for actionStates in [false, true] {
-            let schema = PichiMeetingSummaryTransport.schema(ledger: true, sourceIndexes: [0, 1, 2, 3],
+            let schema = PichiMeetingSummaryTransport.ledgerSchema(
                 candidateIndexes: [4, 11, 27], candidateSourceIndexes: [4: [2, 3], 11: [3, 999], 27: []],
                 candidateOriginalSourceIndexes: [4: [0], 11: [1], 27: [3]], changeSourceIndexes: [7: [2], 12: [3]], actionStates: actionStates)
             XCTAssertEqual(schema["type"] as? String, "object")
@@ -3531,6 +3623,7 @@ final class PichiMeetingSummaryTests: XCTestCase {
             let changed = PichiMeetingSummaryController(generator: .init(complete: { _ in "" }, prepare: { .init(configuration: $0, release: {}) }, resolveArtifact: { _ in ArtifactServer.changedDigest }))
             await changed.refresh(session: session, configuration: current)
             XCTAssertNil(changed.document, "Online retag must invalidate cache")
+            XCTAssertEqual(changed.savedMismatch, .settings, "The page says why the saved summary is gone")
             let offline = PichiMeetingSummaryController(generator: .init(complete: { _ in "" }, prepare: { .init(configuration: $0, release: {}) }, resolveArtifact: { _ in throw URLError(.cannotConnectToHost) }))
             await offline.refresh(session: session, configuration: current)
             XCTAssertEqual(offline.document, self.document())
@@ -3540,6 +3633,12 @@ final class PichiMeetingSummaryTests: XCTestCase {
             await matching.refresh(session: session, configuration: current)
             XCTAssertEqual(matching.document, self.document())
             XCTAssertFalse(matching.documentIsHistorical)
+            XCTAssertNil(matching.savedMismatch)
+            var edited = session
+            edited.transcriptSegments[0].text += " Edited."
+            await matching.refresh(session: edited, configuration: current)
+            XCTAssertNil(matching.document, "Edited words no longer support the saved conclusions")
+            XCTAssertEqual(matching.savedMismatch, .meeting)
         } catch { try await store.delete(id: session.id); throw error }
         try await store.delete(id: session.id)
     }

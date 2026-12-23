@@ -45,7 +45,7 @@ private final nonisolated class BindingProbe: MeetingCommunicationObservationRea
         } else { completion([]) }
         self.onRead?(pid)
     }
-    func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?) -> Bool { false }
+    func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: MeetingAXDocumentVersion?) -> Bool { false }
 }
 
 private final nonisolated class BindingStates: @unchecked Sendable {
@@ -87,7 +87,7 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
         let bound = expectation(description: "Read the connected call before mute")
         probe.onRead = { _ in bound.fulfill() }
         probe.configure([42: ("Turn off microphone", 1)])
-        observer.start(externallyDriven: true)
+        observer.start()
         await fulfillment(of: [initialized, started], timeout: 2)
         observer.requestPoll()
         await fulfillment(of: [bound], timeout: 2)
@@ -146,7 +146,7 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
         let observer = MeetingModuleMicrophoneObserver(application: nil, snapshot: MeetingCommunicationModuleHost.snapshot,
             probe: probe, runningOwners: { owners }, handler: capture.append)
         probe.configure([22: ("Включить микрофон", 1)])
-        observer.start(externallyDriven: true)
+        observer.start()
         await fulfillment(of: [arrivals[0]], timeout: 2)
         observer.requestPoll()
         await fulfillment(of: [arrivals[1]], timeout: 2)
@@ -177,7 +177,7 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
             probe: probe, runningOwners: { owners }, handler: states.append)
         probe.configure([1: ("Включить микрофон", 1), 2: ("Включить микрофон", 1)])
         probe.onRead = { if $0 == 2 { last.fulfill() } }
-        observer.start(externallyDriven: true)
+        observer.start()
         await fulfillment(of: [initial], timeout: 2)
         observer.requestPoll()
         await fulfillment(of: [last], timeout: 2)
@@ -196,7 +196,7 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
         probe.onRead = { if $0 == 22 { last.fulfill() } }
         let observer = MeetingModuleMicrophoneObserver(application: nil, snapshot: MeetingCommunicationModuleHost.snapshot,
             probe: probe, runningOwners: { owners }, handler: states.append)
-        observer.start(externallyDriven: true)
+        observer.start()
         await fulfillment(of: [initial], timeout: 2)
         observer.requestPoll()
         await fulfillment(of: [last], timeout: 2)
@@ -219,7 +219,7 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
             documentURL: "https://meet.google.com/abc-defg-hij"), evidence: .init(moduleID: "google-meet", callState: .inCall, microphoneState: .muted),
             acquiredAtHostTime: mach_absolute_time())
         let monitor = MeetingMicrophoneMuteMonitor(application: nil, controlPlatform: .googleMeet, binding: .init(observation: first, previous: .unmuted), handler: states.append)
-        monitor.start(externallyDriven: true)
+        monitor.start()
         await fulfillment(of: [start], timeout: 2)
         await monitor.stop()
         XCTAssertEqual(states.states, [.muted])

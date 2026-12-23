@@ -6,6 +6,22 @@ import Foundation
 /// an interrupted update never leaves the installed model missing. Stage names carry
 /// the owning process, so a later install removes only what an exited process left.
 nonisolated enum PichiStagedModelDirectory {
+    /// Without cookies or a shared cache. A download cannot be resumed, so a slow connection gets an
+    /// hour, and a stalled one ends after a minute without data.
+    static func downloadConfiguration() -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 60
+        configuration.timeoutIntervalForResource = 3600
+        return configuration
+    }
+
+    /// Downloads one pinned artifact to a temporary file.
+    static func download(_ source: URL, maximumBytes: Int64,
+                         progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> (URL, URLResponse) {
+        try await ProgressiveFileDownloader.download(from: source, configuration: self.downloadConfiguration(),
+                                                     maximumBytes: maximumBytes, onProgress: progress)
+    }
+
     /// Creates `<root>/<prefix><pid>-<UUID>` for one install attempt.
     static func create(in root: URL, prefix: String) throws -> URL {
         let stage = root.appendingPathComponent("\(prefix)\(getpid())-\(UUID().uuidString)", isDirectory: true)

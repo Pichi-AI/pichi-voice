@@ -112,11 +112,15 @@ enum DashboardShortcutSurfaceTests {
                                         shortcuts: [String]? = nil, name: String, directory: URL) throws {
         let state = shortcuts.map { State(busy: busy, shortcuts: $0) } ?? State(busy: busy)
         let width: CGFloat = horizontal ? 680 : 300
-        let raster = try self.render(ProductionDashboardShortcutsFixture(state: state, horizontal: horizontal).frame(width: width),
+        // The flattened section paints no surface of its own. It sits on the main window's
+        // content panel, so render it inside the production panel and sample that surface.
+        let margin = MainWindowChrome.margin
+        let raster = try self.render(ProductionDashboardShortcutsFixture(state: state, horizontal: horizontal).frame(width: width)
+                                        .mainWindowContentPanel(),
                                      theme: theme, scheme: scheme, name: name, directory: directory)
-        precondition(raster.image.width == Int(width * 2))
+        precondition(raster.image.width == Int((width + 2 * margin) * 2))
         precondition(raster.image.height > 150 && raster.image.height < 1100, "Full production card stays bounded")
-        raster.surface(at: CGPoint(x: width / 2, y: 8), expected: theme.palette.cardBackground, name: name)
+        raster.surface(at: CGPoint(x: margin + width / 2, y: margin + 8), expected: theme.palette.contentBackground, name: name)
         precondition(state.shortcutActivations == 0 && state.destination == nil)
     }
 

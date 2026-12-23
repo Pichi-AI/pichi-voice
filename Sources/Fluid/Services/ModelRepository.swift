@@ -276,9 +276,11 @@ final class ModelRepository {
         apiKey: String?,
         session: URLSession? = nil,
         connectionOptions: [String: String] = [:],
-        temperatureSupport: ModelTemperatureSupport = .shared
+        temperatureSupport: ModelTemperatureSupport = .shared,
+        imageSupport: ModelImageSupport = .shared
     ) async throws -> [String] {
         let temperatureSupport = temperatureSupport.boundForOperation()
+        let imageSupport = imageSupport.boundForOperation()
         if PrivateFeatures.privateAIProvider, providerID == PrivateAIProviderFeature.shared.providerID {
             return PrivateAIProviderFeature.shared.modelIDs()
         }
@@ -371,6 +373,7 @@ final class ModelRepository {
         if let dataArray = json["data"] as? [[String: Any]] {
             let models = dataArray.compactMap { $0["id"] as? String }
             temperatureSupport.record(ModelTemperatureSupport.entries(fromModelsResponse: json), baseURL: baseURL)
+            imageSupport.record(ModelImageSupport.entries(fromModelsResponse: json), baseURL: baseURL)
             DebugLogger.shared.debug(
                 "fetchModels: Found \(models.count) models for '\(providerID)' (OpenAI format)",
                 source: "ModelRepository"

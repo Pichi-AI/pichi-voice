@@ -16,7 +16,10 @@ struct OnboardingPolishPracticeView: View {
     @State private var hasActivated = false
     @State private var isKeyPressed = false
 
-    private var blue: Color { self.theme.palette.accent }
+    private var blue: Color {
+        self.theme.palette.accent
+    }
+
     private var status: String {
         if !self.hasActivated { return AppLocalization.format("Press %@ to begin.", self.shortcutDisplay) }
         if self.isRunning { return "Listening" }
@@ -112,6 +115,7 @@ struct OnboardingPolishPracticeView: View {
     private var editor: some View {
         ZStack(alignment: .topLeading) {
             TextEditor(text: self.$finalText)
+                .fluidSmallScrollbars()
                 .font(.fluidSystem(size: 16))
                 .foregroundStyle(self.theme.palette.primaryText)
                 .scrollContentBackground(.hidden)

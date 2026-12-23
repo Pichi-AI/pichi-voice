@@ -253,6 +253,16 @@ final class MeetingAutoDetectorCallEvidenceTests: XCTestCase {
         XCTAssertNil(MeetingAutoDetector.serviceName(forEvidenceKey: "win:900"))
     }
 
+    /// Call controls are watched in every browser whose call address the registry reads, so a browser the
+    /// parent adds (Helium, #1480) never offers a call whose mute and leave buttons go unobserved.
+    func testCallControlsAreObservedInEveryBrowserTheRegistryReads() {
+        let observed = Set(MeetingCommunicationProfiles.browsers)
+        XCTAssertTrue(MeetingAppRegistry.browserBundleIdentifiers.isSubset(of: observed),
+                      "Missing: \(MeetingAppRegistry.browserBundleIdentifiers.subtracting(observed).sorted())")
+        XCTAssertTrue(observed.contains("net.imput.helium"))
+        XCTAssertEqual(observed.count, MeetingCommunicationProfiles.browsers.count, "No browser is listed twice")
+    }
+
     func testRecurringMeetingLinkIsDetectedAfterItsEndedPhase() {
         let h = DetectorHarness()
         h.workspace.frontmostProcessID = 8

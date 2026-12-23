@@ -1067,7 +1067,7 @@ final class DictationE2ETests: XCTestCase {
         )
 
         XCTAssertEqual(state.replacements.count, 1)
-        XCTAssertEqual(state.replacements.first?.triggers, ["fluid voice", "fluid boys"])
+        XCTAssertEqual(state.replacements.first?.triggers, ["Fluid Voice", "FLUID BOYS"])
         XCTAssertEqual(state.replacements.first?.replacement, "FluidVoice")
         XCTAssertEqual(state.customWords.map(\.text), ["FluidVoice", "Barath"])
         XCTAssertEqual(state.customWords.map(\.weight), [10.0, 10.0])
@@ -5876,6 +5876,27 @@ extension DictationE2ETests {
         canWrite: @escaping () -> Bool = { true }
     ) -> DictionaryVoiceSpellingLearner {
         DictionaryVoiceSpellingLearner(window: .milliseconds(50), isEnabled: { true }, canWrite: canWrite, load: { entries }, save: saved)
+    }
+
+    func testLearnedVoiceSpellingReachesAnOpenDictionaryPage() async throws {
+        let store = SettingsStore.shared
+        let previous = store.customDictionaryEntries
+        defer {
+            store.customDictionaryEntries = previous
+            ASRService.invalidateDictionaryCache()
+        }
+        let entry = SettingsStore.CustomDictionaryEntry(triggers: ["snick them"], replacement: "Snigdham")
+        store.customDictionaryEntries = [entry]
+        var reloads: [Bool] = []
+        let token = NotificationCenter.default.addObserver(forName: .parakeetVocabularyDidChange, object: nil, queue: nil) {
+            reloads.append(DictionaryEntriesChangeNotice.requiresVocabularyReload($0))
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        let learner = DictionaryVoiceSpellingLearner(window: .milliseconds(50), isEnabled: { true }, canWrite: { true })
+        learner.propose([DictionaryVoiceSpelling(entryID: entry.id, label: "Snigdham", spelling: "Nickdom?")])
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(store.customDictionaryEntries.first?.triggers, ["snick them", "nickdom"])
+        XCTAssertEqual(reloads, [false], "The page reloads its list, the speech engine does not restart")
     }
 
     func testVoiceSpellingIsSavedWhenTheUserKeepsTheReplacement() async throws {

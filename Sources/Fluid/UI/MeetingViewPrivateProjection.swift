@@ -1,8 +1,5 @@
 import AppKit
-import AVFoundation
 import Combine
-import CoreGraphics
-import SwiftUI
 
 /// Owns only this view's transient payloads and readers, never the capture/coordinator lifetime.
 @MainActor
@@ -21,6 +18,8 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
     @Published var isShowingMeetingSettings = false
     @Published var actionErrorMessage: String?
     @Published var selectedHistorySessionID: MeetingSessionID?
+    /// The meetings that stop, process or finish behind the page; see `MeetingPageFocus`.
+    @Published var leftSessionIDs: Set<MeetingSessionID> = []
     @Published var resumedSummarySession: MeetingSession?
     @Published var pendingDeleteSession: MeetingSession?
     @Published var pendingDeleteAudioSession: MeetingSession?
@@ -81,7 +80,7 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
     func releasePanel() { panel = nil }
 
     func clearPayloads() {
-        selectedHistorySessionID = nil; resumedSummarySession = nil
+        selectedHistorySessionID = nil; leftSessionIDs = []; resumedSummarySession = nil
         pendingDeleteSession = nil; pendingDeleteAudioSession = nil
         renameSessionID = nil; renameSource = nil; renameDraft = ""; searchText = ""; actionErrorMessage = nil
         isShowingMeetingSettings = false; pendingBackupSetupRefresh = false; pendingSourceChoiceRefresh = false

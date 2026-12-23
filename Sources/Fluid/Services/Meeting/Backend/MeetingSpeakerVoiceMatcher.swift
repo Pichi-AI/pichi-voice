@@ -1,7 +1,7 @@
 import Foundation
 
 /// Attempt-local audio only. Never persisted or sent to a service.
-nonisolated struct MeetingSpeakerVoiceSamples: Sendable {
+nonisolated struct MeetingSpeakerVoiceSamples {
     let token: MeetingBackendSpeakerToken
     let clips: [[Float]]
 
@@ -103,13 +103,13 @@ nonisolated struct MeetingSpeakerVoiceSamples: Sendable {
     }
 }
 
-nonisolated struct MeetingSpeakerVoiceProfile: Codable, Equatable, Sendable {
+nonisolated struct MeetingSpeakerVoiceProfile: Codable, Equatable {
     let token: MeetingBackendSpeakerToken
     let embeddings: [[Float]]
 }
 
 /// Explicit identity evidence across resets. Backend tokens remain epoch-scoped.
-nonisolated struct MeetingSpeakerIdentityLink: Codable, Equatable, Sendable {
+nonisolated struct MeetingSpeakerIdentityLink: Codable, Equatable {
     let token: MeetingBackendSpeakerToken
     let canonicalToken: MeetingBackendSpeakerToken
 }
@@ -285,7 +285,6 @@ extension MeetingSpeakerVoiceSamples {
     }
 }
 
-
 extension MeetingSpeakerVoiceSamples {
     /// Retained V2 uses the live V2 clean-range and signal-quality admission. Only native
     /// speech ranges are read in one-second buffers; silence is skipped and PCM memory
@@ -297,8 +296,12 @@ extension MeetingSpeakerVoiceSamples {
         epoch: MeetingAnalysisEpochID, source: any MeetingPCMReplaySource,
         segments: [MeetingNemotronSpeakerSegment], requireSuccessfulRead: Bool = false
     ) async throws -> [Self] {
-        let groups = MeetingStreamingOwnerVoiceSamples.cleanRanges(activity: segments, lower: 0,
-            through: max(0, source.totalSampleCount - 2_560), sourceEnd: source.totalSampleCount)
+        let groups = MeetingStreamingOwnerVoiceSamples.cleanRanges(
+            activity: segments,
+            lower: 0,
+            through: max(0, source.totalSampleCount - 2560),
+            sourceEnd: source.totalSampleCount
+        )
         var collector = MeetingStreamingOwnerVoiceSamples(epoch: epoch, useAdaptiveOwnerEvidence: true)
         do {
             for entry in groups {

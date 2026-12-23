@@ -18,23 +18,24 @@ nonisolated enum MobileCloudSharingDisclosure {
     }
 }
 
-/// Stands between the switch and the publication service. Turning sending on always asks
-/// first; only the explicit agreement reaches the service. Turning it off never asks.
+/// Stands between the switch and the command that changes sending. Turning it on always asks
+/// first; only the explicit agreement starts the command. Turning it off never asks.
 @MainActor final class MobileCloudSharingRequest: ObservableObject {
     @Published var isAsking = false
 
-    func setEnabled(_ enabled: Bool, service: PichiCloudPublicationService, interaction: MobileCloudInteraction) {
+    /// Starts the command, with the disclosure that was agreed to when sending is turned on.
+    typealias Delivery = @MainActor (_ enabled: Bool, _ acceptedDisclosure: Int?) -> Void
+
+    func setEnabled(_ enabled: Bool, service: PichiCloudPublicationService, deliver: Delivery) {
         if enabled, service.requiredSharingDisclosure != nil { isAsking = true; return }
         isAsking = false
-        interaction.run(.toggle(enabled)) { _ in try await service.setCloudSyncEnabled(enabled) }
+        deliver(enabled, nil)
     }
 
-    func agree(service: PichiCloudPublicationService, interaction: MobileCloudInteraction) {
+    func agree(deliver: Delivery) {
         guard isAsking else { return }
         isAsking = false
-        interaction.run(.toggle(true)) { _ in
-            try await service.setCloudSyncEnabled(true, acceptedDisclosure: MobileCloudSharingDisclosure.version)
-        }
+        deliver(true, MobileCloudSharingDisclosure.version)
     }
 }
 
