@@ -30,6 +30,18 @@ final class CohereV2StorageTests: XCTestCase {
     }
     #endif
 
+    func testEveryProblemOfADownloadHasWordsOfItsOwn() {
+        let problems: [CohereV2ArchiveDownloader.DownloadError] = [
+            .invalidDescriptor, .invalidResponse, .checksumMismatch, .incompleteModel, .targetExists,
+            .insufficientSpace(required: 2, available: 1), .capacityUnavailable,
+        ]
+        let english = PichiInterfaceLanguageOverride.run(.english) { problems.compactMap(\.errorDescription) }
+        let russian = PichiInterfaceLanguageOverride.run(.russian) { problems.compactMap(\.errorDescription) }
+        XCTAssertEqual(Set(english).count, problems.count)
+        XCTAssertEqual(Set(russian).count, problems.count)
+        XCTAssertEqual(russian.filter { $0.range(of: "[а-яё]", options: .regularExpression) == nil }, [], "Told in the language of the interface")
+    }
+
     /// The files that make a Core ML export complete, without a model in them.
     private func install(_ model: CohereV2SpeechModelCatalog.Descriptor, at folder: URL) throws {
         let models = ["CohereEncoder.mlmodelc", "CohereTimingHeads.mlmodelc", "CohereCrossKV.mlmodelc", "CohereDecoderStep.mlmodelc"]
