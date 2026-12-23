@@ -584,6 +584,13 @@ final class AutomaticDictionaryCorrectionTracker {
         let sourceMap = session.textMap
         let local = NSRange(location: change.oldRange.location - session.insertedRange.location, length: change.oldRange.length)
         let inserted = (currentValue as NSString).substring(with: change.newRange)
+        // With a delayed selection the diff for "Orbit" -> "Orbit Desk"
+        // may be the insertion of "Desk " after the existing space. Preserve
+        // the shared prefix when a whole phrase arrived in one notification.
+        if local.length == 0, local.location > 1, inserted.count > 1, inserted.last?.isWhitespace == true,
+           (session.textMap.text as NSString).character(at: local.location - 1) == 32 {
+            session.textMap.protectSelection(.init(location: local.location - 2, length: 1))
+        }
         guard session.textMap.replace(range: local, replacement: inserted, isTyped: true) else {
             self.skipped("unmappable_edit")
             self.stopObservation()

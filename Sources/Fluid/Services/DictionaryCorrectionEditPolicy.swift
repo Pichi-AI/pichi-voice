@@ -511,6 +511,9 @@ nonisolated struct DictionaryCorrectionTextMap {
         }
         let length = replacement.utf16.count
         self.edits.append((range, length, deletedLetters))
+        let split = isTyped && range.length == 0 && range.location > 0 && range.location < self.text.utf16.count &&
+            !self.typed.contains(range.location - 1) && !self.typed.contains(range.location) &&
+            replacement.allSatisfy(\.isWhitespace) && !replacement.isEmpty
         let erasedDictation = isTyped && length == 0 && range.length > 0 &&
             !self.typed.contains(integersIn: range.location..<NSMaxRange(range))
         self.typed.remove(integersIn: range.location..<NSMaxRange(range))
@@ -518,9 +521,6 @@ nonisolated struct DictionaryCorrectionTextMap {
         if isTyped { self.typed.insert(integersIn: range.location..<range.location + length) }
         // Deletion has no inserted units to mark. Protect a surviving letter
         // on either cut edge, without claiming the next untouched word.
-        let split = isTyped && range.length == 0 && range.location > 0 && range.location < self.text.utf16.count &&
-            !self.typed.contains(range.location - 1) && !self.typed.contains(range.location) &&
-            replacement.allSatisfy(\.isWhitespace) && !replacement.isEmpty
         if erasedDictation || split {
             let left = self.text[..<span.lowerBound].last
             let right = self.text[span.upperBound...].first
@@ -528,6 +528,12 @@ nonisolated struct DictionaryCorrectionTextMap {
                 character.map { $0.isLetter || $0.isNumber } == true
             }
             let joined = letter(left) && letter(right)
+            // Backspacing the final separator of a partially deleted phrase
+            // also changes the word at the other edge of that cut.
+            if removed.allSatisfy(\.isWhitespace), let prior = self.edits.dropLast().last,
+               prior.deletedLetters, prior.length == 0, prior.range.location == NSMaxRange(range), letter(left) {
+                self.typed.insert(range.location - 1)
+            }
             if joined || (letter(left) && (letter(removed.first) || removed.first == "'")) { self.typed.insert(range.location - 1) }
             if joined || (letter(right) && letter(removed.last)) { self.typed.insert(range.location + length) }
         }

@@ -62,6 +62,17 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
         XCTAssertFalse(map.hasTyped("Orbit", outside: "Orbis"))
     }
 
+    func testSplitAndShortenedPhrasesProtectTheirRemainingWords() {
+        var split = DictionaryCorrectionTextMap(originalText: "datacloud")
+        XCTAssertTrue(split.replace(range: .init(location: 4, length: 0), replacement: " ", isTyped: true))
+        XCTAssertTrue(split.hasTyped("cloud", outside: "Claude"))
+        var cut = DictionaryCorrectionTextMap(originalText: "Orbit Desk.")
+        for offset in (5...9).reversed() {
+            XCTAssertTrue(cut.replace(range: .init(location: offset, length: 1), replacement: "", isTyped: true))
+        }
+        XCTAssertTrue(cut.hasTyped("Orbit", outside: "Orbis"))
+    }
+
     func testUndoKeepsTheFirstSpellingWhenTwoRepeatedWordsChangeLength() throws {
         let before = "Orbit OrBiS ORBIS"
         var map = DictionaryCorrectionTextMap(originalText: before)

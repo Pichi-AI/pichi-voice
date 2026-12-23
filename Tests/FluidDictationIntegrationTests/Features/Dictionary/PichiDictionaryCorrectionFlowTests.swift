@@ -349,6 +349,16 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
         }
     }
 
+    func testLateSelectionDoesNotExposeThePrefixOfAPastedName() async {
+        self.insert("Orbit clouds cl Or-bit Orbit Desk.")
+        self.edit("Orbit Desk clouds cl Or-bit Orbit Desk.", caret: 27)
+        await self.finish()
+        self.edit("Orbit Desk clouds cl Or-bit Orbis Desk.", caret: 33)
+        await self.finish()
+        XCTAssertEqual(self.field.value, "Orbit Desk clouds cl Or-bit Orbis Desk.")
+        XCTAssertEqual(self.field.writes, 0)
+    }
+
     func testSameValuePasteWithoutSelectionNotificationsProtectsTheWord() async {
         self.insert("Orbit and Orbit.")
         self.field.selection = .init(location: 15, length: 0)
