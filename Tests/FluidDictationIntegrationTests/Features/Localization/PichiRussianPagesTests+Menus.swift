@@ -52,15 +52,27 @@ extension PichiRussianPagesTests {
                    file: StaticString = #filePath, line: UInt = #line) async -> [String] {
         let window = sheet ?? host.window
         guard let view = window.contentView else { return [] }
-        await host.settle(timeout: 5) { AccessibilityTree.menus(under: view).contains { $0.name == name } }
-        let found = AccessibilityTree.menus(under: view)
-        guard let menu = found.first(where: { $0.name == name }) else {
-            XCTFail("\(page) has no drop-down \(name), only \(found.map(\.name))", file: file, line: line)
-            return []
+        var options: [String] = []
+        var seen: [String] = []
+        // Once in a whole run, on a Mac in use, a click opened no menu, so a menu that stays away gets a second one.
+        while options.isEmpty, seen.count < 2 {
+            var found: [(name: String, menu: NSObject)] = []
+            await host.settle(timeout: 5) {
+                // `settle` lays out the page. A click into a window over it that has no layout yet goes past its controls.
+                view.layoutSubtreeIfNeeded()
+                found = AccessibilityTree.menus(under: view)
+                return found.contains { $0.name == name }
+            }
+            guard let menu = found.first(where: { $0.name == name }) else {
+                XCTFail("\(page) has no drop-down \(name), only \(found.map(\.name))", file: file, line: line)
+                return []
+            }
+            let frame = window.convertFromScreen(AccessibilityTree.frame(of: menu.menu))
+            let point = NSPoint(x: frame.midX, y: frame.midY)
+            seen.append("\(frame) in \(view.frame), \(view.hitTest(point).map { "\(type(of: $0))" } ?? "nothing") there, key: \(window.isKeyWindow)")
+            options = host.chooseFromMenu(at: point, in: sheet) ?? []
         }
-        let frame = window.convertFromScreen(AccessibilityTree.frame(of: menu.menu))
-        let options = host.chooseFromMenu(at: NSPoint(x: frame.midX, y: frame.midY), in: sheet) ?? []
-        XCTAssertFalse(options.isEmpty, "\(name) offers nothing", file: file, line: line)
+        XCTAssertFalse(options.isEmpty, "\(name) offers nothing: \(seen)", file: file, line: line)
         // The interface languages stand there under their own names.
         let languages = PichiInterfaceLanguage.allCases.map(\.displayName)
         XCTAssertEqual(options.filter { Self.isUntranslated($0) && !languages.contains($0) }, [], "\(name) offers English options", file: file, line: line)
