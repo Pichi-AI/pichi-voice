@@ -99,6 +99,11 @@ nonisolated struct MeetingResultTranscriptProjection: Equatable, Sendable {
                 self.rows[entry.rowIndex].paragraph.segments.contains { $0.id == segmentID }
             }
         }
+
+        /// Where an entry of the page at `index` begins in its turn, in UTF-16 units. A long turn fills several pages.
+        func start(of entry: Entry, onPage index: Int) -> Int {
+            self.pages.prefix(index).joined().reduce(0) { $1.rowIndex == entry.rowIndex ? $0 + $1.text.utf16.count : $0 }
+        }
     }
 
     let source: MeetingTranscriptExporter.ReadingInput
@@ -171,26 +176,6 @@ nonisolated struct MeetingResultTranscriptProjection: Equatable, Sendable {
     func document(latestFor source: MeetingTranscriptExporter.ReadingInput, includeEchoes: Bool) -> Document? {
         guard self.isVersion(of: source) else { return nil }
         return includeEchoes ? self.documentIncludingEchoes : self.readingDocument
-    }
-}
-
-/// Multi-member reading rows still edit/name one original, revision-checked source member.
-/// This draft owns no mutation and can be dismissed without changing transcript evidence.
-nonisolated struct MeetingTranscriptMemberSelection: Identifiable {
-    enum Purpose { case editText, nameSpeaker }
-    let paragraph: MeetingTranscriptExporter.DisplayParagraph
-    let purpose: Purpose
-    var id: MeetingTranscriptSegmentID { self.paragraph.id }
-
-    func members(matching query: String) -> [MeetingTranscriptSegment] {
-        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return query.isEmpty ? self.paragraph.segments : self.paragraph.segments.filter {
-            $0.text.localizedCaseInsensitiveContains(query)
-        }
-    }
-
-    func member(id: MeetingTranscriptSegmentID) -> MeetingTranscriptSegment? {
-        self.paragraph.segments.first { $0.id == id }
     }
 }
 

@@ -11418,23 +11418,6 @@
         }
       }
     },
-    "Choose a fragment to name": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose a fragment to name"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Выберите фрагмент для назначения участника"
-          }
-        }
-      }
-    },
     "Choose a language": {
       "extractionState": "manual",
       "localizations": {
@@ -12187,23 +12170,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Choose sources, press again to record, or stop an active meeting"
-          }
-        }
-      }
-    },
-    "Choose text to edit": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose text to edit"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Выберите текст для исправления"
           }
         }
       }
@@ -47214,23 +47180,6 @@
         }
       }
     },
-    "Search transcript text": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Search transcript text"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Поиск по тексту расшифровки"
-          }
-        }
-      }
-    },
     "Search transcriptions...": {
       "extractionState": "manual",
       "localizations": {
@@ -56343,22 +56292,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Этот абзац изменился во время редактирования. Откройте его снова и повторите попытку."
-          }
-        }
-      }
-    },
-    "This paragraph is no longer being edited.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This paragraph is no longer being edited."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Этот фрагмент больше не редактируется."
           }
         }
       }
@@ -76594,53 +76527,19 @@
         }
       }
     },
-    "Edit this paragraph's text": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Edit this paragraph's text"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Изменить текст этого абзаца"
-          }
-        }
-      }
-    },
-    "Edit text for %@'s paragraph": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Edit text for %@'s paragraph"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Изменить текст абзаца участника %@"
-          }
-        }
-      }
-    },
     "Speaker labels are automatic. Name speakers above; use Edit on a paragraph to fix its text.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Speaker labels are automatic. Name speakers above. Point at a paragraph to fix its text or hear the recording."
+            "value": "Speaker labels are automatic. Name speakers above. Click a word to correct it. Point at a paragraph to hear the recording."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Участники определяются автоматически. Укажите их имена выше. Наведите указатель на абзац, чтобы исправить текст или послушать запись."
+            "value": "Участники определяются автоматически. Укажите их имена выше. Нажмите на слово, чтобы исправить его. Наведите указатель на абзац, чтобы послушать запись."
           }
         }
       }

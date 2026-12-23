@@ -1385,6 +1385,13 @@ nonisolated struct MeetingSpeakerEdits: Equatable {
     }
 }
 
+/// New text for one stored word or line, valid only for the revision its reader saw.
+nonisolated struct MeetingTranscriptTextEdit: Equatable, Sendable {
+    let segmentID: MeetingTranscriptSegmentID
+    let text: String
+    let expectedRevision: Int
+}
+
 /// Durable local ownership schema. This is persisted source metadata, not an account manager.
 /// Optional identity fields distinguish legacy guest data from a verified account admission.
 nonisolated struct MeetingProfileOwnership: Codable, Equatable {

@@ -794,11 +794,11 @@ struct MeetingTranscriptionView: View {
             onCopyTranscript: { if self.privateState.accepts(projection) { self.copyTranscript($0, includeEchoes: $1) } },
             onExportTranscript: { if self.privateState.accepts(projection) { self.exportTranscript($0, format: $1, includeEchoes: $2) } },
             onReassignSegments: { if self.privateState.accepts(projection) { self.reassignSegments(source: $0, segmentIDs: $1, to: $2) } },
-            onEditTranscriptSegment: { source, segmentID, text, revision in
+            onEditTranscriptSegments: { source, edits, speakerID in
                 guard self.privateState.accepts(projection) else { return nil }
-                return await self.editTranscriptSegment(source: source, segmentID: segmentID, text: text, revision: revision)
+                return await self.editTranscriptSegments(source: source, edits: edits, speakerID: speakerID)
             },
-            onNameUnknownSegment: { if self.privateState.accepts(projection) { self.nameUnknownSegment(source: $0, segmentID: $1, displayName: $2) } },
+            onNameUnknownSegment: { if self.privateState.accepts(projection) { self.nameUnknownSegment(source: $0, segmentIDs: $1, displayName: $2) } },
             onUndoCorrection: { source in
                 guard self.privateState.accepts(projection) else { return false }
                 return await self.undoTranscriptCorrection(source: source)
@@ -1352,16 +1352,16 @@ struct MeetingTranscriptionView: View {
 
     private func nameUnknownSegment(
         source: MeetingSession,
-        segmentID: MeetingTranscriptSegmentID,
+        segmentIDs: [MeetingTranscriptSegmentID],
         displayName: String
     ) {
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
             do {
                 await self.notes.flushAndWait()
-                let saved = try await self.coordinator.nameUnknownSegment(
+                let saved = try await self.coordinator.nameUnknownSegments(
                     sessionID: source.id,
-                    segmentID: segmentID,
+                    segmentIDs: segmentIDs,
                     displayName: displayName, expectedOwnership: source.profileOwnership ?? .guest
                 )
                 guard self.privateState.accepts(stamp) else { return }
@@ -1373,16 +1373,21 @@ struct MeetingTranscriptionView: View {
         }
     }
 
-    private func editTranscriptSegment(source: MeetingSession, segmentID: MeetingTranscriptSegmentID, text: String, revision: Int) async -> String? {
+    private func editTranscriptSegments(source: MeetingSession, edits: [MeetingTranscriptTextEdit], speakerID: SessionSpeakerID?) async -> String? {
         await self.privateState.result { stamp in
             do {
                 await self.notes.flushAndWait()
-                let saved = try await self.coordinator.editTranscriptText(sessionID: source.id, segmentID: segmentID, text: text, expectedRevision: revision, expectedOwnership: source.profileOwnership ?? .guest)
+                let saved = try await self.coordinator.editTranscriptTexts(sessionID: source.id, edits: edits, shownUnder: speakerID, expectedOwnership: source.profileOwnership ?? .guest)
                 guard self.privateState.accepts(stamp) else { return nil }
                 self.historySnapshot.applyCommitted(saved)
                 return nil
             } catch {
-                return self.privateState.accepts(stamp) ? error.localizedDescription : nil
+                guard self.privateState.accepts(stamp) else { return nil }
+                // Trying again needs the words that are stored now.
+                if let error = error as? MeetingDomainError, [.staleTranscriptEdit, .segmentNotFound].contains(error) {
+                    self.privateState.run { _ in await self.loadMeetingHistory() }
+                }
+                return error.localizedDescription
             }
         }
     }
@@ -2246,8 +2251,8 @@ struct MeetingTranscriptionCanvas: View {
     let onCopyTranscript: (MeetingSession, Bool) -> Void
     let onExportTranscript: (MeetingSession, MeetingTranscriptExportFormat, Bool) -> Void
     let onReassignSegments: (MeetingSession, [MeetingTranscriptSegmentID], SessionSpeakerID) -> Void
-    var onEditTranscriptSegment: (MeetingSession, MeetingTranscriptSegmentID, String, Int) async -> String? = { _, _, _, _ in AppLocalization.text("Transcript editing is unavailable.") }
-    let onNameUnknownSegment: (MeetingSession, MeetingTranscriptSegmentID, String) -> Void
+    var onEditTranscriptSegments: (MeetingSession, [MeetingTranscriptTextEdit], SessionSpeakerID?) async -> String? = { _, _, _ in AppLocalization.text("Transcript editing is unavailable.") }
+    let onNameUnknownSegment: (MeetingSession, [MeetingTranscriptSegmentID], String) -> Void
     let onUndoCorrection: (MeetingSession) async -> Bool
     let onRenameSession: (MeetingSession, String) -> Void
     let onAssignSpeakers: (MeetingSession, MeetingSpeakerEdits) async -> String?
@@ -2407,11 +2412,11 @@ struct MeetingTranscriptionCanvas: View {
                             onReassignSegments: { segmentIDs, speakerID in
                                 self.onReassignSegments(session, segmentIDs, speakerID)
                             },
-                            onEditTranscriptSegment: { segmentID, text, revision in
-                                await self.onEditTranscriptSegment(session, segmentID, text, revision)
+                            onEditTranscriptSegments: { edits, speakerID in
+                                await self.onEditTranscriptSegments(session, edits, speakerID)
                             },
-                            onNameUnknownSegment: { segmentID, name in
-                                self.onNameUnknownSegment(session, segmentID, name)
+                            onNameUnknownSegment: { segmentIDs, name in
+                                self.onNameUnknownSegment(session, segmentIDs, name)
                             },
                             onUndo: { await self.onUndoCorrection(session) },
                             onRenameSession: { title in self.onRenameSession(session, title) },

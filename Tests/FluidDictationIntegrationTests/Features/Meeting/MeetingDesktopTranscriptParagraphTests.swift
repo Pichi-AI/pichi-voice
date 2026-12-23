@@ -176,9 +176,16 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         let turn = document.rows[lastPage.rowIndex]
         XCTAssertEqual(document.pages.flatMap { $0 }.map(\.text).joined(), turn.paragraph.text)
         XCTAssertEqual(turn.memberIDs, members.map(\.id))
-        let selection = MeetingTranscriptMemberSelection(paragraph: turn.paragraph, purpose: .editText)
+        // A word corrected on the last page is a word of the whole turn, not of the page's beginning.
         let last = try XCTUnwrap(members.last)
-        XCTAssertEqual(selection.member(id: last.id)?.revision, last.revision)
+        let edit = try XCTUnwrap(DictionaryInlineTextEdit(sourceText: lastPage.text, range: (lastPage.text as NSString).range(of: last.text)))
+        let start = document.start(of: lastPage, onPage: document.pages.count - 1)
+        XCTAssertEqual(start + lastPage.text.utf16.count, turn.paragraph.text.utf16.count)
+        XCTAssertEqual(try MeetingTranscriptTextCorrection.edits(in: turn.paragraph, at: start, for: edit, replacement: "конец"),
+                       [.init(segmentID: last.id, text: "конец", expectedRevision: last.revision)])
+        XCTAssertThrowsError(try MeetingTranscriptTextCorrection.edits(in: turn.paragraph, at: 0, for: edit, replacement: "конец")) {
+            XCTAssertEqual($0 as? MeetingDomainError, .staleTranscriptEdit)
+        }
         let audio = try MeetingSegmentPlaybackPlan.segmentRange(in: saved, segmentIDs: turn.memberIDs)
         XCTAssertEqual(audio.start, members.first?.start)
         XCTAssertEqual(audio.end, last.end)
@@ -225,19 +232,17 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         XCTAssertEqual(projection.rows(matching: .init(source), includeEchoes: false), reading)
     }
 
-    func testMemberSearchKeepsCapturedRevisionAndDoesNotMutateParagraph() async throws {
-        let source = self.session(), projection = try await self.projection(source)
-        let paragraph = try XCTUnwrap(projection.rows(matching: .init(source), includeEchoes: false).first?.paragraph)
-        let selection = MeetingTranscriptMemberSelection(paragraph: paragraph, purpose: .editText)
-        XCTAssertEqual(selection.members(matching: "ОБСУДИМ"), [source.transcriptSegments[2]])
-        XCTAssertEqual(selection.members(matching: "   "), paragraph.segments)
-        XCTAssertEqual(selection.member(id: source.transcriptSegments[2].id)?.revision,
-                       source.transcriptSegments[2].revision)
-        XCTAssertNil(selection.member(id: source.transcriptSegments[5].id),
-                     "Another paragraph's member cannot enter this edit draft")
-        XCTAssertEqual(selection.paragraph.segments, Array(source.transcriptSegments.prefix(4)))
-        XCTAssertEqual(paragraph.segments, Array(source.transcriptSegments.prefix(4)),
-                       "Searching or abandoning a selection is presentation-only")
+    func testACorrectionNamesTheStoredWordsItChangesAndTheirRevisions() async throws {
+        var source = self.session()
+        source.transcriptSegments[2].revision = 3
+        let rows = try await self.projection(source).rows(matching: .init(source), includeEchoes: false)
+        let paragraph = try XCTUnwrap(rows.first?.paragraph)
+        let edit = try XCTUnwrap(DictionaryInlineTextEdit(sourceText: paragraph.text, range: (paragraph.text as NSString).range(of: "обсудим")))
+        XCTAssertEqual(try MeetingTranscriptTextCorrection.edits(in: paragraph, at: 0, for: edit, replacement: "согласуем"),
+                       [.init(segmentID: source.transcriptSegments[2].id, text: "согласуем", expectedRevision: 3)])
+        XCTAssertThrowsError(try MeetingTranscriptTextCorrection.edits(in: rows[2].paragraph, at: 0, for: edit, replacement: "согласуем"),
+                             "A correction typed over one paragraph cannot reach another")
+        XCTAssertEqual(paragraph.segments, Array(source.transcriptSegments.prefix(4)), "Only the coordinator changes the meeting")
     }
 
     /// Regrouping an hour of words takes a moment. Until then the corrected meeting keeps the page it was read on.
@@ -426,7 +431,7 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
                     // A preview never saves notes; the source session stays unchanged.
                     notes: MeetingNotesModel { _, _ in throw CancellationError() },
                     onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in },
-                    onReassignSegments: { _, _ in }, onEditTranscriptSegment: { _, _, _ in nil },
+                    onReassignSegments: { _, _ in }, onEditTranscriptSegments: { _, _ in nil },
                     onNameUnknownSegment: { _, _ in }, onUndo: { false }, onRenameSession: { _ in },
                     onAssignSpeakers: { _ in nil }, onClose: nil)
                 .environment(\.locale, Locale(identifier: "ru"))
@@ -515,7 +520,7 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
                 onCopyTranscript: { _, _ in },
                 onExportTranscript: { _, _, _ in },
                 onReassignSegments: { _, _ in },
-                onEditTranscriptSegment: { _, _, _ in nil },
+                onEditTranscriptSegments: { _, _ in nil },
                 onNameUnknownSegment: { _, _ in },
                 onUndo: { false },
                 onRenameSession: { _ in },

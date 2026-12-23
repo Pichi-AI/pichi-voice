@@ -24,6 +24,16 @@ Identical task, decision and correction wording from distinct source occurrences
 
 The saved artifact is `pichi-meeting-summary.json` inside the existing session directory. It stores the transcript fingerprint, configuration identity, generation time and structured result. It contains no API credentials. Generation errors and cancellation do not replace or delete the transcript or audio. Existing upstream postprocessing artifacts remain compatible.
 
+## Correcting a transcript
+
+A finished meeting is stored word by word: every word is a `MeetingTranscriptSegment` with its own time and speaker. The page shows paragraphs, and a word or a phrase is corrected where it is read. `CorrectableTranscriptText` puts the editor of the dictation history, `DictionarySelectableTranscript`, around a paragraph; file transcripts use the same view. On Return the typed words stand in the text at once, while the page stores them. One paragraph has an open field at a time; a word clicked before the last correction is stored stays highlighted and opens right after it.
+
+`MeetingTranscriptTextCorrection` turns the typed phrase into the smallest set of stored words to change. Every word keeps its identity, time and speaker. A phrase with fewer words leaves the rest of them blank, so playback and the sources of a summary still find them. `MeetingSessionCoordinator.editTranscriptTexts` compares the revision of each word before it changes any, saves once and adds one undo step. If a word changed in the meantime, nothing is stored, the field opens again with what was typed, and the page reads the stored words for the next try. In a meeting that hides personal data the corrected phrase passes the same filter before it is stored.
+
+Copy, export, search, summaries and playback read the stored words and follow a correction by themselves. A summary written before it is out of date. An unknown paragraph gets its speaker's name as a whole, with `nameUnknownSegments`.
+
+A corrected term is offered to the dictionary as in history, through **Record pronunciation**. The offer is one more button in the paragraph's line, so no text moves for it. The pronunciation is not taken from the meeting's own audio.
+
 ## Verification
 
 `PichiMeetingSummaryTests` covers Russian evidence, invented citations/owners/dates, long turns, chunk reduction, cancellation, endpoint policy, invalidation and final reconciled-document limits. Deterministic tests accept 15 original citations plus one later citation and reject 16 plus one. The controller failure test checks rejection before publication and resource restoration; it does not preload an existing saved artifact. The suite is offline by default.

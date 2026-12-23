@@ -394,6 +394,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             previousPrivacyReplacement: Bool?,
             previousRevision: Int
         )
+        case editTexts(previous: [MeetingTranscriptSegment])
         case rename(speakerID: SessionSpeakerID, previousName: String, previousGeneratedNumber: Int?, previousCustomDisplayName: Bool?)
         case reassign([SpeakerAssignmentCorrection])
         case localUserRole([(speakerID: SessionSpeakerID, previousIsLocalUser: Bool,
@@ -409,6 +410,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             previousUserSpeakerAssigned: Bool?,
             previousRevision: Int
         )
+        case nameUnknowns(previous: [MeetingTranscriptSegment], createdSpeakerID: SessionSpeakerID)
         case merge(
             sourceID: SessionSpeakerID,
             targetID: SessionSpeakerID,
@@ -422,6 +424,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             switch self {
             case .editText: return true
             case .rename, .renameBatch, .reassign, .localUserRole, .nameUnknown, .merge, .speakerEdits: return false
+            case .editTexts: return true
+            case .nameUnknowns: return false
             }
         }
     }
@@ -2236,6 +2240,67 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
     }
 
+    /// Pichi: a phrase read in one paragraph is stored word by word, so one correction can change several
+    /// segments. All of them are checked before any changes, and they are saved and undone together.
+    /// `speakerID` is the participant the paragraph was shown under. A word that only followed its neighbors
+    /// to that participant would stop following them once edited, so it takes the participant over.
+    @discardableResult
+    func editTranscriptTexts(
+        sessionID: MeetingSessionID,
+        edits: [MeetingTranscriptTextEdit],
+        shownUnder speakerID: SessionSpeakerID? = nil,
+        expectedOwnership: MeetingProfileOwnership? = nil
+    ) async throws -> MeetingSession {
+        try await self.performCorrection(sessionID: sessionID, expectedOwnership: expectedOwnership) { session in
+            let editsByID = Dictionary(edits.map { ($0.segmentID, $0) }, uniquingKeysWith: { first, _ in first })
+            let indices = session.transcriptSegments.indices.filter { editsByID[session.transcriptSegments[$0].id] != nil }
+            guard indices.count == editsByID.count else { throw MeetingDomainError.segmentNotFound }
+            guard indices.allSatisfy({ index in
+                let segment = session.transcriptSegments[index]
+                return editsByID[segment.id]?.expectedRevision == segment.revision
+            }) else { throw MeetingDomainError.staleTranscriptEdit }
+            let shownSpeakerID = session.activeSpeakers.first { $0.id == speakerID }?.id
+            var previous: [MeetingTranscriptSegment] = []
+            for index in indices {
+                var segment = session.transcriptSegments[index]
+                guard let text = editsByID[segment.id]?.text, text != segment.text else { continue }
+                previous.append(segment)
+                if let shownSpeakerID, segment.speakerID != shownSpeakerID || segment.speakerAttribution?.rule == .readingParticipantContext {
+                    segment.speakerID = shownSpeakerID
+                    segment.speakerAttribution = nil
+                    segment.attributionState = .assigned
+                }
+                segment.originalText = segment.originalText ?? segment.text
+                segment.isUserTextEdited = true
+                segment.text = text
+                segment.revision += 1
+                session.transcriptSegments[index] = segment
+                session.updatedAt = Date()
+            }
+            return .editTexts(previous: previous)
+        }
+    }
+
+    /// Pichi: names the unknown speaker of a whole paragraph. All its words get the one new participant.
+    @discardableResult
+    func nameUnknownSegments(
+        sessionID: MeetingSessionID,
+        segmentIDs: [MeetingTranscriptSegmentID],
+        displayName: String,
+        expectedOwnership: MeetingProfileOwnership? = nil
+    ) async throws -> MeetingSession {
+        try await self.performCorrection(sessionID: sessionID, expectedOwnership: expectedOwnership) { session in
+            let selectedIDs = Set(segmentIDs)
+            let indices = session.transcriptSegments.indices.filter { selectedIDs.contains(session.transcriptSegments[$0].id) }
+            guard !indices.isEmpty, indices.count == selectedIDs.count else { throw MeetingDomainError.segmentNotFound }
+            let previous = indices.map { session.transcriptSegments[$0] }
+            guard let unknown = previous.first(where: { $0.speakerID == nil }) else { throw MeetingDomainError.segmentAlreadyAssigned }
+            let speakerID = try session.nameUnknownSegment(id: unknown.id, displayName: displayName)
+            for index in indices { session.reassignValidatedSegment(at: index, to: speakerID) }
+            return .nameUnknowns(previous: previous, createdSpeakerID: speakerID)
+        }
+    }
+
     @discardableResult
     func mergeSpeakers(sessionID: MeetingSessionID, source: SessionSpeakerID, into targetID: SessionSpeakerID, expectedOwnership: MeetingProfileOwnership? = nil) async throws -> MeetingSession {
         try await self.performCorrection(sessionID: sessionID, expectedOwnership: expectedOwnership) { session in
@@ -2725,6 +2790,15 @@ final class MeetingSessionCoordinator: ObservableObject {
             guard Set(session.speakers.map(\.id)) == Set(previousSpeakers.map(\.id)) else { return false }
             if !assignments.isEmpty, !Self.applyInverse(.reassign(assignments), to: &session) { return false }
             session.speakers = previousSpeakers
+            return true
+        case let .editTexts(previous):
+            let indices = Dictionary(uniqueKeysWithValues: session.transcriptSegments.enumerated().map { ($0.element.id, $0.offset) })
+            guard !previous.isEmpty, previous.allSatisfy({ indices[$0.id] != nil }) else { return false }
+            for segment in previous { if let index = indices[segment.id] { session.transcriptSegments[index] = segment } }
+            return true
+        case let .nameUnknowns(previous, createdSpeakerID):
+            guard Self.applyInverse(.editTexts(previous: previous), to: &session) else { return false }
+            session.speakers.removeAll { $0.id == createdSpeakerID }
             return true
         }
     }
