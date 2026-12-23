@@ -883,7 +883,7 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
                         }
                         .foregroundStyle(isSelected ? self.theme.palette.primaryText : self.theme.palette.secondaryText)
                         .frame(maxWidth: .infinity, minHeight: FluidActionSize.regular.height)
-                        .background(self.theme.palette.elevatedCardBackground, in: Capsule())
+                        .background(self.theme.look.quietFill, in: Capsule())
                         .contentShape(Capsule())
                     }
                     .fluidSelectableRow(isSelected: isSelected, cornerRadius: 999)

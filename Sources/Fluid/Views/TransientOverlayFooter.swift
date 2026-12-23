@@ -15,10 +15,9 @@ struct TransientOverlayFooter<Buttons: View>: View {
             }
             VStack(alignment: .leading, spacing: 10) {
                 self.noteText.fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 8) {
-                    Spacer(minLength: 0)
-                    self.buttons
-                }
+                // The longest Russian pair of buttons takes the whole width of the card.
+                HStack(spacing: 6) { self.buttons }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
     }
