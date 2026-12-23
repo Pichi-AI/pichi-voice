@@ -20,6 +20,7 @@ nonisolated final class SyntheticAXBackend: @unchecked Sendable {
     var restoreCount = 0
     var activateCount = 0
     var sendCount = 0
+    var typedSinceDestination = false
     var onSetFocus: (() -> Void)?
     var allowCGEvents = true
     var onEventConstruct: (() -> Void)?
@@ -191,7 +192,7 @@ nonisolated final class UserDefaults: @unchecked Sendable {
     static func context(_ element:SyntheticAXElement, window:String="window-A", pid:pid_t?=nil) -> TypingService.RecordingTargetContext {
         .init(id:UUID(),pid:pid ?? element.pid,bundleIdentifier:"synthetic.external",window:.init(window,pid:element.pid,role:"AXWindow"),element:element)
     }
-    static func deliver(_ selected:TypingService.RecordingTargetContext?, text:String="synthetic marker", key:SettingsStore.SpokenSendKey?=nil, valid:@escaping @MainActor ()->Bool={true}) async -> TypingService.DeliveryOutcome {
+    static func deliver(_ selected:TypingService.RecordingTargetContext?, text:String="synthetic marker", key:SettingsStore.SpokenSendKey?=nil, since:TimeInterval?=nil, valid:@escaping @MainActor ()->Bool={true}) async -> TypingService.DeliveryOutcome {
         let snapshot=DictationStopSnapshot(target:selected)
         guard await snapshot.prepareDelivery(text,keepBackup:true,isOutputValid:valid), let selected else { return .rejected }
         let exact=selected.element.map { TypingService.CapturedFocusTarget(pid:selected.pid,window:selected.window,element:$0) }
@@ -200,7 +201,7 @@ nonisolated final class UserDefaults: @unchecked Sendable {
             return result.wasDispatched ? .inserted : .insertionFailed
         }
         return await withCheckedContinuation { continuation in
-            TypingService().typeOutputPlanInstantly(.plain(text),preferredTargetPID:selected.pid,textReadyAt:nil,postInsertionKey:key,requiredFocusTarget:exact,isOutputValid:valid) { continuation.resume(returning:$0) }
+            TypingService().typeOutputPlanInstantly(.plain(text),preferredTargetPID:selected.pid,textReadyAt:nil,postInsertionKey:key,requiredFocusTarget:exact,rejectsSendAfterInputSince:since,isOutputValid:valid) { continuation.resume(returning:$0) }
         }
     }
     static func reset(_ focus:SyntheticAXElement?) {
@@ -714,6 +715,11 @@ nonisolated final class UserDefaults: @unchecked Sendable {
             check(result == .actionSuppressed && syntheticAX.insertions.isEmpty && syntheticAX.sendCount==0,"Existing explicit-send policy rejects secure fields before insertion/action")
             reset(field)
             check(await deliver(context(field)) == .inserted,"Normal secure-field typing keeps its separate existing eligibility contract")
+        }
+        for typed in [false,true] {
+            reset(a); syntheticAX.typedSinceDestination=typed
+            let result=await deliver(same,key:.enter,since:1)
+            check(result == (typed ? .insertedActionSuppressed : .insertedAndActionDispatched) && syntheticAX.values["A"]=="synthetic marker" && syntheticAX.sendCount==(typed ? 0 : 1),"Keys pressed after the destination was chosen keep the text and withhold Send")
         }
         reset(b)
         var valid=true

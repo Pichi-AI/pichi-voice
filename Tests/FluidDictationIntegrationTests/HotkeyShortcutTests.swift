@@ -3281,6 +3281,7 @@ final class HotkeyShortcutTests: XCTestCase {
         XCTAssertNil(legacyBackup.settings.showHistoryPerformanceMetrics)
     }
 
+    #if arch(arm64)
     @MainActor
     func testIncrementalParakeetCopiesOnlyTheUnacceptedTailAfterSessionStarts() {
         XCTAssertEqual(
@@ -3317,6 +3318,7 @@ final class HotkeyShortcutTests: XCTestCase {
             )
         )
     }
+    #endif
 
     @MainActor
     func testLegacySystemModeBackupQueuesMicrophonePriorityMigration() async throws {

@@ -1,9 +1,11 @@
 @testable import FluidVoice_Debug
 import Foundation
+import SwiftUI
 import XCTest
 
 @MainActor
 final class ReleaseHighlightsPolicyTests: XCTestCase {
+    // Pichi: the cards are laid out with the bundled notes in PichiReleaseHighlightsTests.
     func testVersionLedgerOwnershipInterruptionPersistenceAndReleaseContent() throws {
         let owner = UUID()
         let other = UUID()

@@ -30,19 +30,22 @@ struct ReleaseHighlightsView: View {
                 FluidCloseButton(title: "Close what’s new") { self.onClose(nil) }
                     .help(AppLocalization.text("Close (Esc)"))
             }
-            HStack(alignment: .top, spacing: 18) {
-                ForEach(self.content.features(for: self.locale)) { feature in
-                    self.feature(feature)
-                }
+            ViewThatFits(in: .vertical) {
+                self.details.fixedSize(horizontal: false, vertical: true)
+                ScrollView { self.details }
             }
-            .fixedSize(horizontal: false, vertical: true)
-            Text(AppLocalization.text("Always here in Help → What’s new."))
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.look.tertiaryText)
-                .frame(maxWidth: .infinity)
         }
         .padding(self.theme.metrics.spacing.xl)
-        .frame(width: AppTheme.Look.releaseHighlightsWidth)
+        .frame(idealWidth: AppTheme.Look.releaseHighlightsWidth, maxWidth: AppTheme.Look.releaseHighlightsWidth)
+    }
+
+    private var details: some View {
+        HStack(alignment: .top, spacing: self.theme.metrics.spacing.lg) {
+            ForEach(self.content.features(for: self.locale)) { feature in
+                self.feature(feature)
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func feature(_ feature: ReleaseHighlightsContent.Feature) -> some View {

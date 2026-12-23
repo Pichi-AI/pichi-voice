@@ -192,6 +192,26 @@ final class PichiRussianPagesTests: XCTestCase {
         }
     }
 
+    /// The parent builds this sentence from English words.
+    func testTheNoteAboutCleanupModelsLeftOutIsARussianSentence() {
+        func model(_ name: String, _ languages: [String]) -> PrivateAIRegisteredModel {
+            PrivateAIRegisteredModel(
+                displayName: name, detail: "", isEnabled: true, parameterCount: "", recommendedMemoryGB: 8,
+                artifact: PrivateAIModelArtifact(identifier: name, filename: name, downloadURL: nil, sha256: nil, byteCount: nil, version: nil),
+                supportedLanguageIDs: languages
+            )
+        }
+        func note(_ models: [PrivateAIRegisteredModel]) -> String? {
+            CleanupModelPickerContent(languageID: "ru", languageName: "Русский", models: models, recommendedModelID: nil).listNote
+        }
+        PichiInterfaceLanguageOverride.run(.russian) {
+            let fitting = model("Big", ["en", "ru"])
+            XCTAssertEqual(note([fitting, model("Mini", ["en"])]), "Mini не поддерживает русский.")
+            XCTAssertEqual(note([fitting, model("Mini", ["en"]), model("Pico", ["de"])]), "Mini и Pico не поддерживают русский.")
+            XCTAssertNil(note([fitting]))
+        }
+    }
+
     /// Places of a fixed width that the parent sized for the English words. A longer word is cut there, and nothing
     /// but the picture shows it.
     func testRussianWordsFitTheirFixedPlaces() throws {

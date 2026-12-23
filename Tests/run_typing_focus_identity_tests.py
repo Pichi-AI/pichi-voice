@@ -138,6 +138,7 @@ fixture+='@MainActor final class TypingService {\n'+'\n'.join(declarations+metho
     func ghosttyTargetPID(preferredTargetPID: pid_t?) -> pid_t? { nil }
     func recordInsertionLatency(path: AnalyticsInsertionPath, result: TextDeliveryResult, requestedAt: TimeInterval, textReadyAt: TimeInterval?, toggleStopRequestedAt: TimeInterval?, completedAt: TimeInterval = 0) {}
     func waitForPhysicalModifiersToRelease(timeout: TimeInterval) async -> Bool { true }
+    static func userInputAllowsSend(since destinationChosenAt: TimeInterval?) -> Bool { destinationChosenAt == nil || !syntheticAX.typedSinceDestination }
     func postReturnKey(_ key: SettingsStore.SpokenSendKey, targetPID: pid_t) async -> Bool { syntheticAX.sendCount += 1; return true }
 }\n'''
 candidate=block(read('Sources/Fluid/Services/TypingService.swift'),'        let isAXCandidateValid: @Sendable @MainActor (AXUIElement) -> Bool = { candidate in')

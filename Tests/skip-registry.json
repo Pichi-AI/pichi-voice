@@ -221,7 +221,7 @@
    "layer": "L3-real-model",
    "reason": "Explicitly stage the approved Tiny groundtruth fixtures"
   },
-  "FluidDictationIntegrationTests/ModelPickerTests/testNewCleanupModelsGoByTheirOwnNameAndCarryTheNewLabel()": {
+  "FluidDictationIntegrationTests/ModelPickerTests/testOnlySplash12CarriesTheNewLabelInTheCleanupCatalog()": {
    "layer": "disabled-downstream",
    "reason": "Needs the parent's Fluid Intelligence models. Pichi registers S1 Mini at that boundary and has none of them."
   },

@@ -236,6 +236,37 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         }
     }
 
+    /// The parent lays out its own cards in its policy test. Pichi's notes come in two languages and are longer in
+    /// Russian, so the cards either fit or scroll. Nothing is cut.
+    func testShippedCardsFitOrScrollInBothLanguagesAndAppearances() throws {
+        func scrolls(_ view: NSView) -> Bool { view is NSScrollView || view.subviews.contains(where: scrolls) }
+        for version in ["0.7.0", "0.7.1"] {
+            let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v\(version)", withExtension: "md"))
+            let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
+                                                                 displayVersion: version, tag: "v\(version)"))
+            for language in ["en", "ru"] {
+                for theme in [AppTheme.light, .dark] {
+                    for illustrated in [false, true] {
+                        let view = ReleaseHighlightsView(canExplore: true, showsIllustrations: illustrated, content: release) { _ in }
+                            .appTheme(theme)
+                            .environment(\.locale, Locale(identifier: language))
+                        let whole = NSHostingView(rootView: view).fittingSize
+                        let name = "\(version) \(language) pictures \(illustrated)"
+                        XCTAssertEqual(whole.width, AppTheme.Look.releaseHighlightsWidth, accuracy: 1, name)
+                        if illustrated {
+                            XCTAssertLessThanOrEqual(whole.height, AppTheme.Look.releaseHighlightsExpandedHeight - 16,
+                                                     "\(name): pictures appear only in a window that shows the cards whole")
+                        }
+                        let low = NSHostingView(rootView: view)
+                        low.frame = NSRect(x: 0, y: 0, width: 784, height: whole.height - 60)
+                        low.layoutSubtreeIfNeeded()
+                        XCTAssertTrue(scrolls(low), "\(name): a low window scrolls")
+                    }
+                }
+            }
+        }
+    }
+
     func testCardDestinationsOpenTheMatchingPlaceInTheApp() {
         XCTAssertEqual(ReleaseHighlightsRoute(.meetings, meetingsEnabled: true), .app(.meetingTranscription))
         XCTAssertEqual(ReleaseHighlightsRoute(.meetings, meetingsEnabled: false), .settings(.fluidMeet))

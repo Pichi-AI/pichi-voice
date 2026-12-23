@@ -315,6 +315,10 @@ actor PrivateAIIntegrationService {
         return feature.modelIDs(for: .dictation).filter { self.readsDictationContext(model: $0) }
     }
 
+    nonisolated static func offersCleanupStyles(model: String) -> Bool {
+        self.provider.offersCleanupStyles(model: model)
+    }
+
     nonisolated static func readsDictationContext(model: String) -> Bool {
         self.provider.readsDictationContext(model: model)
     }

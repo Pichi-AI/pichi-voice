@@ -5945,23 +5945,6 @@
         }
       }
     },
-    "Always here in Help → What’s new.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Always here in Help → What’s new."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Чтобы вернуться к карточкам, откройте «Помощь» → «Что нового»."
-          }
-        }
-      }
-    },
     "An English speech model for dictation on your Mac.": {
       "extractionState": "manual",
       "localizations": {
@@ -35473,23 +35456,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Онлайн-звонок"
-          }
-        }
-      }
-    },
-    "Only in listed apps": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Only in listed apps"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Только в приложениях из списка"
           }
         }
       }
@@ -77223,6 +77189,57 @@
         }
       }
     },
+    "Experimental cleanup": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Experimental cleanup"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Экспериментальная обработка"
+          }
+        }
+      }
+    },
+    "View model": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View model"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Посмотреть модель"
+          }
+        }
+      }
+    },
+    "View %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Посмотреть: %@"
+          }
+        }
+      }
+    },
     "Speech recognition": {
       "extractionState": "manual",
       "localizations": {
@@ -78154,23 +78171,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ не поддерживают %2$@."
-          }
-        }
-      }
-    },
-    "Coming soon: %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Coming soon: %@."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Скоро: %@."
           }
         }
       }

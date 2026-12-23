@@ -56,7 +56,7 @@ struct SpeechModelPicker<Back: View>: View {
                 logo: .speech(model),
                 firstValue: model.hasPerformanceRatings ? Int((model.speedPercent * 100).rounded()) : nil,
                 secondValue: model.hasPerformanceRatings ? Int((model.accuracyPercent * 100).rounded()) : nil,
-                badge: model.isNew ? "New" : nil,
+                badges: model.isNew ? ["New"] : [],
                 isInUse: model == self.settings.selectedSpeechModel && self.viewModel.isSpeechModelInstalled(model),
                 tag: model == self.content?.recommended ? .recommended : nil
             )

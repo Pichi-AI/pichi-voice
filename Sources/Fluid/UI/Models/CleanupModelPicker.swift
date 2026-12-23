@@ -33,6 +33,18 @@ struct CleanupModelPickerContent: Equatable {
         self.hidden = hasNoListedMatch ? [] : models.filter { support($0) == .no }
     }
 
+    var listNote: String? {
+        guard !self.hidden.isEmpty else { return nil }
+        let formatter = ListFormatter()
+        formatter.locale = AppLocalization.locale
+        let names = self.hidden.map(\.displayName)
+        return AppLocalization.format(
+            names.count == 1 ? "%@ doesn’t support %@." : "%@ don’t support %@.",
+            formatter.string(from: names) ?? names.joined(separator: ", "),
+            VoiceEngineLanguageCatalog.nameInSentence(forLanguageID: self.languageID)
+        )
+    }
+
     var tag: ModelPickerTag {
         self.hasNoListedMatch ? .tryFirst : .recommended
     }
@@ -51,6 +63,11 @@ extension PrivateAIRegisteredModel {
     /// The bridge's copy first; the local fallback only for builds without it.
     var shownPresentation: PrivateAIModelPresentation {
         self.presentation ?? .forModel(id: self.id)
+    }
+
+    var cleanupPickerBadges: [String] {
+        let isNew = self.id == PrivateAIModelRegistry.featuredCleanupID
+        return [isNew ? "New" : nil, self.shownPresentation.badge].compactMap { $0 }
     }
 }
 
@@ -91,7 +108,7 @@ struct CleanupModelPicker<Back: View>: View {
                 firstValue: presentation.speed,
                 secondValue: presentation.intelligence,
                 notListedNote: !self.content.hasNoListedMatch && support == .notListed,
-                badge: presentation.badge,
+                badges: model.cleanupPickerBadges,
                 isInUse: self.controller.isActive(model, installed: self.files[model.id]?.installed == true),
                 tag: model.id == self.content.suggestedModelID ? self.content.tag : nil
             )
@@ -116,7 +133,7 @@ struct CleanupModelPicker<Back: View>: View {
                     self.selectedModelID = row.id
                 }
             }
-            if let note = self.listNote {
+            if let note = self.content.listNote {
                 ModelPickerListNote(text: note)
             }
         } detail: {
@@ -140,30 +157,8 @@ struct CleanupModelPicker<Back: View>: View {
         ModelPickerFormat.memory(self.memoryBytes)
     }
 
-    private var listNote: String? {
-        var notes: [String] = []
-        if !self.content.hidden.isEmpty {
-            let names = Self.list(self.content.hidden.map(\.displayName))
-            notes.append(AppLocalization.format(self.content.hidden.count == 1 ? "%@ doesn’t support %@." : "%@ don’t support %@.", names, self.languageInSentence))
-        }
-        let listedNames = Set(self.content.listed.map(\.displayName))
-        let upcoming = PrivateAIProviderFeature.shared.includesUpcomingModels
-            ? PrivateAIUpcomingModel.allCases.map(\.title).filter { !listedNames.contains($0) } : []
-        if !upcoming.isEmpty {
-            notes.append(AppLocalization.format("Coming soon: %@.", Self.list(upcoming)))
-        }
-        return notes.isEmpty ? nil : notes.joined(separator: " ")
-    }
-
     private var languageInSentence: String {
         VoiceEngineLanguageCatalog.nameInSentence(forLanguageID: self.content.languageID)
-    }
-
-    /// "A, B, and C" in the interface language.
-    private static func list(_ names: [String]) -> String {
-        let formatter = ListFormatter()
-        formatter.locale = AppLocalization.locale
-        return formatter.string(from: names) ?? names.joined(separator: ", ")
     }
 
     private var languageNotice: some View {
