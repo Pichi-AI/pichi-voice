@@ -18,8 +18,16 @@ final nonisolated class MeetingZoomMuteStatusObserver: MeetingRenderedAudioStatu
     private var tile: CachedTile?
     private var callWindow: AXUIElement?
     private var callProcessID: Int32?
+    private let participants: MeetingZoomParticipantMonitor?
 
-    func invalidate() { self.tile = nil; self.callWindow = nil; self.callProcessID = nil }
+    init(participants: MeetingZoomParticipantMonitor? = nil) { self.participants = participants }
+
+    func invalidate() {
+        self.forgetCall()
+        self.participants?.stop()
+    }
+
+    private func forgetCall() { self.tile = nil; self.callWindow = nil; self.callProcessID = nil }
 
     func ownsFocusedWindow(processID: Int32) -> Bool {
         guard self.callProcessID == processID, let callWindow = self.callWindow else { return false }
@@ -60,7 +68,7 @@ final nonisolated class MeetingZoomMuteStatusObserver: MeetingRenderedAudioStatu
                       boundWindowID == nil || descriptor.windowID == boundWindowID else { continue }
                 calls.append((window, descriptor))
             }
-            guard calls.count == 1, let call = calls.first else { self.invalidate(); return .unavailable }
+            guard calls.count == 1, let call = calls.first else { self.forgetCall(); return .unavailable }
             self.callWindow = call.0
             self.callProcessID = processID
             // The call menu owns Zoom's local audio command even with a hidden toolbar.
@@ -69,6 +77,7 @@ final nonisolated class MeetingZoomMuteStatusObserver: MeetingRenderedAudioStatu
                 ?? self.renderedState(window: call.0, descriptor: call.1, reader: &reader)
             let hud = self.temporaryHUD(windows: windows, app: app, call: call.0, processID: processID,
                 descriptors: descriptors, reader: &reader)
+            self.participants?.request(window: call.0)
             return Snapshot(callWindowID: call.1.windowID, state: state, temporaryHUDVisible: hud)
         } catch { return .unavailable }
     }

@@ -1,0 +1,338 @@
+import ApplicationServices
+import XCTest
+@testable import FluidVoice_Debug
+
+final class MeetingZoomParticipantMonitorTests: XCTestCase {
+    private typealias Labels = MeetingZoomParticipantLabels
+    private let queue = DispatchQueue(label: "meeting.zoom.participants.tests")
+    private let window = AXUIElementCreateApplication(getpid())
+
+    func testTileLabelSuppliesNameAndMicrophoneInBothLanguages() {
+        XCTAssertEqual(Labels.tile("Имя А, Звук компьютера включен, Video off"), self.person("Имя А", .on))
+        XCTAssertEqual(Labels.tile("Имя А, Звук компьютера выключен, Video off"), self.person("Имя А", .off))
+        XCTAssertEqual(Labels.tile("Имя А, Звук компьютера отключён"), self.person("Имя А", .off))
+        XCTAssertEqual(Labels.tile("Person A, Computer audio unmuted, Video off"), self.person("Person A", .on))
+        XCTAssertEqual(Labels.tile("Person A, Computer audio muted"), self.person("Person A", .off))
+    }
+
+    func testTileNameKeepsCommasAndStatusWordsChosenByThePerson() {
+        XCTAssertEqual(Labels.tile("Фамилия, Имя, Звук компьютера включен"), self.person("Фамилия, Имя", .on))
+        XCTAssertEqual(Labels.tile("Фамилия,Имя, Звук компьютера включен"), self.person("Фамилия,Имя", .on))
+        XCTAssertEqual(
+            Labels.tile("Person, Computer audio muted, Computer audio unmuted"),
+            self.person("Person, Computer audio muted", .on)
+        )
+    }
+
+    func testUnknownTileLabelDoesNotInventAParticipant() {
+        for label in [nil, "", "Имя А", "Имя А, Video off", "Звук компьютера включен", ", Звук компьютера включен"] {
+            XCTAssertNil(Labels.tile(label), label ?? "nil")
+        }
+    }
+
+    func testPanelTextSeparatesRolesAndTheLocalUserFromTheName() {
+        XCTAssertEqual(Labels.panel("Имя А (Организатор, я)"), self.person("Имя А", .unknown, local: true))
+        XCTAssertEqual(Labels.panel("Person A (Host, me)"), self.person("Person A", .unknown, local: true))
+        XCTAssertEqual(Labels.panel("Имя Б (Гость)"), self.person("Имя Б", .unknown))
+        XCTAssertEqual(Labels.panel("Имя Б"), self.person("Имя Б", .unknown))
+        XCTAssertEqual(Labels.panel("Имя Б (Отдел продаж)"), self.person("Имя Б (Отдел продаж)", .unknown))
+        XCTAssertEqual(Labels.panel("Имя А (я, Новая роль)"), self.person("Имя А", .unknown, local: true))
+        XCTAssertNil(Labels.panel(" "))
+        XCTAssertNil(Labels.panel("(я)"))
+    }
+
+    func testOnePersonOnBothSurfacesIsCountedOnce() {
+        let merged = MeetingZoomParticipantRoster.merged(
+            tiles: [self.person("Имя А", .on), self.person("Имя Б", .off)],
+            panel: [self.person("Имя А", .unknown, local: true), self.person("Имя Б", .unknown), self.person("Имя В", .unknown)]
+        )
+        XCTAssertEqual(merged, [
+            self.person("Имя А", .on, local: true),
+            self.person("Имя Б", .off),
+            self.person("Имя В", .unknown),
+        ])
+    }
+
+    func testTwoPeopleWithTheSameNameStaySeparateWithoutGuessingTheLocalUser() {
+        let merged = MeetingZoomParticipantRoster.merged(
+            tiles: [self.person("Имя А", .on), self.person("Имя А", .off)],
+            panel: [self.person("Имя А", .unknown, local: true), self.person("Имя А", .unknown)]
+        )
+        XCTAssertEqual(merged, [self.person("Имя А", .on), self.person("Имя А", .off)])
+    }
+
+    func testLogReportsNumbersStatesAndChangesWithoutNamesOrLabels() async {
+        let source = ScriptedSource([
+            self.reading(icon: "Дополнительно для: Имя Б"),
+            self.reading(icon: "Дополнительно для: Имя Б, звук"),
+        ])
+        let log = LogCapture()
+        let monitor = MeetingZoomParticipantMonitor(source: source, queue: self.queue, logger: { log.append($0) })
+        await self.poll(monitor, at: 10)
+        await self.poll(monitor, at: 11)
+
+        XCTAssertEqual(log.lines, [
+            "zoom_participants tiles=2 panel=2 unrecognized_tiles=0 details=complete p1=self,mic_on p2=mic_off",
+            "zoom_participant_changed p2 surface=panel element=1 role=other field=description variant=2",
+        ])
+        XCTAssertFalse(log.lines.joined().contains("Имя"))
+        XCTAssertEqual(monitor.participants.map(\.name), ["Имя А", "Имя Б"])
+    }
+
+    func testFailedReadKeepsKnownParticipantsAndReportsOnlyTheFailure() async {
+        let source = ScriptedSource([
+            self.reading(icon: "a"),
+            MeetingZoomParticipantReading(tiles: .unavailable, panel: .unavailable),
+        ])
+        let log = LogCapture()
+        let monitor = MeetingZoomParticipantMonitor(source: source, queue: self.queue, logger: { log.append($0) })
+        await self.poll(monitor, at: 10)
+        await self.poll(monitor, at: 11)
+
+        XCTAssertEqual(monitor.participants.map(\.name), ["Имя А", "Имя Б"])
+        XCTAssertEqual(log.lines.last, "zoom_participants tiles=failed panel=failed unrecognized_tiles=0 details=complete p1=self,mic_on p2=mic_off")
+    }
+
+    func testPanelFailureKeepsItsPeopleAndTheLocalUser() async {
+        let tiles = MeetingZoomParticipantSurface.read([MeetingZoomParticipantRow(participant: self.person("Имя А", .off))])
+        let source = ScriptedSource([
+            self.reading(icon: "a"),
+            MeetingZoomParticipantReading(tiles: tiles, panel: .unavailable),
+            MeetingZoomParticipantReading(tiles: tiles, panel: .absent),
+        ])
+        let monitor = MeetingZoomParticipantMonitor(source: source, queue: self.queue, logger: { _ in })
+        await self.poll(monitor, at: 10)
+        await self.poll(monitor, at: 11)
+        XCTAssertEqual(monitor.participants, [self.person("Имя А", .off, local: true), self.person("Имя Б", .unknown)])
+        await self.poll(monitor, at: 12)
+        XCTAssertEqual(monitor.participants, [self.person("Имя А", .off)])
+    }
+
+    func testTreeReadsGalleryTilesAndParticipantPanel() {
+        let reading = self.read(self.zoomWindow())
+        XCTAssertEqual(reading.tiles.rows.map(\.participant), [self.person("Имя А", .off), self.person("Имя Б", .on)])
+        XCTAssertEqual(reading.panel.rows.map(\.participant), [
+            self.person("Имя А", .unknown, local: true),
+            self.person("Имя Б", .unknown),
+        ])
+        XCTAssertEqual(reading.unrecognizedTiles, 0)
+        XCTAssertTrue((reading.tiles.rows + reading.panel.rows).allSatisfy(\.detailsComplete))
+        let icon = reading.panel.rows.last?.details.first { $0.value == "Значок звука" }
+        XCTAssertEqual(icon?.role, "AXImage")
+        XCTAssertEqual(icon?.field, .description)
+    }
+
+    func testTreeReadsASingleTileOutsideTheGalleryAndReportsAClosedPanel() {
+        let window = Node("AXWindow", children: [Node("AXTabGroup", description: "Имя А, Звук компьютера включен")])
+        let reading = self.read(window)
+        XCTAssertEqual(reading.tiles.rows.map(\.participant), [self.person("Имя А", .on)])
+        XCTAssertEqual(reading.panel, .absent)
+    }
+
+    func testTreeIgnoresHeadingsOtherListsAndUnknownTiles() {
+        let window = Node("AXWindow", children: [
+            Node("AXTabGroup", description: "Новая подпись"),
+            Node("AXOutline", description: "Чат", children: [self.panelRow("Имя В")]),
+            Node("AXOutline", description: "Список участников", children: [
+                Node("AXCell", children: [Node("AXStaticText", value: "Зал ожидания (1)")]),
+                self.panelRow("Имя Б"),
+            ]),
+        ])
+        let reading = self.read(window)
+        XCTAssertEqual(reading.tiles, .read([]))
+        XCTAssertEqual(reading.unrecognizedTiles, 1)
+        XCTAssertEqual(reading.panel.rows.map(\.participant), [self.person("Имя Б", .unknown)])
+    }
+
+    func testTreeReportsAFailedWalkAndIncompleteDetails() {
+        let failed = self.read(self.zoomWindow(), visits: 2)
+        XCTAssertEqual(failed, MeetingZoomParticipantReading(tiles: .unavailable, panel: .unavailable))
+
+        let crowded = Node("AXTabGroup", description: "Имя А, Звук компьютера включен", children: (0..<20).map { _ in Node("AXImage") })
+        let partial = self.read(Node("AXWindow", children: [crowded]))
+        XCTAssertEqual(partial.tiles.rows.map(\.participant), [self.person("Имя А", .on)])
+        XCTAssertEqual(partial.tiles.rows.map(\.detailsComplete), [false])
+        XCTAssertFalse(partial.tiles.rows[0].details.isEmpty)
+    }
+
+    func testReadsAtMostOncePerSecond() async {
+        let source = ScriptedSource([self.reading(icon: "a")])
+        let monitor = MeetingZoomParticipantMonitor(source: source, queue: self.queue, logger: { _ in })
+        await self.poll(monitor, at: 10)
+        monitor.request(window: self.window, at: 10.9)
+        await self.drain()
+        XCTAssertEqual(source.readCount, 1)
+    }
+
+    func testSlowReadDoesNotBlockTheCallerAndCannotRestoreNamesAfterStop() async {
+        let gate = DispatchSemaphore(value: 0)
+        let source = ScriptedSource([self.reading(icon: "a")], gate: gate)
+        let log = LogCapture()
+        let monitor = MeetingZoomParticipantMonitor(source: source, queue: self.queue, logger: { log.append($0) })
+        let observer = MeetingZoomMuteStatusObserver(participants: monitor)
+        let started = self.expectation(description: "read started")
+        source.onRead { started.fulfill() }
+
+        monitor.request(window: self.window, at: 10)
+        await self.fulfillment(of: [started], timeout: 5)
+        monitor.request(window: self.window, at: 20)
+        observer.invalidate()
+        gate.signal()
+        await self.drain()
+
+        XCTAssertEqual(source.readCount, 1)
+        XCTAssertTrue(monitor.participants.isEmpty)
+        XCTAssertTrue(log.lines.isEmpty)
+    }
+
+    func testStopErasesNamesAndRefusesFurtherReads() async {
+        let source = ScriptedSource([self.reading(icon: "a")])
+        let monitor = MeetingZoomParticipantMonitor(source: source, queue: self.queue, logger: { _ in })
+        await self.poll(monitor, at: 10)
+        XCTAssertEqual(monitor.participants.count, 2)
+
+        monitor.stop()
+        monitor.request(window: self.window, at: 20)
+        await self.drain()
+        XCTAssertTrue(monitor.participants.isEmpty)
+        XCTAssertEqual(source.readCount, 1)
+    }
+
+    private func poll(_ monitor: MeetingZoomParticipantMonitor, at uptime: TimeInterval) async {
+        monitor.request(window: self.window, at: uptime)
+        await self.drain()
+    }
+
+    private func drain() async {
+        let drained = self.expectation(description: "queue drained")
+        self.queue.async { drained.fulfill() }
+        await self.fulfillment(of: [drained], timeout: 5)
+    }
+
+    private func read(_ window: Node, visits: Int = 480) -> MeetingZoomParticipantReading {
+        MeetingZoomParticipantTree(makeReader: { NodeReader(visits: visits) }).read(window: window)
+    }
+
+    private func panelRow(_ name: String) -> Node {
+        Node("AXCell", children: [
+            Node("AXStaticText", value: name),
+            Node("AXButton", description: "Звук"),
+            Node("AXImage", description: "Значок звука"),
+        ])
+    }
+
+    private func zoomWindow() -> Node {
+        Node("AXWindow", children: [
+            Node("AXGroup", description: "Вид галереи (grid view)", children: [
+                Node("AXTabGroup", description: "Имя А, Звук компьютера выключен, Video off"),
+                Node("AXTabGroup", description: "Имя Б, Звук компьютера включен, Video off", children: [
+                    Node("AXButton", description: "Имя Б"),
+                ]),
+            ]),
+            Node("AXButton", description: "Завершить"),
+            Node("AXScrollArea", children: [
+                Node("AXOutline", description: "Список участников", children: [
+                    self.panelRow("Имя А (Организатор, я)"),
+                    self.panelRow("Имя Б"),
+                ]),
+            ]),
+        ])
+    }
+
+    private func person(
+        _ name: String,
+        _ microphone: MeetingZoomParticipant.Microphone,
+        local: Bool = false
+    ) -> MeetingZoomParticipant {
+        MeetingZoomParticipant(name: name, isLocalUser: local, microphone: microphone)
+    }
+
+    private func reading(icon: String) -> MeetingZoomParticipantReading {
+        MeetingZoomParticipantReading(
+            tiles: .read([
+                MeetingZoomParticipantRow(participant: self.person("Имя А", .on)),
+                MeetingZoomParticipantRow(participant: self.person("Имя Б", .off)),
+            ]),
+            panel: .read([
+                MeetingZoomParticipantRow(participant: self.person("Имя А", .unknown, local: true)),
+                MeetingZoomParticipantRow(
+                    participant: self.person("Имя Б", .unknown),
+                    details: [.init(element: 1, role: "Имя Б", field: .description, value: icon)]
+                ),
+            ])
+        )
+    }
+}
+
+private nonisolated struct Node {
+    let role: String
+    let description: String?
+    let value: String?
+    let children: [Node]
+
+    init(_ role: String, description: String? = nil, value: String? = nil, children: [Node] = []) {
+        self.role = role
+        self.description = description
+        self.value = value
+        self.children = children
+    }
+}
+
+private nonisolated struct NodeReader: MeetingZoomParticipantTreeReading {
+    private struct Exhausted: Error {}
+    private var visits: Int
+
+    init(visits: Int) { self.visits = visits }
+
+    mutating func visit() throws {
+        guard self.visits > 0 else { throw Exhausted() }
+        self.visits -= 1
+    }
+
+    func text(_ element: Node, _ attribute: String) throws -> String? {
+        if attribute == kAXRoleAttribute as String { return element.role }
+        if attribute == kAXDescriptionAttribute as String { return element.description }
+        if attribute == kAXValueAttribute as String { return element.value }
+        return nil
+    }
+
+    func children(_ element: Node) throws -> [Node] { element.children }
+    func visibleRows(_: Node) throws -> [Node] { [] }
+}
+
+private final nonisolated class ScriptedSource: MeetingZoomParticipantReadingSource, @unchecked Sendable {
+    private let lock = NSLock()
+    private let readings: [MeetingZoomParticipantReading]
+    private let gate: DispatchSemaphore?
+    private var reads = 0
+    private var readHandler: (@Sendable () -> Void)?
+
+    init(_ readings: [MeetingZoomParticipantReading], gate: DispatchSemaphore? = nil) {
+        self.readings = readings
+        self.gate = gate
+    }
+
+    var readCount: Int { self.lock.withLock { self.reads } }
+
+    func onRead(_ handler: @escaping @Sendable () -> Void) {
+        self.lock.withLock { self.readHandler = handler }
+    }
+
+    func read(window _: AXUIElement) -> MeetingZoomParticipantReading {
+        let (reading, handler) = self.lock.withLock {
+            let reading = self.readings[min(self.reads, self.readings.count - 1)]
+            self.reads += 1
+            return (reading, self.readHandler)
+        }
+        handler?()
+        self.gate?.wait()
+        return reading
+    }
+}
+
+private final nonisolated class LogCapture: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String] = []
+    var lines: [String] { self.lock.withLock { self.values } }
+    func append(_ value: String) { self.lock.withLock { self.values.append(value) } }
+}
