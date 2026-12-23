@@ -73,6 +73,7 @@ final class AppServices: ObservableObject {
                 guard PrivateProfileStorage.acceptsNewWork else { return }
                 self?.refreshLocalAIResidency()
                 SettingsStore.placeDefaultCleanupTargets(in: profile)
+                YearReviewInvitation.shared.prepare(fresh: false)
             }, yieldOptionalWork: { [weak self] in
                 await self?._asr?.cancelLaunchModelLoadAndWait()
             })
@@ -127,6 +128,7 @@ final class AppServices: ObservableObject {
                 }
                 guard !Task.isCancelled, !self.isTerminating else { return }
                 self.hasRestoredAccount = true
+                YearReviewInvitation.shared.prepare(fresh: YearReviewInvitation.isFirstLaunch)
                 self.accountValidationTask = Task { @MainActor in
                     if session.isAwaitingLegacyServerValidation { await session.restoreAfterConnectivity() }
                     guard !Task.isCancelled, !self.isTerminating else { return }

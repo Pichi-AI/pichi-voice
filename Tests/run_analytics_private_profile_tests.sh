@@ -13,7 +13,7 @@ xcrun swiftc -default-isolation MainActor -parse-as-library \
     Sources/Fluid/Analytics/AnalyticsSystemConfiguration.swift Sources/Fluid/Analytics/AnalyticsDatabase.swift \
     Sources/Fluid/Analytics/AnalyticsIdentityStore.swift Sources/Fluid/Analytics/InstallationAnalytics.swift \
     Sources/Fluid/Analytics/AnalyticsService.swift \
-    Tests/Support/SyntheticPreferences.swift Tests/AnalyticsPrivateProfileTests.swift \
+    Tests/Support/SyntheticPreferences.swift Tests/Support/StandaloneReviewScene.swift Tests/AnalyticsPrivateProfileTests.swift \
     -o "$task_test_dir/tests"
 # The helper removes every preference domain of the run after the checks exit, also on failure.
 python3 -S Tests/Support/synthetic_preferences.py --namespace synthetic.profile-stores. \

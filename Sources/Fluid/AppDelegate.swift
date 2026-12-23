@@ -124,6 +124,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         let isTrueFirstOpen = AnalyticsIdentityStore.shared.ensureFirstOpenRecorded()
         SettingsStore.shared.bootstrapOnboardingState(isTrueFirstOpen: isTrueFirstOpen)
 
+        YearReviewInvitation.isFirstLaunch = isTrueFirstOpen
         AnalyticsService.shared.recordInstallationLaunch()
         AnalyticsService.shared.bootstrap()
         PichiSurveyCoordinator.shared.start()
@@ -304,13 +305,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let userInfo = response.notification.request.content.userInfo
-        if userInfo[NotificationService.UserInfoKey.kind] as? String == NotificationService.Kind.aiProcessingFallback {
+        let payload = NotificationService.Payload(userInfo: response.notification.request.content.userInfo)
+        if case let .yearReview(year) = payload,
+           response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+           year == ReviewPeriod.currentYear
+        {
+            DispatchQueue.main.async {
+                AppNavigationRouter.shared.request(.yearReview(YearReviewRequest(year: year, source: .notification)))
+                self.bringMainWindowToFront()
+            }
+        } else if payload == .aiProcessingFallback {
             DispatchQueue.main.async {
                 AppNavigationRouter.shared.request(.history)
                 self.bringMainWindowToFront()
             }
-        } else if userInfo[NotificationService.UserInfoKey.kind] as? String == NotificationService.Kind.meetingRecordingInterrupted {
+        } else if payload == .meetingRecordingInterrupted {
             DispatchQueue.main.async {
                 AppNavigationRouter.shared.request(.meetingHome)
                 self.bringMainWindowToFront()

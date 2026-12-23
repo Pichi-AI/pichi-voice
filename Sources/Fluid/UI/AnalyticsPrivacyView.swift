@@ -53,6 +53,7 @@ struct AnalyticsPrivacyView: View {
                     self.sectionTitle("Detailed analytics")
                     self.bullet("Which version of FluidVoice you use, and the chip and memory of this Mac.")
                     self.bullet("Daily totals for Dictation, Command Mode, Edit Mode, file transcription, and live meeting recordings started.")
+                    self.bullet("Year in Review plays, where you stopped and which slides you opened to share.")
                     self.bullet("Onboarding steps viewed and completed, including skips.")
                     self.bullet("Approved public transcription and AI provider/model identifiers, counted as daily totals. Custom names are replaced with generic categories.")
                     self.bullet("Model download source, outcome, and download duration.")

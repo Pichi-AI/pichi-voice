@@ -78,6 +78,7 @@ struct DashboardView: View {
     @State private var statsOwner = UUID()
     @State private var greeting = "Welcome back"
     @State private var greetingName = ""
+    @AppStorage("yearReview.homeDismissed", store: PrivateProfileDefaults.shared) private var dismissedReviewYear = 0
     @FocusState private var statisticsFocused: Bool
 
     init(
@@ -207,6 +208,14 @@ struct DashboardView: View {
                 hasUsed: self.settings.hasUsedFluidIntelligence || self.stats.snapshot?.hasFluidIntelligenceUse == true
             ) {
                 self.intelligenceInvitation
+            }
+            if let year = self.stats.snapshot?.yearReview?.period.year, year != self.dismissedReviewYear {
+                ReviewHomeBanner(year: year) {
+                    AppNavigationRouter.shared.request(.yearReview(YearReviewRequest(year: year, source: .home)))
+                } dismiss: {
+                    self.dismissedReviewYear = year
+                }
+                .disabled(self.busy)
             }
             self.recents
             if self.settings.fluidMeetEnabled {

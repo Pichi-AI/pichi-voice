@@ -20,6 +20,9 @@ nonisolated enum AnalyticsUploadTransport {
             "meeting_app", "detection", "prompt_kind", "capture_mode", "stop_kind", "mute_sync", "mute_observation",
             "call_mute_seen", "manual_mute_used", "stage", "trigger",
             "exception_type", "signal", "objc_exception", "crashed_app_version", "crashed_build",
+            "year_review_available", "year_review_plays", "year_review_plays_home", "year_review_plays_stats",
+            "year_review_plays_notification", "year_review_plays_popup", "year_review_finishes", "year_review_closed_on",
+            "year_review_share_opens", "year_review_shared_slides",
         ]
         for prefix in ["asr", "fluid_intelligence", "pico_tps", "mini_tps"] {
             for suffix in ["sample_count", "p50_bucket", "p95_bucket"] { keys.insert("\(prefix)_\(suffix)") }

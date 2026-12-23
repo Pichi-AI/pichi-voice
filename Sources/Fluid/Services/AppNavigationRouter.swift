@@ -6,6 +6,7 @@ enum AppNavigationDestination {
     case cloudProviders
     case cleanupStyles
     case history
+    case yearReview(YearReviewRequest)
     case dictationShortcuts
     case meetingTranscription
     /// The meeting list, or the meeting the coordinator holds, instead of one opened from the list earlier.

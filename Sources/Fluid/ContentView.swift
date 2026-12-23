@@ -314,6 +314,7 @@ struct ContentView: View {
     @State private var playgroundUsed: Bool = SettingsStore.shared.playgroundUsed
     @State private var showsFluidIntelligenceDemo = false
     @State private var showsReleaseHighlights = false
+    @State private var playingYear: Int?
     @State private var isHelpMenuPresented = false
     @State private var recordingAppInfo: (name: String, bundleId: String, windowTitle: String)? = nil
     @State private var recordingPrecedingText: String = ""
@@ -496,6 +497,16 @@ struct ContentView: View {
                     .background {
                         self.theme.palette.sidebarBackground.ignoresSafeArea()
                     }
+                    .disabled(self.playingYear != nil)
+                    .allowsHitTesting(self.playingYear == nil)
+                    .accessibilityHidden(self.playingYear != nil)
+                    .overlay {
+                        if let year = self.playingYear {
+                            ReviewWindowContent(year: year, meetingHistory: self.meetingHistorySnapshot) {
+                                self.playingYear = nil
+                            }
+                        }
+                    }
                     .pichiPopup(isPresented: Binding(
                         get: { self.settingsNavigation.isPresented },
                         set: { presented in if !presented, self.settingsNavigation.isPresented { self.closeSettings() } }
@@ -547,6 +558,7 @@ struct ContentView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: PrivateProfileService.willConceal)) { _ in
                 self.dictionaryWordTrainingRequest = nil
+                self.playingYear = nil
             }
             .onReceive(NotificationCenter.default.publisher(for: .openScreenContextSettings)) { _ in
                 self.openSettings(.experimental)
@@ -656,6 +668,7 @@ struct ContentView: View {
                 self.hotkeyManager?.updatePrimaryShortcuts(storedShortcuts)
             }
             .onChange(of: self.selectedSidebarItem) { oldValue, newValue in
+                if newValue != .stats { self.playingYear = nil }
                 if oldValue == .meetingTranscription {
                     let generation = self.appServices.meetingSummaryGeneration
                     self.meetingSummaryToResume = generation.isRunning ? generation.request?.sessionID : nil
@@ -1219,7 +1232,7 @@ struct ContentView: View {
 
     /// Release highlights and survey prompts wait for a moment without onboarding, a recording, an error or another prompt.
     private var canShowAppSheet: Bool {
-        !self.settings.shouldShowOnboarding && !self.showsFluidIntelligenceDemo &&
+        self.playingYear == nil && !self.settings.shouldShowOnboarding && !self.showsFluidIntelligenceDemo &&
             !self.asr.isRunningOrStarting && self.asr.activeExclusiveActivity == nil &&
             !self.asr.showError && !self.showRestartPrompt
     }
@@ -1331,6 +1344,9 @@ struct ContentView: View {
             self.navigateToApp(.models, modelsSection: .cleanupStyles)
         case .history:
             self.navigateToApp(.history)
+        case let .yearReview(request):
+            self.navigateToApp(.stats)
+            YearReviewInvitation.shared.request = request
         case .dictationShortcuts:
             self.openSettings(.shortcuts)
         case .meetingTranscription:
@@ -1972,7 +1988,7 @@ struct ContentView: View {
             },
             content: self.pageContent(for:prewarmState:)
         )
-        .navigationTitle((self.selectedSidebarItem ?? .welcome).title)
+        .navigationTitle(self.playingYear == nil ? (self.selectedSidebarItem ?? .welcome).title : "")
     }
 
     /// Settings open over the app at the shared pop-up size, so every settings page has one known width.
@@ -2239,16 +2255,19 @@ struct ContentView: View {
         } else {
             content
                 .toolbar {
-                    MainWindowToolbar(
-                        isSidebarCollapsed: self.isSidebarCollapsed,
-                        showsTodaySummary: !(self.selectedSidebarItem ?? .welcome).showsTodaySummary,
-                        pageWithActions: self.hasPageToolbarActions ? (self.selectedSidebarItem ?? .welcome) : nil,
-                        actions: self.toolbarActions,
-                        pageToolbarStore: self.pageToolbarStore
-                    )
+                    if self.playingYear == nil {
+                        MainWindowToolbar(
+                            isSidebarCollapsed: self.isSidebarCollapsed,
+                            showsTodaySummary: !(self.selectedSidebarItem ?? .welcome).showsTodaySummary,
+                            pageWithActions: self.hasPageToolbarActions ? (self.selectedSidebarItem ?? .welcome) : nil,
+                            actions: self.toolbarActions,
+                            pageToolbarStore: self.pageToolbarStore
+                        )
+                    }
                 }
                 .toolbar(removing: .sidebarToggle)
                 .toolbarBackground(.hidden, for: .windowToolbar)
+                .toolbarVisibility(self.playingYear == nil ? .automatic : .hidden, for: .windowToolbar)
                 .onAppear { self.configureToolbarActions() }
                 .onChange(of: self.accessibilityReduceMotion) { _, _ in self.configureToolbarActions() }
         }
@@ -2451,7 +2470,7 @@ struct ContentView: View {
     // MARK: - Stats View
 
     private var statsView: some View {
-        StatsView()
+        StatsView(playingYear: self.$playingYear)
     }
 
     // Audio settings merged into SettingsView

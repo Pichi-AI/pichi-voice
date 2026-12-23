@@ -64,6 +64,28 @@ final class AnalyticsOutboxDeliveryTests: XCTestCase {
         XCTAssertEqual(summary["$geoip_disable"] as? Bool, true, "Pichi turns location off for every event")
     }
 
+    /// The upload keeps only approved names, so a count of Year in Review that is not among them would silently be lost.
+    func testTheDailySummaryUploadsEveryCountOfYearInReview() throws {
+        let outbox = try AnalyticsTestOutbox()
+        let monday = Date(timeIntervalSince1970: 1_736_121_600) // 2025-01-06 UTC
+        let events: [AnalyticsReviewEvent] = [
+            .available, .played(.home), .played(.stats), .played(.notification), .played(.popup), .finished,
+            .closed(.meetings), .shareOpened(.finale),
+        ]
+        for event in events { try outbox.database.recordReview(event, at: monday) }
+        try outbox.database.finalizeDays(before: monday.addingTimeInterval(86_400))
+
+        let stored = try XCTUnwrap(outbox.events().first { $0.name == AnalyticsEvent.dailySummary.rawValue }).properties
+        let summary = try XCTUnwrap(outbox.uploadedBatch().first { $0["event"] as? String == AnalyticsEvent.dailySummary.rawValue })
+        let sent = try XCTUnwrap(summary["properties"] as? [String: Any])
+        let counts = Set(stored.keys.filter { $0.hasPrefix("year_review_") })
+        XCTAssertEqual(counts.count, 10)
+        XCTAssertEqual(Set(sent.keys.filter { $0.hasPrefix("year_review_") }), counts)
+        XCTAssertEqual(sent["year_review_plays"] as? Int, 4)
+        XCTAssertEqual(sent["year_review_closed_on"] as? [String], ["meetings"])
+        XCTAssertEqual(sent["year_review_shared_slides"] as? [String], ["finale"])
+    }
+
     func testBatchWithNothingDeliverableIsAcknowledgedWithoutARequest() async throws {
         let url = self.temporaryDirectory.appendingPathComponent("analytics.sqlite3")
         let database = try self.makeDatabase(url: url)

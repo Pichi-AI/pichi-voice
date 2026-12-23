@@ -79,7 +79,7 @@ final class PichiRussianPagesTests: XCTestCase {
     func testOtherPagesHaveNoEnglishText() async throws {
         try await self.withDictations {
             try await self.checkPage("History", contains: "Отчёт отправлю") { TranscriptionHistoryView() }
-            try await self.checkPage("Statistics") { StatsView() }
+            try await self.checkPage("Statistics") { StatsView(playingYear: .constant(nil)) }
         }
         try await self.checkPage("Feedback") { FeedbackView() }
         try await self.withWords {
@@ -112,6 +112,32 @@ final class PichiRussianPagesTests: XCTestCase {
         files.forEach { store.addEntry($0) }
         store.selectedEntryID = nil
         try await self.checkPage("Files", contains: "Интервью") { page() }
+    }
+
+    func testYearInReviewHasNoEnglishText() async throws {
+        let review = PichiYearReviewFixture.review()
+        let defaults = PrivateProfileDefaults.shared
+        let key = "yearReview.collapsed"
+        let collapsed = defaults.object(forKey: key)
+        defer { if let collapsed { defaults.set(collapsed, forKey: key) } else { defaults.removeObject(forKey: key) } }
+        for (name, year) in [("cover", 0), ("banner", review.period.year)] {
+            defaults.set(year, forKey: key)
+            try await self.checkPage("Year in Review, \(name)", contains: "Посмотреть мой год") {
+                YearReviewView(review: review, playingYear: .constant(nil)).padding(24)
+            }
+        }
+        try await self.checkPage("Year in Review, Home", contains: "Ваш год вслух") {
+            ReviewHomeBanner(year: review.period.year, play: {}, dismiss: {}).padding(24)
+        }
+        let story = PichiInterfaceLanguageOverride.run(.russian) { Array(PichiYearReviewFixture.story().dropFirst()) }
+        for (index, scene) in story.enumerated() where [.privacy, .apps, .finale].contains(scene.id) {
+            try await self.checkPage("Year in Review, \(scene.id.rawValue)", contains: "Назад") {
+                ReviewStage(slide: PichiYearReviewFixture.slide(scene), position: index, total: story.count, close: {}, navigate: { _ in })
+            }
+        }
+        try await self.checkPage("Year in Review, sharing", contains: "Поделиться") {
+            YearReviewShareSheet(slide: PichiYearReviewFixture.slide(story[0]))
+        }
     }
 
     func testMeetingPagesHaveNoEnglishText() async throws {
