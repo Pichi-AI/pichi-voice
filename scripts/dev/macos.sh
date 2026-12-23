@@ -252,6 +252,8 @@ if [[ "$pichi_action" == "regression" ]]; then
     # outcome is noted in run.txt and never changes the result of the run.
     python3 -S Tests/Support/synthetic_preferences.py --empty-since "$pichi_run/tests-start" \
         ${PICHI_REGRESSION_PREFERENCES:+--folder "$PICHI_REGRESSION_PREFERENCES"} >> "$pichi_run/run.txt" 2>&1 || true
+    # The next run may take the lock at once, so from here on an interruption must leave it alone.
+    trap 'pichi_remove_home "$pichi_test_home"' EXIT
     rm -rf "$pichi_lock"
     printf 'Seconds for tests: %s\n' "$((SECONDS - pichi_test_start))" >> "$pichi_run/run.txt"
     if [[ -n "$pichi_test_home" ]]; then

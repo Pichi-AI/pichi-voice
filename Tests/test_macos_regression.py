@@ -223,6 +223,14 @@ tests=before; grep -q test-without-building "$SYNTHETIC_ROOT/calls.txt" && tests
 printf '%s\\n' "$* | lock $lock | $tests the tests" >> "$SYNTHETIC_ROOT/settings.txt"
 exit 1
 ''',
+            # Called once the lock is free. When asked to, it is the moment the next run takes it and this one is stopped.
+            "du": '''#!/bin/sh
+if [ -n "$SYNTHETIC_STOPPED_AFTER_TESTS" ]; then
+    mkdir "$PICHI_REGRESSION_LOCK" && echo next > "$PICHI_REGRESSION_LOCK/pid"
+    kill -TERM "$(sed -n 4p "$SYNTHETIC_ROOT/home-during-tests.txt")"
+fi
+printf '4.0K\\t%s\\n' "$2"
+''',
             "xcrun": '''#!/usr/bin/env python3
 import json, os, sys
 if int(os.environ["SYNTHETIC_REPORT_STATUS"]): sys.exit(int(os.environ["SYNTHETIC_REPORT_STATUS"]))
@@ -388,6 +396,12 @@ print(json.dumps(dict(result="Failed" if failed else "Passed", totalTestCount=3,
         _, run, _ = self.run_command(sweeper=sweeper)
         self.assertIn("lock held: True", (run / "run.txt").read_text())
         self.assertFalse(self.lock.exists())
+
+    def test_a_run_stopped_after_its_tests_leaves_the_lock_to_the_next_one(self):
+        result, _, _ = self.run_command(extra={"SYNTHETIC_STOPPED_AFTER_TESTS": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.lock / "pid").read_text(), "next\n")
+        self.assertEqual(list(self.homes.iterdir()), [])
 
     def test_a_failing_preference_cleanup_is_noted_and_never_changes_the_result(self):
         for test_status in (0, 65):

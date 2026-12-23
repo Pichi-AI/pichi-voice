@@ -1289,6 +1289,7 @@ class RegressionLockTests(unittest.TestCase):
         (tools / "git").write_text(f"#!/bin/sh\ncase \"$*\" in\n  'rev-parse --show-toplevel') echo '{root}' ;;\n"
                                    "  'rev-parse HEAD') echo 0123456789abcdef0123456789abcdef01234567 ;;\nesac\n")
         (tools / "xcrun").write_text("#!/bin/sh\necho '{}'\n")
+        (tools / "defaults").write_text("#!/bin/sh\nexit 1\n")  # never the real settings of this Mac
         (tools / "xcodebuild").write_text(
             "#!/bin/sh\ncase \" $* \" in\n  *' test-without-building '*)\n"
             f"    cat '{lock}/pid' > '{root}/lock-during-tests.txt' 2>/dev/null || echo none > '{root}/lock-during-tests.txt'\n"
