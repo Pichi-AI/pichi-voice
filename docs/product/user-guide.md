@@ -31,6 +31,8 @@ In recording settings, open **Automation & storage** to choose whether Pichi fol
 
 After Stop, review the saved transcript and speaker labels. Processing may refine results after capture stops. Correct participant labels and check generated summaries before sharing.
 
+To correct the text, click a word or drag across a phrase, type the right one and press Return. Escape or the cross keeps the text as it was. History and file transcripts are corrected the same way. Without a pointer, press Tab to reach a paragraph, choose a word with the arrow keys, hold Shift for a phrase, and press Return.
+
 ## In-person recording on iPhone and iPad
 
 Grant microphone access, select a downloaded compatible model and start recording. This records the device microphone, not another iOS application's call audio.
