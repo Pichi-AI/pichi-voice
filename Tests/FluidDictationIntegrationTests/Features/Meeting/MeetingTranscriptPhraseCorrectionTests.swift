@@ -154,6 +154,68 @@ final class MeetingTranscriptPhraseCorrectionTests: XCTestCase {
         XCTAssertTrue(MeetingTranscriptExporter.text(for: saved).contains("Let us start with QuickBooks today."), "The same draft is stored on the next attempt")
     }
 
+    // MARK: - Shown before it is stored
+
+    /// The page shows a correction while it is being stored. When the stored meeting takes over, not a word or a name changes.
+    func testThePageShowsWhatIsStoredThen() async throws {
+        typealias Input = MeetingTranscriptExporter.ReadingInput
+        let fixture = try await self.makeFixture { session in
+            session.speakerLabelsEnabled = false
+            for index in session.transcriptSegments.indices.suffix(1) {
+                session.transcriptSegments[index].speakerID = nil
+                session.transcriptSegments[index].attributionState = .unassigned
+            }
+        }
+        let id = fixture.session.id, ada = fixture.ada, grace = fixture.session.speakers[1].id, katherine = SessionSpeakerID()
+        let words = try await self.edits("queue books", "QuickBooks", in: fixture.session)
+        let turn = fixture.session.transcriptSegments.filter { $0.speakerID == grace }.map(\.id)
+        let unknown = fixture.session.transcriptSegments.filter { $0.speakerID == nil }.map(\.id)
+        let names = MeetingSpeakerEdits(names: [ada: " Ada Lovelace "], merges: [katherine: grace])
+        let coordinator = fixture.coordinator
+        for (name, change, store) in [
+            ("words", { _ = try $0.apply(words.edits, shownUnder: words.speaker) },
+             { try await coordinator.editTranscriptTexts(sessionID: id, edits: words.edits, shownUnder: words.speaker) }),
+            ("a new speaker", { _ = try $0.nameUnknownSegments(ids: unknown, displayName: "Katherine", speakerID: katherine) },
+             { try await coordinator.nameUnknownSegments(sessionID: id, segmentIDs: unknown, displayName: "Katherine", speakerID: katherine) }),
+            ("names and a merge", { try $0.apply(names) }, { try await coordinator.editSpeakers(sessionID: id, edits: names) }),
+            ("a moved paragraph", { _ = try $0.reassignSegments(ids: turn, to: ada) { _ in true } },
+             { try await coordinator.reassignSegments(sessionID: id, segmentIDs: turn, to: ada) }),
+            ("this is me", { try $0.setLocalUserSpeaker(id: ada, speakerNameFormat: AppLocalization.text("Speaker %lld")) },
+             { try await coordinator.setLocalUserSpeaker(sessionID: id, speakerID: ada) }),
+        ] as [(String, (inout MeetingSession) throws -> Void, () async throws -> MeetingSession)] {
+            func check(_ name: String, _ change: (inout MeetingSession) throws -> Void, _ store: () async throws -> MeetingSession) async throws {
+                let before = try await fixture.stored()
+                var shown = before
+                try change(&shown)
+                XCTAssertNotEqual(Input(shown), Input(before), name)
+                let stored = try await store()
+                XCTAssertEqual(Input(shown), Input(stored), "\(name): the page would group its text again")
+                XCTAssertEqual(shown.speakers, stored.speakers, name)
+                XCTAssertEqual(shown.transcriptSegments, stored.transcriptSegments, name)
+            }
+            try await check(name, change, store)
+            try await check("undo of \(name)", { coordinator.correctionUndo(sessionID: id)(&$0) }, { try await coordinator.undoTranscriptCorrection(sessionID: id) })
+            _ = try await store()
+        }
+    }
+
+    /// Something else may be stored just then: a title, a summary, the clean-up of old audio. A correction that is on screen
+    /// waits for it instead of being taken back.
+    func testAShownCorrectionWaitsForWhateverElseIsStored() async throws {
+        let fixture = try await self.makeFixture()
+        let id = fixture.session.id
+        let words = try await self.edits("queue books", "QuickBooks", in: fixture.session)
+        let rename = Task { try await fixture.coordinator.renameSession(sessionID: id, to: "Renamed") }
+        while fixture.coordinator.canMutateSession(id) { await Task.yield() }
+        XCTAssertTrue(fixture.coordinator.canMutateSession(id, afterOtherEdits: true), "The page stays open for corrections")
+        await fixture.coordinator.waitForOtherEdits()
+        _ = try await fixture.coordinator.editTranscriptTexts(sessionID: id, edits: words.edits, shownUnder: words.speaker)
+        _ = try await rename.value
+        let stored = try await fixture.stored()
+        XCTAssertEqual(stored.title, "Renamed")
+        XCTAssertTrue(MeetingTranscriptExporter.text(for: stored).contains("QuickBooks"))
+    }
+
     // MARK: - Speakers
 
     /// Words without a speaker of their own are read under their neighbors' one. Corrected, they must not fall out of the paragraph.

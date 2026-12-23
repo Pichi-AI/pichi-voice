@@ -100,6 +100,66 @@ nonisolated struct MeetingResultTranscriptProjection: Equatable, Sendable {
             }
         }
 
+        /// The same paragraphs with the words `segments` have now. A turn that fills several pages keeps its page breaks.
+        fileprivate func corrected(by segments: [MeetingTranscriptSegmentID: MeetingTranscriptSegment]) -> Self {
+            guard !segments.isEmpty else { return self }
+            var pages = self.pages
+            let rows = self.rows.enumerated().map { index, row in
+                let old = row.paragraph
+                guard old.segments.contains(where: { segments[$0.id] != nil }) else { return row }
+                var paragraph = MeetingTranscriptExporter.DisplayParagraph(
+                    segments: old.segments.map { segments[$0.id] ?? $0 },
+                    containsLegacySpeakerBridge: old.containsLegacySpeakerBridge, projectedSpeakerID: old.projectedSpeakerID)
+                paragraph.projectedSpeakerRecord = old.projectedSpeakerRecord
+                paragraph.projectedSpeakerIndex = old.projectedSpeakerIndex
+                paragraph.showsSpeakerLabel = old.showsSpeakerLabel
+                if paragraph.text != old.text {
+                    let parts = pages.indices.flatMap { page in
+                        pages[page].indices.filter { pages[page][$0].rowIndex == index }.map { (page: page, entry: $0) }
+                    }
+                    var end = 0, start = 0
+                    let ends = parts.map { part in
+                        end += pages[part.page][part.entry].text.utf16.count
+                        return end
+                    }
+                    let text = paragraph.text as NSString
+                    for (part, end) in zip(parts, MeetingTranscriptTextCorrection.places(ends, of: old, in: paragraph)) {
+                        let shown = text.substring(with: NSRange(location: start, length: end - start))
+                        pages[part.page][part.entry] = Entry(rowIndex: index, id: row.id, text: shown)
+                        start = end
+                    }
+                }
+                return Row(paragraph: paragraph, presentation: row.presentation)
+            }
+            return Self(rows: rows, pages: pages)
+        }
+
+        /// The same pages with the participants `session` has now. `moved` tells whom words were given to since.
+        fileprivate func named(as session: MeetingSession, moved: [MeetingTranscriptSegmentID: SessionSpeakerID]) -> Self {
+            let names = Dictionary(session.activeSpeakers.map { ($0.id, $0.displayName) }, uniquingKeysWith: { first, _ in first })
+            let known = Set(session.speakers.map(\.id))
+            var presentations: [SessionSpeakerID: MeetingSpeakerPresentation] = [:]
+            let rows = self.rows.map { row in
+                guard let speakerID = moved[row.paragraph.captionSegment.id] ?? row.presentation.participantID,
+                      known.contains(speakerID) else { return row }
+                var paragraph = row.paragraph
+                paragraph.projectedSpeakerID = speakerID
+                paragraph.projectedSpeakerRecord = nil
+                paragraph.showsSpeakerLabel = true
+                let presentation = presentations[speakerID]
+                    ?? MeetingTranscriptExporter.speakerPresentation(for: paragraph, in: session, speakerNames: names)
+                presentations[speakerID] = presentation
+                return Row(paragraph: paragraph, presentation: presentation)
+            }
+            return Self(rows: rows, pages: self.pages)
+        }
+
+        private init(rows: [Row], pages: [[Entry]]) {
+            self.rows = rows
+            self.pages = pages
+            self.participantIDs = Set(rows.compactMap { $0.presentation.participantID })
+        }
+
         /// Where an entry of the page at `index` begins in its turn, in UTF-16 units. A long turn fills several pages.
         func start(of entry: Entry, onPage index: Int) -> Int {
             self.pages.prefix(index).joined().reduce(0) { $1.rowIndex == entry.rowIndex ? $0 + $1.text.utf16.count : $0 }
@@ -173,9 +233,22 @@ nonisolated struct MeetingResultTranscriptProjection: Equatable, Sendable {
             && self.source.segments.elementsEqual(source.segments) { $0.id == $1.id })
     }
 
-    func document(latestFor source: MeetingTranscriptExporter.ReadingInput, includeEchoes: Bool) -> Document? {
+    /// What a page shows of `session`, whose `source` may have been corrected since this was made: the words and names
+    /// the meeting has now, in the paragraphs of then until they are grouped again.
+    func latest(for session: MeetingSession, _ source: MeetingTranscriptExporter.ReadingInput, includeEchoes: Bool)
+        -> (document: Document, speakers: [MeetingSessionSpeaker])? {
         guard self.isVersion(of: source) else { return nil }
-        return includeEchoes ? self.documentIncludingEchoes : self.readingDocument
+        let document = includeEchoes ? self.documentIncludingEchoes : self.readingDocument
+        guard self.source != source else { return (document, self.readableSpeakers) }
+        var corrected: [MeetingTranscriptSegmentID: MeetingTranscriptSegment] = [:]
+        var moved: [MeetingTranscriptSegmentID: SessionSpeakerID] = [:]
+        for (old, new) in zip(self.source.segments, source.segments) where old != new {
+            corrected[new.id] = new
+            guard new.isUserSpeakerAssigned == true, let speakerID = new.speakerID,
+                  old.isUserSpeakerAssigned != true || old.speakerID != speakerID else { continue }
+            moved[new.id] = speakerID
+        }
+        return (document.corrected(by: corrected).named(as: session, moved: moved), session.readableSpeakers)
     }
 }
 

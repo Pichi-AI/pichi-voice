@@ -2153,15 +2153,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 guard let speakerID = segment.speakerID, merges[speakerID] != nil else { return nil }
                 return SpeakerAssignmentCorrection(segment)
             }
-            for source in merges.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
-                if let target = merges[source] { try session.mergeSpeakers(source, into: target) }
-            }
-            for (speakerID, name) in edits.names {
-                guard session.speakers.contains(where: { $0.id == speakerID && $0.mergedIntoSpeakerID == nil }) else { continue }
-                let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { continue }
-                try session.renameSpeaker(id: speakerID, to: trimmed)
-            }
+            try session.apply(edits)
             return .speakerEdits(previousSpeakers: previousSpeakers, assignments: assignments)
         }
     }
@@ -2186,32 +2178,11 @@ final class MeetingSessionCoordinator: ObservableObject {
         expectedOwnership: MeetingProfileOwnership? = nil
     ) async throws -> MeetingSession {
         try await self.performCorrection(sessionID: sessionID, expectedOwnership: expectedOwnership) { session in
-            guard session.activeSpeakers.contains(where: { $0.id == speakerID }) else {
-                throw MeetingDomainError.speakerNotFound
+            let presentations = segmentIDs.isEmpty ? [:] : MeetingTranscriptExporter.speakerPresentations(in: session)
+            let previous = try session.reassignSegments(ids: segmentIDs, to: speakerID) {
+                presentations[$0]?.participantID.map { $0 != speakerID } == true
             }
-            let indicesByID = Dictionary(
-                uniqueKeysWithValues:
-                session.transcriptSegments.enumerated().map { ($0.element.id, $0.offset) }
-            )
-            var selectedIDs = Set<MeetingTranscriptSegmentID>()
-            var selectedIndices: [Int] = []
-            // Validate every requested identity before touching the mutation copy. Repeated
-            // member IDs are naturally one selection rather than repeated revisions.
-            for id in segmentIDs where selectedIDs.insert(id).inserted {
-                guard let index = indicesByID[id] else { throw MeetingDomainError.segmentNotFound }
-                selectedIndices.append(index)
-            }
-            guard !selectedIndices.isEmpty else { return .reassign([]) }
-            let presentations = MeetingTranscriptExporter.speakerPresentations(in: session)
-            var inverse: [SpeakerAssignmentCorrection] = []
-            for index in selectedIndices {
-                let previous = session.transcriptSegments[index]
-                if session.reassignValidatedSegment(at: index, to: speakerID,
-                    replacingReadingSpeakerID: presentations[previous.id]?.participantID) {
-                    inverse.append(SpeakerAssignmentCorrection(previous))
-                }
-            }
-            return .reassign(inverse)
+            return .reassign(previous.map(SpeakerAssignmentCorrection.init))
         }
     }
 
@@ -2240,10 +2211,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
     }
 
-    /// Pichi: a phrase read in one paragraph is stored word by word, so one correction can change several
-    /// segments. All of them are checked before any changes, and they are saved and undone together.
-    /// `speakerID` is the participant the paragraph was shown under. A word that only followed its neighbors
-    /// to that participant would stop following them once edited, so it takes the participant over.
+    /// Pichi: a phrase of one paragraph can cover several stored words. They are saved and undone together.
     @discardableResult
     func editTranscriptTexts(
         sessionID: MeetingSessionID,
@@ -2252,51 +2220,21 @@ final class MeetingSessionCoordinator: ObservableObject {
         expectedOwnership: MeetingProfileOwnership? = nil
     ) async throws -> MeetingSession {
         try await self.performCorrection(sessionID: sessionID, expectedOwnership: expectedOwnership) { session in
-            let editsByID = Dictionary(edits.map { ($0.segmentID, $0) }, uniquingKeysWith: { first, _ in first })
-            let indices = session.transcriptSegments.indices.filter { editsByID[session.transcriptSegments[$0].id] != nil }
-            guard indices.count == editsByID.count else { throw MeetingDomainError.segmentNotFound }
-            guard indices.allSatisfy({ index in
-                let segment = session.transcriptSegments[index]
-                return editsByID[segment.id]?.expectedRevision == segment.revision
-            }) else { throw MeetingDomainError.staleTranscriptEdit }
-            let shownSpeakerID = session.activeSpeakers.first { $0.id == speakerID }?.id
-            var previous: [MeetingTranscriptSegment] = []
-            for index in indices {
-                var segment = session.transcriptSegments[index]
-                guard let text = editsByID[segment.id]?.text, text != segment.text else { continue }
-                previous.append(segment)
-                if let shownSpeakerID, segment.speakerID != shownSpeakerID || segment.speakerAttribution?.rule == .readingParticipantContext {
-                    segment.speakerID = shownSpeakerID
-                    segment.speakerAttribution = nil
-                    segment.attributionState = .assigned
-                }
-                segment.originalText = segment.originalText ?? segment.text
-                segment.isUserTextEdited = true
-                segment.text = text
-                segment.revision += 1
-                session.transcriptSegments[index] = segment
-                session.updatedAt = Date()
-            }
-            return .editTexts(previous: previous)
+            try .editTexts(previous: session.apply(edits, shownUnder: speakerID))
         }
     }
 
-    /// Pichi: names the unknown speaker of a whole paragraph. All its words get the one new participant.
+    /// Pichi: names the unknown speaker of a whole paragraph.
     @discardableResult
     func nameUnknownSegments(
         sessionID: MeetingSessionID,
         segmentIDs: [MeetingTranscriptSegmentID],
         displayName: String,
+        speakerID: SessionSpeakerID = UUID(),
         expectedOwnership: MeetingProfileOwnership? = nil
     ) async throws -> MeetingSession {
         try await self.performCorrection(sessionID: sessionID, expectedOwnership: expectedOwnership) { session in
-            let selectedIDs = Set(segmentIDs)
-            let indices = session.transcriptSegments.indices.filter { selectedIDs.contains(session.transcriptSegments[$0].id) }
-            guard !indices.isEmpty, indices.count == selectedIDs.count else { throw MeetingDomainError.segmentNotFound }
-            let previous = indices.map { session.transcriptSegments[$0] }
-            guard let unknown = previous.first(where: { $0.speakerID == nil }) else { throw MeetingDomainError.segmentAlreadyAssigned }
-            let speakerID = try session.nameUnknownSegment(id: unknown.id, displayName: displayName)
-            for index in indices { session.reassignValidatedSegment(at: index, to: speakerID) }
+            let previous = try session.nameUnknownSegments(ids: segmentIDs, displayName: displayName, speakerID: speakerID)
             return .nameUnknowns(previous: previous, createdSpeakerID: speakerID)
         }
     }
@@ -2359,6 +2297,12 @@ final class MeetingSessionCoordinator: ObservableObject {
 
         self.refreshSlots(with: target)
         return target
+    }
+
+    /// Pichi: what the next undo changes, for the page that shows it while it is being stored.
+    func correctionUndo(sessionID: MeetingSessionID) -> (inout MeetingSession) -> Void {
+        let correction = self.correctionUndoStacks[sessionID]?.last?.correction
+        return { session in if let correction { _ = Self.applyInverse(correction, to: &session) } }
     }
 
     func canUndoCorrection(sessionID: MeetingSessionID) -> Bool {
@@ -4848,8 +4792,16 @@ extension MeetingSessionCoordinator {
     }
 
     /// Edits, undo and deletion of one meeting wait only for work on that meeting.
-    func canMutateSession(_ sessionID: MeetingSessionID) -> Bool {
-        !self.isMutatingSession && (try? self.assertSafeToMutate(sessionID: sessionID)) != nil
+    /// Pichi: an edit that takes its turn after the ones being saved does not wait for them here.
+    func canMutateSession(_ sessionID: MeetingSessionID, afterOtherEdits: Bool = false) -> Bool {
+        (afterOtherEdits || !self.isMutatingSession) && (try? self.assertSafeToMutate(sessionID: sessionID)) != nil
+    }
+
+    /// Pichi: what is on screen already is stored after whatever is being stored now, instead of failing.
+    func waitForOtherEdits() async {
+        while self.isMutatingSession {
+            await withCheckedContinuation { self.mutationGateWaiters.append($0) }
+        }
     }
 
     /// Transcript text and speaker names, unlike the title and notes, also wait for a queued transcription.
@@ -4988,9 +4940,7 @@ extension MeetingSessionCoordinator {
             }
             await Task.yield()
         }
-        while self.isMutatingSession {
-            await withCheckedContinuation { self.mutationGateWaiters.append($0) }
-        }
+        await self.waitForOtherEdits()
     }
 
     /// One transcription runs at a time, so a retry asked for meanwhile takes its turn after it.

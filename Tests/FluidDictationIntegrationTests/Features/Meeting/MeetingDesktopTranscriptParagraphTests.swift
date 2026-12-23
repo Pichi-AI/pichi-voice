@@ -29,6 +29,23 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         return session
     }
 
+    /// One speaker who talks for several pages.
+    private func longTurn() -> MeetingSession {
+        var source = self.session()
+        let prototype = source.transcriptSegments[0]
+        source.transcriptSegments = (0..<1800).map { index in
+            var word = prototype
+            word.id = UUID()
+            word.text = "слово\(index)"
+            word.start = .init(value: Int64(index), timescale: 10)
+            word.end = .init(value: Int64(index + 1), timescale: 10)
+            word.nativeUnitID = "fixture-\(index)"
+            word.nativeTiming = .init(start: Double(index) / 10, end: Double(index + 1) / 10)
+            return word
+        }
+        return source
+    }
+
     private func projection(_ session: MeetingSession) async throws -> MeetingResultTranscriptProjection {
         try await MeetingResultTranscriptProjection.make(for: session)
     }
@@ -146,18 +163,7 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
 
     @MainActor
     func testLongHistoryPageContinuesOriginalCorrectionAndPlaybackTurn() async throws {
-        var source = self.session()
-        let prototype = source.transcriptSegments[0]
-        source.transcriptSegments = (0..<1800).map { index in
-            var word = prototype
-            word.id = UUID()
-            word.text = "слово\(index)"
-            word.start = .init(value: Int64(index), timescale: 10)
-            word.end = .init(value: Int64(index + 1), timescale: 10)
-            word.nativeUnitID = "fixture-\(index)"
-            word.nativeTiming = .init(start: Double(index) / 10, end: Double(index + 1) / 10)
-            return word
-        }
+        var source = self.longTurn()
         let members = source.transcriptSegments
         source.transcriptSegments.reverse()
         guard case let .result(saved) = MeetingTranscriptionCanvasState.history(source) else {
@@ -245,7 +251,7 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         XCTAssertEqual(paragraph.segments, Array(source.transcriptSegments.prefix(4)), "Only the coordinator changes the meeting")
     }
 
-    /// Regrouping an hour of words takes a moment. Until then the corrected meeting keeps the page it was read on.
+    /// Regrouping an hour of words takes a moment. Until then the corrected words stand on the page they were read on.
     func testTheOpenPageStaysUntilACorrectionIsRegrouped() async throws {
         typealias Input = MeetingTranscriptExporter.ReadingInput
         let source = self.session(), projection = try await self.projection(source)
@@ -253,8 +259,18 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         corrected.transcriptSegments[0].text = "Здравствуйте"
         corrected.transcriptSegments[0].revision += 1
         XCTAssertNil(projection.document(matching: Input(corrected), includeEchoes: false))
-        XCTAssertEqual(projection.document(latestFor: Input(corrected), includeEchoes: false), projection.document(matching: Input(source), includeEchoes: false))
-        XCTAssertEqual(projection.document(latestFor: Input(corrected), includeEchoes: true), projection.document(matching: Input(source), includeEchoes: true))
+        let regrouped = try await self.projection(corrected)
+        for includeEchoes in [false, true] {
+            let shown = try XCTUnwrap(projection.latest(for: corrected, Input(corrected), includeEchoes: includeEchoes))
+            let before = try XCTUnwrap(projection.document(matching: Input(source), includeEchoes: includeEchoes))
+            let after = try XCTUnwrap(regrouped.document(matching: Input(corrected), includeEchoes: includeEchoes))
+            XCTAssertNotEqual(shown.document.pages, before.pages)
+            XCTAssertEqual(shown.document.pages, after.pages)
+            XCTAssertEqual(shown.document.rows.map(\.paragraph.segments), after.rows.map(\.paragraph.segments), "The next correction names these revisions")
+            XCTAssertEqual(shown.document.rows.map(\.memberIDs), before.rows.map(\.memberIDs))
+            XCTAssertEqual(shown.document.rows.map(\.presentation.participantID), before.rows.map(\.presentation.participantID))
+            XCTAssertEqual(projection.latest(for: source, Input(source), includeEchoes: includeEchoes)?.document, before)
+        }
 
         // Whatever is not a correction of this meeting never shows its words, not even for a moment.
         var others = Array(repeating: source, count: 5)
@@ -266,7 +282,81 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
         others[4].transcriptSegments = []
         for (index, other) in others.enumerated() {
             XCTAssertFalse(projection.isVersion(of: Input(other)), "\(index)")
-            XCTAssertNil(projection.document(latestFor: Input(other), includeEchoes: false), "\(index)")
+            XCTAssertNil(projection.latest(for: other, Input(other), includeEchoes: false), "\(index)")
+        }
+    }
+
+    /// One speaker can talk for many pages. Whatever is corrected on several of them before it is grouped again, every
+    /// page still begins and ends with its own words.
+    func testCorrectionsOfALongTurnMoveNoWordToAnotherPage() async throws {
+        typealias Input = MeetingTranscriptExporter.ReadingInput
+        let source = self.longTurn(), projection = try await self.projection(source)
+        let before = try XCTUnwrap(projection.document(matching: Input(source), includeEchoes: false))
+        var expected = before.pages.map { $0.map(\.text).joined() }
+        XCTAssertGreaterThan(expected.count, 2)
+        var corrected = source
+        func correct(_ word: String, onPage page: Int, to text: String) throws {
+            let index = try XCTUnwrap(corrected.transcriptSegments.firstIndex { $0.text == word })
+            corrected.transcriptSegments[index].text = text
+            corrected.transcriptSegments[index].revision += 1
+            let place = (expected[page] as NSString).range(of: word)
+            expected[page] = (expected[page] as NSString).replacingCharacters(in: place, with: text)
+        }
+        let second = expected[1].split(separator: " ").map(String.init)
+        try correct(second[0], onPage: 1, to: "первое слово")
+        try correct(second[10], onPage: 1, to: "я")
+        try correct(try XCTUnwrap(second.last), onPage: 1, to: "последнее")
+        try correct(try XCTUnwrap(expected[2].split(separator: " ").map(String.init).first), onPage: 2, to: "дальше")
+        let shown = try XCTUnwrap(projection.latest(for: corrected, Input(corrected), includeEchoes: false)).document
+        XCTAssertEqual(shown.pages.map { $0.map(\.text).joined() }, expected)
+        XCTAssertEqual(expected.joined(), shown.rows[0].paragraph.text)
+        XCTAssertEqual(shown.rows[0].paragraph.segments, corrected.transcriptSegments)
+    }
+
+    /// Names do not wait for the regrouping either: whatever was changed about the participants, each word is at once
+    /// read under the name it will have afterwards.
+    func testAnOpenPageShowsTheNamesTheMeetingHasNow() async throws {
+        typealias Input = MeetingTranscriptExporter.ReadingInput
+        var source = self.session()
+        source.speakers[1].displayName = "Second"
+        // The last paragraph belongs to nobody.
+        source.speakerLabelsEnabled = false
+        source.transcriptSegments[5].speakerID = nil
+        source.transcriptSegments[5].attributionState = .unassigned
+        source.audioTracks = [MeetingAudioTrack(id: source.transcriptSegments[5].sourceTrackID, kind: .microphone, sourceIdentifier: "fixture",
+                                                sourceDisplayName: "Fixture", format: nil, timebase: source.timebase, health: .waiting, chunks: [])]
+        let first = source.speakers[0].id, second = source.speakers[1].id
+        let paragraph = Array(source.transcriptSegments.prefix(4).map(\.id)), reply = [source.transcriptSegments[4].id]
+        let projection = try await self.projection(source)
+        func labels(_ rows: [MeetingResultTranscriptProjection.Row]) -> [MeetingTranscriptSegmentID: String] {
+            Dictionary(rows.flatMap { row in
+                let label = row.paragraph.showsSpeakerLabel ? MeetingTranscriptExporter.captionLabel(for: row.presentation) : nil
+                return row.memberIDs.map { ($0, label ?? "") }
+            }, uniquingKeysWith: { first, _ in first })
+        }
+        let before = labels(projection.rows(matching: Input(source), includeEchoes: false))
+        XCTAssertEqual(Set(before.values), ["Same name", "Second", ""])
+
+        for (name, change) in [
+            ("renamed", { try $0.apply(MeetingSpeakerEdits(names: [second: "Grace"])) }),
+            ("merged", { try $0.apply(MeetingSpeakerEdits(names: [:], merges: [second: first])) }),
+            ("you", { try $0.setLocalUserSpeaker(id: second, speakerNameFormat: "Speaker %lld") }),
+            ("moved", { _ = try $0.reassignSegments(ids: paragraph, to: second) { _ in true } }),
+            ("moved and renamed", {
+                _ = try $0.reassignSegments(ids: reply, to: first) { _ in true }
+                try $0.renameSpeaker(id: first, to: "Ada")
+            }),
+            ("named", { _ = try $0.nameUnknownSegments(ids: [$0.transcriptSegments[5].id], displayName: "Third", speakerID: UUID()) }),
+        ] as [(String, (inout MeetingSession) throws -> Void)] {
+            var changed = source
+            try change(&changed)
+            let shown = try XCTUnwrap(projection.latest(for: changed, Input(changed), includeEchoes: false), name)
+            let regrouped = try await self.projection(changed)
+            let after = labels(regrouped.rows(matching: Input(changed), includeEchoes: false))
+            XCTAssertNotEqual(after, before, name)
+            XCTAssertEqual(labels(shown.document.rows), after, name)
+            XCTAssertEqual(shown.speakers, regrouped.readableSpeakers, name)
+            XCTAssertEqual(shown.document.participantIDs, regrouped.document(matching: Input(changed), includeEchoes: false)?.participantIDs, name)
         }
     }
 
