@@ -29,6 +29,7 @@ final class PichiCachedPageTests: XCTestCase {
 
         @Published var isPresented = false
         @Published var question: Question?
+        @Published var isAsking = false
         var dismissals = 0
     }
 
@@ -56,6 +57,20 @@ final class PichiCachedPageTests: XCTestCase {
             Color.clear.fluidPopup(item: self.$state.question, size: .fitted, profiles: self.profiles,
                                    onDismiss: { self.state.dismissals += 1 }) { _ in
                 EnvironmentProbe(recorder: self.recorder).frame(width: 320, height: 120)
+            }
+        }
+    }
+
+    /// A page whose pop-up asks before it deletes something, the way Settings does.
+    private struct AskingPage: View {
+        @ObservedObject var state: PopupState
+        let profiles: PrivateProfileService
+
+        var body: some View {
+            Color.clear.fluidPopup(isPresented: self.$state.isPresented, profiles: self.profiles) {
+                Text(verbatim: "Settings").alert(Text(verbatim: "Delete it?"), isPresented: self.$state.isAsking) {
+                    Button(role: .cancel) {} label: { Text(verbatim: "Keep") }
+                }
             }
         }
     }
@@ -331,6 +346,42 @@ final class PichiCachedPageTests: XCTestCase {
                 XCTAssertEqual(window.childWindows ?? [], [])
                 XCTAssertEqual(state.dismissals, 1)
             }
+        }
+    }
+
+    /// Settings ask before they delete something. The question stands over the pop-up: Escape and a click beside
+    /// the pop-up leave both open, and a concealed profile takes both away.
+    func testAQuestionInsideAPopupStandsOverItAndGoesWithIt() async throws {
+        try await self.withTemporaryGuestProfile {
+            let profile = try ConcealableProfile()
+            let state = PopupState()
+            let view = NSHostingView(rootView: AskingPage(state: state, profiles: profile.service))
+            let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: FluidPopupLayout.minimumWindowContentSize),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            defer { window.close() }
+
+            state.isPresented = true
+            try await self.settle(view) { window.childWindows?.isEmpty == false }
+            let popup = try XCTUnwrap(window.childWindows?.first)
+            state.isAsking = true
+            try await self.settle(view) { popup.attachedSheet != nil }
+            let question = try XCTUnwrap(popup.attachedSheet, "The question belongs to the pop-up")
+            XCTAssertNil(window.attachedSheet, "The page behind the pop-up asks nothing")
+
+            popup.cancelOperation(nil)
+            _ = try XCTUnwrap(view.superview?.subviews.last, "The dimmed page takes the clicks beside the pop-up").accessibilityPerformPress()
+            try await self.settle(view, timeout: 0.3) { !state.isPresented }
+            XCTAssertTrue(state.isPresented, "The question has to be answered first")
+            XCTAssertTrue(popup.attachedSheet === question)
+
+            await profile.conceal()
+            try await self.settle(view) { window.childWindows?.isEmpty != false && !question.isVisible }
+            XCTAssertEqual(window.childWindows ?? [], [])
+            XCTAssertFalse(question.isVisible, "A question can name private things, so it goes with its pop-up")
+            state.isAsking = false
+            state.isPresented = false
         }
     }
 
