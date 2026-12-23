@@ -78,9 +78,12 @@ final class MobileAccountSyncWalkthroughUITests: XCTestCase {
             if cleanupQuestion.waitForExistence(timeout: 3) {
                 cleanupQuestion.buttons.matching(NSPredicate(format: "label IN %@",
                     ["Turn on both", "Включить обе функции"])).firstMatch.tap()
-                _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"),
-                    object: sync)], timeout: 300)
             }
+            let agree = app.buttons["cloud.sharing.agree"]
+            XCTAssertTrue(agree.waitForExistence(timeout: 5), "Sending asks for agreement first")
+            capture("07b-sharing-consent"); agree.tap()
+            _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"),
+                object: sync)], timeout: 300)
             pause(3); captureScrolling("08-sync-enabled")
         }
 

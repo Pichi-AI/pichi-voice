@@ -22,6 +22,7 @@ nonisolated struct BrandDistribution: Codable, Equatable, Sendable {
     /// PostHog API survey that the rating of a finished meeting answers. Only used when analytics is configured.
     var meetingRatingSurveyID: String?
     var privacyPolicyURL: String?
+    var aiProvidersURL: String?
     var account: AccountConfiguration?
     var legacyAccount: LegacyAccountConfiguration?
 
@@ -66,6 +67,7 @@ nonisolated struct BrandDistribution: Codable, Equatable, Sendable {
             throw BrandProfile.ValidationError.invalid("Each in-app survey must be one PostHog survey ID.")
         }
         if let privacyPolicyURL { try BrandProfile.validateHTTPS(privacyPolicyURL) }
+        if let aiProvidersURL { try BrandProfile.validateHTTPS(aiProvidersURL) }
         if let expectedSigningTeam {
             guard expectedSigningTeam.range(of: "^[A-Z0-9]{10}$", options: .regularExpression) != nil else {
                 throw BrandProfile.ValidationError.invalid("Signing team must contain 10 uppercase letters or digits.")

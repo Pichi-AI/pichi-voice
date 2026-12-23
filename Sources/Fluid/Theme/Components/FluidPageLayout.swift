@@ -145,9 +145,17 @@ extension EnvironmentValues {
 @MainActor
 final class FluidPageToolbarStore: ObservableObject {
     @Published private(set) var actions: [SidebarItem: AnyView] = [:]
+    private var publishers: [SidebarItem: ObjectIdentifier] = [:]
 
-    func publish(_ actions: AnyView?, for page: SidebarItem) {
+    func publish(_ actions: AnyView?, for page: SidebarItem, from publisher: AnyObject? = nil) {
+        self.publishers[page] = publisher.map(ObjectIdentifier.init)
         self.actions[page] = actions
+    }
+
+    /// A page that was built again meanwhile has published its own actions, and they stay.
+    func withdraw(_ page: SidebarItem, from publisher: AnyObject) {
+        guard self.publishers[page] == ObjectIdentifier(publisher) else { return }
+        self.publish(nil, for: page)
     }
 }
 
@@ -178,7 +186,7 @@ private final class FluidPageToolbarAnchorView: NSView {
             guard let self else { return }
             self.isSyncScheduled = false
             guard let page = self.page else { return }
-            self.store?.publish(self.actions, for: page)
+            self.store?.publish(self.actions, for: page, from: self)
         }
     }
 }
@@ -200,8 +208,11 @@ private struct FluidPageToolbarAnchor: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ view: FluidPageToolbarAnchorView, coordinator _: ()) {
-        guard let page = view.page else { return }
-        view.store?.publish(nil, for: page)
+        guard let page = view.page, let store = view.store else { return }
+        view.page = nil // A sync that still waits has nothing to publish any more.
+        // A closed window destroys its kept pages inside its own graph, whose toolbar still observes the store:
+        // publishing here ends the app. The closure keeps the view, so no new anchor can take over its identity.
+        DispatchQueue.main.async { store.withdraw(page, from: view) }
     }
 }
 

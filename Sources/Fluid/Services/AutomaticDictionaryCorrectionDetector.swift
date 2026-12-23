@@ -101,7 +101,8 @@ enum AutomaticDictionaryCorrectionDetector {
         after: String,
         insertedRange: NSRange,
         allowsInsertionAtEnd: Bool = false,
-        knownCanonicalTerms: [String] = []
+        knownCanonicalTerms: [String] = [],
+        allowsAddedWords: Bool = false
     ) -> AutomaticDictionaryCorrectionCandidate? {
         guard let change = self.textChange(before: before, after: after),
               self.isChangeInsideInsertedRange(
@@ -127,7 +128,7 @@ enum AutomaticDictionaryCorrectionDetector {
         guard self.isValidCandidate(heard),
               self.isValidCandidate(corrected),
               self.isMeaningfulCorrection(heard: heard, corrected: corrected),
-              DictionaryCorrectionEditPolicy.allows(heard: heard, corrected: corrected),
+              DictionaryCorrectionEditPolicy.allows(heard: heard, corrected: corrected, addedWords: allowsAddedWords),
               heard != corrected,
               heard.count + corrected.count <= self.maxCombinedLength
         else {

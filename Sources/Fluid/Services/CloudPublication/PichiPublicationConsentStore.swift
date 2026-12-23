@@ -3,7 +3,7 @@ import Darwin
 import Foundation
 
 nonisolated enum PichiPublicationConsentFailure: String, Error, Sendable {
-    case unconfigured, workspaceUnavailable, invalidScope, invalidStorage, corruptConsent, unavailable
+    case unconfigured, workspaceUnavailable, invalidScope, invalidStorage, corruptConsent, unavailable, disclosureRequired
 }
 
 /// A small private setting store, not a profile registry. N2 supplies a dedicated existing
@@ -23,15 +23,21 @@ actor PichiPublicationConsentStore {
         var automaticPublicationEnabled: Bool
         var deliveryPaused: Bool?
         var deleteLocalAfterAcceptance: Bool? = nil
+        /// The sharing disclosure the person agreed to when this setting was turned on.
+        var sharingDisclosureVersion: Int? = nil
     }
 
     private let directory: URL
     private let configuration: AccountPublicationConfiguration?
+    /// When set, an enabled record permits publication only with an agreement to this
+    /// disclosure or a newer one. An older "on" setting therefore stays off until it is reviewed.
+    private let requiredDisclosureVersion: Int?
     private static let maximumRecordBytes = 16_384
 
-    init(directory: URL, destination: AccountPublicationConfiguration?) {
+    init(directory: URL, destination: AccountPublicationConfiguration?, requiredDisclosureVersion: Int? = nil) {
         self.directory = directory
         self.configuration = destination
+        self.requiredDisclosureVersion = requiredDisclosureVersion
     }
 
     init(directory: URL, configuration: AccountConfiguration?) {
@@ -44,7 +50,22 @@ actor PichiPublicationConsentStore {
     func automaticPublicationEnabled(for context: AccountContext) throws -> Bool {
         try Task.checkCancellation()
         guard self.configuration != nil, context.organizationID != nil, context.workspaceID != nil else { return false }
-        return try self.record(for: context)?.automaticPublicationEnabled ?? false
+        guard let record = try self.record(for: context) else { return false }
+        return record.automaticPublicationEnabled && self.accepts(record.sharingDisclosureVersion)
+    }
+
+    /// The setting was turned on before the current disclosure existed. Nothing is sent for
+    /// it, and the interface can explain why instead of showing an unexplained "off".
+    func awaitsDisclosureReview(for context: AccountContext) throws -> Bool {
+        try Task.checkCancellation()
+        guard self.requiredDisclosureVersion != nil, self.configuration != nil,
+              context.organizationID != nil, context.workspaceID != nil,
+              let record = try self.record(for: context) else { return false }
+        return record.automaticPublicationEnabled && !self.accepts(record.sharingDisclosureVersion)
+    }
+
+    private func accepts(_ version: Int?) -> Bool {
+        self.requiredDisclosureVersion.map { (version ?? 0) >= $0 } ?? true
     }
 
     /// Changes future-capture consent only. This operation never enumerates history or
@@ -64,9 +85,16 @@ actor PichiPublicationConsentStore {
     }
 
     /// The public Cloud sync toggle changes both delivery admission and future-capture
-    /// consent in one atomic scoped preference record.
-    func setCloudSyncEnabled(_ enabled: Bool, for context: AccountContext) throws {
-        try self.update(context) { $0.automaticPublicationEnabled = enabled; $0.deliveryPaused = !enabled }
+    /// consent in one atomic scoped preference record. Turning it on records the disclosure
+    /// that was agreed to; turning it off withdraws that agreement.
+    func setCloudSyncEnabled(_ enabled: Bool, for context: AccountContext, acceptedDisclosure: Int? = nil) throws {
+        try Task.checkCancellation()
+        guard !enabled || self.accepts(acceptedDisclosure) else { throw PichiPublicationConsentFailure.disclosureRequired }
+        try self.update(context) {
+            $0.automaticPublicationEnabled = enabled
+            $0.deliveryPaused = !enabled
+            $0.sharingDisclosureVersion = enabled ? acceptedDisclosure : nil
+        }
     }
 
     func deleteLocalAfterAcceptance(for context: AccountContext) throws -> Bool {

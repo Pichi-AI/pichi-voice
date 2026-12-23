@@ -127,7 +127,16 @@ struct Recording { let id = UUID() }
         h.session!.pendingCorrection = .init(beforeValue: "claud", afterValue: "claude", insertedRange: .init(location: 0, length: 5), correctedRange: .init(location: 0, length: 6), sourceMap: .init(originalText: "claud"))
         h.handleObservedSelectionChange()
         precondition(h.scheduled.isEmpty)
-        print("PASS: production handlers preserve deadlines across duplicate/missing AX events; real edits/moves, all delays, completion cap, cancellation and pre-edit baseline")
+        // An edit that was taken back keeps its deadline. The range then follows text typed in front of the dictation.
+        let moved = Harness()
+        moved.session!.lastValue = "claud: claud"
+        moved.session!.insertedRange = NSRange(location: 7, length: 5)
+        for value in ["claud: clau", "claud: claud"] { Harness.value = value; moved.handleObservedValueChange() }
+        precondition(moved.session!.pendingCorrection != nil && moved.scheduled.count == 2)
+        Harness.value = "my claud: claud"
+        moved.handleObservedValueChange()
+        precondition(moved.session!.insertedRange == NSRange(location: 10, length: 5) && moved.session!.pendingCorrection == nil)
+        print("PASS: production handlers preserve deadlines across duplicate/missing AX events; real edits/moves, all delays, completion cap, cancellation, pre-edit baseline and moved range")
     }
 }
 '''
