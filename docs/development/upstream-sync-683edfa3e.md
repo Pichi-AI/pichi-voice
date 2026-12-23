@@ -204,6 +204,8 @@ Each result belongs to its revision.
 | `55cadde62` | The iPhone and iPad part of the gate | 549 tests: 501 passed, 48 skipped by the registry, 0 failed |
 | `55cadde62` | All standalone probes | 102 of 102 passed |
 | `3d1ffd042`, that code with a newer report | The whole macOS XCTest part of L1 through the gate, on a Mac in use | 5585 tests: 5507 passed, 76 skipped by the registry, 2 failed. 56 tests with real models passed, and 81.4 percent of the lines this step changes are tested. Both failures are hurried tests, not defects of the app: a new meetings page clears its last message while it looks for microphones, also the one the test had just caused, and one click of many opened no menu. Both ask a second time now (`061067fc9` and the merge after it) |
+| `e06b8150e`, `672c388be` | Type check of the changed files; project settings, mobile project, localization, skip policy | Passed |
+| `e06b8150e`, `672c388be` | The five classes changed after that run: errors and crashes in the reports, events of the meetings page, both classes of the meeting summary, the Russian pages. 57 tests | Passed. In the first try the new test of the summary panel had invented a meeting without a recording |
 
 ## 9. Independent review
 
