@@ -58,7 +58,7 @@ A corrected term is offered to the dictionary as in history, through **Record pr
 
 ## Verification
 
-`PichiMeetingSummaryTests` covers Russian evidence, invented citations/owners/dates, long turns, chunk reduction, cancellation, endpoint policy, invalidation and final reconciled-document limits. Deterministic tests accept 15 original citations plus one later citation and reject 16 plus one. The controller failure test checks rejection before publication and resource restoration; it does not preload an existing saved artifact. The suite is offline by default.
+`PichiMeetingSummaryTests` covers Russian evidence, invented citations/owners/dates, long turns, chunk reduction, cancellation, endpoint policy, invalidation and final reconciled-document limits. Deterministic tests accept 15 original citations plus one later citation; a seventeenth leaves the item as it was. The failed reduction test checks rejection before publication and resource restoration; it does not preload an existing saved artifact. The suite is offline by default.
 
 For real local inference, set `PICHI_MEETING_SUMMARY_LIVE=1` in the test process environment and install `qwen3.5:4b`. `testLiveRussianSummaryWithOllamaWhenEnabled` checks an explicit decision, assigned task owner and literal deadline. `testLiveUnansweredQuestionCannotBeResolvedByUnrelatedLaterStatusWhenEnabled` checks that an opening question and a later requested check remain unanswered when a later status concerns a different subject, without inventing a decision, owner or deadline. These fixtures are synthetic and contain no personal audio or meeting information.
 

@@ -1151,13 +1151,12 @@ final class PichiMeetingSummaryTests: XCTestCase {
         }
         XCTAssertEqual(documents[0], documents[1], "One validated response has the same document regardless of its update array order")
         let invalid = UpdateOrderTransport(reversed: false, invalidSecondEvidence: true)
-        do {
-            _ = try await PichiMeetingSummaryGenerator { try await invalid.complete($0) }
-                .generate(session: session, configuration: self.configuration())
-            XCTFail("An invalid second update must reject the complete response instead of publishing the valid first update")
-        } catch PichiMeetingSummaryError.invalidEvidence {}
+        let untouched = try await PichiMeetingSummaryGenerator { try await invalid.complete($0) }
+            .generate(session: session, configuration: self.configuration())
+        XCTAssertTrue(untouched.actions.allSatisfy { $0.superseded == nil && $0.evidence.count == 1 },
+                      "An invalid second update must reject the complete response instead of publishing the valid first update")
         let requests = await invalid.requests
-        XCTAssertEqual(requests.count, 3, "The sole ledger regeneration must still reject invalid later evidence without publishing a prefix")
+        XCTAssertEqual(requests.count, 3, "Invalid later evidence gets the sole ledger regeneration")
     }
 
     func testAcceptanceRequiresExactTaskFieldsBeforeSupersedingAnEarlierRow() async throws {
@@ -1227,40 +1226,24 @@ final class PichiMeetingSummaryTests: XCTestCase {
             let transport = RepairTransport(responses: count == 15 ? [response, update] : [response, update, update])
             let generator = PichiMeetingSummaryGenerator { try await transport.complete($0) }
             let fingerprint = PichiMeetingSummaryInput.fingerprint(fixture.session)
-            do {
-                let result = try await generator.generate(session: fixture.session, configuration: self.configuration(endpoint: "http://127.0.0.1:1234/v1"))
-                XCTAssertEqual(count, 15, "A valid 16-citation source plus a later correction must be rejected before returning")
-                let decision = try XCTUnwrap(result.decisions.first)
+            let result = try await generator.generate(session: fixture.session, configuration: self.configuration(endpoint: "http://127.0.0.1:1234/v1"))
+            let decision = try XCTUnwrap(result.decisions.first)
+            if count == 15 {
                 XCTAssertEqual(decision.superseded, true)
                 XCTAssertEqual(decision.evidence.count, 16)
                 XCTAssertEqual(Set(decision.evidence), Set(fixture.document.decisions[0].evidence + [fixture.correction]),
                                "Do not clip original evidence or drop the correcting source to fit")
-                XCTAssertNoThrow(try result.validated(against: turns))
-            } catch PichiMeetingSummaryError.invalidOutput {
-                XCTAssertEqual(count, 16)
+            } else {
+                XCTAssertEqual(decision, fixture.document.decisions[0], "A correction that does not fit leaves the decision whole")
+                XCTAssertEqual(result.changes, fixture.document.changes, "and stays in its own section")
             }
+            XCTAssertNoThrow(try result.validated(against: turns))
             let requests = await transport.requests
             XCTAssertEqual(requests.count, count == 15 ? 2 : 3, "Oversized merged evidence gets one bounded regeneration, never clipping or an unbounded retry")
             XCTAssertNil(requests[0].extraParameters["response_format"], "Exercise the compatible API's 16-citation contract")
             XCTAssertEqual(fixture.document.decisions[0].evidence.count, count)
             XCTAssertEqual(PichiMeetingSummaryInput.fingerprint(fixture.session), fingerprint)
         }
-    }
-
-    @MainActor
-    func testControllerEvidenceBudgetFailurePublishesNothing() async throws {
-        let fixture = self.evidenceBudgetFixture(count: 16)
-        let update = String(decoding: try JSONSerialization.data(withJSONObject: ["updates": [[
-            "index": 0, "evidence": [["segmentID": fixture.correction.segmentID.uuidString, "quote": fixture.correction.quote]],
-        ]]]), as: UTF8.self)
-        let transport = RepairTransport(responses: [try self.json(fixture.document), update, update])
-        let controller = PichiMeetingSummaryController(generator: .init { try await transport.complete($0) })
-        do {
-            _ = try await controller.generate(session: fixture.session, configuration: self.configuration(endpoint: "http://127.0.0.1:1234/v1"))
-            XCTFail("Do not return an oversized document to the caller that publishes and saves it")
-        } catch PichiMeetingSummaryError.invalidOutput {}
-        XCTAssertNil(controller.document)
-        XCTAssertFalse(MeetingSummaryActivityCoordinator.shared.isSummarizing)
     }
 
     func testIdenticalDecisionAndTaskReinstatementStayActiveAfterEarlierCancellation() async throws {
@@ -2544,7 +2527,7 @@ final class PichiMeetingSummaryTests: XCTestCase {
         XCTAssertEqual(count, 0, "Deterministic absence of legal witnesses skips the request, without manufacturing an empty model response")
     }
 
-    func testLiteralLaterTranscriptQuoteWithoutMatchingLedgerEventStillFailsClosed() async throws {
+    func testALiteralLaterQuoteWithoutAMatchingLedgerEventResolvesNothing() async throws {
         var fixture = self.ledgerRepairFixture()
         var unrelated = fixture.session.transcriptSegments[3]
         unrelated.id = UUID()
@@ -2554,13 +2537,12 @@ final class PichiMeetingSummaryTests: XCTestCase {
         let invalid = try Self.wireJSON(["updates": [["index": 0,
             "evidence": [["segmentID": unrelated.id.uuidString, "quote": unrelated.text]]]]])
         let transport = LedgerRepairTransport(document: try self.json(fixture.document), responses: [invalid, invalid])
-        do {
-            _ = try await PichiMeetingSummaryGenerator { try await transport.complete($0) }
-                .generate(session: fixture.session, configuration: self.configuration(endpoint: "http://127.0.0.1:1234/v1"))
-            XCTFail("A later literal quote without a matching change/answer event cannot resolve a candidate")
-        } catch PichiMeetingSummaryValidationIssue.unknownSource {}
+        let result = try await PichiMeetingSummaryGenerator { try await transport.complete($0) }
+            .generate(session: fixture.session, configuration: self.configuration(endpoint: "http://127.0.0.1:1234/v1"))
+        XCTAssertEqual(result.openQuestions, fixture.document.openQuestions,
+                       "A later literal quote without a matching change/answer event cannot resolve a candidate")
         let count = await transport.ledgerRequests.count
-        XCTAssertEqual(count, 2, "An API ignoring schema still receives at most one regeneration before whole-attempt rejection")
+        XCTAssertEqual(count, 2, "An API ignoring schema still receives at most one regeneration")
     }
 
     func testScopedLedgerBatchesStayWithinTotalSchemaEnumBudgetWithoutLosingCandidates() async throws {
