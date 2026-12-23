@@ -40,8 +40,10 @@ set -- -D PICHI_MEETING_MODELS_STANDALONE \
     Sources/Fluid/Services/FluidServe/FluidServeFileBoundary.swift \
     Sources/Fluid/Services/FluidServe/FluidServeSkill.swift \
     Sources/Fluid/Services/FluidServe/FluidServeMeetings.swift \
-    Sources/Fluid/Services/FluidServe/FluidServeCommand.swift
-xcrun swiftc -module-cache-path "$task_test_dir/ModuleCache" "$@" Sources/FluidVoiceCLI/main.swift -o "$task_test_dir/pichivoice"
+    Sources/Fluid/Services/FluidServe/FluidServeCommand.swift \
+    Sources/Fluid/Services/FluidServe/PichiAgentServer.swift \
+    Sources/Fluid/Services/FluidServe/PichiAgentTools.swift
+xcrun swiftc -module-cache-path "$task_test_dir/ModuleCache" "$@" Sources/FluidVoiceCLI/main.swift Sources/FluidVoiceCLI/AgentServerCommand+Pichi.swift -o "$task_test_dir/pichivoice"
 xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" "$@" Tests/FluidServeGroundedSummaryTests.swift -o "$task_test_dir/tests"
 "$task_test_dir/tests" "$task_test_dir/pichivoice"
 # Reuse production appearance metadata with the existing isolated store support.

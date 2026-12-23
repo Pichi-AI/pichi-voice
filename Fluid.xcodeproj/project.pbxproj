@@ -1160,6 +1160,8 @@
 				Services/FluidServe/FluidServeFileBoundary.swift,
 				Services/FluidServe/FluidServeMeetings.swift,
 				Services/FluidServe/FluidServeSkill.swift,
+				Services/FluidServe/PichiAgentServer.swift,
+				Services/FluidServe/PichiAgentTools.swift,
 				Services/Meeting/PichiMeetingSummaryDocument.swift,
 				Services/Meeting/Backend/MeetingCanonicalEvidenceTypes.swift,
 				Services/Meeting/Backend/MeetingSpeakerAttribution.swift,
