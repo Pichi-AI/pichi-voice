@@ -225,7 +225,9 @@ extension PichiDictionaryCorrectionFlowTests {
 
     func testNamesOfSeveralWordsAndWithSignsReachTheOtherPlaces() async throws {
         for (heard, name) in [("Node JS", "Node.js"), ("C plus plus", "C++"), ("C sharp", "C#"), ("си шарп", "C#"), ("R and D", "R&D"),
-                              ("пичи эй ай", "pichi.ai"), ("пиччи войс", "Pichi Voice"), ("клод код", "Claude Code")] {
+                              ("пичи эй ай", "pichi.ai"), ("пиччи войс", "Pichi Voice"), ("клод код", "Claude Code"),
+                              // Only the dot is new.
+                              ("pichi ai", "pichi.ai"), ("Nodejs", "Node.js")] {
             let scene = try await self.dictate("Use \(heard) and \(heard) now")
             await self.retype(heard, as: name)
             await self.click(.init(location: self.field.value.utf16.count, length: 0))
@@ -247,6 +249,70 @@ extension PichiDictionaryCorrectionFlowTests {
         XCTAssertEqual(self.entries.first?.triggers, ["айфон"])
         XCTAssertEqual(scene.text, "Купи iPhone 15 завтра")
         await scene.history.finishPendingWrites()
+    }
+
+    /// A busy program shows no key while it prepares its text, and gives the caret after the keys that waited.
+    private func read(_ text: String, caret: Int?, keys: Int, pressed: Int) {
+        self.field.keysPressed = pressed
+        self.field.secondsSinceLastInput = 0
+        self.tracker.observe(.init(value: text, selection: caret.map { .init(location: $0, length: 0) }, keys: keys, isRested: false))
+    }
+
+    func testABusyProgramNeitherEndsTheWordEarlyNorTeachesHalfOfIt() async throws {
+        for (caret, isShown) in [(8, true), (nil, true), (8, false), (nil, false)] {
+            let scene = try await self.dictate("Open Zarbina and Zarbina now")
+            await self.click(.init(location: 5, length: 7))
+            self.read("Open Z and Zarbina now", caret: caret, keys: 101, pressed: 103)
+            await self.finish(.milliseconds(300))
+            self.read("Open Zorb and Zarbina now", caret: caret.map { $0 + 3 }, keys: 104, pressed: 106)
+            await self.finish(.milliseconds(300))
+            XCTAssertEqual(self.shown, 0, "The word is still being typed")
+            if isShown {
+                self.read("Open Zorbina and Zarbina now", caret: 12, keys: 107, pressed: 107)
+                await self.finish(.milliseconds(300))
+            }
+            // Sent before the last letters could be read.
+            self.read("", caret: 0, keys: 108, pressed: 108)
+            await self.rest()
+            XCTAssertEqual(self.shown, isShown ? 1 : 0)
+            XCTAssertEqual(self.entries.map(\.replacement), isShown ? ["Zorbina"] : [])
+            XCTAssertEqual(scene.text, isShown ? "Open Zorbina and Zorbina now" : "Open Zarbina and Zarbina now")
+            await scene.history.finishPendingWrites()
+        }
+    }
+
+    func testAnArrowKeyOutOfTheWordEndsItOnceTheTextShowsEveryKey() async throws {
+        let scene = try await self.dictate("Open Zarbina and Zarbina now")
+        await self.retype("Zarbina", as: "Zorbina")
+        // Two steps to the right. The first read cannot tell them from letters that are not shown yet.
+        self.read("Open Zorbina and Zarbina now", caret: 14, keys: 109, pressed: 109)
+        XCTAssertEqual(self.shown, 0)
+        await self.finish(.milliseconds(100))
+        self.read("Open Zorbina and Zarbina now", caret: 14, keys: 109, pressed: 109)
+        await self.finish(.zero)
+        self.assertSaved("Zorbina")
+        await scene.history.finishPendingWrites()
+    }
+
+    func testTheSamePhraseCorrectedAgainIsNotTakenForASentOne() async throws {
+        // Dictated over the text that was corrected before, so the field shows that text once more.
+        for isPasted in [false, true] {
+            let scene = try await self.dictate("Open Zarbina now", before: "Open Zorbina now", isHint: true)
+            if isPasted {
+                await self.click((self.field.value as NSString).range(of: "Zarbina"))
+                await self.press {
+                    self.field.value = "Open Zorbina now"
+                    self.field.selection = .init(location: 12, length: 0)
+                }
+            } else {
+                await self.retype("Zarbina", as: "Zorbina")
+            }
+            await self.rest()
+            self.assertSaved("Zorbina")
+            XCTAssertNotEqual(self.tracker.endReason, "cleared")
+            XCTAssertEqual(scene.text, "Open Zorbina now")
+            await scene.history.finishPendingWrites()
+        }
     }
 
     func testAnotherEndingTeachesNothingAndStaysInItsPlace() async throws {

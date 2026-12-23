@@ -123,8 +123,8 @@ nonisolated enum DictionaryKnownWords {
         }
     }
 
-    static func isOrdinary(_ text: String) -> Bool {
-        text.lowercased().split(whereSeparator: \.isWhitespace).allSatisfy { self.knows(String($0), names: false) == true }
+    static func isOrdinary(_ text: String, names: Bool = false) -> Bool {
+        text.lowercased().split(whereSeparator: \.isWhitespace).allSatisfy { self.knows(String($0), names: names) == true }
     }
 
     /// "home" to "Home" is the style of one sentence, not a spelling to learn.
@@ -132,9 +132,9 @@ nonisolated enum DictionaryKnownWords {
         heard != corrected && heard.lowercased() == corrected.lowercased() && self.isOrdinary(heard)
     }
 
-    /// "Monday" to "Tuesday": the person changed the meaning. "soon" to "Zoom" is a name, unless a sentence begins there.
+    /// "Monday" to "Tuesday", "Маше" to "Пете": the person changed the meaning. "soon" to "Zoom" is a name, unless a sentence begins there.
     static func changesMeaning(_ heard: String, _ corrected: String, startsSentence: Bool) -> Bool {
         let isName = !startsSentence && heard.first?.isLowercase == true && corrected.first?.isUppercase == true
-        return !isName && !DictionarySoundalike.matches(heard, corrected) && self.isOrdinary(heard) && self.isOrdinary(corrected)
+        return !isName && !DictionarySoundalike.matches(heard, corrected) && self.isOrdinary(heard, names: true) && self.isOrdinary(corrected, names: true)
     }
 }

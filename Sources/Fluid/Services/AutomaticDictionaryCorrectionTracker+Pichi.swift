@@ -9,6 +9,63 @@ nonisolated struct DictionaryCorrectionSnapshot: Sendable {
     var isAnswered = true
     /// The keys pressed before this read began, nil when nobody counts them.
     var keys: Int?
+    /// Nobody had pressed a key for a while when this read began, nil when that is not known.
+    var isRested: Bool?
+}
+
+/// What is known about the field itself, whichever of its dictations is corrected.
+nonisolated struct DictionaryCorrectionField {
+    /// What it showed before the dictation: often the hint of an empty field.
+    var textBefore: String?
+    /// It does not answer. That does not say that a word is finished.
+    var isPaused = false
+    /// Another field has the focus.
+    var hasLeft = false
+    /// The keys pressed when its text was last known to show all of them.
+    private(set) var keys = 0
+    /// A caret can run ahead of its letters. Its steps count when the next read confirms them.
+    private var steps = 0
+
+    init(keys: Int = 0) { self.keys = keys }
+
+    /// Counts the keys a read explains. A letter can appear long after its key was pressed, but not after a rest,
+    /// and a selection shows whatever was typed before it.
+    mutating func count(_ change: AutomaticDictionaryTextChange?, from last: NSRange?, to selection: NSRange?, pressed: Int, began: Int?, isRested: Bool) {
+        let steps = self.steps
+        self.steps = 0
+        guard !isRested, selection.map({ $0.length > 0 }) != true else {
+            self.keys = began ?? pressed
+            return
+        }
+        var explained = 0
+        if let change, let last, last.length > 0 {
+            // One key replaces a whole selection.
+            explained = max(1, last.length + change.newRange.length - change.oldRange.length)
+        } else if let change {
+            // Several letters can go with one key as well: held down, or pressed over a selection nobody has read.
+            explained = max(1, change.newRange.length)
+            if last?.location == NSMaxRange(change.oldRange) { explained += steps }
+        } else if let last, let selection, selection.location != last.location {
+            self.steps = steps + abs(selection.location - last.location)
+        } else {
+            explained = steps
+        }
+        self.keys = min(pressed, self.keys + explained)
+    }
+
+    /// Claude, ChatGPT and Slack give the hint of an empty field as its text: the one from before the dictation,
+    /// or another one with more letters than keys were pressed.
+    func hasLost(_ dictation: NSRange, by change: AutomaticDictionaryTextChange, showing value: String, selection: NSRange, pressed: Int?) -> Bool {
+        let gone = NSIntersectionRange(change.oldRange, dictation), isWhole = gone == dictation
+        guard gone.length * 2 > dictation.length else { return false }
+        let isBefore = value.trimmingCharacters(in: .whitespacesAndNewlines) == self.textBefore
+        if change.newRange.length == 0 || isBefore && isWhole { return isWhole || isBefore }
+        guard selection.length == 0 else {
+            // A word typed or pasted over another one is a correction, even if the field showed the same text before.
+            return isBefore && !(selection.length < dictation.length && NSIntersectionRange(selection, change.oldRange) == change.oldRange)
+        }
+        return pressed.map { change.newRange.length > max(1, $0 - self.keys) } ?? isBefore
+    }
 }
 
 nonisolated enum DictionaryCorrectionWrite {
@@ -107,6 +164,26 @@ nonisolated extension DictionaryCorrectionTextMap {
 nonisolated enum DictionaryCorrectionTiming {
     /// A program that answers nothing for this long has left the field for good.
     static let silenceLimit = Duration.seconds(5)
+
+    /// What a person did between two reads, and the letters of the dictation that were selected for it.
+    /// Typing goes over the last selection or to the last caret. A paste can keep the first selected letters or bring
+    /// all of them again, and the smallest difference of the two texts does not show that.
+    static func edit(from before: String, to text: String, at last: NSRange?, endingAt selection: NSRange?, within scope: NSRange?,
+                     isEvent: Bool) -> (change: AutomaticDictionaryTextChange?, selected: NSRange?) {
+        var change = AutomaticDictionaryCorrectionDetector.textChange(before: before, after: text,
+            endingAt: selection.flatMap { $0.length == 0 ? $0.location : nil })
+        if selection == nil, let cut = change?.newRange, cut.length == 0, cut.location > 0, (text as NSString).character(at: cut.location - 1) == 32 {
+            // " sharp" has gone after "C", not "sharp " before "and".
+            change = AutomaticDictionaryCorrectionDetector.textChange(before: before, after: text, endingAt: cut.location - 1)
+        }
+        guard let last, last.length <= 320, let scope, last.location >= scope.location, NSMaxRange(last) <= NSMaxRange(scope) else { return (change, nil) }
+        let typed = NSRange(location: last.location, length: last.length + text.utf16.count - before.utf16.count)
+        guard typed.length >= 0, change != nil || isEvent && selection != nil, selection.map({ $0 == .init(location: NSMaxRange(typed), length: 0) }) ?? true,
+              ((before as NSString).replacingCharacters(in: last, with: (text as NSString).substring(with: typed)) as NSString).isEqual(to: text)
+        else { return (change, nil) }
+        return (change.map { _ in .init(oldRange: last, newRange: typed) },
+                last.length > 0 ? .init(location: last.location - scope.location, length: last.length) : nil)
+    }
 
     /// After a pending edit was taken back, a change outside the dictation
     /// moves its anchor without evaluating the discarded candidate.

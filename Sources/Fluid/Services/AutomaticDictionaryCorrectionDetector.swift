@@ -350,8 +350,8 @@ enum AutomaticDictionaryCorrectionDetector {
     private static func isMeaningfulCorrection(heard: String, corrected: String) -> Bool {
         let heardCharacters = heard.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }
         let correctedCharacters = corrected.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }
-        let symbols = CharacterSet(charactersIn: "+#&")
-        let symbolic = heard.rangeOfCharacter(from: symbols) != nil || corrected.rangeOfCharacter(from: symbols) != nil
+        // "C++", "R&D" and "pichi.ai" are names. A comma, a hyphen or the end of a sentence changes no spelling.
+        let symbolic = heard.contains { "+#&".contains($0) } || corrected.range(of: #"[+#&]|\w\.\w{2}"#, options: .regularExpression) != nil
         guard heardCharacters.count >= 2 || symbolic,
               correctedCharacters.count >= 2 || symbolic,
               heardCharacters.contains(where: { CharacterSet.letters.contains($0) }),

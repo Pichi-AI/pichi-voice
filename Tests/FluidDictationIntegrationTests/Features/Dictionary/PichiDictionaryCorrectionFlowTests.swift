@@ -336,9 +336,10 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
 
     func testSpaceWaitsForTheSecondWordEvenWithoutSelectionEvents() async {
         self.insert("Orbidesk now.")
+        self.field.selection = nil
         for partial in ["Orbit", "Orbit ", "Orbit D", "Orbit Desk"] {
             self.field.value = partial + " now."
-            self.tracker.observe(.init(value: self.field.value, selection: nil))
+            self.tracker.observe(self.field.snapshot())
             await self.finish(.milliseconds(2_999))
             XCTAssertEqual(self.shown, 0)
         }
@@ -432,6 +433,8 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
         // A dot may go on as "pichi.ai", and a look into another program does not end the word.
         for (signal, delay) in [(",", 0), ("!", 0), ("?", 0), ("\n", 0), ("cursor", 0), ("recording", 0), ("closed", 0), (".", 600), ("focus", 3_000)] {
             let count = self.shown
+            self.tracker.cancel()
+            self.field.focused = true
             self.insert("Для пиччи")
             self.edit("Для Pichi")
             switch signal {
@@ -441,7 +444,6 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
             case "focus":
                 self.field.focused = false
                 self.tracker.observe(self.field.snapshot())
-                self.field.focused = true
             default: self.edit("Для Pichi" + signal)
             }
             if delay > 0 {
@@ -775,10 +777,15 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
         self.edit("Orbt, ORBIS.", caret: 4)
         await self.finish()
         XCTAssertEqual(self.field.value, "Orbt, Orbt.")
+        // A person types this. Without a key it would be the answer of the program to our own write.
+        self.field.secondsSinceLastInput = 0.1
         self.edit("Orbit, Orbt.", caret: 5)
+        self.field.secondsSinceLastInput = 1
         await self.finish()
         XCTAssertEqual(self.field.value, "Orbit, Orbit.")
+        self.field.secondsSinceLastInput = 0.1
         self.edit("Orbis, Orbit.", caret: 5)
+        self.field.secondsSinceLastInput = 1
         await self.finish()
         XCTAssertEqual(self.field.value, "Orbis, ORBIS.")
         XCTAssertEqual(self.field.writes, 3)

@@ -114,9 +114,9 @@ extension PichiDictionaryCorrectionFlowTests {
             self.field.secondsSinceLastInput = 0
             self.field.keysPressed = 10
             self.insert("Open Orbidesk now")
-            self.field.keysPressed = 20
+            self.field.keysPressed = 11
             self.edit("Open Orbit now", caret: 10)
-            self.field.keysPressed = 20 + keys
+            self.field.keysPressed = 11 + keys
             self.tracker.finishForDictation()
             await self.finish(.seconds(5))
             XCTAssertEqual(self.shown, count + (isSaved ? 1 : 0))
@@ -251,8 +251,9 @@ extension PichiDictionaryCorrectionFlowTests {
         self.assertSaved("Orbidesk")
     }
 
-    func testAnotherOrdinaryWordStaysInItsPlace() async {
-        for (heard, corrected) in [("Monday", "Tuesday"), ("так", "вот"), ("джира", "джиру")] {
+    func testAnotherWordOrPersonStaysInItsPlace() async {
+        let names = DictionaryKnownWords.tellsRussianNames ? [("Маше", "Пете")] : []
+        for (heard, corrected) in [("Monday", "Tuesday"), ("так", "вот"), ("джира", "джиру"), ("John", "Mary")] + names {
             self.insert("\(heard) or \(heard)")
             self.edit("\(corrected) or \(heard)", caret: corrected.utf16.count)
             await self.finish()

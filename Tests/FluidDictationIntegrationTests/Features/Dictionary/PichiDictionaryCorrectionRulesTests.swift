@@ -16,6 +16,7 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
                               ("пиччи", "Pichi Voice"), ("пиччи войс", "Pichi"), ("нод", "Node.js"),
                               ("си", "C++"), ("си", "C#"), ("рд", "R&D"), ("пичи", "pichi.ai"),
                               ("C++", "C#"), ("орбид деск", "Орбит Деск"), ("Клауд", "Claude"),
+                              ("pichi ai", "pichi.ai"), ("Nodejs", "Node.js"),
                               ("Dflash", "DFlash"), ("Йозеф", "Йозефф")] {
             let before = "😀 [\(heard)]!"
             let found = self.detect(before, "😀 [\(fixed)]!")
@@ -33,6 +34,8 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
                               ("тест", ""), ("два слова", "слова"), ("привет", "привет всем"),
                               ("Orbit", "Orbit Desk"), ("orbit", "Orbit Desk"), ("Orbit Pro", "Orbit Desk Pro"),
                               ("Orbit Desk", "Orbit"), ("2", "3"), ("v2", "v3"), ("2026 год", "2027 год"),
+                              // Punctuation is no spelling, and a dot that goes away is no name.
+                              ("те", "т.е."), ("из за", "из-за"), ("e mail", "e-mail"), ("pichi.ai", "pichi ai"),
                               ("word", "a\nparagraph"), ("hello", "http://example.com"), ("a", "b")] {
             XCTAssertNil(self.detect(heard, fixed), "\(heard) -> \(fixed)")
         }
@@ -77,6 +80,77 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
         XCTAssertEqual(Detector.textChange(before: before, after: after, endingAt: 0)?.oldRange, .init(location: 5, length: 3))
     }
 
+    func testTypingGoesOverTheSelectionOrToTheLastCaret() {
+        typealias Row = (before: String, after: String, last: NSRange?, now: NSRange?, isEvent: Bool, old: NSRange?, new: NSRange?, selected: NSRange?)
+        func range(_ location: Int, _ length: Int = 0) -> NSRange { .init(location: location, length: length) }
+        let rows: [Row] = [
+            // The first letter of the name is the first letter of the phrase. Only the selection shows what it replaces.
+            ("Use C sharp and C sharp", "Use C and C sharp", range(4, 7), nil, false, range(4, 7), range(4, 1), range(4, 7)),
+            ("Use C sharp and C sharp", "Use C and C sharp", range(4, 7), range(5), false, range(4, 7), range(4, 1), range(4, 7)),
+            // Nobody has read the selection. The end of a word is gone, not the start of the next one.
+            ("Use C sharp and C sharp", "Use C and C sharp", range(23), nil, false, range(5, 6), range(5), nil),
+            ("Open the big now", "Open the big Z now", range(12), nil, false, range(12), range(12, 2), nil),
+            // A paste can bring the same letters again.
+            ("Open Orbit", "Open Orbit", range(5, 5), range(10), true, nil, nil, range(5, 5)),
+            ("Open Orbit", "Open Orbit", range(5, 5), range(10), false, nil, nil, nil),
+            // Something else has changed than the selection.
+            ("Use Orbit", "Orbit", range(4, 5), nil, false, range(0, 4), range(0), nil),
+            ("Open Orbit now", "Open Orbi now", range(5, 5), range(12), false, range(9, 1), range(9), nil),
+            ("Open Orbit", "Open Orbits", nil, range(11), false, range(10), range(10, 1), nil)
+        ]
+        for row in rows {
+            let edit = DictionaryCorrectionTiming.edit(from: row.before, to: row.after, at: row.last, endingAt: row.now,
+                within: range(0, row.before.utf16.count), isEvent: row.isEvent)
+            XCTAssertEqual(edit.change?.oldRange, row.old, row.after)
+            XCTAssertEqual(edit.change?.newRange, row.new, row.after)
+            XCTAssertEqual(edit.selected, row.selected, row.after)
+        }
+        // Outside of the dictation nothing is known about the selection.
+        let outside = DictionaryCorrectionTiming.edit(from: "Use C sharp and", to: "Use C and", at: range(4, 7), endingAt: nil, within: range(12, 3), isEvent: false)
+        XCTAssertEqual(outside.change?.oldRange, range(5, 6))
+        XCTAssertNil(outside.selected)
+    }
+
+    func testEveryKeyIsCountedOnceWhenItsLetterIsShown() {
+        func change(_ old: (Int, Int), _ new: (Int, Int)) -> AutomaticDictionaryTextChange {
+            .init(oldRange: .init(location: old.0, length: old.1), newRange: .init(location: new.0, length: new.1))
+        }
+        func caret(_ location: Int, _ length: Int = 0) -> NSRange { .init(location: location, length: length) }
+        var field = DictionaryCorrectionField(keys: 10)
+        // One key replaces a whole selection, and one held key deletes several letters.
+        field.count(change((5, 7), (5, 1)), from: caret(5, 7), to: caret(6), pressed: 13, began: 11, isRested: false)
+        XCTAssertEqual(field.keys, 11)
+        field.count(change((8, 4), (8, 0)), from: caret(12), to: caret(8), pressed: 13, began: 13, isRested: false)
+        XCTAssertEqual(field.keys, 12)
+        // Letters that are not shown yet stay unexplained, and never more is explained than was pressed.
+        field = .init(keys: 10)
+        field.count(change((6, 0), (6, 2)), from: caret(6), to: caret(8), pressed: 15, began: 13, isRested: false)
+        XCTAssertEqual(field.keys, 12)
+        field.count(change((8, 0), (8, 9)), from: caret(8), to: caret(17), pressed: 15, began: 15, isRested: false)
+        XCTAssertEqual(field.keys, 15)
+        // The caret has run ahead of three letters. They come with the next read and count once.
+        field = .init(keys: 10)
+        field.count(nil, from: caret(6), to: caret(9), pressed: 13, began: 13, isRested: false)
+        XCTAssertEqual(field.keys, 10)
+        field.count(change((6, 0), (6, 3)), from: caret(9), to: caret(9), pressed: 13, began: 13, isRested: false)
+        XCTAssertEqual(field.keys, 13)
+        // Three steps with the arrow keys, confirmed by the same read again or by a letter typed there.
+        field = .init(keys: 10)
+        field.count(nil, from: caret(6), to: caret(9), pressed: 13, began: 13, isRested: false)
+        field.count(nil, from: caret(9), to: caret(9), pressed: 13, began: 13, isRested: false)
+        XCTAssertEqual(field.keys, 13)
+        field = .init(keys: 10)
+        field.count(nil, from: caret(6), to: caret(9), pressed: 13, began: 13, isRested: false)
+        field.count(change((9, 0), (9, 1)), from: caret(9), to: caret(10), pressed: 14, began: 14, isRested: false)
+        XCTAssertEqual(field.keys, 14)
+        // After a rest, and with a visible selection, nothing is on its way. Later keys are.
+        field = .init(keys: 10)
+        field.count(nil, from: caret(6), to: caret(6), pressed: 15, began: 13, isRested: true)
+        XCTAssertEqual(field.keys, 13)
+        field.count(nil, from: caret(6), to: caret(5, 7), pressed: 16, began: nil, isRested: false)
+        XCTAssertEqual(field.keys, 16)
+    }
+
     func testOneReadWithSeveralWordsIsTakenApart() throws {
         let candidate = NSRange(location: 5, length: 2)
         func parts(_ added: String) throws -> [String] {
@@ -111,6 +185,8 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
         await DictionaryAudioLearningService.prepareSpellingLookup()
         for (heard, fixed, startsSentence, expected) in [
             ("Monday", "Tuesday", false, true), ("files", "documents", false, true),
+            // Another person is another meaning too. "Маша" and "Даша" sound alike: the first may have been misheard.
+            ("John", "Mary", false, true), ("Маше", "Пете", false, DictionaryKnownWords.tellsRussianNames), ("Маша", "Даша", false, false),
             // Only a name is written with a capital letter in the middle of a sentence.
             ("soon", "Zoom", false, false), ("soon", "Zoom", true, true),
             ("home", "Hume", true, false), ("Orbidesk", "documents", false, false)

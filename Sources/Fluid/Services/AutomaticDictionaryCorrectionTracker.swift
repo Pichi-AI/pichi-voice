@@ -205,18 +205,6 @@ final class AutomaticDictionaryCorrectionTracker {
         var isCut = false
     }
 
-    /// What is known about the field itself, whichever of its dictations is corrected.
-    private struct WatchedField {
-        /// What it showed before the dictation: often the hint of an empty field.
-        var textBefore: String?
-        /// The keys pressed when its text was last known to show all of them.
-        var keys = 0
-        /// It does not answer. That does not say that a word is finished.
-        var isPaused = false
-        /// Another field has the focus.
-        var hasLeft = false
-    }
-
     private final class CorrectionApproval {
         let id: UUID
         let text: String
@@ -280,7 +268,7 @@ final class AutomaticDictionaryCorrectionTracker {
         var pendingRepeat: PendingRepeat?
         /// A write nobody confirmed in time. The field may still show it later.
         var lateRepeat: PendingRepeat?
-        var field = WatchedField()
+        var field = DictionaryCorrectionField()
     }
 
     private nonisolated static let maximumFieldLength = 100_000
@@ -488,7 +476,7 @@ final class AutomaticDictionaryCorrectionTracker {
             previous.correctionRecording = nil
             previous.pendingRepeat = nil
             previous.lateRepeat = nil
-            previous.field = WatchedField()
+            previous.field = .init()
             self.previousField = previous
         }
         self.stopObservation("next_dictation")
@@ -545,16 +533,13 @@ final class AutomaticDictionaryCorrectionTracker {
         if self.session?.pendingCorrection != nil { self.handleObservedValueChange(value) }
     }
 
-    /// Sent, cleared or taken back as a whole. Claude, ChatGPT and Slack then give the hint of the empty field as its text:
-    /// the one from before the dictation, or another one with more letters than keys were pressed.
+    /// Sent, cleared or taken back as a whole.
     private func isDictationGone(from value: String) -> Bool {
-        let shown = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !shown.isEmpty else { return true }
+        guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
         guard let session = self.session, session.pendingRepeat == nil,
               let change = AutomaticDictionaryCorrectionDetector.textChange(before: session.lastValue, after: value),
-              NSIntersectionRange(change.oldRange, session.insertedRange).length * 2 > session.insertedRange.length else { return false }
-        if shown == session.field.textBefore { return true }
-        guard let keys = self.keysPressed, session.lastSelection.length == 0, change.newRange.length > max(1, keys - session.field.keys) else { return false }
+              session.field.hasLost(session.insertedRange, by: change, showing: value, selection: session.lastSelection, pressed: self.keysPressed)
+        else { return false }
         // One undo in that program can also bring back an earlier text.
         let place = (value as NSString).substring(from: min(session.insertedRange.location, value.utf16.count))
         return value != session.pendingCorrection?.beforeValue && !place.hasPrefix(session.textMap.originalText)
@@ -591,30 +576,13 @@ final class AutomaticDictionaryCorrectionTracker {
         let selection = snapshot.selection.flatMap { DictionaryCorrectionReplacementPlan.isValid($0, in: value) ? $0 : nil }
         let last = self.session?.lastSelection
         let moved = selection.map { $0 != last } ?? false
-        let before = self.session?.lastValue ?? value
-        var change = AutomaticDictionaryCorrectionDetector.textChange(before: before, after: value,
-            endingAt: selection.flatMap { $0.length == 0 ? $0.location : nil })
-        let sameText = change == nil
-        // The keys this read explains: letters, deleted ones, or steps of the caret.
-        var keys = change.map { $0.newRange.length > 0 ? $0.newRange.length : $0.oldRange.length } ??
-            abs((selection?.location ?? 0) - (moved ? last?.location ?? 0 : selection?.location ?? 0))
-        // A paste can retain the selected prefix or even reproduce every
-        // selected letter. A minimal string diff cannot identify those units.
-        if let previous = self.session?.lastSelection, previous.length > 0, let selection, selection.length == 0,
-           let scope = self.session?.insertedRange, previous.location >= scope.location, NSMaxRange(previous) <= NSMaxRange(scope),
-           self.session?.pendingRepeat == nil,
-           selection.location == NSMaxRange(previous) + value.utf16.count - before.utf16.count,
-           !sameText || valueChanged, previous.length <= 320 {
-            self.session?.textMap.protectSelection(.init(location: previous.location - scope.location, length: previous.length))
-            if let part = change?.oldRange, part.location >= previous.location, NSMaxRange(part) <= NSMaxRange(previous) {
-                keys = selection.location - previous.location
-                change = .init(oldRange: previous, newRange: .init(location: previous.location, length: keys))
-            }
-        }
-        // A letter can appear later than its key was counted. After a rest nothing is on the way.
-        if let pressed = self.keysPressed, let shown = self.session?.field.keys {
-            self.session?.field.keys = selection.map { $0.length > 0 } == true ? snapshot.keys ?? pressed :
-                self.secondsSinceLastInput >= 0.35 ? pressed : min(pressed, shown + keys)
+        let edit = DictionaryCorrectionTiming.edit(from: self.session?.lastValue ?? value, to: value, at: last, endingAt: selection,
+            within: self.session?.pendingRepeat == nil ? self.session?.insertedRange : nil, isEvent: valueChanged)
+        let change = edit.change, sameText = change == nil
+        if let selected = edit.selected { self.session?.textMap.protectSelection(selected) }
+        if let pressed = self.keysPressed {
+            self.session?.field.count(change, from: last, to: selection, pressed: pressed, began: snapshot.keys,
+                isRested: snapshot.isRested ?? (self.secondsSinceLastInput >= 0.35))
         }
         if valueChanged, sameText, moved, let selection, selection.length == 0,
            self.session?.pendingRepeat == nil, let scope = self.session?.insertedRange,
@@ -623,7 +591,7 @@ final class AutomaticDictionaryCorrectionTracker {
             // over exactly the same letters. Only protect the edge they report.
             self.session?.textMap.protectSelection(.init(location: selection.location - scope.location - 1, length: 1))
         }
-        if let selection { self.session?.lastSelection = selection }
+        if let caret = selection ?? change.map({ NSRange(location: NSMaxRange($0.newRange), length: 0) }) { self.session?.lastSelection = caret }
         // AX can expose a new caret before the text of that keystroke. Never
         // replace the whole dictation from this mixed snapshot.
         if moved || !sameText, self.session?.pendingRepeat == nil {
@@ -636,11 +604,13 @@ final class AutomaticDictionaryCorrectionTracker {
                 inactivity: Self.inactivityFallbackNanoseconds)
             if delay == 0 {
                 // A different value and a caret already past its end may be
-                // from two consecutive keystrokes. Wait for a consistent read.
-                if !sameText {
-                    self.session?.pendingCorrection?.outsideSelection = selection
-                } else if moved || (self.selectionSettlingTask == nil && pending.outsideSelection == selection) {
+                // from two consecutive keystrokes, or the last letters are still on
+                // their way. Wait for a consistent read.
+                let isShown = self.keysPressed.map { $0 <= self.session?.field.keys ?? 0 } ?? moved
+                if sameText, isShown || self.selectionSettlingTask == nil && pending.outsideSelection == selection {
                     self.finishPending()
+                } else {
+                    self.session?.pendingCorrection?.outsideSelection = selection
                 }
             } else if sameText, moved, pending.correctedRange != nil {
                 self.scheduleCandidateEvaluation(for: pending.id, after: delay)
@@ -829,21 +799,24 @@ final class AutomaticDictionaryCorrectionTracker {
     }
 
     private nonisolated static func readSnapshot(element: AXUIElement, pid: pid_t) -> DictionaryCorrectionSnapshot {
-        let keys = PasteVerifier.keysPressed()
+        let keys = PasteVerifier.keysPressed(), isRested = PasteVerifier.secondsSinceLastUserInput() >= 0.35
         // A program that has quit gives the same error as a busy one.
         let silent = DictionaryCorrectionSnapshot(value: nil, selection: nil, isAnswered: PasteVerifier.hasQuit(pid), keys: keys)
         var subrole: CFTypeRef?
         if AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subrole) == .cannotComplete { return silent }
         guard !self.isSecureTextInput(element) else { return .init(value: nil, selection: nil, secure: true) }
         var value: CFTypeRef?
+        let caret = self.selectedRange(of: element)
         let result = AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value)
         guard result == .success || result == .invalidUIElement else { return silent }
+        // A key can arrive in between. The text and the caret then belong to different moments.
         let selection = self.selectedRange(of: element)
         let focus = self.focusedElementAndPID()
         return .init(value: value as? String,
-            selection: selection,
+            selection: selection == caret ? selection : nil,
             focused: focus.map { $0.pid == pid && CFEqual($0.element, element) } ?? false,
-            keys: keys)
+            keys: keys,
+            isRested: isRested)
     }
 
     private nonisolated static let accessibilityProbeQueue = DispatchQueue(
@@ -983,7 +956,7 @@ final class AutomaticDictionaryCorrectionTracker {
             textMap: seed.textMap,
             hasExactCaret: seed.selection.location >= NSMaxRange(seed.insertedRange)
         )
-        self.session?.field.keys = self.keysPressed ?? 0
+        self.session?.field = .init(keys: self.keysPressed ?? 0)
         if let before = self.fieldBeforeDictation, CFEqual(before.element, seed.element), before.text != seed.expectedValue {
             self.session?.field.textBefore = before.text.trimmingCharacters(in: .whitespacesAndNewlines)
         }
