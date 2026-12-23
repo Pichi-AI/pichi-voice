@@ -40,4 +40,41 @@ final class FileTranscriptLongTextTests: XCTestCase {
         XCTAssertEqual(view.contentView.bounds.origin.y, 700)
         XCTAssertLessThan(manager.firstUnlaidCharacterIndex(), text.utf16.count / 2, "The rest of the text is not laid out for one word")
     }
+
+    /// A Mac with a mouse always shows the scroll bar. The player at the lower edge makes the page lower, and no word moves for it.
+    func testALowerPageMovesNoWordBesideABarThatAlwaysShows() throws {
+        let sentence = "A long transcript with café, 日本語 and words that go on to a second line, or to a third one.\n"
+        let frame = NSRect(x: 0, y: 0, width: 450, height: 600)
+        let view = FileTranscriptScrollView(frame: frame), textView = view.transcriptView, page = NSView(frame: frame)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = page
+        page.addSubview(view)
+        defer { window.contentView = nil; window.close() }
+        view.scrollerStyle = .legacy
+        view.display(entryID: UUID(), text: String(repeating: sentence, count: 1500), font: .systemFont(ofSize: 14), color: .labelColor, inset: 16)
+        let manager = try XCTUnwrap(textView.layoutManager), container = try XCTUnwrap(textView.textContainer)
+        manager.ensureLayout(for: container)
+        XCTAssertEqual(view.verticalScroller?.isHidden, false)
+        XCTAssertEqual(container.size.width, 450 - 32, "The bar stands in the margin of the text")
+        var laidOutAnew = false
+        textView.postsFrameChangedNotifications = true
+        let observer = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: textView, queue: nil) { _ in
+            MainActor.assumeIsolated { if textView.frame.width != 450 { laidOutAnew = true } }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        for place in [0.5, 0.97] {
+            view.frame = frame
+            view.contentView.scroll(to: NSPoint(x: 0, y: (textView.frame.height * place).rounded()))
+            view.reflectScrolledClipView(view.contentView)
+            func shownWord() -> Int { textView.characterIndexForInsertion(at: NSPoint(x: 100, y: textView.visibleRect.minY + 200)) }
+            let word = shownWord(), top = view.contentView.bounds.minY
+            for height in [550.0, 600.0] {
+                view.setFrameSize(NSSize(width: 450, height: height))
+                XCTAssertEqual(shownWord(), word, "\(height) high at \(place)")
+                XCTAssertEqual(view.contentView.bounds.minY, top, "\(height) high at \(place)")
+            }
+        }
+        XCTAssertFalse(laidOutAnew, "A narrower page breaks every line anew")
+    }
 }

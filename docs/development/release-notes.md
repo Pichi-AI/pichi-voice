@@ -37,9 +37,9 @@ The text of a version is about what is new. The product owner set this rule on D
 (Updates usually say that some bugs were fixed and do not explain in such detail what they were. What should stay are the important changes of the latest versions. If the current version has no really important changes, it simply says that some bugs were fixed. Write about new functions and new features.)
 
 - Cards and detailed bullets are for new features and for changes a user has to know about: a setting that moved or changed, what is sent, what is kept.
-- All fixed bugs of a version are one line, the last bullet of `What's new`: "Some bugs were fixed." / "Исправлены некоторые ошибки." Do not say what they were, what caused them or whom they affected, and do not dress up a fix as a feature. The pull requests at the end of the description lead to the details.
+- All fixed bugs of a version are one line: "Some bugs were fixed." / "Исправлены некоторые ошибки." It is the last bullet of `What's new`, below at least three features. With fewer new features it stands in the introduction. Do not say what they were, what caused them or whom they affected, and do not dress up a fix as a feature. The pull requests at the end of the description lead to the details.
 - A version without important new features says so in its introduction, "Some bugs were fixed. Here are the main new features of recent versions." / "Исправлены некоторые ошибки. Вот главные новинки последних версий.", and keeps the three main features of the recent versions below it, with their cards and without version numbers.
-- The first three bullets are cards, so the line about bugs never stands among them. A version with one or two new features puts the line into its introduction and can fill the other cards with main features of recent versions.
+- The first three bullets are cards, so the line about bugs never stands among them. A version with one or two new features can fill the other cards with main features of recent versions.
 
 ## Highlight cards
 
@@ -65,7 +65,9 @@ Replace `VERSION` in prose with the public version, such as `0.2.3`. Replace `VE
 
 ### What's new
 
-- **Name of the feature.** Describe a verified new feature.
+- **Name of the first feature.** Describe a verified new feature.
+- **Name of the second feature.** Describe it.
+- **Name of the third feature.** Describe it.
 - Some bugs were fixed.
 
 ### Install
@@ -80,7 +82,9 @@ State the supported platform and installation or update steps.
 
 ### Что нового
 
-- **Название функции.** Опишите ту же подтверждённую новую функцию.
+- **Название первой функции.** Опишите ту же подтверждённую новую функцию.
+- **Название второй функции.** Опишите её.
+- **Название третьей функции.** Опишите её.
 - Исправлены некоторые ошибки.
 
 ### Установка

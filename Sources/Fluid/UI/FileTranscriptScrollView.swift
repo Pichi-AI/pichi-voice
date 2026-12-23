@@ -1,5 +1,13 @@
 import AppKit
 
+/// Pichi: as wide as its scroll view. A scroll bar that always shows stands in the margin of the text, as in `TranscriptPage`,
+/// and the text never learns of a narrower page: a new width breaks the lines of many hours anew and moves the reader.
+private final class FileTranscriptClipView: NSClipView {
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(NSSize(width: self.superview?.bounds.width ?? newSize.width, height: newSize.height))
+    }
+}
+
 final class FileTranscriptScrollView: NSScrollView {
     /// Pichi: the text view shared by every transcript corrected in place. It is read-only until its owner turns correction on.
     let transcriptView = DictionarySelectableTextView(frame: .zero)
@@ -18,6 +26,7 @@ final class FileTranscriptScrollView: NSScrollView {
     }
 
     private func configure() {
+        self.contentView = FileTranscriptClipView()
         self.hasVerticalScroller = true
         self.useFluidScrollbarSize()
         self.autohidesScrollers = true
@@ -42,12 +51,6 @@ final class FileTranscriptScrollView: NSScrollView {
         self.documentView = self.transcriptView
         // It takes the height of a line on its way in, and grows upwards as long as this view does not know that text runs down.
         self.transcriptView.setFrameOrigin(.zero)
-    }
-
-    /// Pichi: a scroll bar that always shows stands in the margin of the text, as in `TranscriptPage`.
-    override func tile() {
-        super.tile()
-        if self.contentView.frame.width != self.bounds.width { self.contentView.frame.size.width = self.bounds.width }
     }
 
     func display(entryID: UUID, text: String, font: NSFont, color: NSColor, inset: CGFloat) {
