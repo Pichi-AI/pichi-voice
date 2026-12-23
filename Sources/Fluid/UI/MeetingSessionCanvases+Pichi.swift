@@ -158,6 +158,20 @@ nonisolated struct MeetingResultTranscriptProjection: Equatable, Sendable {
         guard self.source == source else { return nil }
         return includeEchoes ? self.documentIncludingEchoes : self.readingDocument
     }
+
+    /// Whether this is the transcript of `source`, perhaps from before a correction. A correction keeps every
+    /// stored word, so the open page stays where it is until the corrected text is regrouped. Another meeting,
+    /// another profile, a hidden or a new transcript is never shown from here.
+    func isVersion(of source: MeetingTranscriptExporter.ReadingInput) -> Bool {
+        self.source == source || (self.source.sessionID == source.sessionID && self.source.ownership == source.ownership
+            && self.source.state == source.state
+            && self.source.segments.elementsEqual(source.segments) { $0.id == $1.id })
+    }
+
+    func document(latestFor source: MeetingTranscriptExporter.ReadingInput, includeEchoes: Bool) -> Document? {
+        guard self.isVersion(of: source) else { return nil }
+        return includeEchoes ? self.documentIncludingEchoes : self.readingDocument
+    }
 }
 
 /// Multi-member reading rows still edit/name one original, revision-checked source member.

@@ -531,7 +531,7 @@ private extension View {
                                source: MeetingTranscriptExporter.ReadingInput,
                                into projection: Binding<MeetingResultTranscriptProjection?>) -> some View {
         self.task(id: source) {
-            projection.wrappedValue = nil
+            if projection.wrappedValue?.isVersion(of: source) != true { projection.wrappedValue = nil }
             do {
                 let rows = try await MeetingResultTranscriptProjection.make(for: session)
                 try Task.checkCancellation()
@@ -662,7 +662,7 @@ struct MeetingResultCanvas: View {
 
     var body: some View {
         let readingInput = MeetingTranscriptExporter.ReadingInput(self.session)
-        let reading = self.readingProjection?.document(matching: readingInput, includeEchoes: self.showsProbableEchoes)
+        let reading = self.readingProjection?.document(latestFor: readingInput, includeEchoes: self.showsProbableEchoes)
         let pageCount = reading?.pages.count ?? 0
         let navigation = reading.map {
             MeetingResultTranscriptProjection.Document.Navigation(

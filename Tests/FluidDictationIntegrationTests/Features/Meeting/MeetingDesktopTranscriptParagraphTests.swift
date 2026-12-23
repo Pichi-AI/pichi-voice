@@ -240,6 +240,31 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
                        "Searching or abandoning a selection is presentation-only")
     }
 
+    /// Regrouping an hour of words takes a moment. Until then the corrected meeting keeps the page it was read on.
+    func testTheOpenPageStaysUntilACorrectionIsRegrouped() async throws {
+        typealias Input = MeetingTranscriptExporter.ReadingInput
+        let source = self.session(), projection = try await self.projection(source)
+        var corrected = source
+        corrected.transcriptSegments[0].text = "Здравствуйте"
+        corrected.transcriptSegments[0].revision += 1
+        XCTAssertNil(projection.document(matching: Input(corrected), includeEchoes: false))
+        XCTAssertEqual(projection.document(latestFor: Input(corrected), includeEchoes: false), projection.document(matching: Input(source), includeEchoes: false))
+        XCTAssertEqual(projection.document(latestFor: Input(corrected), includeEchoes: true), projection.document(matching: Input(source), includeEchoes: true))
+
+        // Whatever is not a correction of this meeting never shows its words, not even for a moment.
+        var others = Array(repeating: source, count: 5)
+        others[0].id = UUID()
+        others[1].profileOwnership = .init(profileID: "synthetic-account", issuer: "https://identity.invalid",
+            subject: "source", internalUserID: "source", organizationID: "organization", workspaceID: "workspace")
+        others[2].state = .processing
+        for index in others[3].transcriptSegments.indices { others[3].transcriptSegments[index].id = UUID() }
+        others[4].transcriptSegments = []
+        for (index, other) in others.enumerated() {
+            XCTAssertFalse(projection.isVersion(of: Input(other)), "\(index)")
+            XCTAssertNil(projection.document(latestFor: Input(other), includeEchoes: false), "\(index)")
+        }
+    }
+
     func testCoverageDetailsMergeOverlappingReasonsWithoutChangingEvidence() throws {
         var source = self.session()
         let microphone = try XCTUnwrap(source.transcriptSegments.first?.sourceTrackID), application = UUID()
