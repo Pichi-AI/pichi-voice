@@ -75,9 +75,9 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
             repeats.accept(heard: heard, corrected: fixed, sourceRange: .init(location: 0, length: heard.utf16.count), isRepeated: true)
             let end = NSRange(location: source.utf16.count, length: 0)
             let scope = NSRange(location: 0, length: source.utf16.count)
-            let result = repeats.next(in: source, scope: scope, selection: end, protectedRanges: [], writes: 0)
+            let result = repeats.next(in: source, scope: scope, selection: end, protectedRanges: [])
             XCTAssertEqual(result?.plan.text ?? source, expected)
-            XCTAssertNil(repeats.next(in: source, scope: scope, selection: end, protectedRanges: [], writes: 0), "No retries even on a stale echo")
+            XCTAssertNil(repeats.next(in: source, scope: scope, selection: end, protectedRanges: []), "No retries even on a stale echo")
         }
     }
 

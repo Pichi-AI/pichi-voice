@@ -54,11 +54,8 @@ final class DictionaryCorrectionRepeatsTests: XCTestCase {
 
         private mutating func repeatCorrections() {
             while self.writes < 100, let next = self.repeats.next(
-                in: self.text,
-                scope: self.scope,
-                selection: NSRange(location: self.caret ?? self.text.utf16.count, length: 0),
-                protectedRanges: [],
-                writes: self.writes) {
+                in: self.text, scope: self.scope, selection: NSRange(location: self.caret ?? self.text.utf16.count, length: 0),
+                protectedRanges: []) {
                 for range in next.plan.ranges.reversed() {
                     XCTAssertTrue(self.map.replace(range: NSRange(location: range.location - self.prefix.utf16.count, length: range.length),
                                                    replacement: next.plan.replacement))
@@ -179,17 +176,56 @@ final class DictionaryCorrectionRepeatsTests: XCTestCase {
         XCTAssertTrue(repeats.canRepeat("Orbis", correctedAt: NSRange(location: 10, length: 5)))
     }
 
-    func testAWordAddedOrRemovedStillRejectsAWrongSubstitution() throws {
-        for (written, corrected) in [("Orbit Desk", "Orbit"), ("Orbit", "Orbit Go")] {
-            let before = "Open \(written), please.", scope = NSRange(location: 0, length: before.utf16.count)
-            let hit = DictionaryHistoryReplacement(id: UUID(), entryID: UUID(), label: written, heard: "orbeat", location: 5, length: written.utf16.count, kind: .textRule)
-            let edited = try XCTUnwrap(AutomaticDictionaryCorrectionDetector.candidate(
-                before: before, after: "Open \(corrected), please.", insertedRange: scope, allowsInsertionAtEnd: true, allowsAddedWords: true))
-            XCTAssertEqual(edited.correctedText, corrected)
-            XCTAssertNotNil(DictionaryReplacementTrace.rejection(
-                in: [hit], originalRange: try XCTUnwrap(edited.sourceUTF16Range), replacement: edited.correctedText))
-            XCTAssertFalse(DictionaryCorrectionEditPolicy.allows(heard: edited.heardText, corrected: edited.correctedText), "It is neither learned nor repeated")
+    func testARepetitionThatWasNotSentWaitsForTheNextEdit() {
+        let text = "Open Orbit, close Orbis.", scope = NSRange(location: 0, length: text.utf16.count)
+        let end = NSRange(location: text.utf16.count, length: 0), place = NSRange(location: 5, length: 5)
+        var repeats = DictionaryCorrectionRepeats()
+        repeats.accept(heard: "Orbis", corrected: "Orbit", sourceRange: place, isRepeated: true)
+        // Even a field that never lets a write through is asked a limited number of times.
+        for _ in 0..<DictionaryCorrectionRepeats.maximumWrites {
+            XCTAssertEqual(repeats.next(in: text, scope: scope, selection: end, protectedRanges: [])?.plan.text, "Open Orbit, close Orbit.")
+            repeats.keepWaiting()
         }
+        XCTAssertNil(repeats.next(in: text, scope: scope, selection: end, protectedRanges: []))
+
+        // Only the repetition offered last waits again, not a correction accepted after it.
+        repeats = DictionaryCorrectionRepeats()
+        repeats.accept(heard: "Orbis", corrected: "Orbit", sourceRange: place, isRepeated: true)
+        XCTAssertNotNil(repeats.next(in: text, scope: scope, selection: end, protectedRanges: []))
+        repeats.accept(heard: "Orbis", corrected: "Orbita", sourceRange: place, isRepeated: false)
+        repeats.keepWaiting()
+        XCTAssertNil(repeats.next(in: text, scope: scope, selection: end, protectedRanges: []))
+    }
+
+    func testAWordTakenAwayRejectsASubstitutionAndAWordAddedDoesNot() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("CorrectionRepeats-\(UUID().uuidString)")
+        let suite = root.lastPathComponent, defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let writer = TranscriptionHistoryWriter(defaults: defaults, url: root.appendingPathComponent("history.sqlite3"))
+        let history = TranscriptionHistoryStore(writer: writer, audioStore: DictationAudioHistoryStore(rootDirectory: root), removeDictionaryEvidence: { _ in })
+        try await history.waitUntilLoaded()
+
+        // The dictionary wrote too much in the first text. In the others its name was right, and the user wrote on.
+        for (written, corrected, isRejected) in [("Orbit Desk", "Orbit", true), ("Orbit", "Orbit Go", false), ("Orbit", "My orbit", false), ("Orbit", "Orbis", true)] {
+            let before = "Open \(written), please.", id = UUID()
+            let hit = DictionaryHistoryReplacement(id: UUID(), entryID: UUID(), label: written, heard: "orbeat", location: 5, length: written.utf16.count, kind: .textRule)
+            history.addEntry(id: id, rawText: before, processedText: before, appName: "Fixture", windowTitle: "Fixture", dictionaryReplacements: [hit])
+            let session = try XCTUnwrap(DictationHistoryCorrectionSession(history: history, entryID: id, deliveredText: before, profile: PrivateProfileStorage.current))
+            let edited = try XCTUnwrap(AutomaticDictionaryCorrectionDetector.candidate(
+                before: before, after: "Open \(corrected), please.", insertedRange: NSRange(location: 0, length: before.utf16.count),
+                allowsInsertionAtEnd: true, allowsAddedWords: true))
+            let range = try XCTUnwrap(edited.sourceUTF16Range)
+            XCTAssertEqual(edited.correctedText, corrected)
+            XCTAssertEqual(DictionaryReplacementTrace.rejection(in: [hit], originalRange: range, replacement: corrected) != nil, isRejected, corrected)
+            XCTAssertEqual(session.dictionaryRejection(originalDeliveredRange: range, replacement: corrected) != nil, isRejected, corrected)
+            // The history row follows the text in either case. Only a misheard word is learned and repeated.
+            XCTAssertTrue(session.apply(originalDeliveredRange: range, replacement: corrected, replacesAllOccurrences: false))
+            XCTAssertEqual(history.entries.first { $0.id == id }?.processedText, "Open \(corrected), please.")
+            XCTAssertEqual(DictionaryCorrectionEditPolicy.allows(heard: edited.heardText, corrected: edited.correctedText), corrected == "Orbis", corrected)
+        }
+
+        await history.finishPendingWrites()
+        defaults.removePersistentDomain(forName: suite)
+        try FileManager.default.removeItem(at: root)
     }
 
     func testATypingSlipIsRepairedInEveryPlace() {
@@ -224,7 +260,7 @@ final class DictionaryCorrectionRepeatsTests: XCTestCase {
         var repeats = DictionaryCorrectionRepeats()
         repeats.accept(heard: "Orbis", corrected: "Orbit", sourceRange: NSRange(location: 5, length: 5), isRepeated: true)
         let scope = NSRange(location: 0, length: text.utf16.count)
-        XCTAssertNotNil(repeats.next(in: text, scope: scope, selection: end, protectedRanges: [], writes: 0))
-        XCTAssertNil(repeats.next(in: text, scope: scope, selection: end, protectedRanges: [], writes: 1))
+        XCTAssertNotNil(repeats.next(in: text, scope: scope, selection: end, protectedRanges: []))
+        XCTAssertNil(repeats.next(in: text, scope: scope, selection: end, protectedRanges: []))
     }
 }

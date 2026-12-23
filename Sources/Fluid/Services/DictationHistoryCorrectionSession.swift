@@ -71,8 +71,7 @@ final class DictationHistoryCorrectionSession {
               let original = DictionaryLearningAlignmentResolver.textRange(in: self.sourceMap.originalText,
                 delivered: self.deliveredText, selected: originalDeliveredRange),
               let range = self.sourceMap.currentRange(forOriginal: original) else { return nil }
-        return entry.currentDictionaryReplacements.first { $0.range == range &&
-            DictionaryCorrectionEditPolicy.feedbackIdentity($0.label) != DictionaryCorrectionEditPolicy.feedbackIdentity(replacement) }
+        return DictionaryReplacementTrace.rejection(in: entry.currentDictionaryReplacements, originalRange: range, replacement: replacement)
     }
 
 }

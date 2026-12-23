@@ -91,6 +91,11 @@ nonisolated enum DictionaryCorrectionEditPolicy {
         return self.isTerm(value) ? value : nil
     }
 
+    /// False when the user only wrote more words beside a label of the dictionary: the label itself was right.
+    static func rejects(_ label: String, replacedWith text: String) -> Bool {
+        !self.containsWords(self.feedbackIdentity(label).split(separator: " "), in: self.feedbackIdentity(text).split(separator: " "))
+    }
+
     private static func containsWords(_ words: [Substring], in text: [Substring]) -> Bool {
         var rest = words[...]
         for word in text where word == rest.first { rest.removeFirst() }
@@ -332,6 +337,8 @@ nonisolated struct DictionaryCorrectionRepeats {
     /// Even an editor which changes every response cannot authorize unbounded writes.
     static let maximumWrites = 20
 
+    private var writes = 0
+    private var offered: Int?
     private struct Correction {
         let heard: String
         let corrected: String
@@ -359,14 +366,15 @@ nonisolated struct DictionaryCorrectionRepeats {
         let isWaiting = isRepeated && heard != corrected
         self.corrections.removeAll { NSIntersectionRange($0.sourceRange, sourceRange).length > 0 }
         self.corrections.append(Correction(heard: heard, corrected: corrected, sourceRange: sourceRange, isWaiting: isWaiting, id: id))
+        self.offered = nil
         if self.corrections.count > 64 { self.corrections.removeFirst() }
     }
 
     /// The next repetition to write with the selection after it, or nil when nothing is left.
     mutating func next(in text: String, scope: NSRange, selection: NSRange,
-                       protectedRanges: [NSRange], writes: Int) -> (plan: DictionaryCorrectionReplacementPlan, selection: NSRange)? {
+                       protectedRanges: [NSRange]) -> (plan: DictionaryCorrectionReplacementPlan, selection: NSRange)? {
         self.dispatchedID = nil
-        guard writes < Self.maximumWrites else { return nil }
+        guard self.writes < Self.maximumWrites else { return nil }
         for index in self.corrections.indices where self.corrections[index].isWaiting {
             let correction = self.corrections[index]
             let heard = correction.heard, corrected = correction.corrected
@@ -384,12 +392,20 @@ nonisolated struct DictionaryCorrectionRepeats {
                 // A caret inside another occurrence only delays the batch.
                 guard let restored = plan.mappedRange(selection) else { continue }
                 self.corrections[index].isWaiting = false
+                self.offered = index
+                self.writes += 1
                 self.dispatchedID = correction.id
                 return (plan, restored)
             }
             self.corrections[index].isWaiting = false
         }
         return nil
+    }
+
+    /// Nothing of the last offered repetition was sent to the field: it waits for the next edit.
+    mutating func keepWaiting() {
+        if let offered = self.offered { self.corrections[offered].isWaiting = true }
+        self.offered = nil
     }
 }
 

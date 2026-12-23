@@ -233,7 +233,6 @@ final class AutomaticDictionaryCorrectionTracker {
         var textMap: DictionaryCorrectionTextMap
         var approvals: [CorrectionApproval] = []
         var repeats = DictionaryCorrectionRepeats()
-        var repeatWrites = 0
         var earlier: [ObservationSession] = []
         mutating func projectOthers(_ edit: NSRange, length: Int) {
             self.earlier = self.earlier.compactMap { item in
@@ -1075,14 +1074,10 @@ final class AutomaticDictionaryCorrectionTracker {
         let next = session.repeats.next(in: session.lastValue,
             scope: session.insertedRange,
             selection: session.lastSelection,
-            protectedRanges: protected,
-            writes: session.repeatWrites)
+            protectedRanges: protected)
         self.session = session
         guard let next, let id = session.repeats.dispatchedID else { return }
         let pending = PendingRepeat(id: id, plan: next.plan, selectionBefore: session.lastSelection, selectionAfter: next.selection)
-        // Reserve once before crossing the asynchronous AX boundary. Never refund a
-        // dispatched request, including an ambiguous failure or a missing echo.
-        session.repeatWrites += 1
         session.pendingRepeat = pending
         self.session = session
         self.dispatch(pending, session: session)
@@ -1120,6 +1115,7 @@ final class AutomaticDictionaryCorrectionTracker {
             let snapshot = editor.snapshot()
             guard plan.isCurrent(in: snapshot.value), snapshot.focused, !snapshot.secure,
                   snapshot.selection == pending.selectionBefore else {
+                self.session?.repeats.keepWaiting()
                 self.session?.pendingRepeat = nil
                 self.reportRepeatFailure(pending.id)
                 return
