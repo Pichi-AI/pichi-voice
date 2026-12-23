@@ -67,6 +67,7 @@ Commits on the branch, first parent order:
 | `710ccb9b7` | Merge of `main` at `5f888a39f` (section 4) |
 | `a1bc17a3e`, `6508fc6c8` | Ten rows on the pictures of the Russian pages; the size of the divergence |
 | `d0619faef` to `9fdfcb7ed` | Corrections after the first tests and pictures of the merged tree (section 5) |
+| `01c5c860f`, `e69552210` | The filters beside the title of a model page stay whole; menus open in the current theme and language (section 9) |
 
 ## 3. Owner decisions
 
@@ -338,7 +339,13 @@ A later comparison of each of the 19 commits with the merged code found one more
 | --- | --- | --- | --- |
 | 9 | After a failed Neural Engine load the parent's retry (#456) removed the folder where the FluidAudio library keeps the compiled Nemotron models of every app of the user, so Pichi would have thrown away FluidVoice's copies too | The merge: for the parent it is the only app in that folder | Only the entries of Pichi's model go (`NemotronProvider+Pichi.swift`, `NemotronCompiledCacheTests`) |
 
-Findings 4, 6 and 9 are worth reporting to the parent: its retry clears Pichi's copies in the same way.
+Pictures of the real window in both appearances found another:
+
+| # | Finding | Came from | Fix |
+| --- | --- | --- | --- |
+| 10 | A menu or other pop-up of the new design that was first opened after a change of theme or language kept the old ones, for example a dark Help menu in the light window. SwiftUI refreshes a view's copy of the whole environment only for values somebody has read from it | The parent | The pop-up takes the environment at the moment it opens (`FluidPopover.swift`, `PichiPopoverEnvironmentTests`) |
+
+Findings 4, 6, 9 and 10 are worth reporting to the parent: its retry clears Pichi's copies in the same way.
 
 ## 10. Not verified
 
@@ -363,7 +370,7 @@ Findings 4, 6 and 9 are worth reporting to the parent: its retry clears Pichi's 
 - Step 3: `d0fe3cc5a` (#1646). It deletes and joins parent tests, so Pichi's adapted tests need a new home first.
 - After it `4bcb3ba29` (#1647), a "Year in Review" in Stats: about 3000 lines of English pages, an invitation by notification and new analytics events. Its words need Russian, its data and invitation the private profile, its events Pichi's upload allowlist.
 - Generated meeting titles on iPhone and iPad are not switched on.
-- Tell the parent about findings 4, 6 and 9 of section 9.
+- Tell the parent about findings 4, 6, 9 and 10 of section 9.
 - Deleting a Nemotron model leaves its compiled copies in the FluidAudio folder, in the parent too.
 - The bilingual notes of the release that ships this step must describe the new look, Settings and "Speech & AI".
 - Pichi's Russian release notes write "Command Mode" while the app says «Режим команд».
