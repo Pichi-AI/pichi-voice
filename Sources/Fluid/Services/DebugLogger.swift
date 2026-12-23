@@ -55,6 +55,15 @@ final nonisolated class DebugLogger: @unchecked Sendable {
     /// Capture explicitly before handing work to a DispatchQueue or detached task.
     @TaskLocal static var pipelineID: String?
 
+    #if DEBUG
+    private static let observerLock = NSLock()
+    private nonisolated(unsafe) static var logObserver: (@Sendable (String, LogLevel, String, String?) -> Void)?
+
+    static func setTestLogObserver(_ observer: (@Sendable (String, LogLevel, String, String?) -> Void)?) {
+        self.observerLock.withLock { self.logObserver = observer }
+    }
+    #endif
+
     private let queue = DispatchQueue(label: "debug.logger", qos: .utility)
 
     private static let logFormatter: DateFormatter = {
@@ -80,6 +89,10 @@ final nonisolated class DebugLogger: @unchecked Sendable {
         let pipelineID = Self.pipelineID
         let profile = PrivateProfileStorage.current
         guard profile.isReadable else { return }
+        #if DEBUG
+        let observer = Self.observerLock.withLock { Self.logObserver }
+        observer?(message, level, source, pipelineID)
+        #endif
         self.queue.async {
             self.write(message, level: level, source: source, pipelineID: pipelineID, profile: profile)
         }

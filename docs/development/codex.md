@@ -94,7 +94,7 @@ Each probe owns a separate process session. INT, TERM and HUP trigger bounded TE
 
 The `participant_input_contrast` probe compiles the complete participant sheet with inert meeting metadata and the actual shared theme/actions. Its never-visible, non-key windows test the sheet's own appearance boundary, retained native editor/drafts, caret contrast of at least 3, and inactive selection contrast of at least 3; ordinary typed text requires 4.5. Field-only rasters additionally cover empty hints and disabled controls. These checks do not establish active selection or exact application sheet appearance. Frozen application screenshots and physical focus/selection in both themes remain required native acceptance gates.
 
-The update prompt probe can activate test UI. It is recorded as `SKIP` by default and runs only with the explicit `--include-ui` flag. Selecting it with `--only update_prompt` does not implicitly enable UI. Skipped probes are never counted as passes, and an all-skipped run returns failure.
+A probe registered with `requires_ui=True` can activate test UI (none is registered now). It is recorded as `SKIP` by default and runs only with the explicit `--include-ui` flag; selecting it with `--only NAME` does not enable UI. Skipped probes are never counted as passes, and an all-skipped run returns failure.
 
 Every started suite keeps `summary.json`, `summary.txt` and one combined stdout/stderr log per selected probe under a unique ignored `.build/standalone-regression/` directory. Reports include the exact revision, dirty/clean state, interpreter, argv, exit code, duration and PASS/FAIL/SKIP accounting. Any failed probe, missing script, launch error or interrupted run returns nonzero. These counts describe standalone probes, not the assertions reported inside each probe or full application XCTest coverage. Setup errors stop before starting the suite. Verify runner behavior portably with `python3 -S Tests/test_standalone_regression.py`.
 
@@ -127,22 +127,6 @@ Supply absolute paths. `--synthetic-audio` is an explicit attestation that the r
 Before every request and after its response, the harness verifies the supplied PID's native executable path and exclusive ownership of the TCP listener; bundle metadata must match the explicit bundle identifier, and health must match its version. Only literal loopback addresses are accepted, without DNS, proxies, credentials or redirects. The ten cases cover socket health, unknown route, method error, malformed HTTP/JSON, invalid Content-Length, missing/invalid audio and one path-based transcription. Malformed HTTP and an invalid Content-Length get the parent's Hummingbird server's bare 400 without a JSON body. Successful transcription requires nonempty text/provider, finite confidence, and a sample count matching the caller's fixture. No history, meeting, dictionary or postprocess route is accessed. There is no public HTTP cancellation route; `Features/LocalAPI/LocalAPIRequestLifetimeTests` covers the model lease and server stop separately.
 
 Non-inference requests have a total deadline of at most 5 seconds; transcription defaults to 120 seconds and cannot exceed 180. Headers are limited to 8 KiB and response bodies to 64 KiB. The first failure stops later requests. Empty, incomplete, failed or skipped runs cannot report live success. A private directory under ignored `.build/local-api-live-*/` retains a compact `summary.json` with case/status/counts and fixed failure codes. It excludes request/response bodies, transcripts, expected phrases, fixture/bundle paths, error descriptions and credentials. A safe default run and a passing harness self-test do not prove live API E2E.
-
-The separate `FluidASRBaseline` scheme has an explicit fixture staging contract and keeps Xcode user script sandboxing enabled. Its default declarations copy only the tracked public placeholder. To bundle an authorized local fixture directory, prepare private input/output filelists and a manifest under the current worktree's ignored `.build/asr-baseline-inputs/`:
-
-```bash
-pichi_baseline_config="$(python3 -S scripts/dev/asr-baseline-inputs.py prepare /absolute/approved/fixtures)"
-xcodebuild -project Fluid.xcodeproj -target FluidASRBaselineHost -configuration Debug \
-  -clonedSourcePackagesDirPath "$PWD/.build/SourcePackages" \
-  OBJROOT="$PWD/.build/Xcode/Build/Intermediates.noindex" \
-  SYMROOT="$PWD/.build/Xcode/Build/Products" clean
-xcodebuild -project Fluid.xcodeproj -scheme FluidASRBaseline \
-  -xcconfig "$pichi_baseline_config" -destination 'platform=macOS,arch=arm64' \
-  -derivedDataPath "$PWD/.build/Xcode" \
-  -clonedSourcePackagesDirPath "$PWD/.build/SourcePackages" test
-```
-
-Preparation deterministically enumerates regular files with bounded counts and sizes, rejects symlinks and unsafe paths, and pins the selected input directory. Staging copies only those declared files with bounded memory. A changed directory or file set requires cleaning the baseline products, so resources from a previous private fixture set cannot survive a successful build. Changed file sizes require preparing the declarations again. Keep fixture data and generated declarations local; they are not application resources or a distributable build. The scheme's benchmark remains opt-in through its existing `FLUID_ASR_RUN_BENCHMARK` test environment flag.
 
 Run `bash scripts/dev/macos.sh regression` in the current task worktree. This uses the existing isolated build and package paths, builds Debug test products, recursively configures every test target, then runs `test-without-building`. It retains the upstream Whisper tiny exclusion. The existing test-host guard receives `FLUIDVOICE_MIC_PHASE1=disabled`, so the normal application UI/audio startup and the Phase 1 microphone probe are disabled. Other hardware, UI and real-model probes remain opt-in through their existing test gates. This command does not establish interactive E2E coverage.
 

@@ -135,7 +135,6 @@ Sources/Fluid/Services/Meeting/MeetingAudioRecordingJournal.swift
 Sources/Fluid/Services/Meeting/MeetingCaptureControlling.swift
 Sources/Fluid/Services/Meeting/MeetingEchoDetector.swift
 Sources/Fluid/Services/Meeting/MeetingEchoSignalScorer.swift
-Sources/Fluid/Services/Meeting/MeetingMicrophoneEvidence.swift
 Sources/Fluid/Services/Meeting/MeetingMicrophonePCMNormalizer.swift
 Sources/Fluid/Services/Meeting/MeetingModelResidencyCoordinator.swift
 Sources/Fluid/Services/Meeting/MeetingIdlePreparedResource.swift
@@ -146,7 +145,6 @@ Sources/Fluid/Services/Meeting/MeetingPCMStoragePolicy.swift
 Sources/Fluid/Services/Meeting/MeetingPCMTranscriptBatch.swift
 Sources/Fluid/Services/Meeting/MeetingPersistedMetadata.swift
 Sources/Fluid/Services/Meeting/MeetingPlaybackAudioSession.swift
-Sources/Fluid/Services/Meeting/MeetingPlaybackDuplicateDetector.swift
 Sources/Fluid/Services/Meeting/MeetingPostProcessing.swift
 Sources/Fluid/Services/Meeting/MeetingPrivacyRuleHitTracker.swift
 Sources/Fluid/Services/Meeting/MeetingPrivacyRuleHits.swift
@@ -155,8 +153,6 @@ Sources/Fluid/Services/Meeting/MeetingRetainedProcessingCheckpoint.swift
 Sources/Fluid/Services/Meeting/MeetingProcessingPipeline+MemoryAudio.swift
 Sources/Fluid/Services/Meeting/MeetingProcessingPipeline.swift
 Sources/Fluid/Services/Meeting/MeetingProcessingPipelineMemoryAttempt.swift
-Sources/Fluid/Services/Meeting/MeetingReferenceAttributionContracts.swift
-Sources/Fluid/Services/Meeting/MeetingReferenceSynchronizer.swift
 Sources/Fluid/Services/Meeting/MeetingSegmentPlayback.swift
 Sources/Fluid/Services/Meeting/MeetingSessionCoordinator.swift
 Sources/Fluid/Services/Meeting/MeetingSessionPersistenceQueue.swift
@@ -164,7 +160,6 @@ Sources/Fluid/Services/Meeting/MeetingSessionStore.swift
 Sources/Fluid/Services/Meeting/MeetingRecordingCipher.swift
 Sources/Fluid/Services/Meeting/MeetingRecordingKeychainStore.swift
 Sources/Fluid/Persistence/ProtectedDataAccessError.swift
-Sources/Fluid/Services/Meeting/MeetingSignalDomainGate.swift
 Sources/Fluid/Services/Meeting/MeetingSpeechActivityDetector.swift
 Sources/Fluid/Services/Meeting/MeetingTranscriptExporter.swift
 Sources/Fluid/Services/Meeting/MeetingTranscriptPrivacyPolicy.swift

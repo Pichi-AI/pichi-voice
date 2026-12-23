@@ -66,11 +66,135 @@ struct PrivateAIModelFiles: Equatable {
     let removable: Bool
 }
 
+@MainActor
+protocol PrivateAISettingsHost: AnyObject {
+    /// Pichi: false once another private profile took over; nothing may be written then.
+    var profileIsCurrent: Bool { get }
+    var isTestingConnection: Bool { get }
+    var routesDictationThroughPrivateAI: Bool { get }
+    var selectedProviderID: String { get }
+    var availableModelsByProvider: [String: [String]] { get set }
+    var selectedModelByProvider: [String: String] { get set }
+    var availableModels: [String] { get set }
+    var selectedModel: String { get set }
+    var persistedAvailableModelsByProvider: [String: [String]] { get set }
+    var persistedSelectedModelByProvider: [String: String] { get set }
+    var privateAIBackendPreference: SettingsStore.PrivateAIBackendPreference { get set }
+    var privateAIPrefixKVCacheEnabled: Bool { get set }
+    var privateAIBoostEnabled: Bool { get set }
+    var privateAIContextTokenLimit: Int { get set }
+
+    func selectPrivateAIPromptIfAvailable()
+    func turnOffPrivateAIDictationSlots()
+    func providerKey(for providerID: String) -> String
+    func refreshProviderItems()
+    func connectionErrorMessage(for providerID: String) -> String
+    func resetVerification(for providerID: String)
+    func updateConnectionStatus(_ status: AIConnectionStatus, for providerID: String)
+    func verifyPrivateAIProvider(model: PrivateAIRegisteredModel) async -> Bool
+    func verifiedPrivateAIModelID() -> String?
+    func verifiedPrivateAIModelID(for modelID: String) -> String?
+}
+
+extension PrivateAISettingsHost {
+    var profileIsCurrent: Bool { true }
+}
+
+extension AIEnhancementSettingsViewModel: PrivateAISettingsHost {
+    var persistedAvailableModelsByProvider: [String: [String]] {
+        get { self.settings.availableModelsByProvider }
+        set { self.settings.availableModelsByProvider = newValue }
+    }
+
+    var persistedSelectedModelByProvider: [String: String] {
+        get { self.settings.selectedModelByProvider }
+        set { self.settings.selectedModelByProvider = newValue }
+    }
+
+    var privateAIBackendPreference: SettingsStore.PrivateAIBackendPreference {
+        get { self.settings.privateAIBackendPreference }
+        set { self.settings.privateAIBackendPreference = newValue }
+    }
+
+    var privateAIPrefixKVCacheEnabled: Bool {
+        get { self.settings.privateAIPrefixKVCacheEnabled }
+        set { self.settings.privateAIPrefixKVCacheEnabled = newValue }
+    }
+
+    var privateAIBoostEnabled: Bool {
+        get { self.settings.privateAIBoostEnabled }
+        set { self.settings.privateAIBoostEnabled = newValue }
+    }
+
+    var privateAIContextTokenLimit: Int {
+        get { self.settings.privateAIContextTokenLimit }
+        set { self.settings.privateAIContextTokenLimit = newValue }
+    }
+
+    func verifiedPrivateAIModelID() -> String? {
+        PrivateAIProviderPromptFormat.verifiedModelID(settings: self.settings)
+    }
+
+    func verifiedPrivateAIModelID(for modelID: String) -> String? {
+        PrivateAIProviderPromptFormat.verifiedModelID(for: modelID, settings: self.settings)
+    }
+}
+
 /// Retained FI settings state and actions, shared by the existing page and its controls.
 /// The runtime and persistence behavior remains in the existing services and provider view model.
 @MainActor
 final class PrivateAISettingsController: ObservableObject {
-    let viewModel: AIEnhancementSettingsViewModel
+    struct Dependencies {
+        var providerID: @MainActor () -> String
+        var defaultModel: @MainActor () -> PrivateAIRegisteredModel
+        var model: @MainActor (String) -> PrivateAIRegisteredModel?
+        var modelIDs: @MainActor () -> [String]
+        var canonicalModelID: @MainActor (String) -> String?
+        var configuredModelID: @MainActor () -> String
+        var runtimeDidChangeNotification: Notification.Name
+        var notificationCenter: NotificationCenter
+        var isModelInstalled: @Sendable (PrivateAIRegisteredModel) -> Bool
+        var canRemoveInstalledModel: @Sendable (PrivateAIRegisteredModel) -> Bool
+        var modelUpdateStatus: @MainActor (PrivateAIRegisteredModel) async -> PrivateAIModelUpdateStatus
+        var prepareModel: @MainActor (PrivateAIRegisteredModel, PrivateAIModelDownloadProgressHandler?) async throws -> URL
+        var updateModel: @MainActor (PrivateAIRegisteredModel, PrivateAIModelDownloadProgressHandler?) async throws -> PrivateAIModelUpdateToken
+        var commitModelUpdate: @MainActor (PrivateAIModelUpdateToken) async -> Void
+        var rollbackModelUpdate: @MainActor (PrivateAIModelUpdateToken) async -> Void
+        var loadedModelState: @MainActor () async -> PrivateAIIntegrationService.LoadedModelState?
+        var loadModel: @MainActor (PrivateAIRegisteredModel) async throws -> PrivateAIStatus
+        var unloadCachedRuntime: @MainActor (String) async -> Void
+        var unloadAndRemoveInstalledModel: @MainActor (PrivateAIRegisteredModel, String) async throws -> Void
+        var verifyModel: @MainActor (PrivateAIRegisteredModel) async throws -> PrivateAIStatus
+        var setDefaultString: @MainActor (String, String) -> Void
+        var removeDefault: @MainActor (String) -> Void
+
+        static var live: Self {
+            Self(
+                providerID: { PrivateAIProviderFeature.shared.providerID },
+                defaultModel: { PrivateAIModelRegistry.defaultModel },
+                model: { PrivateAIModelRegistry.model(id: $0) },
+                modelIDs: { PrivateAIModelRegistry.modelIDs() },
+                canonicalModelID: { PrivateAIModelRegistry.canonicalModelID(for: $0) },
+                configuredModelID: { PrivateAIIntegrationService.configuredModelID },
+                runtimeDidChangeNotification: PrivateAIIntegrationService.runtimeDidChangeNotification,
+                notificationCenter: .default,
+                isModelInstalled: { PrivateAIIntegrationService.isModelInstalled($0) },
+                canRemoveInstalledModel: { PrivateAIIntegrationService.canRemoveInstalledModel($0) },
+                modelUpdateStatus: { await PrivateAIIntegrationService.modelUpdateStatus($0) },
+                prepareModel: { try await PrivateAIIntegrationService.prepareModel($0, progressHandler: $1) },
+                updateModel: { try await PrivateAIIntegrationService.updateModel($0, progressHandler: $1) },
+                commitModelUpdate: { await PrivateAIIntegrationService.commitModelUpdate($0) },
+                rollbackModelUpdate: { await PrivateAIIntegrationService.rollbackModelUpdate($0) },
+                loadedModelState: { await PrivateAIIntegrationService.shared.loadedModelState() },
+                loadModel: { try await PrivateAIIntegrationService.shared.loadModel($0) },
+                unloadCachedRuntime: { await PrivateAIIntegrationService.shared.unloadCachedRuntime(reason: $0) },
+                unloadAndRemoveInstalledModel: { try await PrivateAIIntegrationService.shared.unloadAndRemoveInstalledModel($0, reason: $1) },
+                verifyModel: { try await PrivateAIIntegrationService.shared.verifyModel($0) },
+                setDefaultString: { SettingsStore.shared.defaults.set($0, forKey: $1) },
+                removeDefault: { SettingsStore.shared.defaults.removeObject(forKey: $0) }
+            )
+        }
+    }
 
     private final class WeakOwner {
         weak var value: PrivateAISettingsController?
@@ -101,9 +225,9 @@ final class PrivateAISettingsController: ObservableObject {
         self.privateTasks[id] = task
     }
 
-    private var settings: SettingsStore {
-        self.viewModel.settings
-    }
+    let viewModel: any PrivateAISettingsHost
+    private let dependencies: Dependencies
+    private let notificationCenter: NotificationCenter
 
     @Published private var session: PrivateAISettingsSession
 
@@ -123,13 +247,15 @@ final class PrivateAISettingsController: ObservableObject {
     private var runtimeObserver: NSObjectProtocol?
     @Published var privateAIModelUpdateStatusByID: [String: PrivateAIModelUpdateStatus] = [:]
 
-    init(viewModel: AIEnhancementSettingsViewModel) {
+    init(viewModel: any PrivateAISettingsHost, dependencies: Dependencies = .live) {
         self.viewModel = viewModel
-        self.session = PrivateAISettingsSession(selectedModelID: PrivateAIIntegrationService.configuredModelID)
+        self.dependencies = dependencies
+        self.notificationCenter = dependencies.notificationCenter
+        self.session = PrivateAISettingsSession(selectedModelID: dependencies.configuredModelID())
         // View recreation must not retain dead weak registrations until logout.
         Self.profileOwners.removeAll { $0.value == nil }
         Self.profileOwners.append(WeakOwner(self))
-        self.profileObserver = NotificationCenter.default.addObserver(forName: SettingsStore.privateProfileWillChange, object: nil, queue: .main) { [weak self] _ in
+        self.profileObserver = dependencies.notificationCenter.addObserver(forName: SettingsStore.privateProfileWillChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.privateAILoadState = .idle
@@ -137,21 +263,21 @@ final class PrivateAISettingsController: ObservableObject {
                 self.session = PrivateAISettingsSession(selectedModelID: "")
             }
         }
-        self.runtimeObserver = NotificationCenter.default.addObserver(
-            forName: PrivateAIIntegrationService.runtimeDidChangeNotification, object: nil, queue: .main
+        self.runtimeObserver = dependencies.notificationCenter.addObserver(
+            forName: dependencies.runtimeDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshPrivateAILoadState() }
         }
     }
 
     deinit {
-        if let runtimeObserver { NotificationCenter.default.removeObserver(runtimeObserver) }
-        if let profileObserver { NotificationCenter.default.removeObserver(profileObserver) }
+        if let runtimeObserver { self.notificationCenter.removeObserver(runtimeObserver) }
+        if let profileObserver { self.notificationCenter.removeObserver(profileObserver) }
     }
 
     /// Carousel arrows/dots call this; no defaults, provider, or runtime writes.
     func previewModel(_ modelID: String) {
-        guard let model = PrivateAIModelRegistry.model(id: modelID) else { return }
+        guard let model = self.dependencies.model(modelID) else { return }
         self.session.preview(model.id)
     }
 
@@ -161,7 +287,7 @@ final class PrivateAISettingsController: ObservableObject {
 
     /// Only the explicit Use/Download action enters this path; browsing remains read-only.
     func usePreviewModel(isInstalled: Bool, onReady: @escaping () -> Void) {
-        guard self.viewModel.profileIsCurrent, !self.isBusy, let model = PrivateAIModelRegistry.model(id: self.previewModelID) else { return }
+        guard self.viewModel.profileIsCurrent, !self.isBusy, let model = self.dependencies.model(self.previewModelID) else { return }
         self.persistPrivateAIModelSelection(model.id, loadIfInstalled: false)
         let activateSmartMode = { [weak self] in
             guard let self else { return }
@@ -187,7 +313,7 @@ final class PrivateAISettingsController: ObservableObject {
         model.id == self.privateAISelectedModelID
             && installed
             && !self.privateAILoadState.needsDownload(model.id)
-            && PrivateAIProviderPromptFormat.verifiedModelID(for: model.id, settings: self.settings) != nil
+            && self.viewModel.verifiedPrivateAIModelID(for: model.id) != nil
             && self.routesDictationThroughPrivateAI
     }
 
@@ -209,14 +335,14 @@ final class PrivateAISettingsController: ObservableObject {
         guard self.viewModel.profileIsCurrent, !self.isBusy else { return }
         self.viewModel.turnOffPrivateAIDictationSlots()
         self.startProfileTask {
-            await PrivateAIIntegrationService.shared.unloadCachedRuntime(reason: "user deactivated")
+            await self.dependencies.unloadCachedRuntime("user deactivated")
             self.refreshPrivateAILoadState()
         }
     }
 
     func synchronizeSelection() {
         guard self.viewModel.profileIsCurrent, !self.isBusy else { return }
-        self.session.select(PrivateAIIntegrationService.configuredModelID)
+        self.session.select(self.dependencies.configuredModelID())
     }
 
     private func beginOperation(for modelID: String) -> UUID? {
@@ -226,17 +352,18 @@ final class PrivateAISettingsController: ObservableObject {
 
     func refreshPrivateAIProviderModels() {
         guard self.viewModel.profileIsCurrent, !self.isBusy else { return }
-        let providerKey = self.viewModel.providerKey(for: PrivateAIProviderFeature.shared.providerID)
-        let models = PrivateAIModelRegistry.modelIDs()
-        let selected = PrivateAIModelRegistry.canonicalModelID(for: self.privateAISelectedModelID) ?? PrivateAIModelRegistry.defaultModel.id
+        let providerID = self.dependencies.providerID()
+        let providerKey = self.viewModel.providerKey(for: providerID)
+        let models = self.dependencies.modelIDs()
+        let selected = self.dependencies.canonicalModelID(self.privateAISelectedModelID) ?? self.dependencies.defaultModel().id
 
         self.session.select(selected)
         self.viewModel.availableModelsByProvider[providerKey] = models
         self.viewModel.selectedModelByProvider[providerKey] = selected
-        self.viewModel.settings.availableModelsByProvider = self.viewModel.availableModelsByProvider
-        self.viewModel.settings.selectedModelByProvider = self.viewModel.selectedModelByProvider
+        self.viewModel.persistedAvailableModelsByProvider = self.viewModel.availableModelsByProvider
+        self.viewModel.persistedSelectedModelByProvider = self.viewModel.selectedModelByProvider
 
-        if self.viewModel.selectedProviderID == PrivateAIProviderFeature.shared.providerID {
+        if self.viewModel.selectedProviderID == providerID {
             self.viewModel.availableModels = models
             self.viewModel.selectedModel = selected
         }
@@ -250,7 +377,7 @@ final class PrivateAISettingsController: ObservableObject {
         guard self.viewModel.profileIsCurrent, !self.session.isBusy else { return }
         let revision = self.session.revision
         self.startProfileTask {
-            let status = await PrivateAIIntegrationService.modelUpdateStatus(model)
+            let status = await self.dependencies.modelUpdateStatus(model)
             guard self.viewModel.profileIsCurrent, self.session.acceptsRead(revision) else { return }
             self.privateAIModelUpdateStatusByID[model.id] = status
         }
@@ -278,7 +405,7 @@ final class PrivateAISettingsController: ObservableObject {
                     "Private provider download button pressed model=\(model.id)",
                     source: "AISettingsView"
                 )
-                _ = try await PrivateAIIntegrationService.prepareModel(model) { progress in
+                _ = try await self.dependencies.prepareModel(model) { progress in
                     await MainActor.run {
                         guard self.viewModel.profileIsCurrent, self.session.operationID == operation else { return }
                         self.privateAILoadState = .downloading(
@@ -298,9 +425,10 @@ final class PrivateAISettingsController: ObservableObject {
                     self.privateAILoadState = .loaded(modelID: model.id, latencyMilliseconds: latencyMilliseconds)
                     onReady?()
                 } else {
-                    let message = self.viewModel.connectionErrorMessage(for: PrivateAIProviderFeature.shared.providerID).isEmpty
+                    let providerID = self.dependencies.providerID()
+                    let message = self.viewModel.connectionErrorMessage(for: providerID).isEmpty
                         ? AppLocalization.text("Model downloaded, but verification failed.")
-                        : self.viewModel.connectionErrorMessage(for: PrivateAIProviderFeature.shared.providerID)
+                        : self.viewModel.connectionErrorMessage(for: providerID)
                     self.recordFailure(modelID: model.id, message: message)
                 }
             } catch {
@@ -320,7 +448,7 @@ final class PrivateAISettingsController: ObservableObject {
         guard self.privateAIModelUpdateStatusByID[model.id]?.state == .updateAvailable,
               let operation = self.beginOperation(for: model.id)
         else { return }
-        let wasPreviouslyVerified = PrivateAIProviderPromptFormat.verifiedModelID(settings: self.settings) == model.id
+        let wasPreviouslyVerified = self.viewModel.verifiedPrivateAIModelID() == model.id
         self.privateAILoadState = .downloading(
             modelID: model.id,
             progress: PrivateAIModelDownloadProgress(initialExpectedBytes: model.artifact.byteCount)
@@ -335,7 +463,7 @@ final class PrivateAISettingsController: ObservableObject {
                 var verificationStart = ContinuousClock.now
                 let verified = try await PrivateAISettingsUpdateTransaction.run(
                     update: {
-                        try await PrivateAIIntegrationService.updateModel(model) { progress in
+                        try await self.dependencies.updateModel(model) { progress in
                             await MainActor.run {
                                 guard self.viewModel.profileIsCurrent, self.session.operationID == operation else { return }
                                 self.privateAILoadState = .downloading(
@@ -351,8 +479,8 @@ final class PrivateAISettingsController: ObservableObject {
                         verificationStart = .now
                         return await self.viewModel.verifyPrivateAIProvider(model: model)
                     },
-                    commit: { await PrivateAIIntegrationService.commitModelUpdate($0) },
-                    rollback: { await PrivateAIIntegrationService.rollbackModelUpdate($0) }
+                    commit: { await self.dependencies.commitModelUpdate($0) },
+                    rollback: { await self.dependencies.rollbackModelUpdate($0) }
                 )
                 guard self.viewModel.profileIsCurrent else { return }
                 if verified {
@@ -360,9 +488,10 @@ final class PrivateAISettingsController: ObservableObject {
                         modelID: model.id, latencyMilliseconds: Self.elapsedMilliseconds(since: verificationStart)
                     )
                 } else {
-                    let detail = self.viewModel.connectionErrorMessage(for: PrivateAIProviderFeature.shared.providerID)
+                    let providerID = self.dependencies.providerID()
+                    let detail = self.viewModel.connectionErrorMessage(for: providerID)
                     if wasPreviouslyVerified {
-                        self.viewModel.updateConnectionStatus(.success, for: PrivateAIProviderFeature.shared.providerID)
+                        self.viewModel.updateConnectionStatus(.success, for: providerID)
                     }
                     self.privateAILoadState = .failed(
                         modelID: model.id,
@@ -398,9 +527,10 @@ final class PrivateAISettingsController: ObservableObject {
                 onReady?()
                 onCompletion?(nil)
             } else {
-                let message = self.viewModel.connectionErrorMessage(for: PrivateAIProviderFeature.shared.providerID).isEmpty
+                let providerID = self.dependencies.providerID()
+                let message = self.viewModel.connectionErrorMessage(for: providerID).isEmpty
                     ? AppLocalization.text("Model verification failed.")
-                    : self.viewModel.connectionErrorMessage(for: PrivateAIProviderFeature.shared.providerID)
+                    : self.viewModel.connectionErrorMessage(for: providerID)
                 self.recordFailure(modelID: model.id, message: message)
                 onCompletion?(
                     self.privateAILoadState.needsDownload(model.id)
@@ -412,7 +542,7 @@ final class PrivateAISettingsController: ObservableObject {
     }
 
     var selectedPrivateAIModel: PrivateAIRegisteredModel {
-        PrivateAIModelRegistry.model(id: self.privateAISelectedModelID) ?? PrivateAIModelRegistry.defaultModel
+        self.dependencies.model(self.privateAISelectedModelID) ?? self.dependencies.defaultModel()
     }
 
     func revealPrivateAIModelFolder() {
@@ -434,7 +564,7 @@ final class PrivateAISettingsController: ObservableObject {
         if case .downloadRequired = self.privateAILoadState { return }
         let revision = self.session.revision
         self.startProfileTask {
-            let loaded = await PrivateAIIntegrationService.shared.loadedModelState()
+            let loaded = await self.dependencies.loadedModelState()
             guard self.viewModel.profileIsCurrent, self.session.acceptsRead(revision) else { return }
             guard let loaded, loaded.state == .ready else {
                 self.privateAILoadState = .idle
@@ -447,7 +577,7 @@ final class PrivateAISettingsController: ObservableObject {
 
     func loadPrivateAIModel(_ model: PrivateAIRegisteredModel) {
         guard let operation = self.beginOperation(for: model.id) else { return }
-        guard PrivateAIIntegrationService.isModelInstalled(model) else {
+        guard self.dependencies.isModelInstalled(model) else {
             self.session.finish(operation)
             self.recordFailure(modelID: model.id, message: PrivateAIModelLoadState.missingModelMessage)
             return
@@ -461,7 +591,7 @@ final class PrivateAISettingsController: ObservableObject {
             }
             do {
                 let start = ContinuousClock.now
-                let status = try await PrivateAIIntegrationService.shared.loadModel(model)
+                let status = try await self.dependencies.loadModel(model)
                 let latencyMilliseconds = Self.elapsedMilliseconds(since: start)
                 guard self.viewModel.profileIsCurrent, self.privateAISelectedModelID == model.id else { return }
                 switch status.state {
@@ -480,12 +610,12 @@ final class PrivateAISettingsController: ObservableObject {
 
     func resetPrivateAIVerification(for model: PrivateAIRegisteredModel) {
         guard let operation = self.beginOperation(for: model.id) else { return }
-        self.viewModel.resetVerification(for: PrivateAIProviderFeature.shared.providerID)
+        self.viewModel.resetVerification(for: self.dependencies.providerID())
         self.privateAILoadState = .idle
         self.startProfileTask {
             defer { self.session.finish(operation) }
-            await PrivateAIIntegrationService.shared.unloadCachedRuntime(reason: AppBrand.text("Fluid Intelligence verification reset"))
-            if PrivateAIIntegrationService.isModelInstalled(model) {
+            await self.dependencies.unloadCachedRuntime(AppBrand.text("Fluid Intelligence verification reset"))
+            if self.dependencies.isModelInstalled(model) {
                 self.privateAILoadState = .idle
             }
             self.viewModel.refreshProviderItems()
@@ -493,13 +623,14 @@ final class PrivateAISettingsController: ObservableObject {
     }
 
     func deletePrivateAIModel(_ model: PrivateAIRegisteredModel) {
-        guard self.viewModel.profileIsCurrent, !self.isBusy, PrivateAIModelRegistry.model(id: model.id) != nil,
+        guard self.viewModel.profileIsCurrent, !self.isBusy, self.dependencies.model(model.id) != nil,
               let operation = self.session.begin() else { return }
         self.privateAILoadState = .loading(modelID: model.id)
+        let canRemoveInstalledModel = self.dependencies.canRemoveInstalledModel
         self.startProfileTask {
             defer { self.session.finish(operation) }
             guard await Task.detached(priority: .utility, operation: {
-                PrivateAIIntegrationService.canRemoveInstalledModel(model)
+                canRemoveInstalledModel(model)
             }).value else {
                 guard self.viewModel.profileIsCurrent, !Task.isCancelled else { return }
                 self.privateAILoadState = .idle
@@ -507,12 +638,13 @@ final class PrivateAISettingsController: ObservableObject {
             }
             guard self.viewModel.profileIsCurrent, !Task.isCancelled else { return }
             do {
-                try await PrivateAIIntegrationService.shared.unloadAndRemoveInstalledModel(model, reason: "settings-delete")
+                try await self.dependencies.unloadAndRemoveInstalledModel(model, "settings-delete")
                 guard self.viewModel.profileIsCurrent, !Task.isCancelled else { return }
-                let key = self.viewModel.providerKey(for: PrivateAIProviderFeature.shared.providerID)
-                let selected = self.settings.selectedModelByProvider[key] ?? PrivateAIIntegrationService.configuredModelID
-                if PrivateAIModelRegistry.canonicalModelID(for: selected) == model.id {
-                    self.viewModel.resetVerification(for: PrivateAIProviderFeature.shared.providerID)
+                let providerID = self.dependencies.providerID()
+                let key = self.viewModel.providerKey(for: providerID)
+                let selected = self.viewModel.persistedSelectedModelByProvider[key] ?? self.dependencies.configuredModelID()
+                if self.dependencies.canonicalModelID(selected) == model.id {
+                    self.viewModel.resetVerification(for: providerID)
                 }
                 self.privateAILoadState = .idle
                 self.viewModel.refreshProviderItems()
@@ -533,10 +665,11 @@ final class PrivateAISettingsController: ObservableObject {
     /// Inspect or update a downloaded model without publishing it as the active provider.
     /// The regular verification path also changes selection, so it must not be used here.
     private func maintainInactiveModel(_ model: PrivateAIRegisteredModel, update: Bool, onCompletion: ((String?) -> Void)? = nil) {
-        guard self.viewModel.profileIsCurrent, !self.isBusy, PrivateAIModelRegistry.model(id: model.id) != nil,
+        guard self.viewModel.profileIsCurrent, !self.isBusy, self.dependencies.model(model.id) != nil,
               let operation = self.session.begin() else { return }
-        let configuredID = PrivateAIIntegrationService.configuredModelID
-        let backend = self.settings.privateAIBackendPreference
+        let configuredID = self.dependencies.configuredModelID()
+        let backend = self.viewModel.privateAIBackendPreference
+        let isModelInstalled = self.dependencies.isModelInstalled
         self.privateAILoadState = .loading(modelID: model.id)
         self.startProfileTask {
             defer {
@@ -545,7 +678,7 @@ final class PrivateAISettingsController: ObservableObject {
             }
             do {
                 guard await Task.detached(priority: .utility, operation: {
-                    PrivateAIIntegrationService.isModelInstalled(model)
+                    isModelInstalled(model)
                 }).value else {
                     throw MaintenanceError(message: PrivateAIModelLoadState.missingModelMessage)
                 }
@@ -555,11 +688,11 @@ final class PrivateAISettingsController: ObservableObject {
                     try Task.checkCancellation()
                     guard self.viewModel.profileIsCurrent else { throw CancellationError() }
                     self.privateAILoadState = .loading(modelID: model.id)
-                    let status = try await PrivateAIIntegrationService.shared.verifyModel(model)
+                    let status = try await self.dependencies.verifyModel(model)
                     try Task.checkCancellation()
                     guard self.viewModel.profileIsCurrent,
-                          PrivateAIIntegrationService.configuredModelID == configuredID,
-                          self.settings.privateAIBackendPreference == backend else { throw CancellationError() }
+                          self.dependencies.configuredModelID() == configuredID,
+                          self.viewModel.privateAIBackendPreference == backend else { throw CancellationError() }
                     guard status.state == .ready else {
                         throw MaintenanceError(message: status.message ?? AppLocalization.text("Model verification failed."))
                     }
@@ -568,7 +701,7 @@ final class PrivateAISettingsController: ObservableObject {
                 if update {
                     _ = try await PrivateAISettingsUpdateTransaction.run(
                         update: {
-                            try await PrivateAIIntegrationService.updateModel(model) { progress in
+                            try await self.dependencies.updateModel(model) { progress in
                                 await MainActor.run {
                                     guard self.viewModel.profileIsCurrent, !Task.isCancelled,
                                           self.session.operationID == operation else { return }
@@ -577,8 +710,8 @@ final class PrivateAISettingsController: ObservableObject {
                             }
                         },
                         verify: verify,
-                        commit: { await PrivateAIIntegrationService.commitModelUpdate($0) },
-                        rollback: { await PrivateAIIntegrationService.rollbackModelUpdate($0) }
+                        commit: { await self.dependencies.commitModelUpdate($0) },
+                        rollback: { await self.dependencies.rollbackModelUpdate($0) }
                     )
                 } else {
                     _ = try await verify()
@@ -604,7 +737,7 @@ final class PrivateAISettingsController: ObservableObject {
         guard self.viewModel.profileIsCurrent else { return }
         self.privateAILoadState = .failure(modelID: modelID, message: message)
         if self.privateAILoadState.needsDownload(modelID) {
-            self.viewModel.resetVerification(for: PrivateAIProviderFeature.shared.providerID)
+            self.viewModel.resetVerification(for: self.dependencies.providerID())
         }
     }
 
@@ -623,27 +756,28 @@ final class PrivateAISettingsController: ObservableObject {
     }
 
     func persistPrivateAIModelSelection(_ value: String, loadIfInstalled: Bool = true) {
-        guard let model = PrivateAIModelRegistry.model(id: value), model.id != self.privateAISelectedModelID else { return }
-        let providerKey = self.viewModel.providerKey(for: PrivateAIProviderFeature.shared.providerID)
-        let models = PrivateAIModelRegistry.modelIDs()
+        guard let model = self.dependencies.model(value), model.id != self.privateAISelectedModelID else { return }
+        let providerID = self.dependencies.providerID()
+        let providerKey = self.viewModel.providerKey(for: providerID)
+        let models = self.dependencies.modelIDs()
 
         guard self.viewModel.profileIsCurrent, !self.isBusy, self.session.select(model.id) else { return }
-        self.settings.defaults.set(model.id, forKey: PrivateAIIntegrationService.selectedModelDefaultsKey)
-        self.settings.defaults.removeObject(forKey: PrivateAIIntegrationService.localModelPathDefaultsKey)
+        self.dependencies.setDefaultString(model.id, PrivateAIIntegrationService.selectedModelDefaultsKey)
+        self.dependencies.removeDefault(PrivateAIIntegrationService.localModelPathDefaultsKey)
 
         self.viewModel.availableModelsByProvider[providerKey] = models
         self.viewModel.selectedModelByProvider[providerKey] = model.id
-        self.viewModel.settings.availableModelsByProvider = self.viewModel.availableModelsByProvider
-        self.viewModel.settings.selectedModelByProvider = self.viewModel.selectedModelByProvider
+        self.viewModel.persistedAvailableModelsByProvider = self.viewModel.availableModelsByProvider
+        self.viewModel.persistedSelectedModelByProvider = self.viewModel.selectedModelByProvider
 
-        if self.viewModel.selectedProviderID == PrivateAIProviderFeature.shared.providerID {
+        if self.viewModel.selectedProviderID == providerID {
             self.viewModel.availableModels = models
             self.viewModel.selectedModel = model.id
         }
-        self.viewModel.resetVerification(for: PrivateAIProviderFeature.shared.providerID)
+        self.viewModel.resetVerification(for: providerID)
         self.refreshPrivateAIModelUpdateStatus(model)
         self.viewModel.refreshProviderItems()
-        if loadIfInstalled, PrivateAIIntegrationService.isModelInstalled(model) {
+        if loadIfInstalled, self.dependencies.isModelInstalled(model) {
             self.loadPrivateAIModel(model)
         } else {
             self.privateAILoadState = .idle
@@ -651,23 +785,23 @@ final class PrivateAISettingsController: ObservableObject {
     }
 
     func setPrivateAIBackendPreference(_ preference: SettingsStore.PrivateAIBackendPreference) {
-        guard self.settings.privateAIBackendPreference != preference else { return }
+        guard self.viewModel.privateAIBackendPreference != preference else { return }
         guard let operation = self.beginOperation(for: self.privateAISelectedModelID) else { return }
         let modelID = self.privateAISelectedModelID
 
-        self.settings.privateAIBackendPreference = preference
-        self.settings.defaults.removeObject(forKey: PrivateAIIntegrationService.localModelPathDefaultsKey)
+        self.viewModel.privateAIBackendPreference = preference
+        self.dependencies.removeDefault(PrivateAIIntegrationService.localModelPathDefaultsKey)
         self.privateAILoadState = .idle
-        self.viewModel.resetVerification(for: PrivateAIProviderFeature.shared.providerID)
+        self.viewModel.resetVerification(for: self.dependencies.providerID())
 
         self.startProfileTask {
             defer { self.session.finish(operation) }
-            await PrivateAIIntegrationService.shared.unloadCachedRuntime(
-                reason: AppBrand.text("Fluid Intelligence backend changed to \(preference.displayName)")
+            await self.dependencies.unloadCachedRuntime(
+                AppBrand.text("Fluid Intelligence backend changed to \(preference.displayName)")
             )
             guard self.viewModel.profileIsCurrent, self.privateAISelectedModelID == modelID else { return }
             let model = self.selectedPrivateAIModel
-            if PrivateAIIntegrationService.isModelInstalled(model) {
+            if self.dependencies.isModelInstalled(model) {
                 self.session.finish(operation)
                 self.verifyPrivateAIConnection(model)
             } else {
@@ -678,28 +812,28 @@ final class PrivateAISettingsController: ObservableObject {
     }
 
     func setPrefixCacheEnabled(_ enabled: Bool) {
-        guard self.settings.privateAIPrefixKVCacheEnabled != enabled else { return }
+        guard self.viewModel.privateAIPrefixKVCacheEnabled != enabled else { return }
         guard let operation = self.beginOperation(for: self.privateAISelectedModelID) else { return }
-        self.settings.privateAIPrefixKVCacheEnabled = enabled
+        self.viewModel.privateAIPrefixKVCacheEnabled = enabled
         self.privateAILoadState = .idle
         self.startProfileTask {
             defer { self.session.finish(operation) }
-            await PrivateAIIntegrationService.shared.unloadCachedRuntime(
-                reason: enabled ? "prefix cache enabled" : "prefix cache disabled"
+            await self.dependencies.unloadCachedRuntime(
+                enabled ? "prefix cache enabled" : "prefix cache disabled"
             )
             self.viewModel.refreshProviderItems()
         }
     }
 
     func setBoostEnabled(_ enabled: Bool) {
-        guard self.settings.privateAIBoostEnabled != enabled else { return }
+        guard self.viewModel.privateAIBoostEnabled != enabled else { return }
         guard let operation = self.beginOperation(for: self.privateAISelectedModelID) else { return }
-        self.settings.privateAIBoostEnabled = enabled
+        self.viewModel.privateAIBoostEnabled = enabled
         self.privateAILoadState = .idle
         self.startProfileTask {
             defer { self.session.finish(operation) }
-            await PrivateAIIntegrationService.shared.unloadCachedRuntime(
-                reason: enabled ? "Fluid-1 Boost enabled" : "Fluid-1 Boost disabled"
+            await self.dependencies.unloadCachedRuntime(
+                enabled ? "Fluid-1 Boost enabled" : "Fluid-1 Boost disabled"
             )
             self.viewModel.refreshProviderItems()
         }
@@ -707,14 +841,14 @@ final class PrivateAISettingsController: ObservableObject {
 
     func setContextTokenLimit(_ value: Int) {
         let clamped = SettingsStore.clampPrivateAIContextTokenLimit(value)
-        guard self.settings.privateAIContextTokenLimit != clamped else { return }
+        guard self.viewModel.privateAIContextTokenLimit != clamped else { return }
         guard let operation = self.beginOperation(for: self.privateAISelectedModelID) else { return }
-        self.settings.privateAIContextTokenLimit = clamped
+        self.viewModel.privateAIContextTokenLimit = clamped
         self.privateAILoadState = .idle
         self.startProfileTask {
             defer { self.session.finish(operation) }
-            await PrivateAIIntegrationService.shared.unloadCachedRuntime(
-                reason: AppBrand.text("Fluid Intelligence context changed")
+            await self.dependencies.unloadCachedRuntime(
+                AppBrand.text("Fluid Intelligence context changed")
             )
             self.viewModel.refreshProviderItems()
         }

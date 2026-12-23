@@ -101,20 +101,10 @@ final nonisolated class FileLogger: @unchecked Sendable {
         let profile = PrivateProfileStorage.current
         self.profile = profile
         self.acceptsWrites = profile.isReadable
-        #if FLUID_ASR_BASELINE
-        // Baseline runs log to an isolated per-process temp root, never user Library.
-        let baseDirectory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("FluidASRBaseline-\(UUID().uuidString)", isDirectory: true)
-        #else
         let baseDirectory = self.fileManager.urls(for: .libraryDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        #endif
-        #if FLUID_ASR_BASELINE
-        self.logDirectory = AppBrand.logsDirectory(in: baseDirectory, storageNamespace: AppBrand.storageNamespace)
-        #else
         self.logDirectory = profile.isGuest
             ? AppBrand.logsDirectory(in: baseDirectory, storageNamespace: AppBrand.storageNamespace)
             : profile.directory("Logs")
-        #endif
         self.logFileURL = self.logDirectory.appendingPathComponent("diagnostics.log", isDirectory: false)
         self.backupLogURL = self.logDirectory.appendingPathComponent("diagnostics.log.1", isDirectory: false)
 
@@ -177,7 +167,6 @@ final nonisolated class FileLogger: @unchecked Sendable {
         await withCheckedContinuation { continuation in
             self.queue.async {
                 self.profile = profile
-                #if !FLUID_ASR_BASELINE
                 let library = self.fileManager.urls(for: .libraryDirectory, in: .userDomainMask).first
                     ?? URL(fileURLWithPath: NSTemporaryDirectory())
                 self.logDirectory = profile.isGuest
@@ -185,7 +174,6 @@ final nonisolated class FileLogger: @unchecked Sendable {
                     : profile.directory("Logs")
                 self.logFileURL = self.logDirectory.appendingPathComponent("diagnostics.log")
                 self.backupLogURL = self.logDirectory.appendingPathComponent("diagnostics.log.1")
-                #endif
                 self.acceptsWrites = profile.isReadable
                 if profile.isReadable {
                     self.createLogDirectoryIfNeeded()
