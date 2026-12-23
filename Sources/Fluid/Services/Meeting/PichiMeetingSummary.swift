@@ -246,13 +246,16 @@ nonisolated struct PichiMeetingSummaryGenerator: Sendable {
         let sources = try self.sources(evidence, turns: turns)
         let prepared = try self.preparedInput(reducing ? ["recap": JSONSerialization.jsonObject(with: Data(input.utf8))] : ["context": input], sources: sources)
         let schema = PichiMeetingSummaryTransport.schema(sourceIndexes: sources.map(\.sourceIndex), recapOnly: reducing)
-        let response: String
         do {
-            response = try await self.completion(self.config(prompt: prompt, input: prepared, configuration: configuration, schema: schema),
-                                                 remainingRequests: &remainingRequests)
+            let response = try await self.completion(self.config(prompt: prompt, input: prepared, configuration: configuration, schema: schema),
+                                                     remainingRequests: &remainingRequests)
+            let candidate = try await self.validated(response, prompt: prompt, input: prepared, schema: schema, configuration: configuration,
+                                                     turns: turns, sources: sources, recapOnly: reducing, remainingRequests: &remainingRequests)
+            return [try await self.review(candidate, context: input, configuration: configuration, turns: turns,
+                                          sources: sources, reducing: reducing, remainingRequests: &remainingRequests)]
         } catch PichiMeetingSummaryError.outputLimit {
-            // Retry only an explicitly truncated first response, never evidence/schema
-            // rejection, incomplete transport, or a truncated validation regeneration.
+            // Only a truncated answer divides the part: its extraction, regeneration or review.
+            // Evidence/schema rejection and incomplete transport never do.
             try Task.checkCancellation()
             // A recap or ledger combines earlier claims and later corrections.
             // Splitting it could publish contradictory isolated facts, so fail closed.
@@ -266,10 +269,6 @@ nonisolated struct PichiMeetingSummaryGenerator: Sendable {
             }
             return results
         }
-        let candidate = try await self.validated(response, prompt: prompt, input: prepared, schema: schema, configuration: configuration,
-                                                 turns: turns, sources: sources, recapOnly: reducing, remainingRequests: &remainingRequests)
-        return [try await self.review(candidate, context: input, configuration: configuration, turns: turns,
-                                      sources: sources, reducing: reducing, remainingRequests: &remainingRequests)]
     }
 
     /// One regeneration addresses a model's copying mistake without accepting it, changing the provider or model,
@@ -328,8 +327,8 @@ nonisolated struct PichiMeetingSummaryGenerator: Sendable {
         let reviewSources = try self.sources(evidence, turns: turns)
         let fields = try JSONSerialization.jsonObject(with: Data(self.encoded(candidate).utf8))
         let input = try self.preparedInput(["context": context, "candidate": fields], sources: reviewSources)
-        // No recursive review: a truncated review, or a second invalid one, fails the entire
-        // attempt. The caller never publishes an extraction-only fallback or prefix.
+        // No recursive review: a second invalid one fails the entire attempt, and a truncated one divides
+        // the part. The caller never publishes an extraction-only fallback or prefix.
         let schema = PichiMeetingSummaryTransport.schema(sourceIndexes: reviewSources.map(\.sourceIndex))
         let response = try await self.completion(self.config(prompt: prompt, input: input, configuration: configuration, schema: schema),
                                                  remainingRequests: &remainingRequests)
@@ -586,7 +585,10 @@ nonisolated struct PichiMeetingSummaryGenerator: Sendable {
                             actionVersions: actionVersions, resolvingQuestions: resolvingQuestions, actionStates: actionStates)
                         break
                     } catch {
-                        guard attempt == 0, let instruction = self.ledgerRepairInstruction(error) else { throw error }
+                        guard let instruction = self.ledgerRepairInstruction(error) else { throw error }
+                        // The whole receipt is rejected, never a part of it. Its corrections stay in the document
+                        // beside the items they could not be tied to; one batch must not cost the meeting its summary.
+                        guard attempt == 0 else { break }
                         // Same immutable input/schema/configuration; no rejected prefix enters repair.
                         raw = try await self.completion(self.config(
                             prompt: prompt + "\nThe previous ledger response was rejected. " + instruction,
