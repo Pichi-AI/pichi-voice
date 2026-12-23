@@ -6,7 +6,7 @@ import XCTest
 /// Pichi: the parent writes its pages in English only, so every page it adds can bring a text that Pichi shows
 /// untranslated. Each page is drawn in the Russian interface, as wide as in a window of the default size, and read
 /// the way an assistive app reads it. Its picture in both appearances stays with the test's result, so the pages can
-/// be looked at without starting the app:
+/// be looked at without starting the app. The lists hold ten rows: what repeats on each of them is not seen on one.
 /// `xcrun xcresulttool export attachments --path <tests.xcresult> --output-path <folder>`
 @MainActor
 final class PichiRussianPagesTests: XCTestCase {
@@ -36,7 +36,7 @@ final class PichiRussianPagesTests: XCTestCase {
 
     func testHomeHasNoEnglishText() async throws {
         let sessions = Self.meetings()
-        let history = MeetingHistorySnapshot { [sessions.finished, sessions.interrupted] }
+        let history = MeetingHistorySnapshot { [sessions.finished, sessions.interrupted] + sessions.earlier }
         try await self.withDictations {
             try await self.checkPage("Home", contains: "Планёрка") {
                 DashboardView(
@@ -82,7 +82,9 @@ final class PichiRussianPagesTests: XCTestCase {
             try await self.checkPage("Statistics") { StatsView() }
         }
         try await self.checkPage("Feedback") { FeedbackView() }
-        try await self.checkPage("Dictionary") { CustomDictionaryView(revealTarget: .constant(nil)) }
+        try await self.withWords {
+            try await self.checkPage("Dictionary", contains: "Ёлкина") { CustomDictionaryView(revealTarget: .constant(nil)) }
+        }
         try await self.checkPage("Command Mode") {
             CommandModeView(service: CommandModeService(), isActive: true, onClose: {})
         }
@@ -92,19 +94,22 @@ final class PichiRussianPagesTests: XCTestCase {
     func testFilesPageHasNoEnglishText() async throws {
         let store = FileTranscriptionHistoryStore.shared
         let selection = store.selectedEntryID
-        let interview = TranscriptionResult(text: "Расскажите о первом проекте.", confidence: 0.9, duration: 65, processingTime: 1,
-                                            fileName: "Интервью.m4a")
+        let files = ["Интервью", "Лекция по истории", "Совещание в понедельник", "Заметки в дороге", "Разговор с подрядчиком",
+                     "Подкаст, черновик", "Урок музыки", "Экскурсия", "Репетиция", "Вопросы слушателей"].map { name in
+            TranscriptionResult(text: "Расскажите о первом проекте.", confidence: 0.9, duration: 65, processingTime: 1,
+                                fileName: "\(name).m4a")
+        }
         let asr = AppServices.shared.asr
         func page() -> some View {
             FileTranscriptionView(asrService: asr, transcriptionService: FileTranscriptionService(asrService: asr))
         }
         defer {
-            store.deleteEntry(id: interview.id)
+            files.forEach { store.deleteEntry(id: $0.id) }
             store.selectedEntryID = selection
         }
         store.selectedEntryID = nil
         try await self.checkPage("Files, none yet") { page() }
-        store.addEntry(interview)
+        files.forEach { store.addEntry($0) }
         store.selectedEntryID = nil
         try await self.checkPage("Files", contains: "Интервью") { page() }
     }
@@ -127,6 +132,7 @@ final class PichiRussianPagesTests: XCTestCase {
         let sessions = Self.meetings()
         try await store.create(sessions.finished)
         try await store.create(sessions.interrupted)
+        for session in sessions.earlier { try await store.create(session) }
         let coordinator = try PichiMeetingUICoordinators.make(store: store)
         let pages: [(name: String, route: MeetingRoute?, text: String)] = [
             ("Meetings", nil, "Планёрка"),
@@ -172,15 +178,21 @@ final class PichiRussianPagesTests: XCTestCase {
         return names
     }()
 
-    /// Dictations of this morning, so the pages show their rows and not only what they say when they are empty.
+    /// Ten dictations of the last hours, so the pages show their rows and not only what they say when they are empty.
     private func withDictations(_ body: () async throws -> Void) async rethrows {
         let store = TranscriptionHistoryStore.shared
         let selection = store.selectedEntryID
-        let ids = [
-            ("Telegram", "Встречаемся в семь у входа"), ("Slack", "Отчёт отправлю сегодня вечером, цифры уже готовы."),
-        ].map { app, text in
+        let dictations = [
+            ("Telegram", "Встречаемся в семь у входа"), ("Mail", "Спасибо, договор получил, отвечу до пятницы."),
+            ("Notes", "Купить билеты и забронировать гостиницу"), ("Safari", "погода в Казани на выходные"),
+            ("Telegram", "Буду через десять минут"), ("Slack", "Созвон переносим на среду, приглашение обновлю."),
+            ("Notes", "Идеи для осеннего выпуска"), ("Mail", "Подскажите, пожалуйста, когда ждать образцы?"),
+            ("Telegram", "Хорошо, договорились"), ("Slack", "Отчёт отправлю сегодня вечером, цифры уже готовы."),
+        ]
+        let ids = dictations.enumerated().map { index, dictation in
             let id = UUID()
-            store.addEntry(id: id, rawText: text, processedText: text, appName: app, windowTitle: "")
+            let timestamp = Date().addingTimeInterval(Double(index - dictations.count) * 1500)
+            store.addEntry(id: id, timestamp: timestamp, rawText: dictation.1, processedText: dictation.1, appName: dictation.0, windowTitle: "")
             return id
         }
         defer {
@@ -190,18 +202,42 @@ final class PichiRussianPagesTests: XCTestCase {
         try await body()
     }
 
-    private static func meetings() -> (finished: MeetingSession, interrupted: MeetingSession) {
+    private func withWords(_ body: () async throws -> Void) async rethrows {
+        let words = SettingsStore.shared.customDictionaryEntries
+        defer { SettingsStore.shared.customDictionaryEntries = words; ASRService.invalidateDictionaryCache() }
+        SettingsStore.shared.customDictionaryEntries = [
+            ("ёлкина", "Ёлкина"), ("питер", "Санкт-Петербург"), ("кубернетис", "Кубернетес"), ("эн дэ эс", "НДС"), ("тэ зэ", "техническое задание"),
+            ("пичи войс", "Пичи Войс"), ("гос услуги", "Госуслуги"), ("сбер", "Сбер"), ("ка пи ай", "КПЭ"), ("подмосковье", "Московская область"),
+        ].map { SettingsStore.CustomDictionaryEntry(triggers: [$0.0], replacement: $0.1) }
+        try await body()
+    }
+
+    private static func meetings() -> (finished: MeetingSession, interrupted: MeetingSession, earlier: [MeetingSession]) {
         var finished = PichiMeetingUIFixtures.withTranscript(
             PichiMeetingUIFixtures.withFinalizedAudio(PichiMeetingUIFixtures.session(
                 "Планёрка", state: .completed, startedAt: Date().addingTimeInterval(-7200)
             )),
-            texts: ["Начнём с плана на неделю.", "Отчёт будет в среду.", "Договорились."], names: ["Анна", "Борис"]
+            texts: ["Начнём с плана на неделю.", "Отчёт будет в среду, осталось сверить цифры за сентябрь.", "Кто сверит?", "Я возьму до вторника.",
+                    "Тогда в четверг показываем заказчику.", "Он просил ещё смету на второй этап.", "Смета готова, пришлю после созвона.",
+                    "Есть вопросы по срокам?", "Нет, успеваем.", "Договорились."],
+            names: ["Анна", "Борис"]
         )
         var interrupted = PichiMeetingUIFixtures.session("Созвон с заказчиком", state: .failed, startedAt: Date().addingTimeInterval(-10_800))
         interrupted.notes = "Обсудить сроки"
         finished.profileOwnership = .guest
         interrupted.profileOwnership = .guest
-        return (finished, interrupted)
+        let earlier = ["Разбор заявок", "Встреча с поставщиком", "Обзор макетов", "Собеседование", "План запуска", "Итоги недели",
+                       "Бюджет на квартал", "Знакомство с командой"].enumerated().map { index, title in
+            var session = PichiMeetingUIFixtures.withTranscript(
+                PichiMeetingUIFixtures.withFinalizedAudio(PichiMeetingUIFixtures.session(
+                    title, state: .completed, startedAt: Date().addingTimeInterval(-86_400 * Double(index + 1))
+                )),
+                texts: ["Коллеги, начинаем."], names: ["Анна"]
+            )
+            session.profileOwnership = .guest
+            return session
+        }
+        return (finished, interrupted, earlier)
     }
 
     private func checkPage(_ page: String, contains expected: String? = nil, width: CGFloat? = nil, @ViewBuilder _ content: () -> some View,

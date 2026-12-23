@@ -289,7 +289,9 @@ Each result belongs to its revision. Builds and tests on the shared Mac go throu
 | `0dd3576b2` | L1 XCTest through the gate, stopped after 8 minutes to free the shared Mac for the release before this step | 2705 passed, 40 skipped, none failed: the classes from `ASRServiceFolderImportTests` to `MeetingParakeetNemotronBackendTests`. The later classes did not run, among them most of the interface tests |
 | `fcac66d11` | Type check of the macOS app, its module and all 360 test files; setup of all 121 probes; project settings; mobile project | Passed |
 | `fcac66d11` | Compiled entry names of Nemotron against the library's own code, 30 paths | Equal |
-| `fcac66d11` and later | L1 XCTest from start to end, iOS and probes | Not run yet: the shared Mac is kept for the release before this step |
+| `710ccb9b7`, the merge of `main` | Type check of the macOS app, its module and all 366 test files; of the iPhone and iPad app, its module and its tests; setup of all 121 probes; project settings; mobile project; localization (5034 keys, 20 plural entries) | Passed |
+| `710ccb9b7` | L0 | Passed in 160 s |
+| Later | L1 XCTest from start to end, iOS and probes | Not run yet |
 
 ## 9. Independent review
 
