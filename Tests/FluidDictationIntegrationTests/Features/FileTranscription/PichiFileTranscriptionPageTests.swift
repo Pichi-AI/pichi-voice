@@ -193,6 +193,11 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
                                                            userInfo: ["NSFieldEditor": editor]))
     }
 
+    /// What the page opened over itself: an alert, which is a sheet, or a pop-up of the app, which is a window of its own.
+    private func opened(over window: NSWindow) -> NSWindow? {
+        window.attachedSheet ?? window.childWindows?.last
+    }
+
     private func waitForSheet(on window: NSWindow, host: NSView, present: Bool = true) async throws -> NSWindow? {
         try await self.settle(host) { (window.attachedSheet != nil) == present }
         return window.attachedSheet
@@ -211,20 +216,20 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
         return count
     }
 
-    /// A sheet focuses a field when it appears; typing before that lets the focus change land mid-edit.
+    /// A form focuses a field when it appears; typing before that lets the focus change land mid-edit.
     private func awaitInitialFocus(in sheet: NSWindow) async throws {
         guard let content = sheet.contentView else { return }
         try await self.settle(content, timeout: 3) { sheet.firstResponder is NSTextView }
     }
 
-    /// Presses a key on the sheet until it closes. SwiftUI enables the default button only once it has rendered
+    /// Presses a key on the sheet or pop-up until it closes. SwiftUI enables the default button only once it has rendered
     /// the edit, which a busy machine can delay past the first press.
     private func dismiss(_ sheet: NSWindow, on window: NSWindow, host: NSView, keyCode: UInt16, characters: String) async throws {
         let deadline = Date().addingTimeInterval(10)
-        while window.attachedSheet === sheet, Date() < deadline {
+        while self.opened(over: window) === sheet, Date() < deadline {
             if let content = sheet.contentView { try await self.settle(content, timeout: 0.1) }
             try self.press(keyCode, characters, in: sheet)
-            try await self.settle(host, timeout: 0.5) { window.attachedSheet !== sheet }
+            try await self.settle(host, timeout: 0.5) { self.opened(over: window) !== sheet }
         }
     }
 
@@ -414,21 +419,21 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
 
         // A speaker name opens the editor; saving renames that speaker in every segment. The name sits on the
         // line above its segment's text. The transcript can still be laying out when the scan starts on a busy
-        // machine, so find the text again before each scan and scan until a sheet opens.
+        // machine, so find the text again before each scan and scan until the editor opens.
         func openSpeakerEditor() async throws -> NSWindow {
             let deadline = Date().addingTimeInterval(20)
-            while window.attachedSheet == nil, Date() < deadline {
+            while self.opened(over: window) == nil, Date() < deadline {
                 try await self.settle(host, timeout: 0.2)
                 if let text = self.shownText(firstSegment, in: host).map({ self.frame(of: $0, in: host) }) {
-                    for y in stride(from: text.minY - 2, through: text.minY - 40, by: -3) where window.attachedSheet == nil {
-                        for x in [text.minX + 8, text.minX + 26] where window.attachedSheet == nil {
+                    for y in stride(from: text.minY - 2, through: text.minY - 40, by: -3) where self.opened(over: window) == nil {
+                        for x in [text.minX + 8, text.minX + 26] where self.opened(over: window) == nil {
                             try self.click(NSPoint(x: x, y: y), in: window, host: host)
                         }
                     }
                 }
-                try await self.settle(host, timeout: 2) { window.attachedSheet != nil }
+                try await self.settle(host, timeout: 2) { self.opened(over: window) != nil }
             }
-            let presented = try XCTUnwrap(window.attachedSheet, "A speaker name opens the speakers sheet")
+            let presented = try XCTUnwrap(self.opened(over: window), "A speaker name opens the editor of the names")
             try await self.awaitInitialFocus(in: presented)
             return presented
         }
@@ -439,7 +444,7 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
         let nameField = try XCTUnwrap(fields.first)
         try self.enter(name, into: nameField, in: sheet)
         try await self.dismiss(sheet, on: window, host: host, keyCode: 36, characters: "\r")
-        XCTAssertNil(window.attachedSheet, "Saving closes the sheet (the field holds \(nameField.stringValue.debugDescription))")
+        XCTAssertNil(self.opened(over: window), "Saving closes the editor (the field holds \(nameField.stringValue.debugDescription))")
         XCTAssertEqual(self.entry(meeting.id)?.speakerDisplayName(for: "Speaker 1"), name)
         XCTAssertEqual(self.entry(meeting.id)?.speakerDisplayName(for: "Speaker 2"), "Speaker 2")
 
@@ -447,7 +452,7 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
         let again = try await openSpeakerEditor()
         try self.enter("Discarded", into: try XCTUnwrap(self.editableFields(in: again).first), in: again)
         try await self.dismiss(again, on: window, host: host, keyCode: 53, characters: "\u{1b}")
-        XCTAssertNil(window.attachedSheet, "Escape closes the sheet")
+        XCTAssertNil(self.opened(over: window), "Escape closes the editor")
         XCTAssertEqual(self.entry(meeting.id)?.speakerDisplayName(for: "Speaker 1"), name)
     }
 

@@ -132,6 +132,7 @@ final class MeetingMeterTicksTests: XCTestCase {
     }
 
     func testTheRecordingPageDrawsEachLevelWithoutRecomputingItself() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
         let coordinator = try await self.startRecording()
         var draws = 0
         let host = NSHostingView(rootView: RecordingPage(coordinator: coordinator) { draws += 1 })
@@ -141,17 +142,16 @@ final class MeetingMeterTicksTests: XCTestCase {
         window.orderFrontRegardless()
         defer { window.close() }
         try await Task.sleep(for: .milliseconds(300))
-        guard let bar = self.levelBars(in: host).first else { throw XCTSkip("This macOS does not draw the level with an AppKit bar") }
+        XCTAssertEqual(self.levels(in: host), ["0%"], "One track, one level")
         draws = 0
 
         for tick in [3, 7, 12] {
             self.emit(self.health(atTick: tick))
             await self.drain()
             try await Task.sleep(for: .milliseconds(200))
-            XCTAssertEqual(self.levelBars(in: host).first?.doubleValue ?? -1, Double(self.health(atTick: tick).level), accuracy: 0.001)
+            XCTAssertEqual(self.levels(in: host), ["\(tick * 5)%"])
         }
         XCTAssertEqual(draws, 0, "Only the bar may change")
-        XCTAssertTrue(self.levelBars(in: host).first === bar)
     }
 
     func testTheRecordingPillDrawsTheNewestLevel() async throws {
@@ -263,8 +263,9 @@ final class MeetingMeterTicksTests: XCTestCase {
         await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
     }
 
-    private func levelBars(in view: NSView) -> [NSProgressIndicator] {
-        (view as? NSProgressIndicator).map { [$0] } ?? view.subviews.flatMap { self.levelBars(in: $0) }
+    /// The level each bar tells assistive apps, which is also the part of the bar that is filled.
+    private func levels(in view: NSView) -> [String] {
+        AccessibilityTree.values(ofElementsWhoseNameEndsWith: " level", under: view)
     }
 }
 

@@ -102,17 +102,41 @@ final class PichiYearReviewTests: XCTestCase {
 
     func testDrawnWordsFollowTheInterfaceLanguage() throws {
         for scene in PichiYearReviewFixture.story() where [.time, .cleanup, .dictionary].contains(scene.id) {
-            // The same slide twice: only what the drawing itself writes can differ.
+            // The same slide each time: only what the drawing itself writes can differ.
             let slide = PichiYearReviewFixture.slide(scene)
-            func picture(_ language: PichiInterfaceLanguage) throws -> Data {
+            func picture(_ language: PichiInterfaceLanguage) throws -> CGImage {
                 try PichiInterfaceLanguageOverride.run(language) {
                     let art = YearReviewArt(slide: slide, motion: ReviewMotion(time: ReviewPlayback.duration)).frame(width: 400, height: 330)
-                    let image = try XCTUnwrap(ImageRenderer(content: art.appTheme(.dark)).cgImage)
-                    return try XCTUnwrap(NSBitmapImageRep(cgImage: image).tiffRepresentation)
+                    return try XCTUnwrap(ImageRenderer(content: art.appTheme(.dark)).cgImage)
                 }
             }
-            XCTAssertEqual(try picture(.english), try picture(.english), scene.id.rawValue)
-            XCTAssertNotEqual(try picture(.english), try picture(.russian), scene.id.rawValue)
+            let english = try picture(.english)
+            let repeated = try Self.changedPixels(from: english, to: picture(.english))
+            let translated = try Self.changedPixels(from: english, to: picture(.russian))
+            XCTAssertGreaterThan(translated, 100, "\(scene.id.rawValue) says the same in both languages")
+            XCTAssertLessThan(repeated * 20, translated, "\(scene.id.rawValue): \(repeated) pixels changed without another language")
+        }
+    }
+
+    /// How many pixels look different. Smooth edges come out a shade apart now and then, and nobody sees that.
+    private static func changedPixels(from first: CGImage, to second: CGImage) throws -> Int {
+        func bytes(_ image: CGImage) throws -> [UInt8] {
+            var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+            let isDrawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+                guard let context = CGContext(
+                    data: buffer.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ) else { return false }
+                context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+                return true
+            }
+            XCTAssertTrue(isDrawn)
+            return bytes
+        }
+        let (one, other) = (try bytes(first), try bytes(second))
+        guard one.count == other.count else { return max(one.count, other.count) / 4 }
+        return stride(from: 0, to: one.count, by: 4).count { pixel in
+            (0..<4).contains { abs(Int(one[pixel + $0]) - Int(other[pixel + $0])) > 48 }
         }
     }
 

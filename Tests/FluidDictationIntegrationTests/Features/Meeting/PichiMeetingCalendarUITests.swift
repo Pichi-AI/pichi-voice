@@ -143,8 +143,8 @@ final class PichiMeetingCalendarUITests: XCTestCase {
         }
         let prompt = await connectButton(under: host.view)
         AccessibilityTree.press(try XCTUnwrap(prompt, "The prompt offers to connect\n\(host.dump())"))
-        let sheet = await host.presentedSheet(timeout: 5)
-        let calendars = try XCTUnwrap(sheet?.contentView, "Connect lists the calendars\n\(host.dump())")
+        let list = await host.openedWindow()
+        let calendars = try XCTUnwrap(list?.contentView, "Connect lists the calendars\n\(host.dump())")
         XCTAssertEqual(undecided.accessRequests, 0, "The list alone asks for nothing")
         let apple = await connectButton(under: calendars)
         AccessibilityTree.press(try XCTUnwrap(apple, "Apple Calendar can be connected"))
