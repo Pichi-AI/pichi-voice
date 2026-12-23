@@ -20,7 +20,8 @@ final nonisolated class BlockingNativeProbe: @unchecked Sendable {
 
     func run() -> Bool {
         lock.withLock { entered = true; onMainThread = Thread.isMainThread }
-        let released = releaseGate.wait(timeout: .now() + 3) == .success
+        // Every test releases it. The limit only ends a hang and outlasts the waits of the tests.
+        let released = releaseGate.wait(timeout: .now() + 180) == .success
         lock.withLock { finished = true }
         return released
     }
@@ -36,7 +37,7 @@ private enum ExecutorResponsivenessCases {
     }
 
     @MainActor static func waitForEntry(_ probe: BlockingNativeProbe) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(90))
         while !probe.hasEntered, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }

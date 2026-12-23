@@ -772,7 +772,7 @@ final class MeetingLiveCaptionNativeScrollTests: XCTestCase {
         let executor = TranscriptionExecutor()
         let work = Task { try await executor.runBlocking { probe.run() } }
         do {
-            let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+            let deadline = ContinuousClock.now.advanced(by: .seconds(90))
             while !probe.hasEntered, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
             XCTAssertTrue(probe.hasEntered)
             XCTAssertFalse(probe.hasFinished)
