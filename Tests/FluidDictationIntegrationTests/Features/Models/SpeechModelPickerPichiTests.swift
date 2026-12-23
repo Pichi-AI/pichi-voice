@@ -23,12 +23,14 @@ final class SpeechModelPickerPichiTests: XCTestCase {
         self.guest?.restore()
     }
 
-    private func openPicker(_ speech: VoiceEngineSettingsViewModel) -> PichiMeetingUIHost {
+    private static let memoryBytes: UInt64 = 16 * 1024 * 1024 * 1024
+
+    private func openPicker(_ speech: VoiceEngineSettingsViewModel, width: CGFloat = 1000) -> PichiMeetingUIHost {
         let host = PichiMeetingUIHost(
-            SpeechModelPicker(viewModel: speech, settings: .shared, memoryBytes: 16 * 1024 * 1024 * 1024) { EmptyView() }
+            SpeechModelPicker(viewModel: speech, settings: .shared, memoryBytes: Self.memoryBytes) { EmptyView() }
                 .environmentObject(AppServices.shared)
                 .environment(\.locale, PichiInterfaceLanguage.russian.locale),
-            size: NSSize(width: 1000, height: 900)
+            size: NSSize(width: width, height: 900)
         )
         self.host = host
         return host
@@ -47,6 +49,35 @@ final class SpeechModelPickerPichiTests: XCTestCase {
             }
             XCTAssertEqual(AccessibilityTree.elements(labelled: "Другие варианты модели", under: host.view).count, 1,
                            "The folder import is one menu away from the source")
+        }
+    }
+
+    /// On the page of a window at its default size, 716 points, the Russian title and filters have just enough room
+    /// for one line. An even split of that room cut the captions to "Этот…" and "Пор…".
+    func testTheHeadLineShowsItsWordsWhole() async throws {
+        try await PichiInterfaceLanguageOverride.run(.russian) {
+            let captions = [AppLocalization.format("This Mac: %@ ·", ModelPickerFormat.memory(Self.memoryBytes) ?? ""), "Порядок:"]
+            let menus = ["Провайдер", "Порядок"]
+            var whole: [String: CGFloat] = [:]
+            // The first page has room to spare, so its words are whole. The last two put the filters on a second line.
+            for width in [1400, 1000, 716, 690, 600] as [CGFloat] {
+                let host = self.openPicker(VoiceEngineSettingsViewModel(settings: .shared, appServices: .shared), width: width)
+                let isShown = await host.settle(timeout: 3) {
+                    captions.allSatisfy { !AccessibilityTree.plainTexts($0, under: host.view).isEmpty }
+                        && menus.allSatisfy { !AccessibilityTree.elements(labelled: $0, under: host.view).isEmpty }
+                }
+                XCTAssertTrue(isShown, "Not all words of the head line are shown at \(width)")
+                for words in captions + menus {
+                    let found = captions.contains(words) ? AccessibilityTree.plainTexts(words, under: host.view)
+                        : AccessibilityTree.elements(labelled: words, under: host.view)
+                    guard let element = found.first else { continue }
+                    let room = AccessibilityTree.frame(of: element).width
+                    XCTAssertGreaterThan(room, 20, "\(words) has no place at \(width)")
+                    XCTAssertEqual(room, whole[words, default: room], accuracy: 0.5, "\(words) is cut at \(width)")
+                    if whole[words] == nil { whole[words] = room }
+                }
+                host.close()
+            }
         }
     }
 

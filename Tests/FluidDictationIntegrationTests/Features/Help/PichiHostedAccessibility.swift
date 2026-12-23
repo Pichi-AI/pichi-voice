@@ -56,12 +56,21 @@ enum AccessibilityTree {
 
     /// The controls with this name, from top to bottom. What a control contains is part of it, not another control.
     static func elements(labelled label: String, under root: NSObject) -> [NSObject] {
+        self.elements(with: label, in: ["accessibilityLabel", "accessibilityTitle"], under: root)
+    }
+
+    /// The plain texts with these words, from top to bottom. A text has its words as the value, not as a name.
+    static func plainTexts(_ words: String, under root: NSObject) -> [NSObject] {
+        self.elements(with: words, in: ["accessibilityLabel", "accessibilityValue"], under: root)
+    }
+
+    private static func elements(with text: String, in names: [String], under root: NSObject) -> [NSObject] {
         var found: [NSObject] = []
         var visited = 0
         func walk(_ node: NSObject) {
             visited += 1
             guard visited < 10_000 else { return }
-            if self.string(node, "accessibilityLabel") == label || self.string(node, "accessibilityTitle") == label {
+            if names.contains(where: { self.string(node, $0) == text }) {
                 found.append(node)
             } else {
                 self.children(of: node).forEach(walk)

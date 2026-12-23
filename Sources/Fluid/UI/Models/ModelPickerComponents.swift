@@ -131,7 +131,9 @@ struct ModelPickerPage<Back: View, Header: View, Notice: View, List: View, Detai
                     HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
                         self.heading
                         Spacer(minLength: self.theme.metrics.spacing.md)
-                        self.controls
+                        // Pichi: this line is taken only when all its words fit. Without a fixed size the stack
+                        // halves the room between title and filters and cuts the longer Russian captions.
+                        self.controls.fixedSize()
                     }
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                         self.heading
