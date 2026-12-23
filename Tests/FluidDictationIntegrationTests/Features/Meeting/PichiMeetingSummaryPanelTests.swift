@@ -32,9 +32,9 @@ final class PichiMeetingSummaryPanelTests: XCTestCase {
         self.choices?.restore()
     }
 
-    private func show(_ session: MeetingSession?, address: String, asr: ASRService? = nil) -> PichiMeetingUIHost {
+    private func show(_ session: MeetingSession?, address: String) -> PichiMeetingUIHost {
         UserDefaults.standard.set(address, forKey: Self.address)
-        let host = PichiMeetingUIHost(PichiMeetingSummaryView(session: session, asrService: asr, isQuiescent: true).padding(),
+        let host = PichiMeetingUIHost(PichiMeetingSummaryView(session: session, isQuiescent: true).padding(),
                                       size: NSSize(width: 900, height: 1200))
         self.host = host
         return host
@@ -94,10 +94,8 @@ final class PichiMeetingSummaryPanelTests: XCTestCase {
         self.savedMeeting = session.id
         UserDefaults.standard.set(port.address, forKey: Self.address)
         try await self.save("The team starts at once.", for: session)
-        let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
-        asr.meetingModelParticipantsForTesting = []
 
-        let host = self.show(session, address: port.address, asr: asr)
+        let host = self.show(session, address: port.address)
         await self.expect("The team starts at once.", in: host)
         await self.expect(AppLocalization.text("The transcript has gaps. Conclusions cover only the captured speech."), in: host)
 
