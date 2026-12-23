@@ -131,17 +131,17 @@ struct TranscriptionHistoryView: View {
                 self.footerView
                     .disabled(self.historyStore.isLoading)
             }
-            .frame(minWidth: 280, idealWidth: 408, maxWidth: 480)
+            .frame(minWidth: 200, idealWidth: 408, maxWidth: 480)
             .background(self.theme.palette.contentBackground)
 
             // MARK: - Right Panel: Entry Detail
 
             if let entry = selectedEntry {
                 self.entryDetailView(entry)
-                    .frame(minWidth: 320)
+                    .frame(minWidth: 300)
             } else {
                 self.noSelectionView
-                    .frame(minWidth: 320)
+                    .frame(minWidth: 300)
             }
         }
         .onChange(of: self.historyStore.searchSelectionRequest) { _, _ in

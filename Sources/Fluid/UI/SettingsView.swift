@@ -1915,6 +1915,8 @@ struct SettingsView: View {
                 .fluidOutlinedButton()
                 .controlSize(.regular)
             }
+            // In a narrow window the description wraps, not the words on the buttons.
+            .fixedSize()
         }
     }
 

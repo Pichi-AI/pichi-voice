@@ -53,6 +53,19 @@ struct PichiScrollIfNeeded<Content: View>: View {
     }
 }
 
+/// A row of short labels that becomes a column where a row would squeeze them into each other.
+struct PichiRowOrColumn<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8, content: self.content)
+            VStack(alignment: .leading, spacing: 4, content: self.content)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 /// The room a sheet can have on the screen under a window's title bar: what the menu bar and the Dock
 /// leave free. A test puts a small screen here.
 private struct PichiSheetRoomKey: EnvironmentKey {

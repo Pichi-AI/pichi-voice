@@ -238,8 +238,8 @@ struct StatsShareSheet: View {
         return renderer.nsImage
     }
 
-    /// A screen too short for the sheet shows the card smaller; the shared picture keeps its size.
-    private var cardScale: CGFloat { min(1, max(0.5, (self.sheetRoom.height - 240) / StatsShareCard.size.height)) }
+    /// The header, three rows of Russian chips and the buttons take about 275 points beside the card.
+    private var cardScale: CGFloat { min(1, max(0.5, (self.sheetRoom.height - 280) / StatsShareCard.size.height)) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {

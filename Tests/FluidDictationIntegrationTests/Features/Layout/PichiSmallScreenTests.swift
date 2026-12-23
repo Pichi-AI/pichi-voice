@@ -94,10 +94,52 @@ final class PichiSmallScreenTests: XCTestCase {
 
     func testSheetsAreNoLargerThanTheScreen() {
         let room = CGSize(width: Self.smallScreen.width, height: Self.smallScreen.height - 52)
-        for (name, sheet) in self.sheets() {
-            let size = NSHostingView(rootView: sheet.environment(\.pichiSheetRoom, room)).fittingSize
-            XCTAssertLessThanOrEqual(size.width, room.width, name)
-            XCTAssertLessThanOrEqual(size.height, room.height, name)
+        let original = getenv("PICHI_INTERFACE_LANGUAGE").map { String(cString: $0) }
+        defer {
+            if let original { setenv("PICHI_INTERFACE_LANGUAGE", original, 1) } else { unsetenv("PICHI_INTERFACE_LANGUAGE") }
+        }
+        // Russian labels are longer, so its sheets are the taller ones.
+        for language in ["en", "ru"] {
+            setenv("PICHI_INTERFACE_LANGUAGE", language, 1)
+            for (name, sheet) in self.sheets() {
+                let size = NSHostingView(rootView: sheet.environment(\.pichiSheetRoom, room)
+                    .environment(\.locale, Locale(identifier: language))).fittingSize
+                XCTAssertLessThanOrEqual(size.width, room.width, "\(language) \(name)")
+                XCTAssertLessThanOrEqual(size.height, room.height, "\(language) \(name)")
+            }
+        }
+    }
+
+    func testShortLabelsStandInOneRowUntilTheyWouldBeSqueezed() {
+        func size(width: CGFloat) -> CGSize {
+            let row = PichiRowOrColumn {
+                ForEach(0..<3, id: \.self) { _ in Color.clear.frame(width: 100, height: 20) }
+            }
+            return NSHostingController(rootView: row).sizeThatFits(in: CGSize(width: width, height: 1000))
+        }
+        XCTAssertEqual(size(width: 400).height, 20)
+        XCTAssertEqual(size(width: 200).height, 68)
+    }
+
+    /// The narrowest main window, 800 points, leaves its page about 512.
+    func testDictationHistoryPanesFitTheNarrowestWindow() async throws {
+        let width: CGFloat = 512
+        let history = TranscriptionHistoryView().appTheme(.light).frame(width: width, height: 420)
+        let (window, host) = self.window(history, size: CGSize(width: width, height: 420))
+        defer { window.close() }
+        await self.settle(host)
+        var pending = [host]
+        var split: NSSplitView?
+        while split == nil, let view = pending.popLast() {
+            split = view as? NSSplitView
+            pending += view.subviews
+        }
+        let panes = try XCTUnwrap(split).subviews.filter { !$0.isHidden && $0.frame.width > 2 }
+        XCTAssertGreaterThanOrEqual(panes.count, 2)
+        for pane in panes {
+            let frame = pane.convert(pane.bounds, to: host)
+            XCTAssertGreaterThanOrEqual(frame.minX, -1, "\(frame)")
+            XCTAssertLessThanOrEqual(frame.maxX, width + 1, "\(frame)")
         }
     }
 
