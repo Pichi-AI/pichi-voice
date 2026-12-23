@@ -322,6 +322,7 @@ builds/
 !/scripts/dev/capture-mobile-frames.py
 !/scripts/dev/stage-mobile-ui-fixtures.py
 !/scripts/dev/mobile-screen-stream.swift
+!/scripts/dev/render-app-icons.swift
 !/docs/development/upstream-sync-1.6.11.md
 !/scripts/dev/macos-regression.py
 !/scripts/dev/asr-baseline-inputs.py
