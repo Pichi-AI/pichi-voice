@@ -66,6 +66,10 @@ final class PichiAgentAccessTests: XCTestCase {
     func testPressingASwitchOnThePageOpensThatKindAlone() async throws {
         PichiHostedAccessibility.turnOn(for: self)
         let page = self.host(AgentAccessSettings(settings: self.settings, agents: try self.agents(), isPrivateProfile: false))
+        // Where the text goes is said while everything is still closed, so that a person knows it before deciding.
+        let notice = AppLocalization.text("Nothing is open yet: agents you connect can read only what you turn on here. What an agent reads is sent to its developer.")
+        await self.settle(page) { AccessibilityTree.texts(under: page).contains(notice) }
+        XCTAssertTrue(AccessibilityTree.texts(under: page).contains(notice))
         for kind in PichiAgentRecordKind.allCases {
             let control = try await self.toggle(kind, in: page)
             AccessibilityTree.press(control)

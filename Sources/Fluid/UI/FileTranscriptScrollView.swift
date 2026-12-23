@@ -53,6 +53,13 @@ final class FileTranscriptScrollView: NSScrollView {
         self.transcriptView.setFrameOrigin(.zero)
     }
 
+    /// A page that got wider by exactly the bar asks its clip view for the size it already has, and nothing tells the text.
+    override func tile() {
+        super.tile()
+        guard self.contentView.frame.width != self.bounds.width else { return }
+        self.contentView.setFrameSize(NSSize(width: self.bounds.width, height: self.contentView.frame.height))
+    }
+
     func display(entryID: UUID, text: String, font: NSFont, color: NSColor, inset: CGFloat) {
         let insets = NSSize(width: inset, height: inset)
         if self.transcriptView.textContainerInset != insets { self.transcriptView.textContainerInset = insets }

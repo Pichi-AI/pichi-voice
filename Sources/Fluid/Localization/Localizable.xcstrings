@@ -80174,19 +80174,19 @@
         }
       }
     },
-    "Nothing is open yet: agents you connect can read only what you turn on here.": {
+    "Nothing is open yet: agents you connect can read only what you turn on here. What an agent reads is sent to its developer.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nothing is open yet: agents you connect can read only what you turn on here."
+            "value": "Nothing is open yet: agents you connect can read only what you turn on here. What an agent reads is sent to its developer."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Пока ничего не открыто: подключённые агенты прочитают только то, что вы здесь включите."
+            "value": "Пока ничего не открыто: подключённые агенты прочитают только то, что вы здесь включите. Прочитанное отправляется разработчику агента."
           }
         }
       }

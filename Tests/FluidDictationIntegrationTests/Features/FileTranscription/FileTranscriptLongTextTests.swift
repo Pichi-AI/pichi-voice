@@ -77,4 +77,19 @@ final class FileTranscriptLongTextTests: XCTestCase {
         }
         XCTAssertFalse(laidOutAnew, "A narrower page breaks every line anew")
     }
+
+    /// A page wider by exactly that bar: AppKit asks for the width the text already has, and the text has to learn of it all the same.
+    func testAPageWiderByExactlyTheBarGivesTheTextItsWidth() throws {
+        let view = FileTranscriptScrollView(frame: NSRect(x: 0, y: 0, width: 450, height: 600))
+        view.scrollerStyle = .legacy
+        view.display(entryID: UUID(), text: String(repeating: "A line of a transcript.\n", count: 200), font: .systemFont(ofSize: 14), color: .labelColor, inset: 16)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.verticalScroller?.isHidden, false)
+        let bar = try XCTUnwrap(view.verticalScroller).frame.width
+        XCTAssertGreaterThan(bar, 0)
+        for width in [450 + bar, 450 + 2 * bar, 450 + bar, 450] {
+            view.setFrameSize(NSSize(width: width, height: 600))
+            XCTAssertEqual(view.transcriptView.textContainer?.size.width, width - 32, "The page is \(width) wide")
+        }
+    }
 }
