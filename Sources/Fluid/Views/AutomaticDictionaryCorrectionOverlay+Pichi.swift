@@ -307,7 +307,7 @@ struct DictionaryCorrectionOverlayGroupView: View {
 
 extension DictionaryAudioLearningService.SavedCorrection {
     var noticeStatus: String {
-        if self.protectedSpelling {
+        if self.protectedSpelling, self.audioWasSaved || !self.wasAlreadyPresent {
             return self.audioWasSaved ? "Word and audio saved without automatic replacement." : "Word saved without automatic replacement."
         }
         if self.wasAlreadyPresent { return "Already in Dictionary" }
@@ -421,6 +421,8 @@ extension DictionaryCorrectionOverlayController {
         let topLeft = topLeft ?? (panel.isVisible ? CGPoint(x: panel.frame.minX, y: panel.frame.maxY) : nil)
         let own = topLeft.flatMap { point in NSScreen.screens.first { $0.frame.contains(CGPoint(x: point.x, y: point.y - 1)) } }
         guard let screen = own ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        // No field limits the list here.
+        if self.state.maximumListHeight != 420 { self.state.maximumListHeight = 420 }
         hostingView.layoutSubtreeIfNeeded()
         let size = hostingView.fittingSize
         guard size.width > 0, size.height > 0 else { return }

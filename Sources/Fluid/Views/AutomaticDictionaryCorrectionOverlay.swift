@@ -9,7 +9,7 @@ final class DictionaryCorrectionOverlayController {
     private static let displayDuration: Duration = .seconds(10)
     private let now: () -> ContinuousClock.Instant
     private let audioLearning: DictionaryAudioLearningService?
-    private let state = DictionaryCorrectionOverlayState()
+    let state = DictionaryCorrectionOverlayState()
     private let presentsPanel: Bool
     private var deadline: ContinuousClock.Instant?
     private var panel: NSPanel?

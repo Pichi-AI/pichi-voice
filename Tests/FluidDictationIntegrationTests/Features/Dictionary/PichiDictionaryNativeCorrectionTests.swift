@@ -264,9 +264,20 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
         XCTAssertFalse(added.undoesOnlyRepeats)
     }
 
-    func testAProtectedWordIsNamedBeforeOneAlreadyPresent() {
-        XCTAssertEqual(self.receipt(present: true, protected: true).noticeStatus, "Word saved without automatic replacement.")
+    func testAWordThatWasThereIsNeverCalledSaved() {
         XCTAssertEqual(self.receipt(present: true).noticeStatus, "Already in Dictionary")
+        XCTAssertEqual(self.receipt(present: true, protected: true).noticeStatus, "Already in Dictionary")
+        XCTAssertEqual(self.receipt(present: false, protected: true).noticeStatus, "Word saved without automatic replacement.")
+        var recorded = self.receipt(present: true, protected: true)
+        recorded.audioWasSaved = true
+        XCTAssertEqual(recorded.noticeStatus, "Word and audio saved without automatic replacement.")
+    }
+
+    func testAListOnceShortenedByALowFieldIsWholeAgainAtTheScreenEdge() {
+        self.panel.state.maximumListHeight = 90
+        // Without a size of its own the window stays closed.
+        self.panel.showAtScreenEdge(NSPanel(), hostingView: NSView())
+        XCTAssertEqual(self.panel.state.maximumListHeight, 420)
     }
 
     func testARowSaysOnlyWhatTheTitleDoesNot() throws {
