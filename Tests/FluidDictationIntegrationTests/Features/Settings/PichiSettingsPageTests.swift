@@ -47,7 +47,9 @@ final class PichiSettingsPageTests: XCTestCase {
         self.ordered(NSTextField.self, in: host).filter(\.isEditable)
     }
 
-    private func settingsPage(_ section: SettingsSection, dictationKeys: [HotkeyShortcut], theme: AppTheme) -> (NSWindow, NSView) {
+    private func settingsPage(_ section: SettingsSection, dictationKeys: [HotkeyShortcut], theme: AppTheme,
+                              width: CGFloat = 900, language: String? = nil) -> (NSWindow, NSView)
+    {
         let settings = SettingsStore.shared
         let page = SettingsView(
             selectedSection: section,
@@ -85,8 +87,10 @@ final class PichiSettingsPageTests: XCTestCase {
             openApplicationsFolder: {}
         )
         .environmentObject(AppServices.shared)
-        let size = NSSize(width: 900, height: 1600)
-        let host = NSHostingView(rootView: AnyView(page.frame(width: size.width, height: size.height).appTheme(theme)))
+        let size = NSSize(width: width, height: 1600)
+        var root = AnyView(page.frame(width: size.width, height: size.height).appTheme(theme))
+        if let language { root = AnyView(root.environment(\.locale, Locale(identifier: language))) }
+        let host = NSHostingView(rootView: root)
         host.frame = NSRect(origin: .zero, size: size)
         let window = ClickWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: size),
                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -115,6 +119,46 @@ final class PichiSettingsPageTests: XCTestCase {
     private func flip(_ control: NSSwitch) {
         control.state = control.state == .on ? .off : .on
         XCTAssertTrue(control.sendAction(control.action, to: control.target), "The switch reaches its binding")
+    }
+
+    /// A narrow page wraps the backup description, not the words on its two buttons.
+    func testBackupButtonsKeepTheirWordsWholeOnANarrowPage() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let original = getenv("PICHI_INTERFACE_LANGUAGE").map { String(cString: $0) }
+        defer {
+            if let original { setenv("PICHI_INTERFACE_LANGUAGE", original, 1) } else { unsetenv("PICHI_INTERFACE_LANGUAGE") }
+        }
+        setenv("PICHI_INTERFACE_LANGUAGE", "ru", 1)
+        let keys = SettingsStore.shared.primaryDictationShortcuts
+        func heights(width: CGFloat) async throws -> [CGFloat] {
+            let (window, host) = self.settingsPage(.dataAndDiagnostics, dictationKeys: keys, theme: .light,
+                                                   width: width, language: "ru")
+            defer { self.close(window) }
+            try await self.settle(host) { self.element(labelled: AppLocalization.text("Import"), under: host) != nil }
+            return try ["Export", "Import"].map { title in
+                let button = try XCTUnwrap(self.element(labelled: AppLocalization.text(title), under: host),
+                                           "\(title): \(AccessibilityTree.texts(under: host))")
+                return try XCTUnwrap(button.value(forKey: "accessibilityFrame") as? NSValue).rectValue.height
+            }
+        }
+        let wide = try await heights(width: 900)
+        let narrow = try await heights(width: 480)
+        XCTAssertEqual(narrow, wide)
+    }
+
+    private func element(labelled label: String, under root: NSObject) -> NSObject? {
+        var pending: [NSObject] = [root]
+        var visited = 0
+        while let node = pending.popLast(), visited < 20_000 {
+            visited += 1
+            let selector = NSSelectorFromString("accessibilityLabel")
+            if node.responds(to: selector), node.perform(selector)?.takeUnretainedValue() as? String == label { return node }
+            let children = NSSelectorFromString("accessibilityChildren")
+            if node.responds(to: children), let found = node.perform(children)?.takeUnretainedValue() as? [NSObject] {
+                pending += found
+            }
+        }
+        return nil
     }
 
     func testSpokenSendRevealsItsPhraseWhichTypingSavesAndItsSwitchHidesAgain() async throws {

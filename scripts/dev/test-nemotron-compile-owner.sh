@@ -9,6 +9,7 @@ swiftc -swift-version 6 -parse-as-library -module-cache-path "$pichi_build/Modul
     Sources/Fluid/Services/Meeting/Backend/MeetingNemotronModelLocator.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingModelInstaller.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingNemotronCompiledModelOwner.swift \
+    Sources/Fluid/Services/PichiStagedModelDirectory.swift \
     Tests/MeetingNemotronCompiledModelOwnerTests.swift \
     -o "$pichi_build/tests"
 "$pichi_build/tests" "$pichi_build/fixtures"

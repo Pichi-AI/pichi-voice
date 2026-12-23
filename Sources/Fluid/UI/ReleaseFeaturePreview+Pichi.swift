@@ -15,6 +15,9 @@ struct PichiReleaseFeaturePreview: View {
         case .meetingSearch: self.meetingSearch
         case .meetingNotes: self.meetingNotes
         case .calendarNames: self.calendarNames
+        case .wordPlayback: self.wordPlayback
+        case .savedCorrection: self.savedCorrection
+        case .agentAccess: self.agentAccess
         default: EmptyView()
         }
     }
@@ -93,10 +96,7 @@ struct PichiReleaseFeaturePreview: View {
             HStack(spacing: 8) {
                 Text(self.text("Include browser meetings")).font(.fluidSystem(size: 10, weight: .medium))
                 Spacer(minLength: 0)
-                Capsule().fill(self.theme.palette.accent).frame(width: 26, height: 15)
-                    .overlay(alignment: .trailing) {
-                        Circle().fill(self.theme.palette.accentForeground).frame(width: 11, height: 11).padding(2)
-                    }
+                self.toggle(isOn: true)
             }
         }
     }
@@ -154,6 +154,84 @@ struct PichiReleaseFeaturePreview: View {
                 Text(self.text("Name from calendar invite")).font(.fluidSystem(size: 10))
             }
         }
+    }
+
+    /// The word that was clicked is marked, and the player under the text plays from it.
+    private var wordPlayback: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            self.line("A", "Let’s go over the plan for the week.")
+            HStack(alignment: .top, spacing: 8) {
+                self.initial("M")
+                Text(self.marked("numbers", in: "I’ll share the numbers first.")).font(.fluidSystem(size: 10))
+            }
+            Divider()
+            HStack(spacing: 7) {
+                Image(systemName: "pause.fill").font(.fluidSystem(size: 9)).foregroundStyle(self.theme.palette.accentText)
+                Capsule().fill(self.theme.palette.cardBackground).frame(height: 4)
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(self.theme.palette.accent).frame(width: 52, height: 4)
+                    }
+                Text(verbatim: "0:24").font(.fluidSystem(size: 9, design: .monospaced))
+                    .foregroundStyle(self.theme.palette.secondaryText)
+            }
+        }
+    }
+
+    /// The notice after a correction in another app: what was heard, what was saved, and the way back.
+    private var savedCorrection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                self.symbol("text.book.closed.fill")
+                Text(self.text("Saved to Dictionary")).font(.fluidSystem(size: 11, weight: .semibold))
+            }
+            HStack(spacing: 7) {
+                Text(self.text("peachy")).foregroundStyle(self.theme.palette.secondaryText)
+                Image(systemName: "arrow.right").font(.fluidSystem(size: 8)).foregroundStyle(self.theme.palette.secondaryText)
+                Text(verbatim: "Pichi").fontWeight(.semibold).foregroundStyle(self.theme.palette.accentText)
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.uturn.backward")
+                Image(systemName: "checkmark")
+            }
+            .font(.fluidSystem(size: 11))
+            .padding(8)
+            .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 6))
+        }
+    }
+
+    /// The page where an agent is connected and what it may read is chosen.
+    private var agentAccess: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                self.symbol("point.3.connected.trianglepath.dotted")
+                Text(verbatim: "Claude Code").font(.fluidSystem(size: 11, weight: .semibold))
+                Spacer(minLength: 0)
+                self.toggle(isOn: true)
+            }
+            Divider()
+            ForEach(["Meetings", "Dictations"], id: \.self) { kind in
+                HStack(spacing: 8) {
+                    Text(self.text(kind)).font(.fluidSystem(size: 10))
+                    Spacer(minLength: 0)
+                    self.toggle(isOn: kind == "Meetings")
+                }
+            }
+        }
+    }
+
+    private func toggle(isOn: Bool) -> some View {
+        Capsule().fill(isOn ? self.theme.palette.accent : self.theme.palette.cardBorder).frame(width: 26, height: 15)
+            .overlay(alignment: isOn ? .trailing : .leading) {
+                Circle().fill(self.theme.palette.accentForeground).frame(width: 11, height: 11).padding(2)
+            }
+    }
+
+    private func marked(_ word: String, in sentence: String) -> AttributedString {
+        var text = AttributedString(self.text(sentence))
+        if let range = text.range(of: self.text(word)) {
+            text[range].backgroundColor = self.theme.palette.accent.opacity(0.18)
+            text[range].foregroundColor = self.theme.palette.accentText
+        }
+        return text
     }
 
     private func text(_ key: String) -> String {

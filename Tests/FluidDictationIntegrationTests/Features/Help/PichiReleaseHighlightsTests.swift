@@ -178,6 +178,22 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         }
     }
 
+    func testWordAndAgentCardsKeepTheirPlacesInBothLanguages() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v0.8.0", withExtension: "md"))
+        let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
+                                                             displayVersion: "0.8.0", tag: "v0.8.0"))
+        for language in ["en", "ru"] {
+            let locale = Locale(identifier: language)
+            let cards = release.features(for: locale)
+            XCTAssertEqual(cards.map(\.preview), [.wordPlayback, .savedCorrection, .agentAccess])
+            XCTAssertEqual(cards.map(\.destination), [.meetings, .dictionary, .agents])
+            XCTAssertTrue(String(cards[2].detail.characters).contains(AppLocalization.text("AI Agents", locale: locale)), "\(language): the card names the page as the app does")
+            XCTAssertFalse(cards.contains { $0.title.characters.isEmpty || $0.detail.characters.isEmpty })
+            // The picture marks the word that plays, so the sentence must hold it in this language too.
+            XCTAssertTrue(AppLocalization.text("I’ll share the numbers first.", locale: locale).contains(AppLocalization.text("numbers", locale: locale)), language)
+        }
+    }
+
     func testReleaseWithoutCardEntriesShowsTextOnlyWithoutButtons() throws {
         let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
         let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "9.9.9"))
@@ -194,7 +210,7 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
         let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "0.5.3"))
         for kind in [ReleaseHighlightsContent.Preview.savedRecording, .callDetection, .meetingList, .transcriptPages, .browserCalls,
-                     .meetingSearch, .meetingNotes, .calendarNames] {
+                     .meetingSearch, .meetingNotes, .calendarNames, .wordPlayback, .savedCorrection, .agentAccess] {
             for language in ["en", "ru"] {
                 let preview = ReleaseFeaturePreview(kind: kind, content: content)
                     .frame(width: 240, height: 156)
@@ -250,6 +266,8 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         XCTAssertEqual(ReleaseHighlightsRoute(.meetingSettings, meetingsEnabled: true), .settings(.fluidMeet))
         XCTAssertEqual(ReleaseHighlightsRoute(.history, meetingsEnabled: false), .app(.changelog))
         XCTAssertEqual(ReleaseHighlightsRoute(.privacy, meetingsEnabled: true), .settings(.dataAndDiagnostics))
+        XCTAssertEqual(ReleaseHighlightsRoute(.dictionary, meetingsEnabled: true), .app(.customDictionary))
+        XCTAssertEqual(ReleaseHighlightsRoute(.agents, meetingsEnabled: false), .settings(.agents))
     }
 
     func testCardsUsePublishedTitlesAndKeepInlineLinksInTheDetails() throws {

@@ -99,6 +99,63 @@ final class QuitWithoutWaitingTests: XCTestCase {
         await command.value
     }
 
+    /// An agent that keeps a copy has no plugin between two commands of an update, and nobody would say so.
+    func testAnAgentIsNotLeftWithoutItsPlugin() async throws {
+        let fixture = try AgentPluginFixture(self, agents: [.claudeCode])
+        let model = try await self.outdatedPlugin(fixture)
+        try fixture.write("", to: "home/claude/slow")
+        model.connect(.claudeCode)
+        let isBetween = await self.waitUntil(20) { fixture.exists("home/claude/removed") }
+        XCTAssertTrue(isBetween)
+        XCTAssertFalse(fixture.exists("home/claude/plugin"))
+
+        let quit = try self.quit(changing: model)
+        let didEnd = await self.waitUntil(6) { quit.result != nil }
+
+        XCTAssertTrue(didEnd)
+        XCTAssertTrue(fixture.exists("home/claude/plugin"), "The app ends only after the new copy is there")
+        XCTAssertEqual(quit.result, true)
+        await model.settle()
+    }
+
+    /// Until the old plugin is removed there is nothing to wait for.
+    func testAnUpdateThatHasRemovedNothingStops() async throws {
+        let fixture = try AgentPluginFixture(self, agents: [.claudeCode])
+        let model = try await self.outdatedPlugin(fixture)
+        try fixture.hang("claude", "plugin install")
+        model.connect(.claudeCode)
+        let isWaiting = await self.waitUntil(20) { fixture.exists("home/claude/hanging") }
+        XCTAssertTrue(isWaiting)
+
+        let quit = try self.quit(changing: model)
+        let didEnd = await self.waitUntil(6) { quit.result != nil }
+
+        XCTAssertTrue(didEnd)
+        XCTAssertEqual(quit.result, true, "The step ended before its limit")
+        XCTAssertTrue(fixture.exists("home/claude/plugin"), "The old plugin stays")
+        model.connect(.claudeCode)
+        XCTAssertEqual(model.changes, [:], "Nothing new starts during a quit")
+        await model.settle()
+    }
+
+    /// Connected to an agent that keeps a copy, and then the app moved.
+    private func outdatedPlugin(_ fixture: AgentPluginFixture) async throws -> AgentPluginListModel {
+        try fixture.write("", to: "home/claude/copies")
+        let model = AgentPluginListModel(installer: { fixture.installer }, probe: { _ in .answers })
+        await model.refresh()
+        model.connect(.claudeCode)
+        await model.settle()
+        fixture.environment.helper = fixture.root.appendingPathComponent("moved/pichivoice")
+        await model.refresh()
+        XCTAssertEqual(model.statuses[.claudeCode], .needsUpdate)
+        return model
+    }
+
+    private func quit(changing agents: AgentPluginListModel) throws -> Quit {
+        try Quit(AppServices.forQuitTests(asr: self.speechService(), meetings: nil,
+                                          account: self.account(StuckTransport(isOpen: true)), agentPlugins: agents))
+    }
+
     /// The copies lie in a hidden folder beside the file the person asked for, so nobody would find them.
     func testAnExportLeavesNoCopiesOfPrivateSoundBehind() async throws {
         let root = try self.temporaryProfile(), profiles = PrivateProfileService()

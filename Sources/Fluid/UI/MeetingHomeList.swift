@@ -34,6 +34,8 @@ struct MeetingHomeList: View {
     var activityText: ((MeetingSessionID) -> String?)? = nil
     /// Grows with every recording that starts.
     var recordingsBegun = 0
+    /// Pichi: hears what was searched for when a meeting opens, so that its transcript leads there.
+    var onOpenFound: (String) -> Void = { _ in }
 
     @State private var renameSessionID: MeetingSessionID?
     @State private var renameDraft = ""
@@ -258,7 +260,10 @@ struct MeetingHomeList: View {
             canRename: self.isRenameEnabled(session.id),
             isActionEnabled: session.offersTranscriptionRetry ? self.canRetry ?? self.isQuiescent : self.canStartRecording,
             activityText: self.activityText?(session.id),
-            onSelect: { self.actions.openMeeting(session.id) },
+            onSelect: {
+                self.actions.openMeeting(session.id)
+                self.onOpenFound(self.searchText)
+            },
             onRetry: { self.actions.retry(session.id) },
             onRename: { self.actions.rename(session.id, $0) },
             onRecordAgain: { self.actions.recordAgain(session) },

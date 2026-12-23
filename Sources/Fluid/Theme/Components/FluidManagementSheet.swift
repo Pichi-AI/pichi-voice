@@ -38,7 +38,7 @@ struct FluidManagementSheet<Content: View>: View {
                     .padding(28)
             }
         }
-        .frame(width: 720, height: self.height)
+        .pichiSheetFrame(width: 720, height: self.height)
         .background(self.theme.palette.windowBackground)
         .tint(FluidBrandColors.blue)
         .appTheme(self.theme)

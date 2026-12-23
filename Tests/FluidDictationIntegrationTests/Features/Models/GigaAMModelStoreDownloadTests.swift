@@ -542,8 +542,21 @@ final nonisolated class GigaAMModelStoreDownloadTests: XCTestCase {
             throw URLError(.unknown)
         }
         do { _ = try await store.ensureInstalled(); XCTFail("Symlinked destination must fail") }
-        catch GigaAMError.incompatibleModel {}
+        catch let error as PichiModelFolderLink { XCTAssertEqual(error.link.lastPathComponent, alias.lastPathComponent) }
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path).isEmpty)
+    }
+
+    /// A home folder kept on another disk, or behind any link above the model folder, still installs.
+    func testModelFolderBehindALinkedAncestorInstalls() async throws {
+        let fixture = try Fixture()
+        defer { fixture.remove() }
+        let alias = fixture.directory.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: alias) }
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: fixture.directory)
+        let store = fixture.store(at: alias.appendingPathComponent("Models", isDirectory: true))
+        let installed = try await store.ensureInstalled()
+        XCTAssertEqual(installed.descriptor, fixture.descriptor)
+        XCTAssertTrue(store.modelsExistOnDisk())
     }
 
     func testPublicDefaultIgnoresOldPrivateFilesAndLegacyDirectoryPreference() async throws {
@@ -698,8 +711,9 @@ final nonisolated class GigaAMModelStoreDownloadTests: XCTestCase {
             return root
         }
 
-        func store(modelOverride: Data? = nil, statusCode: Int = 200, downloadGate: DownloadGate? = nil) -> PichiGigaAMModelStore {
-            PichiGigaAMModelStore(directory: self.directory, downloadDescriptor: self.descriptor,
+        func store(at directory: URL? = nil, modelOverride: Data? = nil, statusCode: Int = 200,
+                   downloadGate: DownloadGate? = nil) -> PichiGigaAMModelStore {
+            PichiGigaAMModelStore(directory: directory ?? self.directory, downloadDescriptor: self.descriptor,
                                  importDescriptors: [self.importedDescriptor], preferences: self.preferences, environment: [:]) { source, maximumBytes, progress in
                 if let downloadGate { await downloadGate.started(); await downloadGate.waitUntilOpen() }
                 let bytes = source.lastPathComponent == self.descriptor.modelFile ? modelOverride ?? self.modelBytes : self.vocabularyBytes

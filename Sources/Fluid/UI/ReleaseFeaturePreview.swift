@@ -54,7 +54,8 @@ struct ReleaseFeaturePreview: View {
                 }
             case .savedRecording: self.savedRecording
             case .callDetection: self.callDetection
-            case .meetingList, .transcriptPages, .browserCalls, .meetingSearch, .meetingNotes, .calendarNames:
+            case .meetingList, .transcriptPages, .browserCalls, .meetingSearch, .meetingNotes, .calendarNames,
+                 .wordPlayback, .savedCorrection, .agentAccess:
                 PichiReleaseFeaturePreview(kind: self.kind)
             }
         }

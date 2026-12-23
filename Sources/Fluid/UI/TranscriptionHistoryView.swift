@@ -131,17 +131,19 @@ struct TranscriptionHistoryView: View {
                 self.footerView
                     .disabled(self.historyStore.isLoading)
             }
-            .frame(minWidth: 280, idealWidth: 408, maxWidth: 480)
+            .frame(minWidth: 200, idealWidth: 408, maxWidth: 480)
             .background(self.theme.palette.contentBackground)
 
             // MARK: - Right Panel: Entry Detail
 
             if let entry = selectedEntry {
                 self.entryDetailView(entry)
-                    .frame(minWidth: 320)
+                    .searched(for: self.projection.searchQuery, in: entry.id, opened: AppSearchService.shared.openedResults,
+                              elsewhere: { AppSearchService.shared.takeWords(thatOpened: .history(entry.id)) })
+                    .frame(minWidth: 300)
             } else {
                 self.noSelectionView
-                    .frame(minWidth: 320)
+                    .frame(minWidth: 300)
             }
         }
         .onChange(of: self.historyStore.searchSelectionRequest) { _, _ in
@@ -578,7 +580,16 @@ struct TranscriptionHistoryView: View {
     // MARK: - Entry Detail View
 
     private func entryDetailView(_ entry: TranscriptionHistoryEntry) -> some View {
-        FluidScrollView {
+        VStack(spacing: 0) {
+            self.entryDetailText(entry)
+            if self.projection.audioEntryID == entry.id {
+                HistoryInlineAudioView(playback: self.projection.playback) { self.projection.audioEntryID = nil }
+            }
+        }
+    }
+
+    private func entryDetailText(_ entry: TranscriptionHistoryEntry) -> some View {
+        TranscriptPage {
             VStack(alignment: .leading, spacing: 20) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 16) {
@@ -591,10 +602,6 @@ struct TranscriptionHistoryView: View {
                         self.detailHeading(entry)
                         self.detailActions(entry)
                     }
-                }
-                if self.projection.audioEntryID == entry.id {
-                    HistoryInlineAudioView(entry: entry)
-                        .id(entry.id)
                 }
                 if let error = entry.aiProcessingError {
                     Label {
@@ -609,7 +616,7 @@ struct TranscriptionHistoryView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 16))
                 }
-                HistoryTextComparisonView(entry: entry, copy: self.copyToClipboard)
+                HistoryTextComparisonView(entry: entry, copy: self.copyToClipboard, sound: { self.sound(of: $0, in: entry) })
                     .id(entry.id)
                 FluidManagementGroup(title: "Processing") {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 16, alignment: .leading)], alignment: .leading, spacing: 16) {
@@ -651,7 +658,6 @@ struct TranscriptionHistoryView: View {
                     }
                 }
             }
-            .fluidPageContent()
         }
         .background(self.theme.palette.contentBackground)
     }
@@ -707,12 +713,13 @@ struct TranscriptionHistoryView: View {
         .disabled(entry.clipboardText == nil)
         if self.hasAudio(entry) {
             Button {
-                guard self.projection.isVisible else { return }
-                self.projection.audioEntryID = self.projection.audioEntryID == entry.id ? nil : entry.id
+                if self.projection.audioEntryID == entry.id { self.projection.audioEntryID = nil } else { self.projection.openAudio(entry) }
             } label: {
-                Label(AppLocalization.text(self.projection.audioEntryID == entry.id ? "Close audio" : "Audio"), systemImage: "waveform")
+                // The same word while the player is open: a longer one can wrap this row and move the text that was clicked.
+                Label("Audio", systemImage: "waveform")
             }
             .fluidGlassAction()
+            .accessibilityLabel(AppLocalization.text(self.projection.audioEntryID == entry.id ? "Close audio" : "Audio"))
         }
         Menu { self.entryActions(entry) } label: { Image(systemName: "ellipsis") }
             .menuIndicator(.hidden)
@@ -786,6 +793,18 @@ struct TranscriptionHistoryView: View {
     private func hasAudio(_ entry: TranscriptionHistoryEntry) -> Bool {
         guard let audio = entry.audio else { return false }
         return self.projection.availableAudioFiles.contains(audio.fileName)
+    }
+
+    /// A click on a word of either text plays the recording from there.
+    private func sound(of text: String, in entry: TranscriptionHistoryEntry) -> TranscriptSound? {
+        guard let audio = entry.audio, self.hasAudio(entry) else { return nil }
+        return TranscriptSound(
+            self.projection.playback,
+            times: { TranscriptWordTimes(text, stored: audio.wordTimes, for: entry.rawText,
+                                          during: 0...max(0, Double(audio.durationMilliseconds) / 1000)) },
+            isOpen: { self.projection.audioEntryID == entry.id },
+            open: { self.projection.openAudio(entry) }, close: { self.projection.audioEntryID = nil }
+        )
     }
 
     private func recordingDurationText(for entry: TranscriptionHistoryEntry) -> String {

@@ -5,12 +5,11 @@ import SwiftUI
 /// Playback belongs only to this visible history entry, never to dictation capture.
 struct HistoryInlineAudioView: View {
     @Environment(\.theme) private var theme
-    let entry: TranscriptionHistoryEntry
-    @StateObject private var playback = HistoryInlineAudioPlayback()
+    @ObservedObject var playback: HistoryInlineAudioPlayback
+    let onClose: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Recording").font(self.theme.typography.bodyStrong).foregroundStyle(self.theme.palette.secondaryText)
+        TranscriptPlayerBar(isApproximate: self.playback.isApproximate, onClose: self.onClose) {
             if let errorMessage = self.playback.errorMessage {
                 Label(AppLocalization.text(errorMessage), systemImage: "exclamationmark.triangle")
                     .font(.fluidSystem(.callout)).foregroundStyle(self.theme.palette.secondaryText)
@@ -34,23 +33,36 @@ struct HistoryInlineAudioView: View {
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .frame(minHeight: 40)
             } else {
-                ProgressView("Loading recording…").controlSize(.small)
+                ProgressView("Loading recording…").controlSize(.small).frame(minHeight: 40)
             }
         }
-        .onAppear { self.playback.start(entry: self.entry) }
-        .onChange(of: self.entry.id) { _, _ in self.playback.start(entry: self.entry) }
-        .onDisappear { self.playback.stop() }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { notification in
             self.playback.didReachEnd(notification.object)
         }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemFailedToPlayToEndTime)) { notification in
             self.playback.didFail(notification.object)
         }
+        .onReceive(MicrophoneUse.shared.begins) { _ = self.playback.setPaused(true) }
     }
 
     private static func timeLabel(_ seconds: Double) -> String {
         let value = Int(max(seconds, 0))
         return String(format: "%d:%02d", value / 60, value % 60)
+    }
+}
+
+extension TranscriptSound {
+    /// A recording that is one with its text. `times` are read only when a word is clicked.
+    init(_ playback: HistoryInlineAudioPlayback, times: @escaping () -> TranscriptWordTimes,
+         isOpen: @escaping () -> Bool, open: @escaping () -> Void, close: @escaping () -> Void) {
+        self.init(
+            play: { word in
+                guard let place = times().place(of: word) else { return }
+                if !isOpen() || playback.errorMessage != nil { open() }
+                playback.play(from: place.seconds, isApproximate: !place.isExact)
+            },
+            setPaused: { playback.setPaused($0) }, isPlayerOpen: isOpen, closePlayer: close
+        )
     }
 }
 
@@ -71,6 +83,12 @@ final class HistoryInlineAudioPlayback: ObservableObject, PrivateProfileTransiti
     @Published private(set) var duration: Double = 0
     @Published private(set) var isPlaying = false
     @Published private var player: AVPlayer?
+    /// Pichi: the clicked word has no time of its own, so the sound began near it.
+    @Published private(set) var isApproximate = false
+    /// Pichi: where a reader clicked, until the recording is there.
+    private var requestedStart: Double?
+    /// Pichi: a reader began to type before the recording was there. It then waits for its button.
+    private var waitsForButton = false
     private var isSeeking = false
     private var timeObserver: Any?
     private var playerTicket: Ticket?
@@ -106,6 +124,13 @@ final class HistoryInlineAudioPlayback: ObservableObject, PrivateProfileTransiti
     }
 
     func start(entry: TranscriptionHistoryEntry) {
+        // Capture the immutable source store before leaving the main actor.
+        let audioStore = self.audioStore
+        self.start { audioStore.audioFileURL(for: entry) }
+    }
+
+    /// Pichi: the same for any other recording. `file` may read the disk, so it runs off the main actor.
+    func start(_ file: @escaping @Sendable () -> URL?) {
         self.stop()
         guard !self.retired, PrivateProfileStorage.isReadable(self.profile),
               PrivateProfileStorage.acceptsNewWork, self.profiles.isPrivateDataVisible,
@@ -117,17 +142,15 @@ final class HistoryInlineAudioPlayback: ObservableObject, PrivateProfileTransiti
         self.tasks[id] = Task { @MainActor in
             // A rapid hide/reopen joins the old loader before creating another one.
             for task in previous { await task.value }
-            if self.isCurrent(ticket) { await self.load(entry: entry, ticket: ticket) }
+            if self.isCurrent(ticket) { await self.load(file, ticket: ticket) }
             self.tasks.removeValue(forKey: id)
         }
     }
 
-    private func load(entry: TranscriptionHistoryEntry, ticket: Ticket) async {
-        let audioStore = self.audioStore
-        // Capture the immutable source store before leaving the main actor.
+    private func load(_ file: @escaping @Sendable () -> URL?, ticket: Ticket) async {
         let lookup = Task.detached(priority: .userInitiated) {
             guard !Task.isCancelled else { return Optional<URL>.none }
-            return audioStore.audioFileURL(for: entry)
+            return file()
         }
         var deadline: Task<Void, Never>?
         do {
@@ -139,7 +162,8 @@ final class HistoryInlineAudioPlayback: ObservableObject, PrivateProfileTransiti
             try Task.checkCancellation()
             guard self.isCurrent(ticket) else { return }
             guard let url else { throw DictationAudioHistoryError.audioMissing }
-            let asset = AVURLAsset(url: url)
+            // Pichi: some compressed files otherwise only guess where a second begins.
+            let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
             let timeout = Task {
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
                 asset.cancelLoading()
@@ -173,8 +197,7 @@ final class HistoryInlineAudioPlayback: ObservableObject, PrivateProfileTransiti
                     self.elapsed = min(max(time.seconds, 0), self.duration)
                 }
             }
-            player.play()
-            self.isPlaying = true
+            self.begin(player)
         } catch {
             deadline?.cancel()
             await deadline?.value
@@ -182,6 +205,40 @@ final class HistoryInlineAudioPlayback: ObservableObject, PrivateProfileTransiti
             // Disappearance/cancellation is silent; the bounded load deadline is a failure.
             self.errorMessage = "This recording could not be played. It may have been removed."
         }
+    }
+
+    /// Pichi: plays from a word, at once or as soon as the recording is there.
+    func play(from seconds: Double, isApproximate: Bool) {
+        guard self.operation != nil, seconds.isFinite else { return }
+        self.requestedStart = seconds
+        self.waitsForButton = false
+        if self.isApproximate != isApproximate { self.isApproximate = isApproximate }
+        guard let ticket = self.playerTicket, self.isCurrent(ticket), let player else { return }
+        self.begin(player)
+    }
+
+    private func begin(_ player: AVPlayer) {
+        if let requestedStart {
+            self.requestedStart = nil
+            self.elapsed = min(max(requestedStart, 0), self.duration)
+            player.seek(to: CMTime(seconds: self.elapsed, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+        guard !self.waitsForButton else { return }
+        player.play()
+        self.isPlaying = true
+    }
+
+    /// Pichi: pauses or goes on, and answers whether it did.
+    func setPaused(_ isPaused: Bool) -> Bool {
+        guard self.operation != nil, self.errorMessage == nil else { return false }
+        guard self.player != nil else {
+            guard self.waitsForButton != isPaused else { return false }
+            self.waitsForButton = isPaused
+            return true
+        }
+        guard self.isPlaying == isPaused, isPaused || self.elapsed < self.duration - 0.1 else { return false }
+        self.togglePlayback()
+        return self.isPlaying != isPaused
     }
 
     func togglePlayback() {
@@ -193,6 +250,7 @@ final class HistoryInlineAudioPlayback: ObservableObject, PrivateProfileTransiti
             if self.elapsed >= self.duration - 0.1 {
                 player.seek(to: .zero)
                 self.elapsed = 0
+                if self.isApproximate { self.isApproximate = false }
             }
             player.play()
             self.isPlaying = true
@@ -202,6 +260,7 @@ final class HistoryInlineAudioPlayback: ObservableObject, PrivateProfileTransiti
     func setPosition(_ seconds: Double) {
         guard let ticket = self.playerTicket, self.isCurrent(ticket), seconds.isFinite else { return }
         self.elapsed = min(max(seconds, 0), self.duration)
+        if self.isApproximate { self.isApproximate = false }
     }
 
     func seek(editing: Bool) {
@@ -238,6 +297,7 @@ final class HistoryInlineAudioPlayback: ObservableObject, PrivateProfileTransiti
         self.player = nil
         self.playerTicket = nil
         self.elapsed = 0; self.duration = 0; self.isPlaying = false; self.isSeeking = false
+        self.requestedStart = nil; self.waitsForButton = false; self.isApproximate = false
         self.errorMessage = nil
     }
 

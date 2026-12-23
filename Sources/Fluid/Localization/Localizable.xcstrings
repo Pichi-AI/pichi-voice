@@ -208,6 +208,23 @@
         }
       }
     },
+    "peachy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "peachy"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "пи чи"
+          }
+        }
+      }
+    },
     "Plan for the week": {
       "extractionState": "manual",
       "localizations": {
@@ -749,6 +766,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@\nМикрофон: %@"
+          }
+        }
+      }
+    },
+    "%@ is a link to another place. FluidVoice does not write or delete model files through links. Remove the link, leaving what it points to in place, and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is a link to another place. FluidVoice does not write or delete model files through links. Remove the link, leaving what it points to in place, and try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ - это ссылка на другое место. FluidVoice не записывает и не удаляет файлы моделей через ссылки. Удалите саму ссылку (то, на что она указывает, останется на месте) и повторите."
           }
         }
       }
@@ -3674,23 +3708,6 @@
         }
       }
     },
-    "A meeting an agent reads is sent to that agent.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A meeting an agent reads is sent to that agent."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Текст встречи, который читает агент, передается этому агенту."
-          }
-        }
-      }
-    },
     "A microphone must be selected.": {
       "extractionState": "manual",
       "localizations": {
@@ -6538,6 +6555,522 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "Agents on this Mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents on this Mac"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агенты на этом Mac"
+          }
+        }
+      }
+    },
+    "This build of FluidVoice does not include the plugin for AI agents.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This build of FluidVoice does not include the plugin for AI agents."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В этой сборке FluidVoice нет плагина для ИИ-агентов."
+          }
+        }
+      },
+      "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
+    },
+    "%@ is no longer on this Mac.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is no longer on this Mac."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ больше нет на этом Mac."
+          }
+        }
+      }
+    },
+    "Another FluidVoice plugin is already connected from %@. It was left untouched.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another FluidVoice plugin is already connected from %@. It was left untouched."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Уже подключён другой плагин FluidVoice: %@. Приложение его не меняет."
+          }
+        }
+      },
+      "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
+    },
+    "%@ refused the change and gave no reason.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ refused the change and gave no reason."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ не принял изменение и не назвал причину."
+          }
+        }
+      }
+    },
+    "%1$@ refused the change: %2$@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ refused the change: %2$@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не принял изменение: %2$@"
+          }
+        }
+      }
+    },
+    "%@ did not answer in time. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ did not answer in time. Try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ не ответил вовремя. Попробуйте ещё раз."
+          }
+        }
+      }
+    },
+    "%@ gave an answer that could not be read. Update it and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ gave an answer that could not be read. Update it and try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ответ %@ не удалось прочитать. Обновите этого агента и попробуйте ещё раз."
+          }
+        }
+      }
+    },
+    "%@ did not keep the change. Nothing was confirmed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ did not keep the change. Nothing was confirmed."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ не сохранил изменение. Ничего не подтверждено."
+          }
+        }
+      }
+    },
+    "FluidVoice did not answer the agents in time.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FluidVoice did not answer the agents in time."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FluidVoice не ответил агентам вовремя."
+          }
+        }
+      },
+      "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
+    },
+    "FluidVoice gave the agents no answer. Restart the app and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FluidVoice gave the agents no answer. Restart the app and try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FluidVoice не ответил агентам. Перезапустите приложение и попробуйте ещё раз."
+          }
+        }
+      },
+      "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
+    },
+    "Check again": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check again"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверить снова"
+          }
+        }
+      }
+    },
+    "Codex and ChatGPT": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex and ChatGPT"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex и ChatGPT"
+          }
+        }
+      }
+    },
+    "In the terminal and on the Code tab of the Claude app": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In the terminal and on the Code tab of the Claude app"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В терминале и на вкладке Code приложения Claude"
+          }
+        }
+      }
+    },
+    "Chats in the Claude app": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chats in the Claude app"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Чаты в приложении Claude"
+          }
+        }
+      }
+    },
+    "Codex in the terminal and in the ChatGPT app": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex in the terminal and in the ChatGPT app"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex в терминале и в приложении ChatGPT"
+          }
+        }
+      }
+    },
+    "None of these agents is on this Mac: %@. Install one and open this page again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "None of these agents is on this Mac: %@. Install one and open this page again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На этом Mac нет ни одного из этих агентов: %@. Установите любой и снова откройте эту страницу."
+          }
+        }
+      }
+    },
+    "Not on this Mac: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not on this Mac: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет на этом Mac: %@"
+          }
+        }
+      }
+    },
+    "Connecting…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключаю…"
+          }
+        }
+      }
+    },
+    "Updating…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updating…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновляю…"
+          }
+        }
+      }
+    },
+    "Disconnecting…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnecting…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отключаю…"
+          }
+        }
+      }
+    },
+    "Confirm the installation in the Claude window.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm the installation in the Claude window."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подтвердите установку в окне Claude."
+          }
+        }
+      }
+    },
+    "Claude removes extensions only by hand: open Settings > Extensions in Claude and remove FluidVoice.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude removes extensions only by hand: open Settings > Extensions in Claude and remove FluidVoice."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude удаляет расширения только вручную: откройте в Claude «Настройки > Расширения» и удалите FluidVoice."
+          }
+        }
+      },
+      "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
+    },
+    "The plugin is from another version or an old location of FluidVoice.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The plugin is from another version or an old location of FluidVoice."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Плагин остался от другой версии или прежнего места FluidVoice."
+          }
+        }
+      },
+      "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
+    },
+    "Connected the old way, through a skill. It reads only meetings, and only while they are open.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected the old way, through a skill. It reads only meetings, and only while they are open."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключён по-старому, через навык. Читает только встречи и только пока они открыты."
+          }
+        }
+      }
+    },
+    "Connected, but there is no answer: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected, but there is no answer: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключён, но не отвечает: %@"
+          }
+        }
+      }
+    },
+    "Connected. The older skill was edited by hand, so it stays: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected. The older skill was edited by hand, so it stays: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключён. Прежний навык правили вручную, поэтому он остался: %@"
+          }
+        }
+      }
+    },
+    "Connected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключён"
+          }
+        }
+      }
+    },
+    "Connected and working. Start a new chat with the agent to use it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected and working. Start a new chat with the agent to use it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключён и отвечает. Начните с агентом новый чат."
+          }
+        }
+      }
+    },
+    "Connected and working": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected and working"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключён и отвечает"
           }
         }
       }
@@ -11384,23 +11917,6 @@
         }
       }
     },
-    "Choose a fragment to name": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose a fragment to name"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Выберите фрагмент для назначения участника"
-          }
-        }
-      }
-    },
     "Choose a language": {
       "extractionState": "manual",
       "localizations": {
@@ -12157,19 +12673,121 @@
         }
       }
     },
-    "Choose text to edit": {
+    "Choose a word with the arrow keys and press Return to correct it.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose text to edit"
+            "value": "Choose a word with the arrow keys and press Return to correct it."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Выберите текст для исправления"
+            "value": "Выберите слово стрелками и нажмите Enter, чтобы исправить его."
+          }
+        }
+      }
+    },
+    "Choose a word with the arrow keys. Press Space to listen from it or Return to correct it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a word with the arrow keys. Press Space to listen from it or Return to correct it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите слово стрелками. Нажмите пробел, чтобы слушать с него, или Enter, чтобы исправить его."
+          }
+        }
+      }
+    },
+    "Click a word to listen from it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click a word to listen from it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нажмите на слово, чтобы слушать с него."
+          }
+        }
+      }
+    },
+    "While a recording is running, a click plays no sound.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "While a recording is running, a click plays no sound."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пока идёт запись, звук по нажатию не включается."
+          }
+        }
+      }
+    },
+    "Double-click a word or drag across a phrase to correct it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Double-click a word or drag across a phrase to correct it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дважды нажмите на слово или проведите по фразе, чтобы исправить."
+          }
+        }
+      }
+    },
+    "Listen from this word": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listen from this word"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Слушать с этого слова"
+          }
+        }
+      }
+    },
+    "Approximate place": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approximate place"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Примерное место"
           }
         }
       }
@@ -13477,23 +14095,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Закрыть новости"
-          }
-        }
-      }
-    },
-    "Closes automatically": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Closes automatically"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Окно закроется автоматически"
           }
         }
       }
@@ -34174,23 +34775,6 @@
         }
       }
     },
-    "New corrections restart the timer": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New corrections restart the timer"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Новая правка продлевает показ"
-          }
-        }
-      }
-    },
     "New dictation shortcut": {
       "extractionState": "manual",
       "localizations": {
@@ -35236,23 +35820,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Сервер не вернул модели. Загрузите модель на сервере и повторите попытку или введите её идентификатор через «+»."
-          }
-        }
-      }
-    },
-    "No new sample was added. Undo only dismisses this confirmation.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No new sample was added. Undo only dismisses this confirmation."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Новый образец не добавлялся. Отмена закроет только это подтверждение."
           }
         }
       }
@@ -47214,23 +47781,6 @@
         }
       }
     },
-    "Search transcript text": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Search transcript text"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Поиск по тексту расшифровки"
-          }
-        }
-      }
-    },
     "Search transcriptions...": {
       "extractionState": "manual",
       "localizations": {
@@ -50058,13 +50608,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Speaker labels are automatic. Name speakers above; double-click a paragraph to edit its text."
+            "value": "Speaker labels are automatic. Name speakers above. Double-click a word to correct it."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Участники определены автоматически. Задайте имена выше; дважды нажмите на фрагмент, чтобы изменить текст."
+            "value": "Участники определяются автоматически. Укажите их имена выше. Дважды нажмите на слово, чтобы исправить его."
           }
         }
       }
@@ -52994,23 +53544,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Файл S1-mini не прошёл проверку целостности. Скачайте его заново."
-          }
-        }
-      }
-    },
-    "The S1-mini model folder is not safe to modify.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The S1-mini model folder is not safe to modify."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Невозможно безопасно изменить папку модели S1-mini."
           }
         }
       }
@@ -56364,22 +56897,6 @@
         }
       }
     },
-    "This paragraph is no longer being edited.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This paragraph is no longer being edited."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Этот фрагмент больше не редактируется."
-          }
-        }
-      }
-    },
     "This provider supports text enhancement and summaries. Use a provider with tool support for command mode.": {
       "extractionState": "manual",
       "localizations": {
@@ -58640,6 +59157,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "Отменить исправление"
+          }
+        }
+      }
+    },
+    "Undo replacements": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo replacements"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вернуть слова"
+          }
+        }
+      }
+    },
+    "Puts back the words changed in the other places. The dictionary stays as it is.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Puts back the words changed in the other places. The dictionary stays as it is."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вернёт прежние слова в остальных местах. Словарь не изменится."
+          }
+        }
+      }
+    },
+    "Removes this save and puts back the words changed in the other places.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removes this save and puts back the words changed in the other places."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Уберёт это сохранение и вернёт прежние слова в остальных местах."
+          }
+        }
+      }
+    },
+    "Some words in the text could not be put back. Return to that field and try again, or correct them there.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some words in the text could not be put back. Return to that field and try again, or correct them there."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не все слова в тексте удалось вернуть. Вернитесь в то поле и попробуйте ещё раз или исправьте их там."
+          }
+        }
+      }
+    },
+    "Replacements undone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replacements undone"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Слова возвращены"
           }
         }
       }
@@ -61942,6 +62544,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "Слово сохранено"
+          }
+        }
+      }
+    },
+    "Could not confirm changes to the other occurrences.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not confirm changes to the other occurrences."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось подтвердить замену остальных вхождений."
+          }
+        }
+      }
+    },
+    "Word and audio saved without automatic replacement.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Word and audio saved without automatic replacement."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Слово и звук сохранены без автозамены."
+          }
+        }
+      }
+    },
+    "Word saved without automatic replacement.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Word saved without automatic replacement."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Слово сохранено без автозамены."
+          }
+        }
+      }
+    },
+    "Spelling saved for future dictations.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spelling saved for future dictations."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вариант сохранён для следующих диктовок."
           }
         }
       }
@@ -69489,6 +70159,23 @@
         }
       }
     },
+    "“%@” was not saved. %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” was not saved. %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Правка «%@» не сохранена. %@"
+          }
+        }
+      }
+    },
     "“%@” was recognised correctly.": {
       "localizations": {
         "en": {
@@ -76441,53 +77128,19 @@
         }
       }
     },
-    "Edit this paragraph's text": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Edit this paragraph's text"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Изменить текст этого абзаца"
-          }
-        }
-      }
-    },
-    "Edit text for %@'s paragraph": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Edit text for %@'s paragraph"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Изменить текст абзаца участника %@"
-          }
-        }
-      }
-    },
     "Speaker labels are automatic. Name speakers above; use Edit on a paragraph to fix its text.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Speaker labels are automatic. Name speakers above. Point at a paragraph to fix its text or hear the recording."
+            "value": "Speaker labels are automatic. Name speakers above. Click a word to hear it. Double-click to correct it."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Участники определяются автоматически. Укажите их имена выше. Наведите указатель на абзац, чтобы исправить текст или послушать запись."
+            "value": "Участники определяются автоматически. Укажите их имена выше. Нажмите на слово, чтобы услышать его. Нажмите дважды, чтобы исправить."
           }
         }
       }
@@ -77120,23 +77773,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Подключить Календарь Apple"
-          }
-        }
-      }
-    },
-    "Connect your calendar and the AI assistants you already use.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connect your calendar and the AI assistants you already use."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Подключите календарь и ИИ-ассистентов, которыми вы уже пользуетесь."
           }
         }
       }
@@ -79364,6 +80000,193 @@
           "stringUnit": {
             "state": "translated",
             "value": "Не удалось экспортировать расшифровку"
+          }
+        }
+      }
+    },
+    "AI Agents": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI Agents"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ИИ-агенты"
+          }
+        }
+      }
+    },
+    "What agents can read": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What agents can read"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Что могут читать агенты"
+          }
+        }
+      }
+    },
+    "File transcriptions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File transcriptions"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Расшифровки файлов"
+          }
+        }
+      }
+    },
+    "Transcript, speakers, notes and summaries": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcript, speakers, notes and summaries"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Расшифровка, участники, заметки и сводки"
+          }
+        }
+      }
+    },
+    "Text of the audio and video you transcribed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text of the audio and video you transcribed"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Текст аудио и видео, которые вы расшифровали"
+          }
+        }
+      }
+    },
+    "Final text, date and the app you dictated in": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Final text, date and the app you dictated in"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Итоговый текст, дата и программа, в которой вы диктовали"
+          }
+        }
+      }
+    },
+    "Recordings of an account profile are never open to agents.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recordings of an account profile are never open to agents."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Записи в профиле учетной записи агентам недоступны."
+          }
+        }
+      }
+    },
+    "Agents can only read. What an agent reads is sent to its developer.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents can only read. What an agent reads is sent to its developer."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агенты могут только читать. Прочитанное отправляется разработчику агента."
+          }
+        }
+      }
+    },
+    "Connect the calendar you already use.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect the calendar you already use."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключите календарь, которым вы уже пользуетесь."
+          }
+        }
+      }
+    },
+    "MCP server Claude Codex ChatGPT Cursor assistant integration skill connect share access read meetings transcriptions dictations": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP server Claude Codex ChatGPT Cursor assistant integration skill connect share access read meetings transcriptions dictations"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP сервер Claude Codex ChatGPT Cursor ассистент интеграция навык подключить доступ разрешение чтение встречи расшифровки диктовки ии агент"
+          }
+        }
+      }
+    },
+    "Nothing is open yet: agents you connect can read only what you turn on here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing is open yet: agents you connect can read only what you turn on here."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пока ничего не открыто: подключённые агенты прочитают только то, что вы здесь включите."
           }
         }
       }

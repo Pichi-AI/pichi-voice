@@ -1385,6 +1385,13 @@ nonisolated struct MeetingSpeakerEdits: Equatable {
     }
 }
 
+/// New text for one stored word or line, valid only for the revision its reader saw.
+nonisolated struct MeetingTranscriptTextEdit: Equatable, Sendable {
+    let segmentID: MeetingTranscriptSegmentID
+    let text: String
+    let expectedRevision: Int
+}
+
 /// Durable local ownership schema. This is persisted source metadata, not an account manager.
 /// Optional identity fields distinguish legacy guest data from a verified account admission.
 nonisolated struct MeetingProfileOwnership: Codable, Equatable {
@@ -1746,7 +1753,7 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
             throw MeetingDomainError.speakerNotFound
         }
         self.reassignValidatedSegment(at: segmentIndex, to: speakerID,
-            replacingReadingSpeakerID: replacingReadingSpeakerID)
+            isReadUnderAnother: replacingReadingSpeakerID.map { $0 != speakerID } == true)
     }
 
     /// Single and grouped corrections share the same assignment semantics. The caller
@@ -1756,7 +1763,7 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     mutating func reassignValidatedSegment(
         at index: Int,
         to speakerID: SessionSpeakerID,
-        replacingReadingSpeakerID: SessionSpeakerID? = nil
+        isReadUnderAnother: Bool = false
     ) -> Bool {
         precondition(self.transcriptSegments.indices.contains(index))
         guard self.transcriptSegments[index].speakerID != speakerID
@@ -1766,7 +1773,7 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
             || self.transcriptSegments[index].overlap != .none
             || (self.transcriptSegments[index].speakerIdentityIsProvisional == true
                 && self.transcriptSegments[index].isUserSpeakerAssigned != true)
-            || replacingReadingSpeakerID.map({ $0 != speakerID }) == true else { return false }
+            || isReadUnderAnother else { return false }
         self.transcriptSegments[index].speakerID = speakerID
         self.transcriptSegments[index].isUserSpeakerAssigned = true
         self.transcriptSegments[index].speakerAttribution = nil
@@ -1783,7 +1790,8 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     @discardableResult
     mutating func nameUnknownSegment(
         id: MeetingTranscriptSegmentID,
-        displayName: String
+        displayName: String,
+        speakerID: SessionSpeakerID = UUID()
     ) throws -> SessionSpeakerID {
         let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw MeetingDomainError.emptySpeakerName }
@@ -1799,7 +1807,6 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
             throw MeetingDomainError.segmentTrackNotFound
         }
 
-        let speakerID = UUID()
         self.speakers.append(MeetingSessionSpeaker(
             id: speakerID,
             displayName: trimmed,
@@ -2245,6 +2252,91 @@ nonisolated struct MeetingProcessingCheckpoint: Codable, Equatable {
             && self.diarizationFingerprint == diarizationFingerprint
             && self.completedTrackID == completedTrackID
             && self.trackFingerprints == expectedFingerprints
+    }
+}
+
+/// Pichi: what a correction changes in a meeting. The coordinator stores the result, and the page shows the same
+/// result while it is being stored. Changed segments are answered as they were, for the undo.
+nonisolated extension MeetingSession {
+    /// A phrase read in one paragraph is stored word by word, so one correction can change several segments.
+    /// All of them are checked before any changes.
+    /// `speakerID` is the participant the paragraph was shown under. A word that only followed its neighbors
+    /// to that participant would stop following them once edited, so it takes the participant over.
+    mutating func apply(_ edits: [MeetingTranscriptTextEdit], shownUnder speakerID: SessionSpeakerID?) throws -> [MeetingTranscriptSegment] {
+        let editsByID = Dictionary(edits.map { ($0.segmentID, $0) }, uniquingKeysWith: { first, _ in first })
+        let indices = try self.indices(ofSegments: Set(editsByID.keys))
+        guard indices.allSatisfy({ index in
+            let segment = self.transcriptSegments[index]
+            return editsByID[segment.id]?.expectedRevision == segment.revision
+        }) else { throw MeetingDomainError.staleTranscriptEdit }
+        let shownSpeakerID = self.activeSpeakers.first { $0.id == speakerID }?.id
+        var previous: [MeetingTranscriptSegment] = []
+        for index in indices {
+            var segment = self.transcriptSegments[index]
+            guard let text = editsByID[segment.id]?.text, text != segment.text else { continue }
+            previous.append(segment)
+            if let shownSpeakerID, segment.speakerID != shownSpeakerID || segment.speakerAttribution?.rule == .readingParticipantContext {
+                segment.speakerID = shownSpeakerID
+                segment.speakerAttribution = nil
+                segment.attributionState = .assigned
+            }
+            segment.originalText = segment.originalText ?? segment.text
+            segment.isUserTextEdited = true
+            segment.text = text
+            segment.revision += 1
+            self.transcriptSegments[index] = segment
+            self.updatedAt = Date()
+        }
+        return previous
+    }
+
+    /// Gives a paragraph to another participant. A word stored under them already changes only when it is read under
+    /// somebody else: choosing its stored speaker is then a correction too.
+    mutating func reassignSegments(
+        ids: [MeetingTranscriptSegmentID], to speakerID: SessionSpeakerID,
+        isReadUnderAnother: (MeetingTranscriptSegmentID) -> Bool
+    ) throws -> [MeetingTranscriptSegment] {
+        guard self.activeSpeakers.contains(where: { $0.id == speakerID }) else { throw MeetingDomainError.speakerNotFound }
+        return try self.indices(ofSegments: Set(ids)).compactMap { index in
+            let segment = self.transcriptSegments[index]
+            return self.reassignValidatedSegment(
+                at: index, to: speakerID,
+                isReadUnderAnother: segment.isUserSpeakerAssigned != true && isReadUnderAnother(segment.id)
+            ) ? segment : nil
+        }
+    }
+
+    /// Names the unknown speaker of a whole paragraph. All its words get the one new participant.
+    mutating func nameUnknownSegments(
+        ids: [MeetingTranscriptSegmentID], displayName: String, speakerID: SessionSpeakerID
+    ) throws -> [MeetingTranscriptSegment] {
+        let indices = try self.indices(ofSegments: Set(ids))
+        let previous = indices.map { self.transcriptSegments[$0] }
+        guard !previous.isEmpty else { throw MeetingDomainError.segmentNotFound }
+        guard let unknown = previous.first(where: { $0.speakerID == nil }) else { throw MeetingDomainError.segmentAlreadyAssigned }
+        try self.nameUnknownSegment(id: unknown.id, displayName: displayName, speakerID: speakerID)
+        for index in indices { self.reassignValidatedSegment(at: index, to: speakerID) }
+        return previous
+    }
+
+    /// Names and merges of the speaker editor. A name typed for a speaker that is merged into another is left out.
+    mutating func apply(_ edits: MeetingSpeakerEdits) throws {
+        let merges = try edits.resolvedMerges()
+        for source in merges.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
+            if let target = merges[source] { try self.mergeSpeakers(source, into: target) }
+        }
+        for (speakerID, name) in edits.names {
+            guard self.speakers.contains(where: { $0.id == speakerID && $0.mergedIntoSpeakerID == nil }) else { continue }
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            try self.renameSpeaker(id: speakerID, to: trimmed)
+        }
+    }
+
+    private func indices(ofSegments ids: Set<MeetingTranscriptSegmentID>) throws -> [Int] {
+        let indices = self.transcriptSegments.indices.filter { ids.contains(self.transcriptSegments[$0].id) }
+        guard indices.count == ids.count else { throw MeetingDomainError.segmentNotFound }
+        return indices
     }
 }
 

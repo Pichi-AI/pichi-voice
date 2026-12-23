@@ -57,9 +57,10 @@ public struct PIIModelDescriptor: Sendable, Equatable {
     )
 
     public func verify(in directory: URL) throws {
-        guard directory.standardizedFileURL.path == directory.resolvingSymlinksInPath().standardizedFileURL.path else {
-            throw TextPrivacyError.incompatibleModel
-        }
+        // Only the model folder itself: the app checks the folders between it and the app folder, and a link
+        // higher up, such as a home folder on another disk, is the Mac's own layout.
+        let type = try? FileManager.default.attributesOfItem(atPath: directory.standardizedFileURL.path)[.type] as? FileAttributeType
+        guard type != .typeSymbolicLink else { throw TextPrivacyError.incompatibleModel }
         for artifact in artifacts {
             try Task.checkCancellation()
             let file = directory.appendingPathComponent(artifact.filename)

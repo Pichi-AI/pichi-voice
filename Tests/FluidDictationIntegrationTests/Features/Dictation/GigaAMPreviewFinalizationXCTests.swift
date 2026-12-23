@@ -150,6 +150,7 @@ final class GigaAMPreviewFinalizationXCTests: XCTestCase {
                 XCTAssertEqual(alignment.words.map(\.start), output.words.map(\.start))
                 XCTAssertEqual(alignment.words.map(\.end), output.words.map(\.end))
                 XCTAssertEqual(alignment.words.first?.timingProvenance?.sourceWindowID, "ctc:0:16000")
+                XCTAssertEqual(final.wordTimings.map(\.start), output.words.map(\.start))
                 XCTAssertEqual(!alignment.featureFrames.isEmpty, GigaAMRuntime.encoderFeatureAPIAvailable)
                 let calls = await native.calls
                 XCTAssertEqual(calls.map(\.session), [lease, lease])
@@ -226,6 +227,10 @@ final class GigaAMPreviewFinalizationXCTests: XCTestCase {
         try await self.withProvider(output: self.transcript()) { provider, native, _ in
             _ = try await provider.transcribeStreaming([0.1])
             _ = try await provider.transcribeFinal([0.2])
+            // A transcribed file has no admission either, and keeps when its words were said.
+            let file = try await provider.transcribe([0.3])
+            XCTAssertEqual(file.wordTimings.map(\.text), ["Ёжик", "здесь."])
+            XCTAssertEqual(file.wordTimings.map(\.start), [0.08, 0.64])
             let calls = await native.calls
             XCTAssertTrue(calls.allSatisfy { $0.session == nil })
             let discarded = await native.discarded

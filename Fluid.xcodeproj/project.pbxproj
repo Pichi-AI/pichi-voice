@@ -820,6 +820,7 @@
 		AEC300000000000000000004 /* FluidAEC3Bridge in Frameworks */ = {isa = PBXBuildFile; productRef = AEC300000000000000000002 /* FluidAEC3Bridge */; };
 		AEC3B0000000000000000002 /* MeetingAEC3Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEC3B0000000000000000001 /* MeetingAEC3Tests.swift */; };
 		AEC3C0000000000000000002 /* WebRTCAEC3Notices in Resources */ = {isa = PBXBuildFile; fileRef = AEC3C0000000000000000001 /* WebRTCAEC3Notices */; };
+		A6E9700000000000000000A2 /* AgentPlugins in Resources */ = {isa = PBXBuildFile; fileRef = A6E9700000000000000000A1 /* AgentPlugins */; };
 		7C078DA52E3B386A00FB7CAC /* FluidAudio in Frameworks */ = {isa = PBXBuildFile; productRef = 7C078DA42E3B386A00FB7CAC /* FluidAudio */; };
 		7C3697892ED70F9C005874CE /* DynamicNotchKit in Frameworks */ = {isa = PBXBuildFile; productRef = 7C3697882ED70F9C005874CE /* DynamicNotchKit */; };
 		7C5AF14B2F15041600DE21B0 /* MediaRemoteAdapter in Frameworks */ = {isa = PBXBuildFile; productRef = 7C5AF14A2F15041600DE21B0 /* MediaRemoteAdapter */; };
@@ -1118,6 +1119,7 @@
 		D2A000000000000000000005 /* MeetingStage05SCKFrameAdapterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingStage05SCKFrameAdapterTests.swift; sourceTree = "<group>"; };
 		AEC3B0000000000000000001 /* MeetingAEC3Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingAEC3Tests.swift; sourceTree = "<group>"; };
 		AEC3C0000000000000000001 /* WebRTCAEC3Notices */ = {isa = PBXFileReference; lastKnownFileType = folder; name = WebRTCAEC3Notices; path = Vendor/WebRTCAudioProcessing/Notices; sourceTree = SOURCE_ROOT; };
+		A6E9700000000000000000A1 /* AgentPlugins */ = {isa = PBXFileReference; lastKnownFileType = folder; name = AgentPlugins; path = Integrations/AgentPlugins/PichiAgentPlugins; sourceTree = SOURCE_ROOT; };
 		CD120000000000000000000001 /* MeetingReferenceAttributionContractsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingReferenceAttributionContractsTests.swift; sourceTree = "<group>"; };
 		E5EC000000000000000000B1 /* MeetingVoiceProcessingProbeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingVoiceProcessingProbeTests.swift; sourceTree = "<group>"; };
 		E5EC000000000000000000C1 /* MeetingSCKPairedDiagnosticsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingSCKPairedDiagnosticsTests.swift; sourceTree = "<group>"; };
@@ -1160,6 +1162,12 @@
 				Services/FluidServe/FluidServeFileBoundary.swift,
 				Services/FluidServe/FluidServeMeetings.swift,
 				Services/FluidServe/FluidServeSkill.swift,
+				Services/FluidServe/PichiAgentAccess.swift,
+				Services/FluidServe/PichiAgentLibrary.swift,
+				Services/FluidServe/PichiAgentManifestScan.swift,
+				Services/FluidServe/PichiAgentRecords.swift,
+				Services/FluidServe/PichiAgentServer.swift,
+				Services/FluidServe/PichiAgentTools.swift,
 				Services/Meeting/PichiMeetingSummaryDocument.swift,
 				Services/Meeting/Backend/MeetingCanonicalEvidenceTypes.swift,
 				Services/Meeting/Backend/MeetingSpeakerAttribution.swift,
@@ -1280,6 +1288,7 @@
 				7C078D912E3B339200FB7CAC /* Sources/Fluid */,
 				F5E000000000000000000010 /* Sources/FluidVoiceCLI */,
 				AEC3C0000000000000000001 /* WebRTCAEC3Notices */,
+				A6E9700000000000000000A1 /* AgentPlugins */,
 				7CDB0A242F3C4D5600FB7CAD /* Tests */,
 				7CDB0A282F3C4D5600FB7CAD /* Frameworks */,
 			);
@@ -1709,6 +1718,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AEC3C0000000000000000002 /* WebRTCAEC3Notices in Resources */,
+				A6E9700000000000000000A2 /* AgentPlugins in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

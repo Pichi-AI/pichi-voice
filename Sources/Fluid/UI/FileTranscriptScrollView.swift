@@ -1,9 +1,19 @@
 import AppKit
 
+/// Pichi: as wide as its scroll view. A scroll bar that always shows stands in the margin of the text, as in `TranscriptPage`,
+/// and the text never learns of a narrower page: a new width breaks the lines of many hours anew and moves the reader.
+private final class FileTranscriptClipView: NSClipView {
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(NSSize(width: self.superview?.bounds.width ?? newSize.width, height: newSize.height))
+    }
+}
+
 final class FileTranscriptScrollView: NSScrollView {
-    private let transcriptView = NSTextView(frame: .zero)
+    /// Pichi: the text view shared by every transcript corrected in place. It is read-only until its owner turns correction on.
+    let transcriptView = DictionarySelectableTextView(frame: .zero)
     private var displayedID: UUID?
     private var displayedText: String?
+    private var displayedStyle: [NSAttributedString.Key: NSObject] = [:]
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -16,6 +26,7 @@ final class FileTranscriptScrollView: NSScrollView {
     }
 
     private func configure() {
+        self.contentView = FileTranscriptClipView()
         self.hasVerticalScroller = true
         self.useFluidScrollbarSize()
         self.autohidesScrollers = true
@@ -38,17 +49,24 @@ final class FileTranscriptScrollView: NSScrollView {
         self.transcriptView.defaultParagraphStyle = paragraph
         self.transcriptView.setAccessibilityLabel(AppLocalization.text("Transcript"))
         self.documentView = self.transcriptView
+        // It takes the height of a line on its way in, and grows upwards as long as this view does not know that text runs down.
+        self.transcriptView.setFrameOrigin(.zero)
     }
 
     func display(entryID: UUID, text: String, font: NSFont, color: NSColor, inset: CGFloat) {
-        if self.transcriptView.font != font { self.transcriptView.font = font }
-        if self.transcriptView.textColor != color { self.transcriptView.textColor = color }
         let insets = NSSize(width: inset, height: inset)
         if self.transcriptView.textContainerInset != insets { self.transcriptView.textContainerInset = insets }
-        guard self.displayedID != entryID || self.displayedText != text else { return }
+        let style: [NSAttributedString.Key: NSObject] = [
+            .font: font, .foregroundColor: color, .paragraphStyle: self.transcriptView.defaultParagraphStyle ?? .default,
+        ]
+        let isSameEntry = self.displayedID == entryID
+        guard !isSameEntry || self.displayedText != text || self.displayedStyle != style else { return }
         self.displayedID = entryID
         self.displayedText = text
-        self.transcriptView.string = text
+        self.displayedStyle = style
+        self.transcriptView.updateDisplayedText(NSAttributedString(string: text, attributes: style))
+        // A corrected transcript keeps the reader's place. Another one starts at its top.
+        guard !isSameEntry else { return }
         self.transcriptView.setSelectedRange(NSRange(location: 0, length: 0))
         self.contentView.scroll(to: .zero)
         self.reflectScrolledClipView(self.contentView)
