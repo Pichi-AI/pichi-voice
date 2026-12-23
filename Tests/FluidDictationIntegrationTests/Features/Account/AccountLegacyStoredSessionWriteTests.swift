@@ -236,6 +236,29 @@ final class AccountLegacyStoredSessionWriteTests: XCTestCase {
         XCTAssertTrue(self.restoration.isAllowed, "The save permits restoration again")
     }
 
+    /// The server answers a wrong password with 400 or 401, the codes of an ended session elsewhere.
+    func testARefusedPasswordIsNamedAndLeavesThePersonSignedOut() async throws {
+        for status in [400, 401] {
+            RefusedSignIn.status = status
+            let policy = URLSessionConfiguration.ephemeral
+            policy.protocolClasses = [RefusedSignIn.self]
+            let service = AccountSessionService(configuration: nil, browser: StoredSessionBrowser(),
+                transport: StoredSessionOIDC(), credentials: StoredSessionGrants(), lifecycle: StoredSessionLifecycle(),
+                restoration: AccountRestorationPolicy(), legacyConfiguration: Self.configuration,
+                legacyTransport: try LegacyAccountHTTPTransport(configuration: Self.configuration, sessionConfiguration: policy),
+                legacyCredentials: StoredSessionStore())
+            await service.signIn(email: "synthetic@example.invalid", password: "synthetic-wrong")
+            XCTAssertEqual(service.state, .signedOut, "\(status)")
+            let failure = try XCTUnwrap(service.presentationError)
+            let shown = [PichiInterfaceLanguage.english, .russian].map {
+                AppLocalization.text("account.error.\(failure.rawValue)", language: $0, bundle: .main)
+            }
+            XCTAssertEqual(shown, ["Wrong email or password. Check them and try again.",
+                                   "Неверная почта или пароль. Проверьте их и повторите попытку."], "\(status)")
+            await service.shutdown()
+        }
+    }
+
     /// An upload that meets no network leaves the session waiting for server validation.
     private func dropConnectivityDuringUpload() async throws {
         await self.transport.setOffline(true)
@@ -263,6 +286,20 @@ final class AccountLegacyStoredSessionWriteTests: XCTestCase {
         XCTAssertFalse(original.holdsSameSession(as: envelope(snapshot: StoredSessionTransport.snapshot(workspaceName: "Other"))))
         XCTAssertFalse(original.holdsSameSession(as: envelope(workspaceID: nil)))
     }
+}
+
+/// Answers every request of one URLSession with a refusal, without opening a socket.
+private nonisolated final class RefusedSignIn: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var status = 401
+    override static func canInit(with request: URLRequest) -> Bool { true }
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let url = request.url, let answer = HTTPURLResponse(url: url, statusCode: Self.status, httpVersion: "HTTP/1.1", headerFields: nil) else { return }
+        client?.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data("{}".utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }
 
 private actor StoredSessionTransport: LegacyAccountTransporting {

@@ -24,7 +24,7 @@ final class AppLocalizationPresentationTests: XCTestCase {
             .invalidState, .invalidToken, .invalidAccount, .invalidConfiguration, .invalidResponse,
             .credentialsUnavailable, .networkUnavailable, .reauthenticationRequired, .permissionDenied,
             .workspaceUnavailable, .staleOperation, .revocationUnavailable, .previousAccountReturned,
-            .captchaRequired, .browserLoginRequired, .rateLimited]
+            .captchaRequired, .browserLoginRequired, .rateLimited, .credentialsRejected]
         let availability: [PichiCloudPublicationAvailability] = [.unconfigured, .signedOut, .profileUnavailable,
             .ready, .pausing, .paused, .protectedDataUnavailable, .transportUnavailable, .storageUnavailable]
         var keys = errors.map { "account.error.\($0.rawValue)" }

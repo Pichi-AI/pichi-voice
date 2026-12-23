@@ -131,7 +131,7 @@ struct CommandModeView: View {
             }
             .onChange(of: isWide) { _, _ in self.compactHistoryPresented = false }
         }
-        .background(self.theme.palette.windowBackground)
+        .background(self.theme.palette.contentBackground)
         .clipped()
         .onFluidPagePresented { self.updatePresentationActivity(self.isActive) }
         .onDisappear {

@@ -271,11 +271,8 @@ settings = snippet('Sources/Fluid/ContentView.swift',
 for family in [main, settings]:
     assert 'MainSidebarLabel(' in family and 'isSelected: isSelected' in family
     assert '.buttonStyle(MainSidebarButtonStyle(isSelected: isSelected))' in family
-# The sidebar and title bar sit on the parent's window material, as macOS draws its own sidebars. The
-# translucent form follows the wallpaper and needs native screenshots. Under Reduce Transparency it is one
-# opaque grey per appearance: NativeSidebarContrastTests checks the shipped and example brands against it.
-assert content.count('MainWindowChromeBackground(reduceTransparency: self.accessibilityReduceTransparency)\n'
-                     '                            .ignoresSafeArea()') == 1
+# The sidebar and the title bar are one solid surface of the palette, against which the row inks are validated.
+assert content.count('self.theme.palette.sidebarBackground.ignoresSafeArea()') == 1
 hover = snippet('Sources/Fluid/ContentView.swift',
     'extension View {\n    func sidebarOptionHover(', 'private struct AccessibilitySettingsFloatingGuideView:')
 with Path(sys.argv[1]).open('a') as output:

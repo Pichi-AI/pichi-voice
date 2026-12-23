@@ -212,7 +212,7 @@ struct ChangelogReleaseCard: View {
                                 .lineLimit(2)
 
                             if self.isLatest {
-                                Text("Latest")
+                                Text(AppLocalization.text("release.latest", defaultValue: "Latest"))
                                     .font(self.theme.typography.badge)
                                     .foregroundStyle(self.theme.palette.accentText)
                                     .padding(.horizontal, 8)

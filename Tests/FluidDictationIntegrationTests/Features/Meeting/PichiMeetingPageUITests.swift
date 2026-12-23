@@ -155,6 +155,10 @@ final class PichiMeetingPageUITests: XCTestCase {
         XCTAssertTrue(opened, "The completed meeting's transcript is shown instead of the list\n\(host.dump())")
         XCTAssertNil(model.route, "The page clears the route it handled")
         XCTAssertEqual(notes.sessionID, fixture.planning.id, "Notes follow the open meeting")
+        let card = PichiMeetingUIHost(AppTheme.light.palette.contentBackground, size: NSSize(width: 40, height: 40))
+        defer { card.close() }
+        await card.settle(timeout: 0.2)
+        XCTAssertEqual(try host.rgb(at: NSPoint(x: 6, y: 6)), try card.rgb(at: NSPoint(x: 6, y: 6)), "The meeting has its page's color")
 
         // Command-[ is the header's Back.
         XCTAssertTrue(host.keyEquivalent("[", keyCode: 33), "The header handles Command-[")

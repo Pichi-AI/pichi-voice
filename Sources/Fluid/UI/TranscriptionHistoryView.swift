@@ -308,7 +308,7 @@ struct TranscriptionHistoryView: View {
                         HStack(spacing: 8) {
                             HistoryAppIcon(appName: entry.appName)
                             Spacer(minLength: 4)
-                            Text(self.relativeDate(entry.timestamp))
+                            Text(AppLocalization.relativeTime(entry.timestamp, locale: self.interfaceLocale))
                                 .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
                         }
                         .padding(.trailing, 36)
@@ -718,13 +718,6 @@ struct TranscriptionHistoryView: View {
             .menuIndicator(.hidden)
             .fluidGlassAction(circular: true)
             .accessibilityLabel(AppLocalization.text("Dictation actions"))
-    }
-
-    private func relativeDate(_ date: Date) -> String {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        formatter.locale = self.interfaceLocale
-        return formatter.localizedString(for: date, relativeTo: Date())
     }
 
     private func metadataItem(icon: String, label: String, value: String) -> some View {
