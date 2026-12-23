@@ -41,6 +41,7 @@ Steps 2 and 3 belong in one release: step 2 brings the parent's new look and ste
 | `32108abfa`, `0d1d34b0b` | Tests of the account page and of the correction window |
 | `d4e7444b2` | The window that shares a slide of the year speaks the interface language |
 | `35299f367`, `e5d25a2fc`, `3cd264414`, `3f1e464a7` | Pages open with less work: a dictionary row with one spelling is drawn once, and answers that have not changed no longer redraw the pages behind the open one |
+| `aa5022270` | A finished row of the meeting list says again how long the meeting was and how many people spoke. A commit of its own, so it can be taken back alone (section 11) |
 
 ## 3. Owner decisions
 
@@ -218,6 +219,8 @@ Each result belongs to its revision.
 | `3f1e464a7` | The 24 classes that use the calendar, the recording indicator or a visit to Home, 515 tests | 510 passed, 5 skipped |
 | `3f1e464a7` | The six probes whose sources these corrections touch: onboarding, capture feedback and admission, settings backup, Local API lease, typing focus | Passed |
 | `3f1e464a7` against `main` at `560e6e63a` | The same measurement with the smaller data after the four corrections of section 2, one run each, one after the other | No page opens slower than on `main` now. Home 126 ms (`main` 207), the meetings 103 (126), files 82 (92), the dictionary 84 (80), the history 97 (109), statistics 210 (236), models 187 (239), settings 114 (126), one meeting 363 (415), back to the list 129 (155) |
+| `aa5022270` | The classes of the meeting list, of the calendar above it and of the speakers a reader sees, 28 tests | Passed. Without the change the new test of the page fails, as it should |
+| `aa5022270` | 46 pictures with invented data, in Russian, light and dark: the main window at 1180 x 780 on every page, an open meeting and its summary, the parts of Speech & AI, four parts of Settings | Looked at one by one, nothing to correct |
 
 ## 9. Independent review
 
