@@ -59,6 +59,7 @@ final class DictionaryVoiceSpellingLearner {
             let id = UUID()
             let window = self.window
             let task = Task { @MainActor [weak self] in
+                async let lookup: Void = DictionaryAudioLearningService.prepareSpellingLookup()
                 do { try await Task.sleep(for: window) } catch { return }
                 // Keep learned-rule writes outside an active capture.
                 for _ in 0..<30 {
@@ -66,9 +67,7 @@ final class DictionaryVoiceSpellingLearner {
                     if self.canWrite() { break }
                     do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 }
-                if spelling.spelling.utf8.contains(where: { (65...90).contains($0) || (97...122).contains($0) }) {
-                    await DictionaryAudioLearningService.prepareSpellingLookup()
-                }
+                await lookup
                 guard !Task.isCancelled else { return }
                 self?.commit(id)
             }

@@ -3,8 +3,11 @@ import NaturalLanguage
 import PichiRussianMorphology
 
 extension DictionaryAudioLearningService {
+    /// The first look at a word loads the language data of macOS, about 0.1 s. It is not for the main thread.
     @concurrent static func prepareSpellingLookup() async {
-        DictionaryKnownWords.prepare()
+        async let latin: Void = DictionaryKnownWords.latinIsLoaded
+        async let cyrillic: Void = DictionaryKnownWords.cyrillicIsLoaded
+        _ = await (latin, cyrillic)
     }
 
     struct CorrectionTarget {
@@ -62,7 +65,7 @@ extension DictionaryAudioLearningService {
     }
 }
 
-/// Word lists of macOS and the Russian lexicon of the application. They load once on a worker.
+/// Word lists of macOS and the Russian lexicon of the application. What has to be loaded is loaded once, on a worker.
 nonisolated enum DictionaryKnownWords {
     enum Script { case cyrillic, latin, other }
 
@@ -72,31 +75,12 @@ nonisolated enum DictionaryKnownWords {
         return letters.allSatisfy { (97...122).contains($0.value) } ? .latin : .other
     }
 
-    /// The case of the list tells names from ordinary words. Sorted hashes take 2 MB, the words themselves took 25.
-    private static let english: [UInt64] = {
-        guard let list = try? Data(contentsOf: URL(fileURLWithPath: "/usr/share/dict/words"), options: .mappedIfSafe) else { return [] }
-        return list.withUnsafeBytes { bytes in
-            var result: [UInt64] = [], hash = Self.emptyHash
-            for byte in bytes {
-                if byte == 10 {
-                    result.append(hash)
-                    hash = Self.emptyHash
-                } else { hash = Self.hash(hash, byte) }
-            }
-            return result.sorted()
-        }
-    }()
-    private static let emptyHash: UInt64 = 14_695_981_039_346_656_037
-    private static func hash(_ hash: UInt64, _ byte: UInt8) -> UInt64 { (hash ^ UInt64(byte)) &* 1_099_511_628_211 }
+    /// The words of macOS, one per line. Their case tells names from ordinary words. The file is searched where it
+    /// lies, about 2 ms a word: in memory the words would take 25 MB for good.
+    private static let english = try? Data(contentsOf: URL(fileURLWithPath: "/usr/share/dict/words"), options: .alwaysMapped)
 
     private static func isListed(_ word: String) -> Bool {
-        let wanted = word.utf8.reduce(self.emptyHash, self.hash)
-        var low = 0, high = self.english.count
-        while low < high {
-            let middle = (low + high) / 2
-            if self.english[middle] < wanted { low = middle + 1 } else { high = middle }
-        }
-        return low < self.english.count && self.english[low] == wanted
+        self.english?.range(of: Data("\n\(word)\n".utf8)) != nil
     }
 
     private static let vocabulary = NLEmbedding.wordEmbedding(for: .english)
@@ -106,10 +90,9 @@ nonisolated enum DictionaryKnownWords {
         return Set((calendar.weekdaySymbols + calendar.monthSymbols).map { $0.lowercased() })
     }()
 
-    static func prepare() {
-        _ = self.knows("word", names: true)
-        _ = self.calendarNames
-    }
+    /// Only an unknown word asks every list.
+    static let latinIsLoaded: Void = { _ = DictionaryKnownWords.knows("zzqxj", names: true) }()
+    static let cyrillicIsLoaded: Void = { _ = DictionaryKnownWords.knows("ъъщ", names: true) }()
 
     /// A base form exists only for a word the system knows: "files" has "file", "Маше" has "Маша".
     private static func lemma(_ word: String, _ language: NLLanguage) -> String? {
@@ -126,8 +109,8 @@ nonisolated enum DictionaryKnownWords {
             do { if try SensitiveDictionaryMorphologySnapshot().forms(for: word) != nil { return true } } catch { return nil }
             return names && self.lemma(word, .russian) != nil
         case .latin:
-            guard !self.english.isEmpty else { return nil }
-            if self.isListed(word) || self.calendarNames.contains(word) || self.vocabulary?.contains(word) == true { return true }
+            guard self.english != nil else { return nil }
+            if self.calendarNames.contains(word) || self.vocabulary?.contains(word) == true || self.isListed(word) { return true }
             guard let base = self.lemma(word, .english) else { return names && self.isListed(word.capitalized) }
             return names || base.first?.isLowercase == true
         case .other: return nil
