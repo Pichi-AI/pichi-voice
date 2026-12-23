@@ -20,7 +20,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         guard !self.restartInProgress else { return }
         self.restartInProgress = true
         Task { @MainActor in
-            await MeetingHistorySnapshot.finishSavingTitles()
+            await MeetingHistorySnapshot.finishSavingEdits()
             await AppServices.shared.meetingNotes?.flushAndWait()
             await SimpleUpdater.shared.shutdownForTermination()
             await TranscriptionHistoryStore.shared.finishPendingWrites()
@@ -152,7 +152,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         self.applyMainWindowRestorability()
         if Self.restartPrepared { return .terminateNow }
         Task { @MainActor in
-            await QuitStep.run("titles", limit: nil) { await MeetingHistorySnapshot.finishSavingTitles() }
+            await QuitStep.run("edits", limit: nil) { await MeetingHistorySnapshot.finishSavingEdits() }
             await QuitStep.run("notes", limit: nil) { await AppServices.shared.meetingNotes?.flushAndWait() }
             await QuitStep.run("updater", limit: nil) { await SimpleUpdater.shared.shutdownForTermination() }
             await QuitStep.run("history", limit: nil) { await TranscriptionHistoryStore.shared.finishPendingWrites() }

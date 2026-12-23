@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "pichi-records": {
+      "command": "/Applications/Pichi Voice.app/Contents/Helpers/pichivoice",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

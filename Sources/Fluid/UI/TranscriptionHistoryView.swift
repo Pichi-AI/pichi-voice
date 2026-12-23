@@ -110,6 +110,8 @@ struct TranscriptionHistoryView: View {
                 Group {
                     if let entry = self.selectedEntry {
                         self.entryDetailView(entry)
+                            .searched(for: self.projection.searchQuery, in: entry.id, opened: AppSearchService.shared.openedResults,
+                                      elsewhere: { AppSearchService.shared.takeWords(thatOpened: .history(entry.id)) })
                     } else {
                         self.noSelectionView
                     }
@@ -577,8 +579,17 @@ struct TranscriptionHistoryView: View {
     // MARK: - Entry Detail View
 
     private func entryDetailView(_ entry: TranscriptionHistoryEntry) -> some View {
+        VStack(spacing: 0) {
+            self.entryDetailText(entry)
+            if self.projection.audioEntryID == entry.id {
+                HistoryInlineAudioView(playback: self.projection.playback) { self.projection.audioEntryID = nil }
+            }
+        }
+    }
+
+    private func entryDetailText(_ entry: TranscriptionHistoryEntry) -> some View {
         let spacing = self.theme.metrics.spacing
-        return ScrollView {
+        return TranscriptPage {
             VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: spacing.lg) {
@@ -595,10 +606,6 @@ struct TranscriptionHistoryView: View {
                             FlowLayout(spacing: spacing.sm) { self.detailButtons(entry, compact: true) }
                         }
                     }
-                }
-                if self.projection.audioEntryID == entry.id {
-                    HistoryInlineAudioView(entry: entry)
-                        .id(entry.id)
                 }
                 if let error = entry.aiProcessingError {
                     FluidSettingsGroup {
@@ -619,7 +626,7 @@ struct TranscriptionHistoryView: View {
                         }
                     }
                 }
-                HistoryTextComparisonView(entry: entry, copy: self.copyToClipboard)
+                HistoryTextComparisonView(entry: entry, copy: self.copyToClipboard, sound: { self.sound(of: $0, in: entry) })
                     .id(entry.id)
                 FluidSettingsGroup(title: "Processing") {
                     FluidSettingsBlock {
@@ -652,7 +659,6 @@ struct TranscriptionHistoryView: View {
                     }
                 }
             }
-            .fluidPageContent()
         }
     }
 
@@ -695,11 +701,12 @@ struct TranscriptionHistoryView: View {
             .accessibilityLabel(isCopied ? "Copied" : "Copy text")
             .disabled(entry.clipboardText == nil)
         if self.hasAudio(entry) {
-            Button(self.projection.audioEntryID == entry.id ? "Close audio" : "Audio") {
-                guard self.projection.isVisible else { return }
-                self.projection.audioEntryID = self.projection.audioEntryID == entry.id ? nil : entry.id
+            // The same word while the player is open: a longer one can wrap this row and move the text that was clicked.
+            Button("Audio") {
+                if self.projection.audioEntryID == entry.id { self.projection.audioEntryID = nil } else { self.projection.openAudio(entry) }
             }
             .fluidAction()
+            .accessibilityLabel(AppLocalization.text(self.projection.audioEntryID == entry.id ? "Close audio" : "Audio"))
         }
         Menu { self.entryActions(entry) } label: { Image(systemName: "ellipsis") }
             .menuIndicator(.hidden)
@@ -775,6 +782,18 @@ struct TranscriptionHistoryView: View {
     private func hasAudio(_ entry: TranscriptionHistoryEntry) -> Bool {
         guard let audio = entry.audio else { return false }
         return self.projection.availableAudioFiles.contains(audio.fileName)
+    }
+
+    /// A click on a word of either text plays the recording from there.
+    private func sound(of text: String, in entry: TranscriptionHistoryEntry) -> TranscriptSound? {
+        guard let audio = entry.audio, self.hasAudio(entry) else { return nil }
+        return TranscriptSound(
+            self.projection.playback,
+            times: { TranscriptWordTimes(text, stored: audio.wordTimes, for: entry.rawText,
+                                          during: 0...max(0, Double(audio.durationMilliseconds) / 1000)) },
+            isOpen: { self.projection.audioEntryID == entry.id },
+            open: { self.projection.openAudio(entry) }, close: { self.projection.audioEntryID = nil }
+        )
     }
 
     private func recordingDurationText(for entry: TranscriptionHistoryEntry) -> String {

@@ -6285,11 +6285,7 @@ extension DictationE2ETests {
         let beforeEcho = map.text
         let repeated = try XCTUnwrap(DictionaryCorrectionReplacementPlan(sourceText: beforeEcho,
             range: (beforeEcho as NSString).range(of: "baad"), replacement: "Good"))
-        let stale = AutomaticDictionaryCorrectionDetector.textChange(before: repeated.text, after: beforeEcho)
-        XCTAssertFalse(repeated.confirmsAppliedText(beforeEcho, differenceFromExpected: stale?.oldRange))
         let edited = repeated.text.replacingOccurrences(of: "alpha", with: "better")
-        let change = AutomaticDictionaryCorrectionDetector.textChange(before: repeated.text, after: edited)
-        XCTAssertTrue(repeated.confirmsAppliedText(edited, differenceFromExpected: change?.oldRange))
         for range in repeated.ranges.reversed() { XCTAssertTrue(map.replace(range: range, replacement: repeated.replacement)) }
         let next = try XCTUnwrap(AutomaticDictionaryCorrectionDetector.candidate(before: map.text, after: edited,
             insertedRange: NSRange(location: 0, length: map.text.utf16.count)))
@@ -6297,9 +6293,6 @@ extension DictationE2ETests {
         XCTAssertEqual(map.originalRange(for: try XCTUnwrap(next.sourceUTF16Range)), (original as NSString).range(of: "alpha"))
         XCTAssertTrue(map.replace(range: try XCTUnwrap(next.sourceUTF16Range), replacement: next.correctedText))
         XCTAssertEqual(map.originalRange(for: (map.text as NSString).range(of: "gamma")), (original as NSString).range(of: "gamma"))
-        let rejectedWriteEdit = beforeEcho.replacingOccurrences(of: "alpha", with: "better")
-        let rejected = AutomaticDictionaryCorrectionDetector.textChange(before: repeated.text, after: rejectedWriteEdit)
-        XCTAssertFalse(repeated.confirmsAppliedText(rejectedWriteEdit, differenceFromExpected: rejected?.oldRange))
     }
 
     func testCorrectionOverlayShowsAllCorrectionsAndDismissesOnlyChosenRow() {
@@ -6591,34 +6584,46 @@ extension DictationE2ETests {
         let plan = try XCTUnwrap(DictionaryCorrectionReplacementPlan(sourceText: edited, range: match, replacement: candidate.correctedText, scope: currentScope))
         var editorValue = edited
         let selection = NSRange(location: edited.utf16.count, length: 0)
-        XCTAssertNotNil(plan.mappedRange(selection))
-        XCTAssertTrue(DictionaryCorrectionReplacementPlan.dispatchReplacement(isCurrent: { editorValue == edited },
-            writeSelectedText: nil, writeValue: { editorValue = plan.text; return true }))
+        XCTAssertEqual(plan.writeOnce(scope: currentScope,
+            before: selection,
+            after: try XCTUnwrap(plan.mappedRange(selection)),
+            access: (canSelect: false, canSetValue: true),
+            read: { .init(value: editorValue, selection: selection) },
+            select: { _ in true },
+            send: { text, isSelected in XCTAssertFalse(isSelected); editorValue = text; return true }), .sent)
         XCTAssertEqual(editorValue, prefix + dictated.replacingOccurrences(of: "White Label", with: "Whitelabel"))
-        XCTAssertTrue(plan.confirmsAppliedText(editorValue, differenceFromExpected: nil))
         XCTAssertFalse(editorValue.contains("White Label"))
     }
 
-    func testRepeatWriteFallbackDoesNotOverwriteNewInputOrDuplicateUncertainWrite() {
-        var current = true, writes = 0
-        XCTAssertFalse(DictionaryCorrectionReplacementPlan.dispatchReplacement(isCurrent: { current },
-            writeSelectedText: { current = false; return false }, writeValue: { writes += 1; return true }))
-        XCTAssertEqual(writes, 0)
-        current = true
-        XCTAssertTrue(DictionaryCorrectionReplacementPlan.dispatchReplacement(isCurrent: { current },
-            writeSelectedText: { true }, writeValue: { writes += 1; return true }))
-        XCTAssertEqual(writes, 0)
-        // A timeout can leave cached AX text unchanged. An attempted selected
-        // write must never be followed by a second full-value dispatch.
-        XCTAssertFalse(DictionaryCorrectionReplacementPlan.dispatchReplacement(isCurrent: { current },
-            writeSelectedText: { false }, writeValue: { writes += 1; return true }))
-        XCTAssertEqual(writes, 0)
-        XCTAssertTrue(DictionaryCorrectionReplacementPlan.dispatchReplacement(isCurrent: { current },
-            writeSelectedText: nil, writeValue: { writes += 1; return true }))
-        XCTAssertEqual(writes, 1)
-        XCTAssertFalse(DictionaryCorrectionReplacementPlan.dispatchReplacement(isCurrent: { false },
-            writeSelectedText: { XCTFail("Target moved"); return true }, writeValue: { XCTFail("Target moved"); return true }))
-        XCTAssertFalse(DictionaryCorrectionReplacementPlan.dispatchReplacement(isCurrent: { true }, writeSelectedText: nil, writeValue: nil))
+    func testARepeatIsWrittenOnceAndNeverOverNewInput() throws {
+        let text = "Good, baad.", caret = NSRange(location: 4, length: 0), scope = NSRange(location: 0, length: text.utf16.count)
+        let plan = try XCTUnwrap(DictionaryCorrectionReplacementPlan(sourceText: text, range: (text as NSString).range(of: "baad"), replacement: "Good"))
+        var value = text, selection = caret, writes: [Bool] = [], typesDuringSelection = false
+        func write(select: Bool, set: Bool, answer: Bool = true) -> DictionaryCorrectionWrite {
+            plan.writeOnce(scope: scope, before: caret, after: caret, access: (select, set), read: {
+                .init(value: value, selection: selection)
+            }, select: { range in
+                selection = range
+                if typesDuringSelection { value += " New" }
+                return true
+            }, send: { _, isSelected in writes.append(isSelected); return answer })
+        }
+        typesDuringSelection = true
+        XCTAssertEqual(write(select: true, set: true), .unsent)
+        XCTAssertEqual(writes, [])
+        typesDuringSelection = false
+        value = text
+        selection = caret
+        // A refused or unconfirmed selected write is never followed by a second, whole one.
+        XCTAssertEqual(write(select: true, set: true, answer: false), .refused)
+        XCTAssertEqual(writes, [true])
+        XCTAssertEqual(selection, caret)
+        XCTAssertEqual(write(select: false, set: true), .sent)
+        XCTAssertEqual(writes, [true, false])
+        value += " New"
+        XCTAssertEqual(write(select: true, set: true), .unsent)
+        XCTAssertEqual(write(select: false, set: false), .refused)
+        XCTAssertEqual(writes, [true, false])
     }
 
     func testWhiteLabelHistoryPlanReplacesExactOccurrencesAndPreservesOtherSpellings() throws {

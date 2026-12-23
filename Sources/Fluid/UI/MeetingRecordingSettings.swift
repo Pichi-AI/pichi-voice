@@ -499,16 +499,7 @@ struct MeetingRecordingSettings: View {
     }
 
     private var integrationSettings: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
-            MeetingCalendarSettings()
-
-            MeetingAgentIntegrations()
-
-            Label("A meeting an agent reads is sent to that agent.", systemImage: "lock.fill")
-                .fluidText(.label)
-                .foregroundStyle(self.theme.look.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        MeetingCalendarSettings()
     }
 
     @ViewBuilder

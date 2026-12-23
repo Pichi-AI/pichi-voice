@@ -1336,7 +1336,8 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             text: text,
             confidence: result.confidence,
             parakeetProcessingDurationMilliseconds: Self.parakeetProcessingMilliseconds(for: result),
-            dictionaryLearningAlignment: alignment
+            dictionaryLearningAlignment: alignment,
+            wordTimings: Self.makeWordTimings(from: result.tokenTimings ?? [])
         )
     }
 
@@ -1616,7 +1617,8 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                         text: result.text,
                         confidence: result.confidence,
                         parakeetProcessingDurationMilliseconds: Self.parakeetProcessingMilliseconds(for: result),
-                        dictionaryLearningAlignment: self.learningAlignment(for: result)
+                        dictionaryLearningAlignment: self.learningAlignment(for: result),
+                        wordTimings: Self.makeWordTimings(from: result.tokenTimings ?? [])
                     ),
                     result.tokenTimings,
                     textMayBeCorrected
@@ -1669,7 +1671,8 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                     text: corrected,
                     confidence: result.confidence,
                     parakeetProcessingDurationMilliseconds: Self.parakeetProcessingMilliseconds(for: result),
-                    dictionaryLearningAlignment: alignment
+                    dictionaryLearningAlignment: alignment,
+                    wordTimings: Self.makeWordTimings(from: result.tokenTimings ?? [])
                 ),
                 result.tokenTimings,
                 textMayBeCorrected

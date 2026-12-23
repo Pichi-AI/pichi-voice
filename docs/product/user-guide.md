@@ -17,6 +17,8 @@ The current Mac package targets Apple Silicon and macOS 15 or later. Mobile buil
 
 Use the personal dictionary for names and terminology. Review learned corrections. Optional text enhancement uses the local or cloud provider you choose.
 
+Correct a misrecognized name or term right in the field that received the dictation. Pichi Voice saves the word to the personal dictionary, corrects the same word elsewhere in that dictation and shows each correction as one line in a small window. The arrow in the line undoes the save and puts the words in the text back; the book opens the dictionary. If the dictionary already has the word, the new spelling is added to it. An automatic replacement for later dictations is created only when the recognized spelling is not a known word and sounds close to the correction. Otherwise only the word is saved, and the window says so. The window appears once the word is finished: you moved the cursor away, typed a punctuation mark, sent the message or paused. A word or first name that you replaced with one of another meaning ("Tuesday" for "Monday"), or gave another ending, changes only where you corrected it. In formatted editors on web pages, and when you start the next dictation at once, the app leaves the other places alone and warns about it.
+
 While correction tracking is active, editing dictated text in its destination field also updates that dictation's History entry. History marks your edits separately from actual dictionary substitutions. Choose **Use model version** beside a substitution to restore only that occurrence to the original recognized wording.
 
 Rejecting a substitution provides negative feedback without deleting the dictionary word or its good pronunciation samples. History reports whether the negative example was saved. Acoustic feedback needs available matching evidence; text-rule feedback prevents the rejected spelling from triggering that rule again. Older entries without recorded substitution details cannot show this origin.
@@ -28,6 +30,12 @@ Start a recording from Recordings. Grant screen/system-audio access for computer
 In **Settings > Pichi Meet**, open **Automation & storage** to choose whether Pichi follows the microphone in a supported call. The setting is on by default and takes effect at the start of each recording. When Pichi detects that you muted yourself in the call, it pauses recording your voice and continues recording computer audio. When you unmute in the call, recording your voice resumes. If you also muted the microphone in Pichi, turn it back on there. Call detection needs Accessibility permission and depends on the conferencing client.
 
 After Stop, review the saved transcript and speaker labels. Processing may refine results after capture stops. Correct participant labels and check generated summaries before sharing.
+
+Click a word to listen from it: the recording plays, and its player opens at the bottom of the page. History does the same while the audio of a dictation is saved, and a file transcript while the file you transcribed can be found and is unchanged. **Approximate place** in the player means that the time of this word is not known, as in entries from an older version, and the sound begins near it. While you dictate or record a meeting, a click only chooses the word, and a recording that was playing pauses, because the microphone would hear it. The buttons of the player and **Audio** still work then. Words you searched for are marked in the text, which opens at the first of them.
+
+To correct the text, double-click a word or drag across a phrase, type the right one and press Return. Escape or the cross keeps the text as it was. History and file transcripts are corrected the same way. To copy a piece without correcting it, click where it begins and Shift-click where it ends, or click a paragraph three times, then press Command-C.
+
+Without a pointer, press Tab to reach a paragraph and choose a word with the arrow keys. Space listens from it and pauses. Return corrects it. Hold Shift with the arrow keys for a phrase.
 
 ## In-person recording on iPhone and iPad
 

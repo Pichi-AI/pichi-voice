@@ -80,9 +80,10 @@ final class OwnWindowDictationTests: XCTestCase {
         menu.performActionForItem(at: 0)
         await title.settle(timeout: 2) { title.textView(showing: "Weekly", editable: true) != nil }
 
-        let paragraph = PichiMeetingUIHost(MeetingTranscriptTextEditor(text: "First words", onSave: { _ in nil }, onCancel: {}), size: size)
+        let paragraph = PichiMeetingUIHost(CorrectableTranscriptText(text: "First words", identity: "first", status: .constant(nil)) { _, _ in nil }, size: size)
         defer { paragraph.close() }
-        await paragraph.settle(timeout: 0.5)
+        await paragraph.settle(timeout: 2) { paragraph.transcript(showing: "First words") != nil }
+        _ = try await paragraph.openCorrection(of: "First", in: try XCTUnwrap(paragraph.transcript(showing: "First words"), paragraph.dump()))
 
         let actions = MeetingHomeActions(
             openMeeting: { _ in }, startRecording: {}, retry: { _ in }, revealAudio: { _ in }, exportAudio: { _ in },
@@ -95,7 +96,7 @@ final class OwnWindowDictationTests: XCTestCase {
         defer { search.close() }
         await search.settle(timeout: 0.5)
 
-        for (host, text) in [(title, "Weekly"), (paragraph, "First words"), (search, "")] {
+        for (host, text) in [(title, "Weekly"), (paragraph, "First"), (search, "")] {
             let editor = try self.editor(showing: text, in: host)
             editor.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
             XCTAssertNil(DictationTextTarget.deliver(" spoken", recordingFocus: self.focus, window: host.window) { _ in true })

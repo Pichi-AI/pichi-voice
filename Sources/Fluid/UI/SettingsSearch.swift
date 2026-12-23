@@ -68,6 +68,8 @@ enum SettingsSearchTarget: Hashable {
     case bottomOffset
     case meetingOverlay
 
+    case agents
+
     case dataAndDiagnostics
     case backupAndRestore
     case audioStorage
@@ -137,6 +139,9 @@ enum SettingsSearchTarget: Hashable {
              .meetingOverlay:
             return .overlay
 
+        case .agents:
+            return .agents
+
         case .dataAndDiagnostics, .backupAndRestore, .debugLogs:
             return .dataAndDiagnostics
 
@@ -157,6 +162,7 @@ extension SettingsSection {
         case .notifications: return .notifications
         case .audio: return .audio
         case .overlay: return .overlay
+        case .agents: return .agents
         case .dataAndDiagnostics: return .dataAndDiagnostics
         case .experimental: return .experimental
         }
@@ -436,6 +442,11 @@ enum SettingsSearchIndex {
         .init(target: .bottomOffset, title: "Bottom Offset", terms: ["distance from bottom screen pixels position"]),
         .init(target: .meetingOverlay, title: "Meeting Overlay", terms: ["FluidMeet pill captions recording indicator", AppBrand.text("FluidMeet"), "Pill", "Captions"]),
 
+        .init(
+            target: .agents,
+            title: "AI Agents",
+            terms: ["MCP server Claude Codex ChatGPT Cursor assistant integration skill connect share access read meetings transcriptions dictations"]
+        ),
         .init(
             target: .dataAndDiagnostics,
             title: "Data & Diagnostics",

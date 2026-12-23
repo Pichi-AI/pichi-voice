@@ -162,6 +162,8 @@ final class FluidPopupController {
             // Only the window limits it, so a tall form still shows its buttons in a small window.
             size = NSSize(width: min(content.width, page.width - 16), height: min(content.height, page.height - 16))
         }
+        // Pichi: a window on a small screen is smaller than the shared size, and the pop-up stays inside it.
+        size = NSSize(width: min(size.width, page.width), height: min(size.height, page.height))
         return NSRect(
             x: (page.midX - size.width / 2).rounded(),
             y: (page.midY - size.height / 2).rounded(),

@@ -4,19 +4,24 @@ import SwiftUI
 struct MeetingSegmentAudioPlayer: View {
     let playback: MeetingSegmentPlayback
     let isLoading: Bool
+    /// Pichi: the bar below a transcript has the width for the slider beside the buttons.
+    let isOneLine: Bool
     @ObservedObject private var progress: MeetingPlaybackProgress
     @Environment(\.theme) private var theme
     @State private var isScrubbing = false
     @State private var scrubPosition: Double = 0
 
-    init(playback: MeetingSegmentPlayback, isLoading: Bool) {
+    init(playback: MeetingSegmentPlayback, isLoading: Bool, isOneLine: Bool = false) {
         self.playback = playback
         self.isLoading = isLoading
+        self.isOneLine = isOneLine
         self.progress = playback.progress
     }
 
     var body: some View {
-        VStack(spacing: self.theme.metrics.spacing.sm) {
+        let arrangement = self.isOneLine ? AnyLayout(HStackLayout(spacing: self.theme.metrics.spacing.lg))
+            : AnyLayout(VStackLayout(spacing: self.theme.metrics.spacing.sm))
+        arrangement {
             HStack(spacing: self.theme.metrics.spacing.sm) {
                 FluidGlassControlGroup {
                     HStack(spacing: self.theme.metrics.spacing.sm) {
@@ -45,6 +50,7 @@ struct MeetingSegmentAudioPlayer: View {
                     .fixedSize()
                     .accessibilityLabel(AppLocalization.text("Playback time"))
             }
+            .fixedSize(horizontal: self.isOneLine, vertical: false)
             Slider(
                 value: Binding(
                     get: { self.isScrubbing ? self.scrubPosition : self.progress.elapsed },

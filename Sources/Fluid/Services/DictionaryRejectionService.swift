@@ -33,6 +33,24 @@ final class DictionaryTextRejectionStore {
         return true
     }
 
+    /// Explicit training alone can withdraw a veto. Persistence, import, and
+    /// automatic recognition never imply consent for a text replacement.
+    @discardableResult
+    func confirm(_ entry: SettingsStore.CustomDictionaryEntry, spellings: [String]) -> Bool {
+        let saved = Set(entry.triggers.map(DictionaryCorrectionEditPolicy.feedbackIdentity))
+        let confirmed = saved.intersection(spellings.map(DictionaryCorrectionEditPolicy.feedbackIdentity))
+        guard !confirmed.isEmpty else { return false }
+        var entries = self.load()
+        let before = entries.count
+        entries.removeAll { item in
+            item.entryID == entry.id && item.label == entry.replacement &&
+                confirmed.contains(DictionaryCorrectionEditPolicy.feedbackIdentity(item.heard))
+        }
+        guard entries.count != before, let data = try? JSONEncoder().encode(entries) else { return false }
+        self.defaults.set(data, forKey: Self.key)
+        return self.defaults.data(forKey: Self.key) == data
+    }
+
     private func load() -> [Rejection] {
         guard let data = self.defaults.data(forKey: Self.key), data.count <= 512 * 1024 else { return [] }
         return Array(((try? JSONDecoder().decode([Rejection].self, from: data)) ?? []).prefix(200))
@@ -55,6 +73,7 @@ final class DictionaryRejectionService {
     private var retired = false
     private struct PendingFeedback {
         let generation: UUID
+        let hit: DictionaryHistoryReplacement
         let task: Task<Bool, Never>
     }
     private var pendingFeedback: [UUID: PendingFeedback] = [:]
@@ -93,8 +112,26 @@ final class DictionaryRejectionService {
             guard !Task.isCancelled, !self.retired else { return false }
             return await self.remember(hit, corrected: corrected, profile: profile, isValid: isValid)
         }
-        self.pendingFeedback[hit.id] = PendingFeedback(generation: generation, task: task)
+        self.pendingFeedback[hit.id] = PendingFeedback(generation: generation, hit: hit, task: task)
         return task
+    }
+
+    /// Confirm only spellings in the committed row, never the other entries loaded
+    /// into the editor. A queued rejection must not undo a newer explicit save.
+    @discardableResult
+    func confirm(_ entry: SettingsStore.CustomDictionaryEntry, spellings: [String]) -> Bool {
+        guard !self.retired, PrivateProfileStorage.acceptsNewWork, self.entries().contains(entry) else { return false }
+        let confirmed = Set(spellings.map(DictionaryCorrectionEditPolicy.feedbackIdentity))
+            .intersection(entry.triggers.map(DictionaryCorrectionEditPolicy.feedbackIdentity))
+        var cancelled = false
+        for job in self.pendingFeedback.values {
+            let hit = job.hit
+            guard hit.kind == .textRule, hit.entryID == entry.id, hit.label == entry.replacement,
+                  confirmed.contains(DictionaryCorrectionEditPolicy.feedbackIdentity(hit.ruleInput ?? hit.heard)) else { continue }
+            job.task.cancel()
+            cancelled = true
+        }
+        return self.textRejections.confirm(entry, spellings: spellings) || cancelled
     }
 
     func prepareForPrivateProfileTransition() async {
@@ -115,7 +152,7 @@ final class DictionaryRejectionService {
                     $0.id == hit.entryID && $0.replacement == hit.label
                 }
         }
-        guard !Task.isCancelled, current(), DictionaryCorrectionEditPolicy.feedbackIdentity(corrected) != DictionaryCorrectionEditPolicy.feedbackIdentity(hit.label) else { return false }
+        guard !Task.isCancelled, current(), DictionaryCorrectionEditPolicy.rejects(hit.label, replacedWith: corrected) else { return false }
         if hit.kind == .textRule {
             return self.textRejections.remember(entryID: hit.entryID, label: hit.label, heard: hit.ruleInput ?? hit.heard)
         }

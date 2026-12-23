@@ -1,0 +1,20 @@
+{
+  "name": "pichi-voice",
+  "interface": {
+    "displayName": "Pichi Voice"
+  },
+  "plugins": [
+    {
+      "name": "pichi-voice",
+      "source": {
+        "source": "local",
+        "path": "./plugins/pichi-voice"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

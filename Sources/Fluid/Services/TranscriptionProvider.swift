@@ -120,6 +120,9 @@ nonisolated struct ASRTranscriptionResult {
     /// Native utterance intervals, when a provider cannot supply word alignment.
     /// These retain coarser timing precision and must never be presented as word times.
     let segmentTimings: [ASRSegmentTiming]
+    /// Pichi: when the model heard the words of its own text, also where that text was corrected afterwards. They find a
+    /// place in the sound. A meeting needs words that are its text, and asks `transcribeWithWordTimings` for them.
+    let wordTimings: [ASRWordTiming]
 
     init(
         text: String,
@@ -128,7 +131,8 @@ nonisolated struct ASRTranscriptionResult {
         parakeetProcessingDurationMilliseconds: Int? = nil,
         pronunciationEnrollment: PronunciationEnrollmentCapture? = nil,
         dictionaryLearningAlignment: DictionaryLearningAlignment? = nil,
-        segmentTimings: [ASRSegmentTiming] = []
+        segmentTimings: [ASRSegmentTiming] = [],
+        wordTimings: [ASRWordTiming] = []
     ) {
         self.text = text
         self.confidence = confidence
@@ -137,6 +141,7 @@ nonisolated struct ASRTranscriptionResult {
         self.pronunciationEnrollment = pronunciationEnrollment
         self.dictionaryLearningAlignment = dictionaryLearningAlignment
         self.segmentTimings = segmentTimings
+        self.wordTimings = wordTimings
     }
 }
 

@@ -1,8 +1,14 @@
 @testable import FluidVoice_Debug
 import AppKit
+@preconcurrency import AVFoundation
 import CoreMedia
 import SwiftUI
 import XCTest
+
+/// The test host stays in the background, where AppKit keeps the click that activates a window from its text.
+extension DictionarySelectableTextView {
+    override public func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
+}
 
 /// Pichi: hosts a meeting view in an ordered-in, off-screen window, where synthesized clicks, key equivalents
 /// and context menus reach SwiftUI controls. The SwiftUI accessibility tree is empty in the test host, so the
@@ -21,6 +27,7 @@ final class PichiMeetingUIHost {
     let window: NSWindow
     let view: NSView
     private var eventNumber = 0
+    private weak var firstHit: NSView?
     private var isPointerInside = false
 
     init(_ content: some View, size: NSSize, dark: Bool = false) {
@@ -66,6 +73,11 @@ final class PichiMeetingUIHost {
     func descendants<T: NSView>(_ type: T.Type, in root: NSView? = nil) -> [T] {
         let root = root ?? self.view
         return ((root as? T).map { [$0] } ?? []) + root.subviews.flatMap { self.descendants(type, in: $0) }
+    }
+
+    /// As on a Mac with a mouse, where scroll bars always show and take their width from the page.
+    func showScrollBars() {
+        self.descendants(NSScrollView.self).forEach { $0.scrollerStyle = .legacy }
     }
 
     /// Native text the user typed or the meeting holds, as AppKit draws it beside SwiftUI.
@@ -133,22 +145,104 @@ final class PichiMeetingUIHost {
 
     /// Clicks at a point in window coordinates. Points over a pop-up button are refused: clicking one
     /// starts a modal menu-tracking loop that a test cannot end.
+    /// Event monitors see only a click that comes `throughApplication`, as every real one does.
     @discardableResult
-    func click(_ point: NSPoint, count: Int = 1) -> Bool {
-        if let hit = self.hitView(at: point), Self.isInsidePopUp(hit) { return false }
+    func click(_ point: NSPoint, count: Int = 1, throughApplication: Bool = false) -> Bool {
+        // AppKit sends the later clicks of a series to the view that got the first one, whatever lies there by then.
+        let hit = count > 1 ? self.firstHit ?? self.hitView(at: point) : self.hitView(at: point)
+        self.firstHit = hit
+        if let hit, Self.isInsidePopUp(hit) { return false }
+        // These follow the pointer themselves until the release, which must already wait in the queue.
+        let followsPointer = hit is NSButton || (hit as? NSTextField)?.isEditable == true || (hit as? NSTextView)?.isSelectable == true
         let timestamp = ProcessInfo.processInfo.systemUptime
-        for (offset, type) in [NSEvent.EventType.leftMouseDown, .leftMouseUp].enumerated() {
+        for (offset, type) in (followsPointer ? [NSEvent.EventType.leftMouseUp, .leftMouseDown] : [.leftMouseDown, .leftMouseUp]).enumerated() {
             self.eventNumber += 1
             guard let event = NSEvent.mouseEvent(
                 with: type, location: point, modifierFlags: [], timestamp: timestamp + Double(offset) * 0.05,
                 windowNumber: self.window.windowNumber, context: nil, eventNumber: self.eventNumber,
                 clickCount: count, pressure: type == .leftMouseDown ? 1 : 0
             ) else { return false }
-            self.window.sendEvent(event)
+            if followsPointer, type == .leftMouseUp { NSApp.postEvent(event, atStart: false); continue }
+            if throughApplication { NSApp.sendEvent(event) } else { self.window.sendEvent(event) }
             // Let SwiftUI's gesture recognizer observe the press before the release.
             for _ in 0..<5 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
         }
         return true
+    }
+
+    /// Presses at one point, moves to another in steps and releases there, as a person drags over a phrase.
+    func drag(from start: NSPoint, to end: NSPoint, steps: Int = 6) {
+        let points = (0...steps).map { step in
+            let part = CGFloat(step) / CGFloat(steps)
+            return NSPoint(x: start.x + (end.x - start.x) * part, y: start.y + (end.y - start.y) * part)
+        }
+        let events = [(NSEvent.EventType.leftMouseDown, start)] + points.map { (.leftMouseDragged, $0) } + [(.leftMouseUp, end)]
+        for (type, point) in events {
+            self.eventNumber += 1
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: self.window.windowNumber, context: nil, eventNumber: self.eventNumber,
+                clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1
+            ) else { return }
+            self.window.sendEvent(event)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+    }
+
+    /// The transcript corrected in place that shows this text. An open field stands in it as one placeholder.
+    func transcript(showing text: String) -> DictionarySelectableTextView? {
+        self.descendants(DictionarySelectableTextView.self).first { $0.string == text && !$0.isHiddenOrHasHiddenAncestor }
+    }
+
+    /// The field of a correction, on whichever text it was opened. It stays, unseen, until its correction is stored.
+    var correctionField: NSTextField? {
+        self.descendants(DictionarySelectableTextView.self).compactMap(\.inlineEditor).first
+    }
+
+    /// The window point in the middle of a phrase of a text, or at its start or end for a drag.
+    func point(of phrase: String, in text: NSTextView, at part: CGFloat = 0.5) throws -> NSPoint {
+        let range = (text.string as NSString).range(of: phrase)
+        XCTAssertNotEqual(range.location, NSNotFound, "\(phrase) is in \(text.string.prefix(80))")
+        let manager = try XCTUnwrap(text.layoutManager), container = try XCTUnwrap(text.textContainer)
+        manager.ensureLayout(for: container)
+        let box = manager.boundingRect(forGlyphRange: manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil), in: container)
+        let x = min(max(box.minX + box.width * part, box.minX + 1), box.maxX - 1)
+        return text.convert(NSPoint(x: x + text.textContainerOrigin.x, y: box.midY + text.textContainerOrigin.y), to: nil)
+    }
+
+    /// Clicks a word of a transcript twice, as a person does, and waits for its field.
+    func openCorrection(of word: String, in text: NSTextView) async throws -> NSTextField {
+        // A page slides in. On its way the second click would land beside the word.
+        var place = NSRect.null
+        await self.settle(timeout: 2) {
+            defer { place = self.frameInWindow(text) }
+            return place == self.frameInWindow(text)
+        }
+        self.doubleClick(try self.point(of: word, in: text))
+        await self.settle(timeout: 2) { self.correctionField != nil }
+        return try XCTUnwrap(self.correctionField, "A double click on \(word) opens its field\n\(self.dump())")
+    }
+
+    /// Both clicks of a double click. The first one is a click of its own.
+    func doubleClick(_ point: NSPoint, throughApplication: Bool = false) {
+        self.click(point, throughApplication: throughApplication)
+        self.click(point, count: 2, throughApplication: throughApplication)
+    }
+
+    /// Presses a key as the keyboard does. The event goes through the application's queue, so it is the current one while the window handles it.
+    func press(_ keyCode: UInt16, _ characters: String, modifiers: NSEvent.ModifierFlags = []) {
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            self.eventNumber += 1
+            guard let event = NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: self.window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
+            ) else { return }
+            NSApp.postEvent(event, atStart: false)
+            while let next = NSApp.nextEvent(matching: [.keyDown, .keyUp], until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) {
+                self.window.sendEvent(next)
+            }
+        }
     }
 
     /// Moves the pointer to a point in window coordinates. SwiftUI's hover starts when the hosting view's tracking
@@ -169,6 +263,8 @@ final class PichiMeetingUIHost {
                                              windowNumber: self.window.windowNumber, context: nil, eventNumber: self.eventNumber,
                                              clickCount: 0, pressure: 0) else { return }
         self.view.mouseMoved(with: moved)
+        // An embedded AppKit view has a tracking area of its own.
+        if let text = self.hitView(at: point) as? DictionarySelectableTextView { text.mouseMoved(with: moved) }
         for _ in 0..<5 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
     }
 
@@ -210,14 +306,15 @@ final class PichiMeetingUIHost {
 
     /// Sends a key equivalent such as Command-N to the window, as the keyboard would.
     @discardableResult
-    func keyEquivalent(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = .command) -> Bool {
+    func keyEquivalent(_ characters: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = .command, in window: NSWindow? = nil) -> Bool {
+        let window = window ?? self.window
         self.eventNumber += 1
         guard let event = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: self.window.windowNumber, context: nil, characters: characters,
+            windowNumber: window.windowNumber, context: nil, characters: characters,
             charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
         ) else { return false }
-        return self.window.performKeyEquivalent(with: event)
+        return window.performKeyEquivalent(with: event)
     }
 
     /// Presses and releases Return in the key window's first responder, as the keyboard does.
@@ -274,9 +371,9 @@ final class PichiMeetingUIHost {
     /// items of its pop-up buttons only while they open, and draws some menus without a pop-up button, so
     /// this is the one way to read and pick them. Returns the visible item titles, or nil if no menu opened.
     /// A menu that stays open past `timeout` is closed, and Escape is sent, so a failed test cannot hang.
-    /// `sheet` is the window of the control when it is not the page's own.
+    /// `sheet` is the window of the control when it is not the page's own. A right click, or a click with Control, opens a context menu.
     @discardableResult
-    func chooseFromMenu(at point: NSPoint, in sheet: NSWindow? = nil, timeout: TimeInterval = 3,
+    func chooseFromMenu(at point: NSPoint, in sheet: NSWindow? = nil, rightClick: Bool = false, modifiers: NSEvent.ModifierFlags = [], timeout: TimeInterval = 3,
                         choose: @escaping @MainActor ([NSMenuItem]) -> Int? = { _ in nil }) -> [String]? {
         let window = sheet ?? self.window
         final class Tracking {
@@ -323,12 +420,13 @@ final class PichiMeetingUIHost {
         // and without it the next menu of the window does not open.
         let endsItsClick = (sheet == nil ? self.hitView(at: point) : window.contentView?.hitTest(point)).map(Self.isInsidePopUp) ?? false
         let timestamp = ProcessInfo.processInfo.systemUptime
-        for (offset, type) in [NSEvent.EventType.leftMouseDown, .leftMouseUp].enumerated() {
+        let press: [NSEvent.EventType] = rightClick ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp]
+        for (offset, type) in press.enumerated() {
             self.eventNumber += 1
             guard let event = NSEvent.mouseEvent(
-                with: type, location: point, modifierFlags: [], timestamp: timestamp + Double(offset) * 0.05,
+                with: type, location: point, modifierFlags: modifiers, timestamp: timestamp + Double(offset) * 0.05,
                 windowNumber: window.windowNumber, context: nil, eventNumber: self.eventNumber,
-                clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
+                clickCount: 1, pressure: offset == 0 ? 1 : 0
             ) else { return nil }
             window.sendEvent(event)
             for _ in 0..<5 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
@@ -474,6 +572,27 @@ enum PichiMeetingUIFixtures {
         return session
     }
 
+    /// The same meeting stored word by word, as a finished transcription stores it.
+    static func wordByWord(_ base: MeetingSession) -> MeetingSession {
+        var session = base
+        session.transcriptSegments = base.transcriptSegments.flatMap { line in
+            let words = line.text.split(separator: " ").map(String.init)
+            let length = (line.end.seconds - line.start.seconds) / Double(max(1, words.count))
+            return words.enumerated().map { index, word in
+                var part = line
+                let start = line.start.seconds + Double(index) * length
+                part.id = UUID()
+                part.text = word
+                part.start = .init(value: Int64((start * 1000).rounded()), timescale: 1000)
+                part.end = .init(value: Int64(((start + length) * 1000).rounded()), timescale: 1000)
+                part.nativeUnitID = "\(line.nativeUnitID ?? "synthetic")-\(index)"
+                part.nativeTiming = .init(start: part.start.seconds, end: part.end.seconds)
+                return part
+            }
+        }
+        return session
+    }
+
     /// Two named speakers and three final paragraphs: Ada, Grace, Ada.
     static func withTranscript(_ base: MeetingSession, texts: [String] = ["Hello there.", "Let us start.", "Agreed."],
                                names: [String] = ["Ada", "Grace"], unknownLast: Bool = false) -> MeetingSession {
@@ -517,6 +636,21 @@ enum PichiMeetingUIFixtures {
     static func event(_ title: String, start: Date, attendees: [MeetingCalendarAttendee]? = nil) -> MeetingCalendarEvent {
         MeetingCalendarEvent(id: "event-\(title)", calendarID: "calendar", title: title, start: start, end: start.addingTimeInterval(1800),
                              attendees: attendees ?? [self.attendee("Ada", organizer: true), self.attendee("Grace"), self.attendee("Me", me: true)])
+    }
+
+    /// Something to play that nobody hears, 16 000 samples a second.
+    static func quietSound(seconds: Int) -> [Float] {
+        (0..<seconds * 16_000).map { 0.001 * sin(Float($0 % 16_000) * 0.1) }
+    }
+
+    static func quietBuffer(seconds: Int) throws -> AVAudioPCMBuffer {
+        let samples = self.quietSound(seconds: seconds)
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)))
+        buffer.frameLength = buffer.frameCapacity
+        let channel = try XCTUnwrap(buffer.floatChannelData?[0])
+        for (frame, sample) in samples.enumerated() { channel[frame] = sample }
+        return buffer
     }
 
     static func temporaryDirectory(_ name: String) -> URL {
@@ -589,6 +723,32 @@ struct PichiDefaultsSnapshot {
     }
 }
 
+/// The player at the lower edge of a transcript's page, as an assistive app reads it. `PichiHostedAccessibility.turnOn(for:)`
+/// comes before the first look.
+extension PichiMeetingUIHost {
+    var player: NSObject? { AccessibilityTree.element("transcript.player", under: self.view) }
+
+    /// What the player says of itself: its buttons and the mark of an estimate.
+    func playerSays(_ text: String) -> Bool {
+        self.player.map { AccessibilityTree.texts(under: $0).contains(AppLocalization.text(text)) } ?? false
+    }
+
+    /// The whole second it has reached. The length of the sound stands beside it and is never smaller.
+    var playerSecond: Int? {
+        guard let player = self.player else { return nil }
+        return AccessibilityTree.texts(under: player).compactMap { text in
+            let parts = (text.components(separatedBy: " / ").first ?? "").split(separator: ":").compactMap { Int($0) }
+            return parts.count == 2 ? parts[0] * 60 + parts[1] : nil
+        }.min()
+    }
+
+    func closePlayer() async throws {
+        AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.element("transcript.player.close", under: self.view), self.dump()))
+        await self.settle(timeout: 2) { self.player == nil }
+        XCTAssertNil(self.player, self.dump())
+    }
+}
+
 // MARK: - Coordinator doubles, copies of the private ones in MeetingCalendarOwnershipPichiTests.swift
 
 final class PichiMeetingUIStubCapture: MeetingCaptureControlling, @unchecked Sendable {
@@ -596,6 +756,8 @@ final class PichiMeetingUIStubCapture: MeetingCaptureControlling, @unchecked Sen
     var stopResult: MeetingCaptureStopResult?
     /// Delivers a capture event to the recording started last.
     private(set) var emit: (@Sendable (MeetingCaptureEvent) -> Void)?
+    /// Runs where the real capture opens the microphone.
+    var onStart: (@MainActor () -> Void)?
 
     func preflightPermissions() async throws {}
 
@@ -607,6 +769,7 @@ final class PichiMeetingUIStubCapture: MeetingCaptureControlling, @unchecked Sen
         liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?
     ) async throws -> MeetingCaptureStartResult {
         self.emit = eventHandler
+        await self.onStart?()
         return self.startResult
     }
 
@@ -625,6 +788,8 @@ final class PichiMeetingUIStubProcessing: MeetingProcessingControlling {
     /// These meetings wait too, also after `finish(holding:)` released another one.
     private var heldSessionIDs: Set<MeetingSessionID> = []
     var failure: Error?
+    /// What is said in the next recordings.
+    var spoken: [String] = []
     private var held: CheckedContinuation<Void, Never>?
 
     func finish(holding sessionIDs: Set<MeetingSessionID> = []) {
@@ -657,9 +822,10 @@ final class PichiMeetingUIStubProcessing: MeetingProcessingControlling {
         progress(.transcribing)
         try await self.waitWhileHeld(session.id)
         if let failure = self.failure { throw failure }
+        let transcribed = PichiMeetingUIFixtures.withTranscript(session, texts: self.spoken)
         return MeetingProcessingResult(
-            speakers: [],
-            segments: [],
+            speakers: self.spoken.isEmpty ? [] : transcribed.speakers,
+            segments: transcribed.transcriptSegments,
             attempt: MeetingProcessingAttempt(
                 id: UUID(), startedAt: Date(), completedAt: Date(), stage: .completed,
                 pipelineVersion: MeetingProcessingPipeline.pipelineVersion, asrProvider: nil, asrModel: nil,

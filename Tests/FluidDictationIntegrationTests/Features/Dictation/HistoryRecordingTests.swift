@@ -47,7 +47,7 @@ final class HistoryRecordingTests: XCTestCase {
             await host.press("Аудио")
             let plays = await host.settle(timeout: 5) { self.says("Приостановить запись", in: host) }
             XCTAssertTrue(plays, "\(AccessibilityTree.texts(under: host.view).sorted())")
-            XCTAssertTrue(self.says("Закрыть аудио", in: host))
+            XCTAssertTrue(self.says("Закрыть аудиоплеер", in: host))
             XCTAssertTrue(self.says("Позиция воспроизведения", in: host))
 
             let ended = await host.settle(timeout: 10) { self.says("Воспроизвести запись", in: host) }
@@ -59,7 +59,7 @@ final class HistoryRecordingTests: XCTestCase {
             let paused = await host.settle(timeout: 5) { self.says("Воспроизвести запись", in: host) }
             XCTAssertTrue(paused)
 
-            await host.press("Закрыть аудио")
+            await host.press("Закрыть аудиоплеер")
             let closed = await host.settle(timeout: 5) { !self.says("Позиция воспроизведения", in: host) }
             XCTAssertTrue(closed)
         }
@@ -68,8 +68,10 @@ final class HistoryRecordingTests: XCTestCase {
     /// The position is a slider to a person who listens to the page too.
     func testThePositionMovesWithinTheRecording() async throws {
         let entry = try self.addNote()
-        let host = PichiMeetingUIHost(HistoryInlineAudioView(entry: entry), size: NSSize(width: 600, height: 200))
-        defer { host.close() }
+        let playback = HistoryInlineAudioPlayback()
+        playback.start(entry: entry)
+        let host = PichiMeetingUIHost(HistoryInlineAudioView(playback: playback, onClose: {}), size: NSSize(width: 600, height: 200))
+        defer { host.close(); playback.stop() }
         await host.press("Pause recording")
         await host.settle(timeout: 5) { self.says("Play recording", in: host) }
         let slider = try XCTUnwrap(AccessibilityTree.elements(labelled: "Recording position", under: host.view).first)
@@ -85,8 +87,10 @@ final class HistoryRecordingTests: XCTestCase {
         let entry = try self.addNote()
         XCTAssertGreaterThan(DictationAudioHistoryStore.shared.deleteAudio(fileName: try XCTUnwrap(entry.audio).fileName), 0)
         await PichiInterfaceLanguageOverride.run(.russian) {
-            let host = PichiMeetingUIHost(HistoryInlineAudioView(entry: entry), size: NSSize(width: 600, height: 200))
-            defer { host.close() }
+            let playback = HistoryInlineAudioPlayback()
+            playback.start(entry: entry)
+            let host = PichiMeetingUIHost(HistoryInlineAudioView(playback: playback, onClose: {}), size: NSSize(width: 600, height: 200))
+            defer { host.close(); playback.stop() }
             let isTold = await host.settle(timeout: 20) { self.says("Не удалось воспроизвести запись. Возможно, она была удалена.", in: host) }
             XCTAssertTrue(isTold, "\(AccessibilityTree.texts(under: host.view).sorted())")
         }

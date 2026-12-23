@@ -689,6 +689,8 @@ struct MeetingTranscriptionView: View {
         nonmutating set {
             self.privateState.selectedHistorySessionID = newValue.meetingID
             self.isNewRecordingRoute = newValue == .newRecording
+            // What was searched for belongs to the meeting that opened with it.
+            if !self.privateState.searchText.isEmpty { self.privateState.searchText = "" }
         }
     }
 
@@ -731,7 +733,7 @@ struct MeetingTranscriptionView: View {
     }
 
     private var listedSessions: [MeetingSession] {
-        MeetingPageFocus.listed(self.historySnapshot.sessions, live: self.coordinator.activeSession.map(self.historySnapshot.titled),
+        MeetingPageFocus.listed(self.historySnapshot.sessions, live: self.coordinator.activeSession.map(self.historySnapshot.edited),
                                 state: self.coordinator.state)
     }
 
@@ -744,7 +746,7 @@ struct MeetingTranscriptionView: View {
             isQuiescent: self.coordinator.isQuiescent,
             canStartRecording: canStartRecording,
             actions: self.homeActions,
-            canRenameSession: { self.historySnapshot.isRenaming || self.coordinator.canRenameSession($0) },
+            canRenameSession: { self.historySnapshot.isSavingEdits || self.coordinator.canRenameSession($0) },
             canMutateSession: { self.coordinator.canMutateSession($0) },
             canDeleteAudio: { self.coordinator.canDeleteAudio(of: $0) },
             canRetry: self.coordinator.isQuiescent || self.coordinator.canQueueProcessing,
@@ -753,7 +755,8 @@ struct MeetingTranscriptionView: View {
                                               isWaiting: self.coordinator.waitingProcessing.contains($0))
             },
             titlesBeingGenerated: self.coordinator.titlesBeingGenerated,
-            recordingsBegun: self.coordinator.recordingsBegun
+            recordingsBegun: self.coordinator.recordingsBegun,
+            onOpenFound: { self.privateState.searchText = $0 }
         )
         // The list keeps its search and rename drafts in view state; a profile change starts them over.
         .id(self.profileService.projectionRevision)
@@ -818,11 +821,13 @@ struct MeetingTranscriptionView: View {
             onCopyTranscript: { if self.privateState.accepts(projection) { self.copyTranscript($0, includeEchoes: $1) } },
             onExportTranscript: { if self.privateState.accepts(projection) { self.exportTranscript($0, format: $1, includeEchoes: $2) } },
             onReassignSegments: { if self.privateState.accepts(projection) { self.reassignSegments(source: $0, segmentIDs: $1, to: $2) } },
-            onEditTranscriptSegment: { source, segmentID, text, revision in
+            onEditTranscriptSegments: { source, edits, speakerID in
                 guard self.privateState.accepts(projection) else { return nil }
-                return await self.editTranscriptSegment(source: source, segmentID: segmentID, text: text, revision: revision)
+                return await self.editTranscriptSegments(source: source, edits: edits, speakerID: speakerID)
             },
-            onNameUnknownSegment: { if self.privateState.accepts(projection) { self.nameUnknownSegment(source: $0, segmentID: $1, displayName: $2) } },
+            // The page tells it on every tab, and the list tells it to a reader who has left the meeting.
+            onLoseDraft: { if self.privateState.accepts(projection) { self.privateState.actionErrorMessage = $0 } },
+            onNameUnknownSegment: { if self.privateState.accepts(projection) { self.nameUnknownSegment(source: $0, segmentIDs: $1, displayName: $2) } },
             onUndoCorrection: { source in
                 guard self.privateState.accepts(projection) else { return false }
                 return await self.undoTranscriptCorrection(source: source)
@@ -830,17 +835,20 @@ struct MeetingTranscriptionView: View {
             onRenameSession: { if self.privateState.accepts(projection) { self.renameMeetingSession(source: $0, to: $1) } },
             onAssignSpeakers: { source, edits in
                 guard self.privateState.accepts(projection) else { return nil }
-                return await self.assignSpeakers(source: source, edits: edits)
+                return self.assignSpeakers(source: source, edits: edits)
             },
-            canUndoCorrection: { self.privateState.accepts(projection) && self.coordinator.canUndoCorrection(sessionID: $0) },
+            canUndoCorrection: {
+                self.privateState.accepts(projection)
+                    && (self.historySnapshot.isSavingCorrections(of: $0) || self.coordinator.canUndoCorrection(sessionID: $0))
+            },
             isQuiescent: self.coordinator.isQuiescent && self.summaryActivity.selectionLock == nil,
             canRenameSession: {
                 self.privateState.accepts(projection) && !self.isHeldBySummary
-                    && (self.historySnapshot.isRenaming || self.coordinator.canRenameSession($0))
+                    && (self.historySnapshot.isSavingEdits || self.coordinator.canRenameSession($0))
             },
             canEditSession: {
                 self.privateState.accepts(projection) && self.summaryActivity.selectionLock == nil
-                    && self.coordinator.canMutateSession($0)
+                    && self.coordinator.canMutateSession($0, afterOtherEdits: self.historySnapshot.isSavingEdits)
             },
             isWaitingForProcessing: { self.coordinator.waitingProcessing.contains($0) },
             onRepairSetup: self.repairRecordingSetup,
@@ -864,10 +872,11 @@ struct MeetingTranscriptionView: View {
             },
             titlesBeingGenerated: self.coordinator.titlesBeingGenerated
         )
+        .searched(for: self.privateState.searchText, in: self.privateState.selectedHistorySessionID)
     }
 
     private var canvasState: MeetingTranscriptionCanvasState {
-        self.savedCanvasState.showing(self.historySnapshot.titled)
+        self.savedCanvasState.showing(self.historySnapshot.edited)
     }
 
     private var savedCanvasState: MeetingTranscriptionCanvasState {
@@ -1347,71 +1356,94 @@ struct MeetingTranscriptionView: View {
         self.route = .home
     }
 
-    private func reassignSegments(source: MeetingSession, segmentIDs: [MeetingTranscriptSegmentID], to speakerID: SessionSpeakerID) {
+    // MARK: - Corrections
+
+    /// Pichi: a correction is on the page from here on, wherever its meeting is shown. Saving it takes its turn after
+    /// the ones before it, and neither the page nor the next correction waits for that. Answers why the meeting cannot
+    /// be corrected so; a save that fails later brings the saved meeting back and is told by the page.
+    @discardableResult
+    private func correct(
+        _ source: MeetingSession, _ change: @escaping (inout MeetingSession) throws -> Void,
+        saving save: @escaping @MainActor (MeetingProfileOwnership) async throws -> MeetingSession
+    ) -> String? {
         self.privateState.actionErrorMessage = nil
-        self.privateState.run { stamp in
+        do {
+            if let edit = try self.historySnapshot.showEdit(of: source, change) { self.saveBehind(edit, of: source, by: save) }
+            return nil
+        } catch {
+            self.privateState.actionErrorMessage = error.localizedDescription
+            return error.localizedDescription
+        }
+    }
+
+    private func saveBehind(_ edit: MeetingHistorySnapshot.TypedEdit, of source: MeetingSession,
+                            by save: @escaping @MainActor (MeetingProfileOwnership) async throws -> MeetingSession) {
+        Task { if let error = await self.save(edit, of: source, by: save) { self.privateState.actionErrorMessage = error } }
+    }
+
+    /// Answers why the edit was not saved.
+    private func save(_ edit: MeetingHistorySnapshot.TypedEdit, of source: MeetingSession,
+                      by save: @escaping @MainActor (MeetingProfileOwnership) async throws -> MeetingSession) async -> String? {
+        defer { self.historySnapshot.dropEdit(edit) }
+        return await self.privateState.result { stamp in
             do {
-                await self.notes.flushAndWait()
-                let saved = try await self.coordinator.reassignSegments(sessionID: source.id, segmentIDs: segmentIDs, to: speakerID, expectedOwnership: source.profileOwnership ?? .guest)
-                guard self.privateState.accepts(stamp) else { return }
-                self.historySnapshot.applyCommitted(saved)
+                try await self.historySnapshot.saveEdit(edit) {
+                    await self.notes.flushAndWait()
+                    await self.coordinator.waitForOtherEdits()
+                    let saved = try await save(source.profileOwnership ?? .guest)
+                    guard self.privateState.accepts(stamp) else { throw CancellationError() }
+                    return saved
+                }
+                return nil
             } catch {
-                guard self.privateState.accepts(stamp) else { return }
-                self.privateState.actionErrorMessage = error.localizedDescription
+                guard self.privateState.accepts(stamp) else { return nil }
+                // Trying again needs the meeting that is stored now.
+                self.privateState.run { _ in await self.loadMeetingHistory() }
+                return edit.isUndone ? nil : error.localizedDescription
             }
+        }
+    }
+
+    private func reassignSegments(source: MeetingSession, segmentIDs: [MeetingTranscriptSegmentID], to speakerID: SessionSpeakerID) {
+        self.correct(source) {
+            // A paragraph offers only the participants it is not read under.
+            _ = try $0.reassignSegments(ids: segmentIDs, to: speakerID) { _ in true }
+        } saving: {
+            try await self.coordinator.reassignSegments(sessionID: source.id, segmentIDs: segmentIDs, to: speakerID, expectedOwnership: $0)
         }
     }
 
     private func setLocalUserSpeaker(source: MeetingSession, speakerID: SessionSpeakerID?) {
-        guard self.coordinator.canCorrectTranscript(source.id), self.summaryActivity.selectionLock == nil else { return }
-        self.privateState.actionErrorMessage = nil
-        self.privateState.run { stamp in
-            do {
-                await self.notes.flushAndWait()
-                _ = try await self.coordinator.setLocalUserSpeaker(sessionID: source.id, speakerID: speakerID, expectedOwnership: source.profileOwnership ?? .guest)
-            } catch {
-                guard self.privateState.accepts(stamp) else { return }
-                self.privateState.actionErrorMessage = error.localizedDescription
-            }
-            guard self.privateState.accepts(stamp) else { return }
-            await self.loadMeetingHistory()
+        self.correct(source) {
+            try $0.setLocalUserSpeaker(id: speakerID, speakerNameFormat: AppLocalization.text("Speaker %lld"))
+        } saving: {
+            try await self.coordinator.setLocalUserSpeaker(sessionID: source.id, speakerID: speakerID, expectedOwnership: $0)
         }
     }
 
-    private func nameUnknownSegment(
-        source: MeetingSession,
-        segmentID: MeetingTranscriptSegmentID,
-        displayName: String
-    ) {
-        self.privateState.actionErrorMessage = nil
-        self.privateState.run { stamp in
-            do {
-                await self.notes.flushAndWait()
-                let saved = try await self.coordinator.nameUnknownSegment(
-                    sessionID: source.id,
-                    segmentID: segmentID,
-                    displayName: displayName, expectedOwnership: source.profileOwnership ?? .guest
-                )
-                guard self.privateState.accepts(stamp) else { return }
-                self.historySnapshot.applyCommitted(saved)
-            } catch {
-                guard self.privateState.accepts(stamp) else { return }
-                self.privateState.actionErrorMessage = error.localizedDescription
-            }
+    private func nameUnknownSegment(source: MeetingSession, segmentIDs: [MeetingTranscriptSegmentID], displayName: String) {
+        let speakerID = SessionSpeakerID()
+        self.correct(source) {
+            _ = try $0.nameUnknownSegments(ids: segmentIDs, displayName: displayName, speakerID: speakerID)
+        } saving: {
+            try await self.coordinator.nameUnknownSegments(sessionID: source.id, segmentIDs: segmentIDs, displayName: displayName,
+                                                           speakerID: speakerID, expectedOwnership: $0)
         }
     }
 
-    private func editTranscriptSegment(source: MeetingSession, segmentID: MeetingTranscriptSegmentID, text: String, revision: Int) async -> String? {
-        await self.privateState.result { stamp in
-            do {
-                await self.notes.flushAndWait()
-                let saved = try await self.coordinator.editTranscriptText(sessionID: source.id, segmentID: segmentID, text: text, expectedRevision: revision, expectedOwnership: source.profileOwnership ?? .guest)
-                guard self.privateState.accepts(stamp) else { return nil }
-                self.historySnapshot.applyCommitted(saved)
-                return nil
-            } catch {
-                return self.privateState.accepts(stamp) ? error.localizedDescription : nil
+    /// The field waits for the save, so a refusal finds the draft untouched.
+    private func editTranscriptSegments(source: MeetingSession, edits: [MeetingTranscriptTextEdit], speakerID: SessionSpeakerID?) async -> String? {
+        do {
+            let shown = try self.historySnapshot.showEdit(of: source) {
+                // Where personal data is hidden, no copy or summary may get the words before the filter has seen them.
+                if $0.piiRedactionEnabled != true { _ = try $0.apply(edits, shownUnder: speakerID) }
             }
+            guard let edit = shown else { return nil }
+            return await self.save(edit, of: source) {
+                try await self.coordinator.editTranscriptTexts(sessionID: source.id, edits: edits, shownUnder: speakerID, expectedOwnership: $0)
+            }
+        } catch {
+            return error.localizedDescription
         }
     }
 
@@ -1462,54 +1494,36 @@ struct MeetingTranscriptionView: View {
         }
     }
 
-    private func assignSpeakers(source: MeetingSession, edits: MeetingSpeakerEdits) async -> String? {
-        await self.privateState.result { stamp in
-            self.privateState.actionErrorMessage = nil
-            do {
-                await self.notes.flushAndWait()
-                let saved = try await self.coordinator.editSpeakers(sessionID: source.id, edits: edits, expectedOwnership: source.profileOwnership ?? .guest)
-                guard self.privateState.accepts(stamp) else { return nil }
-                self.historySnapshot.applyCommitted(saved)
-                return nil
-            } catch {
-                return self.privateState.accepts(stamp) ? error.localizedDescription : nil
-            }
+    private func assignSpeakers(source: MeetingSession, edits: MeetingSpeakerEdits) -> String? {
+        let refusal = self.correct(source) {
+            try $0.apply(edits)
+        } saving: {
+            try await self.coordinator.editSpeakers(sessionID: source.id, edits: edits, expectedOwnership: $0)
         }
+        // The window with the names tells it.
+        self.privateState.actionErrorMessage = nil
+        return refusal
     }
 
     private func renameMeetingSession(source: MeetingSession, to title: String) {
         // The title is on screen from here on, wherever this meeting is shown.
         guard !self.isHeldBySummary, let typed = self.historySnapshot.showTitle(title, for: source.id) else { return }
         self.privateState.actionErrorMessage = nil
-        self.privateState.run(refused: { self.historySnapshot.dropTitle(typed) }) { stamp in
-            do {
-                try await self.historySnapshot.saveTitle(typed) {
-                    await self.notes.flushAndWait()
-                    let saved = try await self.coordinator.renameSession(sessionID: source.id, to: title, expectedOwnership: source.profileOwnership ?? .guest)
-                    guard self.privateState.accepts(stamp) else { throw CancellationError() }
-                    return saved
-                }
-            } catch {
-                guard self.privateState.accepts(stamp) else { return }
-                self.privateState.actionErrorMessage = error.localizedDescription
-            }
+        self.saveBehind(typed, of: source) {
+            try await self.coordinator.renameSession(sessionID: source.id, to: title, expectedOwnership: $0)
         }
     }
 
+    /// Answers whether there is more to undo.
     private func undoTranscriptCorrection(source: MeetingSession) async -> Bool {
-        await self.privateState.result { stamp in
-            self.privateState.actionErrorMessage = nil
-            do {
-                await self.notes.flushAndWait()
-                let saved = try await self.coordinator.undoTranscriptCorrection(sessionID: source.id, expectedOwnership: source.profileOwnership ?? .guest)
-                guard self.privateState.accepts(stamp) else { return nil }
-                self.historySnapshot.applyCommitted(saved)
-            } catch {
-                guard self.privateState.accepts(stamp) else { return nil }
-                self.privateState.actionErrorMessage = error.localizedDescription
-            }
-            return self.coordinator.canUndoCorrection(sessionID: source.id)
-        } ?? false
+        let stamp = self.privateState.capture()
+        self.privateState.actionErrorMessage = nil
+        if let edit = self.historySnapshot.showUndo(in: source, ofSaved: self.coordinator.correctionUndo(sessionID: source.id)),
+           let error = await self.save(edit, of: source, by: {
+               try await self.coordinator.undoTranscriptCorrection(sessionID: source.id, expectedOwnership: $0)
+           }) { self.privateState.actionErrorMessage = error }
+        return self.privateState.accepts(stamp)
+            && (self.historySnapshot.isSavingCorrections(of: source.id) || self.coordinator.canUndoCorrection(sessionID: source.id))
     }
 
     private func deleteSession(source: MeetingSession) {
@@ -1666,8 +1680,7 @@ struct MeetingTranscriptionView: View {
         self.privateState.run(isExport: true) { stamp in
             do {
                 // Reload fresh: the passed-in session may predate a since-completed audio deletion.
-                let loaded = try await MeetingSessionStore.shared.loadExistingSource(id: session.id,
-                    expectedOwnership: session.profileOwnership ?? .guest)
+                let loaded = try await self.historySnapshot.storedSource(of: session, in: MeetingSessionStore.shared)
                 guard self.privateState.accepts(stamp) else { return }
                 guard let source = loaded else {
                     self.privateState.actionErrorMessage = AppLocalization.text("Export failed: recording no longer on disk.")
@@ -2343,8 +2356,9 @@ struct MeetingTranscriptionCanvas: View {
     let onCopyTranscript: (MeetingSession, Bool) -> Void
     let onExportTranscript: (MeetingSession, MeetingTranscriptExportFormat, Bool) -> Void
     let onReassignSegments: (MeetingSession, [MeetingTranscriptSegmentID], SessionSpeakerID) -> Void
-    var onEditTranscriptSegment: (MeetingSession, MeetingTranscriptSegmentID, String, Int) async -> String? = { _, _, _, _ in AppLocalization.text("Transcript editing is unavailable.") }
-    let onNameUnknownSegment: (MeetingSession, MeetingTranscriptSegmentID, String) -> Void
+    var onEditTranscriptSegments: (MeetingSession, [MeetingTranscriptTextEdit], SessionSpeakerID?) async -> String? = { _, _, _ in AppLocalization.text("Transcript editing is unavailable.") }
+    var onLoseDraft: (String) -> Void = { _ in }
+    let onNameUnknownSegment: (MeetingSession, [MeetingTranscriptSegmentID], String) -> Void
     let onUndoCorrection: (MeetingSession) async -> Bool
     let onRenameSession: (MeetingSession, String) -> Void
     let onAssignSpeakers: (MeetingSession, MeetingSpeakerEdits) async -> String?
@@ -2503,11 +2517,12 @@ struct MeetingTranscriptionCanvas: View {
                             onReassignSegments: { segmentIDs, speakerID in
                                 self.onReassignSegments(session, segmentIDs, speakerID)
                             },
-                            onEditTranscriptSegment: { segmentID, text, revision in
-                                await self.onEditTranscriptSegment(session, segmentID, text, revision)
+                            onEditTranscriptSegments: { edits, speakerID in
+                                await self.onEditTranscriptSegments(session, edits, speakerID)
                             },
-                            onNameUnknownSegment: { segmentID, name in
-                                self.onNameUnknownSegment(session, segmentID, name)
+                            onLoseDraft: self.onLoseDraft,
+                            onNameUnknownSegment: { segmentIDs, name in
+                                self.onNameUnknownSegment(session, segmentIDs, name)
                             },
                             onUndo: { await self.onUndoCorrection(session) },
                             onRenameSession: { title in self.onRenameSession(session, title) },

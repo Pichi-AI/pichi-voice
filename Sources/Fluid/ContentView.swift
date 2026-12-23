@@ -1791,7 +1791,7 @@ struct ContentView: View {
             self.openSettings(target.section)
             self.settingsRevealTarget = target
         }
-        self.appSearch.query = ""
+        self.appSearch.finish(with: hit)
     }
 
     private var settingsSidebarView: some View {
@@ -3651,6 +3651,11 @@ struct ContentView: View {
 
         let shouldPersistOutputs = outputRoute.savesHistory
         let shouldDeliverOutputs = outputRoute.deliversText
+        // Pichi: the saved text is without its spoken "send", and the times of its words go with it.
+        var savedAudio = audioSnapshot
+        if shouldDeliverOutputs, spokenSendParse.shouldSend, let wordTimes = audioSnapshot?.wordTimes {
+            savedAudio?.wordTimes = TranscriptWordTimes.stored(wordTimes, for: transcribedText, corrected: normalizedTranscribedText)
+        }
         if !shouldPersistOutputs {
             DebugLogger.shared.info(
                 "Sandbox route active: suppressing clipboard/history/external typing side effects",
@@ -3717,7 +3722,7 @@ struct ContentView: View {
                     dictionaryReplacements: historyTrace?.replacements ?? []
                 )
                 privateOutput.saveAudio(
-                    audioSnapshot,
+                    savedAudio,
                     timestamp: historyTimestamp,
                     model: transcriptionModelInfo.model
                 )

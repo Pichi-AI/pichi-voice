@@ -158,15 +158,39 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         }
     }
 
-    func testCorrectionReleaseCardsExplainThemselvesWithoutButtons() throws {
-        let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v0.7.1", withExtension: "md"))
-        let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
-                                                             displayVersion: "0.7.1", tag: "v0.7.1"))
+    /// Fixed bugs are one line and never a card: "New features in detail, bugs in one line" in docs/development/release-notes.md.
+    func testAReleaseOfCorrectionsKeepsTheCardsOfTheMainRecentFeatures() throws {
+        let releases = try ["0.7.0", "0.7.1"].map { version -> ReleaseHighlightsContent in
+            let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v\(version)", withExtension: "md"))
+            return try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
+                                                          displayVersion: version, tag: "v\(version)"))
+        }
         for language in ["en", "ru"] {
-            let cards = release.features(for: Locale(identifier: language))
-            XCTAssertEqual(cards.map(\.preview), [.closedWindow, .correctedText])
-            XCTAssertEqual(cards.map(\.destination), [nil, nil], "Neither correction has a place of its own in the app")
+            let locale = Locale(identifier: language)
+            let features = releases[0].features(for: locale)
+            let cards = releases[1].features(for: locale)
+            XCTAssertEqual(cards.map(\.preview), [.meetingSearch, .meetingNotes, .calendarNames])
+            XCTAssertEqual(cards.map(\.destination), features.map(\.destination))
+            XCTAssertEqual(cards.map(\.title), features.map(\.title))
+            XCTAssertEqual(cards.map(\.detail), features.map(\.detail))
+            XCTAssertNotNil(releases[1].subtitle(for: locale), "The introduction says that bugs were fixed")
+            XCTAssertEqual(releases[1].notes(for: locale).filter { $0.kind == .bullet }.count, 3)
+        }
+    }
+
+    func testWordAndAgentCardsKeepTheirPlacesInBothLanguages() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v0.8.0", withExtension: "md"))
+        let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
+                                                             displayVersion: "0.8.0", tag: "v0.8.0"))
+        for language in ["en", "ru"] {
+            let locale = Locale(identifier: language)
+            let cards = release.features(for: locale)
+            XCTAssertEqual(cards.map(\.preview), [.wordPlayback, .savedCorrection, .agentAccess])
+            XCTAssertEqual(cards.map(\.destination), [.meetings, .dictionary, .agents])
+            XCTAssertTrue(String(cards[2].detail.characters).contains(AppLocalization.text("AI Agents", locale: locale)), "\(language): the card names the page as the app does")
             XCTAssertFalse(cards.contains { $0.title.characters.isEmpty || $0.detail.characters.isEmpty })
+            // The picture marks the word that plays, so the sentence must hold it in this language too.
+            XCTAssertTrue(AppLocalization.text("I’ll share the numbers first.", locale: locale).contains(AppLocalization.text("numbers", locale: locale)), language)
         }
     }
 
@@ -185,8 +209,8 @@ final class PichiReleaseHighlightsTests: XCTestCase {
     func testFeatureIllustrationsRenderInBothLanguages() throws {
         let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
         let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "0.5.3"))
-        for kind in [ReleaseHighlightsContent.Preview.liveTranscript, .savedRecording, .callDetection, .meetingList, .transcriptPages, .browserCalls,
-                     .meetingSearch, .meetingNotes, .calendarNames, .closedWindow, .correctedText, .meeting, .privacy] {
+        for kind in [ReleaseHighlightsContent.Preview.savedRecording, .callDetection, .meetingList, .transcriptPages, .browserCalls,
+                     .meetingSearch, .meetingNotes, .calendarNames, .meeting, .privacy, .wordPlayback, .savedCorrection, .agentAccess] {
             for language in ["en", "ru"] {
                 let preview = ReleaseFeaturePreview(kind: kind, content: content)
                     .frame(width: 240, height: 156)
@@ -199,7 +223,7 @@ final class PichiReleaseHighlightsTests: XCTestCase {
 
     func testShippedCardButtonsLeadToTheirFeatureWhenEligible() throws {
         PichiHostedAccessibility.turnOn(for: self)
-        for (version, eligible) in [("0.5.3", false), ("0.5.3", true), ("0.6.0", false), ("0.6.0", true), ("0.7.0", false), ("0.7.0", true)] {
+        for (version, eligible) in [("0.5.3", false), ("0.5.3", true), ("0.6.0", false), ("0.6.0", true), ("0.7.0", false), ("0.7.0", true), ("0.7.1", true)] {
             let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v\(version)", withExtension: "md"))
             let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
                                                                  displayVersion: version, tag: "v\(version)"))
@@ -217,7 +241,7 @@ final class PichiReleaseHighlightsTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
             host.layoutSubtreeIfNeeded()
             let places: [(label: String, opens: [ReleaseHighlightsContent.Destination?])] = switch version {
-            case "0.5.3": [("Open meetings", [.meetings]), ("Open meeting settings", [.meetingSettings])]
+            case "0.5.3": [("Open meetings", []), ("Open meeting settings", [.meetingSettings])]
             // The switch on the 0.6.0 call card is on the Meetings page, so two of its buttons open that page.
             case "0.6.0": [("Open meetings", [.meetings, .meetings]), ("Open meeting settings", [])]
             default: [("Open meetings", [.meetings, .meetings, .meetings]), ("Open meeting settings", [])]
@@ -273,6 +297,8 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         XCTAssertEqual(ReleaseHighlightsRoute(.meetingSettings, meetingsEnabled: true), .settings(.fluidMeet))
         XCTAssertEqual(ReleaseHighlightsRoute(.history, meetingsEnabled: false), .app(.changelog))
         XCTAssertEqual(ReleaseHighlightsRoute(.privacy, meetingsEnabled: true), .settings(.dataAndDiagnostics))
+        XCTAssertEqual(ReleaseHighlightsRoute(.dictionary, meetingsEnabled: true), .app(.customDictionary))
+        XCTAssertEqual(ReleaseHighlightsRoute(.agents, meetingsEnabled: false), .settings(.agents))
     }
 
     func testCardsUsePublishedTitlesAndKeepInlineLinksInTheDetails() throws {

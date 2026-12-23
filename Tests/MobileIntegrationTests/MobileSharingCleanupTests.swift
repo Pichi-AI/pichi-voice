@@ -68,6 +68,35 @@ final class MobileSharingCleanupTests: XCTestCase {
         XCTAssertEqual(sharesAfterFailure, existingShares, "Failure cleans only its own share staging")
     }
 
+    /// The new title is on screen before it is stored, and a share reads the meeting from the disk.
+    @MainActor
+    func testAShareDuringARenameCarriesTheNewTitle() async throws {
+        let timebase = MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil)
+        var meeting = MeetingSession(configuration: .init(mode: .inRoom, title: "Старое название",
+            microphone: .init(captureDeviceID: "synthetic", displayName: "Synthetic")), startedAt: Date(), timebase: timebase)
+        meeting.state = .completed
+        meeting.audioTracks = [.init(id: UUID(), kind: .microphone, sourceIdentifier: "synthetic", sourceDisplayName: "Synthetic",
+                                     format: nil, timebase: timebase, health: .waiting, chunks: [])]
+        let saved = meeting, store = MeetingSessionStore(rootDirectory: fixtureRoot.appendingPathComponent("meetings", isDirectory: true))
+        try await store.save(saved)
+        let snapshot = MeetingHistorySnapshot(keepsConcealed: true, load: { [saved] })
+        await snapshot.refresh()
+        let title = try XCTUnwrap(snapshot.showTitle("Новое название", for: saved.id))
+        defer { snapshot.dropTitle(title) }
+
+        let source = try await snapshot.storedSource(of: saved, in: store)
+        let shared = try XCTUnwrap(source).session
+        let payload = try MeetingSharePayload.transcript(data: MeetingTranscriptExporter.json(for: shared), title: shared.title, fileExtension: "json")
+        defer { payload.cleanup() }
+        let url = try XCTUnwrap(payload.items.first as? URL)
+        XCTAssertEqual(url.lastPathComponent, "Новое название.json")
+        let text = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(text.contains("Новое название"))
+        XCTAssertFalse(text.contains("Старое название"))
+        let stored = try await store.load(id: saved.id)
+        XCTAssertEqual(stored?.title, "Старое название", "The save has not ended yet")
+    }
+
     func testTranscriptSharePreservesCyrillicFileNameAndBytes() throws {
         let title = "Синтетическая проверка атрибуции Ёё"
         let data = Data("{\"synthetic\":true}".utf8)

@@ -57,7 +57,7 @@ xcrun swiftc -target x86_64-apple-macosx15.0 -parse-as-library -swift-version 5 
     Sources/Fluid/Branding/BrandPackage.swift Sources/Fluid/Branding/BrandDistribution.swift \
     Sources/Fluid/Account/AccountDomain.swift Sources/Fluid/Account/PrivateProfileStorage.swift \
     Sources/Fluid/Account/PrivateProfileDefaults.swift Sources/Fluid/Account/PrivateProfileOperationOwner.swift \
-    Sources/Fluid/Persistence/Search/HistorySearchRevision.swift Sources/Fluid/Services/FileTranscriptModels.swift \
+    Sources/Fluid/Persistence/Search/HistorySearchRevision.swift Sources/Fluid/Services/FileTranscriptModels.swift Sources/Fluid/Services/TranscriptWordTimes.swift \
     Sources/Fluid/Persistence/FileTranscriptionHistoryStore.swift Sources/Fluid/Persistence/PersistedHistory.swift \
     Sources/Fluid/Services/TranscriptionProvider.swift Sources/Fluid/Services/TranscriptionProvider+Pichi.swift \
     Sources/Fluid/Services/ASRActivityLease.swift \

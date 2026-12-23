@@ -52,10 +52,10 @@ struct ReleaseFeaturePreview: View {
                     Label(String(format: AppLocalization.text("Version %@", locale: self.locale), self.content.displayVersion), systemImage: "info.circle")
                         .font(self.theme.typography.captionStrong)
                 }
-            case .liveTranscript: self.liveTranscript
             case .savedRecording: self.savedRecording
             case .callDetection: self.callDetection
-            case .meetingList, .transcriptPages, .browserCalls, .meetingSearch, .meetingNotes, .calendarNames, .closedWindow, .correctedText:
+            case .meetingList, .transcriptPages, .browserCalls, .meetingSearch, .meetingNotes, .calendarNames,
+                 .wordPlayback, .savedCorrection, .agentAccess:
                 PichiReleaseFeaturePreview(kind: self.kind)
             }
         }
@@ -69,26 +69,6 @@ struct ReleaseFeaturePreview: View {
         .foregroundStyle(self.theme.look.text)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-
-    /// A meeting whose live transcript keeps going while the recording continues.
-    private var liveTranscript: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 7) {
-                Circle().fill(self.theme.palette.warning).frame(width: 7, height: 7)
-                Text(self.text("Live transcript")).font(.fluidSystem(size: 11, weight: .semibold))
-                Spacer(minLength: 0)
-                Text(verbatim: "48:12").font(.fluidSystem(size: 9, design: .monospaced))
-                    .foregroundStyle(self.theme.look.secondaryText)
-            }
-            self.line("A", "Let’s go over the plan for the week.")
-            self.line("M", "I’ll share the numbers first.")
-            Label(self.text("Recording continues"), systemImage: "record.circle")
-                .font(.fluidSystem(size: 9, weight: .semibold))
-                .foregroundStyle(self.theme.palette.accentText)
-                .padding(.vertical, 4).padding(.horizontal, 8)
-                .background(self.theme.look.quietFill, in: Capsule())
-        }
     }
 
     /// A finished meeting whose text was recovered from the saved audio.
@@ -145,16 +125,6 @@ struct ReleaseFeaturePreview: View {
             .font(.fluidSystem(size: 11)).foregroundStyle(self.theme.palette.accentText)
             .frame(width: 23, height: 23)
             .background(self.theme.look.quietFill, in: RoundedRectangle(cornerRadius: 6))
-    }
-
-    private func line(_ initial: String, _ key: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Circle().fill(self.theme.palette.accent.opacity(0.18))
-                .frame(width: 19, height: 19)
-                .overlay(Text(verbatim: initial).font(.fluidSystem(size: 9, weight: .medium))
-                    .foregroundStyle(self.theme.palette.accentText))
-            Text(self.text(key)).font(.fluidSystem(size: 10))
-        }
     }
 
     private func row(_ name: String, symbol: String) -> some View {

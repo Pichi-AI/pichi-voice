@@ -571,6 +571,8 @@ struct SettingsView: View {
                 }
                 .shownInSettingsSection(.overlay, selectedSection: self.selectedSection)
 
+                AgentAccessSettings().shownInSettingsSection(.agents, selectedSection: self.selectedSection)
+
                 // Data & Diagnostics: backups of your data, and logs for troubleshooting.
                 VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
                     FluidSettingsGroup(title: "Backup") {
@@ -1511,7 +1513,7 @@ private extension SettingsView {
             await self.prepareAudioSettings()
         case .dictation:
             await self.refreshAudioHistoryUsageInBackground()
-        case .fluidMeet, .dictationFormatting, .shortcuts, .notifications, .overlay, .dataAndDiagnostics, .experimental:
+        case .fluidMeet, .dictationFormatting, .shortcuts, .notifications, .overlay, .agents, .dataAndDiagnostics, .experimental:
             break
         }
     }

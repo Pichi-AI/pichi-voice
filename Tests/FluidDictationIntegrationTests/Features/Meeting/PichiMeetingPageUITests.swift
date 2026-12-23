@@ -38,6 +38,24 @@ final class PichiMeetingPageUITests: XCTestCase {
         }
     }
 
+    private final class SectionModel: ObservableObject {
+        @Published var section = SidebarItem.meetingTranscription
+    }
+
+    /// The page as the main window holds it: another section takes it out of the window, and the way back puts it in again.
+    private struct MainWindow: View {
+        @ObservedObject var sections: SectionModel
+        let page: Page
+
+        var body: some View {
+            AppPageHost(page: self.sections.section,
+                        inputs: AppPageInputs(colorScheme: .light, accentColor: .brand, customAccentColorHex: nil, accessibilityEnabled: true, isSettingsPresented: false),
+                        prewarmPages: [], canPrewarm: { false }) { section, _ in
+                section == .meetingTranscription ? AnyView(self.page) : AnyView(Text(verbatim: "Another section"))
+            }
+        }
+    }
+
     private final class LoadCounter: @unchecked Sendable {
         private let lock = NSLock()
         private var value = 0
@@ -322,6 +340,636 @@ final class PichiMeetingPageUITests: XCTestCase {
         await host.settle(timeout: 0.6)
         XCTAssertFalse(self.isShowingParagraph("Late arrival.", in: host), "The page stays home")
         XCTAssertTrue(self.isShowingHome(host))
+    }
+
+    // MARK: - Search
+
+    /// A meeting found by a word that was said opens on the page of that word and marks it.
+    func testAMeetingFoundByAWordOpensWhereItWasSaid() async throws {
+        let fixture = try await self.makeFixture()
+        let texts = (0..<60).map { $0 == 40 ? "Vera asked for the new budget." : "Number \($0) is about something else." }
+        let (review, host, model) = try await self.openReviewWithRoute(texts, fixture)
+        defer { host.close() }
+        XCTAssertEqual(host.transcript(showing: texts[0])?.searchedRanges, [])
+        XCTAssertNil(host.transcript(showing: texts[40]), "It stands on a later page")
+        XCTAssertTrue(host.keyEquivalent("[", keyCode: 33))
+        await host.settle(timeout: 2) { self.isShowingHome(host) }
+
+        let search = try XCTUnwrap(host.descendants(NSTextField.self).first { $0.isEditable && host.isOnPage($0) }, host.dump())
+        try host.type("Budget", into: search)
+        // The words said are looked up a moment after the last letter.
+        await host.settle(timeout: 1)
+        // One click opens a row, and a second one soon after it would rename the meeting.
+        let places = stride(from: host.frameInWindow(search).minY - 10, to: 20, by: -12).map { NSPoint(x: host.view.bounds.width * 0.3, y: $0) }
+        host.click(try XCTUnwrap(places.first { (host.contextMenu(at: $0)?.items.count ?? 0) > 3 }, host.dump()))
+        func isInView(_ text: NSView?) -> Bool {
+            guard let text, let page = text.enclosingScrollView else { return false }
+            return host.frameInWindow(page).contains(host.frameInWindow(text))
+        }
+        await host.settle(timeout: 3) { isInView(host.transcript(showing: texts[40])) }
+        let text = try XCTUnwrap(host.transcript(showing: texts[40]), host.dump())
+        XCTAssertTrue(isInView(text), "The words are in view")
+        XCTAssertEqual(text.searchedRanges, [(texts[40] as NSString).range(of: "budget")])
+        XCTAssertNil(host.transcript(showing: texts[0]))
+        XCTAssertEqual(host.transcript(showing: texts[41])?.searchedRanges, [])
+
+        // Corrected, a found word is one no more, and the page stays where it is.
+        try host.type("plan", into: try await host.openCorrection(of: "budget", in: text))
+        host.pressReturn()
+        await host.settle(timeout: 3) { host.correctionField == nil && host.transcript(showing: "Vera asked for the new plan.") != nil }
+        XCTAssertEqual(host.transcript(showing: "Vera asked for the new plan.")?.searchedRanges, [], host.dump())
+
+        // Nobody has searched the next recording for these words.
+        XCTAssertTrue(host.keyEquivalent("n", keyCode: 45))
+        await host.settle(timeout: 2) { self.isShowingSetup(host) }
+        fixture.processing.spoken = ["This is the budget."]
+        let (_, stop) = try await self.recordAndStop(fixture, title: "Next call")
+        fixture.processing.finish()
+        _ = try await stop.value
+        await host.settle(timeout: 3) { host.transcript(showing: "This is the budget.") != nil }
+        XCTAssertEqual(host.transcript(showing: "This is the budget.")?.searchedRanges, [], host.dump())
+
+        // Opened in another way, the same meeting begins at its beginning.
+        XCTAssertTrue(host.keyEquivalent("[", keyCode: 33))
+        await host.settle(timeout: 2) { self.isShowingHome(host) }
+        model.route = .meeting(review.id)
+        await host.settle(timeout: 3) { host.transcript(showing: texts[0]) != nil }
+        XCTAssertEqual(host.transcript(showing: texts[0])?.searchedRanges, [], host.dump())
+    }
+
+    // MARK: - Corrections
+
+    /// A finished meeting whose paragraphs Ada and Grace say in turn, stored word by word and opened on the page.
+    private func openReview(_ texts: [String], _ fixture: Fixture,
+                            prepare: (inout MeetingSession) -> Void = { _ in }) async throws -> (meeting: MeetingSession, host: PichiMeetingUIHost) {
+        let (meeting, host, _) = try await self.openReviewWithRoute(texts, fixture, prepare: prepare)
+        return (meeting, host)
+    }
+
+    private func openReviewWithRoute(_ texts: [String], _ fixture: Fixture, prepare: (inout MeetingSession) -> Void = { _ in })
+        async throws -> (meeting: MeetingSession, host: PichiMeetingUIHost, model: RouteModel) {
+        var review = PichiMeetingUIFixtures.wordByWord(PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.withFinalizedAudio(
+            PichiMeetingUIFixtures.session("Review", state: .completed)), texts: texts))
+        review.profileOwnership = .guest
+        prepare(&review)
+        try await fixture.store.create(review)
+        let model = RouteModel()
+        let host = self.host(fixture, model: model)
+        await host.settle(timeout: 3) { fixture.history.sessions.contains { $0.id == review.id } }
+        model.route = .meeting(review.id)
+        await host.settle(timeout: 3) { host.transcript(showing: texts[0]) != nil }
+        return (review, host, model)
+    }
+
+    private func openReviewInMainWindow(_ texts: [String], followedBy later: [String] = [], _ fixture: Fixture)
+        async throws -> (meeting: MeetingSession, host: PichiMeetingUIHost, sections: SectionModel) {
+        let (review, opened, model) = try await self.openReviewWithRoute(texts + later, fixture)
+        opened.close()
+        let sections = SectionModel()
+        let page = Page(model: model, coordinator: fixture.coordinator, asrService: ASRService(), history: fixture.history, resuming: nil)
+        let host = PichiMeetingUIHost(MainWindow(sections: sections, page: page), size: NSSize(width: 1000, height: 900))
+        model.route = .meeting(review.id)
+        await host.settle(timeout: 3) { texts.allSatisfy { host.transcript(showing: $0) != nil } }
+        await host.settle(timeout: 0.5)
+        return (review, host, sections)
+    }
+
+    /// A finished meeting is stored word by word. A phrase of it is corrected where it is read, without a list of its
+    /// words, and a correction typed over a text that changed meanwhile is refused with its draft kept.
+    func testAPhraseIsCorrectedWhereItIsReadAndStored() async throws {
+        let fixture = try await self.makeFixture()
+        let spoken = "Let us start with queue books today.", corrected = "Let us start with QuickBooks today."
+        let (review, host) = try await self.openReview(["Hello there.", spoken, "Agreed."], fixture)
+        defer { host.close() }
+        let text = try XCTUnwrap(host.transcript(showing: spoken), host.dump())
+
+        host.drag(from: try host.point(of: "queue", in: text), to: try host.point(of: "books", in: text))
+        await host.settle(timeout: 2) { host.correctionField != nil }
+        let field = try XCTUnwrap(host.correctionField, host.dump())
+        XCTAssertEqual(field.stringValue, "queue books")
+        try host.type("QuickBooks", into: field)
+        host.pressReturn()
+        await host.settle(timeout: 3) { host.correctionField == nil && host.transcript(showing: corrected) != nil }
+        XCTAssertNil(host.correctionField)
+        XCTAssertTrue(host.transcript(showing: corrected) === text, "The paragraph stays in its place\n\(host.dump())")
+        let saved = try await fixture.store.load(id: review.id)
+        let stored = try XCTUnwrap(saved)
+        XCTAssertEqual(stored.transcriptSegments.map(\.id), review.transcriptSegments.map(\.id))
+        XCTAssertTrue(MeetingTranscriptExporter.text(for: stored).contains(corrected))
+
+        // Another window corrects the word that is being typed over here.
+        let last = try XCTUnwrap(stored.transcriptSegments.last)
+        let late = try await host.openCorrection(of: "Agreed", in: try XCTUnwrap(host.transcript(showing: "Agreed."), host.dump()))
+        try host.type("Approved", into: late)
+        _ = try await fixture.coordinator.editTranscriptText(sessionID: review.id, segmentID: last.id, text: "Declined.", expectedRevision: last.revision)
+        await host.settle(timeout: 0.5) // The page takes no correction while the meeting is being written.
+        host.pressReturn()
+        await host.settle(timeout: 3) { fixture.history.sessions.first { $0.id == review.id }?.transcriptSegments.last?.text == "Declined." }
+        XCTAssertEqual(fixture.history.sessions.first { $0.id == review.id }?.transcriptSegments.last?.text, "Declined.", "The refusal reads the meeting again")
+        await host.settle(timeout: 0.5)
+        XCTAssertEqual(host.correctionField?.stringValue, "Approved", "The draft is not lost\n\(host.dump())")
+        let kept = try await fixture.store.load(id: review.id)
+        XCTAssertEqual(kept?.transcriptSegments.last?.text, "Declined.", "The other correction is not overwritten")
+
+        // The page has read the changed word, so trying again starts from it.
+        host.press(53, "\u{1b}")
+        await host.settle(timeout: 3) { host.transcript(showing: "Declined.") != nil }
+        let again = try await host.openCorrection(of: "Declined", in: try XCTUnwrap(host.transcript(showing: "Declined."), host.dump()))
+        try host.type("Approved", into: again)
+        host.pressReturn()
+        await host.settle(timeout: 3) { host.correctionField == nil && host.transcript(showing: "Approved.") != nil }
+        let approved = try await fixture.store.load(id: review.id)
+        XCTAssertEqual(approved?.transcriptSegments.last?.text, "Approved.")
+    }
+
+    /// Corrections follow each other: the next word is double-clicked while the last one is still being written. No
+    /// paragraph moves under the pointer, neither for the field nor for what the page says about the correction.
+    func testTheNextParagraphIsCorrectedRightAfterTheLastOne() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let fixture = try await self.makeFixture()
+        let (review, host) = try await self.openReview(["Let us start with queue books today.", "Please ask Vika first.", "Agreed."], fixture)
+        defer { host.close() }
+        let first = try XCTUnwrap(host.transcript(showing: "Let us start with queue books today."), host.dump())
+        let second = try XCTUnwrap(host.transcript(showing: "Please ask Vika first.")), last = try XCTUnwrap(host.transcript(showing: "Agreed."))
+        func places() -> [CGFloat] { [first, second, last].map { host.frameInWindow($0).maxY } }
+        let before = places()
+
+        host.drag(from: try host.point(of: "queue", in: first), to: try host.point(of: "books", in: first))
+        await host.settle(timeout: 2) { host.correctionField != nil }
+        try host.type("QuickBooks", into: try XCTUnwrap(host.correctionField, host.dump()))
+        host.pressReturn()
+        host.doubleClick(try host.point(of: "Vika", in: second), throughApplication: true)
+        await host.settle(timeout: 3) { host.correctionField?.stringValue == "Vika" }
+        let next = try XCTUnwrap(host.correctionField, "The double click is not lost\n\(host.dump())")
+        XCTAssertEqual(next.stringValue, "Vika")
+        XCTAssertEqual(first.string, "Let us start with QuickBooks today.")
+        XCTAssertEqual(places(), before)
+        try host.type("Vera", into: next)
+        host.pressReturn()
+        let offer = AppLocalization.text("Record pronunciation")
+        await host.settle(timeout: 3) { host.correctionField == nil && AccessibilityTree.texts(under: host.view).contains(offer) }
+        XCTAssertTrue(AccessibilityTree.texts(under: host.view).contains(offer), host.dump())
+        XCTAssertEqual(places(), before)
+        let saved = try await fixture.store.load(id: review.id)
+        let text = MeetingTranscriptExporter.text(for: try XCTUnwrap(saved))
+        for corrected in ["Let us start with QuickBooks today.", "Please ask Vera first.", "Agreed."] {
+            XCTAssertTrue(text.contains(corrected), text)
+        }
+    }
+
+    /// A save of another meeting that lasts until the test ends it. Saves take turns, so nothing corrected meanwhile is stored.
+    private func holdSaving(_ fixture: Fixture) async throws -> (end: () -> Void, save: Task<Void, Error>) {
+        let title = try XCTUnwrap(fixture.history.showTitle("Held", for: fixture.planning.id))
+        let (opened, open) = AsyncStream.makeStream(of: Void.self), (begun, begin) = AsyncStream.makeStream(of: Void.self)
+        let save = Task {
+            try await fixture.history.saveTitle(title) {
+                begin.finish()
+                for await _ in opened {}
+                return fixture.planning
+            }
+        }
+        for await _ in begun {}
+        return ({ open.finish() }, save)
+    }
+
+    private func shown(_ id: MeetingSessionID, in fixture: Fixture) throws -> MeetingSession {
+        try XCTUnwrap(fixture.history.sessions.first { $0.id == id })
+    }
+
+    /// The owner's rule: what was confirmed is on the page at once and stays there, and nothing waits for the disk.
+    func testEveryCorrectionShowsAtOnceAndNoneWaitsForTheLastOneToBeStored() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let fixture = try await self.makeFixture()
+        let (review, host) = try await self.openReview(["Let us start with queue books today.", "Please ask Vika first.", "Agreed."], fixture)
+        defer { host.close() }
+        let first = try XCTUnwrap(host.transcript(showing: "Let us start with queue books today."), host.dump())
+        let second = try XCTUnwrap(host.transcript(showing: "Please ask Vika first.")), last = try XCTUnwrap(host.transcript(showing: "Agreed."))
+        let hold = try await self.holdSaving(fixture)
+
+        // Two words of one paragraph, then a word of another.
+        for (word, typed, text) in [("queue", "cue", first), ("today", "tomorrow", first), ("Vika", "Vera", second)] {
+            host.doubleClick(try host.point(of: word, in: text), throughApplication: true)
+            await host.settle(timeout: 2) { text.inlineEditor?.stringValue == word }
+            let field = try XCTUnwrap(text.inlineEditor, "\(word) opens while the last correction is stored\n\(host.dump())")
+            XCTAssertEqual(field.stringValue, word)
+            try host.type(typed, into: field)
+            host.pressReturn()
+            XCTAssertTrue(text.string.contains(typed), text.string)
+        }
+
+        // The name of a speaker, from the window that a click on it opens.
+        func names() -> [String] {
+            let texts = AccessibilityTree.texts(under: host.view)
+            return ["Ada", "Grace Hopper", "Grace"].filter { name in texts.contains { $0.contains(name) } }
+        }
+        XCTAssertEqual(names(), ["Ada", "Grace"])
+        let line = host.frameInWindow(second)
+        host.click(NSPoint(x: line.minX + 14, y: line.maxY + 20))
+        let presented = await host.openedWindow()
+        let sheet = try XCTUnwrap(presented, "A click on the name opens the speakers\n\(host.dump())")
+        let name = try XCTUnwrap(PichiMeetingUIHost.allDescendants(NSTextField.self, in: sheet.contentView).first { $0.isEditable && $0.stringValue == "Grace" })
+        try host.type("Grace Hopper", into: name)
+        await host.settle(timeout: 0.2)
+        XCTAssertTrue(host.keyEquivalent("\r", keyCode: 36, modifiers: [], in: sheet))
+        await host.settle(timeout: 2) { host.popUp == nil && names().contains("Grace Hopper") }
+        XCTAssertNil(host.popUp, "The window does not wait for the disk either")
+        XCTAssertTrue(names().contains("Grace Hopper"), host.dump())
+
+        // Ada is the reader. The menu of her name says so.
+        let chip = try XCTUnwrap(AccessibilityTree.element(labeled: AppLocalization.format("Edit speaker name: %@", "Ada"), under: host.view), host.dump())
+        let button = host.window.convertFromScreen(AccessibilityTree.frame(of: chip))
+        let own = try XCTUnwrap(host.contextMenu(at: NSPoint(x: button.midX, y: button.midY)), host.dump())
+        let marks = host.populate(own)
+        own.performActionForItem(at: try XCTUnwrap(marks.firstIndex { $0.title == AppLocalization.text("Mark as You") }, "\(marks.map(\.title))"))
+        await host.settle(timeout: 0.5)
+
+        // The last paragraph goes to Grace too.
+        let place = host.frameInWindow(last)
+        let menu = try XCTUnwrap(host.contextMenu(at: NSPoint(x: place.minX + 400, y: place.maxY + 14)), host.dump())
+        let targets = try XCTUnwrap(host.populate(menu).first { $0.title == AppLocalization.text("Reassign to") }?.submenu)
+        let items = host.populate(targets)
+        targets.performActionForItem(at: try XCTUnwrap(items.firstIndex { $0.title == "Grace Hopper" }, "\(items.map(\.title))"))
+        await host.settle(timeout: 0.5)
+
+        let expected = ["Let us start with cue books tomorrow.", "Please ask Vera first.", "Agreed."]
+        let page = try self.shown(review.id, in: fixture)
+        let grace = try XCTUnwrap(page.speakers.first { $0.displayName == "Grace Hopper" })
+        XCTAssertEqual(page.transcriptSegments.last?.speakerID, grace.id)
+        XCTAssertEqual(page.speakers.filter(\.isLocalUser).map(\.id), review.speakers.filter { $0.displayName == "Ada" }.map(\.id))
+        for text in expected { XCTAssertTrue(host.descendants(DictionarySelectableTextView.self).contains { $0.string.contains(text) }, "\(text)\n\(host.dump())") }
+        let untouched = try await fixture.store.load(id: review.id)
+        XCTAssertEqual(untouched?.transcriptSegments, review.transcriptSegments, "Nothing is stored yet")
+        XCTAssertEqual(untouched?.speakers, review.speakers)
+
+        // Now everything is stored, one by one, and the page does not change once.
+        func painted() -> [String] { host.descendants(DictionarySelectableTextView.self).filter { host.isOnPage($0) }.map(\.string) }
+        let before = painted()
+        var paintings: Set<[String]> = []
+        var seen: Set<String> = []
+        let observer = fixture.history.objectWillChange.sink { _ in
+            guard let session = try? self.shown(review.id, in: fixture) else { return }
+            seen.insert(MeetingTranscriptExporter.text(for: session))
+        }
+        defer { observer.cancel() }
+        hold.end()
+        try await hold.save.value
+        await host.settle(timeout: 5) {
+            paintings.insert(painted())
+            return !fixture.history.isSavingEdits
+        }
+        XCTAssertFalse(fixture.history.isSavingEdits)
+        XCTAssertEqual(seen, [MeetingTranscriptExporter.text(for: page)], "Neither an old word nor an old name came back")
+        XCTAssertEqual(paintings, [before], "Nor was one drawn")
+        let loaded = try await fixture.store.load(id: review.id)
+        let stored = try XCTUnwrap(loaded)
+        XCTAssertEqual(stored.transcriptSegments, page.transcriptSegments)
+        XCTAssertEqual(stored.speakers, page.speakers)
+
+        // Undo is one more correction: the paragraph is Ada's again before that is stored.
+        await host.settle(timeout: 2) { host.window.undoManager?.canUndo == true }
+        let next = try await self.holdSaving(fixture)
+        host.window.undoManager?.undo()
+        await host.settle(timeout: 2) { (try? self.shown(review.id, in: fixture))?.transcriptSegments.last?.speakerID != grace.id }
+        XCTAssertEqual(try self.shown(review.id, in: fixture).transcriptSegments.last?.speakerID, review.transcriptSegments.last?.speakerID)
+        next.end()
+        try await next.save.value
+        await host.settle(timeout: 5) { !fixture.history.isSavingEdits }
+        let undone = try await fixture.store.load(id: review.id)
+        XCTAssertEqual(undone?.transcriptSegments.last?.speakerID, review.transcriptSegments.last?.speakerID)
+        XCTAssertEqual(undone?.speakers, stored.speakers, "Only the last correction is taken back")
+    }
+
+    /// An unknown paragraph gets its name as a whole, without a list of its words, and the name does not wait for the disk.
+    func testAnUnknownParagraphHasItsNameAtOnce() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let fixture = try await self.makeFixture()
+        let (review, host) = try await self.openReview(["Let us start today.", "Agreed again."], fixture) { meeting in
+            // Two minutes later nothing continues the speaker before.
+            meeting.speakerLabelsEnabled = false
+            for index in meeting.transcriptSegments.indices.suffix(2) {
+                var word = meeting.transcriptSegments[index]
+                (word.speakerID, word.attributionState) = (nil, .unassigned)
+                word.start.value += 120_000
+                word.end.value += 120_000
+                word.nativeTiming = .init(start: word.start.seconds, end: word.end.seconds)
+                meeting.transcriptSegments[index] = word
+            }
+        }
+        defer { host.close() }
+        let watchdog = PichiModalWatchdog()
+        defer { watchdog.stop() }
+        let text = try XCTUnwrap(host.transcript(showing: "Agreed again."), host.dump())
+        let menu = try XCTUnwrap(host.contextMenu(at: NSPoint(x: 400, y: host.frameInWindow(text).maxY + 14)))
+        let items = host.populate(menu)
+        menu.performActionForItem(at: try XCTUnwrap(items.firstIndex { $0.title == AppLocalization.text("Rename Speaker") }, "\(items.map(\.title))"))
+        let presented = await host.presentedSheet()
+        let alert = try XCTUnwrap(presented, "The name is asked for at once")
+        let field = try XCTUnwrap(PichiMeetingUIHost.allDescendants(NSTextField.self, in: alert.contentView).first(where: \.isEditable))
+        try host.type("Vera", into: field)
+        await host.settle(timeout: 0.3)
+        let hold = try await self.holdSaving(fixture)
+        try XCTUnwrap(PichiMeetingUIHost.actionButton(in: alert), PichiMeetingUIHost.describeButtons(in: alert)).performClick(nil)
+        await host.settle(timeout: 2) { AccessibilityTree.texts(under: host.view).contains { $0.contains("Vera") } }
+        XCTAssertTrue(AccessibilityTree.texts(under: host.view).contains { $0.contains("Vera") }, host.dump())
+        let page = try self.shown(review.id, in: fixture)
+        let vera = try XCTUnwrap(page.speakers.first { $0.displayName == "Vera" })
+        XCTAssertEqual(page.transcriptSegments.map(\.speakerID), review.transcriptSegments.dropLast(2).map(\.speakerID) + [vera.id, vera.id])
+        let untouched = try await fixture.store.load(id: review.id)
+        XCTAssertEqual(untouched?.speakers, review.speakers, "Nothing is stored yet")
+
+        hold.end()
+        try await hold.save.value
+        await host.settle(timeout: 5) { !fixture.history.isSavingEdits }
+        let stored = try await fixture.store.load(id: review.id)
+        XCTAssertEqual(stored?.speakers, page.speakers)
+        XCTAssertEqual(stored?.transcriptSegments, page.transcriptSegments)
+    }
+
+    /// Undo pressed right after Return does not find the correction stored yet. The old word is back at once all the
+    /// same, the dictionary is not offered the undone one, and the disk ends with what the page shows.
+    func testUndoDoesNotWaitForTheCorrectionToBeStored() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let fixture = try await self.makeFixture()
+        let (review, host) = try await self.openReview(["Please ask Vika first.", "Agreed."], fixture)
+        defer { host.close() }
+        let text = try XCTUnwrap(host.transcript(showing: "Please ask Vika first."), host.dump())
+        func isOffered() -> Bool { AccessibilityTree.texts(under: host.view).contains(AppLocalization.text("Record pronunciation")) }
+        // Behind the save of another meeting, and then with nothing in the way of its own save.
+        for waits in [true, false] {
+            let hold = waits ? try await self.holdSaving(fixture) : nil
+            XCTAssertEqual(host.window.undoManager?.canUndo, false)
+            try host.type("Vera", into: try await host.openCorrection(of: "Vika", in: text))
+            host.pressReturn()
+            await host.settle(timeout: 2) { host.window.undoManager?.canUndo == true && isOffered() }
+            XCTAssertEqual(text.string, "Please ask Vera first.")
+            XCTAssertEqual(host.window.undoManager?.canUndo, true)
+            XCTAssertTrue(isOffered(), host.dump())
+            host.window.undoManager?.undo()
+            await host.settle(timeout: 1) { text.string == "Please ask Vika first." }
+            XCTAssertEqual(text.string, "Please ask Vika first.", "waits \(waits)")
+            hold?.end()
+            try await hold?.save.value
+            await host.settle(timeout: 5) { !fixture.history.isSavingEdits }
+            XCTAssertFalse(isOffered())
+            XCTAssertEqual(text.string, "Please ask Vika first.")
+            let loaded = try await fixture.store.load(id: review.id)
+            let stored = try XCTUnwrap(loaded)
+            XCTAssertEqual(stored.transcriptSegments, review.transcriptSegments)
+            await host.settle(timeout: 1) { host.window.undoManager?.canUndo == false }
+            XCTAssertFalse(fixture.coordinator.canUndoCorrection(sessionID: review.id))
+        }
+    }
+
+    /// The paragraph tells why its correction was refused, with the words still in its field. Where that field is gone,
+    /// because the reader has left it or corrects the next word already, the page tells the words and the reason.
+    func testARefusalIsToldWhereTheReaderIsThen() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        for place in ["the paragraph", "the next word", "the notes", "another meeting", "the list", "another section"] {
+            let fixture = try await self.makeFixture()
+            let (review, host, model) = try await self.openReviewWithRoute(["Please ask Vika first.", "Agreed."], fixture)
+            defer { host.close() }
+            let text = try XCTUnwrap(host.transcript(showing: "Please ask Vika first."), host.dump())
+            let hold = try await self.holdSaving(fixture)
+            try host.type("Vera", into: try await host.openCorrection(of: "Vika", in: text))
+            host.pressReturn()
+            await host.settle(timeout: 2) { fixture.history.isSavingCorrections(of: review.id) }
+            // The same word is corrected elsewhere, so this correction will be refused.
+            let word = try XCTUnwrap(review.transcriptSegments.first { $0.text.contains("Vika") })
+            _ = try await fixture.coordinator.editTranscriptTexts(
+                sessionID: review.id, edits: [.init(segmentID: word.id, text: "Victoria", expectedRevision: word.revision)])
+            switch place {
+            case "the next word":
+                host.doubleClick(try host.point(of: "ask", in: text), throughApplication: true)
+                await host.settle(timeout: 2) { text.inlineEditor?.stringValue == "ask" }
+                try host.type("tell", into: try XCTUnwrap(text.inlineEditor, host.dump()))
+            case "the notes":
+                AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.element(labeled: AppLocalization.text("Notes"), under: host.view), host.dump()))
+                await host.settle(timeout: 2) { text.window == nil }
+            case "another meeting":
+                model.route = .meeting(fixture.planning.id)
+                await host.settle(timeout: 2) { text.window == nil && self.isShowingParagraph("Hello there.", in: host) }
+            case "the list":
+                model.route = .home
+                await host.settle(timeout: 2) { text.window == nil }
+            case "another section": host.window.contentView = NSView()
+            default: break
+            }
+            XCTAssertEqual(text.window == nil, !["the paragraph", "the next word"].contains(place), "\(place)\n\(host.dump())")
+            hold.end()
+            try await hold.save.value
+            if place == "another section" {
+                // The page hears of nothing there, so the refusal has to wait for the reader by itself.
+                for _ in 0..<100 where fixture.history.isSavingEdits { try await Task.sleep(for: .milliseconds(20)) }
+                try await Task.sleep(for: .milliseconds(100))
+                host.window.contentView = host.view
+            }
+            let reason = MeetingDomainError.staleTranscriptEdit.localizedDescription
+            let message = place == "the paragraph" ? reason : AppLocalization.format("“%@” was not saved. %@", "Vera", reason)
+            func isTold() -> Bool { AccessibilityTree.texts(under: host.view).contains { $0.contains(message) } }
+            await host.settle(timeout: 5, until: isTold)
+            XCTAssertTrue(isTold(), "\(place)\n\(host.dump())")
+            XCTAssertFalse(fixture.history.isSavingEdits)
+            XCTAssertEqual(host.correctionField?.stringValue, ["the paragraph": "Vera", "the next word": "tell"][place], place)
+        }
+    }
+
+    /// A paragraph can join its neighbor when somebody else says it now. With an open field it waits for that, and the
+    /// draft is stored like any other.
+    func testAnOpenFieldKeepsItsDraftWhileTheMeetingIsGroupedAgain() async throws {
+        let fixture = try await self.makeFixture()
+        let (review, host) = try await self.openReview(["Hello there.", "Please ask Vika first.", "Agreed."], fixture)
+        defer { host.close() }
+        let last = try XCTUnwrap(host.transcript(showing: "Agreed."), host.dump())
+        try host.type("Approved", into: try await host.openCorrection(of: "Agreed", in: last))
+        let ada = try XCTUnwrap(review.transcriptSegments.first?.speakerID)
+        let reply = review.transcriptSegments.filter { $0.speakerID != ada }.map(\.id)
+        XCTAssertFalse(reply.isEmpty)
+        _ = try await fixture.coordinator.reassignSegments(sessionID: review.id, segmentIDs: reply, to: ada)
+        await fixture.history.refresh()
+        await host.settle(timeout: 1)
+        XCTAssertEqual(host.correctionField?.stringValue, "Approved", host.dump())
+        XCTAssertTrue(last.window === host.window)
+
+        host.window.makeFirstResponder(host.correctionField)
+        host.pressReturn()
+        let joined = "Hello there. Please ask Vika first. Approved."
+        await host.settle(timeout: 5) { host.transcript(showing: joined) != nil && !fixture.history.isSavingEdits }
+        XCTAssertNotNil(host.transcript(showing: joined), "Then the page is grouped again\n\(host.dump())")
+        let stored = try await fixture.store.load(id: review.id)
+        XCTAssertEqual(stored?.transcriptSegments.last?.text, "Approved.")
+    }
+
+    /// The list stays built behind the meeting. The field takes the keyboard from nothing there and gives it nothing,
+    /// and Escape closes the field, not the meeting.
+    func testTheKeyboardStaysInTheMeetingAndEscapeClosesOnlyTheField() async throws {
+        let fixture = try await self.makeFixture()
+        let (_, host, model) = try await self.openReviewWithRoute(["Please ask Vika first.", "Agreed."], fixture)
+        defer { host.close() }
+        // From the search of the list into a meeting, as a person goes.
+        model.route = .home
+        await host.settle(timeout: 2) { self.isShowingHome(host) }
+        let search = try XCTUnwrap(host.descendants(NSTextField.self).first { $0.isEditable && host.isOnPage($0) }, host.dump())
+        XCTAssertTrue(host.window.makeFirstResponder(search))
+        model.route = .meeting(try XCTUnwrap(fixture.history.sessions.first { $0.displayTitle == "Review" }).id)
+        await host.settle(timeout: 2) { host.transcript(showing: "Please ask Vika first.") != nil && !self.isShowingHome(host) }
+        let text = try XCTUnwrap(host.transcript(showing: "Please ask Vika first."), host.dump())
+        XCTAssertTrue(search.window === host.window, "The list waits behind the meeting")
+        func focused() -> NSView? {
+            let responder = host.window.firstResponder as? NSView
+            return (responder as? NSTextView)?.isFieldEditor == true ? (responder as? NSTextView)?.delegate as? NSView : responder
+        }
+
+        let field = try await host.openCorrection(of: "Vika", in: text)
+        XCTAssertTrue(focused() === field, "\(String(describing: focused()))")
+        try host.type("Vera", into: field)
+        XCTAssertEqual(search.stringValue, "")
+        host.press(53, "\u{1b}")
+        await host.settle(timeout: 1) { host.correctionField == nil }
+        XCTAssertNil(host.correctionField)
+        XCTAssertTrue(text.window === host.window, "The meeting stays open")
+        XCTAssertFalse(self.isShowingHome(host))
+        XCTAssertTrue(focused() === text, "\(String(describing: focused()))")
+
+        // Tab walks over the meeting and never into the list.
+        var visited: [NSView] = []
+        for _ in 0..<12 {
+            host.press(48, "\t")
+            if let view = focused() { visited.append(view) }
+        }
+        XCTAssertFalse(visited.isEmpty)
+        XCTAssertTrue(visited.allSatisfy { $0 !== search && ($0 === host.view || host.isOnPage($0)) }, "\(visited)")
+    }
+
+    /// Home and End lead to the ends of the meeting's page, not of the paragraph that has the keyboard.
+    func testHomeAndEndReachTheEndsOfAMeetingsPage() async throws {
+        let fixture = try await self.makeFixture()
+        let lines = (0..<20).map { "Line \($0) of a long talk." }
+        let (_, host, _) = try await self.openReviewWithRoute(lines, fixture)
+        defer { host.close() }
+        for (key, code, characters, near, far) in [("End", 119, "\u{F72B}", 0, 19), ("Home", 115, "\u{F729}", 19, 0),
+                                                   ("End again", 119, "\u{F72B}", 0, 19)] as [(String, UInt16, String, Int, Int)] {
+            await host.settle(timeout: 3) { host.transcript(showing: lines[near]) != nil }
+            let text = try XCTUnwrap(host.transcript(showing: lines[near]), host.dump())
+            let scroll = try XCTUnwrap(text.enclosingScrollView), document = try XCTUnwrap(scroll.documentView)
+            XCTAssertGreaterThan(document.frame.height, scroll.documentVisibleRect.height * 1.5, "The page is longer than its window")
+            func isThere() -> Bool {
+                guard let end = host.transcript(showing: lines[far]) else { return false }
+                let sight = scroll.documentVisibleRect
+                return sight.contains(end.convert(end.bounds, to: document)) && abs(far == 0 ? sight.minY : document.frame.height - sight.maxY) < 1
+            }
+            XCTAssertTrue(host.window.makeFirstResponder(text))
+            host.press(code, characters, modifiers: .function)
+            await host.settle(timeout: 2, until: isThere)
+            await host.settle(timeout: 0.3)
+            XCTAssertTrue(isThere(), "\(key): \(scroll.documentVisibleRect) of \(document.frame.height)")
+        }
+    }
+
+    /// In the main window a page stands in its own container. A field that opens and closes moves no line there either.
+    func testNoLineMovesInTheMainWindow() async throws {
+        let fixture = try await self.makeFixture()
+        let (_, host, _) = try await self.openReviewInMainWindow(["Hello there.", "Please ask Vika first.", "Agreed."], fixture)
+        defer { host.close() }
+        let lines = try ["Hello there.", "Please ask Vika first.", "Agreed."].map { try XCTUnwrap(host.transcript(showing: $0), host.dump()) }
+        func places() -> [NSRect] { lines.map { host.frameInWindow($0) } }
+        let before = places()
+        for key in [(code: UInt16(53), characters: "\u{1b}"), (code: 36, characters: "\r")] {
+            let field = try await host.openCorrection(of: "Vika", in: lines[1])
+            await host.settle(timeout: 0.3)
+            XCTAssertEqual(places(), before, "The field is open")
+            try host.type("Vera", into: field)
+            if key.code == 36 { host.pressReturn() } else { host.press(key.code, key.characters) }
+            await host.settle(timeout: 3) { host.correctionField == nil && !fixture.history.isSavingEdits }
+            await host.settle(timeout: 0.3)
+            XCTAssertEqual(places(), before, "It is closed again")
+        }
+        XCTAssertEqual(lines[1].string, "Please ask Vera first.")
+    }
+
+    /// Another section takes the page out of the window, where it hears of nothing. The reader who comes back finds the
+    /// words stored meanwhile and no forgotten field, and corrects and undoes as before.
+    func testCorrectingGoesOnAfterAnotherSection() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let fixture = try await self.makeFixture()
+        let later = (0..<MeetingResultTranscriptProjection.Document.maximumRowsPerPage).map { "Remark \($0)." }
+        let (review, host, sections) = try await self.openReviewInMainWindow(["Please ask Vika first.", "Agreed."], followedBy: later, fixture)
+        defer { host.close() }
+        func lookElsewhere(_ meanwhile: () async throws -> Void = {}) async throws {
+            sections.section = .welcome
+            await host.settle(timeout: 2) { host.transcript(showing: "Agreed.") == nil }
+            XCTAssertNil(host.transcript(showing: "Agreed."), "Another section is shown")
+            // The reader stays away for a while.
+            try await Task.sleep(for: .milliseconds(300))
+            try await meanwhile()
+            sections.section = .meetingTranscription
+            await host.settle(timeout: 3) { host.transcript(showing: "Agreed.") != nil }
+            await host.settle(timeout: 0.5)
+        }
+        // The list keeps its paragraphs in the window even when the page has forgotten them and the field in one of them.
+        // Then the page would let the reader turn to its second part, and the draft would be gone.
+        func canTurnThePage() throws -> Bool {
+            let next = try XCTUnwrap(AccessibilityTree.element("meeting-transcript-page-next", under: host.view), host.dump())
+            return next.value(forKey: "accessibilityEnabled") as? Bool ?? false
+        }
+        var text = try XCTUnwrap(host.transcript(showing: "Please ask Vika first."), host.dump())
+        let field = try await host.openCorrection(of: "Vika", in: text)
+        try host.type("Vera", into: field)
+        try await lookElsewhere()
+        XCTAssertTrue(text.window === host.window && text.inlineEditor === field, "The draft waits for the reader\n\(host.dump())")
+        XCTAssertEqual(field.stringValue, "Vera")
+        XCTAssertFalse(try canTurnThePage(), "The page still knows of the open field")
+
+        let hold = try await self.holdSaving(fixture)
+        host.window.makeFirstResponder(field)
+        host.pressReturn()
+        await host.settle(timeout: 2) { fixture.history.isSavingCorrections(of: review.id) }
+        try await lookElsewhere {
+            hold.end()
+            try await hold.save.value
+            for _ in 0..<100 where fixture.history.isSavingEdits { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        await host.settle(timeout: 3) { host.transcript(showing: "Please ask Vera first.") != nil }
+        text = try XCTUnwrap(host.transcript(showing: "Please ask Vera first."), host.dump())
+        XCTAssertFalse(fixture.history.isSavingEdits)
+        XCTAssertTrue(try canTurnThePage())
+        func storedWords() async throws -> [String]? { try await fixture.store.load(id: review.id)?.transcriptSegments.map(\.text) }
+        let words = review.transcriptSegments.map(\.text)
+        let corrected = try await storedWords()
+        XCTAssertEqual(corrected, words.map { $0.replacingOccurrences(of: "Vika", with: "Vera") })
+
+        await host.settle(timeout: 2) { host.window.undoManager?.canUndo == true }
+        host.window.undoManager?.undo()
+        await host.settle(timeout: 3) { text.string == "Please ask Vika first." && !fixture.history.isSavingEdits }
+        XCTAssertEqual(text.string, "Please ask Vika first.")
+        let undone = try await storedWords()
+        XCTAssertEqual(undone, words)
+        let next = try await host.openCorrection(of: "first", in: text)
+        XCTAssertEqual(next.stringValue, "first")
+    }
+
+    /// Where a meeting hides personal data, only the paragraph shows the typed words before the filter has seen them.
+    /// Here the filter is missing, so the correction is refused: the words come back into the field and nothing is stored.
+    func testWordsOfAMeetingThatHidesPersonalDataWaitForTheFilter() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let fixture = try await self.makeFixture()
+        let (review, host) = try await self.openReview(["Please ask Vika first.", "Agreed."], fixture) { $0.piiRedactionEnabled = true }
+        defer { host.close() }
+        let text = try XCTUnwrap(host.transcript(showing: "Please ask Vika first."), host.dump())
+        let hold = try await self.holdSaving(fixture)
+        try host.type("Ivan Testov", into: try await host.openCorrection(of: "Vika", in: text))
+        host.pressReturn()
+        await host.settle(timeout: 0.3)
+        XCTAssertEqual(text.string, "Please ask Ivan Testov first.")
+        XCTAssertFalse(AccessibilityTree.texts(under: host.view).contains(AppLocalization.text("Record pronunciation")), "Nor does the dictionary")
+        XCTAssertTrue(fixture.history.isSavingEdits)
+        XCTAssertEqual(try self.shown(review.id, in: fixture).transcriptSegments, review.transcriptSegments, "A copy or a summary made now does not have them")
+        hold.end()
+        try await hold.save.value
+        await host.settle(timeout: 5) { host.correctionField?.isHiddenOrHasHiddenAncestor == false }
+        XCTAssertEqual(host.correctionField?.stringValue, "Ivan Testov", "The draft is not lost\n\(host.dump())")
+        XCTAssertFalse(fixture.history.isSavingEdits)
+        let kept = try await fixture.store.load(id: review.id)
+        XCTAssertEqual(kept?.transcriptSegments, review.transcriptSegments)
     }
 
     // MARK: - Deletion

@@ -1,6 +1,17 @@
 import Darwin
 import Foundation
 
+/// A symbolic link below the app's own folder. The app neither writes nor deletes model files
+/// through it: what it points to may not be the app's.
+nonisolated struct PichiModelFolderLink: LocalizedError, Equatable {
+    let link: URL
+
+    var errorDescription: String? {
+        AppBrand.format("%@ is a link to another place. FluidVoice does not write or delete model files through links. Remove the link, leaving what it points to in place, and try again.",
+                        (self.link.path as NSString).abbreviatingWithTildeInPath)
+    }
+}
+
 /// Stage folders of the Pichi model stores (GigaAM, S1-mini, text privacy). A verified
 /// stage replaces its target in one rename, as ParakeetArchiveDownloader publishes, so
 /// an interrupted update never leaves the installed model missing. Stage names carry
@@ -20,6 +31,26 @@ nonisolated enum PichiStagedModelDirectory {
                          progress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> (URL, URLResponse) {
         try await ProgressiveFileDownloader.download(from: source, configuration: self.downloadConfiguration(),
                                                      maximumBytes: maximumBytes, onProgress: progress)
+    }
+
+    /// Throws when reaching `url`, the store's `root` or an entry in it, would pass through a
+    /// symbolic link of the app's own. Only entries below `appFolder` count: a link above it (a home
+    /// or Application Support folder kept on another disk) and the letter case of a written path are
+    /// the user's disk, so nothing here compares resolved with written paths. A `root` outside
+    /// `appFolder` (a developer override) is checked from itself down.
+    static func refuseLinks(to url: URL, in root: URL, appFolder: URL) throws {
+        let parts = url.standardizedFileURL.pathComponents
+        let app = appFolder.standardizedFileURL.pathComponents
+        let top = root.standardizedFileURL.pathComponents
+        let first = top.count > app.count && top.starts(with: app) ? app.count : top.count - 1
+        var path = NSString.path(withComponents: Array(parts.prefix(first)))
+        for part in parts.dropFirst(first) {
+            path = (path as NSString).appendingPathComponent(part)
+            var status = stat()
+            // Nothing is there, so nothing is below it either.
+            guard lstat(path, &status) == 0 else { return }
+            guard status.st_mode & S_IFMT != S_IFLNK else { throw PichiModelFolderLink(link: URL(fileURLWithPath: path)) }
+        }
     }
 
     /// Creates `<root>/<prefix><pid>-<UUID>` for one install attempt.

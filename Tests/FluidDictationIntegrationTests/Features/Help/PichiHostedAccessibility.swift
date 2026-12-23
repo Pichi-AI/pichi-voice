@@ -22,12 +22,17 @@ enum PichiHostedAccessibility {
 /// Reached through the informal NSAccessibility methods, as assistive apps do.
 @MainActor
 enum AccessibilityTree {
-    static func element(_ identifier: String, under root: NSObject) -> NSObject? {
+    static func element(_ identifier: String, under root: NSObject) -> NSObject? { self.element("accessibilityIdentifier", identifier, under: root) }
+
+    /// A button by what a person hears of it.
+    static func element(labeled label: String, under root: NSObject) -> NSObject? { self.element("accessibilityLabel", label, under: root) }
+
+    private static func element(_ name: String, _ value: String, under root: NSObject) -> NSObject? {
         var pending: [NSObject] = [root]
         var visited = 0
         while let node = pending.popLast(), visited < 10_000 {
             visited += 1
-            if self.string(node, "accessibilityIdentifier") == identifier { return node }
+            if self.string(node, name) == value { return node }
             pending.append(contentsOf: self.children(of: node))
         }
         return nil
