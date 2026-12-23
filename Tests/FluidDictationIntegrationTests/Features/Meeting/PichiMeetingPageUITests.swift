@@ -385,7 +385,8 @@ final class PichiMeetingPageUITests: XCTestCase {
     private func renameRow(titled title: String, to newTitle: String, in host: PichiMeetingUIHost) async throws {
         let width = host.view.bounds.width
         var seen: [String] = []
-        for y in stride(from: CGFloat(20), to: host.view.bounds.height - 200, by: 12) {
+        // Up to the heading of the first day, which stands under the search field.
+        for y in stride(from: CGFloat(20), to: host.view.bounds.height - 100, by: 12) {
             guard let menu = host.contextMenu(at: NSPoint(x: width * 0.3, y: y)), menu.items.count > 3,
                   menu.items[0].isEnabled else { continue }
             menu.performActionForItem(at: 0)

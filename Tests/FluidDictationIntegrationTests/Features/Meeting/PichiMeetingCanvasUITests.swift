@@ -56,6 +56,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
     // MARK: - Result canvas
 
     func testResultCanvasOffersUnknownParagraphsASpeakerAndEditsAKnownOne() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
         let session = self.sessionWithAnUnknownLastParagraph()
         let ada = try XCTUnwrap(session.speakers.first)
         let grace = try XCTUnwrap(session.speakers.last)
@@ -469,7 +470,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
     }
 
     /// The field was opened right after Stop and nothing typed yet. It waits for the first key while the pages replace
-    /// each other, each with its own form of the default name, and shows the automatic title instead of hiding it.
+    /// each other, and shows the automatic title instead of hiding it.
     func testAnUntouchedTitleFieldFollowsTheTitleOfEveryPage() async throws {
         let profile = try PichiMeetingGuestProfile(composingAccount: true)
         defer { profile.restore() }
@@ -477,12 +478,12 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         var session = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Meeting, 22 Dec, 04:46", state: .processing))
         session.defaultTitleBase = "Meeting"
         let shown = session.displayTitle
-        XCTAssertNotEqual(shown, session.title, "The next pages name the meeting without its date")
+        XCTAssertNotEqual(shown, session.title, "Every page names the meeting without its date")
         let page = TitlePage(.stopping(session: session, trackHealth: [:], liveTranscript: .empty))
         let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
         defer { host.close() }
         await host.settle()
-        _ = try await self.openTitleField(showing: "Meeting, 22 Dec, 04:46", in: host)
+        _ = try await self.openTitleField(showing: shown, in: host)
 
         page.state = .processing(session: session, stage: .transcribing)
         let waits = await host.settle(timeout: 2) {
@@ -642,6 +643,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
     }
 
     func testSpeakerSheetNamesASpeakerFromTheInviteAndPlaysItsQuote() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
         // Playback reads from the profile that is current when it is made.
         let profile = try PichiMeetingGuestProfile()
         defer { profile.restore() }

@@ -227,7 +227,8 @@ final class PichiMeetingHomeListUITests: XCTestCase {
             defer { host.close() }
             _ = await self.listHeight(host)
             var rowMenu: NSMenu?
-            for y in stride(from: CGFloat(20), to: host.view.bounds.height - 200, by: 6) where rowMenu == nil {
+            // Up to the heading of the first day, which stands under the search field.
+            for y in stride(from: CGFloat(20), to: host.view.bounds.height - 100, by: 6) where rowMenu == nil {
                 if let menu = host.contextMenu(at: NSPoint(x: host.view.bounds.width * 0.3, y: y)), menu.items.count > 3 { rowMenu = menu }
             }
             let items = host.populate(try XCTUnwrap(rowMenu, "A row offers its actions in a context menu\n\(host.dump())"))
