@@ -89,7 +89,7 @@ nonisolated enum FluidServeMeetings {
 
         /// A meeting that is still being recorded or processed is not served.
         var isFinished: Bool {
-            ["completed", "interrupted", "failed"].contains(self.state)
+            FluidServeMeetings.finishedStates.contains(self.state)
         }
     }
 
@@ -109,6 +109,7 @@ nonisolated enum FluidServeMeetings {
     static let maximumManifestBytes = 64 * 1024 * 1024
     static let maximumSummaryBytes = 2 * 1024 * 1024
     static let maximumDirectoryEntries = 100_000
+    static let finishedStates: Set<String> = ["completed", "interrupted", "failed"]
 
     struct Entry: Equatable {
         var meeting: Meeting
@@ -138,10 +139,10 @@ nonisolated enum FluidServeMeetings {
         var errorDescription: String? {
             switch self {
             case .accessOff:
-                return "Meeting sharing is off. Open the application's meeting settings > Integrations and add your agent."
+                return "Meeting sharing is off. Open the application's settings > AI Agents and turn on Meetings."
             case .accessUnavailable:
                 return "Could not verify application meeting-sharing permission. The setting may be unset or blocked by a sandbox. "
-                    + "Check meeting settings > Integrations; if sharing is on, check the agent's sandbox permissions. No meeting data was read."
+                    + "Check the application's settings > AI Agents; if sharing is on, check the agent's sandbox permissions. No meeting data was read."
             case .noMeetings:
                 return "No finished meetings with a transcript were found."
             case let .notFound(reference):
@@ -200,7 +201,7 @@ nonisolated enum FluidServeMeetings {
 
     /// The app's own setting: an administrator's forced value, otherwise the user's persistent value.
     /// Never uses `CFPreferencesCopyAppValue`, which also searches this process's argument domain.
-    private static func appPreference(_ key: String, bundleIdentifier: String) -> CFPropertyList? {
+    static func appPreference(_ key: String, bundleIdentifier: String) -> CFPropertyList? {
         let cfKey = key as CFString
         let cfApp = bundleIdentifier as CFString
         if CFPreferencesAppValueIsForced(cfKey, cfApp) {
@@ -280,24 +281,43 @@ nonisolated enum FluidServeMeetings {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = MeetingSessionDateCodec.decodingStrategy
         for name in try owned.names(maximumEntries: self.maximumDirectoryEntries) {
-            guard let id = UUID(uuidString: name) else { continue }
             try autoreleasepool {
-                let directory = try owned.child(name)
-                let manifest: FluidServeFileBoundary.File?
-                // An oversized manifest is skipped like an undecodable one; unsafe files still fail the command.
-                do { manifest = try directory.read("session.json", maximumBytes: self.maximumManifestBytes) }
-                catch FluidServeFileBoundary.Rejection.tooLarge { return }
-                guard let file = manifest,
-                      let session = try? decoder.decode(MeetingSession.self, from: file.data),
-                      session.id == id,
-                      (try? session.validateTranscriptStructure()) != nil else { return }
-                let meeting = Meeting(source: session)
-                guard meeting.isFinished, !session.transcriptSegments.allSatisfy(\.isEcho) else { return }
-                if let since, meeting.startedAt < since { return }
-                body(Entry(meeting: meeting, directory: root.appendingPathComponent(name), source: session,
-                    ownedRoot: root, rootIdentity: owned.identity, directoryIdentity: directory.identity))
+                guard let entry = try self.entry(named: name, in: owned, root: root, decoder: decoder) else { return }
+                if let since, entry.meeting.startedAt < since { return }
+                body(entry)
             }
         }
+    }
+
+    /// One meeting by its full id, without decoding the rest of the library.
+    static func checkedEntry(root: URL, id: UUID) throws -> Entry? {
+        _ = try self.guestAccessToken(root: root)
+        let owned: FluidServeFileBoundary.Directory
+        do { owned = try .open(root) }
+        catch FluidServeFileBoundary.Rejection.missing { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = MeetingSessionDateCodec.decodingStrategy
+        do { return try self.entry(named: id.uuidString, in: owned, root: root, decoder: decoder) }
+        catch FluidServeFileBoundary.Rejection.missing { return nil }
+    }
+
+    private static func entry(named name: String, in owned: FluidServeFileBoundary.Directory, root: URL,
+                              decoder: JSONDecoder) throws -> Entry? {
+        guard let id = UUID(uuidString: name) else { return nil }
+        let directory = try owned.child(name)
+        let manifest: FluidServeFileBoundary.File?
+        // An oversized manifest is skipped like an undecodable one; unsafe files still fail the command.
+        do { manifest = try directory.read("session.json", maximumBytes: self.maximumManifestBytes) }
+        catch FluidServeFileBoundary.Rejection.tooLarge { return nil }
+        // The application refuses a meeting marked encrypted that was saved in the clear, so it is not served either.
+        guard let file = manifest,
+              let session = try? decoder.decode(MeetingSession.self, from: file.data),
+              session.id == id, session.requiresEncryptedPersistence != true,
+              (try? session.validateTranscriptStructure()) != nil else { return nil }
+        let meeting = Meeting(source: session)
+        guard meeting.isFinished, !session.transcriptSegments.allSatisfy(\.isEcho) else { return nil }
+        return Entry(meeting: meeting, directory: root.appendingPathComponent(name), source: session,
+                     ownedRoot: root, rootIdentity: owned.identity, directoryIdentity: directory.identity)
     }
 
     /// `reference` is `latest`, a full id, or the first characters of one.

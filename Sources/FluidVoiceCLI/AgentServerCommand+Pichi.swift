@@ -10,10 +10,14 @@ func serveAgents(options: [String], bundleIdentifier: String, executable: URL) -
     let info = NSDictionary(contentsOf: executable.deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Info.plist", isDirectory: false))
     let appName = info?["CFBundleDisplayName"] as? String ?? "Pichi Voice"
+    let library = PichiAgentLibrary(
+        appName: appName, meetingsRoot: FluidServeMeetings.defaultRoot(storageNamespace: bundleIdentifier),
+        preference: { FluidServeMeetings.appPreference($0, bundleIdentifier: bundleIdentifier) }
+    )
     PichiAgentServer(
         title: appName, version: info?["CFBundleShortVersionString"] as? String ?? "0",
         instructions: PichiAgentTools.instructions(appName: appName), tools: PichiAgentTools.catalogue(appName: appName),
-        call: { _, _ in .init(text: "This tool is not ready yet.", isError: true) }
+        call: library.answer(tool:arguments:)
     ).runOnStandardStreams()
     return 0
 }
