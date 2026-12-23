@@ -17,6 +17,8 @@ The current Mac package targets Apple Silicon and macOS 15 or later. Mobile buil
 
 Use the personal dictionary for names and terminology. Review learned corrections. Optional text enhancement uses the local or cloud provider you choose.
 
+Correct a misrecognized name or term right in the field that received the dictation. Pichi Voice saves the word to the personal dictionary, corrects the same word elsewhere in that dictation and shows each correction as one line in a small window. The arrow in the line undoes the save and puts the words in the text back; the book opens the dictionary. If the dictionary already has the word, the new spelling is added to it. An automatic replacement for later dictations is created only when the recognized spelling is not a known word and sounds close to the correction. Otherwise only the word is saved, and the window says so. In formatted editors on web pages the app leaves the other places alone and warns about it.
+
 While correction tracking is active, editing dictated text in its destination field also updates that dictation's History entry. History marks your edits separately from actual dictionary substitutions. Choose **Use model version** beside a substitution to restore only that occurrence to the original recognized wording.
 
 Rejecting a substitution provides negative feedback without deleting the dictionary word or its good pronunciation samples. History reports whether the negative example was saved. Acoustic feedback needs available matching evidence; text-rule feedback prevents the rejected spelling from triggering that rule again. Older entries without recorded substitution details cannot show this origin.
