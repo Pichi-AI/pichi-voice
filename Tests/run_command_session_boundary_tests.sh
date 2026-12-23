@@ -65,7 +65,8 @@ from run_meeting_backup_refresh_tests import declaration
 source = Path('Sources/Fluid/Services/CommandModeService.swift').read_text()
 with Path(sys.argv[1]).open('a') as output:
     output.write('\nextension CommandModeService {\n'
-        + declaration(source, '    func prepareForPrivateProfileTransition()') + '\n}\n')
+        + declaration(source, '    func prepareForPrivateProfileTransition()') + '\n'
+        + declaration(source, '    func endOutsideWork()') + '\n}\n')
 PY
 python3 -S Tests/Support/write_private_profile_standalone_types.py "$task_test_dir/ProfileTypes.swift" --synthetic-brand --operation-owner
 xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \

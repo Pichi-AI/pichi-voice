@@ -458,6 +458,15 @@ struct ContentView: View {
         self.handleCancelShortcutResult()
     }
 
+    /// Stops a recording the way the app does, from its admission to its entry in History. `target` stands for the field
+    /// that was active when the recording started.
+    func stopDictationForTesting(target: TypingService.RecordingTargetContext) async -> Bool {
+        guard self.captureRecordingContext() else { return false }
+        NotchContentState.shared.recordingTargetContext = target
+        await self.stopAndProcessTranscription()
+        return true
+    }
+
     var isCleanupCancelledForTesting: Bool { self.cleanupCancelledLifecycleID == self.overlayLifecycleID }
 
     /// Makes `output` the one of the recording in progress, as the start of a dictation does.
@@ -2709,6 +2718,8 @@ struct ContentView: View {
         ) else { return false }
         let installed = PrivateProfileService.shared.installCaptureStopHandler(id: id) {
             await self.stopAndProcessTranscription(route: self.currentDictationOutputRouteForHotkeyStop().whenEndedWithoutStop)
+        } onQuit: {
+            self.finishStoppedDictationForQuit()
         }
         guard installed else {
             Task { await output.finish() }
@@ -6001,6 +6012,13 @@ struct ContentView: View {
     private func cancelDictationCleanup(_ lifecycleID: UInt64) {
         self.cleanupCancelledLifecycleID = lifecycleID
         self.cancelOutputAI?()
+    }
+
+    /// Like Escape: the recognized text and the sound go to History, and nothing is typed while the app closes.
+    private func finishStoppedDictationForQuit() {
+        guard let lifecycleID = self.processingDictationLifecycleID else { return }
+        self.cancelledOutputLifecycleID = lifecycleID
+        self.cancelDictationCleanup(lifecycleID)
     }
 
     private func handleCancelShortcutResult() -> GlobalHotkeyManager.CancelHandlingResult {

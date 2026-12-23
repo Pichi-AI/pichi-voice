@@ -195,14 +195,7 @@ import Foundation
                 guard let saved = try await self.credentials.load() else { return }
                 try self.check(captured)
                 guard saved.identity.issuer == configuration.issuer.absoluteString else { throw AccountError.invalidAccount }
-                let response = try await self.transport.refresh(saved)
-                self.latestDeviceRefreshToken = response.refreshToken
-                try self.check(captured)
-                guard response.subject == saved.identity.subject else { throw AccountError.invalidToken }
-                var next = self.rotated(saved, response)
-                // Persist rotation before any subsequent network request can fail.
-                try await self.credentials.save(next)
-                try self.check(captured)
+                var next = try await self.rotateGrant(saved, generation: captured)
                 let snapshot = try await self.transport.account(accessToken: next.accessToken)
                 try snapshot.validate(issuer: saved.identity.issuer, subject: saved.identity.subject)
                 guard snapshot.stableIdentity == saved.identity else { throw AccountError.invalidAccount }
@@ -291,6 +284,24 @@ import Foundation
         return AccountAuthorizedAccess(context: expected, accessToken: validated.accessToken)
     }
 
+    /// The server takes the saved refresh token with the request, so until its replacement is stored the
+    /// device holds none that works. A quit waits for this and for nothing else of the account.
+    private(set) var isRotatingGrant = false
+
+    private func rotateGrant(_ current: AccountGrant, generation captured: UUID) async throws -> AccountGrant {
+        isRotatingGrant = true
+        defer { isRotatingGrant = false }
+        let response = try await transport.refresh(current)
+        latestDeviceRefreshToken = response.refreshToken
+        try check(captured)
+        guard response.subject == current.identity.subject else { throw AccountError.invalidToken }
+        let next = rotated(current, response)
+        // Persist rotation before any subsequent network request can fail.
+        try await credentials.save(next)
+        try check(captured)
+        return next
+    }
+
     private func refresh(_ current: AccountGrant) async throws -> AccountGrant {
         if let refreshTask { return try await refreshTask.value }
         let captured = generation, id = UUID()
@@ -299,13 +310,7 @@ import Foundation
                 self.requiresAccountValidation = true
                 var next = current
                 if current.expiresAt.timeIntervalSinceNow <= 60 {
-                    let response = try await self.transport.refresh(current)
-                    self.latestDeviceRefreshToken = response.refreshToken
-                    try self.check(captured)
-                    guard response.subject == current.identity.subject else { throw AccountError.invalidToken }
-                    next = self.rotated(current, response)
-                    try await self.credentials.save(next)
-                    try self.check(captured)
+                    next = try await self.rotateGrant(current, generation: captured)
                     self.grant = next
                 }
                 let snapshot = try await self.transport.account(accessToken: next.accessToken)

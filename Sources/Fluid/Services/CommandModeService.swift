@@ -2,7 +2,7 @@ import Combine
 import Foundation
 
 @MainActor
-final class CommandModeService: ObservableObject, PrivateProfileTransitionParticipant {
+final class CommandModeService: ObservableObject, PrivateProfileOutsideWork {
     private let privateOperations = PrivateProfileOperationOwner()
     @Published var conversationHistory: [Message] = []
     @Published var isProcessing = false
@@ -554,6 +554,9 @@ final class CommandModeService: ObservableObject, PrivateProfileTransitionPartic
         self.streamingText = ""; self.streamingThinkingText = ""; self.streamingBuffer = []; self.thinkingBuffer = []
         self.isProcessing = false
     }
+
+    /// Pichi: a shell command goes on by itself when the app is gone, without the time limit that the app keeps.
+    func endOutsideWork() async { await self.privateOperations.retireAndJoin() }
 
     /// Cancel pending command
     func cancelPendingCommand() {

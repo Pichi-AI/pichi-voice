@@ -5,6 +5,9 @@ import Foundation
 @MainActor protocol PrivateProfileTransitionParticipant: AnyObject {
     func prepareForPrivateProfileTransition() async throws
 }
+@MainActor protocol PrivateProfileOutsideWork: PrivateProfileTransitionParticipant {
+    func endOutsideWork() async
+}
 struct PrivateProfileSnapshot: Equatable, Sendable {
     var id: String
     var generation: UUID
@@ -165,6 +168,21 @@ struct MeetingSession { let id: MeetingSessionID }
         check(undoJoined && undoObservedCancellation && staleUndoOutcome == nil,
               "concealed Undo joins persistence and cannot re-enable another profile's Undo")
         service.isPrivateDataVisible = true
+
+        // A quit ends only what writes into a folder of the person.
+        let exportGate = Gate(), readGate = Gate()
+        var exportEnded = false, readCancelled = false, readEnded = false, quitReturned = false
+        state.run(isExport: true) { _ in await exportGate.wait(); exportEnded = Task.isCancelled }
+        state.run { _ in await readGate.wait(); readCancelled = Task.isCancelled; readEnded = true }
+        while exportGate.continuation == nil || readGate.continuation == nil { await Task.yield() }
+        let quit = Task { await state.endOutsideWork(); quitReturned = true }
+        for _ in 0..<20 { await Task.yield() }
+        check(!quitReturned, "a quit waits until the export has removed its copies")
+        exportGate.open(); await quit.value
+        check(quitReturned && exportEnded && !readEnded, "a quit cancels the export and waits for no reader")
+        readGate.open()
+        while !readEnded { await Task.yield() }
+        check(!readCancelled, "a quit does not cancel other work of the page")
 
         print("Meeting private view participant: \(assertions) assertions passed (synthetic seams)")
     }

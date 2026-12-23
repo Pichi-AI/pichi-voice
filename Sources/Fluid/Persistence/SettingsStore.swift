@@ -62,6 +62,12 @@ final class SettingsStore: ObservableObject {
         #endif
     }
 
+    #if os(macOS)
+    /// Pichi: a provider key saved right before a quit still reaches the keychain.
+    @MainActor
+    static func finishKeySavesBeforeQuit() async { await self.shared.keychain.retireAndJoin() }
+    #endif
+
     @MainActor
     static func privateProfileDidChange() async {
         #if os(macOS)

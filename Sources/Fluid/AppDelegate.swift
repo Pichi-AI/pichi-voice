@@ -13,6 +13,7 @@ import UserNotifications
 class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private static var restartPrepared = false
     private static var restartInProgress = false
+    private static var everyQuitStepFinished = true
 
     @MainActor
     static func restartAfterSaving() {
@@ -20,6 +21,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         self.restartInProgress = true
         Task { @MainActor in
             await MeetingHistorySnapshot.finishSavingTitles()
+            await AppServices.shared.meetingNotes?.flushAndWait()
             await SimpleUpdater.shared.shutdownForTermination()
             await TranscriptionHistoryStore.shared.finishPendingWrites()
             guard TranscriptionHistoryStore.shared.persistenceError == nil else {
@@ -28,10 +30,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
                 return
             }
             UserDefaults.standard.synchronize()
-            await PrivateAIIntegrationService.shared.shutdownForTermination()
-            await AppServices.shared.shutdownForTermination()
+            let privateAIFinished = await QuitStep.run("private AI") { await PrivateAIIntegrationService.shared.shutdownForTermination() }
+            let servicesFinished = await AppServices.shared.shutdownForTermination()
+            self.everyQuitStepFinished = privateAIFinished && servicesFinished
             self.restartPrepared = true
-            NSApp.terminate(nil)
+            // Not from this task: it holds the main queue, and the last steps of the quit need it.
+            UpdateTerminationScheduler.requestTermination()
         }
     }
 
@@ -158,10 +162,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         self.applyMainWindowRestorability()
         if Self.restartPrepared { return .terminateNow }
         Task { @MainActor in
-            await MeetingHistorySnapshot.finishSavingTitles()
-            await AppServices.shared.meetingNotes?.flushAndWait()
-            await SimpleUpdater.shared.shutdownForTermination()
-            await TranscriptionHistoryStore.shared.finishPendingWrites()
+            await QuitStep.run("titles", limit: nil) { await MeetingHistorySnapshot.finishSavingTitles() }
+            await QuitStep.run("notes", limit: nil) { await AppServices.shared.meetingNotes?.flushAndWait() }
+            await QuitStep.run("updater", limit: nil) { await SimpleUpdater.shared.shutdownForTermination() }
+            await QuitStep.run("history", limit: nil) { await TranscriptionHistoryStore.shared.finishPendingWrites() }
             if let error = TranscriptionHistoryStore.shared.persistenceError {
                 let alert = NSAlert()
                 alert.messageText = AppLocalization.text("History could not be saved")
@@ -206,72 +210,35 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         #if DEBUG
         AudioTopologyDiagnostics.shared.stop()
         #endif
+        QuitStep.endProcess(everyStepFinished: Self.everyQuitStepFinished)
     }
 
     /// Short deadline: the index is rebuilt from its source stores, so a timeout
     /// costs a log replay at startup and nothing else.
     private func closeZeppelinForTermination() {
-        var didClose = false
-        Task {
+        let didClose = QuitStep.runBlocking("search index", limit: .seconds(2)) {
             AppSearchService.shared.stop()
             await SearchIndexCoordinator.shared.stop()
             await FluidZeppelinRoot.shared.shutdown()
-            didClose = true
         }
-
-        let deadline = Date().addingTimeInterval(2)
-        while !didClose, Date() < deadline {
-            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
-        }
-
-        if !didClose {
-            DebugLogger.shared.warning(
-                "Timed out closing Zeppelin namespaces during termination",
-                source: "AppDelegate"
-            )
-        }
+        if !didClose { Self.everyQuitStepFinished = false }
     }
 
     private func shutdownASRRuntimeForTermination() {
-        var didFinishShutdown = false
-        Task { @MainActor in
-            await AppServices.shared.shutdownForTermination()
-            didFinishShutdown = true
-        }
-
         // Meeting capture can spend up to three seconds stopping its runtime and
         // four seconds finalizing audio before the durable session save.
-        let deadline = Date().addingTimeInterval(12)
-        while !didFinishShutdown, Date() < deadline {
-            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+        var everyStepFinished = false
+        _ = QuitStep.runBlocking("services", limit: .seconds(12)) {
+            everyStepFinished = await AppServices.shared.shutdownForTermination()
         }
-
-        if !didFinishShutdown {
-            DebugLogger.shared.warning(
-                "Timed out waiting for ASR runtime shutdown during termination",
-                source: "AppDelegate"
-            )
-        }
+        if !everyStepFinished { Self.everyQuitStepFinished = false }
     }
 
     private func shutdownPrivateAIRuntimeForTermination() {
-        var didFinishShutdown = false
-        Task { @MainActor in
+        let didFinishShutdown = QuitStep.runBlocking("private AI", limit: QuitStep.limit) {
             await PrivateAIIntegrationService.shared.shutdownForTermination()
-            didFinishShutdown = true
         }
-
-        let deadline = Date().addingTimeInterval(8)
-        while !didFinishShutdown, Date() < deadline {
-            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
-        }
-
-        if !didFinishShutdown {
-            DebugLogger.shared.warning(
-                "Timed out waiting for private AI runtime shutdown during termination",
-                source: "AppDelegate"
-            )
-        }
+        if !didFinishShutdown { Self.everyQuitStepFinished = false }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
