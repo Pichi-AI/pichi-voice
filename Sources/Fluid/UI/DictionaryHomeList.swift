@@ -7,7 +7,7 @@ struct DictionaryHomeActions {
     let importDictionary: () -> Void
     let exportDictionary: () -> Void
     let openCustomWords: () -> Void
-    /// Pichi: per-word recordings, spellings and voice actions; nil keeps the parent's rows.
+    /// Pichi: the voice actions of a word's menu and the note below the words; nil keeps the parent's page.
     var pichi: PichiDictionaryRowActions? = nil
 }
 
@@ -86,7 +86,6 @@ struct DictionaryHomeList<CustomWords: View>: View {
                 .font(self.theme.typography.bodySmall)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
-            self.actions.pichi?.privacyNote
             if let notice {
                 Label(notice, systemImage: "info.circle")
                     .font(self.theme.typography.caption)
@@ -225,6 +224,9 @@ struct DictionaryHomeList<CustomWords: View>: View {
                             .padding(.bottom, self.theme.metrics.spacing.xs)
                     }
                 }
+                self.actions.pichi?.privacyNote
+                    .padding(.horizontal, self.rowOutset)
+                    .padding(.top, self.theme.metrics.spacing.xl)
             }
             .padding(.horizontal, FluidPageLayout.inset - self.rowOutset)
             .padding(.bottom, FluidPageLayout.inset)
@@ -242,7 +244,6 @@ struct DictionaryHomeList<CustomWords: View>: View {
             onSelect: { self.actions.edit(entry) },
             onDelete: { self.pendingDeletion = entry }
         )
-        .pichiDictionaryRowDetails(self.actions.pichi, entry: entry)
         .contextMenu {
             Button("Edit…", systemImage: "pencil") { self.actions.edit(entry) }
             self.actions.pichi?.contextMenuItems(for: entry)

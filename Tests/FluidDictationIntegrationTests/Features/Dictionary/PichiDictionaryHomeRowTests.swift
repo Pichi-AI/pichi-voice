@@ -3,98 +3,58 @@ import AppKit
 import SwiftUI
 import XCTest
 
-/// Pichi: the parent's dictionary list keeps each word's saved spellings, recordings and voice actions.
+/// Pichi: the dictionary list looks as the parent's, one line per word. A word's voice actions are in its context menu.
 @MainActor
 final class PichiDictionaryHomeRowTests: XCTestCase {
     private final class Recorder {
-        var frames: [String: CGRect] = [:]
-        var tested: [UUID] = []
         var recorded: [UUID] = []
         var opened: [UUID] = []
-        var edited: [UUID] = []
-    }
-
-    private final class ClickWindow: NSWindow {
-        override var canBecomeKey: Bool { true }
-        override var canBecomeMain: Bool { true }
-    }
-
-    private final class ClickHostingView: NSHostingView<AnyView> {
-        override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
     }
 
     private static let learned = SettingsStore.CustomDictionaryEntry(triggers: ["пичи вой", "pitchy voice"], replacement: "Pichi Voice")
     private static let plain = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Ёжик")
-    private var eventNumber = 0
+    private static let long = SettingsStore.CustomDictionaryEntry(triggers: ["гит хаб", "гитхаб", "джит хаб"], replacement: "GitHub")
 
-    private func actions(_ recorder: Recorder, testDisabled: Bool = false, canRecord: Bool = true) -> PichiDictionaryRowActions {
+    private func actions(_ recorder: Recorder, canRecord: Bool = true) -> PichiDictionaryRowActions {
         let learnedID = Self.learned.id
-        var actions = PichiDictionaryRowActions(
+        return PichiDictionaryRowActions(
             audioSummary: { entry in
                 entry.id == learnedID ? DictionarySavedAudioSummary(count: 2, heardVariants: ["пичи войс"]) : nil
             },
-            isTestDisabled: testDisabled,
             canRecordPronunciation: canRecord,
-            test: { recorder.tested.append($0.id) },
             recordPronunciation: { recorder.recorded.append($0.id) },
             openRecordings: { recorder.opened.append($0.id) }
         )
-        actions.onLayout = { part, entry, frame in recorder.frames["\(part)/\(entry?.uuidString ?? "page")"] = frame }
-        return actions
     }
 
-    private func key(_ part: PichiDictionaryRowActions.Part, _ entry: SettingsStore.CustomDictionaryEntry?) -> String {
-        "\(part)/\(entry?.id.uuidString ?? "page")"
-    }
-
-    /// The parent's list in an ordered-in, off-screen window: synthesized clicks reach SwiftUI buttons only there.
-    private func host(_ pichi: PichiDictionaryRowActions?, recorder: Recorder) -> (NSWindow, NSView) {
+    /// The pixel lines of the page from top to bottom, as the list draws them with or without the Pichi actions.
+    private func lines(_ pichi: PichiDictionaryRowActions?, theme: AppTheme) async throws -> [Data] {
         let list = DictionaryHomeList(
-            entries: [Self.learned, Self.plain], notice: nil,
-            actions: DictionaryHomeActions(
-                addWord: {}, edit: { recorder.edited.append($0.id) }, delete: { _ in },
-                importDictionary: {}, exportDictionary: {}, openCustomWords: {}, pichi: pichi
-            ),
+            entries: [Self.learned, Self.plain, Self.long], notice: nil,
+            actions: DictionaryHomeActions(addWord: {}, edit: { _ in }, delete: { _ in }, importDictionary: {}, exportDictionary: {},
+                                           openCustomWords: {}, pichi: pichi),
             isCustomWordsPresented: .constant(false)
         ) { EmptyView() }
         let size = NSSize(width: 760, height: 900)
-        let host = ClickHostingView(rootView: AnyView(list
-                .frame(width: size.width, height: size.height)
-                .coordinateSpace(name: PichiDictionaryRowActions.layoutSpace)
-                .appTheme(.light)))
+        let host = NSHostingView(rootView: list.frame(width: size.width, height: size.height)
+            .background(theme.palette.contentBackground).appTheme(theme))
         host.frame = NSRect(origin: .zero, size: size)
-        let window = ClickWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: size),
-                                 styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: size),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
-        window.makeKeyAndOrderFront(nil)
-        return (window, host)
-    }
-
-    private func settle(_ view: NSView, until condition: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(2)
+        window.orderFrontRegardless()
+        defer { window.contentView = nil; window.close() }
+        let deadline = Date().addingTimeInterval(0.6)
         while Date() < deadline {
-            view.layoutSubtreeIfNeeded()
-            view.displayIfNeeded()
-            if condition() { return }
+            host.layoutSubtreeIfNeeded()
+            host.displayIfNeeded()
             try await Task.sleep(for: .milliseconds(20))
         }
-    }
-
-    private func click(_ frame: CGRect?, in window: NSWindow, host: NSView) throws {
-        let frame = try XCTUnwrap(frame)
-        let point = host.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
-        let timestamp = ProcessInfo.processInfo.systemUptime
-        for (offset, type) in [NSEvent.EventType.leftMouseDown, .leftMouseUp].enumerated() {
-            self.eventNumber += 1
-            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
-                with: type, location: point, modifierFlags: [], timestamp: timestamp + Double(offset) * 0.05,
-                windowNumber: window.windowNumber, context: nil, eventNumber: self.eventNumber, clickCount: 1,
-                pressure: type == .leftMouseDown ? 1 : 0
-            )))
-            // Let SwiftUI's gesture recognizer observe the press before the release.
-            for _ in 0..<5 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
-        }
+        let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: image)
+        let pixels = try XCTUnwrap(image.bitmapData)
+        return (0..<image.pixelsHigh).map { Data(bytes: pixels + $0 * image.bytesPerRow, count: image.bytesPerRow) }
     }
 
     private func withLanguage(_ language: PichiInterfaceLanguage, _ body: () async throws -> Void) async rethrows {
@@ -106,6 +66,21 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
         try await body()
     }
 
+    /// Everything down to the last word is drawn exactly as in the parent's list: the Pichi actions add nothing to a
+    /// row, and the note about hidden words stands below the words instead of pushing them down.
+    func testWordsAreDrawnAsInTheParentsListAndTheNoteStandsBelowThem() async throws {
+        for theme in [AppTheme.light, AppTheme.dark] {
+            let parent = try await self.lines(nil, theme: theme)
+            let pichi = try await self.lines(self.actions(Recorder()), theme: theme)
+            XCTAssertEqual(parent.count, pichi.count)
+            let empty = try XCTUnwrap(parent.last)
+            let lastWord = try XCTUnwrap(parent.lastIndex { $0 != empty }, "The list draws its words")
+            XCTAssertEqual(parent.indices.first { parent[$0] != pichi[$0] }.map { $0 > lastWord }, true,
+                           "The first difference from the parent's list is below the last word")
+            XCTAssertGreaterThan(try XCTUnwrap(pichi.lastIndex { $0 != empty }), lastWord, "The note is still there")
+        }
+    }
+
     func testAudioSummaryExcludesFeatureOnlyReferences() {
         let legacy = PronunciationEnrollmentCapture(values: [1], sourceFrameCount: 1, modelKey: "fixture")
         var inspection = legacy
@@ -114,60 +89,6 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
         original.originalAudioID = UUID()
         XCTAssertEqual(DictionarySavedAudioSummary.from([legacy, inspection, original]).count, 2)
         XCTAssertEqual(DictionarySavedAudioSummary.from([legacy]).count, 0)
-    }
-
-    func testRowsShowSpellingsRecordingsAndTestWordAndRunTheirActions() async throws {
-        for language in [PichiInterfaceLanguage.english, .russian] {
-            try await self.withLanguage(language) {
-                let recorder = Recorder()
-                let (window, host) = self.host(self.actions(recorder), recorder: recorder)
-                defer { window.contentView = nil; window.close() }
-                let required = [self.key(.privacyNote, nil), self.key(.spellings, Self.learned), self.key(.recordings, Self.learned),
-                                self.key(.test, Self.learned), self.key(.test, Self.plain)]
-                try await self.settle(host) { required.allSatisfy { recorder.frames[$0] != nil } }
-                for key in required {
-                    let frame = try XCTUnwrap(recorder.frames[key], "\(language.rawValue): \(key)")
-                    XCTAssertGreaterThan(frame.width, 0, "\(language.rawValue): \(key)")
-                    XCTAssertLessThanOrEqual(frame.maxX, host.bounds.width + 0.5, "\(language.rawValue): \(key) leaves the page")
-                }
-                XCTAssertNil(recorder.frames[self.key(.recordings, Self.plain)], "A word without saved recordings shows no count")
-                // Auto-replace and Recognized-as are separate lines for a word with both.
-                XCTAssertGreaterThan(try XCTUnwrap(recorder.frames[self.key(.spellings, Self.learned)]).height, 20)
-
-                try self.click(recorder.frames[self.key(.test, Self.learned)], in: window, host: host)
-                XCTAssertEqual(recorder.tested, [Self.learned.id], "\(language.rawValue): Test word tests its own word")
-                try self.click(recorder.frames[self.key(.recordings, Self.learned)], in: window, host: host)
-                XCTAssertEqual(recorder.opened, [Self.learned.id], "\(language.rawValue): the count opens the saved recordings")
-                XCTAssertEqual(recorder.edited, [], "Row details must not open the word editor")
-            }
-        }
-    }
-
-    func testDisabledTestWordDoesNotRun() async throws {
-        let recorder = Recorder()
-        let (window, host) = self.host(self.actions(recorder, testDisabled: true), recorder: recorder)
-        defer { window.contentView = nil; window.close() }
-        try await self.settle(host) { recorder.frames[self.key(.test, Self.learned)] != nil }
-        try self.click(recorder.frames[self.key(.test, Self.learned)], in: window, host: host)
-        XCTAssertEqual(recorder.tested, [], "Test word waits while dictation or training holds the microphone")
-        XCTAssertEqual(recorder.edited, [])
-    }
-
-    func testWithoutActionsTheParentRowIsUnchanged() async throws {
-        let recorder = Recorder()
-        func height(_ view: some View) -> CGFloat {
-            NSHostingController(rootView: view.appTheme(.light)).sizeThatFits(in: NSSize(width: 600, height: 1000)).height
-        }
-        let parent = height(Text(verbatim: "Row"))
-        XCTAssertEqual(height(Text(verbatim: "Row").pichiDictionaryRowDetails(nil, entry: Self.learned)), parent, accuracy: 0.5,
-                       "A concealed profile passes no actions and keeps the parent's row")
-        XCTAssertGreaterThan(height(Text(verbatim: "Row").pichiDictionaryRowDetails(self.actions(recorder), entry: Self.learned)),
-                             parent + 20, "A readable profile adds the saved details")
-
-        let (window, host) = self.host(nil, recorder: recorder)
-        defer { window.contentView = nil; window.close() }
-        try await self.settle(host) { false }
-        XCTAssertEqual(recorder.frames, [:], "Without actions the list shows none of the Pichi parts")
     }
 
     func testContextMenuOffersSavedRecordingsOnlyWhenTheWordHasThem() async throws {

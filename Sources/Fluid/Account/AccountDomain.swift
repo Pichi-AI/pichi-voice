@@ -73,7 +73,7 @@ nonisolated enum AccountError: String, Error, Sendable {
     case invalidToken, invalidAccount, invalidConfiguration, invalidResponse
     case credentialsUnavailable, networkUnavailable, reauthenticationRequired, permissionDenied
     case workspaceUnavailable, staleOperation, revocationUnavailable, previousAccountReturned
-    case captchaRequired, browserLoginRequired, rateLimited
+    case captchaRequired, browserLoginRequired, rateLimited, credentialsRejected
 }
 
 /// Credentials never enter ObservableObject/UI projections, logs or provider API-key storage.

@@ -2255,7 +2255,7 @@ struct MeetingTranscriptionCanvas: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(self.theme.palette.windowBackground)
+        .background(self.theme.palette.contentBackground)
         // A title being typed stays open while saving, transcription and the result replace each other.
         .environment(\.editableTitleDraft, self.titleDraft)
         .onChange(of: self.state.editableTitleID) { _, id in self.titleDraft.discard(unlessFor: id) }

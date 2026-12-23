@@ -56,15 +56,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
     // MARK: - Result canvas
 
     func testResultCanvasOffersUnknownParagraphsASpeakerAndEditsAKnownOne() async throws {
-        var session = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Review", state: .completed),
-                                                            unknownLast: true)
-        // Recorded without speaker labels, reading estimates no owner for unattributed words, and after a
-        // two-minute pause nothing continues the previous speaker into them.
-        session.speakerLabelsEnabled = false
-        let last = session.transcriptSegments.count - 1
-        session.transcriptSegments[last].start = MeetingMediaTime(value: 120_000, timescale: 1000)
-        session.transcriptSegments[last].end = MeetingMediaTime(value: 121_500, timescale: 1000)
-        session.transcriptSegments[last].nativeTiming = .init(start: 120, end: 121.5)
+        let session = self.sessionWithAnUnknownLastParagraph()
         let ada = try XCTUnwrap(session.speakers.first)
         let grace = try XCTUnwrap(session.speakers.last)
         let first = try XCTUnwrap(session.transcriptSegments.first)
@@ -99,6 +91,8 @@ final class PichiMeetingCanvasUITests: XCTestCase {
             // then a new one. Choosing a speaker reassigns that paragraph alone.
             let unknownText = try XCTUnwrap(self.paragraphField(unknown.text, in: host))
             let unknownFrame = host.frameInWindow(unknownText)
+            host.movePointer(to: host.center(of: unknownText))
+            await host.settle(timeout: 0.3)
             let rowMenus = host.popUpButtons().filter { popUp in
                 let frame = host.frameInWindow(popUp)
                 return popUp.pullsDown && frame.minY > unknownFrame.maxY && frame.minY < unknownFrame.maxY + 44
@@ -138,9 +132,125 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         }
     }
 
+    /// Recorded without speaker labels, reading estimates no owner for unattributed words, and after a
+    /// two-minute pause nothing continues the previous speaker into them.
+    private func sessionWithAnUnknownLastParagraph() -> MeetingSession {
+        var session = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Review", state: .completed), unknownLast: true)
+        session.speakerLabelsEnabled = false
+        let last = session.transcriptSegments.count - 1
+        session.transcriptSegments[last].start = MeetingMediaTime(value: 120_000, timescale: 1000)
+        session.transcriptSegments[last].end = MeetingMediaTime(value: 121_500, timescale: 1000)
+        session.transcriptSegments[last].nativeTiming = .init(start: 120, end: 121.5)
+        return session
+    }
+
+    /// The canvas of a finished meeting that nobody edits in the test.
+    private func resultCanvas(_ session: MeetingSession) -> MeetingResultCanvas {
+        MeetingResultCanvas(
+            session: session, isQuiescent: true, canUndo: false, notes: MeetingNotesModel { _, _ in throw CancellationError() },
+            onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
+            onEditTranscriptSegment: { _, _, _ in nil }, onNameUnknownSegment: { _, _ in }, onUndo: { false },
+            onRenameSession: { _ in }, onAssignSpeakers: { _ in nil }, onClose: nil
+        )
+    }
+
+    private func openTranscript(_ session: MeetingSession, dark: Bool = false) async -> PichiMeetingUIHost {
+        let host = PichiMeetingUIHost(self.resultCanvas(session), size: NSSize(width: 1000, height: 900), dark: dark)
+        let rendered = await host.settle(timeout: 3) { session.transcriptSegments.allSatisfy { self.isRowParagraph($0.text, in: host) } }
+        XCTAssertTrue(rendered, "dark \(dark): the transcript shows its paragraphs\n\(host.dump())")
+        return host
+    }
+
+    /// Edit and Audio belong to the paragraph under the pointer, so a long transcript does not repeat them on every row.
+    func testParagraphButtonsAppearOnlyUnderThePointer() async throws {
+        let session = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Review", state: .completed))
+        let texts = session.transcriptSegments.map(\.text)
+        for dark in [false, true] {
+            let host = await self.openTranscript(session, dark: dark)
+            defer { host.close() }
+            /// The right half of the band above each paragraph, where its buttons are drawn.
+            func bands() throws -> [NSRect] {
+                try texts.map { text in
+                    let frame = host.frameInWindow(try XCTUnwrap(self.paragraphField(text, in: host)))
+                    return NSRect(x: 520, y: frame.maxY + 4, width: 440, height: 30)
+                }
+            }
+            func shown() throws -> [Bool] { try bands().map { try host.hasInk(in: $0) } }
+            // With keyboard navigation on, a Mac setting, every paragraph shows its buttons, since Tab must reach them.
+            guard !NSApp.isFullKeyboardAccessEnabled else { XCTAssertEqual(try shown(), [true, true, true]); continue }
+            XCTAssertEqual(try shown(), [false, false, false], "dark \(dark): nothing is repeated while the pointer is elsewhere")
+            for index in texts.indices {
+                let field = try XCTUnwrap(self.paragraphField(texts[index], in: host))
+                host.movePointer(to: host.center(of: field))
+                let expected = texts.indices.map { $0 == index }
+                await host.settle(timeout: 1) { (try? shown()) == expected }
+                XCTAssertEqual(try shown(), expected, "dark \(dark): only paragraph \(index) offers its buttons")
+            }
+            // The pointer goes from the text up to the buttons without losing them.
+            let band = try XCTUnwrap(bands().last)
+            host.movePointer(to: NSPoint(x: band.midX, y: band.midY))
+            await host.settle(timeout: 0.3)
+            XCTAssertEqual(try shown(), [false, false, true], "dark \(dark)")
+        }
+    }
+
+    /// What the buttons of a paragraph do is also in its context menu.
+    func testTheContextMenuOfAParagraphHasItsActions() async throws {
+        let silent = self.sessionWithAnUnknownLastParagraph()
+        for (session, hasAudio) in [(silent, false), (PichiMeetingUIFixtures.withFinalizedAudio(silent), true)] {
+            let host = await self.openTranscript(session)
+            defer { host.close() }
+            for segment in session.transcriptSegments {
+                let frame = host.frameInWindow(try XCTUnwrap(self.paragraphField(segment.text, in: host)))
+                let menu = try XCTUnwrap(host.contextMenu(at: NSPoint(x: 400, y: frame.maxY + 14)), "\(segment.text) has a context menu\n\(host.dump())")
+                let items = host.populate(menu)
+                func item(_ title: String) throws -> NSMenuItem {
+                    try XCTUnwrap(items.first { $0.title == AppLocalization.text(title) }, "\(title) in \(items.map(\.title))")
+                }
+                XCTAssertTrue(try item("Edit text").isEnabled)
+                XCTAssertEqual(try item("Audio").isEnabled, hasAudio, "Only saved audio can be played")
+                // For words without a speaker this names a new one.
+                XCTAssertTrue(try item("Rename Speaker").isEnabled)
+                XCTAssertNotNil(try item("Reassign to").submenu)
+            }
+        }
+    }
+
+    /// The name line of a paragraph holds a name. Without one the text starts right after the previous paragraph.
+    func testAParagraphWithoutANameKeepsNoEmptyLine() async throws {
+        let named = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Named", state: .completed))
+        var unnamed = named
+        unnamed.speakerLabelsEnabled = false
+        unnamed.speakers = []
+        let sources = [MeetingAudioTrackID(), MeetingAudioTrackID()]
+        for index in unnamed.transcriptSegments.indices {
+            unnamed.transcriptSegments[index].speakerID = nil
+            unnamed.transcriptSegments[index].attributionState = .unassigned
+            // Without names only another source starts another paragraph.
+            unnamed.transcriptSegments[index].sourceTrackID = sources[index % 2]
+        }
+        func gaps(_ session: MeetingSession) async throws -> [CGFloat] {
+            let host = await self.openTranscript(session)
+            defer { host.close() }
+            let frames = try session.transcriptSegments.map { host.frameInWindow(try XCTUnwrap(self.paragraphField($0.text, in: host))) }
+            return zip(frames, frames.dropFirst()).map { $0.minY - $1.maxY }
+        }
+        let spacing = AppTheme.light.metrics.spacing
+        for gap in try await gaps(named) {
+            XCTAssertEqual(gap, spacing.xxl + 28 + spacing.sm, accuracy: 2, "A name has its line, hidden buttons add nothing to it")
+        }
+        for gap in try await gaps(unnamed) {
+            XCTAssertLessThan(gap, spacing.xxl + 14, "Without a name there is no line")
+            XCTAssertGreaterThanOrEqual(gap, spacing.xxl, "Paragraphs stay apart")
+        }
+    }
+
     /// Clicks through the controls in the band above a paragraph until Edit opens its editor.
     private func openEditor(of paragraph: String, in host: PichiMeetingUIHost) async throws -> NSView {
-        let frame = host.frameInWindow(try XCTUnwrap(self.paragraphField(paragraph, in: host)))
+        let field = try XCTUnwrap(self.paragraphField(paragraph, in: host))
+        host.movePointer(to: host.center(of: field))
+        await host.settle(timeout: 0.3)
+        let frame = host.frameInWindow(field)
         let band = NSRect(x: frame.maxX, y: frame.maxY + 2, width: host.view.bounds.width - frame.maxX, height: 44)
         var editor: NSView?
         for point in host.candidatePoints(in: band) where editor == nil {
@@ -399,11 +509,56 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         XCTAssertEqual(page.renamed, [], "Return leaves the automatic title as it is")
     }
 
+    /// One click on the title, or on the pencil beside it, renames a meeting on every page after Stop, as during its
+    /// recording. A locked title has no pencil and stays as it is.
+    func testOneClickRenamesAMeetingOnEveryPageAfterStop() async throws {
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        let pages: [(MeetingTranscriptionCanvasState, String)] = [
+            (.processing(session: PichiMeetingUIFixtures.session("Call", state: .processing), stage: .transcribing), "transcription"),
+            (.failed(session: PichiMeetingUIFixtures.session("Call", state: .failed), message: "Synthetic failure"), "failure"),
+            (.result(PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Call", state: .completed))), "result"),
+        ]
+        for (state, name) in pages {
+            for (part, x) in [("title", 40.0), ("pencil", 88.0)] {
+                let page = TitlePage(state)
+                page.canRename = false
+                // The test app is never active, and SwiftUI leaves the first click on a text to the window it activates.
+                let canvas = TitlePageCanvas(page: page, settings: settings).allowsWindowActivationEvents(true)
+                let host = PichiMeetingUIHost(canvas, size: NSSize(width: 1000, height: 800))
+                defer { host.close() }
+                await host.settle()
+                let top = try XCTUnwrap(self.titlePlace(in: host), "\(name): the title is on the page\n\(host.dump())").point.y
+                let point = NSPoint(x: x, y: top - 12)
+                host.click(point)
+                await host.settle(timeout: 0.4)
+                XCTAssertNil(host.textView(showing: "Call", editable: true), "\(name), \(part): a locked title stays as it is")
+
+                page.canRename = true
+                await host.settle(timeout: 0.3)
+                host.click(point)
+                let opened = await host.settle(timeout: 2) { host.textView(showing: "Call", editable: true) != nil }
+                XCTAssertTrue(opened, "\(name), \(part): one click opens the field\n\(host.dump())")
+                try host.type("Budget call", into: try XCTUnwrap(host.textView(showing: "Call", editable: true)))
+                host.pressReturn()
+                await host.settle(timeout: 1) { !page.renamed.isEmpty }
+                XCTAssertEqual(page.renamed, ["Call: Budget call"], "\(name), \(part)")
+            }
+        }
+    }
+
+    /// The title is the first thing from the top with a context menu.
+    private func titlePlace(in host: PichiMeetingUIHost) -> (point: NSPoint, menu: NSMenu)? {
+        stride(from: host.view.bounds.height - 10, to: host.view.bounds.height / 2, by: -6).lazy
+            .map { NSPoint(x: 60, y: $0) }
+            .compactMap { point in host.contextMenu(at: point).map { (point, $0) } }
+            .first { !$0.1.items.isEmpty }
+    }
+
     /// Rename in the title's context menu, which every page of a meeting offers.
     private func openTitleField(showing title: String, in host: PichiMeetingUIHost) async throws -> NSView {
-        let titleMenu = stride(from: host.view.bounds.height - 10, to: host.view.bounds.height / 2, by: -6).lazy
-            .compactMap { host.contextMenu(at: NSPoint(x: 60, y: $0)) }.first { !$0.items.isEmpty }
-        let menu = try XCTUnwrap(titleMenu, "The title offers Rename in a context menu\n\(host.dump())")
+        let menu = try XCTUnwrap(self.titlePlace(in: host)?.menu, "The title offers Rename in a context menu\n\(host.dump())")
         XCTAssertTrue(menu.items[0].isEnabled)
         menu.performActionForItem(at: 0)
         await host.settle(timeout: 2) { host.textView(showing: title, editable: true) != nil }

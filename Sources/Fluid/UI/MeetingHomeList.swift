@@ -84,7 +84,7 @@ struct MeetingHomeList: View {
             self.content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(self.theme.palette.windowBackground)
+        .background(self.theme.palette.contentBackground)
         .alert("Rename Meeting", isPresented: Binding(
             get: { self.renameSessionID != nil },
             set: { if !$0 { self.renameSessionID = nil } }

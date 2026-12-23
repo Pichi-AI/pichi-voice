@@ -241,56 +241,7 @@ struct PichiMeetingSummaryView: View {
             } else {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
                     ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                            if actions, let title = item.title {
-                                Text(title)
-                                    .font(self.theme.typography.bodySmallStrong)
-                                    .foregroundStyle(self.theme.palette.primaryText)
-                                    .accessibilityAddTraits(.isHeader)
-                            }
-                            CommandMarkdownContent(text: item.text)
-                                .strikethrough(item.superseded == true || item.status == .cancelled)
-                            if item.superseded == true {
-                                Text(AppLocalization.text(item.status == .completed ? "Completed later" : "Updated later", locale: self.interfaceLocale))
-                                    .font(self.theme.typography.captionStrong)
-                                    .foregroundStyle(item.status == .completed ? self.theme.palette.success : self.theme.palette.warning)
-                            }
-                            if questions {
-                                Text(AppLocalization.text(item.resolved == true ? "Answered later" : "Open question"))
-                                    .font(self.theme.typography.captionStrong)
-                                    .foregroundStyle(item.resolved == true ? self.theme.palette.success : self.theme.palette.secondaryText)
-                            }
-                            if actions {
-                                if item.superseded != true {
-                                    Text(item.status.map { AppLocalization.format("Status: %@", language: self.interfaceLanguage, bundle: .main,
-                                        arguments: [$0.text(language: self.interfaceLanguage)]) }
-                                        ?? AppLocalization.text("Task status not specified", locale: self.interfaceLocale))
-                                        .font(self.theme.typography.captionStrong)
-                                        .foregroundStyle(item.status == .completed ? self.theme.palette.success : self.theme.palette.secondaryText)
-                                }
-                                Text(item.urgency.flatMap { urgency in urgency == .unspecified ? nil
-                                    : AppLocalization.format("Urgency: %@", language: self.interfaceLanguage, bundle: .main,
-                                        arguments: [urgency.text(language: self.interfaceLanguage)]) }
-                                    ?? PichiMeetingSummaryActionUrgency.unspecified.text(language: self.interfaceLanguage))
-                                    .font(self.theme.typography.caption)
-                                    .foregroundStyle(item.urgency == .urgent ? self.theme.palette.warning : self.theme.palette.secondaryText)
-                            }
-                            if let owner = item.owner {
-                                Text(AppLocalization.text("Owner: ") + PichiMeetingSummaryDocument.readableName(owner, language: self.interfaceLanguage))
-                                    .font(self.theme.typography.captionStrong)
-                            }
-                            if let deadline = item.deadline {
-                                Text(AppLocalization.text("Due: ") + deadline)
-                                    .font(self.theme.typography.caption)
-                            }
-                            DisclosureGroup("Sources") {
-                                ForEach(Array(item.evidence.enumerated()), id: \.offset) { _, evidence in
-                                    self.source(evidence)
-                                }
-                            }
-                            .font(self.theme.typography.caption)
-                            .foregroundStyle(self.theme.palette.secondaryText)
-                        }
+                        PichiMeetingSummaryItemRow(item: item, isAction: actions, isQuestion: questions, language: self.interfaceLanguage, source: self.source)
                     }
                 }
             }
@@ -320,5 +271,88 @@ struct PichiMeetingSummaryView: View {
         NSPasteboard.general.clearContents()
         let sources = (self.controller.documentSourceSession ?? self.session).map(PichiMeetingSummaryInput.turns(for:)) ?? []
         NSPasteboard.general.setString(document.copyMarkdown(language: language, sources: sources), forType: .string)
+    }
+}
+
+/// One point of the summary. It says only what the meeting stated, and its sources open from a small button
+/// beside the text, so a long summary repeats neither empty fields nor a line for the sources under every point.
+struct PichiMeetingSummaryItemRow<Source: View>: View {
+    let item: PichiMeetingSummaryItem
+    var isAction = false
+    var isQuestion = false
+    let language: PichiInterfaceLanguage
+    @ViewBuilder let source: (PichiMeetingSummaryEvidence) -> Source
+
+    @Environment(\.theme) private var theme
+    @State private var showsSources = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+            HStack(alignment: .top, spacing: self.theme.metrics.spacing.md) {
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                    if self.isAction, let title = self.item.title {
+                        Text(title)
+                            .font(self.theme.typography.bodySmallStrong)
+                            .foregroundStyle(self.theme.palette.primaryText)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    CommandMarkdownContent(text: self.item.text)
+                        .strikethrough(self.item.superseded == true || self.item.status == .cancelled)
+                }
+                Button { self.showsSources.toggle() } label: {
+                    Image(systemName: "text.quote").font(self.theme.typography.caption)
+                }
+                .buttonStyle(FluidHoverIconButtonStyle())
+                .help(AppLocalization.text("Sources", language: self.language, bundle: .main))
+                .accessibilityLabel(AppLocalization.text("Sources", language: self.language, bundle: .main))
+                .accessibilityAddTraits(self.showsSources ? .isSelected : [])
+            }
+            let facts = self.facts(self.theme.palette)
+            if !facts.characters.isEmpty {
+                Text(facts)
+                    .font(self.theme.typography.caption)
+                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if self.showsSources {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(self.item.evidence.enumerated()), id: \.offset) { _, evidence in self.source(evidence) }
+                }
+                .font(self.theme.typography.caption)
+                .foregroundStyle(self.theme.palette.secondaryText)
+            }
+        }
+    }
+
+    /// The state of the point on one line. A field the meeting left out is not mentioned.
+    func facts(_ palette: AppTheme.Palette) -> AttributedString {
+        var facts = AttributedString()
+        func add(_ text: String, _ color: Color? = nil) {
+            if !facts.characters.isEmpty { facts += AttributedString(" · ") }
+            var part = AttributedString(text)
+            part.foregroundColor = color
+            facts += part
+        }
+        func text(_ key: String) -> String { AppLocalization.text(key, language: self.language, bundle: .main) }
+        if self.item.superseded == true {
+            let isDone = self.item.status == .completed
+            add(text(isDone ? "Completed later" : "Updated later"), isDone ? palette.success : palette.warning)
+        }
+        if self.isQuestion, self.item.resolved == true { add(text("Answered later"), palette.success) }
+        if self.isAction {
+            if self.item.superseded != true, let status = self.item.status {
+                add(AppLocalization.format("Status: %@", language: self.language, bundle: .main, arguments: [status.text(language: self.language)]),
+                    status == .completed ? palette.success : nil)
+            }
+            if let urgency = self.item.urgency?.text(language: self.language) {
+                add(AppLocalization.format("Urgency: %@", language: self.language, bundle: .main, arguments: [urgency]),
+                    self.item.urgency == .urgent ? palette.warning : nil)
+            }
+        }
+        if let owner = self.item.owner {
+            add(text("Owner: ") + PichiMeetingSummaryDocument.readableName(owner, language: self.language))
+        }
+        if let deadline = self.item.deadline { add(text("Due: ") + deadline) }
+        return facts
     }
 }

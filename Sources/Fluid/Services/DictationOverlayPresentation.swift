@@ -31,7 +31,7 @@ nonisolated struct DictationOverlayPresentationInput: Equatable {
                 label: model.isEmpty ? AppLocalization.text("Basic") : "\(displayName) · \(model)",
                 builtInLabel: self.builtInLabel,
                 hasAppOverride: self.hasAppOverride,
-                shortLabel: model.isEmpty ? "Basic" : self.name
+                shortLabel: model.isEmpty ? AppLocalization.text("Basic") : displayName
             )
         }
     }

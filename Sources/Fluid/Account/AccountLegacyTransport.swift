@@ -192,7 +192,8 @@ actor LegacyAccountHTTPTransport: LegacyAccountTransporting {
             if error?.requireCaptcha == true { throw AccountError.captchaRequired }
             if error?.message == "error.auth.ciam_required" { throw AccountError.browserLoginRequired }
             switch response.status {
-            case 400, 401: throw AccountError.reauthenticationRequired
+            // A refused password is not an ended session. The answer does not tell whether the address is known.
+            case 400, 401: throw path == "/api/auth/login" ? AccountError.credentialsRejected : .reauthenticationRequired
             case 403: throw AccountError.permissionDenied
             case 429:
                 if path == "/api/auth/login" { throw AccountError.rateLimited }
