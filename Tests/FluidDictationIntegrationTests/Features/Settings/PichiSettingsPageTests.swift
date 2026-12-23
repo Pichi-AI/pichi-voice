@@ -129,10 +129,9 @@ final class PichiSettingsPageTests: XCTestCase {
         PichiHostedAccessibility.turnOn(for: self)
         try await PichiInterfaceLanguageOverride.run(.russian) {
             let button = AppLocalization.text("Open Accessibility Settings"), menu = AppLocalization.text("Output device")
-            let speakers = AudioDevice.Device(id: 0, uid: "test-speakers", name: "Speakers", hasInput: false, hasOutput: true)
-            var wholeButton: CGFloat?
+            var wholeButton: CGFloat?, oneLine: CGFloat?
             // The first page has room to spare, so the words are whole there.
-            for width in [1200, 664] as [CGFloat] {
+            for (width, name) in [(1200, "Speakers"), (664, "MacBook Pro Speakers (по умолчанию)")] as [(CGFloat, String)] {
                 let (accessWindow, access) = self.settingsPage(.shortcuts, dictationKeys: [], theme: .light, width: width, accessibilityEnabled: false)
                 defer { self.close(accessWindow) }
                 try await self.settle(access) { !AccessibilityTree.elements(labelled: button, under: access).isEmpty }
@@ -140,11 +139,14 @@ final class PichiSettingsPageTests: XCTestCase {
                 XCTAssertEqual(buttonFrame.width, wholeButton ?? buttonFrame.width, accuracy: 0.5, "The words of the button are cut at \(width)")
                 wholeButton = wholeButton ?? buttonFrame.width
 
+                let speakers = AudioDevice.Device(id: 0, uid: "test-speakers", name: name, hasInput: false, hasOutput: true)
                 let (audioWindow, audio) = self.settingsPage(.audio, dictationKeys: [], theme: .light, width: width, output: speakers)
                 defer { self.close(audioWindow) }
                 try await self.settle(audio) { !AccessibilityTree.elements(labelled: menu, under: audio).isEmpty }
                 let menuFrame = AccessibilityTree.frame(of: try XCTUnwrap(AccessibilityTree.elements(labelled: menu, under: audio).first))
                 XCTAssertGreaterThan(menuFrame.width, 40)
+                XCTAssertEqual(menuFrame.height, oneLine ?? menuFrame.height, accuracy: 0.5, "The name of the Mac's own speakers takes two lines")
+                oneLine = oneLine ?? menuFrame.height
                 XCTAssertEqual(menuFrame.maxX, buttonFrame.maxX, accuracy: 1, "The menu does not end at the right edge at \(width)")
             }
         }
