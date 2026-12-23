@@ -138,6 +138,77 @@ final class MobileSetupTransactionTests: XCTestCase {
         if case .failed = resources.phase {} else { XCTFail("Expected resource failure") }
     }
 
+    func testMissingOwnerVoiceModelDoesNotBlockRecordingPreparation() async throws {
+        let artifact = MeetingNemotronModelArtifact(packageURL: URL(fileURLWithPath: "/synthetic-unused"),
+            totalByteCount: 1, fileCount: 1, manifestSHA256: "synthetic", entryMetadataSHA256: "synthetic",
+            profile: .experimentalFast128FP16CPU)
+        let voice = SetupVoiceResourceProbe()
+        let selected = MeetingDiarizationModelStore(validate: { artifact },
+            validateVoice: { throw URLError(.unsupportedURL) },
+            installVoice: { _ in throw URLError(.unsupportedURL) })
+        let canonical = MeetingDiarizationModelStore(validate: { artifact },
+            validateVoice: { throw URLError(.fileDoesNotExist) },
+            installVoice: { _ in voice.begin(); throw URLError(.notConnectedToInternet) })
+        let resources = MobileRequiredResources(prepareSpeech: {}, voiceStore: canonical, speakerStore: { _ in selected })
+        try await resources.prepare(modelID: "synthetic")
+        XCTAssertEqual(voice.starts, 1, "The optional model is still requested while it can be downloaded")
+        XCTAssertEqual(resources.phase, .ready)
+        XCTAssertFalse(canonical.voiceMatchingReady)
+    }
+
+    func testSetupWithoutSpeakerLabelsChecksNoSpeakerModelAndPreparesItWhenLabelsReturn() async throws {
+        var labels = false
+        nonisolated(unsafe) var speakerChecks = 0
+        var speechChecks = 0
+        let store = MeetingDiarizationModelStore(supportsOwnerVoiceVerification: false,
+            validate: { speakerChecks += 1; throw URLError(.notConnectedToInternet) },
+            install: { _ in throw URLError(.notConnectedToInternet) })
+        let resources = MobileRequiredResources(prepareSpeech: { speechChecks += 1 }, speakerStore: { _ in store },
+            speakerLabelsEnabled: { labels })
+        let checksBefore = speakerChecks
+        try await resources.prepare(modelID: "synthetic")
+        XCTAssertEqual(resources.phase, .ready)
+        XCTAssertEqual(speakerChecks, checksBefore, "Speech is ready without looking for a speaker model")
+        try await resources.prepare(modelID: "synthetic")
+        XCTAssertEqual(speechChecks, 1)
+        labels = true
+        do { try await resources.prepare(modelID: "synthetic"); XCTFail("Labels need the speaker model again") }
+        catch { }
+        XCTAssertEqual(speechChecks, 2)
+        XCTAssertGreaterThan(speakerChecks, checksBefore)
+    }
+
+    func testLabelsTurnedOnAfterSetupPrepareTheSpeakerModelWithoutTheOwnerVoiceModel() async throws {
+        var labels = false, speechChecks = 0
+        nonisolated(unsafe) var speakerChecks = 0
+        let artifact = MeetingNemotronModelArtifact(packageURL: URL(fileURLWithPath: "/synthetic-unused"),
+            totalByteCount: 1, fileCount: 1, manifestSHA256: "synthetic", entryMetadataSHA256: "synthetic",
+            profile: .experimentalFast128FP16CPU)
+        let voice = SetupVoiceResourceProbe()
+        let selected = MeetingDiarizationModelStore(validate: { speakerChecks += 1; return artifact },
+            validateVoice: { throw URLError(.unsupportedURL) },
+            installVoice: { _ in throw URLError(.unsupportedURL) })
+        let canonical = MeetingDiarizationModelStore(validate: { artifact },
+            validateVoice: { throw URLError(.fileDoesNotExist) },
+            installVoice: { _ in voice.begin(); throw URLError(.notConnectedToInternet) })
+        let resources = MobileRequiredResources(prepareSpeech: { speechChecks += 1 }, voiceStore: canonical,
+            speakerStore: { _ in selected }, speakerLabelsEnabled: { labels })
+        let checksBefore = speakerChecks
+        try await resources.prepare(modelID: "synthetic")
+        XCTAssertEqual(speakerChecks, checksBefore)
+        XCTAssertEqual(voice.starts, 0, "Without labels nothing about voices is requested")
+
+        labels = true
+        try await resources.prepare(modelID: "synthetic")
+        XCTAssertEqual(resources.phase, .ready, "The optional voice model does not hold the recording back")
+        XCTAssertGreaterThan(speakerChecks, checksBefore)
+        XCTAssertEqual(voice.starts, 1)
+
+        labels = false
+        try await resources.prepare(modelID: "synthetic")
+        XCTAssertEqual(speechChecks, 2, "Turning labels off again needs nothing new")
+    }
+
     func testBackgroundAndEnrollmentJoinTheCanonicalVoiceInstallation() async throws {
         let voice = SetupVoiceResourceProbe()
         let started = expectation(description: "Canonical voice installation has started")
@@ -223,6 +294,54 @@ final class MobileSetupTransactionTests: XCTestCase {
         XCTAssertFalse(settings.meetingPIIRedactionRequested)
         XCTAssertFalse(settings.meetingPIIRedactionEnabled)
         XCTAssertEqual(activation.state, .off)
+    }
+
+    func testDependentFeatureStartsOnlyAfterCleanupIsReady() async throws {
+        let settings = try settings()
+        let activation = MobilePrivacyActivation(settings: settings) { _ in }
+        var cleanupWasOn: [Bool] = []
+        try await activation.enable(requiredBy: { cleanupWasOn.append(settings.meetingPIIRedactionEnabled) })
+        XCTAssertEqual(cleanupWasOn, [true])
+        XCTAssertTrue(settings.meetingPIIRedactionRequested)
+        XCTAssertEqual(activation.state, .active)
+    }
+
+    func testFailedCleanupKeepsTheDependentFeatureOffAndRestoresTheEarlierChoice() async throws {
+        let settings = try settings()
+        let activation = MobilePrivacyActivation(settings: settings) { _ in throw URLError(.notConnectedToInternet) }
+        var started = false
+        do { try await activation.enable(requiredBy: { started = true }); XCTFail("Cleanup did not load") }
+        catch MeetingProcessingError.modelUnavailable {}
+        XCTAssertFalse(started)
+        XCTAssertFalse(settings.meetingPIIRedactionRequested, "Recording stays possible without cleanup")
+        XCTAssertEqual(activation.state, .off)
+    }
+
+    func testFailedCleanupThatWasAlreadyRequestedStaysRequested() async throws {
+        let settings = try settings()
+        let activation = MobilePrivacyActivation(settings: settings) { _ in throw URLError(.notConnectedToInternet) }
+        activation.setEnabled(true)
+        do { try await activation.enable(requiredBy: { XCTFail("Cleanup did not load") }); XCTFail("Cleanup did not load") }
+        catch MeetingProcessingError.modelUnavailable {}
+        XCTAssertTrue(settings.meetingPIIRedactionRequested)
+        XCTAssertFalse(settings.meetingPIIRedactionEnabled)
+    }
+
+    func testTurningCleanupOffWhileItLoadsCancelsTheDependentFeature() async throws {
+        let settings = try settings()
+        var continuation: CheckedContinuation<Void, Never>?
+        let activation = MobilePrivacyActivation(settings: settings) { _ in
+            await withCheckedContinuation { continuation = $0 }
+        }
+        var started = false
+        let pending = Task { try await activation.enable(requiredBy: { started = true }) }
+        for _ in 0..<1_000 where continuation == nil { await Task.yield() }
+        activation.setEnabled(false)
+        continuation?.resume()
+        do { try await pending.value; XCTFail("The user withdrew cleanup") }
+        catch is CancellationError {}
+        XCTAssertFalse(started)
+        XCTAssertFalse(settings.meetingPIIRedactionRequested)
     }
 
     func testPrivacyRestoreClearsPreviousProfileActiveStateAndCanEnableNewProfile() async throws {

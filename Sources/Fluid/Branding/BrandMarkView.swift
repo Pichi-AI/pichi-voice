@@ -12,34 +12,13 @@ struct BrandMarkView: View {
     let color: Color
 
     #if canImport(AppKit)
-    private static var imageCache: [String: NSImage] = [:]
-    private static var unavailableImages: Set<String> = []
-    private static var imageRevision = -1
+    typealias PlatformImage = NSImage
 
     static var packagedIcon: NSImage {
         AppBrand.distribution.appIconAsset.flatMap { NSImage(named: $0) }
             ?? self.image(BrandPackageStore.shared.snapshot(), role: .primary, packaged: true)
             ?? NSImage(systemSymbolName: "waveform", accessibilityDescription: nil)
             ?? NSImage(size: NSSize(width: 32, height: 32))
-    }
-
-    static func image(_ snapshot: BrandPackageStore.Snapshot, role: BrandLogos.Role, fallbackToPrimary: Bool = true, packaged: Bool = false) -> NSImage? {
-        let revision = snapshot.revision
-        let key = "\(packaged):\(role.rawValue):\(fallbackToPrimary)"
-        if self.imageRevision != revision {
-            self.imageCache.removeAll()
-            self.unavailableImages.removeAll()
-            self.imageRevision = revision
-        }
-        if let image = self.imageCache[key] { return image }
-        guard !self.unavailableImages.contains(key) else { return nil }
-        let logos = packaged ? AppBrand.packagedPackage.logos : snapshot.package.logos
-        guard let data = logos?.visibleData(for: role, fallbackToPrimary: fallbackToPrimary), let image = NSImage(data: data) else {
-            self.unavailableImages.insert(key)
-            return nil
-        }
-        self.imageCache[key] = image
-        return image
     }
 
     static var appIcon: NSImage {
@@ -65,26 +44,7 @@ struct BrandMarkView: View {
     }
 
     #else
-    private static var imageCache: [String: UIImage] = [:]
-    private static var unavailableImages: Set<String> = []
-    private static var imageRevision = -1
-    static func image(_ snapshot: BrandPackageStore.Snapshot, role: BrandLogos.Role) -> UIImage? {
-        let revision = snapshot.revision
-        let key = role.rawValue
-        if self.imageRevision != revision {
-            self.imageCache.removeAll()
-            self.unavailableImages.removeAll()
-            self.imageRevision = revision
-        }
-        if let image = self.imageCache[key] { return image }
-        guard !self.unavailableImages.contains(key) else { return nil }
-        guard let data = snapshot.package.logos?.visibleData(for: role), let image = UIImage(data: data) else {
-            self.unavailableImages.insert(key)
-            return nil
-        }
-        self.imageCache[key] = image
-        return image
-    }
+    typealias PlatformImage = UIImage
 
     static var appIcon: UIImage {
         let snapshot = BrandPackageStore.shared.snapshot()
@@ -93,6 +53,29 @@ struct BrandMarkView: View {
             ?? UIImage(systemName: "waveform") ?? UIImage()
     }
     #endif
+
+    private static var imageCache: [String: PlatformImage] = [:]
+    private static var unavailableImages: Set<String> = []
+    private static var imageRevision = -1
+
+    static func image(_ snapshot: BrandPackageStore.Snapshot, role: BrandLogos.Role, fallbackToPrimary: Bool = true, packaged: Bool = false) -> PlatformImage? {
+        let revision = snapshot.revision
+        let key = "\(packaged):\(role.rawValue):\(fallbackToPrimary)"
+        if self.imageRevision != revision {
+            self.imageCache.removeAll()
+            self.unavailableImages.removeAll()
+            self.imageRevision = revision
+        }
+        if let image = self.imageCache[key] { return image }
+        guard !self.unavailableImages.contains(key) else { return nil }
+        let logos = packaged ? AppBrand.packagedPackage.logos : snapshot.package.logos
+        guard let data = logos?.visibleData(for: role, fallbackToPrimary: fallbackToPrimary), let image = PlatformImage(data: data) else {
+            self.unavailableImages.insert(key)
+            return nil
+        }
+        self.imageCache[key] = image
+        return image
+    }
 
     /// The app icon in SwiftUI on either platform, for onboarding and other branded surfaces.
     static var appIconImage: Image {

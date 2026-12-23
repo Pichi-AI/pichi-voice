@@ -449,6 +449,37 @@ final class SearchIndexCoordinatorTests: XCTestCase {
         XCTAssertEqual(actual, expected)
     }
 
+    func testFileResultsKeptOnlyUntilQuitNeverReachTheIndexOnDisk() async throws {
+        try await self.withFixture { fixture in
+            let suite = "SearchIndexFileHistory-\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let files = FileTranscriptionHistoryStore(defaults: defaults)
+            @MainActor func add(_ name: String) throws -> UUID {
+                files.addEntry(TranscriptionResult(text: "Interview \(name)", confidence: 1, duration: 1,
+                                                   processingTime: 1, fileName: name))
+                return try XCTUnwrap(files.selectedEntryID)
+            }
+            let saved = try add("saved.wav")
+            defaults.set(false, forKey: "SaveTranscriptionHistory")
+            _ = try add("private.wav")
+
+            let history = TranscriptionHistoryStore(writer: fixture.writer)
+            let coordinator = SearchIndexCoordinator(index: fixture.index)
+            defer { withExtendedLifetime(coordinator) {} }
+            coordinator.start(historyStore: history, fileStore: files)
+            try await history.waitUntilLoaded()
+            try await coordinator.waitUntilCurrent()
+
+            let namespace = try await fixture.index.namespace(.transcripts)
+            var indexed = Set<UUID>()
+            for try await document in namespace.documents(fields: []) {
+                indexed.insert(document.id.uuid)
+            }
+            XCTAssertEqual(indexed, [saved])
+        }
+    }
+
     func testSlowStartupKeepsExistingIndexUntilHistoryLoads() async throws {
         try await self.withFixture { fixture in
             let saved = self.entry("startup saved dictation")

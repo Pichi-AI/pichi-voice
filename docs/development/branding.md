@@ -69,6 +69,17 @@ The bundle ID controls UserDefaults, Application Support, provider Keychain and 
 
 `style.defaultOnboardingLanguageID` is an optional BCP 47 language identifier for first-run speech-language selection. The packaged Pichi appearance sets `ru`; older brand files without the field remain supported. A configured language must have an available catalog route, otherwise the packaged available choice and existing catalog fallback apply. Existing explicit user choices survive replay and completion. The primary onboarding grid keeps its existing eleven-language capacity while promoting the configured available choice; remaining languages stay in Other.
 
+## Interface principles
+
+The product owner set these principles on December 22, 2026. Check a new or changed page against them on a picture with ten or more items in it, not with one.
+
+- **One panel, one page.** Navigation is the one panel on the left. The area beside it shows either a list or the detail of one item, not further panels around it.
+- **Nothing large repeats on every row.** A button, a label or an empty value that reads the same on each row takes the place of the content people came for. A row shows what differs between the items. An action that people rarely need goes to the item's own page or its context menu, or appears on the row under the pointer. A field that nobody filled in is not mentioned at all. A small icon may repeat, a line of text may not.
+- **The parent's page first.** When the FluidVoice page already follows this, keep its rows as they are and put Pichi's additions where they add nothing to a row.
+- **One page color.** Every page of the main window lies on its content panel and uses `contentBackground`. `windowBackground` and `sidebarBackground` belong to the window around the panel: a page painted with them loses the edge of its panel.
+
+Buttons that appear under the pointer keep their actions in the context menu, stay visible while VoiceOver or keyboard navigation is on, and do not disappear while the pointer moves to them. `PichiMeetingCanvasUITests`, `PichiDictionaryHomeRowTests` and `PichiMainWindowPanelTests` hold the transcript, the dictionary and the page color to this.
+
 ## Shared native typography
 
 `style.bodyFontDesign` and `style.titleFontDesign` optionally select `sans`, `serif` or `rounded`. These are native Apple font designs, not installed font names or downloadable font files. Missing fields preserve the original SF body, New York editorial headings and existing sizes/weights. The bank examples explicitly choose `sans` for both fields. Existing semantic title roles and editorial headings use the title choice; body, buttons, captions and owned native search input use the body choice. Numeric rounded metrics, monospaced code/live transcripts and SF Symbol-only icons retain their distinct roles. Standard macOS menus and controls retain system typography.

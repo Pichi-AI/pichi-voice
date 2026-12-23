@@ -90,19 +90,11 @@ nonisolated enum GigaAMEncoderDictionary {
     ) async throws -> Output {
         try Task.checkCancellation()
         func raw(_ reason: Reason) -> Output { Output(text: transcript.text, accepted: [], diagnostics: [.init(reason)]) }
-        guard !modelKey.isEmpty, words.count <= self.maximumTerms,
-              words.allSatisfy({ $0.term.modelKey == modelKey && $0.term.extractorVersion == GigaAMEncoderFeatures.extractorVersion }) else {
-            return raw(.wrongModel)
-        }
+        guard self.belongs(words, to: modelKey) else { return raw(.wrongModel) }
         guard !windows.isEmpty, windows.count <= 256 else { return raw(.invalidWindows) }
         guard entries.count <= 4_096 else { return raw(.capacityExceeded) }
         let source = transcript.words
-        guard !source.isEmpty, source.count <= 4_096,
-              source.allSatisfy({ $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end > $0.start &&
-                  $0.end <= 900.08 && $0.confidence.isFinite && (0...1).contains($0.confidence) }),
-              zip(source, source.dropFirst()).allSatisfy({ $0.start <= $1.start && $0.end <= $1.end }) else {
-            return raw(.invalidTranscript)
-        }
+        guard source.count <= 4_096, self.isOrdered(source, through: 900.08) else { return raw(.invalidTranscript) }
         var bytes = 0, offsets: [Int] = []
         var previousOffset = -Double.infinity, previousOwnershipEnd = -Double.infinity
         for window in windows {
@@ -185,7 +177,24 @@ nonisolated enum GigaAMEncoderDictionary {
             let resolved = self.arbitrate(group)
             accepted += resolved.accepted; diagnostics += resolved.diagnostics
         }
-        let text = DictionaryTranscriptReplacement.apply(to: transcript.text, wordTexts: source.map(\.text),
+        return self.output(transcript, accepted: accepted, diagnostics: diagnostics)
+    }
+
+    private static func belongs(_ words: [PreparedTerm], to modelKey: String) -> Bool {
+        !modelKey.isEmpty && words.count <= self.maximumTerms && words.allSatisfy {
+            $0.term.modelKey == modelKey && $0.term.extractorVersion == GigaAMEncoderFeatures.extractorVersion
+        }
+    }
+
+    private static func isOrdered(_ words: [GigaAMWordTiming], through end: Double) -> Bool {
+        !words.isEmpty && words.allSatisfy {
+            $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end > $0.start && $0.end <= end
+                && $0.confidence.isFinite && (0...1).contains($0.confidence)
+        } && zip(words, words.dropFirst()).allSatisfy { $0.start <= $1.start && $0.end <= $1.end }
+    }
+
+    private static func output(_ transcript: GigaAMTranscript, accepted: [AcceptedSpan], diagnostics: [Diagnostic]) -> Output {
+        let text = DictionaryTranscriptReplacement.apply(to: transcript.text, wordTexts: transcript.words.map(\.text),
             replacements: accepted.map { .init(wordRange: $0.wordRange, label: $0.label) })
         guard text != transcript.text || accepted.isEmpty else {
             return Output(text: transcript.text, accepted: [], diagnostics: diagnostics + [.init(.replacementFailed)])
@@ -270,20 +279,11 @@ nonisolated enum GigaAMEncoderDictionary {
         func raw(_ reason: Reason) -> Output { Output(text: transcript.text, accepted: [], diagnostics: [.init(reason)]) }
         if words.isEmpty { return raw(.noSearchHits) }
         guard entries.count <= 4_096 else { return raw(.capacityExceeded) }
-        guard !modelKey.isEmpty, words.count <= self.maximumTerms,
-              words.allSatisfy({ $0.term.modelKey == modelKey && $0.term.extractorVersion == GigaAMEncoderFeatures.extractorVersion }) else {
-            return raw(.wrongModel)
-        }
+        guard self.belongs(words, to: modelKey) else { return raw(.wrongModel) }
         let source = transcript.words
         let duration = Double(features.frameCount) * GigaAMEncoderFeatures.frameDuration
-        guard !source.isEmpty, source.count <= 128,
-              source.allSatisfy({ $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end > $0.start &&
-                  $0.end <= duration + 0.08 && $0.confidence.isFinite && (0...1).contains($0.confidence) }),
-              zip(source, source.dropFirst()).allSatisfy({ $0.start <= $1.start && $0.end <= $1.end }) else {
-            return raw(.invalidTranscript)
-        }
-        let textWords = source.map(\.text)
-        let claimed = DictionaryAudioSpan.textClaimed(words: textWords, entries: entries)
+        guard source.count <= 128, self.isOrdered(source, through: duration + 0.08) else { return raw(.invalidTranscript) }
+        let claimed = DictionaryAudioSpan.textClaimed(words: source.map(\.text), entries: entries)
         let frameSequence = DictionaryMatchFrames(hiddenSize: GigaAMEncoderFeatures.dimension, values: features.values)
         guard let query = DictionaryStampMatcher.prepare(frameSequence) else { return raw(.invalidTranscript) }
         let references = words.map { $0.term.references.map {
@@ -377,13 +377,7 @@ nonisolated enum GigaAMEncoderDictionary {
             }
         }
         let arbitration = self.arbitrate(candidates)
-        diagnostics += arbitration.diagnostics
-        let replacements = arbitration.accepted.map { DictionaryTranscriptReplacement.Replacement(wordRange: $0.wordRange, label: $0.label) }
-        let text = DictionaryTranscriptReplacement.apply(to: transcript.text, wordTexts: textWords, replacements: replacements)
-        guard text != transcript.text || replacements.isEmpty else {
-            return Output(text: transcript.text, accepted: [], diagnostics: diagnostics + [.init(.replacementFailed)])
-        }
-        return Output(text: text, accepted: arbitration.accepted, diagnostics: diagnostics)
+        return self.output(transcript, accepted: arbitration.accepted, diagnostics: diagnostics + arbitration.diagnostics)
     }
 
     /// Prefix labels are not competitors when an accepted complete registered term

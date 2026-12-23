@@ -162,37 +162,28 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
             permitsIntermediateObservations: self.pacing.permitsIntermediateObservations, preview: growingPreview,
             consumePCM: { samples, start in
                 try Task.checkCancellation()
-                if self.useAdaptiveOwnerEvidence {
-                    // A coalesced twenty-second ASR delta may exceed the acoustic scoring
-                    // lag. Feed the same PCM in bounded slices before optional owner lookback
-                    // can evict its unscored tail. Publication still occurs once per ASR delta.
-                    for local in stride(from: 0, to: samples.count, by: 16_000) {
-                        try Task.checkCancellation()
-                        let end = min(samples.count, local + 16_000)
-                        let portion = Array(samples[local..<end])
-                        self.ownerSamples?.append(portion, sourceStartSample: start + local)
-                        let began = ProcessInfo.processInfo.systemUptime
-                        MeetingTimelineTrace.shared?.record("diarizer_append_begin", fields: ["attemptID": self.attemptID.uuidString,
-                            "sourceOffsetSample": String(start + local), "sampleCount": String(portion.count)])
-                        let next = try await self.withNativeOperation { try await self.diarizer.appendStreaming(portion, sourceStartSample: start + local) }
-                        self.traceDiarizer(next, since: began)
-                        try Task.checkCancellation()
-                        try self.accept(next, expectedAccepted: start + end, final: false)
-                        let priorOwner = self.confirmedOwnerTokens
-                        try await self.verifyLiveOwner()
-                        if priorOwner != self.confirmedOwnerTokens {
-                            try await self.onProgress(self.observation())
-                        }
-                    }
-                } else {
-                    self.ownerSamples?.append(samples, sourceStartSample: start)
+                // A coalesced twenty-second ASR delta may exceed the acoustic scoring
+                // lag. Feed the same PCM in bounded slices before optional owner lookback
+                // can evict its unscored tail. Publication still occurs once per ASR delta.
+                // Without adaptive owner evidence the whole (never empty) delta is one slice.
+                let slice = self.useAdaptiveOwnerEvidence ? 16_000 : max(1, samples.count)
+                for local in stride(from: 0, to: samples.count, by: slice) {
+                    try Task.checkCancellation()
+                    let end = min(samples.count, local + slice)
+                    let portion = Array(samples[local..<end])
+                    self.ownerSamples?.append(portion, sourceStartSample: start + local)
                     let began = ProcessInfo.processInfo.systemUptime
                     MeetingTimelineTrace.shared?.record("diarizer_append_begin", fields: ["attemptID": self.attemptID.uuidString,
-                        "sourceOffsetSample": String(start), "sampleCount": String(samples.count)])
-                    let next = try await self.withNativeOperation { try await self.diarizer.appendStreaming(samples, sourceStartSample: start) }
+                        "sourceOffsetSample": String(start + local), "sampleCount": String(portion.count)])
+                    let next = try await self.withNativeOperation { try await self.diarizer.appendStreaming(portion, sourceStartSample: start + local) }
                     self.traceDiarizer(next, since: began)
                     try Task.checkCancellation()
-                    try self.accept(next, expectedAccepted: start + samples.count, final: false)
+                    try self.accept(next, expectedAccepted: start + end, final: false)
+                    let priorOwner = self.confirmedOwnerTokens
+                    try await self.verifyLiveOwner()
+                    if priorOwner != self.confirmedOwnerTokens {
+                        try await self.onProgress(self.observation())
+                    }
                 }
                 // Publication joins durable IO and UI projection on the same worker.
                 // It consumes real capture headroom, unlike waiting for future PCM.
@@ -691,73 +682,14 @@ nonisolated struct MeetingStreamingOwnerVoiceSamples: Sendable {
         let through = max(self.consumedThrough, processedThroughSample - horizon)
         let lower = max(self.consumedThrough, self.pcmStart)
         guard through > lower else { return }
-        if self.useAdaptiveOwnerEvidence {
-            for entry in Self.cleanRanges(activity: activity, lower: lower, through: through, sourceEnd: processedThroughSample) {
-                for range in entry.ranges {
-                    let samples = self.pcm[(range.lowerBound - self.pcmStart)..<(range.upperBound - self.pcmStart)]
+        for entry in Self.cleanRanges(activity: activity, lower: lower, through: through, sourceEnd: processedThroughSample) {
+            for range in entry.ranges {
+                let samples = self.pcm[(range.lowerBound - self.pcmStart)..<(range.upperBound - self.pcmStart)]
+                if self.useAdaptiveOwnerEvidence {
                     self.consumeCleanOwnerSamples(samples, slot: entry.slot)
+                } else {
+                    self.consumeFixedOwnerClips(samples, slot: entry.slot)
                 }
-            }
-            self.consumedThrough = through
-            let remove = min(self.pcm.count, max(0, through - self.pcmStart))
-            if remove > 0 { self.pcm.removeFirst(remove); self.pcmStart += remove }
-            return
-        }
-        let valid = activity.filter { (0..<8).contains($0.slotIndex) && $0.start.isFinite && $0.end.isFinite
-            && $0.start >= 0 && $0.end > $0.start && $0.end <= Double(processedThroughSample) / 16_000 + 0.000_001
-            && $0.end * 16_000 > Double(lower - edge) && $0.start * 16_000 < Double(through + edge) }
-        func union(_ ranges: [Range<Int>]) -> [Range<Int>] {
-            var result: [Range<Int>] = []
-            for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
-                if let last = result.last, range.lowerBound <= last.upperBound {
-                    result[result.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
-                } else { result.append(range) }
-            }
-            return result
-        }
-        for slot in 0..<8 where self.clips[slot].count < 2 {
-            let own = union(valid.filter { $0.slotIndex == slot }.compactMap { segment in
-                let start = max(lower, Int((segment.start * 16_000).rounded(.up)) + edge)
-                let end = min(through, Int((segment.end * 16_000).rounded(.down)) - edge)
-                return start < end ? start..<end : nil
-            })
-            let blocked = union(valid.filter { $0.slotIndex != slot }.map { segment in
-                max(0, Int((segment.start * 16_000).rounded(.down)) - edge)..<(Int((segment.end * 16_000).rounded(.up)) + edge)
-            })
-            var ranges: [Range<Int>] = []
-            var blockedIndex = 0
-            for range in own {
-                var cursor = range.lowerBound
-                while blockedIndex < blocked.count, blocked[blockedIndex].upperBound <= cursor { blockedIndex += 1 }
-                var index = blockedIndex
-                while index < blocked.count, blocked[index].lowerBound < range.upperBound {
-                    if blocked[index].lowerBound > cursor { ranges.append(cursor..<min(range.upperBound, blocked[index].lowerBound)) }
-                    cursor = max(cursor, blocked[index].upperBound)
-                    if cursor >= range.upperBound { break }
-                    index += 1
-                }
-                if cursor < range.upperBound { ranges.append(cursor..<range.upperBound) }
-            }
-            var usedThrough = lower
-            for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
-                var start = max(usedThrough, range.lowerBound)
-                let end = min(range.upperBound, self.pcmStart + self.pcm.count)
-                guard start < end else { continue }
-                while start < end, self.clips[slot].count < 2 {
-                    let finish = min(end, start + Self.clipFrames - self.pending[slot].count)
-                    self.pending[slot].append(contentsOf: self.pcm[(start - self.pcmStart)..<(finish - self.pcmStart)])
-                    start = finish
-                    if self.pending[slot].count == Self.clipFrames {
-                        let clip = self.pending[slot]
-                        self.pending[slot].removeAll(keepingCapacity: false)
-                        let mean = clip.reduce(Double.zero) { $0 + Double($1) } / Double(clip.count)
-                        let variance = clip.reduce(Double.zero) { $0 + pow(Double($1) - mean, 2) } / Double(clip.count)
-                        if variance >= 0.0042 * 0.0042 && clip.filter({ abs($0) >= 0.99 }).count < clip.count / 20 {
-                            self.clips[slot].append(clip)
-                        }
-                    }
-                }
-                usedThrough = max(usedThrough, end)
             }
         }
         self.consumedThrough = through
@@ -765,9 +697,23 @@ nonisolated struct MeetingStreamingOwnerVoiceSamples: Sendable {
         if remove > 0 { self.pcm.removeFirst(remove); self.pcmStart += remove }
     }
 
+    /// The first recipe keeps the first two usable three-second clips of each slot.
+    private mutating func consumeFixedOwnerClips(_ samples: ArraySlice<Float>, slot: Int) {
+        var position = samples.startIndex
+        while position < samples.endIndex, self.clips[slot].count < 2 {
+            let end = min(samples.endIndex, position + Self.clipFrames - self.pending[slot].count)
+            self.pending[slot].append(contentsOf: samples[position..<end])
+            position = end
+            if self.pending[slot].count == Self.clipFrames {
+                if Self.hasUsableOwnerSignal(self.pending[slot]) { self.clips[slot].append(self.pending[slot]) }
+                self.pending[slot].removeAll(keepingCapacity: false)
+            }
+        }
+    }
+
     struct CleanSlotRanges: Sendable { let slot: Int; let ranges: [Range<Int>] }
 
-    /// One acoustic admission rule for live V2 and retained V2. Retained retry reads native
+    /// One acoustic admission rule for every live recipe and retained V2. Retained retry reads native
     /// speech ranges in bounded buffers, without acquiring a full-recording Float buffer.
     static func cleanRanges(activity: [MeetingNemotronSpeakerSegment], lower: Int, through: Int,
                             sourceEnd: Int) -> [CleanSlotRanges] {

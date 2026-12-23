@@ -159,7 +159,7 @@ struct StreamingTranscriptionWorkState {
 /// Cancelling a pending start releases its waiter without completing the active handoff.
 @MainActor
 final class RecordingBufferHandoffGate {
-    // Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
+    /// Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
     nonisolated deinit {}
 
     struct Token: Equatable {
@@ -170,8 +170,13 @@ final class RecordingBufferHandoffGate {
     private var waiters: [CheckedContinuation<Void, Never>] = []
     private(set) var isRecovering = false
 
-    var isActive: Bool { self.activeToken != nil }
-    var pendingWaiterCount: Int { self.waiters.count }
+    var isActive: Bool {
+        self.activeToken != nil
+    }
+
+    var pendingWaiterCount: Int {
+        self.waiters.count
+    }
 
     func begin() -> Token? {
         guard self.activeToken == nil else { return nil }
@@ -212,7 +217,7 @@ final class RecordingBufferHandoffGate {
 /// stop cancels only the delay; an active provider operation is allowed to settle.
 @MainActor
 final class StreamingTaskLifecycle {
-    // Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
+    /// Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
     nonisolated deinit {}
 
     private var scheduler: (id: UUID, task: Task<Void, Never>)?
@@ -225,9 +230,17 @@ final class StreamingTaskLifecycle {
         return interval - (now - origin) % interval
     }
 
-    var hasScheduledIdleWork: Bool { self.scheduler != nil }
-    var hasActiveWork: Bool { self.active != nil }
-    var pendingDrainCount: Int { self.drainWaiters.count }
+    var hasScheduledIdleWork: Bool {
+        self.scheduler != nil
+    }
+
+    var hasActiveWork: Bool {
+        self.active != nil
+    }
+
+    var pendingDrainCount: Int {
+        self.drainWaiters.count
+    }
 
     @discardableResult
     func schedule(
@@ -641,6 +654,7 @@ final class ASRService: ObservableObject {
     private var meetingCaptureResidentModel: MeetingResidentModel?
     private var meetingCaptureModelSuspension: Task<Void, Error>?
     private var meetingCaptureModelFinish: Task<Void, Never>?
+    private var launchModelLoad: Task<Void, Never>?
     private var dictationModelRestore: (id: UUID, model: MeetingResidentModel, task: Task<Void, Never>)?
     // Keep the existing descriptive state or persisted evidence field name.
     // swiftlint:disable:next identifier_name
@@ -717,7 +731,8 @@ final class ASRService: ObservableObject {
 
     private func acquireExclusiveActivity(_ activity: ASRExclusiveActivity, cancelDictionaryLearning: Bool) throws -> ASRActivityLease {
         guard PrivateProfileStorage.acceptsNewWork || activity == .settingsRestore
-            || (privateProfileResetInProgress && activity == .modelMaintenance) else {
+            || (self.privateProfileResetInProgress && activity == .modelMaintenance)
+        else {
             throw ASRActivityError.settingsRestoreUnavailable
         }
         guard let activeActivityLease = self.activeActivityLease else {
@@ -1036,8 +1051,10 @@ final class ASRService: ObservableObject {
     private var isPronunciationTrainingStart = false
     private var pronunciationTrainingStartGeneration: String?
     private var isPronunciationTrainingStartCurrent: Bool {
-        !self.isPronunciationTrainingStart || (DictionaryMatcherExperiment.sharedFeaturesEnabled &&
-            self.pronunciationTrainingStartGeneration == DictionaryMatcherExperiment.generation)
+        !self.isPronunciationTrainingStart || (
+            DictionaryMatcherExperiment.sharedFeaturesEnabled &&
+                self.pronunciationTrainingStartGeneration == DictionaryMatcherExperiment.generation
+        )
     }
 
     private var pendingAudioCaptureBackendStart: Task<Void, Error>?
@@ -1059,7 +1076,7 @@ final class ASRService: ObservableObject {
     let audioCaptureFailurePresented = PassthroughSubject<Void, Never>()
     private var announcesCaptureFailureAfterStop = false
 
-    private func presentAudioCaptureFailure(title: String, message: String) {
+    func presentAudioCaptureFailure(title: String, message: String) {
         self.errorTitle = title
         self.errorMessage = message
         self.showError = true
@@ -1070,6 +1087,14 @@ final class ASRService: ObservableObject {
             return
         }
         self.audioCaptureFailurePresented.send()
+    }
+
+    /// A busy microphone or model is not a failure: the key may be pressed by accident during a call,
+    /// so the main window must not come forward and take the keyboard.
+    func presentDictationRefusal(_ message: String) {
+        self.errorTitle = "Dictation Unavailable"
+        self.errorMessage = message
+        self.showError = true
     }
 
     private func announceCaptureFailureAfterStop() {
@@ -1834,22 +1859,22 @@ final class ASRService: ObservableObject {
     /// Reuse the existing provider retirement owner after a joined profile switch. This does not
     /// prepare/download models, and it cannot run over an admitted recording or finalization.
     func reconcilePrivateProfileSelection() async throws {
-        guard canBeginPrivateProfileTransition else { throw ASRActivityError.settingsRestoreUnavailable }
-        privateProfileResetInProgress = true
+        guard self.canBeginPrivateProfileTransition else { throw ASRActivityError.settingsRestoreUnavailable }
+        self.privateProfileResetInProgress = true
         defer { privateProfileResetInProgress = false }
-        resetTranscriptionProvider()
-        await providerResetDrain?.task.value
-        let expiry = dictionaryLearningExpiryTask
+        self.resetTranscriptionProvider()
+        await self.providerResetDrain?.task.value
+        let expiry = self.dictionaryLearningExpiryTask
         expiry?.cancel(); await expiry?.value
-        dictionaryLearningExpiryTask = nil; lastDictionaryLearningRecording = nil
-        let correctionExpiry = correctionRecordingExpiryTask
-        retainCorrectionRecording(nil); await correctionExpiry?.value
-        let replacementExpiry = dictionaryReplacementExpiryTask
-        retainDictionaryReplacementTrace(nil); await replacementExpiry?.value
-        lastCompletedAudioSnapshot = nil; lastDictionaryTrainingResult = nil
-        lastStopOutcome = .empty; finalText = ""; partialTranscription = ""; previousFullTranscription = ""
-        audioBuffer.clear(); audioCapturePipeline.clearPreroll()
-        errorMessage = ""; showError = false
+        self.dictionaryLearningExpiryTask = nil; self.lastDictionaryLearningRecording = nil
+        let correctionExpiry = self.correctionRecordingExpiryTask
+        self.retainCorrectionRecording(nil); await correctionExpiry?.value
+        let replacementExpiry = self.dictionaryReplacementExpiryTask
+        self.retainDictionaryReplacementTrace(nil); await replacementExpiry?.value
+        self.lastCompletedAudioSnapshot = nil; self.lastDictionaryTrainingResult = nil
+        self.lastStopOutcome = .empty; self.finalText = ""; self.partialTranscription = ""; self.previousFullTranscription = ""
+        self.audioBuffer.clear(); self.audioCapturePipeline.clearPreroll()
+        self.errorMessage = ""; self.showError = false
     }
 
     // CRITICAL FIX (launch-time crash mitigation):
@@ -2373,8 +2398,8 @@ final class ASRService: ObservableObject {
     }
     #endif
 
-    // Thread-safe buffer to prevent "Array mutation while enumerating" and memory corruption crashes
-    // during long sessions where reallocation occurs frequently.
+    /// Thread-safe buffer to prevent "Array mutation while enumerating" and memory corruption crashes
+    /// during long sessions where reallocation occurs frequently.
     private let audioBuffer = ThreadSafeAudioBuffer()
     // Transient, read-only audio for a focused dictionary test. No history setting or disk write.
     private let dictionaryTestAudioSubject = PassthroughSubject<[Float], Never>()
@@ -2893,26 +2918,69 @@ final class ASRService: ObservableObject {
         // does not start the device or show the microphone privacy indicator.
         await self.prewarmConfiguredAudioCaptureIfPossible(reason: "startup")
 
-        // Check if models exist on disk and auto-load if present
-        // This is done in a Task to support async model detection (e.g., AppleSpeechAnalyzerProvider)
+        // Pichi: join the load that started before the audio gate instead of checking the files again.
+        let modelLoad = self.launchModelLoad ?? self.startInstalledModelLoad(warmupGeneration)
         Task { [weak self] in
-            guard let self = self else { return }
+            await modelLoad.value
+            guard let self else { return }
+            if self.launchModelLoad == modelLoad { self.launchModelLoad = nil }
+            guard self.isAsrReady else { return }
+            await self.prewarmConfiguredAudioCaptureIfPossible(reason: "startup")
+        }
+    }
+
+    /// Pichi: reading a downloaded model touches files and Core ML but no audio device, so it does
+    /// not wait for `AudioStartupGate`. Apple's recognizers belong to the system and still do.
+    func startInstalledModelLoadBeforeAudio() {
+        guard self.launchModelLoad == nil, !self.isTerminating else { return }
+        switch SettingsStore.shared.selectedSpeechModel {
+        case .appleSpeech, .appleSpeechAnalyzer: return
+        default: self.startInstalledModelLoad(self.meetingModelResidency.warmupGeneration)
+        }
+    }
+
+    /// Check if models exist on disk and auto-load if present
+    /// This is done in a Task to support async model detection (e.g., AppleSpeechAnalyzerProvider)
+    @discardableResult
+    private func startInstalledModelLoad(_ warmupGeneration: UUID?) -> Task<Void, Never> {
+        let load = Task { [weak self] in
+            guard let self = self, !self.isTerminating else { return }
 
             // Use async check to accurately detect models (especially for Apple Speech Analyzer)
             await self.checkIfModelsExistAsync()
 
             // Auto-load models if they exist on disk to avoid "Downloaded but not loaded" state
-            if self.modelsExistOnDisk, self.meetingModelResidency.canRunWarmup(warmupGeneration) {
+            if !Task.isCancelled, self.modelsExistOnDisk, self.meetingModelResidency.canRunWarmup(warmupGeneration) {
                 DebugLogger.shared.info("Models found on disk, auto-loading...", source: "ASRService")
                 do {
                     try await self.ensureAsrReady()
                     DebugLogger.shared.info("Models auto-loaded successfully on startup", source: "ASRService")
-                    await self.prewarmConfiguredAudioCaptureIfPossible(reason: "startup")
                 } catch {
                     DebugLogger.shared.error("Failed to auto-load models on startup: \(error)", source: "ASRService")
                 }
             }
         }
+        self.launchModelLoad = load
+        return load
+    }
+
+    /// Pichi: a load nobody asked for must not refuse a profile change, for example when the server
+    /// rejects the account right after launch. The next window of the app starts it again.
+    func cancelLaunchModelLoadAndWait() async {
+        guard self.activeActivityLease == nil else { return }
+        await self.endLaunchModelLoad()
+    }
+
+    /// Returns the model whose load was cut short, so the caller can keep it owed.
+    @discardableResult
+    private func endLaunchModelLoad() async -> MeetingResidentModel? {
+        guard let load = self.launchModelLoad else { return nil }
+        load.cancel()
+        await load.value
+        if self.launchModelLoad == load { self.launchModelLoad = nil }
+        guard !self.isAsrReady else { return nil }
+        let id = SettingsStore.shared.selectedSpeechModel.id
+        return MeetingResidentModel(id: id, configuration: id)
     }
 
     /// Check if models exist on disk without loading them (synchronous).
@@ -3291,11 +3359,12 @@ final class ASRService: ObservableObject {
                 self.releaseDictationActivityIfNeeded(captureLease)
                 throw error
             }
+        } catch is CancellationError {
+            DebugLogger.shared.info("START() cancelled before capture", source: "ASRService")
+            return .failed
         } catch {
             let message = error.localizedDescription
-            self.errorTitle = "Dictation Unavailable"
-            self.errorMessage = message
-            self.showError = true
+            self.presentDictationRefusal(message)
             DebugLogger.shared.warning("START() blocked - \(message)", source: "ASRService")
             return .failed
         }
@@ -3682,13 +3751,13 @@ final class ASRService: ObservableObject {
                     if underlyingError.domain == AVFoundationErrorDomain || underlyingError.domain == NSOSStatusErrorDomain {
                         errorMessage = "Failed to start audio recording. The audio device may be in use by another application or unavailable. Please check your audio settings and try again."
                     } else {
-                        errorMessage = "Failed to start audio recording: \(underlyingError.localizedDescription)"
+                        errorMessage = AppLocalization.format("Failed to start audio recording: %@", underlyingError.localizedDescription)
                     }
                 } else {
                     errorMessage = "Failed to start audio recording after multiple attempts. Please check your audio device and try again."
                 }
             } else {
-                errorMessage = "Failed to start audio recording: \(error.localizedDescription)"
+                errorMessage = AppLocalization.format("Failed to start audio recording: %@", error.localizedDescription)
             }
 
             self.presentAudioCaptureFailure(
@@ -3907,7 +3976,9 @@ final class ASRService: ObservableObject {
     }
 
     /// Identifies the protected dictionary capture so a dismissed test cannot stop a newer recording.
-    var dictionaryCaptureToken: Int? { self.isDictionaryTrainingCaptureActive ? self.benchmarkSessionID : nil }
+    var dictionaryCaptureToken: Int? {
+        self.isDictionaryTrainingCaptureActive ? self.benchmarkSessionID : nil
+    }
 
     /// Stops the recording session and returns the transcribed text.
     ///
@@ -3949,7 +4020,8 @@ final class ASRService: ObservableObject {
         onFinalTranscriptionStarted: (@MainActor () -> Void)? = nil,
         forDictionaryTraining: Bool = false,
         captureDictionaryPronunciation: Bool? = nil,
-        forDictionaryTesting: Bool = false
+        forDictionaryTesting: Bool = false,
+        onInitialDictionaryReplacement: (@MainActor (DictionaryReplacementRule) -> Void)? = nil
     ) async -> String {
         guard self.dictationFinalizationID == nil else { return "" }
         guard !forDictionaryTesting || self.isDictionaryTrainingCaptureActive else { return "" }
@@ -4347,7 +4419,7 @@ final class ASRService: ObservableObject {
                     ? textWithoutFillers
                     : ASRService.applyCustomDictionary(textWithoutFillers, onReplacement: { entryID, range, _, replacement in
                         replacementTrace.replace(range: range, entryID: entryID, label: replacement, kind: .textRule)
-                    })
+                    }, onInitialReplacement: onInitialDictionaryReplacement)
                 replacementTrace.remap(to: dictionaryText)
                 outputText = useDictionaryTrainingPath
                     ? dictionaryText
@@ -4700,6 +4772,10 @@ final class ASRService: ObservableObject {
         let task = Task { @MainActor in
             // A restore the previous capture left unfinished stays owed to this capture.
             self.meetingCaptureResidentModel = await self.cancelDictationModelRestoreAndWait()
+            // Pichi: nor may the load at launch refuse a recording. It starts again after the meeting.
+            if let model = await self.endLaunchModelLoad(), self.meetingCaptureResidentModel == nil {
+                self.meetingCaptureResidentModel = model
+            }
             if let resident = try await participant.snapshot() { self.meetingCaptureResidentModel = resident }
             try Task.checkCancellation()
             try await participant.suspend()
@@ -4832,21 +4908,33 @@ final class ASRService: ObservableObject {
         )
     }
 
-    func markMeetingSummaryPhase() throws { try self.meetingModelResidency.markSummary() }
+    func markMeetingSummaryPhase() throws {
+        try self.meetingModelResidency.markSummary()
+    }
 
-    var idleModelResidency: MeetingModelResidencyCoordinator? { self.meetingModelResidency }
-    func withMeetingModelResidency<T>(attemptID: UUID, idleResourceIdentity: String,
+    var idleModelResidency: MeetingModelResidencyCoordinator? {
+        self.meetingModelResidency
+    }
+
+    func withMeetingModelResidency<T>(
+        attemptID: UUID,
+        idleResourceIdentity: String,
         acceptsCompletedCancellation: (T) -> Bool,
         work: (MeetingIdlePreparedResourceClaim?) async throws -> T) async throws -> T {
         let defaultParticipants = [meetingResidencyParticipant(), PrivateAIIntegrationService.meetingResidencyParticipant(),
                                    DictionaryTrainingEndpointMonitor.shared.meetingResidencyParticipant()]
         #if DEBUG
-        let participants = meetingModelParticipantsForTesting ?? defaultParticipants
+        let participants = self.meetingModelParticipantsForTesting ?? defaultParticipants
         #else
         let participants = defaultParticipants
         #endif
-        return try await meetingModelResidency.withExclusive(attemptID: attemptID, participants: participants,
-            idleResourceIdentity: idleResourceIdentity, acceptsCompletedCancellation: acceptsCompletedCancellation, work: work)
+        return try await self.meetingModelResidency.withExclusive(
+            attemptID: attemptID,
+            participants: participants,
+            idleResourceIdentity: idleResourceIdentity,
+            acceptsCompletedCancellation: acceptsCompletedCancellation,
+            work: work
+        )
     }
 
     // MARK: - Scoped Meeting ASR Preparation
@@ -4972,11 +5060,17 @@ final class ASRService: ObservableObject {
         configuration: MeetingFinalProcessingConfiguration,
         body: @escaping (any TranscriptionProvider) async throws -> Result
     ) async throws -> Result {
-        try await self.withPreparedMeetingASR(attemptID: attemptID, configuration: configuration,
-                                             preparedProvider: nil, body: body)
+        try await self.withPreparedMeetingASR(
+            attemptID: attemptID,
+            configuration: configuration,
+            preparedProvider: nil,
+            body: body
+        )
     }
 
-    var supportsPreparedProviderAdoption: Bool { true }
+    var supportsPreparedProviderAdoption: Bool {
+        true
+    }
 
     func withPreparedMeetingASR<Result>(
         attemptID: UUID,
@@ -6130,7 +6224,7 @@ final class ASRService: ObservableObject {
               Task.isCancelled == false, self.isTerminating == false else { return }
         self.presentAudioCaptureFailure(
             title: "Recording Stopped",
-            message: "The microphone could not recover after the audio device changed. \(error.localizedDescription)"
+            message: AppLocalization.format("The microphone could not recover after the audio device changed. %@", error.localizedDescription)
         )
     }
 
@@ -8183,6 +8277,7 @@ final class ASRService: ObservableObject {
         toggleStopRequestedAt: TimeInterval? = nil,
         tracksDictionaryCorrections: Bool = false,
         postInsertionKey: SettingsStore.SpokenSendKey? = nil,
+        beforePostInsertionAction: (@MainActor () async -> Void)? = nil,
         requiredFocusTarget: TypingService.CapturedFocusTarget? = nil,
         preserveTranscriptOnClipboard: Bool = false,
         isOutputValid: @escaping @MainActor () -> Bool = { true }
@@ -8203,6 +8298,7 @@ final class ASRService: ObservableObject {
                 toggleStopRequestedAt: toggleStopRequestedAt,
                 tracksDictionaryCorrections: tracksDictionaryCorrections,
                 postInsertionKey: postInsertionKey,
+                beforePostInsertionAction: beforePostInsertionAction,
                 requiredFocusTarget: requiredFocusTarget,
                 preserveTranscriptOnClipboard: preserveTranscriptOnClipboard,
                 isOutputValid: isOutputValid
@@ -8255,11 +8351,12 @@ final class ASRService: ObservableObject {
         self.cachedDictionaryPatterns = DictionaryReplacementRule.compile(for: userEntries)
         self.cachedBuiltInDictionaryPatterns = DictionaryReplacementRule.compile(for: BuiltInDictionary.entries(excludingSpellingsIn: userEntries))
         self.cachedUserDictionaryProtections = self.cachedDictionaryPatterns.map(\.regex)
-        var protectedPatterns = Set(self.cachedUserDictionaryProtections.map(\.pattern))
+        var protectedPatterns = Set(self.cachedUserDictionaryProtections.map { "\($0.options.rawValue):\($0.pattern)" })
         for entry in userEntries where !entry.replacement.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let pattern = DictionaryReplacementRule.pattern(for: entry.replacement)
-            guard protectedPatterns.insert(pattern).inserted,
-                  let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { continue }
+            let options: NSRegularExpression.Options = entry.caseSensitive ? [] : .caseInsensitive
+            guard protectedPatterns.insert("\(options.rawValue):\(pattern)").inserted,
+                  let regex = try? NSRegularExpression(pattern: pattern, options: options) else { continue }
             self.cachedUserDictionaryProtections.append(regex)
         }
         self.dictionaryCacheNeedsRebuild = false
@@ -8317,10 +8414,14 @@ final class ASRService: ObservableObject {
 
     /// Applies custom dictionary replacements to transcribed text.
     /// Replaces trigger words/phrases with their designated replacements.
-    /// Uses case-insensitive matching with word boundaries.
+    /// Uses each entry’s matching mode with word boundaries.
     /// Optimized: caches compiled regexes to avoid per-call compilation overhead.
-    static func applyCustomDictionary(_ text: String, onReplacement: ((UUID, NSRange, String, String) -> Void)? = nil,
-                                     rejections: DictionaryTextRejectionStore? = nil) -> String {
+    static func applyCustomDictionary(
+        _ text: String,
+        onReplacement: ((UUID, NSRange, String, String) -> Void)? = nil,
+        onInitialReplacement: (@MainActor (DictionaryReplacementRule) -> Void)? = nil,
+        rejections: DictionaryTextRejectionStore? = nil
+    ) -> String {
         let rejections = rejections ?? DictionaryTextRejectionStore.shared
         // Built-in spellings always exist, so the compiled patterns decide whether there is work.
 
@@ -8354,6 +8455,13 @@ final class ASRService: ObservableObject {
         // default's corrected spelling can also follow the user's chosen replacement.
         result = self.applyBuiltInDictionary(to: result, onReplacement: recordReplacement, rejections: rejections)
         for pattern in self.cachedDictionaryPatterns {
+            if let onInitialReplacement, pattern.formattingOutputRegex != nil,
+               let firstLetter = result.firstIndex(where: { $0.isLetter }),
+               let match = pattern.regex.firstMatch(in: result, range: NSRange(result.startIndex..., in: result)),
+               NSLocationInRange(NSRange(result.startIndex..<firstLetter, in: result).length, match.range)
+            {
+                onInitialReplacement(pattern)
+            }
             result = DictionaryReplacementProtection.replacingMatches(
                 in: result,
                 regex: pattern.regex,
@@ -8377,6 +8485,27 @@ final class ASRService: ObservableObject {
         }
 
         return result
+    }
+
+    /// Freeze explicit case/punctuation preferences before cleanup; content-changing rules run only once.
+    static func caseSensitiveDictionaryRules() -> [DictionaryReplacementRule] {
+        if self.dictionaryCacheNeedsRebuild { self.rebuildDictionaryCache() }
+        return self.cachedDictionaryPatterns.filter { !$0.regex.options.contains(.caseInsensitive) && $0.changesOnlyFormatting }
+    }
+
+    /// Restore explicit case/punctuation preferences after AI cleanup without replaying word substitutions.
+    static func applyCaseSensitiveDictionary(_ text: String) -> String {
+        self.applyCaseSensitiveDictionary(text, rules: self.caseSensitiveDictionaryRules())
+    }
+
+    static func applyCaseSensitiveDictionary(_ text: String, rules: [DictionaryReplacementRule], initialRule: DictionaryReplacementRule? = nil) -> String {
+        var result = text
+        for pattern in rules {
+            result = DictionaryReplacementProtection.replacingMatches(
+                in: result, regex: pattern.regex, template: pattern.template, canonical: pattern.canonical
+            )
+        }
+        return initialRule?.restoringInitialOutput(in: result) ?? result
     }
 
     // MARK: - GAAV Mode Formatting
@@ -8542,7 +8671,7 @@ private extension ASRService {
     }
 
     static var streamingRecoveryMessage: String {
-        "Speech recognition took too long to finish. This recording could not be transcribed. " +
+        AppLocalization.text("Speech recognition took too long to finish. This recording could not be transcribed.") + " " +
             AppBrand.text("Wait for the model to recover, or restart FluidVoice before recording again.")
     }
 
@@ -8706,7 +8835,9 @@ final nonisolated class AudioCapturePipeline: @unchecked Sendable {
     }
 
     #if DEBUG
-    var isRecordingEnabledForTesting: Bool { self.lock.withLock { self.recordingEnabled } }
+    var isRecordingEnabledForTesting: Bool {
+        self.lock.withLock { self.recordingEnabled }
+    }
     #endif
 
     func setLevelMonitoringEnabled(_ enabled: Bool) {

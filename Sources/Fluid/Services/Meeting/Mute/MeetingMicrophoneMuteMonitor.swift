@@ -57,7 +57,6 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
     private var reportedMute = false
     private let queue = DispatchQueue(label: "meeting.microphone-mute.monitor", qos: .utility)
     private let locator = MeetingMuteControlLocator()
-    private var timer: DispatchSourceTimer?
     private var generation: UInt64 = 0
     private var running = false
     private var started = false
@@ -76,14 +75,10 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
     private let platform: MeetingMuteControlLocator.Platform?
     private let pushToTalkChords: [CommunicationPushToTalkChord]
     private var ownedChord: CommunicationPushToTalkChord?
-    private var pttListener: MeetingMutePTTListener?
 
     private struct PendingRequest {
         let id: UUID
         let generation: UInt64
-        let started: UInt64
-        let metadata: Bool
-        var timedOut = false
     }
 
     /// SCScreenshotManager and SCShareableContent expose no cancellation API. Keep at most one
@@ -119,12 +114,7 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
         self.pushToTalkChords = pushToTalkChords
     }
 
-    deinit {
-        self.timer?.cancel()
-        self.pttListener?.stop()
-    }
-
-    func start(externallyDriven: Bool = false) {
+    func start() {
         self.queue.async { [weak self] in
             guard let self, !self.started, !self.stopped else { return }
             self.started = true
@@ -139,20 +129,6 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
             } else {
                 self.publish(.unmuted, at: mach_absolute_time())
             }
-            guard self.platform != nil, self.application?.processID.map({ $0 > 0 }) == true else {
-                return
-            }
-            if !externallyDriven {
-                let listener = MeetingMutePTTListener { [weak self] event in self?.handleSharedPTT(event) }
-                self.pttListener = listener
-                _ = listener.start()
-            }
-            guard !externallyDriven else { return }
-            let timer = DispatchSource.makeTimerSource(queue: self.queue)
-            timer.schedule(deadline: .now(), repeating: .milliseconds(250), leeway: .milliseconds(20))
-            timer.setEventHandler { [weak self] in self?.poll() }
-            self.timer = timer
-            timer.resume()
         }
     }
 
@@ -171,10 +147,6 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
                 self.stopped = true
                 self.running = false
                 self.generation &+= 1
-                self.timer?.cancel()
-                self.timer = nil
-                self.pttListener?.stop()
-                self.pttListener = nil
                 self.pending = nil
                 self.content = nil
                 self.unboundGeometry.removeAll()
@@ -207,14 +179,7 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
                 if snapshot.state != nil || snapshot.temporaryHUDVisible == true { return }
             }
         }
-        if var pending = self.pending {
-            let age = Self.elapsed(since: pending.started, until: began)
-            if age > (pending.metadata ? Self.nativeTimeoutSeconds : Self.maximumSnapshotAge), !pending.timedOut {
-                pending.timedOut = true
-                self.pending = pending
-            }
-            return
-        }
+        guard self.pending == nil else { return }
         guard CGPreflightScreenCaptureAccess() else { return }
         guard self.content != nil else { self.requestMetadata(at: began); return }
         guard let control = self.resolveControl() else { return }
@@ -228,15 +193,14 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
         guard let id = Self.nativeRequests.acquire() else {
             return
         }
-        let request = PendingRequest(id: id, generation: self.generation, started: began, metadata: true)
+        let request = PendingRequest(id: id, generation: self.generation)
         self.pending = request
         SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: false) { [weak self] content, _ in
             Self.nativeRequests.release(id)
             self?.queue.async { [weak self] in
                 guard let self, self.running, self.generation == request.generation, self.pending?.id == id else { return }
                 self.pending = nil
-                guard !request.timedOut,
-                      Self.elapsed(since: began, until: mach_absolute_time()) <= Self.nativeTimeoutSeconds,
+                guard Self.elapsed(since: began, until: mach_absolute_time()) <= Self.nativeTimeoutSeconds,
                       let content else { return }
                 self.content = content
             }
@@ -327,7 +291,7 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
         guard let id = Self.nativeRequests.acquire() else {
             return
         }
-        let request = PendingRequest(id: id, generation: self.generation, started: began, metadata: false)
+        let request = PendingRequest(id: id, generation: self.generation)
         self.pending = request
         let filter = SCContentFilter(display: display, including: [window])
         let configuration = SCStreamConfiguration()

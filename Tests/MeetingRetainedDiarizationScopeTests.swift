@@ -226,6 +226,22 @@ private final nonisolated class Factory: MeetingNemotronDiarizerFactory, @unchec
             try await rejects { try resource.adopt(configuration: .init(), artifact: .init()) }
             groups += 1
         }
+        do {
+            // Without speaker labels only speech is kept ready: no speaker artifact or scope.
+            let asr = MeetingASRPreparedProvider()
+            let config = MeetingFinalProcessingConfiguration()
+            let speech = MeetingIdleParakeetNemotronResources(configuration: config, artifact: nil,
+                asr: asr, speakerScope: nil)
+            try await rejects { try speech.adopt(configuration: config, artifact: .init()) }
+            try speech.adopt(configuration: config, artifact: nil)
+            try await rejects { try speech.claim(configuration: config, artifact: .init()) }
+            try speech.claim(configuration: config, artifact: nil)
+            await speech.cleanup()
+            await speech.cleanup()
+            let releaseCount = asr.releaseCount
+            try require(releaseCount == 1, "speech-only cleanup releases recognition once")
+            groups += 1
+        }
         print("PASS \(groups) actual-source retained-scope and paired-ownership groups (no native models)")
     }
 }

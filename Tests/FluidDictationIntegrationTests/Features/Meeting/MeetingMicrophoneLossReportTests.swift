@@ -19,7 +19,7 @@ final class MeetingMicrophoneLossReportTests: XCTestCase {
 
     /// 4,830 ppm for 7.2 seconds is the lead that the built-in microphone reaches after two hours.
     func testTheSavedTrackIsCompleteWhileStampsRunAhead() async throws {
-        let microphone = try MeetingSimulatedMicrophone(driftPPM: 4_830), events = EventRecorder()
+        let microphone = try MeetingSimulatedMicrophone(driftPPM: 4_830), events = CaptureEventRecorder()
         let writer = try self.writer(for: microphone, events: events)
         microphone.delivery = { writer.enqueue($0) }
         for _ in 0..<8 {
@@ -36,7 +36,7 @@ final class MeetingMicrophoneLossReportTests: XCTestCase {
     }
 
     func testAudioDroppedByTheGateCountsAsSkippedInputOfTheTrack() async throws {
-        let microphone = try MeetingSimulatedMicrophone(driftPPM: 0), events = EventRecorder()
+        let microphone = try MeetingSimulatedMicrophone(driftPPM: 0), events = CaptureEventRecorder()
         let writer = try self.writer(for: microphone, events: events)
         // Audio that a mute keeps out is not lost.
         microphone.setAdmitted(false)
@@ -57,7 +57,7 @@ final class MeetingMicrophoneLossReportTests: XCTestCase {
         _ = await writer.stop()
     }
 
-    private func writer(for microphone: MeetingSimulatedMicrophone, events: EventRecorder) throws -> MeetingAudioChunkWriter {
+    private func writer(for microphone: MeetingSimulatedMicrophone, events: CaptureEventRecorder) throws -> MeetingAudioChunkWriter {
         let track = MeetingAudioTrack(id: microphone.trackID, kind: .microphone, sourceIdentifier: "synthetic",
             sourceDisplayName: "Synthetic", format: nil, timebase: MeetingSimulatedMicrophone.timebase, health: .waiting, chunks: [])
         let writer = try MeetingAudioChunkWriter(track: track, sessionDirectory: self.directory, chunkDuration: 60,
@@ -67,7 +67,7 @@ final class MeetingMicrophoneLossReportTests: XCTestCase {
     }
 }
 
-private final class EventRecorder: @unchecked Sendable {
+private final class CaptureEventRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var events: [MeetingCaptureEvent] = []
     func record(_ event: MeetingCaptureEvent) { self.lock.withLock { self.events.append(event) } }

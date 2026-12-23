@@ -36,7 +36,8 @@ enhancements = between(fluid, "nonisolated struct FluidAudioProviderEnhancementO
 # The neighboring CTC types below perform no download, loading or inference.
 vocabulary = vocabulary.replace("#if arch(arm64)\nimport FluidAudio\n#endif", "")
 vocabulary = vocabulary.replace("#if arch(arm64)", "").replace("#endif", "")
-evidence_reader = between(negative, "nonisolated final class DictionaryCaptureEvidenceFile", "\nnonisolated struct DictionaryNegativeCorrection")
+# SwiftFormat (parent #1385) orders the modifiers as "final nonisolated".
+evidence_reader = between(negative, "final nonisolated class DictionaryCaptureEvidenceFile", "\nnonisolated struct DictionaryNegativeCorrection")
 experiment_core = between(experiment, "nonisolated enum DictionaryPronunciationExperiment", "\n/// Bounded, local-only evidence")
 references_core = references.replace("#if arch(arm64)", "").replace("import FluidAudio", "").replace("#endif", "")
 runtime_status = between(native, "public struct GigaAMExecutionStatus:", "final class GigaAMCoreMLInference")
@@ -100,6 +101,8 @@ gigaam_hooks += """
     var usesFixedPreviewCadence = false
     let neuralDecoder: (() -> Void)? = nil
     func admitNeuralPreview() {}
+    func warmReferences() {}
+    func cancelReferenceWarmup() -> Task<Void, Never>? { nil }
 """
 
 projection += "\n@MainActor final class PichiGigaAMProvider { let modelStore: PichiGigaAMModelStore; let expectedModelFingerprint: String?; let pronunciationStore = PronunciationDictionaryStore.shared; var loadedModelFingerprint: String?; var dictionaryUsesEncoderFeatures = false; var dictionarySnapshot: GigaAMDictionaryAcoustics.Snapshot?; var executionAttemptPending = false; var previewReuseSession: GigaAMWindowReuseSession?; var runtime: CaptureGigaAMRuntime?; init(store: PichiGigaAMModelStore, expected: String? = nil) { modelStore = store; expectedModelFingerprint = expected }\n" + gigaam_hooks.replace("    private ", "    ") + "\n}\n"

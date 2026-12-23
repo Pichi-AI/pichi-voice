@@ -95,6 +95,14 @@ nonisolated enum AppBrand {
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Library/Caches", isDirectory: true)
         return base.appendingPathComponent(self.storageNamespace, isDirectory: true)
     }
+    /// Every app of a user shares one temporary directory, so this installation's temporary files, such as Command
+    /// Mode's captures, go under its own namespace and never mix with FluidVoice's or another build's.
+    static var temporaryDirectory: URL {
+        self.temporaryDirectory(in: FileManager.default.temporaryDirectory, storageNamespace: self.storageNamespace)
+    }
+    static func temporaryDirectory(in base: URL, storageNamespace: String) -> URL {
+        base.appendingPathComponent(storageNamespace, isDirectory: true)
+    }
     static var keychainService: String { self.bundleIdentifier + ".provider-api-keys" }
     static let keychainAccount = "providerApiKeys"
 
@@ -109,7 +117,6 @@ nonisolated enum AppBrand {
     static var profile: BrandProfile { self.package.profile }
     static var appName: String { self.profile.appName }
     static var meetingName: String { self.profile.meetingName }
-    static var assistantName: String { self.profile.assistantName }
     static var filenamePrefix: String { self.filenamePrefix(for: self.appName) }
     static func filenamePrefix(for name: String) -> String {
         let unsafe = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/:\\"))
@@ -134,7 +141,6 @@ nonisolated enum AppBrand {
     static func issueReportURL(for package: BrandPackage) -> URL {
         URL(string: package.links?.issueReport ?? package.profile.support) ?? self.supportURL
     }
-    static var websiteURL: URL { URL(string: self.profile.website)! }
     static let distribution = BrandDistribution.load(bundle: .main)
     // Update checks use trusted bundle configuration, never an imported visual package.
     static var repositoryOwner: String { self.distribution.repositoryOwner }

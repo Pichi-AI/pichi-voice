@@ -38,6 +38,31 @@ final class MobileRecordingActivityPlanTests: XCTestCase {
         XCTAssertNil(plan.sessionID)
     }
 
+    func testPauseAndResumeUpdateTheSameActivity() throws {
+        var session = session()
+        var plan = MobileRecordingActivityPlan()
+        let recording = try XCTUnwrap(MobileRecordingActivityPlan.recording(state: .recording(session.id), session: session))
+        _ = plan.update(recording)
+
+        session.events.append(.init(id: UUID(), occurredAt: Date(), kind: .sourceLost, trackID: nil, detail: nil))
+        let paused = try XCTUnwrap(MobileRecordingActivityPlan.recording(state: .recordingDegraded(session.id), session: session))
+        XCTAssertTrue(paused.isPaused)
+        XCTAssertEqual(plan.update(paused), [.update(paused)])
+        XCTAssertEqual(plan.update(paused), [])
+
+        session.events.append(.init(id: UUID(), occurredAt: Date(), kind: .sourceRecovered, trackID: nil, detail: nil))
+        let resumed = try XCTUnwrap(MobileRecordingActivityPlan.recording(state: .recording(session.id), session: session))
+        XCTAssertFalse(resumed.isPaused)
+        XCTAssertEqual(plan.update(resumed), [.update(resumed)])
+        XCTAssertEqual(plan.sessionID, session.id)
+    }
+
+    func testStateWithoutPauseDecodesAsNotPaused() throws {
+        let data = try XCTUnwrap(#"{"startedAt":0}"#.data(using: .utf8))
+        let state = try JSONDecoder().decode(MobileRecordingActivityAttributes.ContentState.self, from: data)
+        XCTAssertNil(state.isPaused)
+    }
+
     func testStopFailureInterruptionAndDiscardEndTheActivity() {
         let session = session()
         let failure = MeetingSessionFailure(id: UUID(), occurredAt: Date(), domain: .capture,

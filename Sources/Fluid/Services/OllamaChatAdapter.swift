@@ -297,7 +297,34 @@ nonisolated enum OllamaChatAdapter {
                 if let name = original["name"] as? String, !name.isEmpty { message["tool_name"] = name }
                 else if let id = original["tool_call_id"] as? String, let name = toolNames[id] { message["tool_name"] = name }
             }
+            if let parts = original["content"] as? [[String: Any]] {
+                let native = try self.nativeContent(parts)
+                message["content"] = native.text
+                if !native.images.isEmpty { message["images"] = native.images }
+            }
             return message
         }
+    }
+
+    /// Native chat takes text content plus base64 images, not OpenAI content parts.
+    /// Only inline data URLs can be sent: the local server never fetches a remote image.
+    private static func nativeContent(_ parts: [[String: Any]]) throws -> (text: String, images: [String]) {
+        var texts: [String] = []
+        var images: [String] = []
+        for part in parts {
+            switch part["type"] as? String {
+            case "text":
+                texts.append(part["text"] as? String ?? "")
+            case "image_url":
+                let url = (part["image_url"] as? [String: Any])?["url"] as? String ?? ""
+                guard url.hasPrefix("data:"), let marker = url.range(of: ";base64,"),
+                      !url[marker.upperBound...].isEmpty
+                else { throw LLMError.invalidRequest(AppLocalization.text("Invalid local model image.")) }
+                images.append(String(url[marker.upperBound...]))
+            default:
+                throw LLMError.invalidRequest(AppLocalization.text("Invalid local model image."))
+            }
+        }
+        return (texts.joined(separator: "\n"), images)
     }
 }

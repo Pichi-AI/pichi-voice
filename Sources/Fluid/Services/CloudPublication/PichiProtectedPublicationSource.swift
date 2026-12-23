@@ -27,8 +27,11 @@ nonisolated struct PichiProtectedPublicationSource: Equatable, Sendable {
         self.sessionID = session.id
         self.localSourceSHA256 = try Self.localFingerprint(for: session)
         self.transcriptBytes = transcriptBytes
-        self.sourceSHA256 = SHA256.hash(data: transcriptBytes)
-            .map { String(format: "%02x", $0) }.joined()
+        self.sourceSHA256 = Self.digest(transcriptBytes)
+    }
+
+    static func digest(_ bytes: Data) -> String {
+        SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
 
     /// Publication equality remains the exact text-only wire source. Local revision
@@ -46,7 +49,7 @@ nonisolated struct PichiProtectedPublicationSource: Equatable, Sendable {
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let bytes = try encoder.encode(LocalRevision(session: session))
         guard bytes.count <= 64 * 1_024 * 1_024 else { throw PichiPublicationWithholdingReason.exportLimitExceeded }
-        return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        return self.digest(bytes)
     }
 
     /// The caller supplies the snapshot reloaded after terminal persistence through N2's

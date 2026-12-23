@@ -39,13 +39,6 @@ nonisolated enum LegacyAccountConnectivityFailure: Error, Sendable {
     case rateLimited(retryAfter: String?)
 }
 
-private nonisolated final class LegacyAccountRedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-
 /// One ephemeral session and an origin-bound in-memory cookie jar. Shared cookie,
 /// cache and credential stores are disabled. Every redirect is refused.
 actor LegacyAccountHTTPTransport: LegacyAccountTransporting {
@@ -67,7 +60,7 @@ actor LegacyAccountHTTPTransport: LegacyAccountTransporting {
         policy.urlCredentialStorage = nil; policy.urlCache = nil
         policy.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         policy.timeoutIntervalForRequest = 20; policy.timeoutIntervalForResource = 30
-        session = URLSession(configuration: policy, delegate: LegacyAccountRedirectPolicy(), delegateQueue: nil)
+        session = URLSession(configuration: policy, delegate: RedirectRefusal(), delegateQueue: nil)
     }
 
     func login(email: String, password: String, captchaToken: String?) async throws -> AccountSnapshot {
@@ -199,7 +192,8 @@ actor LegacyAccountHTTPTransport: LegacyAccountTransporting {
             if error?.requireCaptcha == true { throw AccountError.captchaRequired }
             if error?.message == "error.auth.ciam_required" { throw AccountError.browserLoginRequired }
             switch response.status {
-            case 400, 401: throw AccountError.reauthenticationRequired
+            // A refused password is not an ended session. The answer does not tell whether the address is known.
+            case 400, 401: throw path == "/api/auth/login" ? AccountError.credentialsRejected : .reauthenticationRequired
             case 403: throw AccountError.permissionDenied
             case 429:
                 if path == "/api/auth/login" { throw AccountError.rateLimited }

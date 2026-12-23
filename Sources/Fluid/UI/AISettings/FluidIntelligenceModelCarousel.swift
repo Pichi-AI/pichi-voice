@@ -13,11 +13,17 @@ struct FluidIntelligenceModelCarousel<Controls: View>: View {
     @ViewBuilder let controls: (PrivateAIRegisteredModel) -> Controls
     @State private var upcomingPreviewID: String?
 
-    private var spacing: AppTheme.Metrics.Spacing { self.theme.metrics.spacing }
+    private var spacing: AppTheme.Metrics.Spacing {
+        self.theme.metrics.spacing
+    }
+
     private var itemIDs: [String] {
         self.models.map(\.id) + (PrivateAIProviderFeature.shared.includesUpcomingModels ? PrivateAIUpcomingModel.allCases.map(\.id) : [])
     }
-    private var displayedPreviewID: String { self.upcomingPreviewID ?? self.previewID }
+
+    private var displayedPreviewID: String {
+        self.upcomingPreviewID ?? self.previewID
+    }
 
     var body: some View {
         VStack(spacing: self.spacing.sm) {
@@ -139,7 +145,7 @@ struct FluidIntelligenceModelCarousel<Controls: View>: View {
                     .font(compact ? self.theme.typography.sectionTitle : self.theme.typography.title)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(model.note)
+                Text(AppLocalization.text(model.note))
                     .font(self.theme.typography.body)
                     .foregroundStyle(self.theme.palette.tertiaryText)
                 Spacer(minLength: 0)
@@ -159,6 +165,6 @@ struct FluidIntelligenceModelCarousel<Controls: View>: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(AppLocalization.format("Preview %@, coming soon", model.title))
-        .accessibilityHint(AppLocalization.text("Preview only. This model cannot be activated or downloaded."))
+        .accessibilityHint("Preview only. This model cannot be activated or downloaded.")
     }
 }

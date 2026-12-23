@@ -80,7 +80,7 @@ PY_GATE
 xcrun swiftc -parse-as-library \
     "$task_test_dir/Removal.swift" \
     "$task_test_dir/AddSheetBoundary.swift" \
-    Sources/Fluid/Services/CloudTextProvider.swift \
+    Sources/Fluid/Networking/RedirectRefusal.swift Sources/Fluid/Services/CloudTextProvider.swift \
     Sources/Fluid/UI/AISettings/ProviderSetupDraft.swift \
     Sources/Fluid/UI/AISettings/AIEnhancementSettingsViewModel+ProviderSetup.swift \
     Tests/ProviderSetupBoundaryTests.swift \

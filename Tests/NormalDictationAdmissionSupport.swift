@@ -89,6 +89,12 @@ nonisolated enum NormalDictationHTTPConfiguration {
     }
     let llmClient: LLMClient
     init(client: LLMClient) { self.llmClient = client }
+    // The Escape state of ContentView, and what the finished stop hands to History.
+    var cancelledOutputLifecycleID: UInt64?
+    var cleanupCancelledLifecycleID: UInt64?
+    var cancelOutputAI: (@MainActor () -> Void)?
+    var finishedModel: String?
+    var finishedFailure: String?
     var settings: SettingsStore { SettingsStore.shared }
     var recordingAppInfo: (name: String, bundleId: String, windowTitle: String)?
     let activeRecordingMode = ActiveRecordingMode.dictate

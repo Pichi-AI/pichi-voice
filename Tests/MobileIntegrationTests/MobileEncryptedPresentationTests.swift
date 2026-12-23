@@ -140,6 +140,54 @@ final class MobileEncryptedPresentationTests: XCTestCase {
         #endif
     }
 
+    /// A signed-in person sees the saved profile at once. The server's answer comes afterwards.
+    func testSavedAccountOpensBeforeTheServerAnswers() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("Synthetic launch regression requires an owned simulator")
+        #else
+        let name = "SavedAccountLaunch.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let previousProfile = PrivateProfileStorage.current
+        PrivateProfileStorage.select(try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root))
+        let configuration = LegacyAccountConfiguration(apiBaseURL: try XCTUnwrap(URL(string: "https://legacy.example")),
+            bundleIdentifier: "ai.example.voice")
+        let requested = expectation(description: "The server check starts after the profile is open")
+        let transport = SavedAccountTransport(requested: requested)
+        let account = AccountSessionService(configuration: nil, browser: ColdHistoryBrowser(), transport: ColdHistoryTransport(),
+            credentials: SavedAccountUnusedCredentials(), legacyConfiguration: configuration, legacyTransport: transport,
+            legacyCredentials: SavedAccountStore(session: .init(schemaVersion: 1, configuration: configuration,
+                cookie: .init(value: "synthetic-fixture-cookie", receivedAt: Date(), expiresAt: Date().addingTimeInterval(3600)),
+                snapshot: SavedAccountTransport.snapshot, verifiedAt: Date(), organizationID: "7", workspaceID: "9")))
+        let services = AppServices(store: MeetingSessionStore(rootDirectory: root.appendingPathComponent("Meetings")),
+            settings: SettingsStore(defaults: defaults), meetingModelResidency: MeetingModelResidencyCoordinator(), accountSession: account)
+        addTeardownBlock { @MainActor in
+            await transport.release()
+            await services.shutdownForTermination()
+            PrivateProfileStorage.select(previousProfile)
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: root)
+        }
+        PrivateProfileStorage.closeAdmission()
+
+        await services.restoreAccountBeforePrivateUI()
+
+        XCTAssertTrue(services.hasRestoredAccount)
+        XCTAssertTrue(PrivateProfileStorage.acceptsNewWork)
+        XCTAssertEqual(account.context?.workspaceID, "9")
+        XCTAssertTrue(account.isAwaitingLegacyServerValidation, "Nothing may treat the saved account as confirmed yet")
+        await fulfillment(of: [requested], timeout: 5)
+        XCTAssertTrue(account.isCheckingAdmittedAccount)
+        XCTAssertTrue(services.privateProfiles.isPrivateDataVisible)
+
+        await transport.release()
+        let deadline = Date().addingTimeInterval(5)
+        while account.isAwaitingLegacyServerValidation, Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertFalse(account.isAwaitingLegacyServerValidation)
+        XCTAssertEqual(account.context?.workspaceID, "9")
+        #endif
+    }
+
     private func session(title: String, concealed: Bool = false) -> MeetingSession {
         var value = MeetingSession(configuration: .init(mode: .inRoom, title: title,
             microphone: .init(captureDeviceID: "synthetic", displayName: "Synthetic microphone")),
@@ -280,6 +328,46 @@ private actor ColdHistoryCredentials: AccountCredentialStoring {
     }
     func release() { released = true; gate?.resume(); gate = nil }
     func save(_ grant: AccountGrant) { preconditionFailure("No grant belongs to the guest regression") }
+    func clear() {}
+}
+
+private actor SavedAccountTransport: LegacyAccountTransporting {
+    static let snapshot = AccountSnapshot(schemaVersion: 1, account: .init(id: "41", displayName: "Synthetic", email: nil),
+        identity: .init(issuer: "", subject: "", legacyOrigin: "https://legacy.example"),
+        organizations: [.init(id: "7", name: "Demo", workspaces: [.init(id: "9", name: "Demo", capabilities: ["recordings:import"])])],
+        activeOrganizationID: "7")
+    let requested: XCTestExpectation
+    private var cookie: LegacyAccountCookie?
+    private var gate: CheckedContinuation<Void, Never>?
+    private var released = false
+    init(requested: XCTestExpectation) { self.requested = requested }
+    func login(email: String, password: String, captchaToken: String?) throws -> AccountSnapshot { throw AccountError.unconfigured }
+    func account() async -> AccountSnapshot {
+        if !released { await withCheckedContinuation { gate = $0; requested.fulfill() } }
+        return Self.snapshot
+    }
+    func release() { released = true; gate?.resume(); gate = nil }
+    func switchOrganization(_ organizationID: String) -> AccountSnapshot { Self.snapshot }
+    func perform(_ request: URLRequest) throws -> LegacyAccountHTTPResponse { throw AccountError.unconfigured }
+    func logout() {}
+    func clearSession() { cookie = nil }
+    func shutdown() {}
+    func sessionCookie() -> LegacyAccountCookie? { cookie }
+    func restoreSession(_ value: LegacyAccountCookie) { cookie = value }
+    func refreshSession() {}
+}
+
+private actor SavedAccountStore: LegacyAccountSessionStoring {
+    private var session: LegacyAccountStoredSession?
+    init(session: LegacyAccountStoredSession) { self.session = session }
+    func load() -> LegacyAccountStoredSession? { session }
+    func save(_ session: LegacyAccountStoredSession) { self.session = session }
+    func clear() { session = nil }
+}
+
+private actor SavedAccountUnusedCredentials: AccountCredentialStoring {
+    func load() -> AccountGrant? { nil }
+    func save(_ grant: AccountGrant) {}
     func clear() {}
 }
 

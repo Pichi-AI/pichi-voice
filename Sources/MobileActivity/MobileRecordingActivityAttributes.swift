@@ -9,6 +9,8 @@ nonisolated struct MobileRecordingActivityAttributes: ActivityAttributes, Sendab
     /// The timer anchor is the session's own start, so the system counts without app updates.
     nonisolated struct ContentState: Codable, Hashable, Sendable {
         var startedAt: Date
+        /// Optional so that an activity of an earlier build still decodes and can be ended.
+        var isPaused: Bool? = nil
     }
 
     /// Resolved sRGB components, so the extension never parses brand data.
@@ -32,6 +34,8 @@ nonisolated struct MobileRecordingActivityAttributes: ActivityAttributes, Sendab
     /// Shown once the system marks the activity stale: the process stopped refreshing it, so the
     /// recording cannot still be live.
     var interruptedStatus: String
+    /// Shown while the system holds the microphone.
+    var pausedStatus: String? = nil
     /// Empty when the status already says what is recorded.
     var meetingKind: String
     var accentLight: Swatch

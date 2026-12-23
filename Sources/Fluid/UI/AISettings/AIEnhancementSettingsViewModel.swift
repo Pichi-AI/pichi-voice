@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class AIEnhancementSettingsViewModel: ObservableObject {
-    // Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
+    /// Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
     nonisolated deinit {}
 
     private let modelVerifications: ProviderModelVerificationStore
@@ -82,7 +82,8 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
         let fingerprint: String
         let models: [String]
     }
-    // Editable and persisted model lists are not proof of server availability.
+
+    /// Editable and persisted model lists are not proof of server availability.
     @Published private var modelDiscoveryByProvider: [String: ModelDiscoverySnapshot] = [:]
 
     // Reasoning Configuration
@@ -187,6 +188,8 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
     @Published var pendingDeletePromptName: String = ""
 
     private var newPromptShortcutCancellable: AnyCancellable?
+    private var settingsReloadCancellables = Set<AnyCancellable>()
+    private var needsSettingsReload = true
 
     init(settings: SettingsStore, menuBarManager: MenuBarManager, promptTest: DictationPromptTestCoordinator) {
         self.settings = settings.boundToCurrentPrivateProfile()
@@ -210,6 +213,13 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
                     self.mergeLoadedProviderAPIKeys(self.settings.providerAPIKeys)
                 }
             }
+        settings.objectWillChange
+            .sink { [weak self] _ in self?.needsSettingsReload = true }
+            .store(in: &self.settingsReloadCancellables)
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in self?.needsSettingsReload = true }
+            .store(in: &self.settingsReloadCancellables)
+
         self.newPromptShortcutCancellable = NotificationCenter.default
             .publisher(for: .newPromptShortcutRecorded)
             .sink { [weak self] notification in
@@ -222,9 +232,15 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
             }
     }
 
-    func onAppear() {
+    /// Returns whether settings were reloaded. Reloading republishes every field and redraws the page.
+    @discardableResult
+    func onAppear() -> Bool {
         self.appear = true
+        guard self.needsSettingsReload else { return false }
         self.loadSettings()
+        // Loading can normalize stored values, which reports a change of its own.
+        self.needsSettingsReload = false
+        return true
     }
 
     private func clearForPrivateProfileTransition() {
@@ -532,8 +548,8 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
         let configuredModelID = PrivateAIIntegrationService.configuredModelID
         let fingerprint = self.privateAIFingerprint(for: currentModel.id)
 
-        // Navigation may expose another settings owner while verification is awaiting the runtime.
-        // Do not publish an old verification into a newly selected model/backend configuration.
+        /// Navigation may expose another settings owner while verification is awaiting the runtime.
+        /// Do not publish an old verification into a newly selected model/backend configuration.
         func configurationIsCurrent() -> Bool {
             self.profileIsCurrent && PrivateAIIntegrationService.configuredModelID == configuredModelID
                 && self.privateAIFingerprint(for: currentModel.id) == fingerprint
@@ -576,7 +592,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
                 return true
             default:
                 self.updateConnectionStatus(.failed, for: providerID)
-                self.setConnectionError(status.message ?? "\(currentModel.displayName) did not report ready.", for: providerID)
+                self.setConnectionError(status.message ?? AppLocalization.format("%@ did not report ready.", currentModel.displayName), for: providerID)
                 return false
             }
         } catch {
@@ -984,7 +1000,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
         if self.hasProviderAPIKeyDraft(for: providerID), !(await self.saveProviderAPIKeys(invalidating: providerID)) {
             guard self.profileIsCurrent else { return }
             self.updateConnectionStatus(.failed, for: providerID)
-            self.setConnectionError("Could not save API key to Keychain. Grant access and try again.", for: providerID)
+            self.setConnectionError(AppLocalization.text("Could not save API key to Keychain. Grant access and try again."), for: providerID)
             return
         }
         let apiKey = self.providerAPIKey(for: providerID)
@@ -996,7 +1012,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
             await MainActor.run {
                 guard self.profileIsCurrent else { return }
                 self.updateConnectionStatus(.failed, for: providerID)
-                self.setConnectionError("Base URL is required for \(providerName)", for: providerID)
+                self.setConnectionError(AppLocalization.format("Base URL is required for %@", providerName), for: providerID)
             }
             return
         }
@@ -1005,7 +1021,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
             await MainActor.run {
                 guard self.profileIsCurrent else { return }
                 self.updateConnectionStatus(.failed, for: providerID)
-                self.setConnectionError("API key is required for \(providerName). Enter your API key above.", for: providerID)
+                self.setConnectionError(AppLocalization.format("API key is required for %@. Enter your API key above.", providerName), for: providerID)
             }
             return
         }
@@ -1015,7 +1031,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
             await MainActor.run {
                 guard self.profileIsCurrent else { return }
                 self.updateConnectionStatus(.failed, for: providerID)
-                self.setConnectionError("Select a model before verifying. You may need to add a model manually for \(providerName).", for: providerID)
+                self.setConnectionError(AppLocalization.format("Select a model before verifying. You may need to add a model manually for %@.", providerName), for: providerID)
             }
             return
         }
@@ -1088,7 +1104,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
             await MainActor.run {
                 guard self.profileIsCurrent else { return }
                 self.updateConnectionStatus(.failed, for: providerID)
-                self.setConnectionError("Invalid Base URL format: '\(endpoint)' could not be parsed as a URL", for: providerID)
+                self.setConnectionError(AppLocalization.format("Invalid Base URL format: '%@' could not be parsed as a URL", endpoint), for: providerID)
             }
             return
         }
@@ -1167,7 +1183,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
             await MainActor.run {
                 guard self.profileIsCurrent else { return }
                 self.updateConnectionStatus(.failed, for: providerID)
-                self.setConnectionError("Internal error: Failed to create test request payload", for: providerID)
+                self.setConnectionError(AppLocalization.text("Internal error: Failed to create test request payload"), for: providerID)
             }
             return
         }
@@ -1219,7 +1235,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
                     guard self.profileIsCurrent, verificationIdentity == self.modelVerificationIdentity(for: providerID) else { return }
                     self.modelVerifications.remove(verificationIdentity)
                     self.updateConnectionStatus(.failed, for: providerID)
-                    self.setConnectionError("Unexpected response type from server", for: providerID)
+                    self.setConnectionError(AppLocalization.text("Unexpected response type from server"), for: providerID)
                 }
             }
         } catch {
@@ -1277,22 +1293,22 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
 
         switch nsError.code {
         case NSURLErrorTimedOut:
-            return "Connection to \(providerName) timed out. Check if the base URL is correct and the service is available."
+            return AppLocalization.format("Connection to %@ timed out. Check if the base URL is correct and the service is available.", providerName)
         case NSURLErrorCannotConnectToHost:
             if providerID == "ollama" || providerID == "lmstudio" {
-                return "Cannot connect. Is the \(providerName) server running? Check that the local server is started."
+                return AppLocalization.format("Cannot connect. Is the %@ server running? Check that the local server is started.", providerName)
             }
-            return "Cannot connect to \(providerName). Check your internet connection and base URL."
+            return AppLocalization.format("Cannot connect to %@. Check your internet connection and base URL.", providerName)
         case NSURLErrorNetworkConnectionLost:
-            return "Network connection lost while connecting to \(providerName). Check your internet connection."
+            return AppLocalization.format("Network connection lost while connecting to %@. Check your internet connection.", providerName)
         case NSURLErrorNotConnectedToInternet:
-            return "No internet connection. Connect to the internet to verify \(providerName)."
+            return AppLocalization.format("No internet connection. Connect to the internet to verify %@.", providerName)
         case NSURLErrorSecureConnectionFailed:
-            return "SSL/TLS error connecting to \(providerName). The server's certificate may be invalid."
+            return AppLocalization.format("SSL/TLS error connecting to %@. The server's certificate may be invalid.", providerName)
         case NSURLErrorCannotFindHost:
-            return "Cannot find host. Check if the base URL for \(providerName) is spelled correctly."
+            return AppLocalization.format("Cannot find host. Check if the base URL for %@ is spelled correctly.", providerName)
         default:
-            return "Network error: \(error.localizedDescription)"
+            return AppLocalization.format("Network error: %@", error.localizedDescription)
         }
     }
 
@@ -1492,7 +1508,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
         let shouldPersistKey = self.hasProviderAPIKeyDraft(for: providerID)
         if shouldPersistKey, !(await self.saveProviderAPIKeys(invalidating: providerID)) {
             guard self.profileIsCurrent else { return }
-            self.fetchModelsError = "Could not save API key to Keychain. Grant access and try again."
+            self.fetchModelsError = AppLocalization.text("Could not save API key to Keychain. Grant access and try again.")
             return
         }
         let apiKey = self.providerAPIKey(for: providerID)
@@ -1513,7 +1529,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
                 self.recordModelDiscovery(models, for: providerID, baseURL: baseURL, apiKey: apiKey)
                 if models.isEmpty {
                     // Keep existing models if fetch returned empty
-                    self.fetchModelsError = "No models returned from API"
+                    self.fetchModelsError = AppLocalization.text("No models returned from API")
                 } else {
                     self.availableModels = models
                     self.availableModelsByProvider[key] = models
@@ -1629,7 +1645,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
 
         if shouldPersistKey, !(await self.saveProviderAPIKeys(invalidating: providerID)) {
             guard self.profileIsCurrent else { return }
-            self.fetchModelsError = "Could not save API key to Keychain. Grant access and try again."
+            self.fetchModelsError = AppLocalization.text("Could not save API key to Keychain. Grant access and try again.")
             return
         }
 
@@ -1649,7 +1665,7 @@ final class AIEnhancementSettingsViewModel: ObservableObject {
                       (self.settings.providerConnectionOptions[providerID] ?? [:]) == connectionOptions else { return }
                 self.recordModelDiscovery(models, for: providerID, baseURL: baseURL, apiKey: apiKey)
                 guard !models.isEmpty else {
-                    self.fetchModelsError = "No models returned from API"
+                    self.fetchModelsError = AppLocalization.text("No models returned from API")
                     return
                 }
 

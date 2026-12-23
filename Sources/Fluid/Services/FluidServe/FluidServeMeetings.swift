@@ -1,12 +1,12 @@
 import Darwin
 import Foundation
 
-/// Read-only view of saved meetings for the `fv-serve` command.
+/// Read-only view of saved meetings for the `pichivoice` command.
 ///
 /// Shares the persisted meeting and grounded-summary codecs with the application.
 /// The helper never prepares models, captures audio or writes application data.
 nonisolated enum FluidServeMeetings {
-    static let toolName = "fv-serve"
+    static let toolName = "pichivoice"
     static let accessDefaultsKey = "FluidServeMeetingAccessEnabled"
 
     struct Speaker: Decodable, Equatable {
@@ -66,6 +66,7 @@ nonisolated enum FluidServeMeetings {
             }
         }
         var transcriptSegments: [Segment] { self.source.transcriptSegments.map { .init(source: $0) } }
+        var notes: String? { self.source.notes }
 
         /// Turns the reader prints: echoes of the other side dropped, oldest first. Equal native
         /// bounds keep source order, matching the shared exporter's chronological projection.
@@ -97,6 +98,8 @@ nonisolated enum FluidServeMeetings {
         var text: String
         var modelName: String?
         var generatedAt: Date?
+        /// The transcript or speaker names changed after it was written.
+        var isOutdated = false
     }
 
     // Word-level provenance can exceed 4 MiB in an ordinary long meeting. Each file has its own
@@ -195,25 +198,48 @@ nonisolated enum FluidServeMeetings {
         return self.appPreference(self.accessDefaultsKey, bundleIdentifier: bundleIdentifier) as? Bool
     }
 
-    static let customSummaryPromptDefaultsKey = "MeetingSummaryCustomPrompt"
-
-    /// The prompt in the app's custom-summary box, needed to tell whether a saved custom summary is still the current one.
-    static func customSummaryPrompt(bundleIdentifier: String) -> String {
-        guard (try? self.guestAccessToken(root: self.defaultRoot(storageNamespace: bundleIdentifier))) != nil else { return "" }
-        return (self.appPreference(self.customSummaryPromptDefaultsKey, bundleIdentifier: bundleIdentifier) as? String) ?? ""
+    /// The app's own setting: an administrator's forced value, otherwise the user's persistent value.
+    /// Never uses `CFPreferencesCopyAppValue`, which also searches this process's argument domain.
+    private static func appPreference(_ key: String, bundleIdentifier: String) -> CFPropertyList? {
+        let cfKey = key as CFString
+        let cfApp = bundleIdentifier as CFString
+        if CFPreferencesAppValueIsForced(cfKey, cfApp) {
+            // Managed values are not visible to CFPreferencesCopyValue for a user/host pair; only
+            // CopyAppValue walks that search path, and it also consults argv. Read the Managed
+            // Preferences files directly, and fail closed (nil) if the forced value cannot be found
+            // rather than returning a stale unmanaged domain value.
+            return self.managedPreferenceValue(key, bundleIdentifier: bundleIdentifier)
+        }
+        return CFPreferencesCopyValue(cfKey, cfApp, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
     }
 
-    /// The app's own setting: an administrator's forced value, otherwise the user's persistent value.
-    /// The argument domain of this process is never consulted.
-    private static func appPreference(_ key: String, bundleIdentifier: String) -> CFPropertyList? {
-        if CFPreferencesAppValueIsForced(key as CFString, bundleIdentifier as CFString) {
-            return CFPreferencesCopyAppValue(key as CFString, bundleIdentifier as CFString)
+    /// Configuration-profile / MDM values for this app. Per-user profiles are preferred over
+    /// computer-level ones. Supports both flat keys and the MCX `Forced` / `mcx_preference_settings` shape.
+    private static func managedPreferenceValue(_ key: String, bundleIdentifier: String) -> CFPropertyList? {
+        let root = "/Library/Managed Preferences"
+        let candidates = [
+            "\(root)/\(NSUserName())/\(bundleIdentifier).plist",
+            "\(root)/\(bundleIdentifier).plist",
+        ]
+        for path in candidates {
+            guard let plist = NSDictionary(contentsOfFile: path) else { continue }
+            if let value = plist.object(forKey: key) {
+                return value as CFPropertyList
+            }
+            guard let forced = plist.object(forKey: "Forced") as? [[String: Any]] else { continue }
+            for entry in forced {
+                if let settings = entry["mcx_preference_settings"] as? [String: Any],
+                   let value = settings[key]
+                {
+                    return value as CFPropertyList
+                }
+            }
         }
-        return CFPreferencesCopyValue(key as CFString, bundleIdentifier as CFString, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        return nil
     }
 
     /// This Mac's time zone as the app sees it. A `TZ` variable in an agent's shell must not change
-    /// which summaries count as current, so the zone is read from the system setting, not the environment.
+    /// which summaries are marked outdated, so the zone is read from the system setting, not the environment.
     static func systemTimeZone(fileManager: FileManager = .default) -> TimeZone {
         if let target = try? fileManager.destinationOfSymbolicLink(atPath: "/etc/localtime"),
            let range = target.range(of: "/zoneinfo/"),
@@ -287,14 +313,15 @@ nonisolated enum FluidServeMeetings {
         }
     }
 
-    /// Saved summaries the app itself would still show for this meeting: written by a known provider,
-    /// for the transcript as it is now, and (for a custom summary) with the prompt as it is now.
-    /// A summary from before an edit, a speaker rename or a prompt change is left out.
-    static func savedSummaries(for entry: Entry, customPrompt: String = "", fileManager: FileManager = .default) -> [SavedSummary] {
-        (try? self.checkedSavedSummaries(for: entry, customPrompt: customPrompt)) ?? []
+    /// Saved summaries the app itself shows for this meeting: any written by a known provider.
+    /// One from before a transcript, speaker or notes edit is marked outdated.
+    static func savedSummaries(for entry: Entry, fileManager: FileManager = .default) -> [SavedSummary] {
+        (try? self.checkedSavedSummaries(for: entry)) ?? []
     }
 
-    static func checkedSavedSummaries(for entry: Entry, customPrompt: String = "") throws -> [SavedSummary] {
+    /// Template summaries also need the current prompt contract. The grounded summary is served
+    /// only while its citations still match the transcript.
+    static func checkedSavedSummaries(for entry: Entry) throws -> [SavedSummary] {
         _ = try self.guestAccessToken(root: entry.ownedRoot)
         guard entry.directory.deletingLastPathComponent().pathComponents == entry.ownedRoot.pathComponents,
               UUID(uuidString: entry.directory.lastPathComponent) == entry.meeting.id else { throw FluidServeFileBoundary.Rejection.unsafe }
@@ -306,7 +333,6 @@ nonisolated enum FluidServeMeetings {
             var transcriptHash: String
             var transcriptHashVersion: Int?
             var text: String
-            var promptHash: String?
             var providerID: String?
             var promptVersion: Int?
             var providerName: String?
@@ -319,7 +345,6 @@ nonisolated enum FluidServeMeetings {
         let timeZone = self.systemTimeZone()
         let legacyHash = MeetingSummaryInput.fingerprint(MeetingSummaryInput.transcript(for: entry.source, timeZone: timeZone))
         let contentHash = MeetingSummaryInput.contentFingerprint(for: entry.source, timeZone: timeZone)
-        let customPromptHash = MeetingSummaryInput.fingerprint(customPrompt.trimmingCharacters(in: .whitespacesAndNewlines))
         // An oversized summary is left out like an undecodable one; unsafe or changed files still fail the command.
         func readSummary(_ name: String) throws -> FluidServeFileBoundary.File? {
             do { return try directory.read(name, maximumBytes: self.maximumSummaryBytes) }
@@ -330,21 +355,20 @@ nonisolated enum FluidServeMeetings {
             guard let file = try readSummary(name),
                   let stored = try? JSONDecoder().decode(Stored.self, from: file.data),
                   stored.providerID != nil, stored.promptVersion == MeetingSummaryInput.currentPromptVersion,
-                  stored.promptHash == (style == "custom" ? customPromptHash : nil),
                   !stored.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             else { return nil }
-            let currentHash: String
+            let currentHash: String?
             switch stored.transcriptHashVersion {
             case nil: currentHash = legacyHash
             case 2: currentHash = contentHash
-            default: return nil
+            default: currentHash = nil
             }
-            guard stored.transcriptHash == currentHash else { return nil }
             return SavedSummary(
                 style: style,
                 text: stored.text,
                 modelName: stored.modelName ?? stored.providerName,
-                generatedAt: stored.generatedAt
+                generatedAt: stored.generatedAt,
+                isOutdated: stored.transcriptHash != currentHash
             )
         }
         if let file = try readSummary("pichi-meeting-summary.json"),
@@ -355,6 +379,18 @@ nonisolated enum FluidServeMeetings {
                 modelName: nil, generatedAt: current.generatedAt))
         }
         return summaries
+    }
+
+    /// Shared by the app and fv-serve so both build the same summary input. Empty when there are no notes.
+    /// Pichi: the text lives in MeetingSummaryInput, which the mobile app shares.
+    static func summaryNotesSection(_ notes: String?) -> String {
+        MeetingSummaryInput.notesSection(notes)
+    }
+
+    /// The exact text the app summarizes. Pichi builds it once in MeetingSummaryInput for the app
+    /// and fv-serve alike, in this Mac's time zone, so this only names it for the reader.
+    static func summaryInput(for meeting: Meeting, timeZone: TimeZone = FluidServeMeetings.systemTimeZone()) -> String {
+        MeetingSummaryInput.transcript(for: meeting.source, timeZone: timeZone)
     }
 
     // MARK: - Rendering
@@ -406,6 +442,18 @@ nonisolated enum FluidServeMeetings {
         "[\(self.timestampText(segment.start.seconds))] \(self.speakerLabel(for: segment, in: meeting)): \(segment.text)"
     }
 
+    /// The meeting's notes, or nil when there are none or they are blank.
+    static func notes(of meeting: Meeting) -> String? {
+        guard let notes = meeting.notes, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return notes
+    }
+
+    /// Notes for `meet show`, between the header and the transcript; empty when there are none.
+    static func notesBlock(for meeting: Meeting) -> String {
+        guard let notes = self.notes(of: meeting) else { return "" }
+        return "Notes written by the user:\n\(notes)\n----------\n"
+    }
+
     /// The shared readable projection groups timed fragments without discarding their evidence.
     /// A range still includes turns by their native start, matching the existing CLI options.
     static func transcript(for meeting: Meeting, from: TimeInterval? = nil, to: TimeInterval? = nil) -> String {
@@ -434,7 +482,6 @@ nonisolated enum FluidServeMeetings {
 
     static func listing(
         _ entries: [Entry],
-        customPrompt: String = "",
         timeZone: TimeZone = .current,
         fileManager: FileManager = .default
     ) throws -> String {
@@ -442,7 +489,8 @@ nonisolated enum FluidServeMeetings {
         var rows = [["ID", "DATE", "LENGTH", "SPEAKERS", "TITLE", "SUMMARIES"]]
         for entry in entries {
             let meeting = entry.meeting
-            let summaries = try self.checkedSavedSummaries(for: entry, customPrompt: customPrompt).map(\.style)
+            let summaries = try self.checkedSavedSummaries(for: entry)
+                .map { $0.isOutdated ? "\($0.style) (outdated)" : $0.style }
             rows.append([
                 String(meeting.id.uuidString.prefix(8)),
                 self.dateText(meeting.startedAt, timeZone: timeZone),

@@ -10,7 +10,7 @@ import Foundation
 // evidence introduced here for Stage C. No unified provider adapter and no assembler exist yet.
 
 /// Stable, string-backed backend identity. Compiled factories only — never a dynamic plugin name.
-nonisolated struct MeetingBackendID: RawRepresentable, Hashable, Codable, Sendable, CustomStringConvertible {
+nonisolated struct MeetingBackendID: RawRepresentable, Hashable, Codable, CustomStringConvertible {
     let rawValue: String
 
     /// Compatibility/rollback backend for sessions that explicitly select the pre-composite path.
@@ -35,7 +35,7 @@ nonisolated struct MeetingBackendID: RawRepresentable, Hashable, Codable, Sendab
     }
 }
 
-nonisolated enum MeetingBackendExecutionLocality: String, Codable, Sendable {
+nonisolated enum MeetingBackendExecutionLocality: String, Codable {
     case local
     case hosted
 }
@@ -43,7 +43,7 @@ nonisolated enum MeetingBackendExecutionLocality: String, Codable, Sendable {
 /// Which output shape a backend's `execute` returns. This is the dispatch discriminator: the
 /// pipeline builds and hands over an analysis manifest only to canonical backends, and accepts
 /// only the declared outcome shape back (plan §6, milestones A vs C2b2).
-nonisolated enum MeetingBackendResultContract: String, Codable, Sendable {
+nonisolated enum MeetingBackendResultContract: String, Codable {
     /// The unchanged in-pipeline workflow returns today's `MeetingProcessingResult` directly.
     /// It receives no manifest and does no sidecar work.
     case legacyResult
@@ -52,14 +52,14 @@ nonisolated enum MeetingBackendResultContract: String, Codable, Sendable {
     case canonicalEvidence
 }
 
-nonisolated enum MeetingDiarizationDependency: String, Hashable, Sendable {
+nonisolated enum MeetingDiarizationDependency: String, Hashable {
     case speakerSeparation
     case voiceMatching
 }
 
 /// Recorded chunks and bounded in-memory input are separate admissions. A file executor is
 /// never substituted for strict microphone PCM merely because its ASR provider accepts samples.
-nonisolated enum MeetingBackendInputKind: String, Hashable, Sendable {
+nonisolated enum MeetingBackendInputKind: String, Hashable {
     case recordedChunks
     /// One microphone stream of bounded mono 16kHz windows, with canonical transcript assembly.
     case boundedMicrophonePCM
@@ -69,14 +69,14 @@ nonisolated enum MeetingBackendInputKind: String, Hashable, Sendable {
 
 /// Registered scheduling preference for display observations inside one physical
 /// attribution window. It changes cadence, never PCM ownership or the budget.
-nonisolated struct MeetingPCMObservationPolicy: Equatable, Sendable {
+nonisolated struct MeetingPCMObservationPolicy: Equatable {
     let initialSeconds: Double
     let intervalSeconds: Double
 }
 
 /// Identity/version, platform reach, execution locality, supported final precision, track topology
 /// and the limits a caller must not assume away.
-nonisolated struct MeetingBackendDescriptor: Equatable, Sendable {
+nonisolated struct MeetingBackendDescriptor: Equatable {
     let id: MeetingBackendID
     let version: String
     let execution: MeetingBackendExecutionLocality
@@ -133,13 +133,14 @@ nonisolated struct MeetingBackendDescriptor: Equatable, Sendable {
     }
 
     /// Scheduling and topology are declared capabilities. Online streaming must explicitly
-    /// support both capture tracks and a shared prepared inference owner.
+    /// support both capture tracks and a shared prepared inference owner. Without speaker labels
+    /// only streaming needs a capability; recognition after Stop keeps any backend.
     func validateSpeakerProcessingMode(configuration: MeetingFinalProcessingConfiguration, mode: MeetingCaptureMode) throws {
         if let policy = configuration.recordingTimePolicy, self.resultContract != .canonicalEvidence {
             throw MeetingRecordingTimePolicyError.legacyProcessingUnsupported(policy)
         }
-        guard configuration.speakerLabelsEnabled else { return }
         let processingMode = configuration.effectiveSpeakerProcessingMode
+        guard configuration.speakerLabelsEnabled || processingMode == .streaming else { return }
         guard self.supportedSpeakerProcessingModes.contains(processingMode) else {
             throw MeetingBackendError.unsupportedSpeakerProcessingMode(backend: self.id, mode: processingMode)
         }
@@ -212,7 +213,7 @@ nonisolated struct MeetingBackendDescriptor: Equatable, Sendable {
 /// `Equatable` is load-bearing, not a convenience: the host binds its injected capabilities to one
 /// exact request value and compares the whole thing — session snapshot and configuration included —
 /// rather than spot-checking a directory or a session identifier.
-nonisolated struct MeetingBackendRequest: Equatable, Sendable {
+nonisolated struct MeetingBackendRequest: Equatable {
     let attemptID: UUID
     let session: MeetingSession
     let sessionDirectory: URL
@@ -229,7 +230,7 @@ nonisolated struct MeetingBackendRequest: Equatable, Sendable {
 /// Immutable result of `plan(_:)`, produced before any model work. It also carries the scope that
 /// returned evidence is validated against: a backend may not report text for a track or chunk that
 /// was never planned.
-nonisolated struct MeetingBackendPlan: Sendable {
+nonisolated struct MeetingBackendPlan {
     let backendID: MeetingBackendID
     let backendVersion: String
     let attemptID: UUID
@@ -303,7 +304,7 @@ nonisolated struct MeetingBackendPlan: Sendable {
 }
 
 /// Which part of a returned plan contradicted the host's request or the selected descriptor.
-nonisolated enum MeetingBackendPlanDefect: String, Equatable, Sendable {
+nonisolated enum MeetingBackendPlanDefect: String, Equatable {
     case backendIdentity
     case backendVersion
     case attemptIdentity
@@ -318,7 +319,7 @@ nonisolated enum MeetingBackendPlanDefect: String, Equatable, Sendable {
 /// plus the per-span coverage receipts the assembler reconciles against the analysis manifest.
 /// Receipts are backend self-reports; they are not authoritative until the assembler tiles them
 /// against the manifest (plan §4).
-nonisolated struct MeetingCanonicalResultBundle: Equatable, Sendable {
+nonisolated struct MeetingCanonicalResultBundle: Equatable {
     let evidence: MeetingFinalTranscriptEvidence
     let coverageReceipts: [MeetingSpanCoverageReceipt]
     /// Ephemeral confirmed identity only. Owner embeddings never enter Codable evidence.
@@ -332,7 +333,7 @@ nonisolated struct MeetingCanonicalResultBundle: Equatable, Sendable {
 /// it is today's already-assembled product result passing through unchanged. `canonicalEvidence`
 /// is the canonical contract: the pipeline validates and assembles the bundle through the
 /// product-owned `MeetingTranscriptAssembler` and persists its result sidecar before returning.
-nonisolated enum MeetingBackendOutcome: Sendable {
+nonisolated enum MeetingBackendOutcome {
     case legacyCompatibility(MeetingProcessingResult)
     case canonicalEvidence(MeetingCanonicalResultBundle)
 }
@@ -415,7 +416,7 @@ extension MeetingTranscriptionBackend {
     }
 }
 
-nonisolated enum MeetingBackendError: LocalizedError, Equatable, Sendable {
+nonisolated enum MeetingBackendError: LocalizedError, Equatable {
     case unknownBackend(MeetingBackendID)
     case backendDescriptorMismatch(backend: MeetingBackendID)
     case unsupportedInput(backend: MeetingBackendID, input: MeetingBackendInputKind)
@@ -445,7 +446,7 @@ nonisolated enum MeetingBackendError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         switch self {
         case let .unknownBackend(id):
-            return "Meeting transcription backend \"\(id.rawValue)\" is not available."
+            return AppLocalization.format("Meeting transcription backend \"%@\" is not available.", id.rawValue)
         case let .backendDescriptorMismatch(backend):
             return AppLocalization.format("Meeting backend \"%@\" produced capabilities different from its registration.", backend.rawValue)
         case let .unsupportedInput(backend, input):
@@ -453,26 +454,26 @@ nonisolated enum MeetingBackendError: LocalizedError, Equatable, Sendable {
         case .unsupportedSpeakerProcessingMode:
             return AppLocalization.text("The selected voice model cannot identify speakers in this recording mode.")
         case let .backendIdentityMismatch(requested, produced):
-            return "Meeting backend \"\(requested.rawValue)\" resolved to a backend identifying "
-                + "itself as \"\(produced.rawValue)\"."
+            return AppLocalization.format("Meeting backend \"%@\" resolved to a backend identifying itself as \"%@\".",
+                                          requested.rawValue, produced.rawValue)
         case let .legacyExecutorRequestMismatch(backend):
-            return "Meeting backend \"\(backend.rawValue)\" asked to process a different recording "
-                + "than the one this attempt was given."
+            return AppLocalization.format("Meeting backend \"%@\" asked to process a different recording than the one this attempt was given.",
+                                          backend.rawValue)
         case let .hostCapabilityRequestMismatch(backend):
-            return "Meeting backend \"\(backend.rawValue)\" asked for a runtime against a different "
-                + "recording than the one this attempt was given."
+            return AppLocalization.format("Meeting backend \"%@\" asked for a runtime against a different recording than the one this attempt was given.",
+                                          backend.rawValue)
         case let .runtimeUnavailable(backend):
-            return "Meeting backend \"\(backend.rawValue)\" has no runtime available in this context."
+            return AppLocalization.format("Meeting backend \"%@\" has no runtime available in this context.", backend.rawValue)
         case let .planDisagreesWithRequest(backend, defect):
-            return "Meeting backend \"\(backend.rawValue)\" returned a plan that disagrees with "
-                + "this attempt (\(defect.rawValue))."
+            return AppLocalization.format("Meeting backend \"%@\" returned a plan that disagrees with this attempt (%@).",
+                                          backend.rawValue, defect.rawValue)
         case let .unsupportedLanguage(backend, languageCode):
-            return "Meeting backend \"\(backend.rawValue)\" cannot transcribe language \(languageCode)."
+            return AppLocalization.format("Meeting backend \"%@\" cannot transcribe language %@.", backend.rawValue, languageCode)
         case let .unsupportedTrackTopology(backend):
-            return "Meeting backend \"\(backend.rawValue)\" cannot process this session's audio tracks."
+            return AppLocalization.format("Meeting backend \"%@\" cannot process this session's audio tracks.", backend.rawValue)
         case let .outcomeContractMismatch(backend, declared):
-            return "Meeting backend \"\(backend.rawValue)\" returned an outcome that does not match "
-                + "its declared \(declared.rawValue) result contract."
+            return AppLocalization.format("Meeting backend \"%@\" returned an outcome that does not match its declared %@ result contract.",
+                                          backend.rawValue, declared.rawValue)
         }
     }
 }

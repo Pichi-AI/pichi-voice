@@ -5,16 +5,6 @@ import Foundation
 nonisolated enum MeetingAudioExporter {
     private static let publicationLock = NSLock()
 
-    @discardableResult
-    static func exportAudioFiles(
-        of session: MeetingSession, from sourceDirectory: URL, into destinationFolder: URL,
-        copyItem: @escaping @Sendable (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) },
-        validatePublication: @escaping @Sendable () throws -> Void = {}
-    ) async throws -> URL {
-        try await export(of: session, from: sourceDirectory, into: destinationFolder,
-                         copyItem: copyItem, validatePublication: validatePublication)
-    }
-
     static func export(
         of session: MeetingSession, from sourceDirectory: URL, into destinationFolder: URL,
         copyItem: @escaping @Sendable (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) },
@@ -75,7 +65,7 @@ nonisolated enum MeetingAudioExporter {
                     try await asset.loadTracks(withMediaType: .audio)
                 } onCancel: { asset.cancelLoading() }
                 guard let input = tracks.first else { throw CocoaError(.fileReadCorruptFile) }
-                let available = try await input.load(.timeRange)
+                let (available, scale) = try await input.load(.timeRange, .naturalTimeScale)
                 guard available.isValid, available.duration.isNumeric, available.duration > .zero else {
                     throw CocoaError(.fileReadCorruptFile)
                 }
@@ -87,17 +77,16 @@ nonisolated enum MeetingAudioExporter {
                           Int(decoded.processingFormat.channelCount) == metadata.channelCount else {
                         throw CocoaError(.fileReadCorruptFile)
                     }
-                    for span in mapping.spans {
-                        let range = CMTimeRange(start: time(span.frameStart / sampleRate),
-                                                duration: time((span.frameEnd - span.frameStart) / sampleRate))
-                        try insert(range, of: input, into: output, start: span.hostStart.seconds - origin,
-                                   duration: span.hostEnd.seconds - span.hostStart.seconds, previousEnd: &previousEnd)
+                    for piece in pieces(of: mapping, sampleRate: sampleRate) {
+                        let range = CMTimeRange(start: time(piece.frameStart / sampleRate, scale), end: time(piece.frameEnd / sampleRate, scale))
+                        try insert(range, of: input, into: output, start: time(piece.hostStart.seconds - origin, scale),
+                                   end: time(piece.hostEnd.seconds - origin, scale), soundEnd: available.end, previousEnd: &previousEnd)
                     }
                 } else {
                     // Legacy sample-clock chunks have no persisted frame mapping. AVFoundation
                     // supplies the actual playable range, including the container's codec trim.
-                    try insert(available, of: input, into: output, start: chunk.presentationStart.seconds - origin,
-                               duration: chunk.presentationEnd.seconds - chunk.presentationStart.seconds, previousEnd: &previousEnd)
+                    try insert(available, of: input, into: output, start: time(chunk.presentationStart.seconds - origin, scale),
+                               end: time(chunk.presentationEnd.seconds - origin, scale), soundEnd: available.end, previousEnd: &previousEnd)
                 }
                 inserted = true
             }
@@ -137,21 +126,40 @@ nonisolated enum MeetingAudioExporter {
         }
     }
 
-    private static func time(_ seconds: Double) -> CMTime {
-        CMTime(seconds: seconds, preferredTimescale: 1_000_000_000)
+    /// Whole samples of the recorded file. The encoder drops tens of milliseconds at a joint that is off by a nanosecond.
+    private static func time(_ seconds: Double, _ scale: CMTimeScale) -> CMTime {
+        guard seconds.isFinite, abs(seconds) < 1e9 else { return .invalid }
+        return CMTime(value: CMTimeValue((seconds * Double(scale)).rounded()), timescale: scale)
     }
 
+    /// Capture checks the clock several times a second. Sound stays in one piece while it is less than a sample off.
+    private static func pieces(of mapping: MeetingAudioClockMapping, sampleRate: Double) -> [MeetingAudioClockSpan] {
+        mapping.spans.reduce(into: []) { pieces, span in
+            if let last = pieces.last, !span.discontinuityBefore,
+               abs(span.hostEnd.seconds - last.hostStart.seconds - (span.frameEnd - last.frameStart) / sampleRate) * sampleRate < 1 {
+                pieces[pieces.count - 1].frameEnd = span.frameEnd
+                pieces[pieces.count - 1].hostEnd = span.hostEnd
+            } else { pieces.append(span) }
+        }
+    }
+
+    /// Never stretches sound to fit the clock, the encoder damages it. A sample too many is cut and a missing one is repeated:
+    /// the system reader skips a pause of one or two samples, and everything after it would play early.
     private static func insert(_ source: CMTimeRange, of input: AVAssetTrack, into output: AVMutableCompositionTrack,
-                               start: Double, duration: Double, previousEnd: inout CMTime) throws {
-        guard start.isFinite, duration.isFinite, start >= -0.001, duration > 0 else { throw CocoaError(.fileReadCorruptFile) }
-        let position = time(max(0, start))
+                               start: CMTime, end: CMTime, soundEnd: CMTime, previousEnd: inout CMTime) throws {
+        let quantization = CMTime(value: 1, timescale: 1000)
+        let pause = CMTimeSubtract(start, previousEnd)
         // Inserting an overlapping chunk on the same track would shift the remaining timeline.
         // Permit timestamp quantization only; different tracks are mixed independently.
-        guard CMTimeGetSeconds(CMTimeSubtract(previousEnd, position)) <= 0.001 else { throw CocoaError(.fileReadCorruptFile) }
-        let target = CMTimeMaximum(position, previousEnd)
-        try output.insertTimeRange(source, of: input, at: target)
-        output.scaleTimeRange(CMTimeRange(start: target, duration: source.duration), toDuration: time(duration))
-        previousEnd = CMTimeAdd(target, time(duration))
+        guard pause.isNumeric, end.isNumeric, CMTimeAdd(pause, quantization) >= .zero else { throw CocoaError(.fileReadCorruptFile) }
+        let target = pause < quantization ? previousEnd : start
+        var duration = CMTimeConvertScale(CMTimeSubtract(end, target), timescale: start.timescale, method: .roundTowardZero)
+        // Sound that was lost stays silent.
+        if CMTimeSubtract(duration, source.duration) > quantization { duration = source.duration }
+        duration = CMTimeMinimum(duration, CMTimeSubtract(soundEnd, source.start))
+        guard duration > .zero else { return }
+        try output.insertTimeRange(CMTimeRange(start: source.start, duration: duration), of: input, at: target)
+        previousEnd = CMTimeAdd(target, duration)
     }
 
     static func sanitizedExportName(_ title: String) -> String {

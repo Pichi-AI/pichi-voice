@@ -138,7 +138,7 @@ enum FluidOnboardingMotion {
     /// Starts the breath, or settles the light at rest. Callers key the breathing view on `isStill`,
     /// so a new identity drops a running repeat-forever animation and appears again.
     static func breathe(_ isBreathing: Binding<Bool>, isStill: Bool) {
-        withAnimation(isStill ? nil : Self.breath) { isBreathing.wrappedValue = !isStill }
+        withAnimation(isStill ? nil : self.breath) { isBreathing.wrappedValue = !isStill }
     }
 
     /// Content enters with a short rise; the previous step fades out quickly so the two never
@@ -213,11 +213,19 @@ struct FluidOnboardingLight: View {
         let isStill = self.reduceMotion || !self.breathes
         ZStack {
             self.theme.palette.windowBackground
-            RadialGradient(colors: [accent.opacity(isDark ? 0.22 : 0.13), accent.opacity(isDark ? 0.07 : 0.04), .clear],
-                           center: self.glowCenter, startRadius: 0, endRadius: 640)
-                .opacity(self.isBreathing ? 1 : 0.8)
-            RadialGradient(colors: [self.theme.palette.primaryText.opacity(isDark ? 0.035 : 0.02), .clear],
-                           center: .center, startRadius: 0, endRadius: 520)
+            RadialGradient(
+                colors: [accent.opacity(isDark ? 0.22 : 0.13), accent.opacity(isDark ? 0.07 : 0.04), .clear],
+                center: self.glowCenter,
+                startRadius: 0,
+                endRadius: 640
+            )
+            .opacity(self.isBreathing ? 1 : 0.8)
+            RadialGradient(
+                colors: [self.theme.palette.primaryText.opacity(isDark ? 0.035 : 0.02), .clear],
+                center: .center,
+                startRadius: 0,
+                endRadius: 520
+            )
         }
         .onAppear { FluidOnboardingMotion.breathe(self.$isBreathing, isStill: isStill) }
         .id(isStill)
@@ -382,7 +390,9 @@ struct FluidOnboardingLandingHoverTracker: NSViewRepresentable {
         weak var coordinator: Coordinator?
         private var trackingArea: NSTrackingArea?
 
-        override var isFlipped: Bool { true }
+        override var isFlipped: Bool {
+            true
+        }
 
         override func hitTest(_ point: NSPoint) -> NSView? {
             nil
@@ -704,7 +714,6 @@ private struct OnboardingProminentButtonModifier: ViewModifier {
     @Environment(\.theme) private var theme
     let controlSize: ControlSize?
 
-    @ViewBuilder
     func body(content: Content) -> some View {
         if let controlSize {
             content
@@ -722,7 +731,6 @@ private struct OnboardingProminentButtonModifier: ViewModifier {
 private struct OnboardingSecondaryButtonModifier: ViewModifier {
     let controlSize: ControlSize?
 
-    @ViewBuilder
     func body(content: Content) -> some View {
         if let controlSize {
             content

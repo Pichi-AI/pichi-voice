@@ -14,28 +14,13 @@ struct CloudTextProvider {
     let fields: [Field]
 }
 
-// Shape-only meeting metadata for compiling the complete production sheet.
-// No persistence, session services, recordings or personal names are available.
-typealias SessionSpeakerID = UUID
-// Shape-only neighbor for the actual production edit value and merge controls.
-nonisolated enum MeetingAudioTrackKind: String, Codable, Sendable { case applicationAudio, microphone }
-nonisolated enum MeetingDomainError: Error { case cannotMergeSpeakers }
-struct MeetingSessionSpeaker: Identifiable {
-    let id: SessionSpeakerID
-    var displayName: String
-    var isLocalUser: Bool
-    var mergedIntoSpeakerID: SessionSpeakerID? = nil
-    var generatedParticipantNumber: Int? = nil
-    var trackKind: MeetingAudioTrackKind = .microphone
-}
-struct MeetingTranscriptSegment {
-    enum Status { case final, partial }
-    struct Time { let seconds: Double }
-    let speakerID: SessionSpeakerID?
-    let isEcho: Bool
-    let status: Status
-    let start: Time
-    let text: String
+// The harness compiles the real meeting models with the complete production sheet.
+// Synthetic participants set only their identity fields; no persistence, session
+// services, recordings or personal names are available.
+extension MeetingSessionSpeaker {
+    init(id: SessionSpeakerID, displayName: String, isLocalUser: Bool) {
+        self.init(id: id, displayName: displayName, trackKind: .microphone, isLocalUser: isLocalUser, identityCandidates: [])
+    }
 }
 
 enum ParticipantInputContrastTests {

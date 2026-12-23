@@ -7,6 +7,8 @@ final class UserDefaults {
     var writes = 0
     func data(forKey key: String) -> Data? { self.values[key] as? Data }
     func string(forKey key: String) -> String? { self.values[key] as? String }
+    // swiftlint:disable:next discouraged_optional_collection
+    func dictionary(forKey key: String) -> [String: Any]? { self.values[key] as? [String: Any] }
     func set(_ value: Any?, forKey key: String) { self.values[key] = value; self.writes += 1 }
     func removeObject(forKey key: String) { self.values.removeValue(forKey: key); self.writes += 1 }
 }
@@ -24,12 +26,16 @@ final class UserDefaults {
     static let toolDefinition: [String: Any] = [:]
     static var executed: [String] = []
     static var delay = false
+    static var sawCancellation = false
     static var pending: CheckedContinuation<CommandResult, Never>?
     static var output = "fake output"
     func execute(command: String, workingDirectory: String?) async -> CommandResult {
         Self.executed.append(command)
         if Self.delay {
-            return await withCheckedContinuation { Self.pending = $0 }
+            let result = await withCheckedContinuation { Self.pending = $0 }
+            // The real service kills the process of a cancelled task.
+            Self.sawCancellation = Task.isCancelled
+            return result
         }
         return Self.result(command)
     }
@@ -90,8 +96,16 @@ final class UserDefaults {
     }
 
     func endProcessing(_ id: UUID) { self.processing.remove(id) }
+    let isSummarizing = false
     static var busyErrors = 0
     static func presentBusyError() { self.busyErrors += 1 }
+}
+
+@MainActor final class DeliveryFailureOverlayController {
+    enum Kind: Equatable { case commandNotSent(String) }
+    static let shared = DeliveryFailureOverlayController()
+    private(set) var shown: [Kind] = []
+    func show(kind: Kind, transcript: String) { self.shown.append(kind) }
 }
 
 @MainActor final class NotificationService {
@@ -151,7 +165,7 @@ final class UserDefaults {
     }
 }
 
-enum LLMError: Error { case invalidRequest(String), invalidResponse }
+enum LLMError: Error { case invalidRequest(String), invalidResponse, httpError(Int, String) }
 @MainActor final class LLMClient {
     struct ToolCall {
         let id: String
@@ -210,7 +224,16 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
         self.configs.append(config)
         if self.delay || self.delayOnCallNumber == self.configs.count {
             defer { self.pending = nil }
-            return try await withCheckedThrowingContinuation { self.pending = $0 }
+            // URLSession ends a cancelled request itself; the double does the same.
+            return try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { self.pending = $0 }
+            } onCancel: {
+                Task { @MainActor in
+                    let pending = self.pending
+                    self.pending = nil
+                    pending?.resume(throwing: CancellationError())
+                }
+            }
         }
         return self.responses.isEmpty ? .done : self.responses.removeFirst()
     }
@@ -227,6 +250,7 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
     let service: CommandModeService
     var afterRequest: (() -> Void)?
     var pendingCommand: CommandModeService.PendingCommand? { self.service.pendingCommand }
+    var refusalOfNextCommand: String? { self.service.refusalOfNextCommand }
     init(_ service: CommandModeService) { self.service = service }
     func processUserCommand(_ text: String, notifyInvalidRequest: Bool, isOutputValid: @escaping @MainActor () -> Bool) async {
         await self.service.processUserCommand(text, notifyInvalidRequest: notifyInvalidRequest, isOutputValid: isOutputValid)
@@ -294,12 +318,15 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
         await self.cancelDelayedLLM(response: .tool)
         await self.cancelDelayedLLM(response: .done)
         await self.cancelDelayedLLMError()
+        await self.escapeEndsTheModelRequest()
+        await self.escapeKeepsRunningTerminal()
         await self.cancelRunningTerminal(result: TerminalService.result("ls fake-command"))
         await self.cancelRunningTerminal(result: .init(success: false, command: "ls fake-command", output: "partial stdout", error: "actual failure", exitCode: 17, executionTimeMs: 42))
         await self.cancelAfterCompletedTool()
         await self.cancelRenderDelay()
         await self.validRecursiveToolRequestStillWorks()
         await self.validFollowUpAndConfirmationStillWork()
+        await self.followUpAfterTheStepLimitStartsANewRequest()
         await self.explicitCancellationSurvivesSameChatRestart(afterCompletedTool: false, voice: false)
         await self.explicitCancellationSurvivesSameChatRestart(afterCompletedTool: true, voice: false)
         await self.explicitCancellationSurvivesSameChatRestart(afterCompletedTool: false, voice: true)
@@ -314,6 +341,8 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
         await self.appleIntelligenceProviderRoutes()
         self.confirmationClassifierAsksUnlessProvablyReadOnly()
         await self.nonListedCommandWaitsForConfirmationThroughVoiceOwner()
+        await self.imageRejectionIsRetriedOnceWithoutTheImage()
+        await self.hiddenImageRejectionWithoutAnImageIsNotRetried()
         self.check(MeetingSummaryActivityCoordinator.busyErrors == 0, "A canceled request left processing locked")
         print("Command cancellation: \(self.checks) checks passed (production agent loop, streaming callbacks, real in-memory chat store)")
     }
@@ -516,6 +545,44 @@ enum LLMError: Error { case invalidRequest(String), invalidResponse }
         self.check(CommandModeService().conversationHistory.map(\.content) == messages.map(\.content), "Reloaded error case revived canceled intent")
         self.check(DebugLogger.shared.errors == 0 && NotificationService.failures == 0 && NotchOverlayManager.shared.shows == 0, "Canceled model error published failure")
         self.check(!service.isProcessing, "Canceled error left processing flag")
+    }
+
+    /// Nobody answers for the model here: only the cancelled request can finish the voice command.
+    static func escapeEndsTheModelRequest() async {
+        let service = self.fixture()
+        let messages = service.conversationHistory
+        var valid = true
+        var finished = false
+        let task = Task {
+            await service.processUserCommand("voice", notifyInvalidRequest: true, isOutputValid: { valid })
+            finished = true
+        }
+        await self.waitFor { LLMClient.shared.pending != nil }
+        valid = false
+        service.cancelActiveRequest()
+        await self.waitFor { finished }
+        await task.value
+        self.check(service.conversationHistory == messages && !service.isProcessing, "Escape during the model request left its intent or processing state")
+        self.check(DebugLogger.shared.errors == 0 && NotificationService.failures == 0, "Escape during the model request was reported as a failure")
+        LLMClient.shared.delay = false
+        await service.processUserCommand("typed next")
+        self.check(service.conversationHistory.last?.content == "Done", "Escape during the model request blocked the next command")
+    }
+
+    static func escapeKeepsRunningTerminal() async {
+        let service = self.fixture()
+        LLMClient.shared.delay = false
+        LLMClient.shared.responses = [.tool]
+        TerminalService.delay = true
+        var valid = true
+        let task = Task { await service.processUserCommand("voice tool", isOutputValid: { valid }) }
+        await self.waitFor { TerminalService.pending != nil }
+        valid = false
+        service.cancelActiveRequest()
+        TerminalService.pending?.resume(returning: TerminalService.result("ls fake-command"))
+        await task.value
+        self.check(!TerminalService.sawCancellation, "Escape killed a command that had already started")
+        self.check(service.conversationHistory.last?.role == .tool, "Escape lost the real result of a started command")
     }
 
     static func cancelRunningTerminal(result: TerminalService.CommandResult) async {

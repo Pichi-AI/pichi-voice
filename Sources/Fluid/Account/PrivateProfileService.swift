@@ -6,6 +6,12 @@ import Foundation
     func prepareForPrivateProfileTransition() async throws
 }
 
+/// A participant holding edits typed just before a switch, such as meeting notes. The boundary
+/// saves them while the outgoing profile still admits writes, so they land in the profile that owns them.
+@MainActor protocol PrivateProfileTransitionSaving: PrivateProfileTransitionParticipant {
+    func saveBeforePrivateProfileTransition() async
+}
+
 /// N1's single composition-owned local-data participant. This service stores no auth credentials.
 @MainActor final class PrivateProfileService: ObservableObject, AccountSessionLifecycle {
     static let shared = PrivateProfileService()
@@ -17,6 +23,8 @@ import Foundation
     private var installed = false
     private var isTerminating = false
     private var isBusy: @MainActor () -> Bool = { true }
+    private var capturing: @MainActor () -> Bool = { false }
+    private var yieldOptionalWork: (@MainActor () async -> Void)?
     private var prepareSources: @MainActor () async throws -> Void = {}
     private var concealSources: @MainActor () async throws -> Void = {}
     private var activateSources: @MainActor (PrivateProfileSnapshot) async throws -> Void = { _ in }
@@ -29,6 +37,8 @@ import Foundation
     var isAccountIsolationReady: Bool {
         installed && !isTransitioning && isPrivateDataVisible && !isBusy()
     }
+
+    var isCapturing: Bool { installed && capturing() }
 
     /// The meeting helper sees only the marker on disk. Repeat there what this launch shows,
     /// because an interrupted transition can have left the previous marker hidden.
@@ -46,14 +56,17 @@ import Foundation
 
     /// Called once by the app composition after every concrete private store hook is installed.
     func configure(isBusy: @escaping @MainActor () -> Bool,
+                   isCapturing: @escaping @MainActor () -> Bool = { false },
                    prepare: @escaping @MainActor () async throws -> Void,
                    activate: @escaping @MainActor (PrivateProfileSnapshot) async throws -> Void,
                    conceal: @escaping @MainActor () async throws -> Void = {},
-                   didCommit: @escaping @MainActor (PrivateProfileSnapshot) -> Void = { _ in }) throws {
+                   didCommit: @escaping @MainActor (PrivateProfileSnapshot) -> Void = { _ in },
+                   yieldOptionalWork: (@MainActor () async -> Void)? = nil) throws {
         guard !installed else { throw AccountError.busy }
-        self.isBusy = isBusy; self.prepareSources = prepare; self.activateSources = activate
+        self.isBusy = isBusy; self.capturing = isCapturing; self.prepareSources = prepare; self.activateSources = activate
         self.concealSources = conceal
         self.didCommitSources = didCommit
+        self.yieldOptionalWork = yieldOptionalWork
         installed = true
     }
 
@@ -96,6 +109,12 @@ import Foundation
 
     func transition(from: AccountContext?, to: AccountContext?, generation: UUID) async throws {
         guard installed, !isTransitioning else { throw AccountError.busy }
+        if let yieldOptionalWork {
+            // Background readiness that nobody asked for ends here instead of refusing the change.
+            isTransitioning = true
+            await yieldOptionalWork()
+            isTransitioning = false
+        }
         if to != nil { try Task.checkCancellation() }
         if isBusy() {
             if to == nil {
@@ -103,6 +122,7 @@ import Foundation
                 // hide every private projection and require cleanup retry after capture drains.
                 isTransitioning = true
                 defer { isTransitioning = false }
+                await saveBeforeAdmissionCloses()
                 PrivateProfileStorage.closeAdmission()
                 isPrivateDataVisible = false; projectionRevision = UUID()
                 PrivateProfileStorage.conceal(generation: generation)
@@ -113,6 +133,7 @@ import Foundation
         }
         let next = try PrivateProfileStorage.proposed(context: to, generation: generation)
         isTransitioning = true; isPrivateDataVisible = false; projectionRevision = UUID()
+        await saveBeforeAdmissionCloses()
         PrivateProfileStorage.closeAdmission()
         do {
             PrivateProfileStorage.conceal(generation: generation)
@@ -148,6 +169,15 @@ import Foundation
             isPrivateDataVisible = false; isTransitioning = false
             if !keepsGuestAccessMarker { try? PrivateProfileStorage.persistAccessMarker(PrivateProfileStorage.current) }
             throw error
+        }
+    }
+
+    /// Edits typed just before the switch belong to the outgoing profile. A cleanup retry after a
+    /// busy logout finds admission already closed, so there is nothing it may still save.
+    private func saveBeforeAdmissionCloses() async {
+        guard PrivateProfileStorage.acceptsNewWork else { return }
+        for participant in participants.compactMap({ $0.value as? any PrivateProfileTransitionSaving }) {
+            await participant.saveBeforePrivateProfileTransition()
         }
     }
 

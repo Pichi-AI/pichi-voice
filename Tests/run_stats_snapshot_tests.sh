@@ -19,7 +19,8 @@ assert 'AppLocalization.formattedStreakUnit(days: self.content.currentStreak)' i
 # Use real value types, never production disk/defaults history/audio stores.
 for source, marker, name in [
     ('Sources/Fluid/Persistence/TranscriptionHistoryStore.swift', '\n@MainActor final class DictationHistoryWriteAdmission {', 'HistoryValue.swift'),
-    ('Sources/Fluid/Persistence/DictationAudioHistoryStore.swift', '\nnonisolated final class DictationAudioSaveAdmission:', 'AudioValue.swift'),
+    # SwiftFormat (parent #1385) orders the modifiers as "final nonisolated".
+    ('Sources/Fluid/Persistence/DictationAudioHistoryStore.swift', '\nfinal nonisolated class DictationAudioSaveAdmission:', 'AudioValue.swift'),
     ('Sources/Fluid/Branding/BrandPackage.swift', 'nonisolated final class BrandPackageStore:', 'BrandPackageTypes.swift'),
 ]:
     text = Path(source).read_text()
@@ -55,6 +56,7 @@ xcrun swiftc -O -parse-as-library -module-cache-path "$task_test_dir/ModuleCache
     Sources/Fluid/Services/DictionaryAcousticEvidence.swift Sources/Fluid/Services/DictionaryHistoryReplacement.swift \
     Sources/Fluid/Services/DictionaryCorrectionEditPolicy.swift \
     "$task_test_dir/SettingsFixture.swift" "$task_test_dir/HistoryValue.swift" "$task_test_dir/AudioValue.swift" \
+    Sources/Fluid/Persistence/Search/HistorySearchRevision.swift \
     Sources/Fluid/Persistence/SourceTranscriptCorrection.swift \
     Tests/StatsSnapshotStoreFixtures.swift Sources/Fluid/UI/StatsSnapshot.swift \
     Sources/Fluid/UI/StatsActivityPeriod.swift Sources/Fluid/UI/StatsHeatmapView.swift Sources/Fluid/UI/StatsSnapshotStore.swift \

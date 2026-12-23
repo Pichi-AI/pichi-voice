@@ -2,7 +2,7 @@ import AVFoundation
 import Foundation
 
 /// Frozen at capture admission. Pronunciation consent never supplies this capability.
-nonisolated struct DictionaryCorrectionArchiveAdmission: Sendable, Equatable {
+nonisolated struct DictionaryCorrectionArchiveAdmission: Equatable {
     let profileID: String
     let generation: UUID
     let rootDirectory: URL
@@ -29,7 +29,7 @@ nonisolated struct DictionaryCorrectionArchiveAdmission: Sendable, Equatable {
 }
 
 /// Kept only in memory until a correction is explicitly saved. Independent of pronunciation matching.
-nonisolated struct DictionaryCorrectionRecording: Sendable {
+nonisolated struct DictionaryCorrectionRecording {
     static let sampleRate = 16_000
     static let maximumSamples = sampleRate * 60 * 15
     static let lifetime: TimeInterval = 120
@@ -52,7 +52,7 @@ nonisolated struct DictionaryCorrectionRecording: Sendable {
     }
 }
 
-nonisolated struct DictionaryCorrectionExample: Sendable {
+nonisolated struct DictionaryCorrectionExample {
     let id: UUID
     let recording: DictionaryCorrectionRecording
     let originalText: String
@@ -93,17 +93,22 @@ nonisolated struct DictionaryCorrectionExample: Sendable {
 actor DictionaryCorrectionArchive {
     #if !DICTIONARY_ARCHIVE_STANDALONE
     private static let cache = PrivateProfileStoreCache<DictionaryCorrectionArchive>()
-    static var shared: DictionaryCorrectionArchive { scoped(to: PrivateProfileStorage.current) }
+    static var shared: DictionaryCorrectionArchive {
+        scoped(to: PrivateProfileStorage.current)
+    }
+
     static func scoped(to profile: PrivateProfileSnapshot) -> DictionaryCorrectionArchive {
-        cache.value(for: profile) {
-            DictionaryCorrectionArchive(directory: $0.rootDirectory.appendingPathComponent("Dictionary/TrainingExamples", isDirectory: true),
-                profile: $0)
+        self.cache.value(for: profile) {
+            DictionaryCorrectionArchive(
+                directory: $0.rootDirectory.appendingPathComponent("Dictionary/TrainingExamples", isDirectory: true),
+                profile: $0
+            )
         }
     }
     private let profile: PrivateProfileSnapshot?
     #endif
 
-    struct Metadata: Codable, Sendable, Equatable {
+    struct Metadata: Codable, Equatable {
         let schemaVersion: Int
         let profileID: String?
         let profileGeneration: UUID?
@@ -341,7 +346,7 @@ actor DictionaryCorrectionArchive {
     private final class Work { var task: Task<Void, Never>? }
     /// The existing pronunciation queue retains only this bounded optional archive lease.
     /// Dropping/cancelling a queue request releases PCM even when it has no failure callback.
-    nonisolated fileprivate final class Budget: @unchecked Sendable {
+    fileprivate final nonisolated class Budget: @unchecked Sendable {
         private let lock = NSLock()
         private let maximumBytes: Int
         private let maximumCount: Int
@@ -357,7 +362,8 @@ actor DictionaryCorrectionArchive {
         }
         func release(_ bytes: Int) { self.lock.withLock { self.count -= 1; self.bytes -= bytes } }
     }
-    nonisolated final class PendingExample: @unchecked Sendable {
+
+    final nonisolated class PendingExample: @unchecked Sendable {
         let example: DictionaryCorrectionExample
         private let budget: Budget
         private let lock = NSLock()

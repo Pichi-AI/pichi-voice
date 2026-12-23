@@ -43,18 +43,16 @@ nonisolated enum PichiPublicationRetryPolicy {
         retryAfter: PichiPublicationRetryAfter?) -> PichiPublicationRetryDecision {
         guard attempt > 0 else { return .pause(.retryBudgetExhausted) }
         let backoff = min(60, 5 * pow(2, Double(min(10, attempt - 1))))
-        switch retryAfter {
-        case .beyondAutomaticWindow: return .pause(.retryAfterBeyondBudget)
-        case .seconds(let delay):
-            guard delay.isFinite, delay >= 0, delay <= maximumAutomaticDelay else { return .pause(.retryAfterBeyondBudget) }
-            return .retry(afterSeconds: max(backoff, delay))
-        case nil: return .retry(afterSeconds: backoff)
-        }
+        return self.retry(backoff: backoff, retryAfter: retryAfter)
     }
 
     static func decision(afterAttempt attempt: Int, retryAfter: PichiPublicationRetryAfter?) -> PichiPublicationRetryDecision {
         guard (1..<self.maximumAutomaticAttempts).contains(attempt) else { return .pause(.retryBudgetExhausted) }
         let backoff = 5 * pow(2, Double(attempt - 1))
+        return self.retry(backoff: backoff, retryAfter: retryAfter)
+    }
+
+    private static func retry(backoff: TimeInterval, retryAfter: PichiPublicationRetryAfter?) -> PichiPublicationRetryDecision {
         switch retryAfter {
         case .beyondAutomaticWindow: return .pause(.retryAfterBeyondBudget)
         case let .seconds(value):

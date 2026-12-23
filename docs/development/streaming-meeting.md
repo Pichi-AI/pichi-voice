@@ -12,6 +12,29 @@ and multi-track PCM, progressive ASR observations and continuous speaker process
 adapters own language, artifact and inference differences. New providers must not introduce a
 separate capture loop, caption-only model substitution or a hidden full-recording pass at Stop.
 Explicit retained-file retries continue to use the saved recording's processing recipe.
+The one exception is a recipe that can never run: a language the saved model does not declare,
+or a speaker mode it does not support. Such a retry moves to a registered model that can
+process the recording. A dictation-only selection is replaced before capture, never inside it.
+
+## Recordings without speaker labels
+
+Speaker separation is an optional participant of this pipeline. A new recording with labels off
+streams too, when the selected model, language and source topology can stream on this Mac, iPhone
+or iPad; otherwise it keeps recognition after Stop. The same capture, transport, ASR windows,
+privacy admission and Stop sequence run. In place of the diarizer, one session accepts every
+sample at once, reports the processed watermark equal to the accepted samples and no voices, so
+no word waits for attribution and no identity is created. No speaker model or voice encoder is
+located, validated, downloaded or loaded, and idle preparation keeps only the speech model ready.
+The attempt's identity keeps its own transcript-only speaker fingerprint. Sessions saved before
+this behavior stored no mode and still decode, retry and resume as `afterRecording`.
+
+Required-resource setup on iPhone and iPad checks and downloads speaker models only while
+speaker labels are on.
+
+The first attempt is pinned to the recording model. A later attempt, including recovery after an
+interruption, follows the current model selection when that selection can stream. Otherwise it
+keeps the recording model, as a recording with labels does. Neither choice blocks a retry in a
+language the chosen model lacks: the replacement rule above applies to these recordings too.
 
 ## Why continuous speaker state
 

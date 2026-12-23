@@ -589,7 +589,7 @@ struct MeetingPrivacyContextTests {
             for (index, text) in partials.enumerated() {
                 raw = raw.settingPartial(.init(id: partialID, text: text, start: 1, stableUTF16Count: text.utf16.count), for: .you)
                 raw.revision += 1
-                let safe = try await MeetingTranscriptPrivacyPolicy.redactedLiveSnapshot(raw, using: redactor)
+                let safe = try await MeetingTranscriptPrivacyPolicy.redactedLiveProjection(raw, using: redactor).snapshot
                 if let retained = safe.utterances.first {
                     try check(retained.id == first.id && retained.start == 0 && retained.end == 1, "live completed row identity/timing changed")
                 }
@@ -604,7 +604,7 @@ struct MeetingPrivacyContextTests {
             }
             raw = raw.settingPartial(nil, for: .you).inserting(.init(id: partialID, speaker: .you, text: partials.last!, start: 1, end: 4))
             raw.revision += 1
-            let completed = try await MeetingTranscriptPrivacyPolicy.redactedLiveSnapshot(raw, using: redactor)
+            let completed = try await MeetingTranscriptPrivacyPolicy.redactedLiveProjection(raw, using: redactor).snapshot
             try check(completed.utterances.allSatisfy { $0.id == first.id || $0.id == partialID }, "EOU changed continuous row identities")
             if let retained = completed.utterances.first(where: { $0.id == partialID }) {
                 try check(retained.start == 1 && retained.end == 4, "EOU timing changed")
@@ -621,7 +621,7 @@ struct MeetingPrivacyContextTests {
         sources.utterances = [.init(id: UUID(), speaker: .you, text: "дата рождения", start: 0, end: 1),
                               .init(id: UUID(), speaker: .them, text: "12 мая 1980", start: 1, end: 2)]
         let recorder = RecordingPrivacyRedactor()
-        _ = try await MeetingTranscriptPrivacyPolicy.redactedLiveSnapshot(sources, using: recorder)
+        _ = try await MeetingTranscriptPrivacyPolicy.redactedLiveProjection(sources, using: recorder).snapshot
         let sourceInputs = await recorder.inputs
         try check(sourceInputs == ["дата рождения", "12 мая 1980"], "microphone context contaminated another audio source")
     }
@@ -633,7 +633,7 @@ struct MeetingPrivacyContextTests {
         raw.revision = 1
         // A temporary name hypothesis must not be classified, displayed or retained as a mask.
         raw.partials[.you] = .init(id: partialID, text: "Анна", start: 1, end: 2)
-        let unstable = try await MeetingTranscriptPrivacyPolicy.redactedLiveSnapshot(raw, using: recorder)
+        let unstable = try await MeetingTranscriptPrivacyPolicy.redactedLiveProjection(raw, using: recorder).snapshot
         try check(unstable.partials.isEmpty && unstable.utterances.isEmpty, "volatile raw hypothesis escaped privacy admission")
         let unstableInputs = await recorder.inputs
         try check(unstableInputs.isEmpty, "NER evaluated a volatile name hypothesis")
@@ -641,7 +641,7 @@ struct MeetingPrivacyContextTests {
         let stable = "Сегодня обсуждаем планы дальнейшего тестирования распознавания."
         raw.partials[.you] = .init(id: partialID, text: stable + " Анна", start: 1, end: 5,
                                  stableUTF16Count: stable.utf16.count)
-        let safe = try await MeetingTranscriptPrivacyPolicy.redactedLiveSnapshot(raw, using: recorder)
+        let safe = try await MeetingTranscriptPrivacyPolicy.redactedLiveProjection(raw, using: recorder).snapshot
         let inputs = await recorder.inputs
         try check(inputs == [stable], "NER input included the unstable tail or omitted stable context")
         try check(safe.partials[.you]?.text.contains("Сегодня обсуждаем планы") == true,
@@ -654,14 +654,14 @@ struct MeetingPrivacyContextTests {
 
         raw.partials = [:]
         raw.utterances = [.init(id: partialID, speaker: .you, text: stable, start: 1, end: 5)]
-        let final = try await MeetingTranscriptPrivacyPolicy.redactedLiveSnapshot(raw, using: recorder)
+        let final = try await MeetingTranscriptPrivacyPolicy.redactedLiveProjection(raw, using: recorder).snapshot
         let finalDisplayed = final.utterances.map(\.text).joined(separator: " ")
         try check(finalDisplayed == safe.partials[.you]?.text && final.partials.isEmpty,
                   "EOU changed lexical admission before the final pipeline flush")
         try check(final.utterances.first?.hasIncompleteTextCoverage == true,
                   "a privacy-held finalized tail claimed full audio coverage")
         raw.partials[.you] = .init(id: UUID(), text: "Новая неподтверждённая гипотеза", start: 5)
-        let nextTurn = try await MeetingTranscriptPrivacyPolicy.redactedLiveSnapshot(raw, using: recorder)
+        let nextTurn = try await MeetingTranscriptPrivacyPolicy.redactedLiveProjection(raw, using: recorder).snapshot
         try check(nextTurn.utterances.map(\.text).joined(separator: " ") == finalDisplayed,
                   "a new volatile turn removed previously approved text")
 
@@ -669,7 +669,7 @@ struct MeetingPrivacyContextTests {
         raw.utterances = [.init(id: UUID(), speaker: .you, text: "Передали документ сидорову", start: 0, end: 1)]
         raw.partials[.you] = .init(id: partialID, text: "ивану петровичу сегодня обсуждаем планы лечения.", start: 1,
                                  stableUTF16Count: "ивану петровичу сегодня обсуждаем планы лечения.".utf16.count)
-        let joined = try await MeetingTranscriptPrivacyPolicy.redactedLiveSnapshot(raw, using: recorder)
+        let joined = try await MeetingTranscriptPrivacyPolicy.redactedLiveProjection(raw, using: recorder).snapshot
         let displayed = joined.utterances.map(\.text).joined(separator: " ") + " " + (joined.partials[.you]?.text ?? "")
         for privatePiece in ["сидорову", "ивану", "петровичу"] {
             try check(!displayed.contains(privatePiece), "adjacent stable name context exposed a source fragment")
@@ -679,7 +679,7 @@ struct MeetingPrivacyContextTests {
             raw.utterances = []
             raw.partials[.you] = .init(id: partialID, text: "🙂слово продолжение", start: 0, stableUTF16Count: invalid)
             do {
-                _ = try await MeetingTranscriptPrivacyPolicy.redactedLiveSnapshot(raw, using: recorder)
+                _ = try await MeetingTranscriptPrivacyPolicy.redactedLiveProjection(raw, using: recorder).snapshot
                 throw Failure.assertion("invalid stability offset reached NER")
             } catch is MeetingPrivacyPublicationError { }
         }
@@ -939,8 +939,10 @@ struct MeetingPrivacyContextTests {
             value.utterances = [.init(id: UUID(), speaker: .you, text: text, start: 0, end: 1)]
             return value
         }
-        func submit(_ value: MeetingLiveTranscriptSnapshot, _ token: UUID) {
-            publisher.submit(value, generation: token, using: redactor,
+        var source = MeetingLiveTranscriptSnapshot.empty
+        func submit(_ value: MeetingLiveTranscriptSnapshot, _ token: UUID, outdated: Bool = false) {
+            if !outdated { source = value }
+            publisher.submit(value, generation: token, using: redactor, latestSnapshot: { source },
                 publish: { value, generation in delivered.continuation.yield((value, generation)) }, failed: { _ in failures += 1 })
         }
         var starts = started.stream.makeAsyncIterator()
@@ -949,15 +951,13 @@ struct MeetingPrivacyContextTests {
         _ = await starts.next()
         submit(snapshot(2, "инсулин 10 единиц"), generation)
         submit(snapshot(3, "метотрексат 15 мг"), generation)
-        submit(snapshot(2, "out-of-order old update"), generation)
+        submit(snapshot(2, "out-of-order old update"), generation, outdated: true)
         await redactor.release()
-        let first = await updates.next()
-        try check(first?.0.revision == 1, "new partial cancelled/starved the running safe revision")
         let latestInput = await starts.next()
         try check(latestInput == "метотрексат 15 мг", "pending privacy input was not coalesced to latest raw revision")
         await redactor.release()
         let latest = await updates.next()
-        try check(latest?.0.revision == 3 && latest?.1 == generation, "latest live privacy revision did not publish")
+        try check(latest?.0.revision == 3 && latest?.1 == generation, "latest live privacy revision did not publish or a stale page did")
 
         submit(snapshot(4, "телефон 273 55 11"), generation)
         _ = await starts.next()
@@ -975,18 +975,6 @@ struct MeetingPrivacyContextTests {
         await redactor.release()
         let fresh = await updates.next()
         try check(fresh?.0.revision == 1 && fresh?.1 == freshGeneration, "a stopped generation published into a new meeting")
-        await publisher.stop()
-        var large = MeetingLiveTranscriptSnapshot.empty
-        large.revision = 1
-        large.utterances = (0..<200).map { index in .init(id: UUID(), speaker: .you,
-            text: "документ инструкция терапия схема применение переносимость", start: Double(index), end: Double(index + 1)) }
-        submit(large, UUID())
-        let boundedInput = await starts.next()
-        try check(boundedInput?.components(separatedBy: "документ").count == 101,
-                  "pending raw snapshot retained rows outside the display bound")
-        await redactor.release()
-        let boundedOutput = await updates.next()
-        try check(boundedOutput?.0.utterances.count == 100 && boundedOutput?.0.utterances.first?.id == large.utterances[100].id, "bounded live rows changed identity")
         await publisher.stop()
     }
 

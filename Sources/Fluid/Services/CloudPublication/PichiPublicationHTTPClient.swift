@@ -9,14 +9,6 @@ nonisolated protocol PichiPublicationHTTPPerforming: Sendable {
     func shutdown() async
 }
 
-/// No mutable policy or credentials. Redirects, including same-origin redirects, are refused.
-private nonisolated final class PichiPublicationRedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-
 /// Created only by an explicitly configured composition. It owns one ephemeral session and
 /// joins its own requests on shutdown. The durable worker owns all retry scheduling.
 actor PichiPublicationHTTPClient: PichiPublicationHTTPPerforming {
@@ -34,7 +26,7 @@ actor PichiPublicationHTTPClient: PichiPublicationHTTPPerforming {
         policy.urlCredentialStorage = nil; policy.urlCache = nil
         policy.requestCachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         policy.timeoutIntervalForRequest = 20; policy.timeoutIntervalForResource = 30
-        self.session = URLSession(configuration: policy, delegate: PichiPublicationRedirectPolicy(), delegateQueue: nil)
+        self.session = URLSession(configuration: policy, delegate: RedirectRefusal(), delegateQueue: nil)
     }
 
     func perform(_ request: URLRequest) async throws -> PichiPublicationHTTPResponse {

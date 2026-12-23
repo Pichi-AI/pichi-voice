@@ -3,14 +3,6 @@ import Foundation
 
 /// Direct typed batch ingestion avoids SDK autocapture, session replay and
 /// automatic device/person properties. Redirects never receive a batch/token.
-final nonisolated class AnalyticsRedirectPolicy: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    func urlSession(_ session: URLSession, task: URLSessionTask,
-                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-
 nonisolated enum AnalyticsUploadTransport {
     private static let approvedPropertyKeys: Set<String> = {
         var keys: Set<String> = [
@@ -42,7 +34,7 @@ nonisolated enum AnalyticsUploadTransport {
     static let surveyPropertyKeys: Set<String> = [
         "$survey_id", "$survey_response", "$survey_response_1", "$survey_submission_id", "$survey_completed",
     ]
-    static let redirectPolicy = AnalyticsRedirectPolicy()
+    static let redirectPolicy = RedirectRefusal()
     static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil

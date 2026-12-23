@@ -114,7 +114,8 @@ struct MobileSettingsRoot: View {
             .navigationDestination(for: MobileSettingsDestination.self) { destination in
                 if destination == .account {
                     MobileAccountSettings(session: accountSession, interaction: accountInteraction,
-                        cloudPublication: cloudPublication, cloudInteraction: cloudInteraction)
+                        cloudPublication: cloudPublication, cloudInteraction: cloudInteraction,
+                        privacyActivation: privacyActivation)
                 } else if destination == .licenses {
                     MobileLicensesSettings()
                 } else if !privateProfile.isPrivateDataVisible {
@@ -284,14 +285,15 @@ struct MobileRecordingSettings: View {
         (PichiMeetingProviderFactory.registeredLanguageCodes(for: settings.selectedSpeechModel.rawValue) ?? []).sorted()
     }
 
+    static func disconnectedMicrophone(saved: String, connected: [MeetingMicrophoneIdentity]) -> String? {
+        saved.isEmpty || connected.contains { ($0.coreAudioUID ?? $0.captureDeviceID) == saved } ? nil : saved
+    }
+
     /// The saved language when the selected model supports it, otherwise the model's default.
     private static func effectiveLanguageCode(settings: SettingsStore) -> String {
         settings.meetingRecordingDefaults.languageCode.flatMap { supportedLanguages(settings: settings).contains($0) ? $0 : nil }
             ?? PichiMeetingProviderFactory.defaultLanguageCode(for: settings.selectedSpeechModel.rawValue) ?? "auto"
     }
-
-    /// The next recording's language as its picker shows it.
-    static func languageTitle(settings: SettingsStore) -> String { languageName(effectiveLanguageCode(settings: settings)) }
 
     /// Language names start with a capital letter, like the interface language on the root.
     private static func languageName(_ code: String) -> String {
@@ -307,6 +309,10 @@ struct MobileRecordingSettings: View {
                     Text(AppLocalization.text("System Default")).tag("")
                     ForEach(microphones, id: \.captureDeviceID) { microphone in
                         Text(microphone.displayName).tag(microphone.coreAudioUID ?? microphone.captureDeviceID)
+                    }
+                    // The saved choice stays until the person changes it, so the row says why Start fails.
+                    if let missing = Self.disconnectedMicrophone(saved: selectedMicrophone.wrappedValue, connected: microphones) {
+                        Text(AppLocalization.text("Microphone unavailable")).tag(missing)
                     }
                 }.accessibilityIdentifier("recording.microphone")
                 Picker(AppLocalization.text("Transcript language"), selection: selectedLanguage) {
@@ -385,7 +391,8 @@ private struct MobileVoiceEngineSettings: View {
                     }
                 }
             }
-            .task { await refresh() }.accessibilityIdentifier("settings.models.detail")
+            // A download can end after its page was closed and opened again.
+            .task(id: asr.downloadingModelId) { await refresh() }.accessibilityIdentifier("settings.models.detail")
     }
 
     private func summary(of model: SettingsStore.SpeechModel) -> some View {
@@ -498,13 +505,15 @@ private struct MobilePrivacySettings: View {
     var cloudInteraction: MobileCloudInteraction?
     @ObservedObject private var settings = SettingsStore.shared
     @State private var dictionaryEdit: MobileSensitiveDictionaryEdit?
+    @State private var audioOverride: MobileAudioStorageOverride?
     @ObservedObject private var privateProfile = PrivateProfileService.shared
 
     var body: some View {
         ScrollViewReader { proxy in
         Form {
             Section {
-                MobileAudioPrivacyControls(asFormRows: true)
+                MobileAudioPrivacyControls(asFormRows: true, cloudPublication: cloudPublication)
+                // The retention period also governs audio saved earlier, so it stays reachable.
                 if settings.meetingSaveAudio {
                     Picker(AppLocalization.text("Keep recordings"), selection: $settings.meetingAudioRetentionPolicy) {
                         ForEach(MeetingAudioRetentionPolicy.allCases, id: \.rawValue) { policy in
@@ -515,7 +524,12 @@ private struct MobilePrivacySettings: View {
             } header: {
                 Text(AppLocalization.text("Audio storage"))
             } footer: {
-                if settings.meetingSaveAudio {
+                if let audioOverride {
+                    MobileSettingsFooter(settings.meetingSaveAudio
+                        ? [audioOverride.explanation, AppLocalization.text("The retention period also applies to past recordings. Transcripts are always kept.")]
+                            .joined(separator: " ")
+                        : audioOverride.explanation)
+                } else if settings.meetingSaveAudio {
                     MobileSettingsFooter(AppLocalization.text("The retention period also applies to past recordings. Transcripts are always kept."),
                         MobileAudioPrivacyControls.retainedAudioExplanation(maskSavedVoices: settings.meetingMaskSavedVoices))
                 } else {
@@ -543,6 +557,7 @@ private struct MobilePrivacySettings: View {
                 MobileSettingsFooter(AppLocalization.text("recording.settings.scope"))
             }
         }.mobileSettingsPage().navigationTitle(AppLocalization.text("Privacy")).accessibilityIdentifier("settings.privacy.detail")
+            .trackingAudioStorageOverride($audioOverride, publication: cloudPublication, settings: settings)
             .onReceive(NotificationCenter.default.publisher(for: SettingsStore.privateProfileWillChange)) { _ in
                 dictionaryEdit = nil
             }

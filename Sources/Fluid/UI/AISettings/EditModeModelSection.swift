@@ -7,6 +7,7 @@ struct EditModeLocalModelRow: View {
     @Environment(\.theme) private var theme
     @ObservedObject private var controller = EditModeModelController.shared
     @State private var profile = PrivateProfileStorage.current
+    @State private var pendingDeletion: ModelDeletionRequest?
 
     var body: some View {
         if let model = self.controller.model {
@@ -30,6 +31,7 @@ struct EditModeLocalModelRow: View {
                 guard PrivateProfileStorage.isReadable(self.profile) else { return }
                 await self.controller.refresh()
             }
+            .confirmsModelDeletion(self.$pendingDeletion)
         }
     }
 
@@ -69,8 +71,10 @@ struct EditModeLocalModelRow: View {
                 .fluidGlassAction()
         } else if self.controller.installed {
             Button("Remove") {
-                guard PrivateProfileStorage.isReadable(self.profile) else { return }
-                self.controller.remove()
+                self.pendingDeletion = ModelDeletionRequest(modelName: ModelDisplayName.forID(model.id)) {
+                    guard PrivateProfileStorage.isReadable(self.profile) else { return }
+                    self.controller.remove()
+                }
             }
                 .fluidGlassAction()
                 .disabled(self.controller.removing)
@@ -115,7 +119,7 @@ struct EditModeScreenContextSettings: View {
                 }
                 Toggle("Read my screen", isOn: self.enabledBinding)
                     .labelsHidden()
-                    .toggleStyle(.switch)
+                    .fluidSwitch()
             }
         }
         .task { await self.permission.refresh() }

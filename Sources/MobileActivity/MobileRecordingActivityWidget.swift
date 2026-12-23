@@ -21,6 +21,7 @@ struct MobileRecordingActivityWidget: Widget {
         } dynamicIsland: { context in
             let attributes = context.attributes
             let isStale = context.isStale
+            let isPaused = context.state.isPaused == true
             // The Dynamic Island is always drawn on black, so it uses the dark appearance accent.
             let accent = attributes.accentDark.color
             return DynamicIsland {
@@ -36,7 +37,7 @@ struct MobileRecordingActivityWidget: Widget {
                         .lineLimit(1)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    if !isStale {
+                    if !isStale, !isPaused {
                         MobileActivityElapsedTimer(startedAt: context.state.startedAt)
                             .font(.system(.title3, design: attributes.titleDesign.font).weight(.semibold))
                             .foregroundStyle(accent)
@@ -46,15 +47,16 @@ struct MobileRecordingActivityWidget: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    MobileActivityStatusLine(attributes: attributes, accent: accent, isStale: isStale, alignment: .center)
+                    MobileActivityStatusLine(attributes: attributes, accent: accent, isStale: isStale, isPaused: isPaused,
+                                             alignment: .center)
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.horizontal, 12)
                 }
             } compactLeading: {
                 MobileActivityBrandMark(asset: attributes.markAsset, color: accent, size: 20)
             } compactTrailing: {
-                if isStale {
-                    MobileActivityStatusSymbol(isStale: true)
+                if isStale || isPaused {
+                    MobileActivityStatusSymbol(isStale: isStale, isPaused: isPaused)
                         .font(.system(.subheadline).weight(.semibold))
                         .foregroundStyle(.secondary)
                 } else {
@@ -93,7 +95,7 @@ private struct MobileRecordingLockScreenView: View {
                         .font(.system(.headline, design: self.attributes.bodyDesign.font))
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if !self.isStale {
+                    if !self.isStale, self.state.isPaused != true {
                         MobileActivityElapsedTimer(startedAt: self.state.startedAt)
                             .font(.system(.title2, design: self.attributes.titleDesign.font).weight(.bold))
                             .foregroundStyle(accent)
@@ -101,7 +103,8 @@ private struct MobileRecordingLockScreenView: View {
                             .frame(maxWidth: 120, alignment: .trailing)
                     }
                 }
-                MobileActivityStatusLine(attributes: self.attributes, accent: accent, isStale: self.isStale, alignment: .leading)
+                MobileActivityStatusLine(attributes: self.attributes, accent: accent, isStale: self.isStale,
+                                         isPaused: self.state.isPaused == true, alignment: .leading)
             }
         }
         .padding(16)
@@ -114,14 +117,16 @@ private struct MobileActivityStatusLine: View {
     let attributes: MobileRecordingActivityAttributes
     let accent: Color
     let isStale: Bool
+    let isPaused: Bool
     let alignment: HorizontalAlignment
 
     var body: some View {
         VStack(alignment: self.alignment, spacing: 2) {
             Label {
-                Text(verbatim: self.isStale ? self.attributes.interruptedStatus : self.attributes.liveStatus)
+                Text(verbatim: self.isStale ? self.attributes.interruptedStatus
+                    : self.isPaused ? self.attributes.pausedStatus ?? self.attributes.liveStatus : self.attributes.liveStatus)
             } icon: {
-                MobileActivityStatusSymbol(isStale: self.isStale)
+                MobileActivityStatusSymbol(isStale: self.isStale, isPaused: self.isPaused)
             }
             .font(.system(.subheadline, design: self.attributes.bodyDesign.font).weight(.medium))
             .foregroundStyle(self.isStale ? AnyShapeStyle(.secondary) : AnyShapeStyle(self.accent))
@@ -136,12 +141,13 @@ private struct MobileActivityStatusLine: View {
     }
 }
 
-/// The app's recording symbol, or a notice symbol once the recording cannot be live.
+/// The app's recording symbol, a pause symbol, or a notice symbol once the recording cannot be live.
 private struct MobileActivityStatusSymbol: View {
     let isStale: Bool
+    let isPaused: Bool
 
     var body: some View {
-        Image(systemName: self.isStale ? "exclamationmark.circle" : "record.circle")
+        Image(systemName: self.isStale ? "exclamationmark.circle" : self.isPaused ? "pause.circle" : "record.circle")
     }
 }
 

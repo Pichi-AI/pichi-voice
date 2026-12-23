@@ -243,6 +243,32 @@
         check(MeetingRecordingSourcePromptController.shared.shortcutRequests == sourceRequests + 1 && AppServices.shared.starts == starts,
               "A fresh B menu Start reaches source selection before admitting capture")
         while queuedStart.meetingStartRequested { await Task.yield() }
+        let processing = MenuBarFeedbackProbe(), transcribing = MeetingSessionCoordinator()
+        processing.meetingCoordinator = transcribing
+        processing.meetingMenuPresentation.activity = .processing
+        check(processing.canStartMeetingRecording, "The menu offers the next recording while a meeting is transcribed")
+        transcribing.canStartNewRecording = false
+        check(!processing.canStartMeetingRecording, "A transcription that cannot make room keeps the menu closed")
+        processing.meetingMenuPresentation.activity = .stopping
+        transcribing.canStartNewRecording = true
+        check(!processing.canStartMeetingRecording, "The microphone is still closing")
+        let putAside = UUID()
+        transcribing.state = .interrupted(putAside)
+        processing.configure(meetingCoordinator: transcribing)
+        check(processing.meetingMenuPresentation.activity == .interrupted, "A real interruption asks for attention")
+        transcribing.waitingProcessing = [putAside]
+        processing.configure(meetingCoordinator: transcribing)
+        check(processing.meetingMenuPresentation.activity == .processing, "A put-aside transcription is still being finished")
+        let following = MenuBarFeedbackProbe(), repeated = MeetingSessionCoordinator()
+        repeated.waitingProcessing = [putAside]
+        repeated.state = .completed(putAside)
+        following.configure(meetingCoordinator: repeated)
+        await drainMenuQueue()
+        check(following.meetingMenuPresentation.activity == .processing, "A put-aside repeated transcription is not ready yet")
+        repeated.waitingProcessing = []
+        await drainMenuQueue()
+        check(following.meetingMenuPresentation.activity == .completed && repeated.state == .completed(putAside),
+              "The menu follows the queue without a new meeting state")
         PrivateProfileStorage.conceal(generation: UUID())
         NotificationCenter.default.post(name: PrivateProfileService.willConceal, object: nil)
         await drainMenuQueue()

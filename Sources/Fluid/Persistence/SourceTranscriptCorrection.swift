@@ -1,5 +1,3 @@
-import AppKit
-import Combine
 import Foundation
 
 /// Projects explicit source edits through the formatter's token alignment. Original

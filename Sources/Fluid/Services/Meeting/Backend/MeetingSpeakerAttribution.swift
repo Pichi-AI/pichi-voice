@@ -10,6 +10,11 @@ nonisolated struct MeetingSpeakerAttributionPolicy: Codable, Equatable, Sendable
     static let standard = Self(enableProvisionalSpeakerIdentities: true, enableStableSpeakerOpening: true,
                                enableCompleteReadingAssignment: true, enableIncomingGapReading: true,
                                enableTokenEmissionContext: true)
+    /// Recognition without speaker labels assigns nobody: no identity of any kind is minted
+    /// and no publication waits for attribution context.
+    static let withoutSpeakers = Self(enableNeighborResolution: false, enableSameSpeakerPauseResolution: false,
+                                      enableBriefInterruption: false, enableMainSpeakerContinuation: false,
+                                      enableVoicedSpeakerAdmission: false)
 
     let schemaVersion: Int
     /// Arithmetic slack only. It never expands intervals or creates positive overlap.
@@ -615,8 +620,8 @@ nonisolated enum MeetingSpeakerAttribution {
 
     /// Unioned intervals are disjoint and ordered by both start and end. Every cue path needs
     /// only one lower-bound search, independent of how many earlier coverage gaps exist.
-    private struct ContextBarrierIndex {
-        let intervals: [Interval]
+    struct ContextBarrierIndex {
+        let intervals: [MeetingSpeakerAttributionInterval]
 
         func intersects(start: Double, end: Double) -> Bool {
             var low = 0, high = self.intervals.count

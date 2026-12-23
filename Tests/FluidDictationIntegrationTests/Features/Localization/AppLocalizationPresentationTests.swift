@@ -18,6 +18,27 @@ final class AppLocalizationPresentationTests: XCTestCase {
         }
     }
 
+    /// These keys are built from raw values, so the scan for literal keys cannot see them.
+    func testEveryAccountAndCloudStateHasCatalogText() {
+        let errors: [AccountError] = [.unconfigured, .isolationRequired, .busy, .cancelled, .invalidCallback,
+            .invalidState, .invalidToken, .invalidAccount, .invalidConfiguration, .invalidResponse,
+            .credentialsUnavailable, .networkUnavailable, .reauthenticationRequired, .permissionDenied,
+            .workspaceUnavailable, .staleOperation, .revocationUnavailable, .previousAccountReturned,
+            .captchaRequired, .browserLoginRequired, .rateLimited, .credentialsRejected]
+        let availability: [PichiCloudPublicationAvailability] = [.unconfigured, .signedOut, .profileUnavailable,
+            .ready, .pausing, .paused, .protectedDataUnavailable, .transportUnavailable, .storageUnavailable]
+        var keys = errors.map { "account.error.\($0.rawValue)" }
+        keys += availability.map { "cloud.availability.\($0.rawValue)" }
+        keys += PichiPublicationPauseReason.allCases.map { "cloud.pause.\($0.rawValue)" }
+        keys += PichiPublicationWithholdingReason.allCases.map { "cloud.withheld.\($0.rawValue)" }
+        keys += PichiPublicationAnalysisState.allCases.map { "cloud.analysis.\($0.rawValue)" }
+        for key in keys {
+            for language in [PichiInterfaceLanguage.english, .russian] {
+                XCTAssertNotEqual(AppLocalization.text(key, language: language, bundle: .main), key)
+            }
+        }
+    }
+
     func testStoredCapacityUsesThePresentationLocaleWithoutRepeatingTheStorageProbe() throws {
         try self.withLocalizedBundle { bundle in
             let capacity: Int64 = 1_500_000_000

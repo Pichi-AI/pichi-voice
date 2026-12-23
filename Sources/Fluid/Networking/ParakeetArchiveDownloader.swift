@@ -9,7 +9,7 @@ nonisolated enum ParakeetArchiveDownloader {
     typealias StageValidator = @Sendable (URL) async throws -> Void
     private static let publicationLock = NSLock()
 
-    private struct InstallationIO: Sendable {
+    private struct InstallationIO {
         let transport: Transport?
         let capacityReader: CapacityReader?
         let revisionWriter: RevisionWriter
@@ -27,6 +27,7 @@ nonisolated enum ParakeetArchiveDownloader {
         case targetChanged
         case capacityUnavailable
         case insufficientSpace(required: Int64, available: Int64)
+        case insufficientSpaceForFirstDownload
         case replacementCleanupFailed(installed: URL, retainedOld: URL)
         case updateFailedWithCleanup(reason: String, installed: URL, temporaryFiles: URL)
 
@@ -41,6 +42,7 @@ nonisolated enum ParakeetArchiveDownloader {
             case let .cleanupFailed(url): return AppLocalization.format("Voice model temporary files could not be removed: %@", String(describing: url.path))
             case .capacityUnavailable: return AppLocalization.text("Available disk space could not be checked. Your installed model was kept. Please try again.")
             case .insufficientSpace: return AppLocalization.text("There is not enough free disk space to safely update this voice model. Free some space and try again. Your installed model was kept.")
+            case .insufficientSpaceForFirstDownload: return AppLocalization.text("There is not enough free disk space to download this voice model. Free some space and try again.")
             case .targetChanged: return AppLocalization.text("The installed voice model changed during this update. Its files were preserved. Please try again.")
             case let .replacementCleanupFailed(installed, retainedOld): return AppLocalization.format("The updated voice model is installed at %@, but its old files could not be removed: %@", String(describing: installed.path), String(describing: retainedOld.path))
             case let .updateFailedWithCleanup(reason, installed, temporaryFiles):
@@ -137,7 +139,11 @@ nonisolated enum ParakeetArchiveDownloader {
             throw DownloadError.capacityUnavailable
         }
         guard available >= 0 else { throw DownloadError.capacityUnavailable }
-        guard available >= required else { throw DownloadError.insufficientSpace(required: required, available: available) }
+        guard available >= required else {
+            // Only an update has an installed model to keep.
+            throw original == nil ? DownloadError.insufficientSpaceForFirstDownload
+                : DownloadError.insufficientSpace(required: required, available: available)
+        }
         try Task.checkCancellation()
         let stage = modelsDirectory.appendingPathComponent(".\(descriptor.folderName)-\(UUID().uuidString).staging", isDirectory: true)
         try manager.createDirectory(at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])

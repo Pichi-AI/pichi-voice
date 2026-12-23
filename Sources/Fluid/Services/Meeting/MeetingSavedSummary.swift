@@ -30,9 +30,10 @@ nonisolated struct MeetingSavedSummary: Codable {
     var providerID: String?
     var providerName: String?
     var configurationHash: String?
-    var promptVersion: Int?
+    /// New summaries record the current prompt contract. A file written without one decodes as nil.
+    var promptVersion: Int? = MeetingSummaryInput.currentPromptVersion
     var generatedAt: Date?
-    /// Set for custom-prompt summaries, so an edited prompt does not show an older result.
+    /// The custom prompt a summary was written with, kept as a record.
     var promptHash: String?
     /// Display name of an on-device model, whose ID is not meant to be read.
     var modelName: String?
@@ -42,22 +43,22 @@ nonisolated struct MeetingSavedSummary: Codable {
     /// Summaries saved before providers were recorded came from the earlier on-device
     /// model, which was withdrawn for accuracy; they stay hidden. Older input/prompt
     /// contracts also require regeneration; their stored text is not deleted.
-    func isCurrent(transcriptHash: String, promptHash: String?) -> Bool {
+    var isShown: Bool {
         self.providerID != nil && self.promptVersion == MeetingSummaryInput.currentPromptVersion
-            && self.transcriptHash == transcriptHash && self.promptHash == promptHash
     }
 
-    func isCurrent(session: MeetingSession, promptHash: String?) -> Bool {
-        let hash: String
+    /// The transcript or speaker names changed since this summary was written. It is still shown, with a warning.
+    func isOutdated(for session: MeetingSession) -> Bool {
+        let hash: String?
         switch self.transcriptHashVersion {
         case nil:
             hash = MeetingSummaryInput.fingerprint(MeetingSummaryInput.transcript(for: session))
         case Self.currentTranscriptHashVersion:
             hash = MeetingSummaryInput.contentFingerprint(for: session)
         default:
-            return false
+            hash = nil
         }
-        return self.isCurrent(transcriptHash: hash, promptHash: promptHash)
+        return hash != self.transcriptHash
     }
 
     /// Upgrade before saving a rename, while the original title can still verify old files.

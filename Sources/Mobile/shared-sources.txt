@@ -28,6 +28,7 @@ Sources/Fluid/Networking/CompactSpeechModelArchiveTransport.swift
 Sources/Fluid/Networking/ModelDownloader.swift
 Sources/Fluid/Networking/ParakeetArchiveDownloader.swift
 Sources/Fluid/Networking/ParakeetArchiveInstaller.swift
+Sources/Fluid/Networking/RedirectRefusal.swift
 Sources/Fluid/Persistence/SettingsStore+MeetingRecordingPreferences.swift
 Sources/Fluid/Persistence/SettingsStore+NemotronLanguage.swift
 Sources/Fluid/Persistence/SettingsStore+PichiKeys.swift
@@ -80,7 +81,6 @@ Sources/Fluid/Services/Meeting/Backend/MeetingLegacyCompatibilityBackend.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingModelInstaller.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingNemotronCompiledModelOwner.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingFast32NemotronDiarizer.swift
-Sources/Fluid/Services/Meeting/Backend/MeetingCoreMLComputeDiagnostics.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingResumableNemotronDiarizerSession.swift
 Sources/Fluid/Services/Meeting/Backend/Nemotron3/Nemotron3Diarizer.swift
 Sources/Fluid/Services/Meeting/Backend/Nemotron3/Nemotron3Models.swift
@@ -104,6 +104,11 @@ Sources/Fluid/Services/Meeting/Backend/MeetingTranscriptAssembler.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingTranscriptionBackend.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingTranscriptionBackendRegistry.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingUnitEchoVerdictProvider.swift
+Sources/Fluid/Services/Meeting/Calendar/MeetingCalendarEventMatcher.swift
+Sources/Fluid/Services/Meeting/Calendar/MeetingCalendarModels.swift
+Sources/Fluid/Services/Meeting/Calendar/MeetingCalendarProvider.swift
+Sources/Fluid/Services/Meeting/Calendar/MeetingCalendarSpeakerNamer.swift
+Sources/Fluid/Services/Meeting/Calendar/MeetingCallLink.swift
 Sources/Fluid/Services/Meeting/LiveTranscription/MeetingLiveBoundedQueue.swift
 Sources/Fluid/Services/Meeting/LiveTranscription/MeetingLiveModels.swift
 Sources/Fluid/Services/Meeting/LiveTranscription/MeetingRecordingClock.swift
@@ -131,6 +136,7 @@ Sources/Fluid/Services/Meeting/MeetingMicrophonePCMNormalizer.swift
 Sources/Fluid/Services/Meeting/MeetingModelResidencyCoordinator.swift
 Sources/Fluid/Services/Meeting/MeetingIdlePreparedResource.swift
 Sources/Fluid/Services/Meeting/MeetingLocationService.swift
+Sources/Fluid/Services/Meeting/MeetingListSearch.swift
 Sources/Fluid/Services/Meeting/MeetingModels.swift
 Sources/Fluid/Services/Meeting/MeetingPCMStoragePolicy.swift
 Sources/Fluid/Services/Meeting/MeetingPCMTranscriptBatch.swift
@@ -159,10 +165,12 @@ Sources/Fluid/Services/Meeting/MeetingSpeechActivityDetector.swift
 Sources/Fluid/Services/Meeting/MeetingTranscriptExporter.swift
 Sources/Fluid/Services/Meeting/MeetingTranscriptPrivacyPolicy.swift
 Sources/Fluid/Services/Meeting/MeetingTranscriptReadingParagraphs.swift
+Sources/Fluid/Services/Meeting/MeetingWaitingProcessing.swift
 Sources/Fluid/Services/Meeting/MeetingVPIOAcousticMetrics.swift
 Sources/Fluid/Services/Meeting/MeetingVPIOAcousticStimulus.swift
 Sources/Fluid/Services/Meeting/PichiMeetingProviderFactory.swift
 Sources/Fluid/Services/Meeting/Platform/IOSMeetingCaptureEngine.swift
+Sources/Fluid/Services/Meeting/Platform/IOSMeetingCaptureRecovery.swift
 Sources/Fluid/Services/Meeting/Platform/IOSMeetingDebugFileInput.swift
 Sources/Fluid/Services/Meeting/Platform/MeetingCapturePCMTransport.swift
 Sources/Fluid/Services/Meeting/Platform/MeetingMemoryAudioArchive.swift

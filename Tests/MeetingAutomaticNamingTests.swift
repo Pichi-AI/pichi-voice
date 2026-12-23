@@ -254,7 +254,7 @@ extension MeetingSessionStoreCheckpointTests {
         let loaded = try await store.loadTranscript(id: original.id)!
         check(loaded.automaticTitle?.previousTitle == original.title, "History upgrades default titles using the ordinary store read")
         let summary = try decoder.decode(MeetingSavedSummary.self, from: Data(contentsOf: summaryURL))
-        check(summary.isCurrent(session: loaded, promptHash: nil), "A title migration preserves a valid legacy saved summary")
+        check(summary.isShown && !summary.isOutdated(for: loaded), "A title migration preserves a valid legacy saved summary")
         let manifestURL = directory.appendingPathComponent("session.json")
         let firstBytes = try Data(contentsOf: manifestURL)
         let again = try await store.loadTranscript(id: original.id)

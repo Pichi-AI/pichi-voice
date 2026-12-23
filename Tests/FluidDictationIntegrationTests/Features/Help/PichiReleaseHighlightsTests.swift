@@ -143,6 +143,21 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         }
     }
 
+    func testMeetingPageCardsKeepTheirPlacesInBothLanguages() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v0.7.0", withExtension: "md"))
+        let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
+                                                             displayVersion: "0.7.0", tag: "v0.7.0"))
+        for language in ["en", "ru"] {
+            let cards = release.features(for: Locale(identifier: language))
+            XCTAssertEqual(cards.map(\.preview), [.meetingSearch, .meetingNotes, .calendarNames])
+            XCTAssertEqual(cards.map(\.destination), [.meetings, .meetings, .meetings], "Search, notes and the calendar banner are all on the Meetings page")
+            // The default format, "Summary with sources", never reads the notes, so the card names the one that does.
+            let format = AppLocalization.text("Templates and custom prompt", locale: Locale(identifier: language))
+            XCTAssertTrue(String(cards[1].detail.characters).contains(format), "\(language): \(format)")
+            XCTAssertFalse(cards.contains { $0.title.characters.isEmpty || $0.detail.characters.isEmpty })
+        }
+    }
+
     func testReleaseWithoutCardEntriesShowsTextOnlyWithoutButtons() throws {
         let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
         let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "9.9.9"))
@@ -158,7 +173,8 @@ final class PichiReleaseHighlightsTests: XCTestCase {
     func testFeatureIllustrationsRenderInBothLanguages() throws {
         let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
         let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "0.5.3"))
-        for kind in [ReleaseHighlightsContent.Preview.liveTranscript, .savedRecording, .callDetection, .meetingList, .transcriptPages, .browserCalls] {
+        for kind in [ReleaseHighlightsContent.Preview.liveTranscript, .savedRecording, .callDetection, .meetingList, .transcriptPages, .browserCalls,
+                     .meetingSearch, .meetingNotes, .calendarNames] {
             for language in ["en", "ru"] {
                 let preview = ReleaseFeaturePreview(kind: kind, content: content)
                     .frame(width: 240, height: 156)
@@ -171,7 +187,7 @@ final class PichiReleaseHighlightsTests: XCTestCase {
 
     func testShippedCardButtonsLeadToTheirFeatureWhenEligible() throws {
         PichiHostedAccessibility.turnOn(for: self)
-        for (version, eligible) in [("0.5.3", false), ("0.5.3", true), ("0.6.0", false), ("0.6.0", true)] {
+        for (version, eligible) in [("0.5.3", false), ("0.5.3", true), ("0.6.0", false), ("0.6.0", true), ("0.7.0", false), ("0.7.0", true)] {
             let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v\(version)", withExtension: "md"))
             let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
                                                                  displayVersion: version, tag: "v\(version)"))
@@ -188,10 +204,12 @@ final class PichiReleaseHighlightsTests: XCTestCase {
             host.layoutSubtreeIfNeeded()
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
             host.layoutSubtreeIfNeeded()
+            let places: [(label: String, opens: [ReleaseHighlightsContent.Destination?])] = switch version {
+            case "0.5.3": [("Open meetings", [.meetings]), ("Open meeting settings", [.meetingSettings])]
             // The switch on the 0.6.0 call card is on the Meetings page, so two of its buttons open that page.
-            let places: [(label: String, opens: [ReleaseHighlightsContent.Destination?])] = version == "0.5.3"
-                ? [("Open meetings", [.meetings]), ("Open meeting settings", [.meetingSettings])]
-                : [("Open meetings", [.meetings, .meetings]), ("Open meeting settings", [])]
+            case "0.6.0": [("Open meetings", [.meetings, .meetings]), ("Open meeting settings", [])]
+            default: [("Open meetings", [.meetings, .meetings, .meetings]), ("Open meeting settings", [])]
+            }
             for (label, opens) in places {
                 destinations = []
                 let buttons = HighlightsAccessibility.elements(labelled: label, under: host)

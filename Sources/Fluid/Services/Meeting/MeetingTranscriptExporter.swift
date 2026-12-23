@@ -54,12 +54,14 @@ nonisolated enum MeetingTranscriptExporter {
     static func speakerDisplayName(_ speaker: MeetingSessionSpeaker,
                                    language: PichiInterfaceLanguage = .english,
                                    bundle: Bundle = .main) -> String {
-        speaker.isLocalUser && speaker.usesCustomDisplayName != true
-            ? AppLocalization.text("You", language: language, bundle: bundle) : speaker.displayName
+        speaker.shownName(language: language, bundle: bundle)
     }
 
+    /// Copy and export from the screen pass the interface language; the Local API, the
+    /// command-line tool and summary inputs keep the stable English default.
     static func text(for session: MeetingSession, includeEchoes: Bool = false,
-                     segmentIDs: Set<MeetingTranscriptSegmentID>? = nil) -> String {
+                     segmentIDs: Set<MeetingTranscriptSegmentID>? = nil,
+                     language: PichiInterfaceLanguage = .english, bundle: Bundle = .main) -> String {
         let speakerNames = Dictionary(uniqueKeysWithValues: session.activeSpeakers.map { ($0.id, $0.displayName) })
         let segments = session.transcriptSegments
             .filter { includeEchoes || !$0.isEcho }
@@ -73,13 +75,15 @@ nonisolated enum MeetingTranscriptExporter {
             // A selected excerpt stands on its own even when its full-session paragraph
             // would suppress a repeated participant heading.
             if segmentIDs != nil { headingParagraph.showsSpeakerLabel = true }
-            let speaker = Self.captionLabel(for: headingParagraph, in: session, speakerNames: speakerNames)
+            let speaker = Self.captionLabel(for: headingParagraph, in: session, speakerNames: speakerNames,
+                                            language: language, bundle: bundle)
             let heading = speaker.map { "\($0): " } ?? ""
             return "[\(Self.timestampText(segment.start.seconds))] \(heading)\(DisplayParagraph(segments: selected).text)"
         }.joined(separator: "\n\n")
     }
 
-    static func markdown(for session: MeetingSession, includeEchoes: Bool = false) -> String {
+    static func markdown(for session: MeetingSession, includeEchoes: Bool = false,
+                         language: PichiInterfaceLanguage = .english, bundle: Bundle = .main) -> String {
         let speakerNames = Dictionary(uniqueKeysWithValues: session.activeSpeakers.map { ($0.id, $0.displayName) })
         let title = Self.markdownHeading(session.title)
         let segments = session.transcriptSegments
@@ -87,9 +91,13 @@ nonisolated enum MeetingTranscriptExporter {
             .enumerated().sorted {
                 ($0.element.start, $0.element.end, $0.offset) < ($1.element.start, $1.element.end, $1.offset)
             }.map(\.element)
-        var blocks = ["# \(title)", "## Transcript"]
+        var blocks = ["# \(title)"]
+        // The user's own markdown, so it is not escaped.
+        if let notes = session.notes { blocks += ["## \(AppLocalization.text("Notes", language: language, bundle: bundle))", notes] }
+        blocks.append("## \(AppLocalization.text("Transcript", language: language, bundle: bundle))")
         for paragraph in self.displayParagraphs(for: segments, in: session) {
-            let speaker = Self.captionLabel(for: paragraph, in: session, speakerNames: speakerNames)
+            let speaker = Self.captionLabel(for: paragraph, in: session, speakerNames: speakerNames,
+                                            language: language, bundle: bundle)
                 .map(Self.markdownHeading)
             let heading = speaker.map { " \($0)" } ?? ""
             blocks.append("### [\(Self.timestampText(paragraph.firstSegment.start.seconds))]\(heading)")
@@ -379,6 +387,7 @@ nonisolated enum MeetingTranscriptExporter {
             mode: session.mode.rawValue,
             applicationDisplayName: session.capturedApplication?.displayName,
             applicationAudioScope: session.mode == .onlineCall ? session.effectiveApplicationAudioScope : nil,
+            notes: session.notes,
             speakers: speakers,
             segments: segments
         )
@@ -627,6 +636,7 @@ private struct ExportedTranscript: Codable {
     var mode: String
     var applicationDisplayName: String?
     var applicationAudioScope: MeetingApplicationAudioScope?
+    var notes: String?
     var speakers: [ExportedSpeaker]
     var segments: [ExportedSegment]
 }

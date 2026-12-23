@@ -60,8 +60,10 @@ nonisolated struct MeetingTextOverlapEchoVerdictProvider: MeetingUnitEchoVerdict
             return $0.quarantineReason(in: index) == nil
         }
         let activityByEpoch = Dictionary(grouping: evidence.speakerActivity) { $0.token.analysisEpochID }
-        let boundaryAssignments = MeetingWordBoundaryRecovery.assignments(units: admitted,
-            activityByEpoch: activityByEpoch)
+        let boundaryAssignments = MeetingWordBoundaryRecovery.assignments(
+            units: admitted,
+            activityByEpoch: activityByEpoch
+        )
 
         for unit in admitted {
             try Task.checkCancellation()
@@ -101,7 +103,7 @@ nonisolated struct MeetingTextOverlapEchoVerdictProvider: MeetingUnitEchoVerdict
 
 /// Positioned raw text is shared by the recorded-manifest and live-PCM admissions. Source
 /// clocks are projected by their owning input adapter before invoking the same echo policy.
-nonisolated struct MeetingPositionedEchoUnit: Sendable {
+nonisolated struct MeetingPositionedEchoUnit {
     let id: String
     let trackID: MeetingAudioTrackID
     let text: String

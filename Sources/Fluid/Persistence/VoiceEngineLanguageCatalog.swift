@@ -189,6 +189,22 @@ enum VoiceEngineLanguageCatalog {
         self.allLanguages(availableModels: availableModels).first { $0.id == id }
     }
 
+    /// The language the selected model's own setting fixes, or nil when the model detects it.
+    static func boundLanguageID(settings: SettingsStore) -> String? {
+        let model = settings.selectedSpeechModel
+        if model.isWhisperModel { return settings.selectedWhisperLanguageCode }
+        switch model {
+        case .appleSpeech, .appleSpeechAnalyzer:
+            return settings.selectedAppleSpeechLocaleIdentifier.split(separator: "-").first.map(String.init)
+        case .cohereTranscribeSixBit:
+            return settings.selectedCohereLanguage.rawValue
+        case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
+            return self.languageID(forNemotronLanguage: settings.selectedNemotronLanguage)
+        default:
+            return nil
+        }
+    }
+
     static var whisperLanguages: [VoiceEngineLanguage] {
         self.languageDefinitions.filter { self.whisperLanguageCode(for: $0.id) != nil }
     }
@@ -318,6 +334,10 @@ enum VoiceEngineLanguageCatalog {
             }
         }
 
+        if Self.qwenLanguageIDs.contains(language.id) {
+            routes.append(Self.route(language, .qwen3Asr17B, .automatic))
+        }
+
         if let appleSpeechAnalyzerLocale = Self.appleSpeechAnalyzerLocaleIdentifier(for: language.id) {
             routes.append(Self.route(language, .appleSpeechAnalyzer, .appleSpeech(localeIdentifier: appleSpeechAnalyzerLocale)))
         }
@@ -337,11 +357,11 @@ enum VoiceEngineLanguageCatalog {
         VoiceEngineLanguageRoute(language: language, model: model, binding: binding)
     }
 
-    private static func cohereLanguage(for languageID: String) -> SettingsStore.CohereLanguage? {
+    fileprivate static func cohereLanguage(for languageID: String) -> SettingsStore.CohereLanguage? {
         self.cohereLanguageMap[languageID]
     }
 
-    private static func nemotronLanguage(for languageID: String) -> SettingsStore.NemotronLanguage? {
+    fileprivate static func nemotronLanguage(for languageID: String) -> SettingsStore.NemotronLanguage? {
         self.nemotronLanguageMap[languageID]
     }
 
@@ -378,6 +398,13 @@ enum VoiceEngineLanguageCatalog {
     ]
 
     nonisolated static let parakeetV3LanguageIDs = Set(ParakeetSpeechModelCatalog.v3.supportedLanguageCodes)
+
+    /// Qwen3-ASR's 30 recognition languages in this catalog's IDs (Qwen calls Filipino "fil"; Cantonese has no entry here).
+    nonisolated static let qwenLanguageIDs: Set<String> = [
+        "ar", "cs", "da", "de", "el", "en", "es", "fa", "fi", "fr",
+        "hi", "hu", "id", "it", "ja", "ko", "mk", "ms", "nl", "pl",
+        "pt", "ro", "ru", "sv", "th", "tl", "tr", "vi", "zh",
+    ]
 
     private static let cohereLanguageMap: [String: SettingsStore.CohereLanguage] = [
         "ar": .arabic,
@@ -622,5 +649,25 @@ enum VoiceEngineLanguageCatalog {
             aliases: aliases,
             isPopular: self.popularLanguageIDs.contains(id)
         )
+    }
+}
+
+extension SettingsStore {
+    /// Nemotron and Cohere have their own language setting, which starts at English. One that was
+    /// never set takes the language named at first setup instead. A saved language never changes.
+    /// Cohere has no Russian, so it keeps English there; Nemotron detects a language it lacks.
+    func adoptOnboardingLanguage(for model: SpeechModel) {
+        guard let languageID = self.defaults.string(forKey: Keys.onboardingSelectedLanguageID) else { return }
+        switch model {
+        case .nemotronOffline, .nemotronStreaming:
+            guard self.defaults.object(forKey: Keys.selectedNemotronLanguage) == nil else { return }
+            self.selectedNemotronLanguage = VoiceEngineLanguageCatalog.nemotronLanguage(for: languageID) ?? .auto
+        case .cohereTranscribeSixBit:
+            guard self.defaults.object(forKey: Keys.selectedCohereLanguage) == nil,
+                  let language = VoiceEngineLanguageCatalog.cohereLanguage(for: languageID) else { return }
+            self.selectedCohereLanguage = language
+        default:
+            break
+        }
     }
 }

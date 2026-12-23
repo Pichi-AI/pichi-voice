@@ -285,6 +285,12 @@ final class GlobalHotkeyManager: NSObject {
     private var pendingRecordingActionCounts: [HotkeyHoldModeType: Int] = [:]
     private var activeRecordingActionShortcuts: [HotkeyHoldModeType: HotkeyShortcut] = [:]
     private var activeRecordingActionSelections: [HotkeyHoldModeType: SettingsStore.DictationPromptSelection] = [:]
+
+    /// Valid only while the queued callback runs; callers snapshot it before awaiting capture.
+    func shortcutForCurrentRecordingAction(_ type: HotkeyHoldModeType) -> HotkeyShortcut? {
+        self.activeRecordingActionShortcuts[type]
+    }
+
     private var pendingRecordingActions: [HotkeyHoldModeType: Task<Void, Never>] = [:]
     private var primaryShortcuts: [HotkeyShortcut]
     private var promptModeShortcut: HotkeyShortcut
@@ -310,11 +316,12 @@ final class GlobalHotkeyManager: NSObject {
     private var shortcutCaptureHandler: ((NSEvent) -> NSEvent?)?
     private let isSessionLockedProvider: () -> Bool
     private var cancelCallback: (() -> CancelHandlingResult)?
+    private var cancelPressWasHandled = false
     private var meetingRecordingCallback: (() -> Void)?
     private var meetingShortcutPressedKey: UInt16?
     private var pasteLastTranscriptionCallback: (() -> Void)?
     private var hotkeyMode: HotkeyActivationMode = SettingsStore.shared.hotkeyMode
-    private let automaticTapThresholdSeconds: TimeInterval = 0.4
+    var automaticTapThresholdSeconds: TimeInterval = 0.4
     private var holdToMuteKeyState = HoldToMuteKeyState()
     let holdToMuteSpaceTap = HoldToMuteSpaceTap()
     private var muteRecordingGeneration: UInt64?
@@ -1006,7 +1013,7 @@ final class GlobalHotkeyManager: NSObject {
         DebugLogger.shared.info("Mouse observer tap enabled (listen-only)", source: "GlobalHotkeyManager")
     }
 
-    // Filter tap, created only for the button families that have a shortcut.
+    /// Filter tap, created only for the button families that have a shortcut.
     private func setupMouseShortcutTap(mouseButtons: Set<Int>, preservePrimaryPress: Bool = false) {
         let preservesHeldPress = preservePrimaryPress && self.activePrimaryShortcutPress?.mouseButton != nil
         if !preservesHeldPress { self.finishInterruptedMouseShortcutPress(reason: "mouse shortcut tap rebuilt") }
@@ -1228,7 +1235,14 @@ final class GlobalHotkeyManager: NSObject {
             toggleIgnoredMessage: "Transcription modifier released but another key was pressed - ignoring",
             isModeKeyPressed: { self.isKeyPressed },
             setModeKeyPressed: { self.isKeyPressed = $0 },
-            onHoldStart: { self.startRecordingIfNeeded(shortcut: shortcut) },
+            onHoldStart: {
+                // As in handlePrimaryDictationTriggerDown: another mode that records switches to dictation.
+                if self.asrService.isRunning, !self.isRecordingTargetActive(for: .transcription) {
+                    self.triggerDictationMode(shortcut: shortcut)
+                } else {
+                    self.startRecordingIfNeeded(shortcut: shortcut)
+                }
+            },
             onToggleRelease: {
                 if self.asrService.isRunningOrStarting {
                     let isSameMode = self.isDictateRecordingProvider?() ?? false
@@ -1299,7 +1313,10 @@ final class GlobalHotkeyManager: NSObject {
             { self.activePrimaryShortcutPress = nil }
             // The application owns cancellation output; fallback managers only discard capture.
             if SettingsStore.shared.cancelRecordingHotkeyShortcut?.matches(keyCode: keyCode, modifiers: eventModifiers) == true {
+                // Only a new press is a second Escape; a held key repeats the one already handled.
+                if isAutorepeat, self.cancelPressWasHandled { return nil }
                 let result = self.cancelCallback?() ?? .unhandled
+                self.cancelPressWasHandled = result != .unhandled
                 ClipboardAudit.recordShortcutTrace(type: type, event: event, cancelResult: String(describing: result))
                 // Closing a suggestion must preserve the held shortcut and capture.
                 if result == .dismissedOverlay {
@@ -1747,7 +1764,9 @@ final class GlobalHotkeyManager: NSObject {
             DebugLogger.shared.info("\(label) hold (\(duration)s) - stopping", source: "GlobalHotkeyManager")
             self.stopRecordingAfterRelease(for: type, label: label)
         } else {
-            DebugLogger.shared.debug("\(label) hold (\(duration)s) ignored - no automatic start", source: "GlobalHotkeyManager")
+            // The release was handled before the hold could start anything, as on a busy main thread.
+            DebugLogger.shared.debug("\(label) hold (\(duration)s) started nothing - toggling", source: "GlobalHotkeyManager")
+            onUnstartedTap?()
         }
     }
 
@@ -1916,6 +1935,10 @@ final class GlobalHotkeyManager: NSObject {
         }
 
         guard self.hotkeyMode != .automatic || !wasTargetActive else { return }
+        // The main modifier may be the first half of Option+R. Over a recording of another mode it waits for a clean tap or hold.
+        guard self.hotkeyMode != .automatic || behavior.holdModeType != .transcription || !self.asrService.isRunning else {
+            return self.startOnceHeldAlone(behavior)
+        }
         DebugLogger.shared.info(behavior.holdStartMessage, source: "GlobalHotkeyManager")
         if self.hotkeyMode == .hold {
             self.markHoldModeStartTriggered(for: behavior.holdModeType)
@@ -1923,6 +1946,21 @@ final class GlobalHotkeyManager: NSObject {
         behavior.onHoldStart()
         if self.hotkeyMode == .automatic {
             self.markAutomaticPressStarted(for: behavior.holdModeType)
+        }
+    }
+
+    /// Pichi: held longer than a tap with no other key, the main modifier takes the running recording over, as a
+    /// combination does on its press. Its release then ends the dictation.
+    private func startOnceHeldAlone(_ behavior: ModifierOnlyShortcutBehavior) {
+        let type = behavior.holdModeType
+        let pressedAt = self.state.withLock { self.state.automaticPressStartTimes[type] }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(self?.automaticTapThresholdSeconds ?? 0))
+            guard let self, let pressedAt, !self.otherKeyPressedDuringModifier,
+                  self.state.withLock({ self.state.automaticPressStartTimes[type] }) == pressedAt else { return }
+            DebugLogger.shared.info(behavior.holdStartMessage, source: "GlobalHotkeyManager")
+            behavior.onHoldStart()
+            self.markAutomaticPressStarted(for: type)
         }
     }
 
@@ -2841,11 +2879,16 @@ extension GlobalHotkeyManager {
         return shortcuts.contains { $0.matches(keyCode: keyCode, modifiers: modifiers) }
     }
 
+    /// Every dictation key can be muted, also the one with its own prompt. Edit and Command cannot.
+    private var isDictationRecording: Bool {
+        (self.isDictateRecordingProvider?() ?? false) || (self.isPromptModeRecordingProvider?() ?? false)
+    }
+
     private var canTypeMuteTap: Bool {
         self.muteRecordingGeneration == self.asrService.dictationMuteGeneration &&
             SettingsStore.shared.holdSpaceToMute && self.asrService.isRunningOrStarting &&
             !self.asrService.isDictionaryTrainingCaptureActive &&
-            (self.isDictateRecordingProvider?() ?? false) &&
+            self.isDictationRecording &&
             !(self.isShortcutCaptureActiveProvider?() ?? false)
     }
 
@@ -2871,7 +2914,7 @@ extension GlobalHotkeyManager {
             let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
             let canBegin = SettingsStore.shared.holdSpaceToMute && self.asrService.isRunningOrStarting &&
                 !self.asrService.isDictionaryTrainingCaptureActive &&
-                (self.isDictateRecordingProvider?() ?? false) &&
+                self.isDictationRecording &&
                 !(self.isShortcutCaptureActiveProvider?() ?? false) &&
                 modifiers.isDisjoint(with: HotkeyShortcut.relevantModifierMask) &&
                 !self.hasConfiguredShortcut(keyCode: 49, modifiers: [])

@@ -945,13 +945,12 @@ final class ImportingDefaults: UserDefaults {
         let ownID = UUID()
         runningStore.addEntry(id: ownID, rawText: "own", processedText: "Own dictation", appName: "Test", windowTitle: "Test")
         audioStore.storedFileNames.insert("orphan.wav")
-        let automaticMeasurements = audioStore.usageMeasurements
         let automaticDeletions = audioStore.deletedFileNames.count
         runningStore.attachAudio(audio, to: ownID)
-        for _ in 0..<200 where audioStore.usageMeasurements == automaticMeasurements {
+        // The measurement comes before the database read and the prune, which a busy Mac can delay.
+        for _ in 0..<500 where audioStore.deletedFileNames.count < automaticDeletions + 2 {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
-        try await Task.sleep(nanoseconds: 100_000_000)
         precondition(
             audioStore.deletedFileNames.dropFirst(automaticDeletions) == ["orphan.wav", audio.fileName],
             "The automatic prune must keep another install's audio and prune this install's own recording"
@@ -1188,9 +1187,16 @@ final class ImportingDefaults: UserDefaults {
         let first = entry(day.start, "  one\t two\nthree  ")
         let last = entry(day.end.addingTimeInterval(-1), "four")
         let tomorrow = entry(day.end, "next day")
+        store.restore(from: [yesterday])
+        await store.waitForTodaySummary()
+        precondition(store.todaySummary == .init(words: 0, transcriptions: 0), "Non-empty history outside today must produce an empty summary")
         store.restore(from: [yesterday, first, last, tomorrow])
         await store.waitForTodaySummary()
         precondition(store.todaySummary == .init(words: 4, transcriptions: 2), "Preserve word splitting and half-open local-day boundaries")
+        precondition(
+            store.entriesInRange(from: day.start, to: day.end).map(\.id) == [tomorrow.id, last.id, first.id],
+            "History date-range filtering must include both endpoints and preserve chronology"
+        )
         let reads = clockReads
         let unchangedEntries = store.entries
         for _ in 0..<10_000 {

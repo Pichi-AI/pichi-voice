@@ -47,48 +47,8 @@ enum SimpleUpdateError: Error, LocalizedError {
     }
 }
 
-@MainActor
-final class UpdateOperationGate {
-    nonisolated deinit {}
-    private(set) var isActive = false
-    private(set) var commitStarted = false
-    private var terminationAllowed = true
-    private var terminationWaiters: [CheckedContinuation<Void, Never>] = []
-
-    func begin() -> Bool {
-        guard !self.isActive else { return false }
-        self.isActive = true
-        self.commitStarted = false
-        self.terminationAllowed = false
-        return true
-    }
-
-    func beginCommit() -> Bool {
-        guard self.isActive, !self.commitStarted else { return false }
-        self.commitStarted = true
-        return true
-    }
-
-    func finish() {
-        self.isActive = false
-        self.allowTermination()
-    }
-
-    func allowTermination() {
-        self.terminationAllowed = true
-        let waiters = self.terminationWaiters
-        self.terminationWaiters.removeAll()
-        waiters.forEach { $0.resume() }
-    }
-
-    func waitForTermination() async {
-        guard self.isActive, !self.terminationAllowed else { return }
-        await withCheckedContinuation { self.terminationWaiters.append($0) }
-    }
-}
-
-nonisolated struct GHRelease: Decodable, Sendable {
-    struct Asset: Decodable, Sendable {
+nonisolated struct GHRelease: Decodable {
+    struct Asset: Decodable {
         let name: String
         let browser_download_url: URL
         let content_type: String
@@ -99,7 +59,9 @@ nonisolated struct GHRelease: Decodable, Sendable {
     let tag_name: String
     let prerelease: Bool
     private let draftValue: Bool?
-    var draft: Bool { draftValue ?? false }
+    var draft: Bool {
+        self.draftValue ?? false
+    }
 
     enum CodingKeys: String, CodingKey {
         case tag_name, prerelease, assets, body, name, published_at, html_url
@@ -159,18 +121,18 @@ private struct SemanticVersion: Comparable {
 
 @MainActor
 final class SimpleUpdater: ObservableObject {
-    // Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
+    /// Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
     nonisolated deinit {}
 
     struct ReleaseBuildOption {
         let version: String
         let url: URL
         var displayVersion: String {
-            guard let identity = UpdateReleaseSelection.pichiVersion(version) else { return version }
+            guard let identity = UpdateReleaseSelection.pichiVersion(version) else { return self.version }
             // Historical releases share a marketing version; keep their build
             // visible only in this diagnostic rollback picker.
             if let build = identity.build { return "\(identity.version) (\(build))" }
-            return String(version.dropFirst())
+            return String(self.version.dropFirst())
         }
     }
 
@@ -222,7 +184,7 @@ final class SimpleUpdater: ObservableObject {
     private var previousSelectionsRevision: Int?
     private var stagedDownload: StagedDownload?
     private var downloadCleanup: Task<[URL: Bool], Never>?
-    private struct StagedDownload: Sendable {
+    private struct StagedDownload {
         let selection: UpdateReleaseSelection
         let root: URL
         let app: URL
@@ -248,7 +210,7 @@ final class SimpleUpdater: ObservableObject {
     #if DEBUG
     var simulationInstallHandler: (@MainActor () async throws -> Void)?
     var simulationHasUpdate = true
-    // URLProtocol fixtures can verify upstream update UI without enabling a distribution feed.
+    /// URLProtocol fixtures can verify upstream update UI without enabling a distribution feed.
     var updatesEnabledForTesting: Bool?
     #endif
 
@@ -489,8 +451,8 @@ final class SimpleUpdater: ObservableObject {
         }
     }
 
-    // Allowed Apple Developer Team IDs for code-sign validation
-    // No additional signing teams are approved for this downstream distribution.
+    /// Allowed Apple Developer Team IDs for code-sign validation
+    /// No additional signing teams are approved for this downstream distribution.
     private nonisolated static var allowedTeamIDs: Set<String> {
         Set([AppBrand.distribution.expectedSigningTeam].compactMap { $0 })
     }
@@ -519,7 +481,7 @@ final class SimpleUpdater: ObservableObject {
         return trimmed
     }
 
-    // Fetch latest release notes from GitHub
+    /// Fetch latest release notes from GitHub
     func fetchLatestReleaseNotes(
         owner: String,
         repo: String,
@@ -540,7 +502,7 @@ final class SimpleUpdater: ObservableObject {
         return (version, notes)
     }
 
-    // Silent check that returns update info without showing alerts or installing
+    /// Silent check that returns update info without showing alerts or installing
     func checkForUpdate(
         owner: String,
         repo: String,
@@ -694,7 +656,7 @@ final class SimpleUpdater: ObservableObject {
     private func shouldShowUpdateOffer(version: String) -> Bool {
         if let snoozed = self.updateDefaults.string(forKey: SettingsStore.UpdateKeys.snoozedUpdateVersion), snoozed != version { return true }
         guard let until = self.updateDefaults.object(forKey: SettingsStore.UpdateKeys.updatePromptSnoozedUntil) as? Date else { return true }
-        return Date() >= until
+        return Date().timeIntervalSinceReferenceDate >= until.timeIntervalSinceReferenceDate
     }
 
     private func presentUpdateOffer(version: String, automatic: Bool) {
@@ -1232,7 +1194,7 @@ final class SimpleUpdater: ObservableObject {
         )
     }
 
-    nonisolated struct PreparedInstallation: Sendable {
+    nonisolated struct PreparedInstallation {
         let replacement: UpdateAppReplacement
         let backupURL: URL
     }
@@ -1272,10 +1234,16 @@ final class SimpleUpdater: ObservableObject {
         var backupCreated = false
         do {
             try Task.checkCancellation()
-            _ = try validateBundle(replacement.stagedAppURL,
-                .init(bundleIdentifier: installedExpectation.bundleIdentifier, version: expectedVersion, build: expectedBuild,
-                      releaseTag: expectedReleaseTag),
-                isRollback ? .installedApp(allowedTeamIDs: teams) : .developerID(allowedTeamIDs: teams))
+            _ = try validateBundle(
+                replacement.stagedAppURL,
+                .init(
+                    bundleIdentifier: installedExpectation.bundleIdentifier,
+                    version: expectedVersion,
+                    build: expectedBuild,
+                    releaseTag: expectedReleaseTag
+                ),
+                isRollback ? .installedApp(allowedTeamIDs: teams) : .developerID(allowedTeamIDs: teams)
+            )
             do {
                 try UpdateRollbackBackup.create(installedAppURL: installedAppURL, backupURL: backupURL) { url in
                     _ = try validateBundle(url, installedExpectation, .installedApp(allowedTeamIDs: teams))
@@ -1485,7 +1453,7 @@ extension SimpleUpdater {
         if self.simulationInstallHandler != nil { return }
         #endif
         if self.downloadSelection == selection,
-           (self.stagedDownload != nil || (self.downloadTask != nil && self.downloadTask?.isCancelled == false)) { return }
+           self.stagedDownload != nil || (self.downloadTask != nil && self.downloadTask?.isCancelled == false) { return }
         self.downloadObserver = Task { [weak self] in
             guard let self else { return }
             do { _ = try await self.verifiedDownload(for: selection) }
@@ -1505,7 +1473,7 @@ extension SimpleUpdater {
     }
 
     func cancelPendingUpdate() async {
-        if self.updateOperationGate.isActive && self.updateOperationGate.commitStarted { return }
+        if self.updateOperationGate.isActive, self.updateOperationGate.commitStarted { return }
         self.cancellationRequested = true
         self.installTask?.cancel()
         if self.releaseInstallationAdmission == nil {
@@ -1657,23 +1625,16 @@ extension SimpleUpdater {
             guard apps.count == 1, let only = apps.first else { throw SimpleUpdateError.notAnAppBundle }
             app = only
         }
-        _ = try UpdateBundleValidator.validate(at: app,
-            expectation: .init(bundleIdentifier: identifier, version: selection.version, build: selection.build,
-                               releaseTag: selection.expectedBundleReleaseTag),
-            policy: .developerID(allowedTeamIDs: teams))
+        _ = try UpdateBundleValidator.validate(
+            at: app,
+            expectation: .init(
+                bundleIdentifier: identifier,
+                version: selection.version,
+                build: selection.build,
+                releaseTag: selection.expectedBundleReleaseTag
+            ),
+            policy: .developerID(allowedTeamIDs: teams)
+        )
         return app
     }
-}
-
-/// A native status-window button shares the same action as Settings cancellation.
-@MainActor
-final class UpdateCancelButton: NSButton {
-    var cancelUpdate: (@MainActor () -> Void)?
-    convenience init(cancel: @escaping @MainActor () -> Void) {
-        self.init(title: AppLocalization.text("Cancel"), target: nil, action: #selector(cancelClicked))
-        self.target = self
-        self.cancelUpdate = cancel
-        self.setAccessibilityIdentifier("updater.cancel")
-    }
-    @objc private func cancelClicked() { self.cancelUpdate?() }
 }

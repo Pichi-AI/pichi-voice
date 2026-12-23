@@ -6,7 +6,9 @@ enum MeetingSettingsSection: String, CaseIterable, Identifiable {
     case automation = "Automation & storage"
     case integrations = "Integrations"
 
-    var id: String { self.rawValue }
+    var id: String {
+        self.rawValue
+    }
 
     var symbol: String {
         switch self {
@@ -20,7 +22,7 @@ enum MeetingSettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .recording: AppLocalization.text("Choose your audio sources and transcript language.")
         case .automation: AppLocalization.text("Choose when to see a recording prompt and how long to keep audio.")
-        case .integrations: AppLocalization.text("Connect your meeting notes to the AI assistants you already use.")
+        case .integrations: AppLocalization.text("Connect your calendar and the AI assistants you already use.")
         }
     }
 }
@@ -52,7 +54,7 @@ struct MeetingRecordingSettingsSheet: View {
     @State private var openedDraft: MeetingTranscriptionSetupDraft
     @State private var openedRetentionPolicy: MeetingAudioRetentionPolicy
 
-    // Keeps the existing sheet's bindings and callbacks together at its presentation boundary.
+    /// Keeps the existing sheet's bindings and callbacks together at its presentation boundary.
     init(
         draft: Binding<MeetingTranscriptionSetupDraft>,
         retentionPolicy: Binding<MeetingAudioRetentionPolicy>,
@@ -98,8 +100,56 @@ struct MeetingRecordingSettingsSheet: View {
         return section == .integrations && !hasUnsavedChanges ? "Close" : "Cancel"
     }
 
+    /// The model meetings transcribe with. The language list and its checks come from it.
+    private var meetingModel: SettingsStore.SpeechModel {
+        SettingsStore.SpeechModel(rawValue: PichiMeetingProviderFactory.meetingModelID(for: self.settings))
+            ?? self.settings.selectedSpeechModel
+    }
+
+    /// The languages the model's registration declares, automatic detection first. An
+    /// unregistered model, which Intel keeps and refuses at start, shows the previous list.
+    static func languageCodes(modelID: String) -> Set<String> {
+        PichiMeetingProviderFactory.registeredLanguageCodes(for: modelID) ?? VoiceEngineLanguageCatalog.parakeetV3LanguageIDs
+    }
+
+    static func languageName(_ code: String, locale: Locale) -> String {
+        guard code != "auto" else { return AppLocalization.text("Automatic", locale: locale) }
+        return locale.localizedString(forIdentifier: code)?.capitalized(with: locale) ?? code
+    }
+
+    static func languageOptions(modelID: String, locale: Locale) -> [(code: String, name: String)] {
+        self.languageCodes(modelID: modelID).map { (code: $0, name: self.languageName($0, locale: locale)) }
+            .sorted { lhs, rhs in
+                if lhs.code == "auto" || rhs.code == "auto" { return lhs.code == "auto" }
+                return lhs.name.compare(rhs.name, locale: locale) == .orderedAscending
+            }
+    }
+
+    static func languageDetail(selected: SettingsStore.SpeechModel, meeting: SettingsStore.SpeechModel, locale: Locale) -> String {
+        guard PichiMeetingProviderFactory.registeredLanguageCodes(for: meeting.rawValue) != nil else {
+            return AppLocalization.text("Select a compatible meeting model for Intel.", locale: locale)
+        }
+        return selected == meeting
+            ? AppLocalization.format("Meetings use %@. The list shows the languages it supports.",
+                locale: locale,
+                arguments: [meeting.displayName])
+            : AppLocalization.format("%@ has no meeting mode, so meetings use %@. The list shows the languages it supports.",
+                locale: locale,
+                arguments: [selected.displayName, meeting.displayName])
+    }
+
+    /// A draft made for another model takes a language this one knows. When the person had not
+    /// edited the language, that is not an unsaved edit of theirs.
+    private func adoptSupportedLanguage() {
+        let modelID = self.meetingModel.rawValue
+        guard !Self.languageCodes(modelID: modelID).contains(self.draft.languageCode) else { return }
+        let code = PichiMeetingProviderFactory.meetingLanguageCode(saved: self.draft.languageCode, modelID: modelID)
+        if self.openedDraft.languageCode == self.draft.languageCode { self.openedDraft.languageCode = code }
+        self.draft.languageCode = code
+    }
+
     private var canSave: Bool {
-        guard VoiceEngineLanguageCatalog.parakeetV3LanguageIDs.contains(self.draft.languageCode) else { return false }
+        guard Self.languageCodes(modelID: self.meetingModel.rawValue).contains(self.draft.languageCode) else { return false }
         guard self.microphones.contains(where: { $0.id == self.draft.selectedMicrophoneID }) else { return false }
         return self.draft.mode == .inRoom
             || self.draft.applicationAudioScope == .systemAudio
@@ -128,7 +178,7 @@ struct MeetingRecordingSettingsSheet: View {
             HStack(spacing: 0) {
                 self.sectionRail
                 Divider()
-                ScrollView {
+                FluidScrollView {
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                         self.sectionHeading
                         switch self.selectedSection {
@@ -151,6 +201,8 @@ struct MeetingRecordingSettingsSheet: View {
         .frame(width: 820)
         .frame(minHeight: 540, idealHeight: 640)
         .background(self.theme.palette.windowBackground)
+        .onAppear { self.adoptSupportedLanguage() }
+        .onChange(of: self.settings.selectedSpeechModel) { _, _ in self.adoptSupportedLanguage() }
     }
 
     private var header: some View {
@@ -316,17 +368,19 @@ struct MeetingRecordingSettingsSheet: View {
             FluidManagementGroup(title: AppLocalization.text("Transcript language")) {
                 MeetingAdaptiveSetupRow(
                     title: AppLocalization.text("Language"),
-                    detail: AppLocalization.text("Models with meeting captions show them in their supported languages. Other models show English live captions on Apple Silicon only.")
+                    detail: Self.languageDetail(selected: self.settings.selectedSpeechModel, meeting: self.meetingModel, locale: self.locale)
                 ) {
                     Menu {
                         Picker("Meeting language", selection: self.$draft.languageCode) {
-                            ForEach(VoiceEngineLanguageCatalog.allLanguages(availableModels: [.parakeetTDT])) { language in
-                                Text(language.localizedDisplayName(locale: self.locale)).tag(language.id)
+                            ForEach(Self.languageOptions(modelID: self.meetingModel.rawValue, locale: self.locale), id: \.code) { language in
+                                Text(language.name).tag(language.code)
                             }
                         }
                         .pickerStyle(.inline)
                     } label: {
-                        Text(VoiceEngineLanguageCatalog.language(id: self.draft.languageCode, availableModels: [.parakeetTDT])?.localizedDisplayName(locale: self.locale) ?? AppLocalization.text("Choose language…"))
+                        Text(Self.languageCodes(modelID: self.meetingModel.rawValue).contains(self.draft.languageCode)
+                            ? Self.languageName(self.draft.languageCode, locale: self.locale)
+                            : AppLocalization.text("Choose language…"))
                     }
                     .fluidDropdownStyle(fillsWidth: true)
                     .accessibilityLabel("Meeting transcript language")
@@ -334,7 +388,7 @@ struct MeetingRecordingSettingsSheet: View {
             }
 
             let processingMode = self.settings.meetingSpeakerProcessingMode(for: self.draft.mode)
-            if let store = PichiMeetingProviderFactory.speakerModelStore(for: self.settings.selectedSpeechModel.rawValue,
+            if let store = PichiMeetingProviderFactory.speakerModelStore(for: self.meetingModel.rawValue,
                 speakerProcessingMode: processingMode) {
                 MeetingModelSettingsSection(store: store, processingMode: processingMode,
                     onModelImported: self.onModelImported)
@@ -443,7 +497,7 @@ struct MeetingRecordingSettingsSheet: View {
                     ) {
                         Toggle("Detect meetings automatically", isOn: self.$draft.autoDetectEnabled)
                             .labelsHidden()
-                            .toggleStyle(.switch)
+                            .fluidSwitch()
                             .meetingHoverFeedback()
                             .accessibilityLabel("Detect meetings automatically")
                     }
@@ -473,7 +527,7 @@ struct MeetingRecordingSettingsSheet: View {
                         ) {
                             Toggle("Include browser meetings", isOn: self.$draft.browserDetectionEnabled)
                                 .labelsHidden()
-                                .toggleStyle(.switch)
+                                .fluidSwitch()
                                 .meetingHoverFeedback()
                                 .accessibilityLabel("Also check browser tabs")
                         }
@@ -525,6 +579,8 @@ struct MeetingRecordingSettingsSheet: View {
 
     private var integrationSettings: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
+            MeetingCalendarSettings()
+
             MeetingAgentIntegrations()
 
             Label("A meeting an agent reads is sent to that agent.", systemImage: "lock.fill")

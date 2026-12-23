@@ -4,14 +4,14 @@ import Carbon.HIToolbox
 import Foundation
 
 final class TypingService {
-    // Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
+    /// Explicitly nonisolated: on macOS 15.4+ the synthesized main-actor deinit can abort until the OS runtime has the fix (swiftlang/swift#88036).
     nonisolated deinit {}
 
     nonisolated static let synthesizedEventUserData: Int64 = 0x46565353
 
     /// Native dispatch is not atomic: a later chunk can fail after earlier keys
     /// were emitted. Only an untouched destination permits a full-text fallback.
-    nonisolated enum DirectDispatchOutcome: Equatable, Sendable {
+    nonisolated enum DirectDispatchOutcome: Equatable {
         case notDispatched
         case partiallyDispatched
         case fullyDispatched
@@ -635,8 +635,15 @@ final class TypingService {
             completedAt: completedAt
         )
         if verifiesLanding, result == .commandPosted, deliveryPath != .direct, let verificationBefore {
-            self.verifyPasteLanded(text, before: verificationBefore, profile: profile,
-                verificationID: verificationID, postedAt: completedAt, isOutputValid: isOutputValid, evidence: evidence)
+            self.verifyPasteLanded(
+                text,
+                before: verificationBefore,
+                profile: profile,
+                verificationID: verificationID,
+                postedAt: completedAt,
+                isOutputValid: isOutputValid,
+                evidence: evidence
+            )
         } else if verifiesLanding, result == .commandPosted, deliveryPath != .direct {
             DebugLogger.shared.info("PASTE_VERIFY unknown reason=baseline_unavailable \(focusDiagnostic)", source: "TypingService")
             let owner = PrivateProfileOperationOwner(registerForTransitions: true)
@@ -659,6 +666,7 @@ final class TypingService {
         toggleStopRequestedAt: TimeInterval? = nil,
         tracksDictionaryCorrections: Bool = false,
         postInsertionKey: SettingsStore.SpokenSendKey? = nil,
+        beforePostInsertionAction: (@MainActor () async -> Void)? = nil,
         requiredFocusTarget: CapturedFocusTarget? = nil,
         preserveTranscriptOnClipboard: Bool = false,
         isOutputValid: @escaping @MainActor () -> Bool = { true },
@@ -725,6 +733,11 @@ final class TypingService {
                 return
             }
 
+            guard await Self.preparePostInsertionAction(wait: beforePostInsertionAction, isOutputValid: isOutputValid) else {
+                completion?(hasTextToInsert ? .insertedActionSuppressed : .actionSuppressed)
+                return
+            }
+
             let modifiersReleased = await self.waitForPhysicalModifiersToRelease(timeout: 2)
             guard isOutputValid(), Self.canDispatchPostInsertionAction(
                 preferredTargetPID: preferredTargetPID,
@@ -746,6 +759,16 @@ final class TypingService {
             }
             completion?(hasTextToInsert ? .insertedAndActionDispatched : .actionDispatched)
         }
+    }
+
+    /// Called after insertion, before rechecking focus and dispatching the send key.
+    static func preparePostInsertionAction(
+        wait: (@MainActor () async -> Void)?,
+        isOutputValid: @MainActor () -> Bool
+    ) async -> Bool {
+        guard !Task.isCancelled, isOutputValid() else { return false }
+        await wait?()
+        return !Task.isCancelled && isOutputValid()
     }
 
     private func bench(_ message: @autoclosure () -> String) {

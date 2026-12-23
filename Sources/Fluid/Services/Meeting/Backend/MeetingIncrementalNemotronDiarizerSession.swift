@@ -91,3 +91,55 @@ nonisolated struct MeetingIncrementalDiarizationClock {
         return min(accepted, frameCount * 160)
     }
 }
+
+/// Streaming recognition without speaker labels keeps the same pipeline and needs a participant
+/// that only keeps the clocks: every sample is scored at once and no voice is ever reported. It
+/// opens no model, keeps no audio and never produces an identity.
+actor MeetingSpeakerFreeDiarizerSession: MeetingIncrementalNemotronDiarizerSession {
+    private var clock = MeetingIncrementalDiarizationClock()
+    private var closed = false
+
+    func diarize(samples _: [Float]) async throws -> [MeetingNemotronSpeakerSegment] { [] }
+
+    func appendStreaming(_ samples: [Float], sourceStartSample: Int) async throws -> MeetingIncrementalDiarizationUpdate {
+        try self.requireOpen()
+        try self.clock.accept(sampleCount: samples.count, sourceStartSample: sourceStartSample,
+            outputFrameCount: Self.frames(covering: self.clock.acceptedThroughSample + samples.count))
+        return self.update()
+    }
+
+    func finishStreaming(totalSamples: Int) async throws -> MeetingIncrementalDiarizationUpdate {
+        try self.requireOpen()
+        try self.clock.finish(totalSamples: totalSamples,
+            outputFrameCount: Self.frames(covering: self.clock.acceptedThroughSample))
+        return self.update()
+    }
+
+    func discardActivity(beforeSample: Int) async throws {
+        guard !self.closed else { throw MeetingIncrementalDiarizationError.closed }
+        try self.clock.discard(beforeSample: beforeSample)
+    }
+
+    func cleanupStreaming() async { self.closed = true }
+
+    private func requireOpen() throws {
+        try Task.checkCancellation()
+        guard !self.closed else { throw MeetingIncrementalDiarizationError.closed }
+    }
+
+    /// Output frames that score every sample at once; the clock clips the last one.
+    private static func frames(covering samples: Int) -> Int { (samples + 159) / 160 }
+
+    private func update() -> MeetingIncrementalDiarizationUpdate {
+        .init(activity: [], acceptedThroughSample: self.clock.acceptedThroughSample,
+              processedThroughSample: self.clock.processedThroughSample,
+              retainedFromSample: self.clock.retainedFromSample, isFinal: self.clock.isFinal)
+    }
+}
+
+nonisolated struct MeetingSpeakerFreeDiarizerFactory: MeetingNemotronDiarizerFactory {
+    func makeDiarizer(epoch _: MeetingAnalysisEpochID) async throws -> any MeetingNemotronDiarizerSession {
+        try Task.checkCancellation()
+        return MeetingSpeakerFreeDiarizerSession()
+    }
+}

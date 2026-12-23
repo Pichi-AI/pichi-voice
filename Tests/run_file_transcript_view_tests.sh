@@ -12,6 +12,7 @@ trap 'rm -rf "$task_test_dir"' EXIT
 xcrun swiftc -O -parse-as-library \
     "$task_repo_dir/Sources/Fluid/Localization/AppLocalization.swift" \
     "$task_repo_dir/Sources/Fluid/UI/FileTranscriptScrollView.swift" \
+    "$task_repo_dir/Sources/Fluid/Theme/Components/FluidScrollView.swift" \
     "$task_repo_dir/Tests/FileTranscriptScrollViewTests.swift" \
     -o "$task_test_dir/file-view-tests"
 "$task_test_dir/file-view-tests"

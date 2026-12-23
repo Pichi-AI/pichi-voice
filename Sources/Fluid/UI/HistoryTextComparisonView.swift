@@ -68,7 +68,7 @@ struct HistoryTextComparisonView: View {
                             .lineLimit(1).help(AppLocalization.text(message))
                     }
                     Spacer()
-                    Toggle("Show changes", isOn: self.$showChanges).toggleStyle(.switch).controlSize(.small)
+                    Toggle("Show changes", isOn: self.$showChanges).fluidSwitch()
                         .fixedSize()
                 }
                 .font(self.theme.typography.caption)

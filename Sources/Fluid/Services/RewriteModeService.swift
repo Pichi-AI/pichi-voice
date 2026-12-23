@@ -120,6 +120,8 @@ final class RewriteModeService: ObservableObject, PrivateProfileTransitionPartic
         _ = try? await privateOperations.perform { await self.processRewriteRequestBound(prompt) }
     }
 
+    /// Escape: stop waiting for the model. The voice caller clears the unfinished edit.
+    func cancelActiveRequest() { self.privateOperations.cancelCurrentWork() }
     private func processRewriteRequestBound(_ prompt: String) async {
         guard let summaryActivity = MeetingSummaryActivityCoordinator.shared.beginProcessing() else {
             MeetingSummaryActivityCoordinator.presentBusyError()
@@ -173,6 +175,7 @@ final class RewriteModeService: ObservableObject, PrivateProfileTransitionPartic
         guard !self.conversationHistory.isEmpty else { return }
 
         self.isProcessing = true
+        defer { self.isProcessing = false }
 
         do {
             let response = try await callLLM(messages: conversationHistory, isWriteMode: isWriteMode, instruction: prompt)

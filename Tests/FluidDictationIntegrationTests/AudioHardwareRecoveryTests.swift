@@ -1670,12 +1670,20 @@ final class AudioRouteRecoveryIntegrationTests: XCTestCase {
 
     @MainActor
     func testCancelDuringCleanupWaitNeverStartsReplacement() async throws {
-        try await withASRRecoveryFixture(queryDelay: 0, externalStopDelay: 0.85, operationTimeout: 0.4) { fixture in
-            _ = await fixture.controller.stop(retainPrepared: false, reason: "injected_delayed_cleanup")
-            fixture.service.triggerAudioRouteRecoveryForTesting()
-            try await Task.sleep(nanoseconds: 330_000_000)
-            await fixture.service.stopWithoutTranscription()
-            try await Task.sleep(nanoseconds: 700_000_000)
+        let externalInput = RecoveryInput(deviceID: 200, block: "stop", automaticPCM: true)
+        try await withASRRecoveryFixture(queryDelay: 0, externalInput: externalInput, operationTimeout: 0.4) { fixture in
+            do {
+                defer { externalInput.release.signal() }
+                _ = await fixture.controller.stop(retainPrepared: false, reason: "injected_delayed_cleanup")
+                fixture.service.triggerAudioRouteRecoveryForTesting()
+                for _ in 0..<1000 where !fixture.service.audioRouteRecoveryStateForTesting.recovering {
+                    try await Task.sleep(nanoseconds: 1_000_000)
+                }
+                XCTAssertTrue(fixture.service.audioRouteRecoveryStateForTesting.recovering)
+                XCTAssertTrue(fixture.controller.isRecoveringHardware)
+                await fixture.service.stopWithoutTranscription()
+            }
+            try await waitForRecovery(fixture.controller)
             XCTAssertFalse(fixture.service.isRunning)
             XCTAssertFalse(fixture.service.audioRouteRecoveryStateForTesting.pending)
             XCTAssertFalse(fixture.service.showError)

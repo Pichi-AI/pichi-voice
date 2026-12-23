@@ -19,7 +19,7 @@
         let b = try PrivateProfileStorage.proposed(context: .init(identity: .init(issuer: "https://synthetic.invalid", subject: "B", internalUserID: "B"),
             organizationID: "org", workspaceID: "workspace", generation: UUID()), generation: UUID(), legacyRootDirectory: root)
         let only = ProcessInfo.processInfo.environment["PICHI_PROFILE_LIFECYCLE_ONLY"] ?? "all"
-        if only != "summary" { await activation(a: a, b: b) }
+        if only != "summary" { await activation(a: a, b: b); await mobileActivation(a: a, b: b) }
         if only != "activation" { try summary(a: a, b: b) }
         print("PASS: \(checks) actual profile restoration and summary-entry admission checks")
     }
@@ -101,11 +101,43 @@
         check(terminating._meetingSessionCoordinator?.restores == 0, "Termination cannot admit restoration")
     }
 
+    @MainActor static func mobileActivation(a: PrivateProfileSnapshot, b: PrivateProfileSnapshot) async {
+        PrivateProfileStorage.select(a)
+        let waiting = MobileRestorationProbe(), server = Gate()
+        waiting.cloudPublicationActivation?.gate = server
+        let operation = Task { await waiting.restorePrivateSourcesAfterCommit() }
+        await awaitEntry(server)
+        check(waiting.meetingSessionCoordinator.restores == 1 && waiting.recordingActivity?.resumes == 1,
+              "A recording reaches the Lock Screen while publication still waits for the server")
+        server.open()
+        await operation.value
+
+        PrivateProfileStorage.select(a)
+        let replaced = MobileRestorationProbe(), restoring = Gate()
+        replaced.meetingSessionCoordinator.gate = restoring
+        let old = Task { await replaced.restorePrivateSourcesAfterCommit() }
+        await awaitEntry(restoring)
+        PrivateProfileStorage.conceal(generation: UUID())
+        PrivateProfileStorage.select(b)
+        restoring.open()
+        await old.value
+        check(replaced.recordingActivity?.resumes == 0 && replaced.cloudPublicationActivation?.activations == 0,
+              "A held old-profile restoration shows no recording and starts no publication under B")
+
+        PrivateProfileStorage.select(a)
+        let locked = MobileRestorationProbe()
+        locked.cloudPublication?.opens = false
+        await locked.restorePrivateSourcesAfterCommit()
+        check(locked.meetingSessionCoordinator.restores == 0 && locked.recordingActivity?.resumes == 0,
+              "A missing recording key keeps mobile private sources closed")
+    }
+
     @MainActor static func allActions(_ controller: SummaryAdmissionProbe) {
         controller.download()
-        controller.deleteModel(asr: ASRService())
-        controller.summarize(session: MeetingSession(), kind: .executive, route: MeetingSummaryRoute())
-        controller.summarizeOnDevice(session: MeetingSession(), kind: .executive, thinking: false, asr: ASRService())
+        controller.deleteModel()
+    }
+    @MainActor static func startJob(_ job: SummaryJobAdmissionProbe) {
+        job.start(session: MeetingSession(), kind: .executive, customPrompt: "", failureLog: .init()) { _, _ in }
     }
     @MainActor static func summary(a: PrivateProfileSnapshot, b: PrivateProfileSnapshot) throws {
         PrivateProfileStorage.select(a)
@@ -113,28 +145,35 @@
         PrivateProfileStorage.select(b)
         let locks = MeetingSummaryActivityCoordinator.shared.selectionLocks
         allActions(old)
-        check(old.admittedEffects == 0, "Retained A commands cannot download, delete or process text under B")
+        check(old.admittedEffects == 0, "Retained A model commands cannot download or delete under B")
         check(MeetingSummaryActivityCoordinator.shared.selectionLocks == locks,
               "Rejected old commands acquire no model selection lease")
 
         PrivateProfileStorage.select(a)
         let closed = SummaryAdmissionProbe()
+        let job = SummaryJobAdmissionProbe()
         PrivateProfileStorage.closeAdmission()
         allActions(closed)
-        check(closed.admittedEffects == 0, "A profile with closed admission cannot start any summary command")
+        startJob(job)
+        check(closed.admittedEffects == 0 && job.admittedEffects == 0, "A profile with closed admission cannot start any summary command")
+        check(MeetingSummaryActivityCoordinator.shared.selectionLocks == locks,
+              "Closed admission rejects the summary job before it takes a model selection lease")
 
         PrivateProfileStorage.select(try PrivateProfileStorage.proposed(context: a.context, generation: UUID(), legacyRootDirectory: a.legacyRootDirectory))
         allActions(old)
         check(old.admittedEffects == 0, "A new generation cannot revive a retained summary controller")
         let current = SummaryAdmissionProbe()
         allActions(current)
-        check(current.admittedEffects == 4, "A current committed profile retains all four summary entry paths")
+        startJob(job)
+        check(current.admittedEffects == 2 && job.admittedEffects == 1,
+              "A current committed profile retains the model commands and the summary job")
         current.busy = true
         allActions(current)
-        check(current.admittedEffects == 4, "Existing busy admission remains in force")
+        job.isRunning = true
+        startJob(job)
+        check(current.admittedEffects == 2 && job.admittedEffects == 1, "Existing busy and running admission remains in force")
         current.busy = false; current.model = nil
-        current.download(); current.deleteModel(asr: ASRService())
-        current.summarizeOnDevice(session: MeetingSession(), kind: .executive, thinking: false, asr: ASRService())
-        check(current.admittedEffects == 4, "Missing local model still rejects local model operations")
+        current.download(); current.deleteModel()
+        check(current.admittedEffects == 2, "Missing local model still rejects local model operations")
     }
 }
