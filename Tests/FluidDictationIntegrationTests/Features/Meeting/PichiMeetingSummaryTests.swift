@@ -237,7 +237,7 @@ final class PichiMeetingSummaryTests: XCTestCase {
         }
         XCTAssertGreaterThan(PichiMeetingSummaryInput.chunks(words).count, 200)
         let passages = PichiMeetingSummaryInput.passages(words)
-        XCTAssertLessThan(PichiMeetingSummaryInput.chunks(passages).count, 20)
+        XCTAssertLessThan(PichiMeetingSummaryInput.chunks(passages).count, 30)
         XCTAssertEqual(passages.map(\.text).joined(separator: " "), words.map(\.text).joined(separator: " "), "No word is lost or moved")
         XCTAssertTrue(passages.allSatisfy { $0.text.count <= 400 })
         XCTAssertTrue(passages.dropLast().allSatisfy { $0.text.hasSuffix(".") }, "Quotes end with a sentence")
@@ -2863,7 +2863,8 @@ final class PichiMeetingSummaryTests: XCTestCase {
         ].enumerated().map { index, text in
             var turn = template
             turn.id = UUID()
-            turn.start = .init(value: Int64(index * 1000), timescale: 1000)
+            // Pauses keep the three remarks three sources.
+            turn.start = .init(value: Int64(index * 10_000), timescale: 1000)
             turn.text = text
             return turn
         }

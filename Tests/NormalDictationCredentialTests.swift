@@ -247,7 +247,7 @@ import Foundation
         MeetingSummaryActivityCoordinator.shared.summarizingServer = endpoint
         let requests = AdmissionURLProtocol.requestCount
         do {
-            _ = try await NormalDictationAdmissionOwner().processTextWithAIMetrics(self.normalInput, dictationSlot: .primary, client: self.commandClient)
+            _ = try await NormalDictationAdmissionOwner(client: self.commandClient).processTextWithAIMetrics(self.normalInput, dictationSlot: .primary, client: self.commandClient)
             self.check(false, "A dictation must not queue its cleanup behind a meeting summary")
         } catch MeetingModelResidencyError.busy {}
         self.check(AdmissionURLProtocol.requestCount == requests && MeetingSummaryActivityCoordinator.shared.activeCount == 0,

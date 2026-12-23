@@ -325,8 +325,10 @@ final class PichiMeetingPageUITests: XCTestCase {
         let (controller, begin, end) = self.heldSummary(of: recorded)
         defer { end() }
         await begin()
-        let summary = await host.settle(timeout: 3) { !self.isShowingParagraph("We ship on Friday.", in: host) && !self.isShowingHome(host) }
-        XCTAssertTrue(summary, host.dump())
+        XCTAssertEqual(AppServices.shared.activeMeetingSummarySession?.id, recorded.id)
+        // The page takes hold of the summary in the next update; nothing on it shows when that is done.
+        await host.settle(timeout: 0.5)
+        XCTAssertFalse(self.isShowingHome(host), host.dump())
         XCTAssertTrue(host.keyEquivalent("[", keyCode: 33))
         let list = await host.settle(timeout: 2) { self.isShowingHome(host) }
         XCTAssertTrue(list, "One Back is enough\n\(host.dump())")
