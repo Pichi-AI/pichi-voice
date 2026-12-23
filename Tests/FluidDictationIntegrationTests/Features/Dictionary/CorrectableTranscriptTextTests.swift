@@ -1402,6 +1402,240 @@ final class CorrectableTranscriptTextTests: XCTestCase {
         XCTAssertEqual(text.highlightedRanges, [])
     }
 
+    // MARK: - Search
+
+    /// A page of paragraphs, or one long text, opened from a search.
+    private final class SearchedModel: ObservableObject {
+        @Published var words = "budget"
+        @Published var entry = 1
+        @Published var paragraphs: [String]
+        var documentID: UUID?
+        /// Its rows are built only when they come into view, as those of a file with speakers are.
+        var isLong = false
+        private(set) var played: [NSRange] = []
+
+        init(_ paragraphs: [String]) { self.paragraphs = paragraphs }
+
+        /// What the search of the whole app tells once.
+        var elsewhere: String?
+
+        func takeElsewhere() -> String? {
+            defer { self.elsewhere = nil }
+            return self.elsewhere
+        }
+
+        var sound: TranscriptSound {
+            TranscriptSound(play: { self.played.append($0) }, setPaused: { _ in false }, isPlayerOpen: { false }, closePlayer: {})
+        }
+    }
+
+    private struct SearchedPage: View {
+        @ObservedObject var model: SearchedModel
+
+        var body: some View {
+            Group {
+                if let documentID = self.model.documentID {
+                    self.text(self.model.paragraphs[0], documentID: documentID)
+                } else if self.model.isLong {
+                    FluidScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            ForEach(self.model.paragraphs.indices, id: \.self) { self.text(self.model.paragraphs[$0], identity: $0) }
+                        }
+                        .scrolledToSearchedRow(Array(self.model.paragraphs.indices)) { self.model.paragraphs }
+                    }
+                } else {
+                    FluidScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(self.model.paragraphs.indices, id: \.self) { self.text(self.model.paragraphs[$0], identity: $0) }
+                        }
+                    }
+                }
+            }
+            .searched(for: self.model.words, in: self.model.entry, elsewhere: { self.model.takeElsewhere() })
+        }
+
+        private func text(_ text: String, identity: Int = 0, documentID: UUID? = nil) -> some View {
+            CorrectableTranscriptText(text: text, identity: "\(identity)", documentID: documentID, sound: self.model.sound,
+                                      status: .constant(nil)) { _, _ in nil }
+        }
+    }
+
+    private func open(_ model: SearchedModel) async throws -> PichiMeetingUIHost {
+        let host = PichiMeetingUIHost(SearchedPage(model: model), size: NSSize(width: 600, height: 400))
+        self.addTeardownBlock { @MainActor in host.close() }
+        await host.settle(timeout: model.isLong ? 0.1 : 3) { host.transcript(showing: model.paragraphs[0]) != nil }
+        return host
+    }
+
+    /// The words stand around the middle of the page, not at its edge.
+    private func isInTheMiddle(_ words: String, of text: DictionarySelectableTextView, in host: PichiMeetingUIHost) -> Bool {
+        guard let page = text.enclosingScrollView, let place = try? host.point(of: words, in: text) else { return false }
+        let bounds = page.convert(page.bounds, to: nil)
+        return abs(place.y - bounds.midY) < bounds.height / 4
+    }
+
+    /// Only the rows in sight are built. One of the words stands there too, and the phrase as it was typed far below, at the
+    /// end of a paragraph that is higher than the page.
+    func testThePhraseBelowComesBeforeAWordInSight() async throws {
+        let told = String(repeating: "Vera told all of us about it for a long time. ", count: 60) + "Then she asked for the new budget."
+        let model = SearchedModel((0..<60).map { $0 == 50 ? told : "Line \($0) is about a budget." })
+        model.isLong = true
+        model.elsewhere = "new budget"
+        let host = try await self.open(model)
+        func isShown() -> Bool { host.transcript(showing: told).map { self.isInTheMiddle("new budget", of: $0, in: host) } ?? false }
+        await host.settle(timeout: 3) { isShown() }
+        // Nothing takes the reader back.
+        await host.settle(timeout: 0.3)
+        XCTAssertTrue(isShown(), host.dump())
+
+        // Where nobody said the phrase, the first of its words is the best there is.
+        let other = SearchedModel((0..<60).map { $0 < 30 ? "Line \($0)." : "Line \($0) is about a budget." })
+        other.isLong = true
+        other.elsewhere = "new budget"
+        let second = try await self.open(other)
+        func isFirstShown() -> Bool { second.transcript(showing: other.paragraphs[30]).map { self.isInTheMiddle("budget", of: $0, in: second) } ?? false }
+        await second.settle(timeout: 3) { isFirstShown() }
+        XCTAssertTrue(isFirstShown(), second.dump())
+    }
+
+    /// Nobody knows which comes first: the rows in sight, or the look through the whole document.
+    func testAWordInSightDoesNotEndTheSearchForThePhrase() async throws {
+        let model = SearchedModel((0..<60).map { "Line \($0) is about a budget." })
+        let host = try await self.open(model), text = try XCTUnwrap(host.transcript(showing: model.paragraphs[0]))
+        let page = try XCTUnwrap(text.enclosingScrollView), texts = model.paragraphs + ["Vera asked for the new budget."]
+        await host.settle(timeout: 0.3)
+        for isRowFirst in [true, false] {
+            let search = TranscriptSearch(eachWordOf: "new budget")
+            if isRowFirst { search.lead(to: text) } else { XCTAssertEqual(search.firstPart(of: texts), 60) }
+            await host.settle(timeout: 0.03)
+            if isRowFirst { XCTAssertEqual(search.firstPart(of: texts), 60) } else { search.lead(to: text) }
+            // On the way there nothing takes them back to the word that was in sight.
+            page.contentView.scroll(to: NSPoint(x: 0, y: 900))
+            await host.settle(timeout: 0.3)
+            XCTAssertEqual(page.documentVisibleRect.minY, 900, "Row first: \(isRowFirst)")
+            XCTAssertEqual(search.firstPart(of: texts), 60, "The reader is not there yet")
+        }
+        // After that they read, and a correction can make the phrase anywhere.
+        let search = TranscriptSearch(eachWordOf: "new budget")
+        search.lead(to: text)
+        await host.settle(timeout: 0.1)
+        XCTAssertNil(search.firstPart(of: model.paragraphs), "They have been led to the best there is")
+        XCTAssertNil(search.firstPart(of: texts))
+    }
+
+    /// The places are those that the lists find: in any case, and with or without accents.
+    func testSearchedWordsAreFoundAsTheListsFindThem() {
+        func found(_ words: String..., in text: String) -> [String] {
+            TranscriptSearch.ranges(of: words, in: text).map { (text as NSString).substring(with: $0) }
+        }
+        XCTAssertEqual(found("бюджет", in: "Бюджет 😀 и госбюджет, без бюджета"), ["Бюджет", "бюджет", "бюджет"])
+        XCTAssertEqual(found("еще раз", in: "Ещё раз, и ещё раз"), ["Ещё раз", "ещё раз"])
+        XCTAssertEqual(found("год", "бюджет", in: "Бюджет на год и бюджет"), ["Бюджет", "год", "бюджет"], "In the order of the text")
+        XCTAssertEqual(found("бюджет", "бюджета", in: "Без бюджета"), ["бюджета"], "One place, marked once")
+        XCTAssertEqual(found("смета", in: "Бюджет"), [])
+        XCTAssertEqual(found("", in: "Бюджет"), [])
+    }
+
+    /// The search of the whole app also finds words that stand apart. A phrase that was said as it was typed comes first.
+    func testWordsThatStandApartAreMarkedOneByOne() {
+        func marked(_ query: String, in text: String) -> [String]? {
+            TranscriptSearch(eachWordOf: query).places(in: text).map { $0.ranges.map { (text as NSString).substring(with: $0) } }
+        }
+        let text = "Новый план на год. Бюджет на год новый, 5 страниц."
+        XCTAssertEqual(marked("бюджет новый ", in: text), ["Новый", "Бюджет", "новый"])
+        XCTAssertEqual(marked(" на  год", in: text), ["на год", "на год"], "Said as it was typed")
+        XCTAssertEqual(marked("в бюджет", in: text), ["Бюджет"], "A short word is everywhere")
+        XCTAssertEqual(marked("страниц 5", in: text), ["5", "страниц"], "A number is not")
+        XCTAssertEqual(marked("я на", in: "Я иду на работу"), ["Я", "на"], "Nothing longer was typed")
+        XCTAssertNil(marked("смета", in: text))
+        XCTAssertNil(marked(" ", in: text))
+    }
+
+    /// One letter is everywhere in two hours of speech, and the page still opens at once. The work itself is measured,
+    /// not the time that a busy Mac takes for it.
+    func testASearchForOneLetterTakesNoTime() {
+        let text = String(repeating: "Сначала обсудим бюджет, потом планы команды на год. ", count: 2_200)
+        let began = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        XCTAssertEqual(TranscriptSearch.ranges(of: ["о"], in: text).count, 11_000)
+        XCTAssertLessThan(Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - began) / 1e9, 1)
+    }
+
+    func testAPageOpensAtTheWordsThatWereSearchedFor() async throws {
+        let model = SearchedModel((0..<60).map { [30, 40].contains($0) ? "Paragraph \($0) has the Budget of a new budget." : "Paragraph \($0) has nothing." })
+        let host = try await self.open(model)
+        let first = try XCTUnwrap(host.transcript(showing: model.paragraphs[30]))
+        await host.settle(timeout: 2) { self.isInTheMiddle("Budget", of: first, in: host) }
+        XCTAssertTrue(self.isInTheMiddle("Budget", of: first, in: host))
+        XCTAssertEqual(first.searchedRanges, [NSRange(location: 21, length: 6), .init(location: 37, length: 6)])
+        XCTAssertEqual(first.highlightedRanges, [], "Nothing is chosen yet")
+        XCTAssertEqual(host.transcript(showing: model.paragraphs[40])?.searchedRanges.count, 2)
+        XCTAssertEqual(host.transcript(showing: model.paragraphs[31])?.searchedRanges, [])
+
+        host.click(try host.point(of: "Budget", in: first))
+        XCTAssertEqual(model.played, [NSRange(location: 21, length: 6)], "A found word leads to its sound like any other")
+
+        // The reader goes on, and another update of the page does not bring them back.
+        await host.settle(timeout: 0.3)
+        let scroller = try XCTUnwrap(first.enclosingScrollView)
+        scroller.contentView.scroll(to: .zero)
+        model.paragraphs[0] = "Paragraph 0 is corrected."
+        await host.settle(timeout: 1) { host.transcript(showing: "Paragraph 0 is corrected.") != nil }
+        await host.settle(timeout: 0.3) { scroller.contentView.bounds.minY > 0 }
+        XCTAssertEqual(scroller.contentView.bounds.minY, 0)
+
+        model.words = "61"
+        await host.settle(timeout: 1) { first.searchedRanges.isEmpty }
+        XCTAssertEqual(first.searchedRanges, [], "Other words, other places")
+        // The search of the whole app leads here while the page's own field still has words. Both words stand in every
+        // paragraph with such a number, and the one that says them as they were typed comes first.
+        model.elsewhere = "paragraph 50"
+        model.words = "nothing"
+        let other = try XCTUnwrap(host.transcript(showing: model.paragraphs[50]))
+        await host.settle(timeout: 2) { self.isInTheMiddle("Paragraph 50", of: other, in: host) }
+        XCTAssertEqual(other.searchedRanges, [NSRange(location: 0, length: 12)], "Found by the search of the whole app")
+        XCTAssertTrue(self.isInTheMiddle("Paragraph 50", of: other, in: host))
+        model.words = ""
+        await host.settle(timeout: 0.3)
+        XCTAssertEqual(other.searchedRanges, [NSRange(location: 0, length: 12)], "The page empties its field, which is no other search")
+        model.words = "nothing"
+        await host.settle(timeout: 1) { other.searchedRanges != [NSRange(location: 0, length: 12)] }
+        XCTAssertEqual(other.searchedRanges, [NSRange(location: 17, length: 7)], "The reader searches the page again")
+        model.words = ""
+        await host.settle(timeout: 1) { other.searchedRanges.isEmpty }
+        XCTAssertEqual(other.searchedRanges, [])
+        model.elsewhere = "paragraph 50"
+        model.paragraphs[0] = "Paragraph 0 is corrected again."
+        await host.settle(timeout: 1) { !other.searchedRanges.isEmpty }
+        XCTAssertEqual(other.searchedRanges, [NSRange(location: 0, length: 12)])
+        model.entry = 2
+        await host.settle(timeout: 1) { other.searchedRanges.isEmpty }
+        XCTAssertEqual(other.searchedRanges, [], "Another entry was not searched for")
+    }
+
+    func testALongTranscriptOpensAtTheWordsThatWereSearchedFor() async throws {
+        let model = SearchedModel([String(repeating: "Let us start with the plan. ", count: 4_000) + "And this is the budget. " + String(repeating: "That is all. ", count: 500)])
+        model.documentID = UUID()
+        let host = try await self.open(model)
+        let text = try XCTUnwrap(host.transcript(showing: model.paragraphs[0]))
+        await host.settle(timeout: 5) { (text.enclosingScrollView?.contentView.bounds.minY ?? 0) > 0 }
+        XCTAssertTrue(self.isInTheMiddle("budget", of: text, in: host))
+        host.click(try host.point(of: "budget", in: text))
+        XCTAssertEqual(model.played, text.searchedRanges)
+    }
+
+    /// Without a pointer the reader begins at what they looked for.
+    func testTheKeyboardBeginsAtTheSearchedWords() async throws {
+        let model = SearchedModel(["Let us start with the new budget today."])
+        let host = try await self.open(model)
+        let text = try XCTUnwrap(host.transcript(showing: model.paragraphs[0]))
+        host.window.makeFirstResponder(nil)
+        try host.press(48, "\t")
+        await host.settle(timeout: 1) { text.chosenRange != nil }
+        XCTAssertEqual(text.chosenRange, NSRange(location: 26, length: 6))
+        try host.press(49, " ")
+        XCTAssertEqual(model.played, [NSRange(location: 26, length: 6)])
+    }
+
     // MARK: - Keyboard, VoiceOver and copying
 
     func testTheSpaceBarPlaysPausesAndGoesOn() async throws {

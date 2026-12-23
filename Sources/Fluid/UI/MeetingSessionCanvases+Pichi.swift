@@ -215,6 +215,9 @@ nonisolated struct MeetingResultTranscriptProjection: Equatable, Sendable {
         })
     }
 
+    /// What each page of the transcript says.
+    var pageTexts: [String] { self.readingDocument.pages.map { $0.map(\.text).joined(separator: "\n") } }
+
     func rows(matching source: MeetingTranscriptExporter.ReadingInput, includeEchoes: Bool) -> [Row] {
         self.document(matching: source, includeEchoes: includeEchoes)?.rows ?? []
     }

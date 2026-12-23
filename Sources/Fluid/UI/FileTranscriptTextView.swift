@@ -26,6 +26,7 @@ struct FileTranscriptTextView: NSViewRepresentable {
             color: NSColor(self.theme.palette.primaryText),
             inset: self.theme.metrics.spacing.lg
         )
+        view.transcriptView.show(context.environment.transcriptSearch)
     }
 
     static func dismantleNSView(_ view: FileTranscriptScrollView, coordinator: ()) {

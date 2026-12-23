@@ -422,6 +422,21 @@ final class AppSearchServiceTests: XCTestCase {
         }
     }
 
+    func testTheWordsThatLedToAResultAreToldOnceToItsPageAlone() {
+        let service = AppSearchService(performSearch: { _ in [] })
+        let hit = AppSearchHit(kind: .transcripts, target: .transcript(UUID()), title: "", snippet: "", date: nil)
+        service.query = "budget"
+        service.finish(with: hit)
+        XCTAssertEqual(service.query, "")
+        XCTAssertNil(service.takeWords(thatOpened: .transcript(UUID())))
+        XCTAssertEqual(service.takeWords(thatOpened: hit.target), "budget")
+        XCTAssertNil(service.takeWords(thatOpened: hit.target))
+        service.query = "private words"
+        service.finish(with: hit)
+        service.stop()
+        XCTAssertNil(service.takeWords(thatOpened: hit.target), "Another profile hears nothing")
+    }
+
     func testFileTranscriptRevealIgnoresOtherSearchDestinations() {
         let id = UUID()
 

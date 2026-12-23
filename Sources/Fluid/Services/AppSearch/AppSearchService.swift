@@ -100,6 +100,7 @@ final class AppSearchService: ObservableObject {
     private var vocabularySubscription: AnyCancellable?
     private var vocabularyTerms: [ParakeetVocabularyStore.VocabularyConfig.Term] = []
     private var hasVocabularySnapshot = false
+    private var opened: (target: AppSearchHit.Target, words: String)?
     private var vocabularyGeneration: UInt64 = 0
     private var stopped = false
 
@@ -143,6 +144,18 @@ final class AppSearchService: ObservableObject {
             }
     }
 
+    /// Pichi: the reader has chosen a result. Its page asks once for the words that led there and marks them.
+    func finish(with hit: AppSearchHit) {
+        self.opened = (hit.target, self.query)
+        self.query = ""
+    }
+
+    func takeWords(thatOpened target: AppSearchHit.Target) -> String? {
+        guard let opened = self.opened, opened.target == target else { return nil }
+        self.opened = nil
+        return opened.words
+    }
+
     /// Re-runs the current query. Called when the index changes under it.
     func refresh() {
         self.schedule()
@@ -166,6 +179,7 @@ final class AppSearchService: ObservableObject {
         self.isSearching = false
         self.searchError = nil
         self.query = ""
+        self.opened = nil
         self.chatAvailabilitySubscription = nil
         self.vocabularySubscription = nil
         self.vocabularyGeneration &+= 1

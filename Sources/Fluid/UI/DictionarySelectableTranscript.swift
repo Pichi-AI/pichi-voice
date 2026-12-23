@@ -68,6 +68,7 @@ struct DictionarySelectableTranscript: NSViewRepresentable {
         view.pageEnds = context.environment.transcriptPageEnds
         self.configure(view)
         view.updateDisplayedText(self.text, fragments: self.fragmentRanges)
+        view.show(context.environment.transcriptSearch)
         view.answer(editRequest: self.editRequest)
     }
 
@@ -210,7 +211,9 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
     private var isUpdatingEditorLayout = false
     private var tracking: NSTrackingArea?
     /// Found when the pointer or the keyboard first needs them: most paragraphs of a page are only read.
-    private var foundWords: [NSRange]?
+    private var foundWords: [NSRange]? { didSet { if self.foundWords == nil { self.searchedPlaces = nil } } }
+    private var search: TranscriptSearch?
+    private var searchedPlaces: [NSRange]?
     private var hoveredRange: NSRange?
     private var dragAnchor: NSRange?
     private var draggedRange: NSRange?
@@ -457,15 +460,19 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
         // NSTextView skips drawBackground when drawsBackground is false.
         // Paint the decoration before native glyphs, without changing source attributes.
         if !self.isFieldOpen, let manager = self.layoutManager, let container = self.textContainer {
-            for range in self.highlightedRanges {
+            let searched = self.searchedRanges(in: dirtyRect)
+            for (index, range) in (searched + self.highlightedRanges).enumerated() {
+                // What was searched for only stands out. What a click would take has an outline too.
+                let isSearched = index < searched.count
                 let glyphs = manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-                self.accentColor.withAlphaComponent(0.26).setFill()
+                self.accentColor.withAlphaComponent(isSearched ? 0.16 : 0.26).setFill()
                 manager.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
                                                in: container) { box, _ in
                     let highlight = box.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y)
                         .insetBy(dx: -2, dy: -1)
                     let path = NSBezierPath(roundedRect: highlight, xRadius: 3, yRadius: 3)
                     path.fill()
+                    guard !isSearched else { return }
                     self.accentColor.withAlphaComponent(0.55).setStroke()
                     path.lineWidth = 0.75
                     path.stroke()
@@ -481,6 +488,48 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
         guard let chosenRange else { return [self.hoveredRange].compactMap { $0 } }
         guard let hoveredRange, NSIntersectionRange(chosenRange, hoveredRange).length == 0 else { return [chosenRange] }
         return [chosenRange, hoveredRange]
+    }
+
+    /// Nil when this text was not opened from a search.
+    func show(_ search: TranscriptSearch?) {
+        if self.search !== search {
+            self.search = search
+            self.searchedPlaces = nil
+            self.needsDisplay = true
+        }
+        if let search, !self.searchedRanges.isEmpty { search.lead(to: self) }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        self.show(self.search)
+    }
+
+    /// Every place of the words that the reader searched for.
+    var searchedRanges: [NSRange] {
+        guard let search = self.search else { return [] }
+        if let places = self.searchedPlaces { return places }
+        let places = search.places(in: self.readableText.string)?.ranges ?? []
+        self.searchedPlaces = places
+        return places
+    }
+
+    /// A transcript of several hours can hold thousands of them. Only its visible part is laid out.
+    private func searchedRanges(in rect: NSRect) -> [NSRange] {
+        guard !self.searchedRanges.isEmpty, let manager = self.layoutManager, let container = self.textContainer else { return [] }
+        let origin = self.textContainerOrigin
+        let glyphs = manager.glyphRange(forBoundingRect: rect.offsetBy(dx: -origin.x, dy: -origin.y), in: container)
+        let shown = manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        return self.searchedRanges.filter { NSIntersectionRange($0, shown).length > 0 }
+    }
+
+    /// They come to the middle of the page, with what was said around them.
+    func scrollToSearchedWords() {
+        guard let range = self.searchedRanges.first else { return }
+        // Where the end of a long text is stays an estimate until it is laid out that far.
+        self.layoutManager?.ensureLayout(forCharacterRange: NSRange(location: 0, length: NSMaxRange(range)))
+        guard let box = self.boundingBox(of: range) else { return }
+        self.scrollToVisible(box.insetBy(dx: 0, dy: -(self.enclosingScrollView?.contentView.bounds.height ?? 0) / 3))
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -766,7 +815,8 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
     }
 
     private func chooseFirstWord() {
-        guard !self.isFieldOpen, self.chosenRange == nil, let first = self.wordRanges.first else { return }
+        let searched = self.searchedRanges.first.flatMap { self.word(upTo: $0.location) }
+        guard !self.isFieldOpen, self.chosenRange == nil, let first = searched ?? self.wordRanges.first else { return }
         self.choose(first)
         self.announceChoice()
     }

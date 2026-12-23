@@ -1812,7 +1812,7 @@ struct ContentView: View {
             self.openSettings(target.section)
             self.settingsRevealTarget = target
         }
-        self.appSearch.query = ""
+        self.appSearch.finish(with: hit)
     }
 
     private var settingsSidebarView: some View {

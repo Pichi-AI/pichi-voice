@@ -138,6 +138,8 @@ struct TranscriptionHistoryView: View {
 
             if let entry = selectedEntry {
                 self.entryDetailView(entry)
+                    .searched(for: self.projection.searchQuery, in: entry.id,
+                              elsewhere: { AppSearchService.shared.takeWords(thatOpened: .history(entry.id)) })
                     .frame(minWidth: 300)
             } else {
                 self.noSelectionView

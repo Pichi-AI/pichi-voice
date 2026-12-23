@@ -667,6 +667,8 @@ struct MeetingTranscriptionView: View {
         nonmutating set {
             self.privateState.selectedHistorySessionID = newValue.meetingID
             self.isNewRecordingRoute = newValue == .newRecording
+            // What was searched for belongs to the meeting that opened with it.
+            if !self.privateState.searchText.isEmpty { self.privateState.searchText = "" }
         }
     }
 
@@ -734,7 +736,8 @@ struct MeetingTranscriptionView: View {
                 MeetingPageFocus.activityText(for: $0, state: self.coordinator.state,
                                               isWaiting: self.coordinator.waitingProcessing.contains($0))
             },
-            recordingsBegun: self.coordinator.recordingsBegun
+            recordingsBegun: self.coordinator.recordingsBegun,
+            onOpenFound: { self.privateState.searchText = $0 }
         )
         // The list keeps its search and rename drafts in view state; a profile change starts them over.
         .id(self.profileService.projectionRevision)
@@ -841,6 +844,7 @@ struct MeetingTranscriptionView: View {
             onDeclineCalendarEvent: { if self.privateState.accepts(projection) { self.declineCalendarEvent(source: $0) } },
             resumingSummarySessionID: self.resumingSummarySessionID
         )
+        .searched(for: self.privateState.searchText, in: self.privateState.selectedHistorySessionID)
     }
 
     private var canvasState: MeetingTranscriptionCanvasState {

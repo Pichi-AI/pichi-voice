@@ -171,6 +171,8 @@ struct FileTranscriptionView: View {
                 .modifier(FluidKeptBehindDetail(isShown: isShowingHome))
             if let entry {
                 self.transcriptDetail(entry: entry)
+                    .searched(for: self.privateProjection.searchQuery, in: entry.id,
+                              elsewhere: { AppSearchService.shared.takeWords(thatOpened: .transcript(entry.id)) })
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
@@ -691,6 +693,7 @@ struct FileTranscriptionView: View {
                     }
                     .pageKeysReachItsEnds(lastRow: entry.speakerSegments.last?.id)
                     .frame(maxHeight: .infinity)
+                    .scrolledToSearchedRow(entry.speakerSegments.map(\.id)) { entry.speakerSegments.map(\.text) }
                     .id(entry.id)
                 }
             }

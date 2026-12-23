@@ -529,8 +529,10 @@ private struct MeetingDocumentActionLabel: View {
 private extension View {
     /// Pichi: grouped again, a paragraph can land on another page. With an open field it would lose its draft there, so
     /// that waits for the field. The words and the names on the page are the latest meanwhile.
+    /// A meeting that was searched for opens on the page of the words that were found.
     func loadMeetingTranscript(_ session: MeetingSession,
                                source: MeetingTranscriptExporter.ReadingInput, isEditing: Bool = false,
+                               search: TranscriptSearch? = nil, page: Binding<Int> = .constant(0),
                                into projection: Binding<MeetingResultTranscriptProjection?>) -> some View {
         self.task(id: isEditing ? nil : source) {
             guard !isEditing, projection.wrappedValue?.source != source else { return }
@@ -538,6 +540,7 @@ private extension View {
             do {
                 let rows = try await MeetingResultTranscriptProjection.make(for: session)
                 try Task.checkCancellation()
+                if let found = search?.firstPart(of: rows.pageTexts) { page.wrappedValue = found }
                 projection.wrappedValue = rows
             } catch {
                 // A cancelled reader must not clear the replacement session's projection.
@@ -591,6 +594,7 @@ struct MeetingResultCanvas: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.locale) private var locale
     @Environment(\.undoManager) private var undoManager
+    @Environment(\.transcriptSearch) private var transcriptSearch
     @StateObject private var correctionUndo = MeetingCorrectionUndoRegistration()
     /// The paragraph with an open field. The field itself holds the draft.
     @State private var editedParagraphID: MeetingTranscriptSegmentID?
@@ -827,7 +831,8 @@ struct MeetingResultCanvas: View {
             .onChange(of: self.isShowingAssignSpeakers) { _, _ in self.playback.stop() }
             .onChange(of: self.showsProbableEchoes) { _, _ in self.playback.stop() }
             .onChange(of: readingInput) { _, _ in self.playback.stopIfReplaced(in: self.session) }
-            .loadMeetingTranscript(self.session, source: readingInput, isEditing: self.editedParagraphID != nil, into: self.$readingProjection)
+            .loadMeetingTranscript(self.session, source: readingInput, isEditing: self.editedParagraphID != nil,
+                                   search: self.transcriptSearch, page: self.$transcriptPage, into: self.$readingProjection)
             .task(id: self.copyRevision) {
                 guard self.copied else { return }
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }

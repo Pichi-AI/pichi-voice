@@ -610,21 +610,72 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
             XCTAssertTrue(host.playerSays("Pause recording"), host.dump())
         }
 
-        // Without the file a transcript is read and corrected as before.
-        try FileManager.default.removeItem(at: renamed)
-        let host = open(plain.id)
-        defer { host.close() }
-        let shown = try XCTUnwrap(self.entry(plain.id)?.text)
-        await host.settle(timeout: 5) { host.transcript(showing: shown) != nil }
-        await host.settle(timeout: 0.5)
-        let text = try XCTUnwrap(host.transcript(showing: shown), host.dump())
-        XCTAssertNil(text.sound)
-        host.click(try host.point(of: "today", in: text), throughApplication: true)
-        await host.settle(timeout: NSEvent.doubleClickInterval + 0.2)
-        XCTAssertNil(host.player)
-        XCTAssertNil(host.correctionField)
-        let field = try await host.openCorrection(of: "today", in: text)
-        XCTAssertEqual(field.stringValue, "today")
+        // Without its file a transcript is read and corrected as before. Another recording that was saved under the same
+        // name is not its file.
+        let another = try PichiMeetingUIFixtures.quietBuffer(seconds: 9)
+        try AVAudioFile(forWriting: renamed, settings: another.format.settings).write(from: another)
+        for isGone in [false, true] {
+            if isGone { try FileManager.default.removeItem(at: renamed) }
+            let host = open(plain.id)
+            defer { host.close() }
+            let shown = try XCTUnwrap(self.entry(plain.id)?.text)
+            await host.settle(timeout: 5) { host.transcript(showing: shown) != nil }
+            await host.settle(timeout: 0.5)
+            let text = try XCTUnwrap(host.transcript(showing: shown), host.dump())
+            XCTAssertNil(text.sound, "Gone: \(isGone)")
+            host.click(try host.point(of: "today", in: text), throughApplication: true)
+            await host.settle(timeout: NSEvent.doubleClickInterval + 0.2)
+            XCTAssertNil(host.player)
+            XCTAssertNil(host.correctionField)
+            let field = try await host.openCorrection(of: "today", in: text)
+            XCTAssertEqual(field.stringValue, "today")
+        }
+    }
+
+    /// Found by a word, a transcript opens where it was said: in one long text, and in a part that is not built yet. There it
+    /// can stand at the end of a long part, and one of its words in a part that is in sight at once.
+    func testATranscriptFoundByAWordOpensThere() async throws {
+        let line = "Nothing to see in this line. ", found = "Vera asked for the new budget."
+        let long = String(repeating: line, count: 400) + found + String(repeating: " \(line)", count: 100)
+        let plain = TranscriptionResult(text: long, confidence: 0.9, duration: 900, processingTime: 1, fileName: "pichi-\(self.tag)-plain.wav")
+        func inParts(_ name: String, _ found: String, other: String) -> TranscriptionResult {
+            let segments: [SpeakerTranscriptSegment] = (0..<80).map { index in
+                let speaker = index.isMultiple(of: 2) ? "Speaker 1" : "Speaker 2", text = index == 50 ? found : "\(other)\(index)"
+                return SpeakerTranscriptSegment(speaker: speaker, startSeconds: Double(index), endSeconds: Double(index + 1), text: text)
+            }
+            return TranscriptionResult(text: segments.map(\.text).joined(separator: "\n\n"), confidence: 0.9, duration: 80, processingTime: 1,
+                                       fileName: "pichi-\(self.tag)-\(name).wav", speakerSegments: segments)
+        }
+        let parts = inParts("parts", found, other: line)
+        let told = String(repeating: line, count: 150) + found, longParts = inParts("long", told, other: "The budget again. ")
+        let previousSelection = self.store.selectedEntryID
+        for result in [plain, parts, longParts] { self.store.addEntry(result) }
+        defer {
+            for result in [plain, parts, longParts] { self.store.deleteEntry(id: result.id) }
+            self.store.selectedEntryID = previousSelection
+        }
+        let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator()), search = AppSearchService.shared
+        for (id, shown, query, marked) in [(plain.id, plain.text, "BUDGET Vera", ["Vera", "budget"]), (parts.id, found, "BUDGET Vera", ["Vera", "budget"]),
+                                           (longParts.id, told, "new budget", ["new budget"])] {
+            search.query = query
+            search.finish(with: AppSearchHit(kind: .transcripts, target: .transcript(id), title: "", snippet: "", date: nil))
+            let reveal = Box<AppSearchHit.Target?>(.transcript(id))
+            let page = FileTranscriptionView(asrService: asr, transcriptionService: FileTranscriptionService(asrService: asr),
+                                             revealTarget: Binding(get: { reveal.value }, set: { reveal.value = $0 }))
+            let host = PichiMeetingUIHost(page.transaction { $0.disablesAnimations = true; $0.animation = nil }, size: NSSize(width: 900, height: 700))
+            defer { host.close() }
+            func isInView() -> Bool {
+                guard let text = host.transcript(showing: shown), let scroller = text.enclosingScrollView,
+                      let place = try? host.point(of: "budget", in: text) else { return false }
+                return scroller.convert(scroller.bounds, to: nil).contains(place)
+            }
+            await host.settle(timeout: 5) { isInView() }
+            await host.settle(timeout: 0.3)
+            XCTAssertTrue(isInView(), host.dump())
+            let text = try XCTUnwrap(host.transcript(showing: shown))
+            XCTAssertEqual(text.searchedRanges, marked.map { (shown as NSString).range(of: $0) }, "As it was typed, or each word by itself")
+            XCTAssertNil(search.takeWords(thatOpened: .transcript(id)), "The words are told once")
+        }
     }
 
     func testATranscriptFromAnOlderVersionIsStillRead() throws {

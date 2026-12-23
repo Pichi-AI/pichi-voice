@@ -440,4 +440,63 @@ final class PichiHistoryPageTests: XCTestCase {
         playback.setPosition(0.5)
         XCTAssertFalse(playback.isApproximate)
     }
+
+    /// The note marks what its list is searched for, or once what led to it from the search of the whole app.
+    func testWordsThatWereSearchedForAreMarkedInTheNote() async throws {
+        let store = TranscriptionHistoryStore.shared, search = AppSearchService.shared
+        let previousSelection = store.selectedEntryID
+        let spoken = "Pichitag asks for the new budget today.", note = UUID(), other = UUID()
+        store.addEntry(id: other, rawText: "Pichitag asks for nothing.", processedText: "Pichitag asks for nothing.", appName: "Notes", windowTitle: "")
+        store.addEntry(id: note, rawText: spoken, processedText: spoken, appName: "Notes", windowTitle: "")
+        store.selectedEntryID = note
+        defer {
+            for id in [note, other] { store.deleteEntry(id: id) }
+            store.selectedEntryID = previousSelection
+        }
+        let host = PichiMeetingUIHost(TranscriptionHistoryView(), size: NSSize(width: 1000, height: 760))
+        defer { host.close() }
+        func marked() -> [String]? {
+            let text = host.descendants(DictionarySelectableTextView.self).last { !$0.isSelectable && !$0.isHiddenOrHasHiddenAncestor }
+            return text.map { text in text.searchedRanges.map { (text.string as NSString).substring(with: $0) } }
+        }
+        await host.settle(timeout: 5) { host.transcript(showing: spoken) != nil }
+        XCTAssertEqual(marked(), [])
+
+        // The search field is the topmost editable field of the list column.
+        let field = try XCTUnwrap(host.descendants(NSTextField.self).filter { $0.isEditable && host.frameInWindow($0).minX < 200 }
+            .max { host.frameInWindow($0).maxY < host.frameInWindow($1).maxY }, host.dump())
+        try host.type("BUDGET", into: field)
+        await host.settle(timeout: 3) { marked() == ["budget"] }
+        XCTAssertEqual(marked(), ["budget"])
+        XCTAssertNotNil(field.currentEditor(), "The reader goes on typing")
+        try host.type("", into: field)
+        await host.settle(timeout: 3) { marked() == [] }
+        XCTAssertEqual(marked(), [])
+
+        // The search of the whole app finds words that stand apart. The list, still searched for something else, shows
+        // every note again to have this one, which does not take the marks away.
+        try host.type("nothing", into: field)
+        await host.settle(timeout: 3) { marked() == ["nothing"] }
+        XCTAssertEqual(marked(), ["nothing"])
+        search.query = "today asks "
+        search.finish(with: AppSearchHit(kind: .history, target: .history(note), title: "", snippet: "", date: nil))
+        XCTAssertEqual(search.query, "", "The results make room for the note")
+        store.selectEntryFromSearch(id: note)
+        await host.settle(timeout: 3) { marked() == ["asks", "today"] && field.stringValue.isEmpty }
+        await host.settle(timeout: 0.3)
+        XCTAssertEqual(marked(), ["asks", "today"])
+        XCTAssertEqual(field.stringValue, "")
+        // Another search can lead to the same note.
+        search.query = "budget"
+        search.finish(with: AppSearchHit(kind: .history, target: .history(note), title: "", snippet: "", date: nil))
+        store.selectEntryFromSearch(id: note)
+        await host.settle(timeout: 3) { marked() == ["budget"] }
+        XCTAssertEqual(marked(), ["budget"])
+        store.selectedEntryID = other
+        await host.settle(timeout: 3) { host.transcript(showing: "Pichitag asks for nothing.") != nil }
+        XCTAssertEqual(marked(), [], "Another note was not searched for")
+        store.selectedEntryID = note
+        await host.settle(timeout: 3) { host.transcript(showing: spoken) != nil }
+        XCTAssertEqual(marked(), [], "Chosen in the list, the note marks nothing")
+    }
 }

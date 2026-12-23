@@ -292,6 +292,61 @@ final class PichiMeetingPageUITests: XCTestCase {
         XCTAssertTrue(self.isShowingHome(host))
     }
 
+    // MARK: - Search
+
+    /// A meeting found by a word that was said opens on the page of that word and marks it.
+    func testAMeetingFoundByAWordOpensWhereItWasSaid() async throws {
+        let fixture = try await self.makeFixture()
+        let texts = (0..<60).map { $0 == 40 ? "Vera asked for the new budget." : "Number \($0) is about something else." }
+        let (review, host, model) = try await self.openReviewWithRoute(texts, fixture)
+        defer { host.close() }
+        XCTAssertEqual(host.transcript(showing: texts[0])?.searchedRanges, [])
+        XCTAssertNil(host.transcript(showing: texts[40]), "It stands on a later page")
+        XCTAssertTrue(host.keyEquivalent("[", keyCode: 33))
+        await host.settle(timeout: 2) { self.isShowingHome(host) }
+
+        let search = try XCTUnwrap(host.descendants(NSTextField.self).first { $0.isEditable && host.isOnPage($0) }, host.dump())
+        try host.type("Budget", into: search)
+        // The words said are looked up a moment after the last letter.
+        await host.settle(timeout: 1)
+        // One click opens a row, and a second one soon after it would rename the meeting.
+        let places = stride(from: host.frameInWindow(search).minY - 10, to: 20, by: -12).map { NSPoint(x: host.view.bounds.width * 0.3, y: $0) }
+        host.click(try XCTUnwrap(places.first { (host.contextMenu(at: $0)?.items.count ?? 0) > 3 }, host.dump()))
+        func isInView(_ text: NSView?) -> Bool {
+            guard let text, let page = text.enclosingScrollView else { return false }
+            return host.frameInWindow(page).contains(host.frameInWindow(text))
+        }
+        await host.settle(timeout: 3) { isInView(host.transcript(showing: texts[40])) }
+        let text = try XCTUnwrap(host.transcript(showing: texts[40]), host.dump())
+        XCTAssertTrue(isInView(text), "The words are in view")
+        XCTAssertEqual(text.searchedRanges, [(texts[40] as NSString).range(of: "budget")])
+        XCTAssertNil(host.transcript(showing: texts[0]))
+        XCTAssertEqual(host.transcript(showing: texts[41])?.searchedRanges, [])
+
+        // Corrected, a found word is one no more, and the page stays where it is.
+        try host.type("plan", into: try await host.openCorrection(of: "budget", in: text))
+        host.pressReturn()
+        await host.settle(timeout: 3) { host.correctionField == nil && host.transcript(showing: "Vera asked for the new plan.") != nil }
+        XCTAssertEqual(host.transcript(showing: "Vera asked for the new plan.")?.searchedRanges, [], host.dump())
+
+        // Nobody has searched the next recording for these words.
+        XCTAssertTrue(host.keyEquivalent("n", keyCode: 45))
+        await host.settle(timeout: 2) { self.isShowingSetup(host) }
+        fixture.processing.spoken = ["This is the budget."]
+        let (_, stop) = try await self.recordAndStop(fixture, title: "Next call")
+        fixture.processing.finish()
+        _ = try await stop.value
+        await host.settle(timeout: 3) { host.transcript(showing: "This is the budget.") != nil }
+        XCTAssertEqual(host.transcript(showing: "This is the budget.")?.searchedRanges, [], host.dump())
+
+        // Opened in another way, the same meeting begins at its beginning.
+        XCTAssertTrue(host.keyEquivalent("[", keyCode: 33))
+        await host.settle(timeout: 2) { self.isShowingHome(host) }
+        model.route = .meeting(review.id)
+        await host.settle(timeout: 3) { host.transcript(showing: texts[0]) != nil }
+        XCTAssertEqual(host.transcript(showing: texts[0])?.searchedRanges, [], host.dump())
+    }
+
     // MARK: - Corrections
 
     /// A finished meeting whose paragraphs Ada and Grace say in turn, stored word by word and opened on the page.
