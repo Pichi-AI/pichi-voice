@@ -172,7 +172,7 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
             samples.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6)
         }
         let start = DispatchTime.now().uptimeNanoseconds
-        self.edit(prefix + "Pichi ")
+        self.edit(prefix + "Pichi.")
         await self.finish(.zero)
         let immediate = self.shown
         if immediate == 0 { await self.finish() }
@@ -248,8 +248,77 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
         XCTAssertEqual(self.shown, 2)
     }
 
+    func testTypedPhraseEndsWithPauseOrCaretDeparture() async throws {
+        let suite = "CorrectionPhrase-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let writer = TranscriptionHistoryWriter(defaults: defaults, url: self.directory.appendingPathComponent("history.sqlite3"))
+        let history = TranscriptionHistoryStore(writer: writer, audioStore: DictationAudioHistoryStore(rootDirectory: self.directory),
+            removeDictionaryEvidence: { _ in })
+        try await history.waitUntilLoaded()
+        for pause in [60, 2_950] {
+            for (heard, typed, learned, suffix) in [
+                ("Orbidesk", "Orbit Desk", true, " now."), ("Desk", "Orbit Desk", false, " now."),
+                ("Voice", "Pichi Voice", false, " now."), ("Orbidesk", "Orbit Desk", true, ""),
+                ("Desk", "Orbit Desk", false, ""), ("Desk", "Orbit", true, "")
+            ] {
+                self.tracker.cancel()
+                SettingsStore.shared.customDictionaryEntries = []
+                let id = UUID(), before = "Open \(heard) then \(heard)" + suffix
+                let count = self.shown, writes = self.field.writes
+                history.addEntry(id: id, rawText: before, processedText: before, appName: "Fixture", windowTitle: "Fixture")
+                let row = try XCTUnwrap(DictationHistoryCorrectionSession(history: history, entryID: id,
+                    deliveredText: before, profile: PrivateProfileStorage.current))
+                self.field.value = before
+                self.field.selection = NSRange(location: before.utf16.count, length: 0)
+                self.tracker.beginObservingInsertion(before, targetPID: nil, historyCorrection: row)
+                let prefix = "Open \(heard) then "
+                var partial = prefix
+                for character in typed {
+                    partial.append(character)
+                    self.edit(partial + suffix, caret: partial.utf16.count)
+                    await self.finish(.milliseconds(character == " " ? pause : 60))
+                    XCTAssertEqual(self.field.writes, writes, partial)
+                    XCTAssertEqual(self.shown, count, partial)
+                    XCTAssertEqual(history.entries.first { $0.id == id }?.processedText, before, partial)
+                    XCTAssertTrue(self.entries.isEmpty, partial)
+                }
+                let expected = "Open \(learned ? typed : heard) then \(typed)" + suffix
+                if typed == "Orbit" {
+                    self.edit(self.field.value + ".")
+                    await self.finish(.milliseconds(pause))
+                    self.edit(self.field.value + " Next sentence.")
+                } else if pause == 60 {
+                    self.edit(self.field.value, caret: 0)
+                    await self.finish(.zero)
+                    XCTAssertEqual(self.shown, count + (learned ? 1 : 0))
+                }
+                await self.finish()
+                XCTAssertEqual(self.field.value, expected + (typed == "Orbit" ? ". Next sentence." : ""))
+                XCTAssertEqual(self.field.writes, writes + (learned ? 1 : 0))
+                XCTAssertEqual(history.entries.first { $0.id == id }?.processedText, expected)
+                XCTAssertEqual(self.entries.map(\.replacement), learned ? [typed] : [])
+                XCTAssertEqual(self.shown, count + (learned ? 1 : 0))
+            }
+        }
+        await history.finishPendingWrites()
+    }
+
+    func testSpaceWaitsForTheSecondWordEvenWithoutSelectionEvents() async {
+        self.insert("Orbidesk now.")
+        for partial in ["Orbit", "Orbit ", "Orbit D", "Orbit Desk"] {
+            self.field.value = partial + " now."
+            self.tracker.observe(.init(value: self.field.value, selection: nil))
+            await self.finish(.milliseconds(2_999))
+            XCTAssertEqual(self.shown, 0)
+        }
+        self.edit("")
+        await self.finish(.zero)
+        self.assertSaved("Orbit Desk")
+    }
+
     func testCompletionSignals() async {
-        for signal in [" ", ".", ",", "!", "?", "\n", "cursor", "focus", "closed", "recording"] {
+        for signal in [".", ",", "!", "?", "\n", "cursor", "focus", "closed", "recording"] {
             let count = self.shown
             self.field.focused = true
             self.insert("Для пиччи")

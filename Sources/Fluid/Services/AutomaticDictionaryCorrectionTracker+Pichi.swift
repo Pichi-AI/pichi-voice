@@ -59,6 +59,25 @@ nonisolated enum DictionaryCorrectionTiming {
         return change.oldRange.location >= NSMaxRange(insertion) ? insertion : nil
     }
 
+    /// In "Orbit  now" the common prefix diff places the new space after
+    /// the old one. Prefer the active edit even without a caret notification.
+    static func alignSpace(_ change: AutomaticDictionaryTextChange, in text: String, candidate: NSRange?) -> AutomaticDictionaryTextChange {
+        let start = change.newRange.location, string = text as NSString
+        guard change.oldRange.length == 0, change.newRange.length == 1,
+              let candidate, NSMaxRange(candidate) == start - 1, start > 0,
+              string.character(at: start) == 32, string.character(at: start - 1) == 32 else { return change }
+        return .init(oldRange: NSRange(location: start - 1, length: 0), newRange: NSRange(location: start - 1, length: 1))
+    }
+
+    /// A single token has ended, but a replacement name may contain more words.
+    /// Only an edit already in progress may grow past the dictated end this way.
+    static func joinsPhrase(_ change: AutomaticDictionaryTextChange, in text: String, candidate: NSRange) -> Bool {
+        guard change.oldRange.length == 0, change.oldRange.location == NSMaxRange(candidate),
+              let added = Range(change.newRange, in: text) else { return false }
+        let part = text[added]
+        return part.contains(where: \.isWhitespace) && !part.contains { $0.isNewline || ",!?;:.".contains($0) }
+    }
+
     static func delay(selection: NSRange?, candidate: NSRange?, inactivity: UInt64) -> UInt64 {
         guard let selection, let candidate else { return inactivity }
         return AutomaticDictionaryCorrectionDetector.selectionTouchesCandidate(selection, candidateRange: candidate) ? inactivity : 0

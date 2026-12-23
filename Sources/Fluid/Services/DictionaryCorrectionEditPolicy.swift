@@ -357,7 +357,6 @@ nonisolated struct DictionaryCorrectionRepeats {
     private(set) var dispatchedID: UUID?
 
     /// False when the user has written this very word by hand as well: the places are meant to differ.
-    /// A space finishes a correction, so "Orbit Desk" typed over "Desk" first looks like "Desk" corrected to "Orbit".
     func canRepeat(_ heard: String, as corrected: String, correctedAt sourceRange: NSRange, in map: DictionaryCorrectionTextMap) -> Bool {
         guard !map.hasTyped(heard, outside: corrected) else { return false }
         let heard = heard.precomposedStringWithCanonicalMapping

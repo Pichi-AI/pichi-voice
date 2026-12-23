@@ -480,18 +480,22 @@ final class AutomaticDictionaryCorrectionTracker {
                 return
             }
         }
-        guard let change = AutomaticDictionaryCorrectionDetector.textChange(before: session.lastValue, after: currentValue) else { return }
+        guard let difference = AutomaticDictionaryCorrectionDetector.textChange(before: session.lastValue, after: currentValue) else { return }
+        let change = DictionaryCorrectionTiming.alignSpace(difference, in: currentValue, candidate: session.pendingCorrection?.correctedRange)
+        let joinsPhrase = session.pendingCorrection?.correctedRange.map {
+            DictionaryCorrectionTiming.joinsPhrase(change, in: currentValue, candidate: $0)
+        } ?? false
         let endContinuation = AutomaticDictionaryCorrectionDetector.isWordContinuationAtInsertedRangeEnd(
             change, after: currentValue, insertedRange: session.insertedRange)
         let inside = AutomaticDictionaryCorrectionDetector.isChangeInsideInsertedRange(
-            change, insertedRange: session.insertedRange, allowsInsertionAtEnd: endContinuation)
+            change, insertedRange: session.insertedRange, allowsInsertionAtEnd: endContinuation || joinsPhrase)
         if !inside, session.pendingCorrection?.correctedRange == nil {
             session.pendingCorrection = nil
             self.debounceTask?.cancel()
         }
         if let pending = session.pendingCorrection {
             let continues = pending.correctedRange.map {
-                AutomaticDictionaryCorrectionDetector.changeContinuesCandidate(change, after: currentValue, candidateRange: $0)
+                joinsPhrase || AutomaticDictionaryCorrectionDetector.changeContinuesCandidate(change, after: currentValue, candidateRange: $0)
             } ?? inside
             if !inside || !continues {
                 self.finishPending()
@@ -570,7 +574,7 @@ final class AutomaticDictionaryCorrectionTracker {
         pending.correctedRange = AutomaticDictionaryCorrectionDetector.correctedTokenRange(before: pending.beforeValue, after: currentValue)
         session.pendingCorrection = pending
         self.session = session
-        if inserted.last.map({ $0.isWhitespace || ",!?;:.".contains($0) }) == true {
+        if inserted.last.map({ $0.isNewline || ",!?;:.".contains($0) }) == true {
             self.finishPending()
         } else {
             self.scheduleCandidateEvaluation(for: pending.id, after: Self.inactivityFallbackNanoseconds)
