@@ -88,6 +88,10 @@ struct MeetingOwnerVoiceSettingsContent: View {
                 #if os(iOS)
                 .controlSize(.large)
                 #endif
+                #if os(macOS)
+                Divider()
+                MeetingZoomOwnNamesSettings()
+                #endif
             }
         }
         .accessibilityElement(children: .contain)

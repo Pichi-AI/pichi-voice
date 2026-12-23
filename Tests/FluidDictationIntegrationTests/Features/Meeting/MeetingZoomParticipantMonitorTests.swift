@@ -5,6 +5,7 @@ import XCTest
 final class MeetingZoomParticipantMonitorTests: XCTestCase {
     private typealias Labels = MeetingZoomParticipantLabels
     private let queue = DispatchQueue(label: "meeting.zoom.participants.tests")
+    private let rosters = MeetingZoomCallRosterStore()
     private let window = AXUIElementCreateApplication(getpid())
 
     func testTileLabelSuppliesNameAndMicrophoneInBothLanguages() {
@@ -25,9 +26,13 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
     }
 
     func testUnknownTileLabelDoesNotInventAParticipant() {
-        for label in [nil, "", "Имя А", "Имя А, Video off", "Звук компьютера включен", ", Звук компьютера включен"] {
+        for label in [nil, "", "Имя А", "Имя А, Новый статус", "Video off", "Звук компьютера включен", ", Звук компьютера включен"] {
             XCTAssertNil(Labels.tile(label), label ?? "nil")
         }
+    }
+
+    func testTileWithoutComputerAudioStillCountsAsAPerson() {
+        XCTAssertEqual(Labels.tile("Имя А, Video off"), self.person("Имя А", .unknown))
     }
 
     func testPanelTextSeparatesRolesAndTheLocalUserFromTheName() {
@@ -67,7 +72,7 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
             self.reading(icon: "Дополнительно для: Имя Б, звук"),
         ])
         let log = LogCapture()
-        let monitor = MeetingZoomParticipantMonitor(source: source, queue: self.queue, logger: { log.append($0) })
+        let monitor = MeetingZoomParticipantMonitor(source: source, queue: self.queue, rosters: self.rosters, logger: { log.append($0) })
         await self.poll(monitor, at: 10)
         await self.poll(monitor, at: 11)
 
@@ -85,7 +90,7 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
             MeetingZoomParticipantReading(tiles: .unavailable, panel: .unavailable),
         ])
         let log = LogCapture()
-        let monitor = MeetingZoomParticipantMonitor(source: source, queue: self.queue, logger: { log.append($0) })
+        let monitor = MeetingZoomParticipantMonitor(source: source, queue: self.queue, rosters: self.rosters, logger: { log.append($0) })
         await self.poll(monitor, at: 10)
         await self.poll(monitor, at: 11)
 
@@ -100,7 +105,7 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
             MeetingZoomParticipantReading(tiles: tiles, panel: .unavailable),
             MeetingZoomParticipantReading(tiles: tiles, panel: .absent),
         ])
-        let monitor = MeetingZoomParticipantMonitor(source: source, queue: self.queue, logger: { _ in })
+        let monitor = MeetingZoomParticipantMonitor(source: source, queue: self.queue, rosters: self.rosters, logger: { _ in })
         await self.poll(monitor, at: 10)
         await self.poll(monitor, at: 11)
         XCTAssertEqual(monitor.participants, [self.person("Имя А", .off, local: true), self.person("Имя Б", .unknown)])
@@ -157,7 +162,7 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
 
     func testReadsAtMostOncePerSecond() async {
         let source = ScriptedSource([self.reading(icon: "a")])
-        let monitor = MeetingZoomParticipantMonitor(source: source, queue: self.queue, logger: { _ in })
+        let monitor = MeetingZoomParticipantMonitor(source: source, queue: self.queue, rosters: self.rosters, logger: { _ in })
         await self.poll(monitor, at: 10)
         monitor.request(window: self.window, at: 10.9)
         await self.drain()
@@ -168,7 +173,7 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
         let gate = DispatchSemaphore(value: 0)
         let source = ScriptedSource([self.reading(icon: "a")], gate: gate)
         let log = LogCapture()
-        let monitor = MeetingZoomParticipantMonitor(source: source, queue: self.queue, logger: { log.append($0) })
+        let monitor = MeetingZoomParticipantMonitor(source: source, queue: self.queue, rosters: self.rosters, logger: { log.append($0) })
         let observer = MeetingZoomMuteStatusObserver(participants: monitor)
         let started = self.expectation(description: "read started")
         source.onRead { started.fulfill() }
@@ -185,9 +190,94 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
         XCTAssertTrue(log.lines.isEmpty)
     }
 
+    func testStopHandsOverTheCallRosterWithEveryoneSeen() async throws {
+        let guest = MeetingZoomParticipantReading(
+            tiles: .read([MeetingZoomParticipantRow(participant: self.person("Имя В", .on))]),
+            panel: .absent
+        )
+        let monitor = self.monitor(ScriptedSource([self.reading(icon: "a"), guest]))
+        await self.poll(monitor, at: 10)
+        await self.poll(monitor, at: 11)
+        monitor.stop()
+        monitor.stop()
+
+        let roster = try XCTUnwrap(self.roster())
+        XCTAssertEqual(roster.names, ["Имя А", "Имя Б", "Имя В"])
+        XCTAssertEqual(roster.largestCount, 2)
+        XCTAssertEqual(roster.ownNames, ["Имя А"], "The open panel marks the user")
+        XCTAssertNotNil(self.roster(), "A repeated transcription can use it again")
+    }
+
+    func testMutingInTheCallIdentifiesTheOnlyTileThatFollows() async throws {
+        let monitor = self.monitor(ScriptedSource([
+            self.tiles(.on, .on),
+            self.tiles(.on, .on),
+            self.tiles(.off, .on),
+            self.tiles(.off, .on),
+        ]))
+        await self.poll(monitor, own: .on, at: 10)
+        await self.poll(monitor, own: .on, at: 11)
+        await self.poll(monitor, own: .off, at: 12)
+        await self.poll(monitor, own: .off, at: 13)
+        monitor.stop()
+        XCTAssertEqual(try XCTUnwrap(self.roster()).ownNames, ["Имя А"])
+    }
+
+    func testMutingIdentifiesNobodyWhenTheEvidenceIsAmbiguous() async throws {
+        typealias Microphone = MeetingZoomParticipant.Microphone
+        let cases: [(String, [MeetingZoomParticipantReading], [Microphone])] = [
+            (
+                "both tiles changed",
+                [self.tiles(.on, .on), self.tiles(.on, .on), self.tiles(.off, .off), self.tiles(.off, .off)],
+                [.on, .on, .off, .off]
+            ),
+            (
+                "only the other person muted",
+                [self.tiles(.on, .on), self.tiles(.on, .on), self.tiles(.on, .off), self.tiles(.on, .off)],
+                [.on, .on, .on, .on]
+            ),
+            (
+                "the user's tile followed later",
+                [self.tiles(.on, .on), self.tiles(.on, .on), self.tiles(.on, .off), self.tiles(.off, .off)],
+                [.on, .on, .off, .off]
+            ),
+            (
+                "the user's tile changed first",
+                [self.tiles(.on, .on), self.tiles(.on, .on), self.tiles(.off, .on), self.tiles(.off, .off), self.tiles(.off, .off)],
+                [.on, .on, .on, .off, .off]
+            ),
+            (
+                "own state is unknown",
+                [self.tiles(.on, .on), self.tiles(.on, .on), self.tiles(.off, .on), self.tiles(.off, .on)],
+                [.unknown, .unknown, .unknown, .unknown]
+            ),
+        ]
+        for (label, readings, own) in cases {
+            let rosters = MeetingZoomCallRosterStore()
+            let monitor = MeetingZoomParticipantMonitor(
+                source: ScriptedSource(readings),
+                queue: self.queue,
+                rosters: rosters,
+                logger: { _ in }
+            )
+            for (index, microphone) in own.enumerated() {
+                await self.poll(monitor, own: microphone, at: 10 + Double(index))
+            }
+            monitor.stop()
+            XCTAssertEqual(try XCTUnwrap(rosters.roster(from: .distantPast, to: .distantFuture), label).ownNames, [], label)
+        }
+    }
+
+    func testObserverMapsOnlyKnownCallStates() {
+        XCTAssertEqual(MeetingZoomMuteStatusObserver.participantMicrophone(.muted), .off)
+        XCTAssertEqual(MeetingZoomMuteStatusObserver.participantMicrophone(.unmuted), .on)
+        XCTAssertEqual(MeetingZoomMuteStatusObserver.participantMicrophone(.manuallyMuted), .unknown)
+        XCTAssertEqual(MeetingZoomMuteStatusObserver.participantMicrophone(nil), .unknown)
+    }
+
     func testStopErasesNamesAndRefusesFurtherReads() async {
         let source = ScriptedSource([self.reading(icon: "a")])
-        let monitor = MeetingZoomParticipantMonitor(source: source, queue: self.queue, logger: { _ in })
+        let monitor = MeetingZoomParticipantMonitor(source: source, queue: self.queue, rosters: self.rosters, logger: { _ in })
         await self.poll(monitor, at: 10)
         XCTAssertEqual(monitor.participants.count, 2)
 
@@ -198,8 +288,33 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
         XCTAssertEqual(source.readCount, 1)
     }
 
-    private func poll(_ monitor: MeetingZoomParticipantMonitor, at uptime: TimeInterval) async {
-        monitor.request(window: self.window, at: uptime)
+    private func monitor(_ source: ScriptedSource) -> MeetingZoomParticipantMonitor {
+        MeetingZoomParticipantMonitor(source: source, queue: self.queue, rosters: self.rosters, logger: { _ in })
+    }
+
+    private func roster() -> MeetingZoomCallRoster? {
+        self.rosters.roster(from: .distantPast, to: .distantFuture)
+    }
+
+    private func tiles(
+        _ first: MeetingZoomParticipant.Microphone,
+        _ second: MeetingZoomParticipant.Microphone
+    ) -> MeetingZoomParticipantReading {
+        MeetingZoomParticipantReading(
+            tiles: .read([
+                MeetingZoomParticipantRow(participant: self.person("Имя А", first)),
+                MeetingZoomParticipantRow(participant: self.person("Имя Б", second)),
+            ]),
+            panel: .absent
+        )
+    }
+
+    private func poll(
+        _ monitor: MeetingZoomParticipantMonitor,
+        own: MeetingZoomParticipant.Microphone = .unknown,
+        at uptime: TimeInterval
+    ) async {
+        monitor.request(window: self.window, ownMicrophone: own, at: uptime)
         await self.drain()
     }
 

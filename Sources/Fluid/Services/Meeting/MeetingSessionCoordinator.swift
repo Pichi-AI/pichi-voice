@@ -3753,6 +3753,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             await self.finalizeCalendarContext(&session)
             guard self.operationGeneration == generation else { throw CancellationError() }
             MeetingCalendarSpeakerNamer.applyNames(to: &session)
+            #if os(macOS)
+            MeetingZoomSpeakerNamer.applyNames(to: &session, settings: self.settings)
+            #endif
             session.state = .completed
             // A title the user set meanwhile is not default, so automatic naming keeps it.
             self.applyPipelineTitleEdit(to: &session)

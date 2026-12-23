@@ -27,6 +27,14 @@ final nonisolated class MeetingZoomMuteStatusObserver: MeetingRenderedAudioStatu
         self.participants?.stop()
     }
 
+    static func participantMicrophone(_ state: MeetingMicrophoneMuteState?) -> MeetingZoomParticipant.Microphone {
+        switch state {
+        case .muted: return .off
+        case .unmuted: return .on
+        default: return .unknown
+        }
+    }
+
     private func forgetCall() { self.tile = nil; self.callWindow = nil; self.callProcessID = nil }
 
     func ownsFocusedWindow(processID: Int32) -> Bool {
@@ -77,7 +85,7 @@ final nonisolated class MeetingZoomMuteStatusObserver: MeetingRenderedAudioStatu
                 ?? self.renderedState(window: call.0, descriptor: call.1, reader: &reader)
             let hud = self.temporaryHUD(windows: windows, app: app, call: call.0, processID: processID,
                 descriptors: descriptors, reader: &reader)
-            self.participants?.request(window: call.0)
+            self.participants?.request(window: call.0, ownMicrophone: Self.participantMicrophone(state))
             return Snapshot(callWindowID: call.1.windowID, state: state, temporaryHUDVisible: hud)
         } catch { return .unavailable }
     }

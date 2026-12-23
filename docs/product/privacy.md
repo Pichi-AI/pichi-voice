@@ -8,6 +8,8 @@ Core local recording and transcription do not require a Pichi account. Audio, tr
 
 On iPhone and iPad, turn on **Settings > Privacy > Change voices** to change every speaker’s voice before new audio is written to disk. Playback and audio exports use that version. Earlier recordings keep their original audio. You can change the preference while **Save audio recordings** is off. In that mode, only the transcript is saved. Speech recognition can use the microphone signal in memory. Names, speaking habits and details of the conversation can still identify someone.
 
+On a Mac with Accessibility access, while you record a call in the Zoom desktop app and recording follows the call microphone, the app reads participant names and microphone states from the Zoom window. The names of the last eight recordings stay in memory until the app quits. In a call of two, the other person's Zoom name can be saved in the transcript as the speaker name. Your own Zoom name can be saved in the app settings, by you or automatically; you can remove it in **Meeting settings > My voice**. Zoom names are not written to diagnostics or sent with analytics.
+
 Download a compatible local speech model before going offline. Model downloads contact their publishers or hosting services, exposing normal request information such as a network address and requested file. A model download does not require uploading meeting audio to that host.
 
 Local processing does not itself encrypt every exported file or prevent system backups and receiving applications from accessing files under their control.

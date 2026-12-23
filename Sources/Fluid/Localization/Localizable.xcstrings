@@ -63425,6 +63425,57 @@
         }
       }
     },
+    "Your name in Zoom": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your name in Zoom"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ваше имя в Zoom"
+          }
+        }
+      }
+    },
+    "Name in Zoom": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Name in Zoom"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Имя в Zoom"
+          }
+        }
+      }
+    },
+    "The name other people see for you in Zoom. In a call of two, it tells the app which name belongs to the other person. The app can also add it by itself. It stays on this device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The name other people see for you in Zoom. In a call of two, it tells the app which name belongs to the other person. The app can also add it by itself. It stays on this device."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Имя, под которым вас видят в Zoom. В звонке на двоих по нему приложение понимает, какое имя принадлежит собеседнику. Приложение может добавить его и само. Имя хранится только на этом устройстве."
+          }
+        }
+      }
+    },
     "Your voice is saved": {
       "extractionState": "manual",
       "localizations": {

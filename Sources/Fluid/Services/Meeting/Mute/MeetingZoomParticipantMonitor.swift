@@ -61,6 +61,7 @@ nonisolated enum MeetingZoomParticipantLabels {
     private static let microphoneOff: Set<String> = [
         "computer audio muted", "звук компьютера выключен", "звук компьютера отключен",
     ]
+    private static let videoStatuses: Set<String> = ["video off", "video on"]
     private static let localUserMarks: Set<String> = ["я", "me"]
     private static let roleMarks: Set<String> = [
         "организатор", "соорганизатор", "гость", "host", "co-host", "guest",
@@ -77,7 +78,11 @@ nonisolated enum MeetingZoomParticipantLabels {
             }
             end = comma
         }
-        return nil
+        guard let comma = label.lastIndex(of: ","),
+              self.videoStatuses.contains(self.normalized(String(label[label.index(after: comma)...]))),
+              let name = self.validName(String(label[..<comma]))
+        else { return nil }
+        return MeetingZoomParticipant(name: name, isLocalUser: false, microphone: .unknown)
     }
 
     static func panel(_ text: String?) -> MeetingZoomParticipant? {
@@ -176,10 +181,14 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
 
     private let source: any MeetingZoomParticipantReadingSource
     private let logger: Logger
+    private let rosters: MeetingZoomCallRosterStore
+    private let now: @Sendable () -> Date
     private let queue: DispatchQueue
     private let lock = NSLock()
     private var tiles: [MeetingZoomParticipant] = []
     private var panel: [MeetingZoomParticipant] = []
+    private var roster: MeetingZoomCallRoster?
+    private var ownNameDetector = MeetingZoomOwnNameDetector()
     private var numbers: [Identity: Int] = [:]
     private var variants: [DetailKey: [String]] = [:]
     private var lastVariant: [DetailKey: Int] = [:]
@@ -193,10 +202,14 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
     init(
         source: any MeetingZoomParticipantReadingSource = MeetingZoomParticipantAXSource(),
         queue: DispatchQueue = DispatchQueue(label: "meeting.zoom.participants", qos: .utility),
+        rosters: MeetingZoomCallRosterStore = .shared,
+        now: @escaping @Sendable () -> Date = { Date() },
         logger: @escaping Logger = { DebugLogger.shared.info($0, source: "MeetingZoomParticipantMonitor") }
     ) {
         self.source = source
         self.queue = queue
+        self.rosters = rosters
+        self.now = now
         self.logger = logger
     }
 
@@ -204,7 +217,11 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
         self.lock.withLock { self.merged }
     }
 
-    func request(window: AXUIElement, at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+    func request(
+        window: AXUIElement,
+        ownMicrophone: MeetingZoomParticipant.Microphone = .unknown,
+        at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) {
         let admitted = self.lock.withLock { () -> Bool in
             guard !self.stopped, !self.pending, uptime - self.lastRequest >= Self.interval else { return false }
             self.pending = true
@@ -215,7 +232,7 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
         let target = Target(window: window)
         self.queue.async {
             let reading = self.source.read(window: target.window)
-            for line in self.accept(reading) {
+            for line in self.accept(reading, ownMicrophone: ownMicrophone) {
                 self.logger(line)
             }
         }
@@ -223,6 +240,12 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
 
     func stop() {
         self.lock.withLock {
+            if var roster = self.roster, !roster.names.isEmpty {
+                roster.endedAt = self.now()
+                self.rosters.add(roster)
+            }
+            self.roster = nil
+            self.ownNameDetector = MeetingZoomOwnNameDetector()
             self.stopped = true
             self.tiles = []
             self.panel = []
@@ -237,12 +260,16 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
         MeetingZoomParticipantRoster.merged(tiles: self.tiles, panel: self.panel)
     }
 
-    private func accept(_ reading: MeetingZoomParticipantReading) -> [String] {
+    private func accept(
+        _ reading: MeetingZoomParticipantReading,
+        ownMicrophone: MeetingZoomParticipant.Microphone
+    ) -> [String] {
         self.lock.withLock {
             self.pending = false
             guard !self.stopped else { return [] }
             if reading.tiles != .unavailable { self.tiles = reading.tiles.rows.map(\.participant) }
             if reading.panel != .unavailable { self.panel = reading.panel.rows.map(\.participant) }
+            self.updateRoster(reading, ownMicrophone: ownMicrophone)
             var lines: [String] = []
             let summary = self.summary(reading)
             if summary != self.lastSummary, self.summaryLines < Self.maximumSummaryLines {
@@ -254,6 +281,20 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
             lines += self.changes(in: reading.panel.rows, surface: "panel")
             return lines
         }
+    }
+
+    private func updateRoster(_ reading: MeetingZoomParticipantReading, ownMicrophone: MeetingZoomParticipant.Microphone) {
+        let people = self.merged
+        let date = self.now()
+        var roster = self.roster ?? MeetingZoomCallRoster(startedAt: date, endedAt: date)
+        roster.names.formUnion(people.map(\.name))
+        roster.largestCount = max(roster.largestCount, people.count)
+        roster.ownNames.formUnion(people.filter(\.isLocalUser).map(\.name))
+        if reading.tiles != .unavailable,
+           let name = self.ownNameDetector.observe(ownMicrophone: ownMicrophone, tiles: self.tiles) {
+            roster.ownNames.insert(name)
+        }
+        self.roster = roster
     }
 
     private func numbered(_ names: [String]) -> [Int] {
