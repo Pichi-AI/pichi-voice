@@ -2,7 +2,7 @@
 
 ## 1. Status
 
-The 19 parent commits after `39b49777b` up to `882cbcae6` are merged with their history: v1.6.14 (`abbf49907`), v1.6.15 (`bfd81e217`) and three later commits. The branch contains Pichi's `main` with release 0.7.0. Nothing was carried over by hand, so the next merge starts from `882cbcae6`. No file is unmerged and no parent file is missing except its fonts (section 5). The one newer parent commit, `d0fe3cc5a` (#1646, dead code removed and test suites consolidated: 226 files, 40 thousand deleted lines), is step 3.
+The 19 parent commits after `39b49777b` up to `882cbcae6` are merged with their history: v1.6.14 (`abbf49907`), v1.6.15 (`bfd81e217`) and three later commits. The branch contains Pichi's `main` with release 0.7.0. Nothing was carried over by hand, so the next merge starts from `882cbcae6`. No file is unmerged and no parent file is missing except its fonts (section 5). Three newer parent commits (23 December 2026) are left for step 3: `d0fe3cc5a` (#1646, dead code removed and test suites consolidated: 226 files, 40 thousand deleted lines), `4bcb3ba29` (#1647) and `9cfed1e0c` (#1656). Section 12 says what each needs.
 
 The branch is local and goes into the release after 0.7.0. Section 8 lists the checks and their revisions, section 10 what is not verified, section 11 what the owner has to decide.
 
@@ -345,6 +345,7 @@ Each result belongs to its revision. Builds and tests on the shared Mac go throu
 | `32d93f759` | The skip policy on the results of that run, with the two entries added | Passed |
 | `32d93f759` | `PichiMeetingGeneratedTitleTests` with the corrected test, 9 tests | Passed |
 | `32d93f759` | The probe part of L1 through the gate, 132 probes | Passed. 130 passed at once, `update_prompt` is opt-in, `history_persistence` failed beside other work and passed alone, as the gate allows. The check that failed gives a background clean-up 100 ms to read the history of another install (section 12) |
+| `461b9cdb2` | L0, on a Mac with a load average above 800 | Lint passed. `check` stopped at the timing test `test_steps_run_side_by_side_and_keep_their_own_results` of `Tests/test_verify.py`, which `main` has too. Alone it passed three times out of three, and every check behind it passed when started on its own |
 
 ## 9. Independent review
 
@@ -399,6 +400,7 @@ Findings 4, 6, 9 and 10 are worth reporting to the parent: its retry clears Pich
 
 - Step 3: `d0fe3cc5a` (#1646). It deletes and joins parent tests, so Pichi's adapted tests need a new home first.
 - After it `4bcb3ba29` (#1647), a "Year in Review" in Stats: about 3000 lines of English pages, an invitation by notification and new analytics events. Its words need Russian, its data and invitation the private profile, its events Pichi's upload allowlist.
+- Then `9cfed1e0c` (#1656): one shared button, switch and pop-up frame, and 124 files with 9473 deleted lines. It finishes the look that step 2 brings. It deletes `FluidOutlinedButtonStyle.swift`, which the theme of the phone app uses.
 - Generated meeting titles on iPhone and iPad are not switched on.
 - Tell the parent about findings 4, 6, 9 and 10 of section 9.
 - Deleting a Nemotron model leaves its compiled copies in the FluidAudio folder, in the parent too.
