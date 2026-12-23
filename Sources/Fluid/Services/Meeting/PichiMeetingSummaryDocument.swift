@@ -117,20 +117,38 @@ nonisolated struct PichiMeetingSummaryDocument: Codable, Equatable, Sendable {
             // names, but cannot supply a task's deadline.
             for (value, issue, choices) in [(item.owner, PichiMeetingSummaryValidationIssue.unsupportedOwner, citedSpeech + citedSpeakers),
                                             (item.deadline, PichiMeetingSummaryValidationIssue.unsupportedDeadline, citedSpeech)] {
-                guard let value else { continue }
-                guard !value.isEmpty, value.count <= 200,
-                      choices.contains(where: { $0.localizedCaseInsensitiveContains(value) })
-                else { throw issue }
+                guard Self.isStated(value, in: choices) else { throw issue }
             }
         }
         return self
     }
 
-    static func decode(_ response: String, turns: [PichiMeetingSummaryTurn], recapOnly: Bool = false) throws -> Self {
+    private static func isStated(_ value: String?, in choices: [String]) -> Bool {
+        guard let value else { return true }
+        return !value.isEmpty && value.count <= 200 && choices.contains { $0.localizedCaseInsensitiveContains(value) }
+    }
+
+    /// Tasks whose owner or deadline is not in their cited speech keep the task and lose that field.
+    private func clearingUnstatedAttribution(_ turns: [PichiMeetingSummaryTurn]) -> Self {
+        let speakers = Dictionary(grouping: turns, by: \.id).mapValues { $0.map(\.speaker) }
+        var document = self
+        document.actions = self.actions.map { action in
+            var action = action
+            let speech = action.evidence.map(\.quote)
+            if !Self.isStated(action.owner, in: speech + action.evidence.flatMap { speakers[$0.segmentID] ?? [] }) { action.owner = nil }
+            if !Self.isStated(action.deadline, in: speech) { action.deadline = nil }
+            return action
+        }
+        return document
+    }
+
+    static func decode(_ response: String, turns: [PichiMeetingSummaryTurn], recapOnly: Bool = false,
+                       clearingUnstatedAttribution: Bool = false) throws -> Self {
         let json = self.unfenced(response)
         guard let data = json.data(using: .utf8), data.count <= 200_000,
-              let document = try? JSONDecoder().decode(Self.self, from: data)
+              var document = try? JSONDecoder().decode(Self.self, from: data)
         else { throw PichiMeetingSummaryError.invalidOutput }
+        if clearingUnstatedAttribution { document = document.clearingUnstatedAttribution(turns) }
         // Reduction cannot introduce or replace the separately preserved ledgers,
         // even when a compatible endpoint ignores its structured-output schema.
         guard !recapOnly || ((1...8).contains(document.summary.count)
@@ -197,6 +215,30 @@ nonisolated enum PichiMeetingSummaryInput {
                 return .init(id: segment.id, seconds: segment.start.seconds,
                              speaker: MeetingTranscriptExporter.speakerLabel(for: presentation), text: segment.text)
             }
+    }
+
+    /// What the model reads and cites. The recognizer saves one word per segment, and every source costs the
+    /// request its number, time and speaker, so neighbouring words of one speaker travel as one excerpt.
+    /// An excerpt has the identity and time of its first segment, and no source grows past one citation. A pause
+    /// ends it, so a decision and its later change stay separate sources.
+    static func passages(_ turns: [PichiMeetingSummaryTurn], maximumCharacters: Int = 400) -> [PichiMeetingSummaryTurn] {
+        var passages: [PichiMeetingSummaryTurn] = []
+        var previousSeconds = -TimeInterval.infinity
+        for turn in turns {
+            defer { previousSeconds = turn.seconds }
+            let text = self.normalized(turn.text)
+            guard let last = passages.last, last.speaker == turn.speaker, turn.seconds - previousSeconds <= 5,
+                  last.text.count + 1 + text.count <= maximumCharacters,
+                  // Past half of the room a finished sentence closes the excerpt, so quotes read as whole thoughts.
+                  last.text.count < maximumCharacters / 2 || !(last.text.last.map { ".?!…".contains($0) } ?? false)
+            else {
+                passages.append(turn)
+                continue
+            }
+            passages[passages.count - 1] = .init(id: last.id, seconds: last.seconds, speaker: last.speaker,
+                                                 text: self.normalized(last.text) + " " + text)
+        }
+        return passages
     }
 
     static func fingerprint(_ session: MeetingSession) -> String {
@@ -376,9 +418,11 @@ nonisolated struct PichiMeetingSummaryArtifact: Codable, Sendable {
         else {
             throw PichiMeetingSummaryError.invalidOutput
         }
+        let turns = PichiMeetingSummaryInput.turns(for: session)
         return Self(version: self.version, transcriptHash: self.transcriptHash,
                     configurationIdentity: self.configurationIdentity, generatedAt: self.generatedAt,
-                    document: try self.document.validated(against: PichiMeetingSummaryInput.turns(for: session)),
+                    // Older files cite single segments, newer ones cite the excerpts joined from them.
+                    document: try self.document.validated(against: turns + PichiMeetingSummaryInput.passages(turns)),
                     baseConfigurationIdentity: self.baseConfigurationIdentity, modelArtifactID: self.modelArtifactID)
     }
 

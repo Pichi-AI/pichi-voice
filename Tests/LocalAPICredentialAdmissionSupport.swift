@@ -89,6 +89,8 @@ extension PrivateAIIntegrationService {
         return token
     }
     func endProcessing(_ token: UUID) { precondition(self.active.remove(token) != nil) }
+    var summarizingServer: String?
+    func isSummarizing(onServer baseURL: String) -> Bool { self.summarizingServer == baseURL }
     func beginOptionalProcessing(cancelAndJoin _: @escaping @MainActor () async -> Void) -> UUID? { self.beginProcessing() }
 }
 enum MeetingModelResidencyError: Error { case busy }

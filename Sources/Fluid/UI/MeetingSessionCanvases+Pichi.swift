@@ -9,6 +9,34 @@ extension MeetingSession {
     }
 }
 
+/// Says that a finished recording has no speakers and offers to find them in its saved audio. The redo sheet it opens
+/// names what a new transcript replaces.
+struct MeetingMissingSpeakersNotice: View {
+    /// Nil while the saved audio cannot be processed, for example during another recording.
+    let identify: (() -> Void)?
+    @Environment(\.theme) private var theme
+
+    static func applies(to session: MeetingSession) -> Bool {
+        // A redo that failed or was cancelled leaves an attempt of its own, but the text shown is the last finished one's.
+        let shown = session.processingAttempts.last { $0.stage == .completed && $0.completedAt != nil && $0.errorCode == nil }
+        return CPUArchitecture.isAppleSilicon && session.state == .completed && session.hasRetryableAudio
+            && PichiMeetingProviderFactory.isTranscriptOnlyDiarizationFingerprint(shown?.diarizationModel)
+    }
+
+    var body: some View {
+        HStack(spacing: self.theme.metrics.spacing.md) {
+            Label("Speakers are not identified in this recording.", systemImage: "person.2.slash")
+                .foregroundStyle(self.theme.palette.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Identify speakers") { self.identify?() }
+                .meetingGlassAction()
+                .disabled(self.identify == nil)
+                .accessibilityIdentifier("meeting-identify-speakers")
+        }
+        .font(self.theme.typography.bodySmall)
+    }
+}
+
 /// A cached reading projection keeps the original correction/playback members while the
 /// desktop renders one row per readable turn. Its source stamp rejects a retired session/edit.
 nonisolated struct MeetingResultTranscriptProjection: Equatable, Sendable {

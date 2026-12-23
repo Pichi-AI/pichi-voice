@@ -4911,10 +4911,6 @@ final class ASRService: ObservableObject {
         )
     }
 
-    func markMeetingSummaryPhase() throws {
-        try self.meetingModelResidency.markSummary()
-    }
-
     var idleModelResidency: MeetingModelResidencyCoordinator? {
         self.meetingModelResidency
     }

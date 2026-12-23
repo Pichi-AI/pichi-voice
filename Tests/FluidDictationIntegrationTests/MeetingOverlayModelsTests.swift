@@ -1137,13 +1137,12 @@ final class MeetingHeaderActionsTests: XCTestCase {
         XCTAssertFalse(self.actions(.home, isSummaryRunning: true).canStartRecording)
     }
 
-    func testFinishedMeetingsShowBackAndPlusWhileSummaryBlocksThem() {
+    func testFinishedMeetingsShowBackAndASummaryBlocksOnlyANewRecording() {
         for state in [MeetingTranscriptionCanvasState.result(self.session()), .failed(session: nil, message: "Failed")] {
             for summaryRunning in [false, true] {
                 let actions = self.actions(.canvas(state), isSummaryRunning: summaryRunning)
                 XCTAssertTrue(actions.showsBack)
                 XCTAssertTrue(actions.showsNewRecording)
-                XCTAssertEqual(actions.canGoBack, !summaryRunning)
                 XCTAssertEqual(actions.canStartRecording, !summaryRunning)
                 XCTAssertTrue(actions.canEditSetup)
             }
