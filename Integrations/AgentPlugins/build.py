@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Writes package/, the plugin every agent installs, from the one source in source/.
+"""Writes PichiAgentPlugins/, the plugin every agent installs, from the one source in source/.
 
-    python3 -S Integrations/AgentPlugins/build.py           write package/
-    python3 -S Integrations/AgentPlugins/build.py --check   fail when package/ is out of date
+    python3 -S Integrations/AgentPlugins/build.py           write PichiAgentPlugins/
+    python3 -S Integrations/AgentPlugins/build.py --check   fail when PichiAgentPlugins/ is out of date
 
-The app ships package/ as a resource and changes only the helper's path when it installs it.
+The app ships PichiAgentPlugins/ as a resource and changes only the helper's path when it installs it.
 """
 
 import json
@@ -12,6 +12,8 @@ import pathlib
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
+# The folder keeps this name inside the app.
+FOLDER = "PichiAgentPlugins"
 PLUGIN = "marketplace/plugins/pichi-voice"
 
 
@@ -99,12 +101,12 @@ def differences(expected, folder):
 
 def main(arguments, here=HERE):
     expected = package(here / "source")
-    folder = here / "package"
+    folder = here / FOLDER
     changed, missing, extra = differences(expected, folder)
     if arguments == ["--check"]:
         for label, names in (("changed", changed), ("missing", missing), ("unexpected", extra)):
             for name in names:
-                print(f"{label}: package/{name}", file=sys.stderr)
+                print(f"{label}: {FOLDER}/{name}", file=sys.stderr)
         if changed or missing or extra:
             print("Run python3 -S Integrations/AgentPlugins/build.py", file=sys.stderr)
             return 1

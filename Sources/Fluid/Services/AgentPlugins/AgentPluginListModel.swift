@@ -1,0 +1,153 @@
+import AppKit
+import Combine
+import Foundation
+
+/// What the list of agents shows and does. Agents are asked when the page appears and after a change; nothing polls.
+@MainActor
+final class AgentPluginListModel: ObservableObject {
+    /// Explicitly nonisolated for the same runtime defect as in `FluidServeSettingsModel`.
+    nonisolated deinit {}
+
+    enum Change: Equatable {
+        case connecting
+        case updating
+        case disconnecting
+    }
+
+    /// What the last press left to say about one agent, until the next press.
+    enum Note: Equatable {
+        case startNewChat
+        case finishInClaude
+        case removeInClaude
+        case keptEditedSkill(String)
+        case failed(String)
+    }
+
+    @Published private(set) var statuses: [AgentPluginHost: AgentPluginStatus] = [:]
+    @Published private(set) var changes: [AgentPluginHost: Change] = [:]
+    @Published private(set) var notes: [AgentPluginHost: Note] = [:]
+    /// Whether the helper that every connected agent starts really answers. Nil until it was asked.
+    @Published private(set) var answer: AgentPluginProbe.Outcome?
+
+    private let installer: () -> AgentPluginInstaller
+    private let probe: @Sendable (AgentPluginEnvironment) async -> AgentPluginProbe.Outcome
+    private var tasks: [AgentPluginHost: Task<Void, Never>] = [:]
+    /// Agents share one folder of plugin files, so changes go one after another.
+    private var lastChange: Task<Void, Never>?
+    /// Counts looks at an agent, so a slow one that ends late cannot replace a newer answer.
+    private var looks: [AgentPluginHost: Int] = [:]
+
+    init(
+        installer: @escaping () -> AgentPluginInstaller = { AgentPluginInstaller(environment: .current()) },
+        probe: @escaping @Sendable (AgentPluginEnvironment) async -> AgentPluginProbe.Outcome = { environment in
+            guard let helper = environment.helper else { return .silent(AgentPluginError.notInThisBuild.localizedDescription) }
+            return await AgentPluginProbe.run(helper: helper, variables: environment.variables)
+        }
+    ) {
+        self.installer = installer
+        self.probe = probe
+    }
+
+    /// The agents that are on this Mac, or that have not answered yet.
+    var present: [AgentPluginHost] { AgentPluginHost.allCases.filter { self.statuses[$0] != .absent } }
+    var absent: [AgentPluginHost] { AgentPluginHost.allCases.filter { self.statuses[$0] == .absent } }
+
+    func refresh(_ hosts: [AgentPluginHost] = AgentPluginHost.allCases) async {
+        let installer = self.installer()
+        await withTaskGroup(of: Void.self) { group in
+            for host in hosts where self.changes[host] == nil {
+                group.addTask { await self.look(at: host, with: installer) }
+            }
+        }
+        await self.askHelper(installer.environment)
+    }
+
+    /// The person answers Claude in its own window and comes back; its files say what they chose.
+    func applicationBecameActive() async {
+        guard self.statuses[.claudeApp] != nil else { return }
+        await self.refresh([.claudeApp])
+    }
+
+    private func look(at host: AgentPluginHost, with installer: AgentPluginInstaller) async {
+        let look = (self.looks[host] ?? 0) + 1
+        self.looks[host] = look
+        let status = await installer.status(of: host)
+        guard self.looks[host] == look, !Task.isCancelled else { return }
+        self.statuses[host] = status
+        switch self.notes[host] {
+        case .finishInClaude where status == .connected: self.notes[host] = .startNewChat
+        case .removeInClaude where status == .notConnected: self.notes[host] = nil
+        default: break
+        }
+    }
+
+    private func askHelper(_ environment: AgentPluginEnvironment) async {
+        guard self.statuses.values.contains(where: \.isInstalled) else {
+            self.answer = nil
+            return
+        }
+        let answer = await self.probe(environment)
+        if !Task.isCancelled { self.answer = answer }
+    }
+
+    // MARK: - Presses
+
+    func connect(_ host: AgentPluginHost) {
+        self.start(self.statuses[host] == .needsUpdate ? .updating : .connecting, host) { try await $0.connect(host) }
+    }
+
+    func disconnect(_ host: AgentPluginHost) {
+        self.start(.disconnecting, host) { try await $0.disconnect(host) }
+    }
+
+    /// Stops a connection under way. What it already did is taken back.
+    func cancel(_ host: AgentPluginHost) {
+        guard self.changes[host] != .disconnecting else { return }
+        self.tasks[host]?.cancel()
+    }
+
+    /// Waits for the changes under way.
+    func settle() async { await self.lastChange?.value }
+
+    /// A press while the same agent is still changing does nothing.
+    private func start(_ change: Change, _ host: AgentPluginHost, _ work: @escaping @Sendable (AgentPluginInstaller) async throws -> AgentPluginInstaller.Outcome) {
+        guard self.changes[host] == nil else { return }
+        self.changes[host] = change
+        self.notes[host] = nil
+        self.looks[host, default: 0] += 1
+        let previous = self.lastChange
+        let task = Task {
+            await previous?.value
+            let installer = self.installer()
+            var note: Note?
+            do {
+                try Task.checkCancellation()
+                note = Self.note(after: change, try await work(installer))
+            } catch is CancellationError {
+                note = nil
+            } catch {
+                note = .failed(error.localizedDescription)
+            }
+            // The state is read again even after a cancelled press, so not in the cancelled task.
+            await Task { await self.finish(host, note: note, with: installer) }.value
+        }
+        self.tasks[host] = task
+        self.lastChange = task
+    }
+
+    private func finish(_ host: AgentPluginHost, note: Note?, with installer: AgentPluginInstaller) async {
+        self.notes[host] = note
+        await self.look(at: host, with: installer)
+        self.changes[host] = nil
+        self.tasks[host] = nil
+        await self.askHelper(installer.environment)
+    }
+
+    private static func note(after change: Change, _ outcome: AgentPluginInstaller.Outcome) -> Note? {
+        switch outcome {
+        case .done: change == .disconnecting ? nil : .startNewChat
+        case .continueInClaude: change == .disconnecting ? .removeInClaude : .finishInClaude
+        case let .keptEditedSkill(path): .keptEditedSkill(path)
+        }
+    }
+}
