@@ -14,7 +14,10 @@ nonisolated enum DictionaryCorrectionEditPolicy {
         let after = corrected.lowercased()
         // Preserve deliberate brand capitalization. Negative learning separately rejects it.
         guard before != after else { return heard != corrected }
-        if heard.split(whereSeparator: \.isWhitespace).count > 1 || corrected.split(whereSeparator: \.isWhitespace).count > 1 {
+        let beforeWords = before.split(whereSeparator: \.isWhitespace), afterWords = after.split(whereSeparator: \.isWhitespace)
+        if beforeWords.count > 1 || afterWords.count > 1 {
+            // A word written beside a name or taken away from it does not say that the name was misheard, however short the word is.
+            guard !self.containsWords(beforeWords, in: afterWords), !self.containsWords(afterWords, in: beforeWords) else { return false }
             // An edit may repair a name split into several tokens. Do not turn a
             // short inserted/reworded sentence into an automatic dictionary rule.
             let compactBefore = before.filter { !$0.isWhitespace }
@@ -48,6 +51,12 @@ nonisolated enum DictionaryCorrectionEditPolicy {
         let value = text.replacingOccurrences(of: "&", with: " ")
             .trimmingCharacters(in: .whitespaces.union(.punctuationCharacters))
         return self.isTerm(value) ? value : nil
+    }
+
+    private static func containsWords(_ words: [Substring], in text: [Substring]) -> Bool {
+        var rest = words[...]
+        for word in text where word == rest.first { rest.removeFirst() }
+        return rest.isEmpty
     }
 
     private static func editDistance(_ first: String, _ second: String) -> Int {
@@ -109,10 +118,8 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
         let heard = source.substring(with: range)
         var matches = [range]
         if DictionaryCorrectionEditPolicy.isTerm(heard), DictionaryCorrectionEditPolicy.isTerm(replacement) {
-            matches += Self.exactTermRanges(of: heard, in: sourceText, scope: scope).filter { candidate in
-                candidate != range && NSIntersectionRange(candidate, range).length == 0 &&
-                    protectedRanges.allSatisfy { NSIntersectionRange($0, candidate).length == 0 }
-            }
+            matches += Self.unfinishedRanges(of: heard, replacement: replacement, in: sourceText, scope: scope, protectedRanges: protectedRanges)
+                .filter { $0 != range && NSIntersectionRange($0, range).length == 0 }
         }
         self.ranges = matches.sorted { $0.location < $1.location }
         self.sourceText = sourceText
@@ -158,6 +165,17 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
         if written.contains(where: { NSIntersectionRange($0, differenceFromExpected).length == 0 }) { return true }
         return written.count == 1 && differenceFromExpected.location >= written[0].location &&
             NSMaxRange(differenceFromExpected) <= NSMaxRange(written[0])
+    }
+
+    /// The places where the term still waits for its replacement. "Orbit" in a finished "Orbit Desk" does not:
+    /// replacing it again would write one more "Desk" every time.
+    static func unfinishedRanges(of term: String, replacement: String, in text: String, scope: NSRange,
+                                 protectedRanges: [NSRange] = []) -> [NSRange] {
+        let finished = Self.exactTermRanges(of: replacement, in: text, scope: scope)
+        return Self.exactTermRanges(of: term, in: text, scope: scope).filter { range in
+            protectedRanges.allSatisfy { NSIntersectionRange($0, range).length == 0 } &&
+                !finished.contains { $0.length > range.length && NSUnionRange($0, range) == $0 }
+        }
     }
 
     static func exactTermRanges(of term: String, in text: String, scope: NSRange) -> [NSRange] {
@@ -215,6 +233,44 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
         }
         return (span.lowerBound == text.startIndex || !isTerm(text[text.index(before: span.lowerBound)])) &&
             (span.upperBound == text.endIndex || !isTerm(text[span.upperBound]))
+    }
+}
+
+/// Corrections typed into one dictated text. Each is repeated at most once in the other places of its word,
+/// so the application can never go on rewriting a field that belongs to the user.
+nonisolated struct DictionaryCorrectionRepeats {
+    private var corrections: [(heard: String, corrected: String, sourceRange: NSRange, isWaiting: Bool)] = []
+
+    /// False when the user has written this very word in another place by hand: the places are meant to differ.
+    func canRepeat(_ heard: String, correctedAt sourceRange: NSRange) -> Bool {
+        !self.corrections.contains { correction in
+            NSIntersectionRange(correction.sourceRange, sourceRange).length == 0 && !DictionaryCorrectionReplacementPlan.exactTermRanges(
+                of: heard, in: correction.corrected, scope: NSRange(location: 0, length: correction.corrected.utf16.count)).isEmpty
+        }
+    }
+
+    /// The same spoken span has one current correction. In particular,
+    /// restoring the original spelling must not reapply an earlier typo.
+    mutating func accept(heard: String, corrected: String, sourceRange: NSRange, isRepeated: Bool) {
+        let isWaiting = isRepeated && heard != corrected && self.canRepeat(heard, correctedAt: sourceRange)
+        self.corrections.removeAll { NSIntersectionRange($0.sourceRange, sourceRange).length > 0 }
+        self.corrections.append((heard, corrected, sourceRange, isWaiting))
+        if self.corrections.count > 64 { self.corrections.removeFirst() }
+    }
+
+    /// The next repetition to write with the selection after it, or nil when nothing is left.
+    mutating func next(in text: String, scope: NSRange, selection: NSRange,
+                       protectedRanges: [NSRange]) -> (plan: DictionaryCorrectionReplacementPlan, selection: NSRange)? {
+        for index in self.corrections.indices where self.corrections[index].isWaiting {
+            self.corrections[index].isWaiting = false
+            let (heard, corrected, _, _) = self.corrections[index]
+            if let first = DictionaryCorrectionReplacementPlan.unfinishedRanges(
+                of: heard, replacement: corrected, in: text, scope: scope, protectedRanges: protectedRanges).first,
+                let plan = DictionaryCorrectionReplacementPlan(sourceText: text, range: first, replacement: corrected, scope: scope,
+                                                               protectedRanges: protectedRanges),
+                let restored = plan.mappedRange(selection) { return (plan, restored) }
+        }
+        return nil
     }
 }
 
