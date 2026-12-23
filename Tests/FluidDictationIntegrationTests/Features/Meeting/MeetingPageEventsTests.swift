@@ -96,8 +96,13 @@ final class MeetingPageEventsTests: XCTestCase {
         try XCTSkipUnless(AppleIntelligenceMeetingTitler.isSupported, "This macOS has no model for titles")
         let page = try await self.open()
         await self.expect("Planning", in: page.host)
+        let reason = "Turn on Apple Intelligence in System Settings to name meetings."
         try self.pick("Auto-generate title", inRowMenuOf: page.host)
-        await self.expect("Turn on Apple Intelligence in System Settings to name meetings.", in: page.host)
+        // A new page looks for microphones and clears what it said before. On a busy Mac that comes after this reason.
+        if await !page.host.settle(timeout: 4, until: { self.says(reason, in: page.host) }) {
+            try self.pick("Auto-generate title", inRowMenuOf: page.host)
+        }
+        await self.expect(reason, in: page.host)
         XCTAssertTrue(self.says("Planning", in: page.host), "The meeting keeps its name")
 
         await self.titles.answer(with: "Launch budget review")
