@@ -10,6 +10,7 @@ nonisolated enum AgentPluginLegacySkill {
         "6f23105f6767a44b6c520dbbb0e9284a9f7b4c6854691032c3fd6b9abe1ce7a8", // 0.3.0 to 0.5.2
         "316be767023a97538c7f0478f9d8fd5e3c8a8e837a0b6e0e49da11b644e93074", // 0.5.3
         "79997c43f47f02cfecf2b95b3a10ff607698bec1c362dafbd938fa0c14ccaca2", // 0.7.0
+        "de537f54bbd0f0c071573a210e1a6fc404632e62b2c621ab031044fa58d0dfdf", // after 0.7.0, names Settings > AI Agents
     ]
 
     /// Returns the file that stays because a person changed it, or because it could not be removed.

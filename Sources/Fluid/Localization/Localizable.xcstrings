@@ -6559,19 +6559,19 @@
         }
       }
     },
-    "Connected agents": {
+    "Agents on this Mac": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connected agents"
+            "value": "Agents on this Mac"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Подключённые агенты"
+            "value": "Агенты на этом Mac"
           }
         }
       }

@@ -4,8 +4,8 @@ Lets your agent read the meetings, file transcripts and dictations that Pichi Vo
 
 - **Read only.** The plugin cannot record, change or delete anything.
 - **Local.** It starts a small helper inside the Pichi Voice app. There is no network port and no extra download. What the agent reads becomes part of your conversation with it, under that agent's own privacy terms.
-- **You decide.** In Pichi Voice, Settings > AI agents, you allow meetings, file transcripts and dictations separately. Until you do, the agent gets nothing.
+- **You decide.** In Pichi Voice, Settings > AI Agents, you allow meetings, file transcripts and dictations separately. Until you do, the agent gets nothing.
 
-Requires Pichi Voice for macOS. Connect, update and disconnect the plugin in Pichi Voice, Settings > AI agents. If you moved the app, press Update there.
+Requires Pichi Voice for macOS. Connect, update and disconnect the plugin in Pichi Voice, Settings > AI Agents. If you moved the app, press Update there.
 
 Try: "What did we decide in my last meeting?"

@@ -15,7 +15,7 @@ struct AgentPluginList: View {
     }
 
     var body: some View {
-        FluidManagementGroup(title: "Connected agents") {
+        FluidManagementGroup(title: "Agents on this Mac") {
             self.caption(Self.permission(self.readable))
             ForEach(self.model.present) { host in
                 Divider()
