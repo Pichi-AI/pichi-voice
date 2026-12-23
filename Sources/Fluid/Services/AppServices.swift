@@ -817,8 +817,9 @@ final class AppServices: ObservableObject {
         if let coordinator = self._meetingSessionCoordinator, coordinator.ownsRecordingWork {
             await QuitStep.run("recording", limit: nil) { await coordinator.shutdownForTermination() }
         }
+        var finished = true
         if TranscriptionHistoryStore.shared.admittedRecordingWriteCount > 0, self._asr?.isRunning != true {
-            await QuitStep.run("dictation") {
+            finished = await QuitStep.run("dictation") {
                 while TranscriptionHistoryStore.shared.admittedRecordingWriteCount > 0 {
                     try? await Task.sleep(nanoseconds: 20_000_000)
                 }
@@ -845,7 +846,6 @@ final class AppServices: ObservableObject {
                 self._localAIModelResidency = nil
             } },
         ]
-        var finished = true
         for step in steps {
             let stepFinished = await step.value
             finished = finished && stepFinished
