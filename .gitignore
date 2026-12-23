@@ -259,6 +259,11 @@ builds/
 !/docs/product/user-guide.ru.md
 !/docs/product/privacy.md
 !/docs/product/acknowledgements.md
+!/docs/local-api/
+/docs/local-api/*
+!/docs/local-api/README.md
+!/docs/local-api/index.html
+!/docs/local-api/openapi.yaml
 !/docs/development/
 /docs/development/*
 !/docs/development/automatic-recording-titles.md
@@ -328,6 +333,7 @@ builds/
 !/scripts/dev/coverage-summary.py
 !/scripts/dev/changed-line-coverage.py
 !/scripts/dev/local-api-live.py
+!/scripts/dev/local-api-docs.py
 !/scripts/dev/verify-published-upstream-release.py
 !/scripts/dev/package-macos-dmg.py
 !/scripts/dev/package-macos-pkg.py
