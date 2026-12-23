@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import statistics
@@ -1053,10 +1054,10 @@ verify.run_guarded(receipt, work)
 
 
 class ExecuteTests(unittest.TestCase):
-    def run_layer(self, layer, paths, quarantine=NOTHING, part="all"):
+    def run_layer(self, layer, paths, quarantine=NOTHING, part="all", codes=(0, 0, 0)):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        receipt = FakeReceipt(Path(temporary.name), [(0, None), (0, None), (0, None)])
+        receipt = FakeReceipt(Path(temporary.name), [(code, None) for code in codes])
         ran = []
 
         class Usage:
@@ -1078,16 +1079,17 @@ class ExecuteTests(unittest.TestCase):
     def skipped(self, receipt):
         return {item["name"]: item["reason"] for item in receipt.value["skipped"]}
 
-    def test_the_ios_part_runs_only_ios_and_checks_its_results(self):
+    def test_the_ios_part_runs_the_repository_check_and_ios_and_checks_its_results(self):
         receipt, outcome, ran, vendor = self.run_layer("L1", ["Sources/Mobile/App.swift"], part="ios")
         self.assertIsNone(outcome)
         self.assertEqual(ran, [NOTHING])
         self.assertEqual(self.xctest_parts, [])
         vendor.assert_not_called()
-        self.assertEqual([call[0] for call in receipt.calls], ["skip-policy"])
+        self.assertEqual([call[0] for call in receipt.calls], ["check", "skip-policy"])
         record = receipt.directory / "results.json"
         self.assertEqual(set(json.loads(record.read_text())), {f"{VERIFY.MOBILE_BUNDLE}/AClass/testOne()"})
-        for name in ("check", "lint", "xctest", "vendor"):
+        self.assertNotIn("check", self.skipped(receipt))
+        for name in ("lint", "xctest", "vendor"):
             self.assertEqual(self.skipped(receipt)[name], "runs in the xctest part of the gate")
         self.assertEqual(self.skipped(receipt)["probes"], "runs in the probes-1 and probes-2 parts of the gate")
 
@@ -1097,7 +1099,8 @@ class ExecuteTests(unittest.TestCase):
         self.assertEqual(ran, [])
         self.assertEqual(self.xctest_parts, ["xctest"])
         vendor.assert_called_once()
-        self.assertEqual([call[0] for call in receipt.calls], ["check", "lint", "skip-policy"])
+        self.assertEqual([call[0] for call in receipt.calls], ["lint", "skip-policy"])
+        self.assertEqual(self.skipped(receipt)["check"], "runs in the ios part of the gate")
         self.assertEqual(self.skipped(receipt)["ios"], "runs in the ios part of the gate")
         self.assertEqual(self.skipped(receipt)["probes"], "runs in the probes-1 and probes-2 parts of the gate")
 
@@ -1121,15 +1124,36 @@ class ExecuteTests(unittest.TestCase):
                 vendor.assert_not_called()
                 self.assertEqual(receipt.calls, [])
                 self.assertIn("skip-policy", self.skipped(receipt))
-                for name in ("check", "lint", "xctest", "xctest-models", "vendor"):
+                for name in ("lint", "xctest", "xctest-models", "vendor"):
                     self.assertEqual(self.skipped(receipt)[name], "runs in the xctest part of the gate")
-                self.assertEqual(self.skipped(receipt)["ios"], "runs in the ios part of the gate")
+                for name in ("check", "ios"):
+                    self.assertEqual(self.skipped(receipt)[name], "runs in the ios part of the gate")
                 self.assertNotIn("probes", self.skipped(receipt))
 
     def test_the_other_parts_leave_the_probes_to_the_shards(self):
         for part in ("xctest", "ios"):
             receipt, _, _, _ = self.run_layer("L1", [], part=part)
             self.assertEqual(self.skipped(receipt)["probes"], "runs in the probes-1 and probes-2 parts of the gate")
+
+    def test_the_ci_parts_together_run_every_step_exactly_once(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/pichi-ci.yml").read_text()
+        parts = re.search(r"\n        part: \[([^\]]+)\]\n", workflow).group(1).split(", ")
+        runs = []
+        for part in parts:
+            receipt, _, ran, vendor = self.run_layer("L1", ["Sources/Mobile/App.swift"], part=part)
+            runs += [call[0] for call in receipt.calls if call[0] != "skip-policy"]
+            runs += ["ios"] * len(ran) + ["vendor"] * vendor.call_count
+            runs += ["probes" if item in VERIFY.PROBE_PARTS else item for item in self.xctest_parts]
+        # The XCTest and probes steps run inside run_xctest_and_probes, which is named here by its part.
+        self.assertEqual(sorted(runs), ["check", "ios", "lint", "probes", "probes", "vendor", "xctest"])
+
+    def test_a_failed_repository_check_stops_the_ios_part(self):
+        receipt, outcome, ran, _ = self.run_layer("L1", ["Sources/Mobile/App.swift"], part="ios", codes=(1,))
+        self.assertIsNone(outcome)
+        self.assertEqual(ran, [])
+        self.assertEqual([call[0] for call in receipt.calls], ["check"])
+        self.assertTrue(receipt.failed())
+        self.assertEqual(self.skipped(receipt)["ios"], "the repository check failed")
 
     def test_the_part_names_parse_and_reach_the_receipt(self):
         self.assertEqual(VERIFY.PARTS, ("all", "xctest", "probes", "probes-1", "probes-2", "ios"))
