@@ -102,7 +102,7 @@ final class MobileAutomaticSettingsUITests: XCTestCase {
             waitForValue(automatic, "0")
             tap(automatic, app: app, step: prefix + "-automatic-visible")
             XCTAssertTrue(question.waitForExistence(timeout: 5))
-            question.buttons[language == "ru" ? "Включить обе функции" : "Turn on both"].tap()
+            confirmCleanup(question, language: language)
             let consent = SharingConsent(app: app)
             consent.verifyDisclosure(language: language) { capture(prefix + "-sharing-" + $0) }
             consent.decline()
@@ -110,7 +110,7 @@ final class MobileAutomaticSettingsUITests: XCTestCase {
             // Declining the disclosure turned nothing on, so data cleanup is still off and asks again.
             tap(automatic, app: app, step: prefix + "-automatic-asked-again")
             XCTAssertTrue(question.waitForExistence(timeout: 5))
-            question.buttons[language == "ru" ? "Включить обе функции" : "Turn on both"].tap()
+            confirmCleanup(question, language: language)
             consent.agree()
             waitForValue(automatic, "1")
             XCTAssertFalse(app.descendants(matching: .any)["cloud.sync.cleanup.required"].firstMatch.exists)
@@ -209,6 +209,11 @@ final class MobileAutomaticSettingsUITests: XCTestCase {
             XCTAssertTrue(app.descendants(matching: .any)["automatic.review.closed"].firstMatch.waitForExistence(timeout: 10))
             app.terminate()
         }
+    }
+
+    /// iOS reports an alert button that carries an identifier as two nested buttons with the same label.
+    private func confirmCleanup(_ question: XCUIElement, language: String) {
+        question.buttons[language == "ru" ? "Включить обе функции" : "Turn on both"].firstMatch.tap()
     }
 
     /// The question between the switch and the service. Every turn-on shows it.
