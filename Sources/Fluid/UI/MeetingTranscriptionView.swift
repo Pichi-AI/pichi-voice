@@ -441,11 +441,13 @@ struct MeetingTranscriptionView: View {
         let screen = self.screen
         let isShowingHome = if case .home = screen { true } else { false }
         return ZStack {
-            switch screen {
-            case .home:
-                self.homeList
+            // A page that begins with a meeting does not wait for the list to be built behind it.
+            if isShowingHome || self.privateState.hasShownHome {
+                FluidKeptList(isShown: isShowingHome, stamp: KeptHomeStamp(profiles: self.profileService)) { self.homeList }
+                    .onAppear { self.privateState.hasShownHome = true }
                     .transition(.move(edge: .leading).combined(with: .opacity))
-            case let .canvas(state):
+            }
+            if case let .canvas(state) = screen {
                 VStack(spacing: 0) {
                     self.meetingHeader(projection: projection, screen: screen)
                         .padding(.horizontal, FluidPageLayout.inset)
@@ -671,6 +673,18 @@ struct MeetingTranscriptionView: View {
     static func route(openMeetingID: MeetingSessionID?, isNewRecording: Bool) -> MeetingRoute {
         if let openMeetingID { return .meeting(openMeetingID) }
         return isNewRecording ? .newRecording : .home
+    }
+
+    /// The list behind an open meeting is renewed at once when the profile changes or its data is concealed.
+    private struct KeptHomeStamp: Equatable {
+        let revision: UUID
+        let isPrivateDataVisible: Bool
+
+        @MainActor
+        init(profiles: PrivateProfileService) {
+            self.revision = profiles.projectionRevision
+            self.isPrivateDataVisible = profiles.isPrivateDataVisible
+        }
     }
 
     private var screen: MeetingScreen {

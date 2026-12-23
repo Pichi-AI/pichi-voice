@@ -15,6 +15,54 @@ enum FluidPageLayout {
     }
 }
 
+/// A list that stays built while one of its items is open: the way back shows it at once, where the reader left it.
+/// While it is off screen, only a new `stamp` renews its content, so opening an item and its updates cost the list nothing.
+struct FluidKeptList<Stamp: Equatable, Content: View>: View {
+    let isShown: Bool
+    let stamp: Stamp
+    @ViewBuilder let content: () -> Content
+    @State private var shown = Shown()
+
+    /// Counts the updates made on screen. A reference, so counting one does not cause another.
+    private final class Shown {
+        var updates = 0
+    }
+
+    private struct Renewed: View, Equatable {
+        let updates: Int
+        let stamp: Stamp
+        let content: () -> Content
+
+        nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.updates == rhs.updates && lhs.stamp == rhs.stamp
+        }
+
+        var body: some View { self.content() }
+    }
+
+    var body: some View {
+        if self.isShown { self.shown.updates += 1 }
+        return Renewed(updates: self.shown.updates, stamp: self.stamp, content: self.content)
+            .equatable()
+            .modifier(FluidKeptBehindDetail(isShown: self.isShown))
+    }
+}
+
+struct FluidKeptBehindDetail: ViewModifier {
+    let isShown: Bool
+
+    func body(content: Content) -> some View {
+        GeometryReader { geometry in
+            content
+                .offset(x: self.isShown ? 0 : -geometry.size.width)
+                .opacity(self.isShown ? 1 : 0)
+                .disabled(!self.isShown)
+                .allowsHitTesting(self.isShown)
+                .accessibilityHidden(!self.isShown)
+        }
+    }
+}
+
 private struct FluidPageToolbarVisibleKey: EnvironmentKey {
     static let defaultValue = true
 }
