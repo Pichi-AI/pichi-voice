@@ -631,6 +631,11 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
         XCTAssertEqual(self.field.writes, 1)
         XCTAssertEqual(self.field.value, "Orbitx and Orbit.")
         self.assertSaved("Orbit")
+        self.edit("Orbitax and Orbit.", caret: 6)
+        await self.finish()
+        XCTAssertEqual(self.field.value, "Orbitax and Orbitax.")
+        XCTAssertEqual(self.field.writes, 2)
+        XCTAssertEqual(self.entries.map(\.replacement), ["Orbitax"])
     }
 
     func testUnavailableEditorAndStaleAcknowledgement() async {

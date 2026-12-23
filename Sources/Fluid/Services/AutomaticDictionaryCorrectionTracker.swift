@@ -904,6 +904,9 @@ final class AutomaticDictionaryCorrectionTracker {
             self.skipped("possible_editor_echo")
             return
         }
+        // After an ignored editor reaction the other occurrences still have
+        // the last confirmed spelling. Keep the dictated origin for learning.
+        let repeatSource = previous?.undo == nil ? candidate.heardText : (previous?.text ?? candidate.heardText)
         if heard != candidate.heardText {
             guard DictionaryCorrectionEditPolicy.isTerm(heard) else { self.skipped("no_spoken_origin"); return }
             candidate = .init(heardText: heard, correctedText: candidate.correctedText, sourceUTF16Range: range)
@@ -936,7 +939,7 @@ final class AutomaticDictionaryCorrectionTracker {
                 originalRange: originalRange, replacement: historyCandidate.correctedText) ??
                 history?.dictionaryRejection(originalDeliveredRange: originalRange, replacement: historyCandidate.correctedText)
             let repeatInHistory = detected != nil && dictionaryRejection == nil && self.session.map {
-                $0.repeats.canRepeat(historyCandidate.heardText,
+                $0.repeats.canRepeat(repeatSource,
                     as: historyCandidate.correctedText,
                     correctedAt: originalRange,
                     in: $0.textMap)
@@ -1012,7 +1015,7 @@ final class AutomaticDictionaryCorrectionTracker {
         self.session?.approvals.removeAll { !$0.isValid }
         self.session?.approvals.append(approval)
         approval.originalRange = original
-        self.session?.repeats.accept(heard: detected?.heardText ?? heard,
+        self.session?.repeats.accept(heard: repeatSource,
             corrected: candidate.correctedText,
             sourceRange: original,
             isRepeated: true,
