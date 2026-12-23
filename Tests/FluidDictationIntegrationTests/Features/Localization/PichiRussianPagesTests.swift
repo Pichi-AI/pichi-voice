@@ -106,7 +106,9 @@ final class PichiRussianPagesTests: XCTestCase {
 
     func testFilesPageHasNoEnglishText() async throws {
         let store = FileTranscriptionHistoryStore.shared
-        let selection = store.selectedEntryID
+        // Every run of the test program shares this list, so it may hold a file of another test.
+        let earlier = (entries: store.makeBackupPayload(), selection: store.selectedEntryID)
+        store.clearAll()
         let files = ["Интервью", "Лекция по истории", "Совещание в понедельник", "Заметки в дороге", "Разговор с подрядчиком",
                      "Подкаст, черновик", "Урок музыки", "Экскурсия", "Репетиция", "Вопросы слушателей"].map { name in
             TranscriptionResult(text: "Расскажите о первом проекте.", confidence: 0.9, duration: 65, processingTime: 1,
@@ -117,10 +119,10 @@ final class PichiRussianPagesTests: XCTestCase {
             FileTranscriptionView(asrService: asr, transcriptionService: FileTranscriptionService(asrService: asr))
         }
         defer {
-            files.forEach { store.deleteEntry(id: $0.id) }
-            store.selectedEntryID = selection
+            store.clearAll()
+            store.restore(from: earlier.entries)
+            store.selectedEntryID = earlier.selection
         }
-        store.selectedEntryID = nil
         try await self.checkPage("Files, none yet") { page() }
         files.forEach { store.addEntry($0) }
         store.selectedEntryID = nil
