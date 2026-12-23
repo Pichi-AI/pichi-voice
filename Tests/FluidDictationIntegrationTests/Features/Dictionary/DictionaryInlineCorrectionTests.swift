@@ -62,6 +62,16 @@ final class DictionaryInlineCorrectionTests: XCTestCase {
         XCTAssertEqual(correction.candidate?.heardText, "Petch")
     }
 
+    /// The history stores it the same way, so the pronunciation of the words finds the text that it belongs to.
+    func testAWordOfTheDictionaryIsCorrectedInItsPlaceAlone() throws {
+        let text = "Desk and Desk and Desk.", first = NSRange(location: 0, length: 4)
+        let named = try XCTUnwrap(DictionaryInlineCorrection(
+            edit: self.edit("Desk", in: text), replacement: "Orbit Desk", canonicalTerms: [], protectedRanges: [first]))
+        XCTAssertEqual(named.edit.range, first)
+        XCTAssertEqual(named.plan.text, "Orbit Desk and Desk and Desk.")
+        XCTAssertEqual(named.candidate?.correctedText, "Orbit Desk")
+    }
+
     /// The dictionary compares texts of at most 100,000 characters. A meeting or a file can be longer.
     func testAWordInHoursOfSpeechTeachesTheSameAsInOneSentence() throws {
         let filler = String(repeating: "раз два три ", count: 10_000)

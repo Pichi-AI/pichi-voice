@@ -5,15 +5,17 @@ import Foundation
 struct DictionaryInlineCorrection {
     let edit: DictionaryInlineTextEdit
     let replacement: String
-    /// The correction repeated on every identical term outside `protectedRanges`.
+    /// The correction repeated on every identical term outside `protectedRanges`, which the dictionary wrote. One of those
+    /// is corrected in its own place alone, as the history stores it.
     let plan: DictionaryCorrectionReplacementPlan
     /// Nil when the change teaches no term, for example a removed word.
     let candidate: AutomaticDictionaryCorrectionCandidate?
 
     init?(edit: DictionaryInlineTextEdit, replacement: String, canonicalTerms: [String], protectedRanges: [NSRange] = []) {
         guard let singleEditText = edit.replacing(with: replacement),
-              let plan = DictionaryCorrectionReplacementPlan(sourceText: edit.sourceText, range: edit.range,
-                                                             replacement: replacement, protectedRanges: protectedRanges)
+              let plan = DictionaryCorrectionReplacementPlan(sourceText: edit.sourceText, range: edit.range, replacement: replacement,
+                                                             scope: protectedRanges.contains(edit.range) ? edit.range : nil,
+                                                             protectedRanges: protectedRanges)
         else { return nil }
         // Detect only the explicit edit. Propagated repetitions are not separate
         // user edits and must not turn one correction into an ambiguous diff.

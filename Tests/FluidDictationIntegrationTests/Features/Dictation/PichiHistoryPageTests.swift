@@ -188,6 +188,40 @@ final class PichiHistoryPageTests: XCTestCase {
         XCTAssertNotNil(words(corrected), "The page shows what is stored\n\(host.dump())")
     }
 
+    /// The dictionary wrote the first name, and the user completes it. The same word that was recognized by itself stays as it
+    /// is, and the completed name can still be recorded.
+    func testANameOfTheDictionaryIsCompletedInItsPlaceAlone() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let store = TranscriptionHistoryStore.shared
+        let previousSelection = store.selectedEntryID
+        let spoken = "Pichitag ask Desk about another Desk.", note = UUID(), name = (spoken as NSString).range(of: "Desk")
+        store.addEntry(id: note, rawText: spoken, processedText: spoken, appName: "Notes", windowTitle: "", dictionaryReplacements: [
+            DictionaryHistoryReplacement(id: UUID(), entryID: UUID(), label: "Desk", heard: "dask", location: name.location, length: name.length, kind: .textRule)
+        ])
+        store.selectedEntryID = note
+        defer {
+            store.deleteEntry(id: note)
+            store.selectedEntryID = previousSelection
+        }
+        let host = PichiMeetingUIHost(TranscriptionHistoryView(), size: NSSize(width: 1000, height: 760))
+        defer { host.close() }
+        func words(_ text: String) -> DictionarySelectableTextView? {
+            host.descendants(DictionarySelectableTextView.self).last { $0.string == text && !$0.isSelectable && !$0.isHiddenOrHasHiddenAncestor }
+        }
+        await host.settle(timeout: 4) { words(spoken) != nil }
+        try host.type("Orbit Desk", into: try await host.openCorrection(of: "Desk", in: try XCTUnwrap(words(spoken), host.dump())))
+        host.pressReturn()
+        let corrected = "Pichitag ask Orbit Desk about another Desk."
+        await host.settle(timeout: 3) { host.correctionField == nil && words(corrected) != nil }
+        XCTAssertEqual(store.entries.first { $0.id == note }?.sourceTranscriptText, corrected)
+
+        let training = self.expectation(forNotification: .openDictionaryWordTraining, object: nil)
+        let record = AppLocalization.text("Record pronunciation")
+        await host.settle(timeout: 3) { AccessibilityTree.element(labeled: record, under: host.view) != nil }
+        AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.element(labeled: record, under: host.view), host.dump()))
+        await self.fulfillment(of: [training], timeout: 5)
+    }
+
     /// One click plays the recording from its word, and a double click corrects the word, before and after the correction.
     func testAClickOnAWordPlaysItsRecordingFromThere() async throws {
         PichiHostedAccessibility.turnOn(for: self)
