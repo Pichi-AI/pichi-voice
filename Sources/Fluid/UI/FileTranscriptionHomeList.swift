@@ -32,6 +32,7 @@ struct FileTranscriptionHomeList: View {
     let onDelete: (FileTranscriptionEntry) -> Void
 
     @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
     @State private var renamingEntry: FileTranscriptionEntry?
     @State private var renameDraft = ""
 
@@ -52,8 +53,13 @@ struct FileTranscriptionHomeList: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Behind a page the list is disabled, its alert with it, and an alert nobody can close blocks the window.
+        // A row's menu that was open when the page came can still ask for one.
+        .onChange(of: self.renamingEntry != nil && !self.isEnabled) { _, isBlocked in
+            if isBlocked { self.renamingEntry = nil }
+        }
         .alert("Rename transcript", isPresented: Binding(
-            get: { self.renamingEntry != nil },
+            get: { self.renamingEntry != nil && self.isEnabled },
             set: { if !$0 { self.renamingEntry = nil } }
         )) {
             // SwiftUI leaves the field of an alert empty from the second time on, unless the field is a new one.

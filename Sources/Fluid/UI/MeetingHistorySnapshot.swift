@@ -12,6 +12,8 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
     @Published private var typedTitles: [MeetingSessionID: TypedTitle] = [:]
     private var isSavingTitle = false
     private var waitingTitleSaves: [CheckedContinuation<Void, Never>] = []
+    /// Titles on screen as accepted whose save has not ended, in every window.
+    private static var unsavedTitles = 0
     @Published private(set) var errorMessage: String?
     @Published private(set) var hasLoaded = false
     private let load: @Sendable () async throws -> [MeetingSession]
@@ -95,6 +97,8 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
     /// Saves after the renames before it, then the saved meeting takes over. A failed save brings the
     /// saved title back. A title typed over this one meanwhile stays, and only that one is saved.
     func saveTitle(_ typed: TypedTitle, by save: @MainActor () async throws -> MeetingSession) async throws {
+        Self.unsavedTitles += 1
+        defer { Self.unsavedTitles -= 1 }
         if self.isSavingTitle {
             await withCheckedContinuation { self.waitingTitleSaves.append($0) }
         } else {
@@ -107,6 +111,12 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
         }
         guard self.typedTitles[typed.id]?.token == typed.token else { return }
         self.applyCommitted(try await save())
+    }
+
+    /// Quitting waits for titles the person already saw as accepted, but not for a save that never ends.
+    static func finishSavingTitles(within limit: Duration = .seconds(5)) async {
+        let end = ContinuousClock.now + limit
+        while self.unsavedTitles > 0, ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(20)) }
     }
 
     /// The save never started, or it ended.
