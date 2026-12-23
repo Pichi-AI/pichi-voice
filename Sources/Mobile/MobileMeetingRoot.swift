@@ -736,7 +736,8 @@ struct MobileMeetingRoot: View {
                         }
                     }
                     if let cloudPublication {
-                        MobileCloudRecordingStatus(service: cloudPublication, interaction: cloudInteraction, recordingID: session.id)
+                        MobileCloudRecordingStatus(service: cloudPublication, interaction: cloudInteraction, recordingID: session.id,
+                                                   isInList: true)
                     }
                 }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     .alignmentGuide(.listRowSeparatorLeading) { dimensions in dimensions[.leading] }

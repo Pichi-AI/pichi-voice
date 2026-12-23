@@ -1029,6 +1029,8 @@ struct MobileCloudRecordingStatus: View {
     @ObservedObject var interaction: MobileCloudInteraction
     let recordingID: MeetingSessionID
     var showsActions = false
+    /// Without a workspace every recording is on this device only. A list does not repeat that under each of them.
+    var isInList = false
     /// The wall clock the recording actions are evaluated at, the one the outbox store checks.
     var now: () -> Date = Date.init
     @Environment(\.theme) private var theme
@@ -1040,9 +1042,11 @@ struct MobileCloudRecordingStatus: View {
 
     var body: some View {
         Group {
-            if let admission = interaction.publications.admit() {
+            if let admission = interaction.publications.admit(),
+               case let status = service.snapshot.items[recordingID] ?? currentLoaded(admission.context),
+               !isInList || !isLocalOnly || status != nil {
                 VStack(alignment: .leading, spacing: theme.metrics.spacing.xs) {
-                    if let status = service.snapshot.items[recordingID] ?? currentLoaded(admission.context) {
+                    if let status {
                         let lines = MobileCloudCopy.lines(status)
                         ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                             Text(line).font(index == 0 ? theme.typography.captionStrong : theme.typography.caption)
