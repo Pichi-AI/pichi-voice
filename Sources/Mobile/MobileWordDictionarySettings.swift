@@ -174,11 +174,12 @@ struct MobileWordListPage: View {
         .task { self.words = await self.dictionary.words(of: self.list) }
     }
 
-    /// The words that hold the text somewhere, whatever their capital letters are. "Ё" stands with "Е", as in any dictionary.
+    /// The words that hold the text somewhere, whatever their capital letters are. "Ё" stands with "Е", as in any dictionary,
+    /// and names that begin with a digit or a sign stand together, as in Contacts: "1С", "2ГИС", ".NET".
     static func letters(of words: [String], with query: String) -> [Letter] {
         let query = WordDictionaryIndex.folded(query.trimmingCharacters(in: .whitespacesAndNewlines))
         let found = words.filter { query.isEmpty || WordDictionaryIndex.folded($0).contains(query) }
-        func letter(_ word: String) -> String { WordDictionaryIndex.folded(word.prefix(1)).uppercased() }
+        func letter(_ word: String) -> String { word.first?.isLetter == true ? WordDictionaryIndex.folded(word.prefix(1)).uppercased() : "#" }
         let groups = Dictionary(grouping: found, by: letter)
         var shown: Set<String> = []
         return found.map(letter).filter { shown.insert($0).inserted }.map { Letter(id: $0, words: groups[$0] ?? []) }

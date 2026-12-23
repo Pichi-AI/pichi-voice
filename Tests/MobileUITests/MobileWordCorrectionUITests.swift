@@ -127,9 +127,12 @@ final class MobileWordCorrectionUITests: XCTestCase {
     }
 
     func testTheDictionaryPageKeepsWordsAndDictionaries() {
-        for (language, appearance, open, title, medicine, exists, delete) in [
-            ("ru", "dark", "Настройки", "Словарь", "Медицина", "Уже есть в словаре", "Удалить"),
-            ("en", "light", "Settings", "Dictionary", "Medicine (Russian)", "Already in Dictionary", "Delete"),
+        for (language, appearance, open, title, medicine, companies, office, exists, delete) in [
+            ("ru", "dark", "Настройки", "Словарь", "Медицина", "Компании и бренды РФ", "Офисный сленг", "Уже есть в словаре", "Удалить"),
+            (
+                "en", "light", "Settings", "Dictionary", "Medicine (Russian)", "Companies and Brands (Russia)", "Office Slang (Russian)",
+                "Already in Dictionary", "Delete"
+            ),
         ] {
             self.app.terminate()
             self.launch(language: language, appearance: appearance)
@@ -157,6 +160,14 @@ final class MobileWordCorrectionUITests: XCTestCase {
             self.app.navigationBars.buttons[title].firstMatch.tap()
             XCTAssertTrue(self.app.switches["dictionary.list.medicine"].waitForExistence(timeout: 5))
             XCTAssertEqual(self.app.switches["dictionary.list.medicine"].value as? String, isOn)
+            for (list, name) in [("companies", companies), ("office", office)] {
+                self.app.buttons["dictionary.words.\(list)"].tap()
+                XCTAssertTrue(self.app.navigationBars[name].waitForExistence(timeout: 5))
+                XCTAssertTrue(self.app.staticTexts["1С"].waitForExistence(timeout: 10))
+                self.capture("16-\(list)-\(language)")
+                self.app.navigationBars.buttons[title].firstMatch.tap()
+                XCTAssertTrue(self.app.switches["dictionary.list.\(list)"].waitForExistence(timeout: 5))
+            }
 
             // Words follow one another: Return keeps one and opens the next.
             self.app.buttons["dictionary.add"].tap()

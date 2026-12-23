@@ -61,7 +61,8 @@ resource_paths = [
     "Sources/Fluid/Localization/Localizable.xcstrings", "Sources/Fluid/Assets.xcassets",
     "Sources/Fluid/Branding/brand-package.json", "Sources/Fluid/Resources/Notices",
     "Sources/Mobile/Resources/brand-distribution.json", "Sources/Mobile/Resources/MobileAssets.xcassets",
-    "Sources/Mobile/Resources/PrivacyInfo.xcprivacy", "Sources/Mobile/Resources/medicine.csv",
+    "Sources/Mobile/Resources/PrivacyInfo.xcprivacy", "Sources/Mobile/Resources/companies.csv",
+    "Sources/Mobile/Resources/medicine.csv", "Sources/Mobile/Resources/office.csv",
 ]
 file_ids, source_builds, resource_builds = [], [], []
 file_refs = {}

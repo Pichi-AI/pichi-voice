@@ -6,7 +6,7 @@ import XCTest
 final class WordDictionaryMedicineTests: XCTestCase {
     private static let file = Result { try WordDictionaryFile(data: source("Sources/Mobile/Resources/medicine.csv")) }
 
-    private static func source(_ path: String) throws -> Data {
+    static func source(_ path: String) throws -> Data {
         var folder = URL(fileURLWithPath: #filePath)
         repeat {
             folder.deleteLastPathComponent()

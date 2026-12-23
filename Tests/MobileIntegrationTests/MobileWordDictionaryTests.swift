@@ -23,6 +23,12 @@ final class MobileWordDictionaryTests: XCTestCase {
         .init(folder: self.root.appendingPathComponent("Dictionaries"), settings: self.settings)
     }
 
+    private static let ours = ["companies", "medicine", "office"]
+
+    private static func medicine(of dictionary: MobileWordDictionary) throws -> MobileWordList {
+        try XCTUnwrap(dictionary.lists.first { $0.id == "medicine" })
+    }
+
     // MARK: - Own words
 
     func testOwnWordsAreKeptNewestFirstAndOnlyOnce() throws {
@@ -108,9 +114,9 @@ final class MobileWordDictionaryTests: XCTestCase {
 
     func testMedicineIsReadyAndWaitsToBeTurnedOn() async throws {
         let dictionary = self.dictionary()
-        let medicine = try XCTUnwrap(dictionary.lists.first)
-        XCTAssertEqual(dictionary.lists.map(\.id), ["medicine"])
-        XCTAssertFalse(medicine.isLoaded)
+        let medicine = try Self.medicine(of: dictionary)
+        XCTAssertEqual(dictionary.lists.map(\.id), Self.ours)
+        XCTAssertFalse(dictionary.lists.contains(where: \.isLoaded))
         XCTAssertNil(dictionary.correction())
         await dictionary.count()
         XCTAssertGreaterThan(try XCTUnwrap(dictionary.counts["medicine"]), 2000)
@@ -120,12 +126,37 @@ final class MobileWordDictionaryTests: XCTestCase {
         try dictionary.setEnabled(medicine, false)
         XCTAssertNil(dictionary.correction())
         try dictionary.remove(medicine)
-        XCTAssertEqual(dictionary.lists.map(\.id), ["medicine"], "Ours can only be turned off")
+        XCTAssertEqual(dictionary.lists.map(\.id), Self.ours, "Ours can only be turned off")
+    }
+
+    func testOurDictionariesWorkTogether() async throws {
+        let dictionary = self.dictionary()
+        for list in dictionary.lists { try dictionary.setEnabled(list, true) }
+        XCTAssertEqual(
+            try self.corrected("Кинь в слак, что омепрозол есть на озоне", by: dictionary), "Кинь в Slack, что омепразол есть на Ozon"
+        )
+        await dictionary.count()
+        for list in Self.ours { XCTAssertGreaterThan(try XCTUnwrap(dictionary.counts[list]), 700, list) }
+        XCTAssertEqual(Set(dictionary.lists.map(\.title)).count, 3)
+        XCTAssertFalse(dictionary.lists.contains { $0.title.contains("dictionary.") }, "Every one of ours has a name")
+    }
+
+    /// "mymeet.ai" holds no "AI", and "Webinar.ru" is no "вебинар".
+    func testOurNamesDoNotChangeEachOther() async throws {
+        let dictionary = self.dictionary()
+        var lines: [String] = []
+        for list in dictionary.lists {
+            try dictionary.setEnabled(list, true)
+            lines += await dictionary.words(of: list).map { "Это \($0)." }
+        }
+        let corrected = try self.corrected(lines.joined(separator: "\n"), by: dictionary).components(separatedBy: "\n")
+        XCTAssertEqual(corrected.count, lines.count)
+        XCTAssertEqual(zip(lines, corrected).filter { $0 != $1 }.map { "\($0) \($1)" }, [])
     }
 
     func testTheWordsOfADictionaryAreShownInAlphabeticalOrder() async throws {
         let dictionary = self.dictionary()
-        let words = await dictionary.words(of: try XCTUnwrap(dictionary.lists.first))
+        let words = try await dictionary.words(of: Self.medicine(of: dictionary))
         await dictionary.count()
         XCTAssertEqual(words.count, dictionary.counts["medicine"], "The number beside the dictionary is what its page shows")
         let letters = MobileWordListPage.letters(of: words, with: "")
@@ -143,9 +174,21 @@ final class MobileWordDictionaryTests: XCTestCase {
         XCTAssertEqual(team.filter { $0.id == "P" }.flatMap(\.words), ["Pichi"])
     }
 
+    func testNamesThatBeginWithADigitOrASignStandTogether() async throws {
+        let letters = MobileWordListPage.letters(of: ["1С", "2ГИС", "Ozon", ".NET", "абрамов"], with: "")
+        XCTAssertEqual(letters, [.init(id: "#", words: ["1С", "2ГИС", ".NET"]), .init(id: "O", words: ["Ozon"]), .init(id: "А", words: ["абрамов"])])
+        let dictionary = self.dictionary()
+        for name in ["companies", "office"] {
+            let list = try XCTUnwrap(dictionary.lists.first { $0.id == name })
+            let shown = MobileWordListPage.letters(of: await dictionary.words(of: list), with: "").map(\.id)
+            XCTAssertEqual(shown.first, "#", name)
+            XCTAssertTrue(shown.dropFirst().allSatisfy { $0.count == 1 && $0.first?.isLetter == true }, name)
+        }
+    }
+
     func testWordsAreFoundByAnyPartOfThem() async throws {
         let dictionary = self.dictionary()
-        let words = await dictionary.words(of: try XCTUnwrap(dictionary.lists.first))
+        let words = try await dictionary.words(of: Self.medicine(of: dictionary))
         XCTAssertEqual(MobileWordListPage.letters(of: words, with: " нольп "), [.init(id: "Н", words: ["Нольпаза"])])
         XCTAssertTrue(MobileWordListPage.letters(of: words, with: "ФЛОЗИН").flatMap(\.words).contains("дапаглифлозин"))
         XCTAssertEqual(MobileWordListPage.letters(of: words, with: "ъъъ"), [])
@@ -157,7 +200,7 @@ final class MobileWordDictionaryTests: XCTestCase {
         let (list, count) = try await dictionary.load(file)
         XCTAssertEqual(count, 2)
         XCTAssertEqual(list.title, "Наш проект")
-        XCTAssertEqual(dictionary.lists.map(\.id), ["medicine", list.id])
+        XCTAssertEqual(dictionary.lists.map(\.id), Self.ours + [list.id])
         XCTAssertTrue(dictionary.enabled.contains(list.id))
         XCTAssertEqual(dictionary.counts[list.id], 2)
         XCTAssertEqual(try self.corrected("Эфремцеву", by: self.dictionary()), "Ефремцеву")
@@ -165,12 +208,12 @@ final class MobileWordDictionaryTests: XCTestCase {
         try Data("Ксарелто".utf8).write(to: file)
         let next = try await dictionary.load(file)
         XCTAssertEqual(next.list, list)
-        XCTAssertEqual(dictionary.lists.count, 2)
+        XCTAssertEqual(dictionary.lists.count, Self.ours.count + 1)
         XCTAssertEqual(try self.corrected("Эфремцеву ксорелто", by: dictionary), "Эфремцеву Ксарелто")
 
         try dictionary.remove(list)
-        XCTAssertEqual(dictionary.lists.map(\.id), ["medicine"])
-        XCTAssertEqual(self.dictionary().lists.map(\.id), ["medicine"])
+        XCTAssertEqual(dictionary.lists.map(\.id), Self.ours)
+        XCTAssertEqual(self.dictionary().lists.map(\.id), Self.ours)
         XCTAssertNil(dictionary.correction())
     }
 
@@ -178,7 +221,7 @@ final class MobileWordDictionaryTests: XCTestCase {
         let dictionary = self.dictionary(), file = self.root.appendingPathComponent("medicine.csv")
         try Data("word\nКсарелто".utf8).write(to: file)
         let (list, _) = try await dictionary.load(file)
-        XCTAssertEqual(Set(dictionary.lists.map(\.id)), ["medicine", list.id])
+        XCTAssertEqual(Set(dictionary.lists.map(\.id)), Set(Self.ours + [list.id]))
         XCTAssertEqual(dictionary.enabled, [list.id])
     }
 
@@ -196,8 +239,8 @@ final class MobileWordDictionaryTests: XCTestCase {
                 XCTFail("\(name) must be refused")
             } catch { XCTAssertEqual(error as? WordDictionaryFile.Failure, failure, name) }
         }
-        XCTAssertEqual(dictionary.lists.map(\.id), ["medicine"])
-        XCTAssertEqual(self.dictionary().lists.map(\.id), ["medicine"])
+        XCTAssertEqual(dictionary.lists.map(\.id), Self.ours)
+        XCTAssertEqual(self.dictionary().lists.map(\.id), Self.ours)
         XCTAssertNil(dictionary.correction())
     }
 
@@ -215,7 +258,7 @@ final class MobileWordDictionaryTests: XCTestCase {
             _ = try await dictionary.load(file)
             XCTFail("A dictionary without words")
         } catch { XCTAssertEqual(error as? WordDictionaryFile.Failure, .tooLarge) }
-        XCTAssertEqual(dictionary.lists.map(\.id), ["medicine"])
+        XCTAssertEqual(dictionary.lists.map(\.id), Self.ours)
     }
 
     func testAnotherProfileDoesNotWaitForAFileThatIsNotHereYet() async throws {
@@ -238,7 +281,7 @@ final class MobileWordDictionaryTests: XCTestCase {
             _ = try await loading.value
             XCTFail("The file belongs to the profile that was closed")
         } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
-        XCTAssertEqual(dictionary.lists.map(\.id), ["medicine"])
+        XCTAssertEqual(dictionary.lists.map(\.id), Self.ours)
     }
 
     func testTheRefusalSaysWhatToChange() {

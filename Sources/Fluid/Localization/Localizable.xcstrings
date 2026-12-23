@@ -67002,6 +67002,24 @@
         }
       }
     },
+    "dictionary.companies": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Companies and Brands (Russia)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Компании и бренды РФ"
+          }
+        }
+      },
+      "comment": "Name of the built-in dictionary of companies and brands known in Russia."
+    },
     "dictionary.medicine": {
       "extractionState": "manual",
       "localizations": {
@@ -67019,6 +67037,24 @@
         }
       },
       "comment": "Name of the built-in dictionary of medicines and clinical terms."
+    },
+    "dictionary.office": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Office Slang (Russian)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Офисный сленг"
+          }
+        }
+      },
+      "comment": "Name of the built-in dictionary of work apps and office words."
     },
     "dictionary.load": {
       "extractionState": "manual",

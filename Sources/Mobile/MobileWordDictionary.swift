@@ -61,7 +61,7 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
         self.words = settings.customDictionaryEntries
         self.enabled = settings.enabledWordLists
         let loaded = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        self.lists = ["medicine"].compactMap { name in
+        self.lists = ["companies", "medicine", "office"].compactMap { name in
             Bundle.main.url(forResource: name, withExtension: "csv").map { MobileWordList(id: name, file: .init($0)) }
         } + loaded.filter { $0.lastPathComponent.hasSuffix(MobileWordList.ending) }.map { MobileWordList(id: $0.lastPathComponent, file: .init($0)) }
         self.arrangeLists()

@@ -70,7 +70,7 @@ final class MobileTranscriptWordsTests: XCTestCase {
         await words.settle()
         XCTAssertEqual(fixture.texts, ["Принимает Ксарелто 20 мг.", "Вечером Ксарелто снова."])
         XCTAssertEqual(fixture.dictionary.words.map(\.replacement), ["Ксарелто"])
-        XCTAssertEqual(words.notice?.list, fixture.dictionary.lists.first, "The dictionary that is off knows the name")
+        XCTAssertEqual(words.notice?.list?.id, "medicine", "The dictionary that is off knows the name")
         words.undoNotice()
         await words.settle()
         XCTAssertEqual(fixture.texts, fixture.original)
@@ -372,7 +372,7 @@ final class MobileTranscriptWordsTests: XCTestCase {
     /// Someone who never needs medicines should not see them, unless one was clearly said.
     func testADictionaryThatIsOffOffersOnlyACertainWordAndThenItself() async throws {
         let fixture = try await MobileWordFixture("Назначили Эликвиз и ксорелту.", "Омепрозол отменили.", for: self), words = fixture.words
-        let medicine = try XCTUnwrap(fixture.dictionary.lists.first)
+        let medicine = try XCTUnwrap(fixture.dictionary.lists.first { $0.id == "medicine" })
         XCTAssertFalse(words.hasDictionary)
         let certain = try await words.offer(at: fixture.place(of: "Эликвиз", in: 0), in: words.paragraphs[0])
         XCTAssertEqual(certain?.words, ["Эликвис"])
@@ -400,7 +400,7 @@ final class MobileTranscriptWordsTests: XCTestCase {
         let fixture = try await MobileWordFixture("Пили Эликвис.", "Пришёл Эфремцев.", for: self), words = fixture.words
         try fixture.correct("Эфремцев", in: 1, to: "Ефремцев")
         await words.settle()
-        let medicine = try XCTUnwrap(fixture.dictionary.lists.first)
+        let medicine = try XCTUnwrap(fixture.dictionary.lists.first { $0.id == "medicine" })
         words.turnOn(medicine)
         await words.settle()
         XCTAssertEqual(words.notice?.kind, .turnedOn(medicine, places: 0))
@@ -416,7 +416,7 @@ final class MobileTranscriptWordsTests: XCTestCase {
     func testADictionaryStaysOffWhenTheRecordingIsBusy() async throws {
         let redactor = MobileWordRedactor(secret: "Ефремцев")
         let fixture = try await MobileWordFixture("Омепрозол отменили.", redactor: redactor, for: self)
-        let medicine = try XCTUnwrap(fixture.dictionary.lists.first), busy = try await fixture.holdRecording(by: redactor)
+        let medicine = try XCTUnwrap(fixture.dictionary.lists.first { $0.id == "medicine" }), busy = try await fixture.holdRecording(by: redactor)
         fixture.words.turnOn(medicine)
         await fixture.words.settle()
         XCTAssertEqual(fixture.words.notice?.kind, .failed(AppLocalization.text("transcript.word.busy")))
