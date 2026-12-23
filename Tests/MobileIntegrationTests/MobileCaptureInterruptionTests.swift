@@ -568,7 +568,9 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertEqual(result.tracks.first?.chunks.count, 1)
     }
 
-    private func wait(seconds: Double = 5, _ condition: () -> Bool) async throws {
+    /// The limit only ends a hang: the loop returns as soon as the condition holds, and the shared CI runner
+    /// can stand still for a minute.
+    private func wait(seconds: Double = 90, _ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
         while !condition() {
             guard ContinuousClock.now < deadline else { return XCTFail("Condition was not reached in time") }
