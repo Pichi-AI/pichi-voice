@@ -26,7 +26,8 @@ extension AIEnhancementSettingsView {
         .frame(maxWidth: FluidPageLayout.Width.reading.maximum)
         .frame(maxWidth: .infinity)
         .sheet(item: self.$viewModel.promptEditorMode) { mode in
-            self.promptEditorSheet(mode: mode)
+            // Pichi: a sheet starts in the language of the system, not in the one of its page.
+            self.promptEditorSheet(mode: mode).environment(\.locale, AppLocalization.locale)
         }
     }
 

@@ -88346,6 +88346,40 @@
           }
         }
       }
+    },
+    "I think we should, we should review the plan tomorrow, um, before the meeting.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I'm free at 9:30 am tomorrow morning. Would you be available for a quick call?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Думаю, нам стоит, нам стоит завтра, эм, посмотреть план до встречи."
+          }
+        }
+      }
+    },
+    "I think we should review the plan tomorrow before the meeting.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I'm free at 9:30 am tomorrow morning. Would you be available for a quick call?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Думаю, нам стоит завтра посмотреть план до встречи."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

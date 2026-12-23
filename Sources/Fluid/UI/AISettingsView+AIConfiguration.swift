@@ -1444,7 +1444,7 @@ extension AIEnhancementSettingsView {
     }
 
     private func uniqueCustomProviderName() -> String {
-        let base = "Custom Provider"
+        let base = AppLocalization.text("Custom Provider")
         let existing = Set(self.viewModel.savedProviders.map { $0.name.lowercased() })
         if !existing.contains(base.lowercased()) { return base }
         var index = 2
