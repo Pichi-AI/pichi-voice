@@ -215,6 +215,7 @@ if [[ "$pichi_action" == "regression" ]]; then
         mkdir -p "$pichi_test_home/Library/Application Support" "$pichi_test_home/Library/Caches"
     fi
     printf 'Regression lock taken after %s s of waiting.\n' "$pichi_lock_waited" >> "$pichi_run/run.txt"
+    touch "$pichi_run/tests-start"
     pichi_test_status=0
     xcodebuild -xctestrun "$pichi_xctestrun" -destination "$pichi_destination" \
         -derivedDataPath "$pichi_derived_data" \
@@ -222,6 +223,11 @@ if [[ "$pichi_action" == "regression" ]]; then
         ${pichi_coverage_args[@]+"${pichi_coverage_args[@]}"} \
         "${pichi_test_args[@]}" test-without-building 2>&1 | tee "$pichi_run/test.log" \
         || pichi_test_status=$?
+    # Tests leave an empty file in ~/Library/Preferences for every settings suite they clear, hundreds in a full run
+    # (docs/development/testing.md). They go before the lock, so that the next run's files are not among them. The
+    # outcome is noted in run.txt and never changes the result of the run.
+    python3 -S Tests/Support/synthetic_preferences.py --empty-since "$pichi_run/tests-start" \
+        ${PICHI_REGRESSION_PREFERENCES:+--folder "$PICHI_REGRESSION_PREFERENCES"} >> "$pichi_run/run.txt" 2>&1 || true
     rm -rf "$pichi_lock"
     if [[ -n "$pichi_test_home" ]]; then
         printf 'Test home held %s before removal.\n' "$(du -sh "$pichi_test_home" 2>/dev/null | cut -f1)" >> "$pichi_run/run.txt"
