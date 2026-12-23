@@ -1,0 +1,1184 @@
+diff --git a/ggml/src/ggml-cpu/CMakeLists.txt b/ggml/src/ggml-cpu/CMakeLists.txt
+index f7c557a..f4865a4 100644
+--- a/ggml/src/ggml-cpu/CMakeLists.txt
++++ b/ggml/src/ggml-cpu/CMakeLists.txt
+@@ -82,7 +82,9 @@ function(ggml_add_cpu_backend_variant_impl tag_name)
+ 
+         list(APPEND GGML_CPU_SOURCES
+                     ggml-cpu/llamafile/sgemm.cpp
+-                    ggml-cpu/llamafile/sgemm.h)
++                    ggml-cpu/llamafile/sgemm.h
++                    ggml-cpu/arch/arm/neon-mul-mat.cpp
++                    ggml-cpu/arch/arm/neon-mul-mat.h)
+     endif()
+ 
+     if (GGML_CPU_HBM)
+diff --git a/ggml/src/ggml-cpu/arch/arm/neon-mul-mat.cpp b/ggml/src/ggml-cpu/arch/arm/neon-mul-mat.cpp
+new file mode 100644
+index 0000000..9b8bad0
+--- /dev/null
++++ b/ggml/src/ggml-cpu/arch/arm/neon-mul-mat.cpp
+@@ -0,0 +1,363 @@
++// Matrix products for arm64 builds without instruction set flags, such as the one slice that has
++// to run on every iPhone and iPad.
++//
++// ggml picks its quick kernels when it is compiled (llamafile/sgemm.cpp) or by loading one of
++// several libraries (GGML_CPU_ALL_VARIANTS). A single framework can do neither, so it multiplies
++// Q8_0 weights one row by one column at a time. Here the weights of a few rows are unpacked to
++// single precision into a small panel that stays in the first level cache. Where the processor
++// has dot product instructions, Q8_0 weights use them instead; that is found out at run time.
++
++#include "neon-mul-mat.h"
++
++#include "ggml-impl.h"
++#include "ggml-cpu-impl.h"
++#include "ggml-quants.h"
++#include "simd-mappings.h"
++
++#if defined(__ARM_NEON) && defined(__aarch64__)
++
++#include <arm_neon.h>
++
++#include <algorithm>
++#include <cstring>
++
++#if defined(__APPLE__)
++#include <sys/sysctl.h>
++#endif
++
++namespace {
++
++constexpr int64_t kRows  = 12;   // rows of the weights in one kernel call
++constexpr int64_t kCols  = 6;    // rows of the activations in one kernel call
++constexpr int64_t kDepth = 384;  // elements of a row in one panel: 18 KB for the weights, 9 KB for the activations
++
++static_assert(kDepth % QK8_0 == 0 && kDepth % 4 == 0 && kRows % 4 == 0, "panels hold whole blocks");
++
++// c[j][0..11] = (add ? c[j] : 0) + sum over l of a[l][0..11] * b[j][l]
++template <int COLS>
++void kernel(int64_t depth, const float * a, const float * b, int64_t ldb, float * c, int64_t ldc, bool add) {
++    float32x4_t s[COLS][3];
++    for (int j = 0; j < COLS; ++j) {
++        for (int v = 0; v < 3; ++v) {
++            s[j][v] = add ? vld1q_f32(c + j * ldc + 4 * v) : vdupq_n_f32(0.0f);
++        }
++    }
++    for (int64_t l = 0; l < depth; l += 4) {
++        float32x4_t y[COLS];
++        for (int j = 0; j < COLS; ++j) {
++            y[j] = vld1q_f32(b + j * ldb + l);
++        }
++#define GGML_NEON_MUL_MAT_STEP(lane)                                      \
++    {                                                                     \
++        const float32x4_t a0 = vld1q_f32(a);                              \
++        const float32x4_t a1 = vld1q_f32(a + 4);                          \
++        const float32x4_t a2 = vld1q_f32(a + 8);                          \
++        a += kRows;                                                       \
++        for (int j = 0; j < COLS; ++j) {                                  \
++            s[j][0] = vfmaq_laneq_f32(s[j][0], a0, y[j], lane);           \
++            s[j][1] = vfmaq_laneq_f32(s[j][1], a1, y[j], lane);           \
++            s[j][2] = vfmaq_laneq_f32(s[j][2], a2, y[j], lane);           \
++        }                                                                 \
++    }
++        GGML_NEON_MUL_MAT_STEP(0)
++        GGML_NEON_MUL_MAT_STEP(1)
++        GGML_NEON_MUL_MAT_STEP(2)
++        GGML_NEON_MUL_MAT_STEP(3)
++#undef GGML_NEON_MUL_MAT_STEP
++    }
++    for (int j = 0; j < COLS; ++j) {
++        for (int v = 0; v < 3; ++v) {
++            vst1q_f32(c + j * ldc + 4 * v, s[j][v]);
++        }
++    }
++}
++
++typedef void (*kernel_t)(int64_t, const float *, const float *, int64_t, float *, int64_t, bool);
++
++constexpr kernel_t kernels[kCols] = { kernel<1>, kernel<2>, kernel<3>, kernel<4>, kernel<5>, kernel<6> };
++
++// Four rows of four values become four columns of the panel.
++inline void put(float32x4_t r0, float32x4_t r1, float32x4_t r2, float32x4_t r3, float * out) {
++    const float64x2_t t0 = vreinterpretq_f64_f32(vtrn1q_f32(r0, r1));
++    const float64x2_t t1 = vreinterpretq_f64_f32(vtrn2q_f32(r0, r1));
++    const float64x2_t t2 = vreinterpretq_f64_f32(vtrn1q_f32(r2, r3));
++    const float64x2_t t3 = vreinterpretq_f64_f32(vtrn2q_f32(r2, r3));
++    vst1q_f32(out, vreinterpretq_f32_f64(vtrn1q_f64(t0, t2)));
++    vst1q_f32(out + kRows, vreinterpretq_f32_f64(vtrn1q_f64(t1, t3)));
++    vst1q_f32(out + 2 * kRows, vreinterpretq_f32_f64(vtrn2q_f64(t0, t2)));
++    vst1q_f32(out + 3 * kRows, vreinterpretq_f32_f64(vtrn2q_f64(t1, t3)));
++}
++
++inline float32x4_t load(const float * x) {
++    return vld1q_f32(x);
++}
++
++inline float32x4_t load(const ggml_fp16_t * x) {
++    return vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(x)));
++}
++
++inline float value(float x) {
++    return x;
++}
++
++inline float value(ggml_fp16_t x) {
++    return GGML_CPU_FP16_TO_FP32(x);
++}
++
++// Rows [0, rows) and elements [from, from + depth) of `a` as a panel; missing rows and elements are zero.
++template <typename T>
++void unpack(const T * a, int64_t lda, int64_t rows, int64_t from, int64_t depth, float * panel) {
++    if (rows == kRows && depth % 4 == 0) {
++        for (int64_t r = 0; r < kRows; r += 4) {
++            const T * a0 = a + r * lda + from;
++            const T * a1 = a0 + lda;
++            const T * a2 = a1 + lda;
++            const T * a3 = a2 + lda;
++            for (int64_t l = 0; l < depth; l += 4) {
++                put(load(a0 + l), load(a1 + l), load(a2 + l), load(a3 + l), panel + l * kRows + r);
++            }
++        }
++        return;
++    }
++    std::memset(panel, 0, sizeof(float) * kRows * ((depth + 3) & ~INT64_C(3)));
++    for (int64_t r = 0; r < rows; ++r) {
++        for (int64_t l = 0; l < depth; ++l) {
++            panel[l * kRows + r] = value(a[r * lda + from + l]);
++        }
++    }
++}
++
++template <>
++void unpack<block_q8_0>(const block_q8_0 * a, int64_t lda, int64_t rows, int64_t from, int64_t depth, float * panel) {
++    static const block_q8_0 zero = {};
++    for (int64_t r = 0; r < kRows; r += 4) {
++        for (int64_t l = 0; l < depth; l += QK8_0) {
++            const block_q8_0 * x[4];
++            float32x4_t        d[4];
++            for (int i = 0; i < 4; ++i) {
++                x[i] = r + i < rows ? a + (r + i) * lda + (from + l) / QK8_0 : &zero;
++                d[i] = vdupq_n_f32(GGML_CPU_FP16_TO_FP32(x[i]->d));
++            }
++            for (int half = 0; half < QK8_0; half += 16) {
++                float32x4_t v[4][4];
++                for (int i = 0; i < 4; ++i) {
++                    const int8x16_t q  = vld1q_s8(x[i]->qs + half);
++                    const int16x8_t lo = vmovl_s8(vget_low_s8(q));
++                    const int16x8_t hi = vmovl_high_s8(q);
++                    v[0][i] = vmulq_f32(vcvtq_f32_s32(vmovl_s16(vget_low_s16(lo))), d[i]);
++                    v[1][i] = vmulq_f32(vcvtq_f32_s32(vmovl_high_s16(lo)), d[i]);
++                    v[2][i] = vmulq_f32(vcvtq_f32_s32(vmovl_s16(vget_low_s16(hi))), d[i]);
++                    v[3][i] = vmulq_f32(vcvtq_f32_s32(vmovl_high_s16(hi)), d[i]);
++                }
++                for (int q = 0; q < 4; ++q) {
++                    put(v[q][0], v[q][1], v[q][2], v[q][3], panel + (l + half + 4 * q) * kRows + r);
++                }
++            }
++        }
++    }
++}
++
++// c[j][0..rows) for every row j of b, for the elements [from, from + depth) of the product.
++void multiply(const float * panel, int64_t rows, int64_t from, int64_t depth, const float * b, int64_t ldb, int64_t n,
++              float * c, int64_t ldc) {
++    float tail[kCols * 4];
++    float edge[kCols * kRows];
++    for (int64_t j = 0; j < n; j += kCols) {
++        const int64_t cols = std::min(kCols, n - j);
++        const float * y    = b + j * ldb + from;
++        int64_t       ldy  = ldb;
++        if (depth % 4 != 0) {  // only ever a rest of one to three elements
++            std::memset(tail, 0, sizeof(tail));
++            for (int64_t i = 0; i < cols; ++i) {
++                std::memcpy(tail + 4 * i, y + i * ldb, depth * sizeof(float));
++            }
++            y   = tail;
++            ldy = 4;
++        }
++        if (rows == kRows) {
++            kernels[cols - 1](depth, panel, y, ldy, c + j * ldc, ldc, from != 0);
++            continue;
++        }
++        kernels[cols - 1](depth, panel, y, ldy, edge, kRows, false);
++        for (int64_t i = 0; i < cols; ++i) {
++            for (int64_t r = 0; r < rows; ++r) {
++                float & out = c[(j + i) * ldc + r];
++                out         = from != 0 ? out + edge[i * kRows + r] : edge[i * kRows + r];
++            }
++        }
++    }
++}
++
++template <typename T>
++void multiply_rows(const T * a, int64_t lda, int64_t first, int64_t last, int64_t k, const float * b, int64_t ldb,
++                   int64_t n, float * c, int64_t ldc) {
++    alignas(16) float panel[kRows * kDepth];
++    const int64_t     whole = k & ~INT64_C(3);
++    for (int64_t from = 0; from < k;) {
++        const int64_t depth = from < whole ? std::min(kDepth, whole - from) : k - whole;
++        for (int64_t i = first; i < last; i += kRows) {
++            const int64_t rows = std::min(kRows, last - i);
++            unpack(a + i * lda, lda, rows, from, depth, panel);
++            multiply(panel, rows, from, depth, b, ldb, n, c + i, ldc);
++        }
++        from += depth;
++    }
++}
++
++bool has_dotprod() {
++#if defined(GGML_NEON_WITHOUT_DOTPROD)  // lets a newer processor test the path of the older ones
++    return false;
++#elif defined(__ARM_FEATURE_DOTPROD)
++    return true;
++#elif defined(__APPLE__)
++    static const bool found = [] {
++        int    value = 0;
++        size_t size  = sizeof(value);
++        return sysctlbyname("hw.optional.arm.FEAT_DotProd", &value, &size, nullptr, 0) == 0 && value != 0;
++    }();
++    return found;
++#else
++    return false;
++#endif
++}
++
++constexpr int64_t kDotRows   = 4;    // rows of A in one kernel call
++constexpr int64_t kDotCols   = 4;    // rows of B in one kernel call
++constexpr int64_t kDotTile   = 32;   // rows of B that stay in the first level cache
++constexpr int64_t kDotBlocks = 512;  // longest row
++
++// c[j][0..3] = sum over l of da[l][0..3] * db[j][l] * dot(a[0..3][l], b[j][l])
++template <int COLS>
++__attribute__((target("dotprod"))) void dot_kernel(int64_t k, const block_q8_0 * a, int64_t lda, const float * da,
++                                                   const block_q8_0 * b, int64_t ldb, const float * db, float * c,
++                                                   int64_t ldc) {
++    float32x4_t s[COLS];
++    for (int j = 0; j < COLS; ++j) {
++        s[j] = vdupq_n_f32(0.0f);
++    }
++    for (int64_t l = 0; l < k; ++l) {
++        int8x16_t x[kDotRows][2];
++        for (int r = 0; r < kDotRows; ++r) {
++            x[r][0] = vld1q_s8(a[r * lda + l].qs);
++            x[r][1] = vld1q_s8(a[r * lda + l].qs + 16);
++        }
++        const float32x4_t d = vld1q_f32(da + kDotRows * l);
++        for (int j = 0; j < COLS; ++j) {
++            const int8x16_t y0 = vld1q_s8(b[j * ldb + l].qs);
++            const int8x16_t y1 = vld1q_s8(b[j * ldb + l].qs + 16);
++            int32x4_t       t[kDotRows];
++            for (int r = 0; r < kDotRows; ++r) {
++                t[r] = vdotq_s32(vdotq_s32(vdupq_n_s32(0), x[r][0], y0), x[r][1], y1);
++            }
++            const int32x4_t sum = vpaddq_s32(vpaddq_s32(t[0], t[1]), vpaddq_s32(t[2], t[3]));
++            s[j]                = vfmaq_f32(s[j], vcvtq_f32_s32(sum), vmulq_n_f32(d, db[j * kDotBlocks + l]));
++        }
++    }
++    for (int j = 0; j < COLS; ++j) {
++        vst1q_f32(c + j * ldc, s[j]);
++    }
++}
++
++typedef void (*dot_kernel_t)(int64_t, const block_q8_0 *, int64_t, const float *, const block_q8_0 *, int64_t,
++                             const float *, float *, int64_t);
++
++constexpr dot_kernel_t dot_kernels[kDotCols] = { dot_kernel<1>, dot_kernel<2>, dot_kernel<3>, dot_kernel<4> };
++
++// Calls work(chunk) for every chunk; the threads of the pool take the next free one.
++template <typename Work>
++void for_each_chunk(const ggml_compute_params * params, int64_t chunks, Work work) {
++    if (params->ith == 0) {
++        ggml_threadpool_chunk_set(params->threadpool, params->nth);
++    }
++    ggml_barrier(params->threadpool);
++    for (int64_t chunk = params->ith; chunk < chunks; chunk = ggml_threadpool_chunk_add(params->threadpool, 1)) {
++        work(chunk);
++    }
++    ggml_barrier(params->threadpool);
++}
++
++constexpr int64_t kChunksPerThread = 8;
++
++}  // namespace
++
++bool ggml_neon_mul_mat(const ggml_compute_params * params, ggml_tensor * dst) {
++    const ggml_tensor * src0 = dst->src[0];
++    const ggml_tensor * src1 = dst->src[1];
++    GGML_TENSOR_BINARY_OP_LOCALS
++
++    if (params->use_ref || src1->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32) {
++        return false;
++    }
++    if (src0->type != GGML_TYPE_F32 && src0->type != GGML_TYPE_F16 &&
++        (src0->type != GGML_TYPE_Q8_0 || has_dotprod())) {
++        return false;
++    }
++    // Unpacking pays off once a few rows share it.
++    const int64_t enough = src0->type == GGML_TYPE_F32 ? 4 : 12;
++    if (ne11 < enough || nb01 % ggml_type_size(src0->type) != 0) {
++        return false;
++    }
++
++    const int64_t panels  = (ne01 + kRows - 1) / kRows;
++    const int64_t batches = ne12 * ne13;
++    const int64_t step    = std::max<int64_t>(1, std::min(panels, panels * batches / (kChunksPerThread * params->nth)));
++    const int64_t pieces  = (panels + step - 1) / step;
++    for_each_chunk(params, pieces * batches, [&](int64_t chunk) {
++        const int64_t i12   = chunk / pieces % ne12;
++        const int64_t i13   = chunk / pieces / ne12;
++        const int64_t first = chunk % pieces * step * kRows;
++        const int64_t last  = std::min(ne01, first + step * kRows);
++        const char *  a     = (const char *) src0->data + i12 / (ne12 / ne02) * nb02 + i13 / (ne13 / ne03) * nb03;
++        const float * b     = (const float *) ((const char *) src1->data + i12 * nb12 + i13 * nb13);
++        float *       c     = (float *) ((char *) dst->data + i12 * nb2 + i13 * nb3);
++        const int64_t lda = nb01 / ggml_type_size(src0->type), ldb = nb11 / sizeof(float), ldc = nb1 / sizeof(float);
++        switch (src0->type) {
++            case GGML_TYPE_F32:
++                multiply_rows((const float *) a, lda, first, last, ne00, b, ldb, ne11, c, ldc);
++                break;
++            case GGML_TYPE_F16:
++                multiply_rows((const ggml_fp16_t *) a, lda, first, last, ne00, b, ldb, ne11, c, ldc);
++                break;
++            default:
++                multiply_rows((const block_q8_0 *) a, lda, first, last, ne00, b, ldb, ne11, c, ldc);
++        }
++    });
++    return true;
++}
++
++bool ggml_neon_dotprod_q8_0(const ggml_compute_params * params, int64_t m, int64_t n, int64_t k, const block_q8_0 * A,
++                            int64_t lda, const block_q8_0 * B, int64_t ldb, float * C, int64_t ldc) {
++    if (!has_dotprod() || params->use_ref || m % kDotRows != 0 || k > kDotBlocks) {
++        return false;
++    }
++    const int64_t rows   = m / kDotRows;
++    const int64_t step   = std::max<int64_t>(1, std::min<int64_t>(16, rows / (kChunksPerThread * params->nth)));
++    const int64_t chunks = (rows + step - 1) / step;
++    for_each_chunk(params, chunks, [&](int64_t chunk) {
++        const int64_t first = chunk * step * kDotRows;
++        const int64_t last  = std::min(m, first + step * kDotRows);
++        float         da[kDotRows * kDotBlocks];
++        float         db[kDotCols * kDotBlocks];
++        for (int64_t tile = 0; tile < n; tile += kDotTile) {
++            for (int64_t i = first; i < last; i += kDotRows) {
++                for (int64_t l = 0; l < k; ++l) {
++                    for (int64_t r = 0; r < kDotRows; ++r) {
++                        da[kDotRows * l + r] = GGML_CPU_FP16_TO_FP32(A[(i + r) * lda + l].d);
++                    }
++                }
++                for (int64_t j = tile; j < std::min(n, tile + kDotTile); j += kDotCols) {
++                    const int64_t cols = std::min(kDotCols, n - j);
++                    for (int64_t q = 0; q < cols; ++q) {
++                        for (int64_t l = 0; l < k; ++l) {
++                            db[q * kDotBlocks + l] = GGML_CPU_FP16_TO_FP32(B[(j + q) * ldb + l].d);
++                        }
++                    }
++                    dot_kernels[cols - 1](k, A + i * lda, lda, da, B + j * ldb, ldb, db, C + j * ldc + i, ldc);
++                }
++            }
++        }
++    });
++    return true;
++}
++
++#endif
+diff --git a/ggml/src/ggml-cpu/arch/arm/neon-mul-mat.h b/ggml/src/ggml-cpu/arch/arm/neon-mul-mat.h
+new file mode 100644
+index 0000000..024c8c4
+--- /dev/null
++++ b/ggml/src/ggml-cpu/arch/arm/neon-mul-mat.h
+@@ -0,0 +1,23 @@
++#pragma once
++
++#include "ggml-quants.h"
++#include "ggml.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++struct ggml_compute_params;
++
++// Computes dst = src0 * src1 and returns true, or returns false and leaves the product to the caller.
++bool ggml_neon_mul_mat(const struct ggml_compute_params * params, struct ggml_tensor * dst);
++
++// C[j*ldc + i] = dot(A[i], B[j]) for m rows of A and n rows of B with k blocks each; strides in
++// blocks. Returns false when the processor has no dot product instructions or the shape does not fit.
++bool ggml_neon_dotprod_q8_0(const struct ggml_compute_params * params, int64_t m, int64_t n, int64_t k,
++                            const block_q8_0 * A, int64_t lda, const block_q8_0 * B, int64_t ldb, float * C,
++                            int64_t ldc);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
+index 8569975..5ae6b91 100644
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -5,6 +5,7 @@
+ #include "ggml-backend.h"
+ #include "traits.h"
+ #include "ggml-cpu-impl.h"
++#include "arch/arm/neon-mul-mat.h"
+ #include "ggml-impl.h"
+ #include "quants.h"
+ #include "ggml-threading.h"
+@@ -1317,6 +1318,12 @@ void ggml_compute_forward_mul_mat(
+     // nb01 >= nb00 - src0 is not transposed
+     //   compute by src0 rows
+ 
++#if defined(__ARM_NEON) && defined(__aarch64__)
++    if (ggml_neon_mul_mat(params, dst)) {
++        return;
++    }
++#endif
++
+     // TODO: extract to "extra_op"
+ #if GGML_USE_LLAMAFILE
+     // broadcast factors
+diff --git a/ggml/src/ggml-cpu/llamafile/sgemm.cpp b/ggml/src/ggml-cpu/llamafile/sgemm.cpp
+index 0b8323e..b104f49 100644
+--- a/ggml/src/ggml-cpu/llamafile/sgemm.cpp
++++ b/ggml/src/ggml-cpu/llamafile/sgemm.cpp
+@@ -49,6 +49,7 @@
+ #endif
+ 
+ #include "sgemm.h"
++#include "arch/arm/neon-mul-mat.h"
+ #include "ggml-impl.h"
+ #include "ggml-cpu-impl.h"
+ #include "ggml-quants.h"
+@@ -3958,6 +3959,8 @@ bool llamafile_sgemm(const struct ggml_compute_params * params, int64_t m, int64
+             params->ith, params->nth};
+         tb.matmul(m, n);
+         return true;
++#elif defined(__ARM_NEON) && defined(__aarch64__)
++        return ggml_neon_dotprod_q8_0(params, m, n, k, (const block_q8_0 *)A, lda, (const block_q8_0 *)B, ldb, (float *)C, ldc);
+ #else
+         return false;
+ #endif
+diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
+index 74611dc..7afcd42 100644
+--- a/ggml/src/ggml-cpu/ops.cpp
++++ b/ggml/src/ggml-cpu/ops.cpp
+@@ -387,6 +387,28 @@ static void ggml_compute_forward_dup_bytes(
+                     id += rs * (ne01 - ir1);
+                 }
+             }
++        } else if (type_size == sizeof(float) && nb01 == type_size) {
++            // a transposed matrix of 32-bit values: walk it in tiles, so that both sides stay in the cache
++            const int64_t tile = 16;
++            for (int64_t i03 = 0; i03 < ne03; i03++) {
++                for (int64_t i02 = 0; i02 < ne02; i02++) {
++                    const char * src = (const char *) src0->data + i02*nb02 + i03*nb03;
++                    int32_t    * out = (int32_t *) (dst_ptr + id);
++                    for (int64_t t00 = 0; t00 < ne00; t00 += tile) {
++                        const int64_t e00 = MIN(t00 + tile, ne00);
++                        for (int64_t i01 = ir0; i01 < ir1; i01 += 4) {
++                            const int64_t e01 = MIN(i01 + 4, ir1);
++                            for (int64_t i00 = t00; i00 < e00; i00++) {
++                                const int32_t * from = (const int32_t *) (src + i00*nb00) + i01;
++                                for (int64_t r = 0; r < e01 - i01; r++) {
++                                    out[(i01 + r)*ne00 + i00] = from[r];
++                                }
++                            }
++                        }
++                    }
++                    id += rs * ne01;
++                }
++            }
+         } else {
+             //printf("%s: this is not optimal - fix me\n", __func__);
+ 
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.m b/ggml/src/ggml-metal/ggml-metal-device.m
+index a7cbc60..0c06fd8 100644
+--- a/ggml/src/ggml-metal/ggml-metal-device.m
++++ b/ggml/src/ggml-metal/ggml-metal-device.m
+@@ -858,11 +858,6 @@ ggml_metal_device_t ggml_metal_device_init(int device) {
+             snprintf(dev->props.name, sizeof(dev->props.name), "%s%d", "MTL", device);
+             snprintf(dev->props.desc, sizeof(dev->props.desc), "%s", [[dev->mtl_device name] UTF8String]);
+ 
+-            dev->library = ggml_metal_library_init(dev);
+-            if (!dev->library) {
+-                GGML_LOG_ERROR("%s: error: failed to create library\n", __func__);
+-            }
+-
+             if (dev->props.use_residency_sets) {
+                 dev->rsets = ggml_metal_rsets_init();
+             } else {
+@@ -946,8 +941,15 @@ void ggml_metal_device_free(ggml_metal_device_t dev) {
+     return dev->mtl_queue;
+ }
+ 
++// Compiling the library takes many seconds when the system has no cached copy of it. A session that
++// runs on the processor only lists the devices and must not wait for that.
+ ggml_metal_library_t ggml_metal_device_get_library(ggml_metal_device_t dev) {
+-    return dev->library;
++    @synchronized (dev->mtl_queue) {
++        if (!dev->library) {
++            dev->library = ggml_metal_library_init(dev);
++        }
++        return dev->library;
++    }
+ }
+ 
+ void ggml_metal_device_rsets_add(ggml_metal_device_t dev, ggml_metal_rset_t rset) {
+diff --git a/src/arch/gigaam/decoder.cpp b/src/arch/gigaam/decoder.cpp
+index 5db58d8..6c464f6 100644
+--- a/src/arch/gigaam/decoder.cpp
++++ b/src/arch/gigaam/decoder.cpp
+@@ -84,6 +84,34 @@ void matvec_add(const float * W, const float * b, const float * x, int out, int
+     }
+ }
+ 
++// The same sums in the same order with W stored by columns: all outputs advance together, so the
++// compiler can use vector instructions without reordering a sum.
++void matvec_add_by_columns(const float * W, const float * b, const float * x, int out, int in_dim, float * y) {
++    std::memcpy(y, b, static_cast<size_t>(out) * sizeof(float));
++    int j = 0;
++    for (; j + 4 <= in_dim; j += 4) {
++        const float * w0 = W + static_cast<size_t>(j) * out;
++        const float * w1 = w0 + out;
++        const float * w2 = w1 + out;
++        const float * w3 = w2 + out;
++        const float   x0 = x[j], x1 = x[j + 1], x2 = x[j + 2], x3 = x[j + 3];
++        for (int i = 0; i < out; ++i) {
++            float acc = y[i];
++            acc += w0[i] * x0;
++            acc += w1[i] * x1;
++            acc += w2[i] * x2;
++            acc += w3[i] * x3;
++            y[i] = acc;
++        }
++    }
++    for (; j < in_dim; ++j) {
++        const float * w = W + static_cast<size_t>(j) * out;
++        for (int i = 0; i < out; ++i) {
++            y[i] += w[i] * x[j];
++        }
++    }
++}
++
+ }  // namespace
+ 
+ // Build host buffers for the predictor + joint weights. Reads back from
+@@ -95,6 +123,13 @@ transcribe_status build_host_decoder_weights(const GigaamWeights & w,
+     if (hp.head_kind == HeadKind::CTC) {
+         readback_f32(w.ctc_head.weight, out.ctc_w);
+         readback_f32(w.ctc_head.bias, out.ctc_b);
++        const size_t outputs = out.ctc_b.size(), inputs = outputs == 0 ? 0 : out.ctc_w.size() / outputs;
++        out.ctc_w_columns.resize(outputs * inputs);
++        for (size_t i = 0; i < outputs; ++i) {
++            for (size_t j = 0; j < inputs; ++j) {
++                out.ctc_w_columns[j * outputs + i] = out.ctc_w[i * inputs + j];
++            }
++        }
+         return TRANSCRIBE_OK;
+     }
+     // RNN-T.
+@@ -341,7 +376,7 @@ transcribe_status decode_ctc_greedy(const HostDecoderWeights & host,
+     for (int t = 0; t < T_enc; ++t) {
+         const float * frame = encoded + static_cast<size_t>(t) * d_model;
+         float *       row   = logits.data() + static_cast<size_t>(t) * n_classes;
+-        matvec_add(host.ctc_w.data(), host.ctc_b.data(), frame, n_classes, d_model, row);
++        matvec_add_by_columns(host.ctc_w_columns.data(), host.ctc_b.data(), frame, n_classes, d_model, row);
+     }
+ 
+     // Raw logits before log_softmax, [T_enc, n_classes] row-major.
+diff --git a/src/arch/gigaam/decoder.h b/src/arch/gigaam/decoder.h
+index dd980c4..13316c8 100644
+--- a/src/arch/gigaam/decoder.h
++++ b/src/arch/gigaam/decoder.h
+@@ -34,6 +34,7 @@ struct HostDecoderWeights {
+     // CTC fields.
+     std::vector<float>              ctc_w;  // [n_classes, d_model]
+     std::vector<float>              ctc_b;
++    std::vector<float>              ctc_w_columns;  // ctc_w by columns, [d_model, n_classes]
+ };
+ 
+ // Read the predictor + joint (or CTC head) tensors from backend memory
+diff --git a/src/arch/gigaam/mel.cpp b/src/arch/gigaam/mel.cpp
+index 348bcdc..86b0fa3 100644
+--- a/src/arch/gigaam/mel.cpp
++++ b/src/arch/gigaam/mel.cpp
+@@ -20,15 +20,62 @@ namespace transcribe::gigaam {
+ 
+ namespace {
+ 
++// cos and sin of -2*pi*k/N for k < N. The front end transforms one fixed length, so a few
++// short tables replace a cos and a sin per butterfly and frame.
++struct Twiddles {
++    explicit Twiddles(int N) : re(N), im(N) {
++        for (int k = 0; k < N; ++k) {
++            const double theta = -2.0 * M_PI * k / N;
++            re[k]              = static_cast<float>(std::cos(theta));
++            im[k]              = static_cast<float>(std::sin(theta));
++        }
++    }
++
++    std::vector<float> re, im;
++};
++
++// cos and sin of -2*pi*k*n/N, row k.
++struct DftTable {
++    explicit DftTable(int N) : re(static_cast<size_t>(N) * N), im(static_cast<size_t>(N) * N) {
++        for (int k = 0; k < N; ++k) {
++            for (int n = 0; n < N; ++n) {
++                const double theta                   = -2.0 * M_PI * k * n / N;
++                re[static_cast<size_t>(k) * N + n] = std::cos(theta);
++                im[static_cast<size_t>(k) * N + n] = std::sin(theta);
++            }
++        }
++    }
++
++    std::vector<double> re, im;
++};
++
++// The tables of one transform length: twiddles[i] belongs to N / 2^i, `leaf` to the odd rest.
++struct FftTables {
++    explicit FftTables(int N) : leaf(odd_part(N)) {
++        for (; N > 1 && (N & 1) == 0; N /= 2) {
++            twiddles.emplace_back(N);
++        }
++    }
++
++    static int odd_part(int N) {
++        while (N > 1 && (N & 1) == 0) {
++            N /= 2;
++        }
++        return N;
++    }
++
++    std::vector<Twiddles> twiddles;
++    DftTable              leaf;
++};
++
+ // Naive O(N²) DFT leaf for the mixed-radix path. Used when N hits the
+ // odd-factor leaf (N=5 for n_fft=320).
+-void dft_naive(const float * in, int N, float * out) {
++void dft_naive(const float * in, int N, float * out, const DftTable & table) {
+     for (int k = 0; k < N; ++k) {
+         double re = 0.0, im = 0.0;
+         for (int n = 0; n < N; ++n) {
+-            const double theta = -2.0 * M_PI * k * n / N;
+-            re += in[n] * std::cos(theta);
+-            im += in[n] * std::sin(theta);
++            re += in[n] * table.re[static_cast<size_t>(k) * N + n];
++            im += in[n] * table.im[static_cast<size_t>(k) * N + n];
+         }
+         out[2 * k]     = static_cast<float>(re);
+         out[2 * k + 1] = static_cast<float>(im);
+@@ -41,14 +88,14 @@ void dft_naive(const float * in, int N, float * out) {
+ // Buffers:
+ //   in : 2N floats (first N: input, second N: even/odd scratch).
+ //   out: 8N floats (top-level result in first 2N).
+-void mixed_radix_fft(float * in, int N, float * out) {
++void mixed_radix_fft(float * in, int N, float * out, const FftTables & tables, size_t level = 0) {
+     if (N == 1) {
+         out[0] = in[0];
+         out[1] = 0.0f;
+         return;
+     }
+     if (N & 1) {
+-        dft_naive(in, N, out);
++        dft_naive(in, N, out, tables.leaf);
+         return;
+     }
+     const int half_N = N / 2;
+@@ -57,25 +104,24 @@ void mixed_radix_fft(float * in, int N, float * out) {
+         even[i] = in[2 * i];
+     }
+     float * even_fft = out + 2 * N;
+-    mixed_radix_fft(even, half_N, even_fft);
++    mixed_radix_fft(even, half_N, even_fft, tables, level + 1);
+ 
+     float * odd = even;
+     for (int i = 0; i < half_N; ++i) {
+         odd[i] = in[2 * i + 1];
+     }
+     float * odd_fft = even_fft + N;
+-    mixed_radix_fft(odd, half_N, odd_fft);
++    mixed_radix_fft(odd, half_N, odd_fft, tables, level + 1);
+ 
++    const float * w_re = tables.twiddles[level].re.data();
++    const float * w_im = tables.twiddles[level].im.data();
+     for (int k = 0; k < half_N; ++k) {
+-        const double theta        = -2.0 * M_PI * k / N;
+-        const float  w_re         = static_cast<float>(std::cos(theta));
+-        const float  w_im         = static_cast<float>(std::sin(theta));
+-        const float  re_odd       = odd_fft[2 * k];
+-        const float  im_odd       = odd_fft[2 * k + 1];
+-        out[2 * k]                = even_fft[2 * k] + w_re * re_odd - w_im * im_odd;
+-        out[2 * k + 1]            = even_fft[2 * k + 1] + w_re * im_odd + w_im * re_odd;
+-        out[2 * (k + half_N)]     = even_fft[2 * k] - w_re * re_odd + w_im * im_odd;
+-        out[2 * (k + half_N) + 1] = even_fft[2 * k + 1] - w_re * im_odd - w_im * re_odd;
++        const float re_odd        = odd_fft[2 * k];
++        const float im_odd        = odd_fft[2 * k + 1];
++        out[2 * k]                = even_fft[2 * k] + w_re[k] * re_odd - w_im[k] * im_odd;
++        out[2 * k + 1]            = even_fft[2 * k + 1] + w_re[k] * im_odd + w_im[k] * re_odd;
++        out[2 * (k + half_N)]     = even_fft[2 * k] - w_re[k] * re_odd + w_im[k] * im_odd;
++        out[2 * (k + half_N) + 1] = even_fft[2 * k + 1] - w_re[k] * im_odd - w_im[k] * re_odd;
+     }
+ }
+ 
+@@ -130,6 +176,22 @@ transcribe_status GigaamMelFrontend::compute(const float *        pcm,
+     std::vector<float> fft_in(2 * n_fft);
+     std::vector<float> fft_out(8 * n_fft);
+     std::vector<float> power_spec(n_freq);
++    const FftTables    fft_tables(n_fft);
++
++    // Each filter is a triangle: only the bins between its first and last weight count.
++    std::vector<int> first_bin(n_mels), last_bin(n_mels);
++    for (int m = 0; m < n_mels; ++m) {
++        const float * row = mel_fb.data() + static_cast<size_t>(m) * n_freq;
++        int           lo = 0, hi = n_freq;
++        while (lo < hi && row[lo] == 0.0f) {
++            ++lo;
++        }
++        while (hi > lo && row[hi - 1] == 0.0f) {
++            --hi;
++        }
++        first_bin[m] = lo;
++        last_bin[m]  = hi;
++    }
+ 
+     for (int t = 0; t < n_frames; ++t) {
+         const size_t start = static_cast<size_t>(t) * hop_length;
+@@ -142,7 +204,7 @@ transcribe_status GigaamMelFrontend::compute(const float *        pcm,
+         for (int k = 0; k < win_length; ++k) {
+             fft_in[k] = pcm[start + k] * hann[k];
+         }
+-        mixed_radix_fft(fft_in.data(), n_fft, fft_out.data());
++        mixed_radix_fft(fft_in.data(), n_fft, fft_out.data(), fft_tables);
+ 
+         // power_spec[k] = |X[k]|^2 (power=2).
+         for (int k = 0; k < n_freq; ++k) {
+@@ -156,8 +218,9 @@ transcribe_status GigaamMelFrontend::compute(const float *        pcm,
+         for (int m = 0; m < n_mels; ++m) {
+             const float * row = mel_fb.data() + static_cast<size_t>(m) * n_freq;
+             float         acc = 0.0f;
+-            for (int k = 0; k < n_freq; ++k) {
+-                acc += row[k] * power_spec[k];
++            for (int k = first_bin[m]; k < last_bin[m]; ++k) {
++                const float weighted = row[k] * power_spec[k];  // rounded before it is added, as in the full loop
++                acc += weighted;
+             }
+             if (acc < 1.0e-9f) {
+                 acc = 1.0e-9f;
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index dcf5c11..b47386c 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -173,6 +173,37 @@ transcribe_apply_warnings(transcribe_conv_pw_promote_unit)
+ add_test(NAME transcribe_conv_pw_promote_unit
+     COMMAND transcribe_conv_pw_promote_unit)
+ 
++# -----------------------------------------------------------------------------
++# CPU products, copies, GigaAM front end and CTC head against plain sums
++# -----------------------------------------------------------------------------
++
++add_executable(transcribe_cpu_products_unit
++    cpu_products_unit.cpp)
++
++target_link_libraries(transcribe_cpu_products_unit PRIVATE transcribe ggml)
++
++target_include_directories(transcribe_cpu_products_unit PRIVATE
++    ${CMAKE_SOURCE_DIR}/src)
++
++transcribe_apply_warnings(transcribe_cpu_products_unit)
++
++add_test(NAME transcribe_cpu_products_unit
++    COMMAND transcribe_cpu_products_unit)
++
++# -----------------------------------------------------------------------------
++# The Metal library is compiled for the first Metal backend, not for a list of devices
++# -----------------------------------------------------------------------------
++
++add_executable(transcribe_metal_on_demand_unit
++    metal_on_demand_unit.cpp)
++
++target_link_libraries(transcribe_metal_on_demand_unit PRIVATE ggml)
++
++transcribe_apply_warnings(transcribe_metal_on_demand_unit)
++
++add_test(NAME transcribe_metal_on_demand_unit
++    COMMAND transcribe_metal_on_demand_unit)
++
+ # -----------------------------------------------------------------------------
+ # Dispatcher-level transcribe_run behavior
+ # -----------------------------------------------------------------------------
+diff --git a/tests/cpu_products_unit.cpp b/tests/cpu_products_unit.cpp
+new file mode 100644
+index 0000000..b0d4804
+--- /dev/null
++++ b/tests/cpu_products_unit.cpp
+@@ -0,0 +1,289 @@
++// cpu_products_unit.cpp - the products, copies and front end behind a CPU transcription.
++//
++// Every result is compared with the same sum written out in double precision, so the test holds
++// for any kernel the build or the processor picks. The sizes leave a remainder in every direction.
++
++#include "arch/gigaam/decoder.h"
++#include "arch/gigaam/mel.h"
++#include "arch/gigaam/weights.h"
++#include "ggml-alloc.h"
++#include "ggml-backend.h"
++#include "ggml-cpu.h"
++#include "ggml.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <random>
++#include <vector>
++
++namespace {
++
++int g_failures = 0;
++
++#define CHECK(cond, ...)                                        \
++    do {                                                        \
++        if (!(cond) && ++g_failures <= 20) {                    \
++            std::fprintf(stderr, "FAIL line %d: ", __LINE__);   \
++            std::fprintf(stderr, __VA_ARGS__);                  \
++            std::fprintf(stderr, "\n");                         \
++        }                                                       \
++    } while (0)
++
++std::mt19937 g_random(7);
++
++std::vector<float> noise(size_t count) {
++    std::normal_distribution<float> normal(0.0f, 1.0f);
++    std::vector<float>              values(count);
++    std::generate(values.begin(), values.end(), [&] { return normal(g_random); });
++    return values;
++}
++
++struct Context {
++    ggml_context * ctx = ggml_init({ size_t(64) << 20, nullptr, false });
++
++    ~Context() { ggml_free(ctx); }
++
++    void compute(ggml_tensor * result, int threads) {
++        ggml_cgraph * graph = ggml_new_graph(ctx);
++        ggml_build_forward_expand(graph, result);
++        ggml_graph_compute_with_ctx(ctx, graph, threads);
++    }
++};
++
++struct Shape {
++    int64_t k, m, n, a2, a3, b2, b3;
++};
++
++// dst[i, j] = dot(row i of a, row j of b); every batch of `a` serves the same number of batches of `b`.
++void check_product(ggml_type type, const Shape & s, int threads) {
++    Context       c;
++    ggml_tensor * a = ggml_new_tensor_4d(c.ctx, type, s.k, s.m, s.a2, s.a3);
++    ggml_tensor * b = ggml_new_tensor_4d(c.ctx, GGML_TYPE_F32, s.k, s.n, s.b2, s.b3);
++
++    const std::vector<float> source = noise(ggml_nelements(a));
++    const std::vector<float> y      = noise(ggml_nelements(b));
++    std::vector<float>       x      = source;
++    if (type == GGML_TYPE_F32) {
++        std::memcpy(a->data, x.data(), ggml_nbytes(a));
++    } else {
++        ggml_quantize_chunk(type, source.data(), a->data, 0, ggml_nrows(a), s.k, nullptr);
++        ggml_get_type_traits(type)->to_float(a->data, x.data(), x.size());
++    }
++    std::memcpy(b->data, y.data(), ggml_nbytes(b));
++
++    ggml_tensor * dst = ggml_mul_mat(c.ctx, a, b);
++    c.compute(dst, threads);
++
++    // Some kernels round the activations to the type of the weights first.
++    const double allowed = type == GGML_TYPE_Q8_0 ? 0.02 : type == GGML_TYPE_F16 ? 1e-3 : 1e-5;
++    double       worst   = 0.0;
++    for (int64_t i3 = 0; i3 < s.b3; ++i3) {
++        for (int64_t i2 = 0; i2 < s.b2; ++i2) {
++            const float * rows = x.data() + (i3 / (s.b3 / s.a3) * s.a2 + i2 / (s.b2 / s.a2)) * s.m * s.k;
++            const float * cols = y.data() + (i3 * s.b2 + i2) * s.n * s.k;
++            const float * out  = (const float *) dst->data + (i3 * s.b2 + i2) * s.n * s.m;
++            for (int64_t j = 0; j < s.n; ++j) {
++                for (int64_t i = 0; i < s.m; ++i) {
++                    double sum = 0.0, size_a = 0.0, size_b = 0.0;
++                    for (int64_t l = 0; l < s.k; ++l) {
++                        const double p = rows[i * s.k + l], q = cols[j * s.k + l];
++                        sum += p * q;
++                        size_a += p * p;
++                        size_b += q * q;
++                    }
++                    worst = std::max(worst, std::fabs(out[j * s.m + i] - sum) / (std::sqrt(size_a * size_b) + 1e-9));
++                }
++            }
++        }
++    }
++    CHECK(worst <= allowed, "%s k %d m %d n %d a %dx%d b %dx%d threads %d: off by %g of %g", ggml_type_name(type),
++          (int) s.k, (int) s.m, (int) s.n, (int) s.a2, (int) s.a3, (int) s.b2, (int) s.b3, threads, worst, allowed);
++}
++
++void check_products() {
++    for (const ggml_type type : { GGML_TYPE_F32, GGML_TYPE_F16, GGML_TYPE_Q8_0 }) {
++        for (const int64_t k : { 1, 3, 4, 31, 32, 384, 385, 416, 768, 771 }) {
++            if (k % ggml_blck_size(type) != 0) {
++                continue;
++            }
++            for (const int64_t m : { 1, 4, 11, 12, 13, 25, 96 }) {
++                for (const int64_t n : { 1, 3, 4, 6, 7, 12, 13, 37 }) {
++                    check_product(type, { k, m, n, 1, 1, 1, 1 }, 3);
++                }
++            }
++        }
++        check_product(type, { 64, 25, 13, 1, 1, 1, 1 }, 1);
++        check_product(type, { 64, 25, 13, 4, 1, 4, 1 }, 3);  // the heads of attention
++        check_product(type, { 64, 25, 13, 2, 1, 4, 3 }, 3);  // repeated batches
++        check_product(type, { 64, 200, 150, 2, 3, 2, 3 }, 4);
++        check_product(type, { 17 * 1024, 5, 13, 1, 1, 1, 1 }, 2);  // longer than any panel
++    }
++}
++
++// The same product when neither side is packed: rows of `a` and `b` further apart than their length.
++void check_views() {
++    Context       c;
++    const int64_t k = 48, m = 26, n = 15;
++    ggml_tensor * a = ggml_new_tensor_2d(c.ctx, GGML_TYPE_F32, k + 5, m);
++    ggml_tensor * b = ggml_new_tensor_2d(c.ctx, GGML_TYPE_F32, k + 3, n);
++    std::memcpy(a->data, noise(ggml_nelements(a)).data(), ggml_nbytes(a));
++    std::memcpy(b->data, noise(ggml_nelements(b)).data(), ggml_nbytes(b));
++    ggml_tensor * dst =
++        ggml_mul_mat(c.ctx, ggml_view_2d(c.ctx, a, k, m, a->nb[1], 0), ggml_view_2d(c.ctx, b, k, n, b->nb[1], 0));
++    c.compute(dst, 3);
++    double worst = 0.0;
++    for (int64_t j = 0; j < n; ++j) {
++        for (int64_t i = 0; i < m; ++i) {
++            double sum = 0.0;
++            for (int64_t l = 0; l < k; ++l) {
++                sum += (double) ((float *) a->data)[i * (k + 5) + l] * ((float *) b->data)[j * (k + 3) + l];
++            }
++            worst = std::max(worst, std::fabs(((float *) dst->data)[j * m + i] - sum));
++        }
++    }
++    CHECK(worst < 1e-3, "views: off by %g", worst);
++}
++
++void check_transposed_copies() {
++    for (const int64_t ne0 : { 1, 3, 4, 15, 16, 17, 64, 100 }) {
++        for (const int64_t ne1 : { 1, 2, 4, 5, 33 }) {
++            for (const int threads : { 1, 3 }) {
++                Context       c;
++                ggml_tensor * a = ggml_new_tensor_4d(c.ctx, GGML_TYPE_F32, ne0, ne1, 3, 2);
++                std::memcpy(a->data, noise(ggml_nelements(a)).data(), ggml_nbytes(a));
++                ggml_tensor * dst = ggml_cont(c.ctx, ggml_transpose(c.ctx, a));
++                c.compute(dst, threads);
++                bool same = true;
++                for (int64_t t = 0; t < 6; ++t) {
++                    const float * from = (const float *) a->data + t * ne0 * ne1;
++                    const float * to   = (const float *) dst->data + t * ne0 * ne1;
++                    for (int64_t j = 0; j < ne1; ++j) {
++                        for (int64_t i = 0; i < ne0; ++i) {
++                            same = same && std::memcmp(to + i * ne1 + j, from + j * ne0 + i, sizeof(float)) == 0;
++                        }
++                    }
++                }
++                CHECK(same, "transposed copy of %d x %d with %d threads", (int) ne0, (int) ne1, threads);
++            }
++        }
++    }
++}
++
++void check_mel() {
++    transcribe::gigaam::GigaamMelFrontend mel;
++    mel.n_fft      = 320;
++    mel.win_length = 320;
++    mel.hop_length = 160;
++    mel.n_freq     = 161;
++    mel.n_mels     = 8;
++    mel.hann.resize(320);
++    for (int i = 0; i < 320; ++i) {
++        mel.hann[i] = static_cast<float>(0.5 - 0.5 * std::cos(2.0 * M_PI * i / 320));
++    }
++    // Triangles with zero weights inside the first and an empty last filter.
++    mel.mel_fb.assign(8 * 161, 0.0f);
++    for (int m = 0; m < 7; ++m) {
++        for (int k = 0; k < 161; ++k) {
++            mel.mel_fb[m * 161 + k] = std::max(0.0f, 1.0f - std::fabs(k - 20.0f * (m + 1)) / 20.0f);
++        }
++    }
++    mel.mel_fb[18] = 0.0f;
++
++    std::vector<float> pcm = noise(1000);
++    for (size_t i = 0; i < pcm.size(); ++i) {
++        pcm[i] = 0.05f * pcm[i] + 0.4f * std::sin(2.0f * static_cast<float>(M_PI) * 440.0f * i / 16000.0f);
++    }
++    std::vector<float> out;
++    int                frames = 0;
++    CHECK(mel.compute(pcm.data(), pcm.size(), out, frames) == TRANSCRIBE_OK && frames == 5, "mel: %d frames", frames);
++    double worst = 0.0;
++    for (int t = 0; t < frames; ++t) {
++        std::vector<double> power(161);
++        for (int k = 0; k < 161; ++k) {
++            double re = 0.0, im = 0.0;
++            for (int i = 0; i < 320; ++i) {
++                const double x = static_cast<double>(pcm[t * 160 + i]) * mel.hann[i];
++                re += x * std::cos(2.0 * M_PI * k * i / 320);
++                im -= x * std::sin(2.0 * M_PI * k * i / 320);
++            }
++            power[k] = re * re + im * im;
++        }
++        for (int m = 0; m < 8; ++m) {
++            double sum = 0.0;
++            for (int k = 0; k < 161; ++k) {
++                sum += mel.mel_fb[m * 161 + k] * power[k];
++            }
++            worst = std::max(worst, std::fabs(out[m * frames + t] - std::log(std::max(sum, 1e-9))));
++        }
++    }
++    CHECK(worst < 1e-3, "mel: off by %g", worst);
++}
++
++void check_ctc() {
++    const int                         width = 26, classes = 9, steps = 200;
++    ggml_context *                    ctx = ggml_init({ 4096, nullptr, true });
++    transcribe::gigaam::GigaamHParams hp;
++    transcribe::gigaam::GigaamWeights w;
++    hp.head_kind      = transcribe::gigaam::HeadKind::CTC;
++    hp.enc_d_model    = width;
++    hp.head_n_classes = classes;
++    w.ctc_head.weight = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, 1, width, classes);
++    w.ctc_head.bias   = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, classes);
++    ggml_backend_buffer_t buffer = ggml_backend_alloc_ctx_tensors_from_buft(ctx, ggml_backend_cpu_buffer_type());
++    const auto            weight = noise(width * classes), bias = noise(classes), encoded = noise(width * steps);
++    ggml_backend_tensor_set(w.ctc_head.weight, weight.data(), 0, ggml_nbytes(w.ctc_head.weight));
++    ggml_backend_tensor_set(w.ctc_head.bias, bias.data(), 0, ggml_nbytes(w.ctc_head.bias));
++
++    std::vector<int> tokens, frames;
++    int              previous = -1;
++    for (int t = 0; t < steps; ++t) {
++        int    best  = 0;
++        double value = -1e30;
++        for (int i = 0; i < classes; ++i) {
++            double sum = bias[i];
++            for (int j = 0; j < width; ++j) {
++                sum += static_cast<double>(weight[i * width + j]) * encoded[t * width + j];
++            }
++            if (sum > value) {
++                value = sum;
++                best  = i;
++            }
++        }
++        if (best != previous && best != classes - 1) {
++            tokens.push_back(best);
++            frames.push_back(t);
++        }
++        previous = best;
++    }
++
++    transcribe::gigaam::HostDecoderWeights host;
++    std::vector<int>                       got_tokens, got_frames;
++    CHECK(transcribe::gigaam::build_host_decoder_weights(w, hp, host) == TRANSCRIBE_OK, "ctc: weights");
++    CHECK(transcribe::gigaam::decode_ctc_greedy(host, hp, encoded.data(), steps, got_tokens, got_frames) ==
++              TRANSCRIBE_OK,
++          "ctc: decode");
++    CHECK(got_tokens == tokens && got_frames == frames, "ctc: %zu tokens instead of %zu", got_tokens.size(),
++          tokens.size());
++    ggml_backend_buffer_free(buffer);
++    ggml_free(ctx);
++}
++
++}  // namespace
++
++int main() {
++    ggml_cpu_init();
++    check_products();
++    check_views();
++    check_transposed_copies();
++    check_mel();
++    check_ctc();
++    if (g_failures != 0) {
++        std::fprintf(stderr, "%d failures\n", g_failures);
++        return EXIT_FAILURE;
++    }
++    std::printf("cpu products, copies, mel and ctc match the plain sums\n");
++    return EXIT_SUCCESS;
++}
+diff --git a/tests/metal_on_demand_unit.cpp b/tests/metal_on_demand_unit.cpp
+new file mode 100644
+index 0000000..bb801a7
+--- /dev/null
++++ b/tests/metal_on_demand_unit.cpp
+@@ -0,0 +1,74 @@
++// metal_on_demand_unit.cpp - a session on the processor must not wait for the Metal library.
++//
++// Loading any model lists the devices. The library may only be compiled when a Metal backend is
++// created. Builds without Metal, and machines without a GPU, have nothing to check.
++
++#include "ggml-alloc.h"
++#include "ggml-backend.h"
++#include "ggml.h"
++
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++
++namespace {
++
++int g_library_messages = 0;
++
++void count(ggml_log_level, const char * text, void *) {
++    if (std::strstr(text, "ggml_metal_library_init") != nullptr) {
++        ++g_library_messages;
++    }
++}
++
++int fail(const char * what) {
++    std::fprintf(stderr, "FAIL: %s\n", what);
++    return EXIT_FAILURE;
++}
++
++}  // namespace
++
++int main() {
++    ggml_log_set(count, nullptr);
++    ggml_backend_dev_t gpu = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_GPU);
++    if (gpu == nullptr) {
++        gpu = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_IGPU);
++    }
++    if (g_library_messages != 0) {
++        return fail("listing the devices compiled the Metal library");
++    }
++    if (gpu == nullptr) {
++        std::printf("no GPU backend, nothing to check\n");
++        return EXIT_SUCCESS;
++    }
++
++    ggml_backend_t backend = ggml_backend_dev_init(gpu, nullptr);
++    if (backend == nullptr) {
++        return fail("the GPU backend did not start");
++    }
++    if (g_library_messages == 0) {
++        return fail("the GPU backend started without its library");
++    }
++    ggml_context * ctx = ggml_init({ size_t(1) << 20, nullptr, true });
++    ggml_tensor *  a   = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 4, 2);
++    ggml_tensor *  b   = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 4, 1);
++    ggml_tensor *  c   = ggml_mul_mat(ctx, a, b);
++    ggml_cgraph *  graph = ggml_new_graph(ctx);
++    ggml_build_forward_expand(graph, c);
++    ggml_backend_buffer_t buffer = ggml_backend_alloc_ctx_tensors(ctx, backend);
++    const float           rows[8] = { 1, 2, 3, 4, 5, 6, 7, 8 }, column[4] = { 1, 0, 2, 1 };
++    ggml_backend_tensor_set(a, rows, 0, sizeof(rows));
++    ggml_backend_tensor_set(b, column, 0, sizeof(column));
++    const bool computed  = ggml_backend_graph_compute(backend, graph) == GGML_STATUS_SUCCESS;
++    float      result[2] = {};
++    ggml_backend_tensor_get(c, result, 0, sizeof(result));
++    ggml_backend_buffer_free(buffer);
++    ggml_free(ctx);
++    ggml_backend_free(backend);
++    if (!computed || std::fabs(result[0] - 11.0f) > 1e-4f || std::fabs(result[1] - 27.0f) > 1e-4f) {
++        return fail("the GPU backend computed something else");
++    }
++    std::printf("the Metal library was compiled for the first backend only\n");
++    return EXIT_SUCCESS;
++}

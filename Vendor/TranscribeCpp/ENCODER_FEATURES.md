@@ -116,10 +116,12 @@ exports/system-only dependencies and prints the SwiftPM archive checksum.
 Inputs and toolchain are recorded for repeatable builds; timestamps and signing
 mean separate builds are not promised to have identical archive bytes.
 
-Only macOS arm64 is rebuilt. The universal Mac framework retains the official
-Intel slice's code, verified after stripping signatures on disposable thin
-copies because signing the universal framework updates its signatures. Both
-original iOS slices and XCFramework platform metadata remain byte-identical.
+This script rebuilds only macOS arm64. The universal Mac framework retains the
+official Intel slice's code, verified after stripping signatures on disposable
+thin copies because signing the universal framework updates its signatures. The
+simulator slice and the XCFramework platform metadata remain byte-identical. The
+device slice is rebuilt afterwards by `build-ios-slice.py`, see
+[UPSTREAM.md](UPSTREAM.md#iphone-and-ipad-slice).
 The optional snapshot API stays unavailable on those legacy architectures;
 callers must continue using the capability check. The archive includes original
 transcribe, ggml and miniz licenses plus a platform-specific notice.
