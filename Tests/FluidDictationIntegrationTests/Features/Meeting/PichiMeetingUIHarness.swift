@@ -24,8 +24,11 @@ final class PichiMeetingUIHost {
     private var isPointerInside = false
 
     init(_ content: some View, size: NSSize, dark: Bool = false) {
+        // A page takes the interface language from the window it is in. Without one it speaks the language this
+        // process was started in, and that is the language the last run on this Mac left in the settings.
         let view = HostingView(rootView: AnyView(content
                 .frame(width: size.width, height: size.height)
+                .environment(\.locale, AppLocalization.locale)
                 .appTheme(dark ? .dark : .light)))
         view.frame = NSRect(origin: .zero, size: size)
         let window = Window(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: size),
