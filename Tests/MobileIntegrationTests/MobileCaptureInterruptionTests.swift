@@ -410,7 +410,7 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         addTeardownBlock { await rig.cleanup() }
         let session = try await rig.coordinator.startRecording(configuration: rig.configuration)
         rig.loseMicrophone()
-        try await self.wait(seconds: 30) { rig.coordinator.state == .completed(session.id) }
+        try await self.wait { rig.coordinator.state == .completed(session.id) }
         XCTAssertEqual(rig.processing.runs, 1)
         let events = try XCTUnwrap(rig.coordinator.latestCompletedSession?.events.map(\.kind))
         XCTAssertTrue(events.contains(.captureStoppedUnexpectedly))
@@ -437,10 +437,12 @@ final class MobileCaptureInterruptionTests: XCTestCase {
             rig.processing.isHeld = false
             rig.processing.failing = [second.id]
             rig.loseMicrophone(afterSpeaking: hasAudio)
-            try await self.wait(seconds: 30) { coordinator.state == .completed(first.id) }
+            try await self.wait { coordinator.state == .completed(first.id) }
             XCTAssertEqual(status(), "Recording could not be completed. Contact your administrator.", "audio \(hasAudio)")
 
             rig.input.failStarts(0)
+            // The finished meeting is shown a moment before its task ends; the kiosk offers Start by this property.
+            try await self.wait { coordinator.canStartNewRecording }
             _ = try await coordinator.startRecording(configuration: rig.configuration)
             XCTAssertEqual(status(), "Recording", "The next recording answers for itself")
         }
@@ -451,7 +453,7 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         addTeardownBlock { await rig.cleanup() }
         let session = try await rig.coordinator.startRecording(configuration: rig.configuration)
         rig.loseMicrophone()
-        try await self.wait(seconds: 30) {
+        try await self.wait {
             rig.coordinator.state == .interrupted(session.id) && rig.coordinator.activeSession?.endedAt != nil
         }
         let stopped = try XCTUnwrap(rig.coordinator.activeSession)
@@ -568,7 +570,9 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertEqual(result.tracks.first?.chunks.count, 1)
     }
 
-    private func wait(seconds: Double = 5, _ condition: () -> Bool) async throws {
+    /// The limit only ends a hang: the loop returns as soon as the condition holds, and the shared CI runner
+    /// can stand still for a minute.
+    private func wait(seconds: Double = 90, _ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
         while !condition() {
             guard ContinuousClock.now < deadline else { return XCTFail("Condition was not reached in time") }

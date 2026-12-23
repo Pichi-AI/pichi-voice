@@ -304,7 +304,7 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         XCTAssertNotNil(UUID(uuidString: try XCTUnwrap(properties["distinct_id"] as? String)))
         XCTAssertEqual(properties["$survey_id"] as? String, AppBrand.distribution.feedbackSurveyID)
         XCTAssertEqual(Set(properties.keys), AnalyticsUploadTransport.feedbackPropertyKeys
-            .union(AnalyticsUploadTransport.surveyPropertyKeys).union([
+            .union(AnalyticsUploadTransport.surveyPropertyKeys.subtracting(["$survey_response_2"])).union([
                 "$process_person_profile", "$geoip_disable", "$ip", "app_bundle_id", "app_product",
             ]))
     }

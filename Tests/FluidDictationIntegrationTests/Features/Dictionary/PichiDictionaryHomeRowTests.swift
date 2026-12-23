@@ -27,8 +27,8 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
         )
     }
 
-    /// The pixel lines of the page from top to bottom, as the list draws them with or without the Pichi actions.
-    private func lines(_ pichi: PichiDictionaryRowActions?, theme: AppTheme) async throws -> [Data] {
+    /// The page in a window of its own, with or without the Pichi actions.
+    private func window(_ pichi: PichiDictionaryRowActions?, theme: AppTheme) -> NSWindow {
         let list = DictionaryHomeList(
             entries: [Self.learned, Self.plain, Self.long], notice: nil,
             actions: DictionaryHomeActions(addWord: {}, edit: { _ in }, delete: { _ in }, importDictionary: {}, exportDictionary: {},
@@ -44,13 +44,14 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.contentView = host
         window.orderFrontRegardless()
-        defer { window.contentView = nil; window.close() }
-        let deadline = Date().addingTimeInterval(0.6)
-        while Date() < deadline {
-            host.layoutSubtreeIfNeeded()
-            host.displayIfNeeded()
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        return window
+    }
+
+    /// The pixel lines of the page from top to bottom.
+    private func lines(_ window: NSWindow) throws -> [Data] {
+        let host = try XCTUnwrap(window.contentView)
+        host.layoutSubtreeIfNeeded()
+        host.displayIfNeeded()
         let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: image)
         let pixels = try XCTUnwrap(image.bitmapData)
@@ -69,14 +70,24 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
     /// Everything down to the last word is drawn exactly as in the parent's list: the Pichi actions add nothing to a
     /// row, and the note about hidden words stands below the words instead of pushing them down.
     func testWordsAreDrawnAsInTheParentsListAndTheNoteStandsBelowThem() async throws {
-        for theme in [AppTheme.light, AppTheme.dark] {
-            let parent = try await self.lines(nil, theme: theme)
-            let pichi = try await self.lines(self.actions(Recorder()), theme: theme)
+        for (name, theme) in [("light", AppTheme.light), ("dark", AppTheme.dark)] {
+            // How a page is drawn also depends on the app: whether it is active, light or dark. That can change between two
+            // pictures, so both pages are open together and their pictures are taken in one turn.
+            let windows = [self.window(nil, theme: theme), self.window(self.actions(Recorder()), theme: theme)]
+            defer { windows.forEach { $0.contentView = nil; $0.close() } }
+            let deadline = Date().addingTimeInterval(0.6)
+            while Date() < deadline {
+                for window in windows { _ = try self.lines(window) }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let parent = try self.lines(windows[0]), pichi = try self.lines(windows[1])
             XCTAssertEqual(parent.count, pichi.count)
             let empty = try XCTUnwrap(parent.last)
             let lastWord = try XCTUnwrap(parent.lastIndex { $0 != empty }, "The list draws its words")
-            XCTAssertEqual(parent.indices.first { parent[$0] != pichi[$0] }.map { $0 > lastWord }, true,
-                           "The first difference from the parent's list is below the last word")
+            let difference = parent.indices.first { parent[$0] != pichi[$0] }
+            XCTAssertEqual(difference.map { $0 > lastWord }, true,
+                           "The first difference from the parent's list is below the last word: \(name), line "
+                               + "\(difference ?? -1) of \(parent.count), last word in line \(lastWord)")
             XCTAssertGreaterThan(try XCTUnwrap(pichi.lastIndex { $0 != empty }), lastWord, "The note is still there")
         }
     }

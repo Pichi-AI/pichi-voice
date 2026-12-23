@@ -1637,7 +1637,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         return request?.isCurrent == true ? request : nil
     }
 
-    @objc private func openMeetingTranscription() {
+    @objc func openMeetingTranscription() {
         self.openNavigationDestination(.meetingTranscription)
     }
 
