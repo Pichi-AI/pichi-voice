@@ -69,7 +69,7 @@ Commits on the branch, first parent order:
 | `d0619faef` to `9fdfcb7ed` | Corrections after the first tests and pictures of the merged tree (section 5) |
 | `01c5c860f`, `e69552210` | The filters beside the title of a model page stay whole; menus open in the current theme and language (section 9) |
 | `843cf0e18` | Merge of `main` at `6641d642a` (section 4) |
-| `dac778342` | Two rows of the Settings window (section 5) |
+| `dac778342`, `4cdd7c6a6` | Two rows of the Settings window (section 5) |
 
 ## 3. Owner decisions
 
@@ -232,7 +232,7 @@ The parent sized its pages for English words, and two of Pichi's cards kept thei
 | Shortcuts | A field without a shortcut uses its whole width, "Auto-send" stands uncut over its switch, the basic cleanup has a shorter Russian name |
 | Model picker | The filters beside the title keep their full width once the line fits. The stack shared the room equally between title and filters and cut a Russian caption that had room |
 | Settings, Accessibility card | The Russian caption of the button was cut. It is "Открыть настройки" now, as on the microphone card, and the step below it has the same words |
-| Settings, Audio | The output menu ends at the right edge of its row. The parent's stood in the middle of its fixed frame |
+| Settings, Audio | The output menu ends at the right edge of its row and shows the Mac's own speakers in one line, with the Russian tag of the default device too. The parent's stood in the middle of a narrower fixed frame |
 | Dictionary | The number of words has Russian plural forms. The counts of spoken formatting go below the title where they do not fit beside it |
 | Overlay | The five looks have Russian names |
 | Edit Mode | Shorter Russian invitations |
@@ -295,6 +295,7 @@ Kept on purpose:
 | The end of a preview stream without a final pass, the heading of a failed connection in Command Mode | `Features/Dictation/PreviewStreamEndTests.swift`, `Features/CommandMode/CommandFailureHeadingTests.swift` |
 | The retry of a failed Nemotron load keeps the compiled models of other apps; the library's folder name | `Features/Models/NemotronCompiledCacheTests.swift` |
 | The untouched default name of a meeting that is processed | `Features/Meeting/MeetingWindowAfterStopTests.swift` |
+| A menu first opened after a change of theme or language; the words of a button and the place of a menu in a settings row | `Features/Navigation/PichiPopoverEnvironmentTests.swift`, `Features/Settings/PichiSettingsPageTests.swift` |
 | The call microphone switch, Cancel in the meeting settings | `Features/Meeting/MeetingCallMicrophoneSwitchTests.swift`, `MeetingModelLanguageTests.swift` |
 
 ### Interface tests of other branches need the same changes
@@ -328,7 +329,18 @@ Each result belongs to its revision. Builds and tests on the shared Mac go throu
 | `6508fc6c8` | The 31 test classes that the merge of `main` touches | 9 tests failed in 4 classes, all fitted since: six read or clicked `main`'s old meetings page, three compared the words of the Russian pages. The search for the causes also found the lost default title of section 5 |
 | `9fdfcb7ed` | The 14 classes that these corrections touch, 238 tests | Passed, 4 skipped |
 | `9fdfcb7ed` | Type check of the iPhone and iPad app, its module and its tests; setup of all 121 probes; project settings; mobile project; localization (5039 keys, 20 plural entries) | Passed |
-| Later | L1 XCTest from start to end, iOS and probes | Not run yet |
+| `16d6d672f` | `SpeechModelPickerPichiTests` and `PichiRussianPagesTests`, 11 tests | Passed |
+| `8c6211b5c` | Type check of the macOS app, its module and all 367 test files; the classes that touch the pop-ups and the page host, 8 tests | Passed |
+| `843cf0e18`, the second merge of `main` | Type check of the macOS app, its module and all 367 test files; of the iPhone and iPad app, its module and its tests; setup of all 121 probes; project settings; mobile project; localization | Passed |
+| `ecc813250` | The six test classes that this merge touches | Passed |
+| `ecc813250` | Pictures of the app's own windows in Russian, light and dark, with invented data: the main pages, a meeting that records and one that is processed, the news, the menus and all ten sections of Settings | Looked at one by one. They found the dark menu of section 9 and the two rows of Settings in section 5 |
+| `dac778342` | The probes `settings_owned_copy` and `settings_viewport`; localization | Passed |
+| `5ab6a5e29` | L0 | Passed in 418 s on a busy Mac |
+| `5ab6a5e29` | The iPhone and iPad part of L1 through the gate: the app builds, its integration tests run on a simulator of their own, the skip policy | 545 tests, 48 skipped, none failed |
+| `5ab6a5e29` | `PichiSettingsPageTests` and `SettingsNavigationStateTests`, 41 tests | Passed |
+| `5ab6a5e29` | Pictures of the app's own windows in Russian: the ten sections of Settings once more, and the overview, models, meetings, dictionary, history and two sections of Settings with the Sber and Alfa brands, light and dark | Looked at. The brands' colors, inks and names hold on every page. The pictures found a Russian word that did not agree in Settings, Overlay, and the second line of the output menu; both corrected next |
+| `4cdd7c6a6` | Type check of the macOS app, its module and all 367 test files; localization | Passed |
+| Later | L1 XCTest from start to end, and the probes | Not run yet |
 
 ## 9. Independent review
 
@@ -363,7 +375,7 @@ Findings 4, 6, 9 and 10 are worth reporting to the parent: its retry clears Pich
 
 ## 10. Not verified
 
-- The app on screen: every changed page in light and dark, both languages, with the Pichi, Sber and Alfa brands. The `ui_contrast` probe drew the shared controls and pages and measured their contrast; nobody has looked at the running app.
+- The app in a person's hands. The changed windows were looked at as pictures (section 8), taken by a test from the app's own windows; nobody has worked with the running app yet.
 - A signed build, a real iPhone or iPad, and an update of an installed copy.
 - Real services and models: Cohere v2 and Fast mode, the time from Stop to the pasted text in other apps, Apple's on-device meeting titles, the calendar sheet with a real account.
 - What Apple's model writes for Russian. The code asks the system for the supported languages and skips the others.
