@@ -177,7 +177,7 @@ nonisolated struct PichiAgentLibrary {
             lines.append("There are no more recordings.")
         } else {
             lines.append((isSearch ? "No recording contains all the words" : "No recordings were found")
-                + (place.since == nil ? "." : " since \(FluidServeMeetings.dateText(place.since!, timeZone: self.timeZone)).")
+                + (place.since.map { " since \(FluidServeMeetings.dateText($0, timeZone: self.timeZone))." } ?? ".")
                 + (isSearch ? " Try fewer words or their beginnings." : ""))
         }
         if let note = self.closedNote(asked, open: open) { lines.append(note) }

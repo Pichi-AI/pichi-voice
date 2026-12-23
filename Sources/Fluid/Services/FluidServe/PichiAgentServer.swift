@@ -225,9 +225,10 @@ extension PichiAgentServer {
             }
         }, write: { data in
             data.withUnsafeBytes { bytes in
+                guard let start = bytes.baseAddress else { return true }
                 var written = 0
                 while written < bytes.count {
-                    let count = Darwin.write(STDOUT_FILENO, bytes.baseAddress! + written, bytes.count - written)
+                    let count = Darwin.write(STDOUT_FILENO, start + written, bytes.count - written)
                     if count < 0, errno == EINTR { continue }
                     guard count > 0 else { return false }
                     written += count

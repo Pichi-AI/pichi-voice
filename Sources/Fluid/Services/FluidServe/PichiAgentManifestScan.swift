@@ -47,8 +47,8 @@ nonisolated struct PichiAgentManifestScan {
     }
 
     func matches(_ range: Range<Int>, _ text: StaticString) -> Bool {
-        range.count == text.utf8CodeUnitCount
-            && memcmp(self.bytes.baseAddress! + range.lowerBound, text.utf8Start, range.count) == 0
+        guard range.count == text.utf8CodeUnitCount, let base = self.bytes.baseAddress else { return false }
+        return memcmp(base + range.lowerBound, text.utf8Start, range.count) == 0
     }
 
     func data(_ range: Range<Int>) -> Data { Data(self.bytes[range]) }
@@ -57,8 +57,8 @@ nonisolated struct PichiAgentManifestScan {
     func plainString(_ range: Range<Int>) -> UnsafeBufferPointer<UInt8>? {
         guard range.count >= 2, self.bytes[range.lowerBound] == UInt8(ascii: "\"") else { return nil }
         let content = UnsafeBufferPointer(rebasing: self.bytes[(range.lowerBound + 1)..<(range.upperBound - 1)])
-        guard !content.isEmpty else { return content }
-        return memchr(content.baseAddress!, Int32(UInt8(ascii: "\\")), content.count) == nil ? content : nil
+        guard !content.isEmpty, let start = content.baseAddress else { return content }
+        return memchr(start, Int32(UInt8(ascii: "\\")), content.count) == nil ? content : nil
     }
 
     func string(_ range: Range<Int>) -> String? {
@@ -207,8 +207,8 @@ nonisolated struct PichiAgentFoldedText {
         guard !needle.bytes.isEmpty else { return nil }
         return self.bytes.withUnsafeBytes { hay in
             needle.bytes.withUnsafeBytes { needle in
-                memmem(hay.baseAddress, hay.count, needle.baseAddress, needle.count)
-                    .map { hay.baseAddress!.distance(to: UnsafeRawPointer($0)) }
+                guard let start = hay.baseAddress else { return nil }
+                return memmem(start, hay.count, needle.baseAddress, needle.count).map { start.distance(to: UnsafeRawPointer($0)) }
             }
         }
     }
