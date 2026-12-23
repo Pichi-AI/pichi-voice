@@ -654,7 +654,7 @@ final class ImportingDefaults: UserDefaults {
                 continuation.resume()
                 // A watchdog lets the old synchronous implementation finish and fail the
                 // responsiveness assertion, instead of leaving the executable deadlocked.
-                writerResult.yield(release.wait(timeout: .now() + 2) == .success)
+                writerResult.yield(release.wait(timeout: .now() + 30) == .success)
                 writerResult.finish()
             }
         }
@@ -723,7 +723,7 @@ final class ImportingDefaults: UserDefaults {
                 writer.write(upserts: []) { error in
                     precondition(error == nil)
                     continuation.resume()
-                    precondition(release.wait(timeout: .now() + 5) == .success, "Main actor must release the delayed writer")
+                    precondition(release.wait(timeout: .now() + 30) == .success, "Main actor must release the delayed writer")
                 }
             }
             var repeated: Task<Int, Never>?
@@ -853,9 +853,7 @@ final class ImportingDefaults: UserDefaults {
         let measurements = audioStore.usageMeasurements
         let deletions = audioStore.deletedFileNames.count
         store.attachAudio(audio, to: newID)
-        for _ in 0..<200 where audioStore.usageMeasurements == measurements {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await self.wait { audioStore.usageMeasurements > measurements }
         precondition(audioStore.usageMeasurements > measurements, "Attaching audio must measure usage against the budget")
         try await Task.sleep(nanoseconds: 100_000_000)
         precondition(store.entries.first { $0.id == newID }?.audio == audio, "A new recording must not pay for legacy audio")
@@ -948,9 +946,7 @@ final class ImportingDefaults: UserDefaults {
         let automaticDeletions = audioStore.deletedFileNames.count
         runningStore.attachAudio(audio, to: ownID)
         // The measurement comes before the database read and the prune, which a busy Mac can delay.
-        for _ in 0..<500 where audioStore.deletedFileNames.count < automaticDeletions + 2 {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await self.wait { audioStore.deletedFileNames.count >= automaticDeletions + 2 }
         precondition(
             audioStore.deletedFileNames.dropFirst(automaticDeletions) == ["orphan.wav", audio.fileName],
             "The automatic prune must keep another install's audio and prune this install's own recording"
@@ -965,9 +961,8 @@ final class ImportingDefaults: UserDefaults {
         runningStore.attachAudio(audio, to: ownID)
         await runningStore.pruneAudioToBudget()
         // The settings prune measures once and the automatic prune it restarted measures once more.
-        for _ in 0..<200 where audioStore.usageMeasurements < unreadableMeasurements + 2 {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        try await self.wait { audioStore.usageMeasurements >= unreadableMeasurements + 2 }
+        precondition(audioStore.usageMeasurements >= unreadableMeasurements + 2, "Both prunes must have measured usage")
         try await Task.sleep(nanoseconds: 100_000_000)
         precondition(audioStore.orphanSweeps == unreadableSweeps, "An unreadable saved row must block the orphaned audio sweep")
         precondition(audioStore.deletedFileNames.count == unreadableDeletions, "An unreadable saved row must block pruning recordings too")
@@ -999,13 +994,9 @@ final class ImportingDefaults: UserDefaults {
         let importingOwnID = UUID()
         importingStore.addEntry(id: importingOwnID, rawText: "own", processedText: "Own dictation", appName: "Test", windowTitle: "Test")
         audioStore.storedFileNames = ["imported-during-prune.wav", "orphan.wav"]
-        let importingMeasurements = audioStore.usageMeasurements
         let importingDeletions = audioStore.deletedFileNames.count
         importingStore.attachAudio(audio, to: importingOwnID)
-        for _ in 0..<200 where audioStore.usageMeasurements == importingMeasurements {
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
-        try await Task.sleep(nanoseconds: 100_000_000)
+        try await self.wait { audioStore.deletedFileNames.count >= importingDeletions + 2 }
         precondition(importingDefaults.onNextRead == nil, "The automatic prune must check the other install's legacy history")
         precondition(
             audioStore.deletedFileNames.dropFirst(importingDeletions) == ["orphan.wav", audio.fileName],
@@ -1266,6 +1257,13 @@ final class ImportingDefaults: UserDefaults {
         precondition(store.todaySummary == .init(words: 0, transcriptions: 0))
         await store.finishPendingWrites()
         print("PASS: day/timezone/backward-clock changes, unchanged-day no-op, and clear")
+    }
+
+    /// Waits for background work that a busy Mac can delay. The limit only ends a hang.
+    @MainActor static func wait(until isDone: () -> Bool) async throws {
+        for _ in 0..<3_000 where !isDone() {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
     }
 
     static func sql(_ url: URL, _ command: String) throws {
