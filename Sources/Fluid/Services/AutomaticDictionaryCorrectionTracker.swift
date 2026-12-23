@@ -230,6 +230,7 @@ final class AutomaticDictionaryCorrectionTracker {
         var textMap: DictionaryCorrectionTextMap
         var approvals: [CorrectionApproval] = []
         var repeats = DictionaryCorrectionRepeats()
+        var repeatWrites = 0 // Only grows, unlike `repeats`, which is put back after an attempt that sent nothing.
         var pendingRepeat: PendingRepeat?
     }
 
@@ -415,6 +416,8 @@ final class AutomaticDictionaryCorrectionTracker {
             }
         }
 
+        // An edit that was taken back leaves nothing to finish, and the dictated range has to follow an edit in front of it.
+        if !isInside, session.pendingCorrection?.correctedRange == nil { session.pendingCorrection = nil }
         if var pending = session.pendingCorrection {
             let continuesCandidate = pending.correctedRange.map {
                 AutomaticDictionaryCorrectionDetector.changeContinuesCandidate(
@@ -673,12 +676,16 @@ final class AutomaticDictionaryCorrectionTracker {
             allowsInsertionAtEnd: true,
             knownCanonicalTerms: self.session?.knownCanonicalTerms ?? []
         )
-        let repeated = AutomaticDictionaryCorrectionDetector.candidate(
+        // A word written beside a name or taken away from it is no correction, but it changes the history of this place
+        // and can undo a wrong substitution of the dictionary.
+        let edited = AutomaticDictionaryCorrectionDetector.candidate(
             before: pending.beforeValue,
             after: pending.afterValue,
             insertedRange: pending.insertedRange,
-            allowsInsertionAtEnd: true
+            allowsInsertionAtEnd: true,
+            allowsAddedWords: true
         )
+        let repeated = edited.flatMap { DictionaryCorrectionEditPolicy.allows(heard: $0.heardText, corrected: $0.correctedText) ? $0 : nil }
         let repetitionPlan = repeated.flatMap { value in
             value.sourceUTF16Range.flatMap { DictionaryCorrectionReplacementPlan(sourceText: pending.sourceMap.text,
                 range: $0, replacement: value.correctedText) }
@@ -719,14 +726,14 @@ final class AutomaticDictionaryCorrectionTracker {
         // asynchronous dictionary/audio work, whose failure or Undo must not put
         // the incorrect text back into history.
         var dictionaryRejection: DictionaryHistoryReplacement?
-        if let historyCandidate = candidate ?? repeated, let range = historyCandidate.sourceUTF16Range,
+        if let historyCandidate = candidate ?? edited, let range = historyCandidate.sourceUTF16Range,
            let originalRange = pending.sourceMap.originalRange(for: range) {
             let history = self.session?.historyCorrection
             dictionaryRejection = DictionaryReplacementTrace.rejection(in: self.session?.dictionaryReplacements ?? [],
                 originalRange: originalRange, replacement: historyCandidate.correctedText) ??
                 history?.dictionaryRejection(originalDeliveredRange: originalRange, replacement: historyCandidate.correctedText)
             let applied = history?.apply(originalDeliveredRange: originalRange, replacement: historyCandidate.correctedText,
-                replacesAllOccurrences: dictionaryRejection == nil &&
+                replacesAllOccurrences: repeated != nil && dictionaryRejection == nil &&
                     self.session?.repeats.canRepeat(historyCandidate.heardText, correctedAt: originalRange) != false) == true
             if let hit = dictionaryRejection {
                 let approval = CorrectionApproval(range: NSRange(location: range.location, length: historyCandidate.correctedText.utf16.count), text: historyCandidate.correctedText)
@@ -936,19 +943,20 @@ final class AutomaticDictionaryCorrectionTracker {
             return NSRange(location: session.insertedRange.location + range.location, length: range.length)
         }
         let waiting = session.repeats
-        let next = session.repeats.next(in: session.lastValue, scope: session.insertedRange, selection: selection, protectedRanges: protected)
+        let next = session.repeats.next(in: session.lastValue, scope: session.insertedRange, selection: selection,
+                                        protectedRanges: protected, writes: session.repeatWrites)
         self.session = session
         if let (plan, restoredSelection) = next {
             let delta = plan.text.utf16.count - session.lastValue.utf16.count
             let updatedInsertion = NSRange(location: session.insertedRange.location, length: session.insertedRange.length + delta)
             let replacement = (plan.text as NSString).substring(with: updatedInsertion)
-            let target = session.element, targetPID = session.pid, expectedValue = session.lastValue
+            let target = session.element, targetPID = session.pid
             let expectedSelection = selection, insertion = session.insertedRange
-            var selectionWasChanged = false
+            var selectionWasChanged = false, wasSent = false
             let isCurrent: () -> Bool = {
                 guard PrivateProfileStorage.isReadable(self.profile), PrivateProfileStorage.acceptsNewWork,
                       let focus = Self.focusedElementAndPID(), focus.pid == targetPID, CFEqual(focus.element, target),
-                      !Self.isSecureTextInput(target), Self.stringValue(of: target) == expectedValue,
+                      !Self.isSecureTextInput(target), plan.isCurrent(in: Self.stringValue(of: target)),
                       Self.selectedRange(of: target) == (selectionWasChanged ? insertion : expectedSelection) else { return false }
                 return true
             }
@@ -959,17 +967,20 @@ final class AutomaticDictionaryCorrectionTracker {
                 guard Self.setSelectedRange(insertion, of: target) else { return false }
                 selectionWasChanged = true
                 guard isCurrent() else { return false }
+                wasSent = true
                 return AXUIElementSetAttributeValue(target, kAXSelectedTextAttribute as CFString, replacement as CFString) == .success
             } : nil
             let valueWrite: (() -> Bool)? = canWriteValue ? {
-                AXUIElementSetAttributeValue(target, kAXValueAttribute as CFString, plan.text as CFString) == .success
+                wasSent = true
+                return AXUIElementSetAttributeValue(target, kAXValueAttribute as CFString, plan.text as CFString) == .success
             } : nil
             let dispatched = DictionaryCorrectionReplacementPlan.dispatchReplacement(isCurrent: isCurrent,
                 writeSelectedText: selectedWrite, writeValue: valueWrite)
+            // A write reported as failed may have reached the field all the same, so it is not sent again.
+            if wasSent { session.repeatWrites += 1 } else { session.repeats = waiting }
+            if !dispatched { session.pendingRepeat = nil }
+            self.session = session
             guard dispatched else {
-                session.pendingRepeat = nil
-                session.repeats = waiting
-                self.session = session
                 if selectionWasChanged, isCurrent() { _ = Self.setSelectedRange(selection, of: target) }
                 DebugLogger.shared.info("DICTIONARY_CORRECTION repeats_skipped reason=write_rejected_or_editor_changed", source: "DictionaryLearning")
                 return

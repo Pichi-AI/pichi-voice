@@ -10,6 +10,8 @@ final class DictionaryCorrectionRepeatsTests: XCTestCase {
     @MainActor private struct Field {
         private(set) var text: String
         private(set) var writes = 0
+        /// Where the caret stands when the application looks at the field: at the end unless a test puts it somewhere else.
+        var caret: Int?
         private var map: DictionaryCorrectionTextMap
         private var repeats = DictionaryCorrectionRepeats()
         private let prefix: String
@@ -22,9 +24,11 @@ final class DictionaryCorrectionRepeatsTests: XCTestCase {
 
         private var scope: NSRange { NSRange(location: self.prefix.utf16.count, length: self.map.text.utf16.count) }
 
-        /// Types `new` over the chosen occurrence of `word` and lets the application answer.
+        /// Types `new` over the chosen occurrence of `word` and lets the application answer,
+        /// unless the next edit begins before the application gets to its answer.
         @discardableResult
-        mutating func type(_ new: String, over word: String, occurrence: Int = 0, isDictionaryWord: Bool = false) -> AutomaticDictionaryCorrectionCandidate? {
+        mutating func type(_ new: String, over word: String, occurrence: Int = 0, isDictionaryWord: Bool = false,
+                           isFollowedAtOnce: Bool = false) -> AutomaticDictionaryCorrectionCandidate? {
             let before = self.text, scope = self.scope, source = self.map
             let places = DictionaryCorrectionReplacementPlan.exactTermRanges(of: word, in: before, scope: scope)
             guard places.indices.contains(occurrence) else {
@@ -39,7 +43,7 @@ final class DictionaryCorrectionRepeatsTests: XCTestCase {
             guard let found = AutomaticDictionaryCorrectionDetector.candidate(before: before, after: self.text, insertedRange: scope, allowsInsertionAtEnd: true),
                   let sourceRange = found.sourceUTF16Range.flatMap({ source.originalRange(for: $0) }) else { return nil }
             self.repeats.accept(heard: found.heardText, corrected: found.correctedText, sourceRange: sourceRange, isRepeated: !isDictionaryWord)
-            self.repeatCorrections()
+            if !isFollowedAtOnce { self.repeatCorrections() }
             return found
         }
 
@@ -49,8 +53,9 @@ final class DictionaryCorrectionRepeatsTests: XCTestCase {
         }
 
         private mutating func repeatCorrections() {
-            let end = NSRange(location: self.text.utf16.count, length: 0)
-            while self.writes < 100, let next = self.repeats.next(in: self.text, scope: self.scope, selection: end, protectedRanges: []) {
+            while self.writes < 100, let next = self.repeats.next(
+                in: self.text, scope: self.scope, selection: NSRange(location: self.caret ?? self.text.utf16.count, length: 0),
+                protectedRanges: [], writes: self.writes) {
                 for range in next.plan.ranges.reversed() {
                     XCTAssertTrue(self.map.replace(range: NSRange(location: range.location - self.prefix.utf16.count, length: range.length),
                                                    replacement: next.plan.replacement))
@@ -113,6 +118,71 @@ final class DictionaryCorrectionRepeatsTests: XCTestCase {
         XCTAssertEqual(field.writes, 0)
     }
 
+    func testAQuickSecondEditIsNotOverwritten() {
+        // The second edit is ready before the first one was repeated.
+        var field = Field("First Alfa, then Betta.")
+        field.type("Betta", over: "Alfa", isFollowedAtOnce: true)
+        field.type("Alfa", over: "Betta", occurrence: 1)
+        XCTAssertEqual(field.text, "First Betta, then Alfa.")
+
+        field = Field("Orbis one, Orbit two, Orbis three.")
+        field.type("Orbita", over: "Orbis", isFollowedAtOnce: true)
+        field.type("Orbis", over: "Orbit")
+        XCTAssertEqual(field.text, "Orbita one, Orbis two, Orbis three.")
+        XCTAssertEqual(field.writes, 0)
+    }
+
+    func testAnEditTakenBackBeforeItsRepetitionIsNotRepeated() {
+        var field = Field("Open Orbis, close Orbis.")
+        field.type("Orbit", over: "Orbis", isFollowedAtOnce: true)
+        field.type("Orbis", over: "Orbit")
+        XCTAssertEqual(field.text, "Open Orbis, close Orbis.")
+        XCTAssertEqual(field.writes, 0)
+    }
+
+    func testACaretInsideAnotherPlaceOnlyDelaysTheRepetition() {
+        var field = Field("Open Orbis, close Orbis, save Orbis in Alfa.")
+        field.caret = 20
+        field.type("Orbit", over: "Orbis")
+        XCTAssertEqual(field.text, "Open Orbit, close Orbis, save Orbis in Alfa.")
+        field.caret = nil
+        field.type("Alfi", over: "Alfa")
+        XCTAssertEqual(field.text, "Open Orbit, close Orbit, save Orbit in Alfi.")
+        XCTAssertEqual(field.writes, 1)
+    }
+
+    func testAFieldThatAnswersEveryWriteCannotKeepTheApplicationWriting() {
+        // A field that changes a word after each write looks like a person who corrects it again and again.
+        var field = Field("Open Orbis, close Orbis.")
+        for edit in 0..<100 {
+            let names = edit.isMultiple(of: 2) ? ("Orbis", "Orbit") : ("Orbit", "Orbis")
+            field.type(names.1, over: names.0)
+        }
+        XCTAssertEqual(field.writes, DictionaryCorrectionRepeats.maximumWrites)
+    }
+
+    func testAPlanIsNotWrittenOverAnotherSpellingOfItsLetters() throws {
+        let composed = "Caf\u{e9}, Orbis", decomposed = "Cafe\u{301}, Orbis"
+        let plan = try XCTUnwrap(DictionaryCorrectionReplacementPlan(sourceText: composed, range: NSRange(location: 6, length: 5), replacement: "Orbit"))
+        XCTAssertEqual(composed, decomposed, "Swift finds the texts equal, but the word stands one unit further in the second one")
+        XCTAssertTrue(plan.isCurrent(in: composed))
+        XCTAssertFalse(plan.isCurrent(in: decomposed))
+        XCTAssertFalse(plan.isCurrent(in: nil))
+    }
+
+    func testAWordAddedOrRemovedStillRejectsAWrongSubstitution() throws {
+        for (written, corrected) in [("Orbit Desk", "Orbit"), ("Orbit", "Orbit Go")] {
+            let before = "Open \(written), please.", scope = NSRange(location: 0, length: before.utf16.count)
+            let hit = DictionaryHistoryReplacement(id: UUID(), entryID: UUID(), label: written, heard: "orbeat", location: 5, length: written.utf16.count, kind: .textRule)
+            let edited = try XCTUnwrap(AutomaticDictionaryCorrectionDetector.candidate(
+                before: before, after: "Open \(corrected), please.", insertedRange: scope, allowsInsertionAtEnd: true, allowsAddedWords: true))
+            XCTAssertEqual(edited.correctedText, corrected)
+            XCTAssertNotNil(DictionaryReplacementTrace.rejection(
+                in: [hit], originalRange: try XCTUnwrap(edited.sourceUTF16Range), replacement: edited.correctedText))
+            XCTAssertFalse(DictionaryCorrectionEditPolicy.allows(heard: edited.heardText, corrected: edited.correctedText), "It is neither learned nor repeated")
+        }
+    }
+
     func testATypingSlipIsRepairedInEveryPlace() {
         var field = Field("Open Orbis, close Orbis.")
         field.type("Orbt", over: "Orbis")
@@ -139,5 +209,13 @@ final class DictionaryCorrectionRepeatsTests: XCTestCase {
             field.accept(correction.1, over: correction.0, at: NSRange(location: place * 3, length: 2))
         }
         XCTAssertLessThanOrEqual(field.writes, corrections.count)
+
+        // A field that shows its old text after a write does not get the same write again.
+        let text = "Open Orbit, close Orbis.", end = NSRange(location: text.utf16.count, length: 0)
+        var repeats = DictionaryCorrectionRepeats()
+        repeats.accept(heard: "Orbis", corrected: "Orbit", sourceRange: NSRange(location: 5, length: 5), isRepeated: true)
+        let scope = NSRange(location: 0, length: text.utf16.count)
+        XCTAssertNotNil(repeats.next(in: text, scope: scope, selection: end, protectedRanges: [], writes: 0))
+        XCTAssertNil(repeats.next(in: text, scope: scope, selection: end, protectedRanges: [], writes: 1))
     }
 }

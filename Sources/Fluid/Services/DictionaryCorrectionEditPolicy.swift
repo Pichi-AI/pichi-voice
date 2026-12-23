@@ -8,7 +8,7 @@ nonisolated enum DictionaryCorrectionEditPolicy {
         text.precomposedStringWithCanonicalMapping.split(whereSeparator: \.isWhitespace).joined(separator: " ")
             .folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
     }
-    static func allows(heard: String, corrected: String) -> Bool {
+    static func allows(heard: String, corrected: String, addedWords: Bool = false) -> Bool {
         guard self.isTerm(heard), self.isTerm(corrected) else { return false }
         let before = heard.lowercased()
         let after = corrected.lowercased()
@@ -17,7 +17,7 @@ nonisolated enum DictionaryCorrectionEditPolicy {
         let beforeWords = before.split(whereSeparator: \.isWhitespace), afterWords = after.split(whereSeparator: \.isWhitespace)
         if beforeWords.count > 1 || afterWords.count > 1 {
             // A word written beside a name or taken away from it does not say that the name was misheard, however short the word is.
-            guard !self.containsWords(beforeWords, in: afterWords), !self.containsWords(afterWords, in: beforeWords) else { return false }
+            guard addedWords || (!self.containsWords(beforeWords, in: afterWords) && !self.containsWords(afterWords, in: beforeWords)) else { return false }
             // An edit may repair a name split into several tokens. Do not turn a
             // short inserted/reworded sentence into an automatic dictionary rule.
             let compactBefore = before.filter { !$0.isWhitespace }
@@ -145,6 +145,11 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
         return writeValue()
     }
 
+    /// Ranges count UTF-16 units, and Swift calls two spellings of one accented letter equal although their lengths differ.
+    func isCurrent(in text: String?) -> Bool {
+        text?.utf16.elementsEqual(self.sourceText.utf16) == true
+    }
+
     func mappedRange(_ range: NSRange) -> NSRange? {
         var result = range
         for edit in self.ranges.reversed() {
@@ -239,6 +244,10 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
 /// Corrections typed into one dictated text. Each is repeated at most once in the other places of its word,
 /// so the application can never go on rewriting a field that belongs to the user.
 nonisolated struct DictionaryCorrectionRepeats {
+    /// Writes into one dictated text. The rules below judge what the field shows, and a field that answers every write
+    /// with a change of its own looks like a person who goes on correcting. Only a plain number ends that.
+    static let maximumWrites = 20
+
     private var corrections: [(heard: String, corrected: String, sourceRange: NSRange, isWaiting: Bool)] = []
 
     /// False when the user has written this very word in another place by hand: the places are meant to differ.
@@ -252,23 +261,28 @@ nonisolated struct DictionaryCorrectionRepeats {
     /// The same spoken span has one current correction. In particular,
     /// restoring the original spelling must not reapply an earlier typo.
     mutating func accept(heard: String, corrected: String, sourceRange: NSRange, isRepeated: Bool) {
-        let isWaiting = isRepeated && heard != corrected && self.canRepeat(heard, correctedAt: sourceRange)
         self.corrections.removeAll { NSIntersectionRange($0.sourceRange, sourceRange).length > 0 }
-        self.corrections.append((heard, corrected, sourceRange, isWaiting))
+        self.corrections.append((heard, corrected, sourceRange, isRepeated && heard != corrected))
         if self.corrections.count > 64 { self.corrections.removeFirst() }
     }
 
     /// The next repetition to write with the selection after it, or nil when nothing is left.
-    mutating func next(in text: String, scope: NSRange, selection: NSRange,
-                       protectedRanges: [NSRange]) -> (plan: DictionaryCorrectionReplacementPlan, selection: NSRange)? {
+    /// The user may have corrected another place since a correction was accepted, so `canRepeat` is asked here.
+    mutating func next(in text: String, scope: NSRange, selection: NSRange, protectedRanges: [NSRange],
+                       writes: Int) -> (plan: DictionaryCorrectionReplacementPlan, selection: NSRange)? {
+        guard writes < Self.maximumWrites else { return nil }
         for index in self.corrections.indices where self.corrections[index].isWaiting {
-            self.corrections[index].isWaiting = false
-            let (heard, corrected, _, _) = self.corrections[index]
-            if let first = DictionaryCorrectionReplacementPlan.unfinishedRanges(
+            let (heard, corrected, sourceRange, _) = self.corrections[index]
+            if self.canRepeat(heard, correctedAt: sourceRange), let first = DictionaryCorrectionReplacementPlan.unfinishedRanges(
                 of: heard, replacement: corrected, in: text, scope: scope, protectedRanges: protectedRanges).first,
                 let plan = DictionaryCorrectionReplacementPlan(sourceText: text, range: first, replacement: corrected, scope: scope,
-                                                               protectedRanges: protectedRanges),
-                let restored = plan.mappedRange(selection) { return (plan, restored) }
+                                                               protectedRanges: protectedRanges) {
+                // Only the caret stands inside another place of the word: the correction waits for the next edit.
+                guard let restored = plan.mappedRange(selection) else { continue }
+                self.corrections[index].isWaiting = false
+                return (plan, restored)
+            }
+            self.corrections[index].isWaiting = false
         }
         return nil
     }
