@@ -338,6 +338,8 @@ private struct CohereFastModePresenter: ViewModifier {
                 self.accepted = current
                 self.offer = nil
             }
+            // Pichi: a sheet starts in the language of the process, not in that of the page.
+            .environment(\.locale, AppLocalization.locale)
             .interactiveDismissDisabled()
         }
     }

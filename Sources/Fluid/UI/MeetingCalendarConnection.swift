@@ -102,7 +102,8 @@ struct MeetingCalendarConnectBanner: View {
             }
             .accessibilityIdentifier("meeting-calendar-connect-banner")
             .sheet(isPresented: self.$showsProviders) {
-                MeetingCalendarProviderSheet(connection: self.connection)
+                // Pichi: a sheet starts in the language of the process, not in that of the page.
+                MeetingCalendarProviderSheet(connection: self.connection).environment(\.locale, AppLocalization.locale)
             }
         }
     }
