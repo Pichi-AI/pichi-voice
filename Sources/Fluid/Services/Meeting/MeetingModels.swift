@@ -1666,18 +1666,20 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         let aliases = Dictionary(self.speakers.compactMap { speaker in
             speaker.mergedIntoSpeakerID.map { (speaker.id, $0) }
         }, uniquingKeysWith: { first, _ in first })
-        var referenced = Set<SessionSpeakerID>()
-        for segment in self.transcriptSegments where !segment.isEcho && segment.hasReadableContent {
+        let isAlwaysVisible: (MeetingSessionSpeaker) -> Bool = {
+            $0.usesCustomDisplayName == true || ($0.generatedParticipantNumber == nil && $0.identityIsProvisional == nil)
+        }
+        // A finished meeting keeps every word as a segment, and each row of the list asks for its speakers:
+        // stop at the word that settles the last one, and read a word only for a speaker still unsettled.
+        var unheard = Set(self.speakers.filter { $0.mergedIntoSpeakerID == nil && !isAlwaysVisible($0) }.map(\.id))
+        for segment in self.transcriptSegments {
+            if unheard.isEmpty { break }
             guard var id = segment.speakerID else { continue }
             var visited = Set<SessionSpeakerID>()
             while let target = aliases[id], visited.insert(id).inserted { id = target }
-            referenced.insert(id)
+            if unheard.contains(id), !segment.isEcho, segment.hasReadableContent { unheard.remove(id) }
         }
-        return self.speakers.filter {
-            $0.mergedIntoSpeakerID == nil && (referenced.contains($0.id)
-                || $0.usesCustomDisplayName == true
-                || ($0.generatedParticipantNumber == nil && $0.identityIsProvisional == nil))
-        }
+        return self.speakers.filter { $0.mergedIntoSpeakerID == nil && (isAlwaysVisible($0) || !unheard.contains($0.id)) }
     }
 
     mutating func renameSpeaker(id: SessionSpeakerID, to displayName: String) throws {

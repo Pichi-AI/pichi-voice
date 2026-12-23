@@ -441,11 +441,13 @@ struct MeetingTranscriptionView: View {
         let screen = self.screen
         let isShowingHome = if case .home = screen { true } else { false }
         return ZStack {
-            switch screen {
-            case .home:
-                self.homeList
+            // A page that begins with a meeting does not wait for the list to be built behind it.
+            if isShowingHome || self.privateState.hasShownHome {
+                FluidKeptList(isShown: isShowingHome, stamp: KeptHomeStamp(profiles: self.profileService)) { self.homeList }
+                    .onAppear { self.privateState.hasShownHome = true }
                     .transition(.move(edge: .leading).combined(with: .opacity))
-            case let .canvas(state):
+            }
+            if case let .canvas(state) = screen {
                 VStack(spacing: 0) {
                     self.meetingHeader(projection: projection, screen: screen)
                         .padding(.horizontal, FluidPageLayout.inset)
@@ -673,6 +675,18 @@ struct MeetingTranscriptionView: View {
         return isNewRecording ? .newRecording : .home
     }
 
+    /// The list behind an open meeting is renewed at once when the profile changes or its data is concealed.
+    private struct KeptHomeStamp: Equatable {
+        let revision: UUID
+        let isPrivateDataVisible: Bool
+
+        @MainActor
+        init(profiles: PrivateProfileService) {
+            self.revision = profiles.projectionRevision
+            self.isPrivateDataVisible = profiles.isPrivateDataVisible
+        }
+    }
+
     private var screen: MeetingScreen {
         MeetingScreen(route: self.route, canvasState: self.canvasState)
     }
@@ -691,11 +705,12 @@ struct MeetingTranscriptionView: View {
     }
 
     private var pageAnimation: Animation? {
-        self.reduceMotion ? nil : .timingCurve(0.22, 0.8, 0.25, 1, duration: 0.34)
+        FluidPageLayout.detailAnimation(reduceMotion: self.reduceMotion)
     }
 
     private var listedSessions: [MeetingSession] {
-        MeetingPageFocus.listed(self.historySnapshot.sessions, live: self.coordinator.activeSession, state: self.coordinator.state)
+        MeetingPageFocus.listed(self.historySnapshot.sessions, live: self.coordinator.activeSession.map(self.historySnapshot.titled),
+                                state: self.coordinator.state)
     }
 
     private var homeList: some View {
@@ -711,7 +726,7 @@ struct MeetingTranscriptionView: View {
                 isSummaryRunning: self.summaryActivity.selectionLock != nil
             ).canStartRecording,
             actions: self.homeActions,
-            canRenameSession: { self.coordinator.canRenameSession($0) },
+            canRenameSession: { self.historySnapshot.isRenaming || self.coordinator.canRenameSession($0) },
             canMutateSession: { self.coordinator.canMutateSession($0) },
             canDeleteAudio: { self.coordinator.canDeleteAudio(of: $0) },
             canRetry: self.coordinator.isQuiescent || self.coordinator.canQueueProcessing,
@@ -795,7 +810,8 @@ struct MeetingTranscriptionView: View {
             canUndoCorrection: { self.privateState.accepts(projection) && self.coordinator.canUndoCorrection(sessionID: $0) },
             isQuiescent: self.coordinator.isQuiescent && self.summaryActivity.selectionLock == nil,
             canRenameSession: {
-                self.privateState.accepts(projection) && !self.isHeldBySummary && self.coordinator.canRenameSession($0)
+                self.privateState.accepts(projection) && !self.isHeldBySummary
+                    && (self.historySnapshot.isRenaming || self.coordinator.canRenameSession($0))
             },
             canEditSession: {
                 self.privateState.accepts(projection) && self.summaryActivity.selectionLock == nil
@@ -822,6 +838,10 @@ struct MeetingTranscriptionView: View {
     }
 
     private var canvasState: MeetingTranscriptionCanvasState {
+        self.savedCanvasState.showing(self.historySnapshot.titled)
+    }
+
+    private var savedCanvasState: MeetingTranscriptionCanvasState {
         guard self.profileService.isPrivateDataVisible else { return .setup(isStarting: false, recentSession: nil) }
         // A live summary owns a frozen session even when history has not loaded yet.
         // Reopening Meet must expose its progress and cancellation despite the lock.
@@ -1413,14 +1433,17 @@ struct MeetingTranscriptionView: View {
     }
 
     private func renameMeetingSession(source: MeetingSession, to title: String) {
-        guard !self.isHeldBySummary else { return }
+        // The title is on screen from here on, wherever this meeting is shown.
+        guard !self.isHeldBySummary, let typed = self.historySnapshot.showTitle(title, for: source.id) else { return }
         self.privateState.actionErrorMessage = nil
-        self.privateState.run { stamp in
+        self.privateState.run(refused: { self.historySnapshot.dropTitle(typed) }) { stamp in
             do {
-                await self.notes.flushAndWait()
-                let saved = try await self.coordinator.renameSession(sessionID: source.id, to: title, expectedOwnership: source.profileOwnership ?? .guest)
-                guard self.privateState.accepts(stamp) else { return }
-                self.historySnapshot.applyCommitted(saved)
+                try await self.historySnapshot.saveTitle(typed) {
+                    await self.notes.flushAndWait()
+                    let saved = try await self.coordinator.renameSession(sessionID: source.id, to: title, expectedOwnership: source.profileOwnership ?? .guest)
+                    guard self.privateState.accepts(stamp) else { throw CancellationError() }
+                    return saved
+                }
             } catch {
                 guard self.privateState.accepts(stamp) else { return }
                 self.privateState.actionErrorMessage = error.localizedDescription
@@ -2039,6 +2062,18 @@ enum MeetingTranscriptionCanvasState {
     case processing(session: MeetingSession, stage: MeetingProcessingStage)
     case result(MeetingSession)
     case failed(session: MeetingSession?, message: String)
+
+    /// The same screen with its meeting as `presented` shows it.
+    func showing(_ presented: (MeetingSession) -> MeetingSession) -> Self {
+        switch self {
+        case let .setup(isStarting, session): .setup(isStarting: isStarting, recentSession: session.map(presented))
+        case let .recording(session, health, live): .recording(session: presented(session), trackHealth: health, liveTranscript: live)
+        case let .stopping(session, health, live): .stopping(session: presented(session), trackHealth: health, liveTranscript: live)
+        case let .processing(session, stage): .processing(session: presented(session), stage: stage)
+        case let .result(session): .result(presented(session))
+        case let .failed(session, message): .failed(session: session.map(presented), message: message)
+        }
+    }
 
     /// Terminal coordinator states change what history may show, so the list reloads on them.
     static func reloadsHistory(on state: MeetingCoordinatorState) -> Bool {
