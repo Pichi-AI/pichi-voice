@@ -48,7 +48,8 @@ final class PichiSettingsPageTests: XCTestCase {
         self.ordered(NSTextField.self, in: host).filter(\.isEditable)
     }
 
-    private func settingsPage(_ section: SettingsSection, dictationKeys: [HotkeyShortcut], theme: AppTheme) -> (NSWindow, NSView) {
+    private func settingsPage(_ section: SettingsSection, dictationKeys: [HotkeyShortcut], theme: AppTheme, width: CGFloat = 900,
+                              accessibilityEnabled: Bool = true, output: AudioDevice.Device? = nil) -> (NSWindow, NSView) {
         let settings = SettingsStore.shared
         let page = SettingsView(
             selectedSection: section,
@@ -59,10 +60,10 @@ final class PichiSettingsPageTests: XCTestCase {
             appear: .constant(true),
             visualizerNoiseThreshold: .constant(settings.visualizerNoiseThreshold),
             selectedInputUID: .constant(""),
-            selectedOutputUID: .constant(""),
+            selectedOutputUID: .constant(output?.uid ?? ""),
             inputDevices: .constant([]),
-            outputDevices: .constant([]),
-            accessibilityEnabled: .constant(true),
+            outputDevices: .constant(output.map { [$0] } ?? []),
+            accessibilityEnabled: .constant(accessibilityEnabled),
             primaryDictationShortcuts: .constant(dictationKeys),
             activeShortcutRecordingTarget: .constant(nil),
             shortcutRecordingMessage: .constant(nil),
@@ -86,8 +87,9 @@ final class PichiSettingsPageTests: XCTestCase {
             openApplicationsFolder: {}
         )
         .environmentObject(AppServices.shared)
-        let size = NSSize(width: 900, height: 1600)
-        let host = NSHostingView(rootView: AnyView(page.frame(width: size.width, height: size.height).appTheme(theme)))
+        let size = NSSize(width: width, height: 1600)
+        let host = NSHostingView(rootView: AnyView(page.frame(width: size.width, height: size.height)
+                .environment(\.locale, AppLocalization.locale).appTheme(theme)))
         host.frame = NSRect(origin: .zero, size: size)
         let window = ClickWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: size),
                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -119,6 +121,33 @@ final class PichiSettingsPageTests: XCTestCase {
     /// The places of the switches that were off before and are on now.
     private func turnedOn(since before: [Bool], in host: NSView) -> [Int] {
         zip(before, self.switchStates(in: host)).enumerated().filter { !$0.element.0 && $0.element.1 }.map(\.offset)
+    }
+
+    /// In the Settings window a page has 664 points. The Russian words of a button have to fit there too, and every
+    /// control ends at the right edge of its row.
+    func testControlsShowTheirWordsWholeAndEndAtTheRight() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        try await PichiInterfaceLanguageOverride.run(.russian) {
+            let button = AppLocalization.text("Open Accessibility Settings"), menu = AppLocalization.text("Output device")
+            let speakers = AudioDevice.Device(id: 0, uid: "test-speakers", name: "Speakers", hasInput: false, hasOutput: true)
+            var wholeButton: CGFloat?
+            // The first page has room to spare, so the words are whole there.
+            for width in [1200, 664] as [CGFloat] {
+                let (accessWindow, access) = self.settingsPage(.shortcuts, dictationKeys: [], theme: .light, width: width, accessibilityEnabled: false)
+                defer { self.close(accessWindow) }
+                try await self.settle(access) { !AccessibilityTree.elements(labelled: button, under: access).isEmpty }
+                let buttonFrame = AccessibilityTree.frame(of: try XCTUnwrap(AccessibilityTree.elements(labelled: button, under: access).first))
+                XCTAssertEqual(buttonFrame.width, wholeButton ?? buttonFrame.width, accuracy: 0.5, "The words of the button are cut at \(width)")
+                wholeButton = wholeButton ?? buttonFrame.width
+
+                let (audioWindow, audio) = self.settingsPage(.audio, dictationKeys: [], theme: .light, width: width, output: speakers)
+                defer { self.close(audioWindow) }
+                try await self.settle(audio) { !AccessibilityTree.elements(labelled: menu, under: audio).isEmpty }
+                let menuFrame = AccessibilityTree.frame(of: try XCTUnwrap(AccessibilityTree.elements(labelled: menu, under: audio).first))
+                XCTAssertGreaterThan(menuFrame.width, 40)
+                XCTAssertEqual(menuFrame.maxX, buttonFrame.maxX, accuracy: 1, "The menu does not end at the right edge at \(width)")
+            }
+        }
     }
 
     func testSpokenSendRevealsItsPhraseWhichTypingSavesAndItsSwitchHidesAgain() async throws {

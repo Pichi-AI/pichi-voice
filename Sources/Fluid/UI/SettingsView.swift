@@ -389,7 +389,7 @@ struct SettingsView: View {
                                 }
                             }
                             .fluidDropdownStyle()
-                            .frame(width: 240)
+                            .frame(width: 280, alignment: .trailing)
                             .disabled(self.asr.isRunning) // Disable device changes during recording
                             .onChange(of: self.selectedOutputUID) { oldUID, newUID in
                                 guard !newUID.isEmpty else { return }

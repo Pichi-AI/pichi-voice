@@ -53,7 +53,7 @@ nonisolated final class BrandPackageStore: @unchecked Sendable {
                     : ["Click **Open Settings** above", "Find **\(name)** in the microphone list", "Turn **\(name)** on to allow access"]
                 self.check(deniedSteps == expectedDenied, "Every denied microphone step must localize while preserving literal brand arguments")
                 let expectedAccess = language == "ru"
-                    ? ["Нажмите **Открыть настройки Универсального доступа** выше", "В настройках Универсального доступа нажмите кнопку **+**", "Выберите **\(name)**. При необходимости нажмите ниже **Показать в Finder**", "Нажмите **Открыть** и включите **\(name)** в списке"]
+                    ? ["Нажмите **Открыть настройки** выше", "В настройках Универсального доступа нажмите кнопку **+**", "Выберите **\(name)**. При необходимости нажмите ниже **Показать в Finder**", "Нажмите **Открыть** и включите **\(name)** в списке"]
                     : ["Click **Open Accessibility Settings** above", "In the Accessibility window, click the **+ button**", "Select **\(name)**; use **Reveal in Finder** below if needed", "Click **Open**, then turn **\(name)** on in the list"]
                 self.check(access == expectedAccess, "Every Accessibility step must localize while preserving imported names and punctuation")
                 for step in microphone + deniedSteps + access {
