@@ -230,7 +230,6 @@ final class AutomaticDictionaryCorrectionTracker {
         var textMap: DictionaryCorrectionTextMap
         var approvals: [CorrectionApproval] = []
         var repeats = DictionaryCorrectionRepeats()
-        var repeatWrites = 0 // Only grows, unlike `repeats`, which is put back after an attempt that sent nothing.
         var pendingRepeat: PendingRepeat?
     }
 
@@ -676,8 +675,8 @@ final class AutomaticDictionaryCorrectionTracker {
             allowsInsertionAtEnd: true,
             knownCanonicalTerms: self.session?.knownCanonicalTerms ?? []
         )
-        // A word written beside a name or taken away from it is no correction, but it changes the history of this place
-        // and can undo a wrong substitution of the dictionary.
+        // A word written beside a name or taken away from it is no correction, but it changes the history of this place,
+        // and taking one away can undo a wrong substitution of the dictionary.
         let edited = AutomaticDictionaryCorrectionDetector.candidate(
             before: pending.beforeValue,
             after: pending.afterValue,
@@ -942,9 +941,8 @@ final class AutomaticDictionaryCorrectionTracker {
             guard current.isValid(in: session.textMap.text) else { return nil }
             return NSRange(location: session.insertedRange.location + range.location, length: range.length)
         }
-        let waiting = session.repeats
         let next = session.repeats.next(in: session.lastValue, scope: session.insertedRange, selection: selection,
-                                        protectedRanges: protected, writes: session.repeatWrites)
+                                        protectedRanges: protected)
         self.session = session
         if let (plan, restoredSelection) = next {
             let delta = plan.text.utf16.count - session.lastValue.utf16.count
@@ -976,11 +974,11 @@ final class AutomaticDictionaryCorrectionTracker {
             } : nil
             let dispatched = DictionaryCorrectionReplacementPlan.dispatchReplacement(isCurrent: isCurrent,
                 writeSelectedText: selectedWrite, writeValue: valueWrite)
-            // A write reported as failed may have reached the field all the same, so it is not sent again.
-            if wasSent { session.repeatWrites += 1 } else { session.repeats = waiting }
-            if !dispatched { session.pendingRepeat = nil }
-            self.session = session
             guard dispatched else {
+                // A write reported as failed may have reached the field all the same, so it is not sent again.
+                if !wasSent { session.repeats.keepWaiting() }
+                session.pendingRepeat = nil
+                self.session = session
                 if selectionWasChanged, isCurrent() { _ = Self.setSelectedRange(selection, of: target) }
                 DebugLogger.shared.info("DICTIONARY_CORRECTION repeats_skipped reason=write_rejected_or_editor_changed", source: "DictionaryLearning")
                 return

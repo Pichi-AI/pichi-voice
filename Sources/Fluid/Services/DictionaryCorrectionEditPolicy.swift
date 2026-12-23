@@ -53,6 +53,11 @@ nonisolated enum DictionaryCorrectionEditPolicy {
         return self.isTerm(value) ? value : nil
     }
 
+    /// False when the user only wrote more words beside a label of the dictionary: the label itself was right.
+    static func rejects(_ label: String, replacedWith text: String) -> Bool {
+        !self.containsWords(self.feedbackIdentity(label).split(separator: " "), in: self.feedbackIdentity(text).split(separator: " "))
+    }
+
     private static func containsWords(_ words: [Substring], in text: [Substring]) -> Bool {
         var rest = words[...]
         for word in text where word == rest.first { rest.removeFirst() }
@@ -248,13 +253,18 @@ nonisolated struct DictionaryCorrectionRepeats {
     /// with a change of its own looks like a person who goes on correcting. Only a plain number ends that.
     static let maximumWrites = 20
 
+    /// Every write that was offered, sent or not: a number that only grows cannot be reset by mistake.
+    private var writes = 0
+    private var offered: Int?
     private var corrections: [(heard: String, corrected: String, sourceRange: NSRange, isWaiting: Bool)] = []
 
     /// False when the user has written this very word in another place by hand: the places are meant to differ.
     func canRepeat(_ heard: String, correctedAt sourceRange: NSRange) -> Bool {
-        !self.corrections.contains { correction in
-            NSIntersectionRange(correction.sourceRange, sourceRange).length == 0 && !DictionaryCorrectionReplacementPlan.exactTermRanges(
-                of: heard, in: correction.corrected, scope: NSRange(location: 0, length: correction.corrected.utf16.count)).isEmpty
+        let heard = heard.precomposedStringWithCanonicalMapping
+        return !self.corrections.contains { correction in
+            let written = correction.corrected.precomposedStringWithCanonicalMapping
+            return NSIntersectionRange(correction.sourceRange, sourceRange).length == 0 && !DictionaryCorrectionReplacementPlan.exactTermRanges(
+                of: heard, in: written, scope: NSRange(location: 0, length: written.utf16.count)).isEmpty
         }
     }
 
@@ -263,14 +273,15 @@ nonisolated struct DictionaryCorrectionRepeats {
     mutating func accept(heard: String, corrected: String, sourceRange: NSRange, isRepeated: Bool) {
         self.corrections.removeAll { NSIntersectionRange($0.sourceRange, sourceRange).length > 0 }
         self.corrections.append((heard, corrected, sourceRange, isRepeated && heard != corrected))
+        self.offered = nil
         if self.corrections.count > 64 { self.corrections.removeFirst() }
     }
 
     /// The next repetition to write with the selection after it, or nil when nothing is left.
     /// The user may have corrected another place since a correction was accepted, so `canRepeat` is asked here.
-    mutating func next(in text: String, scope: NSRange, selection: NSRange, protectedRanges: [NSRange],
-                       writes: Int) -> (plan: DictionaryCorrectionReplacementPlan, selection: NSRange)? {
-        guard writes < Self.maximumWrites else { return nil }
+    mutating func next(in text: String, scope: NSRange, selection: NSRange, protectedRanges: [NSRange])
+        -> (plan: DictionaryCorrectionReplacementPlan, selection: NSRange)? {
+        guard self.writes < Self.maximumWrites else { return nil }
         for index in self.corrections.indices where self.corrections[index].isWaiting {
             let (heard, corrected, sourceRange, _) = self.corrections[index]
             if self.canRepeat(heard, correctedAt: sourceRange), let first = DictionaryCorrectionReplacementPlan.unfinishedRanges(
@@ -280,11 +291,19 @@ nonisolated struct DictionaryCorrectionRepeats {
                 // Only the caret stands inside another place of the word: the correction waits for the next edit.
                 guard let restored = plan.mappedRange(selection) else { continue }
                 self.corrections[index].isWaiting = false
+                self.offered = index
+                self.writes += 1
                 return (plan, restored)
             }
             self.corrections[index].isWaiting = false
         }
         return nil
+    }
+
+    /// Nothing of the last offered repetition was sent to the field: it waits for the next edit.
+    mutating func keepWaiting() {
+        if let offered = self.offered { self.corrections[offered].isWaiting = true }
+        self.offered = nil
     }
 }
 
