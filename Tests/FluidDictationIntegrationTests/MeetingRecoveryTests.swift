@@ -10384,6 +10384,42 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertNil(completed.location)
     }
 
+    /// An app that starts a recording through the Local API can name its place: the name is saved
+    /// with the recording and the device is not asked where it is. So is the reason when Pichi ends
+    /// the recording because that app went silent.
+    func testMeetingPlaceNamedByTheCallerIsSavedWithoutALookup() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let capture = StubCaptureController()
+        let track = self.makeMicrophoneTrack(chunks: [])
+        capture.startResult = .init(tracks: [track], firstPresentationTime: nil)
+        let resolver = GatedMeetingLocationResolver()
+        defer { resolver.finishAll(with: nil) }
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture,
+            processing: StubProcessingController(), audioArbiter: StubArbiter(), settings: try self.makeLocationSettings(), locationResolver: resolver)
+        self.addTeardownBlock { @MainActor in await coordinator.shutdownForTermination() }
+        var configuration = self.makeConfiguration()
+        configuration.locationName = "Office, floor 3"
+        configuration.externalID = "42/7"
+        let session = try await coordinator.startRecording(configuration: configuration)
+        await self.drainCaptureEvents()
+        XCTAssertNil(session.expiredKeepAliveSeconds)
+        capture.stopResult = .init(tracks: [track], stoppedAt: session.startedAt.addingTimeInterval(2))
+        _ = try await coordinator.stopAndTranscribe(expiredKeepAliveSeconds: 300)
+        XCTAssertTrue(resolver.requests.isEmpty, "The caller already said where the recording is made")
+        let loaded = try await store.load(id: session.id)
+        var saved = try XCTUnwrap(loaded)
+        XCTAssertNil(saved.location)
+        XCTAssertEqual(saved.locationName, "Office, floor 3")
+        XCTAssertEqual(saved.externalID, "42/7")
+        XCTAssertEqual(saved.expiredKeepAliveSeconds, 300)
+        XCTAssertEqual(saved.savedLocationLabel(language: .english), "Office, floor 3")
+        saved.requiresEncryptedPersistence = true
+        saved.profileOwnership = nil
+        XCTAssertNil(saved.savedLocationLabel(language: .english), "A concealed recording does not show its place")
+    }
+
     func testDisablingMeetingLocationCancelsAndRejectsPendingLookup() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }

@@ -1518,7 +1518,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     @discardableResult
-    func stopAndTranscribe() async throws -> MeetingSession {
+    func stopAndTranscribe(expiredKeepAliveSeconds: Int? = nil) async throws -> MeetingSession {
         // Close metadata publication before Stop takes any full session snapshot.
         self.locationTask?.cancel()
         if let stopTask = self.stopTask { return try await stopTask.value }
@@ -1532,6 +1532,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             guard [.preparing, .recording, .recordingDegraded, .stopping].contains(session.state),
                   let generation = self.operationGeneration
             else { throw MeetingCoordinatorError.activityInProgress }
+            // Before the stop takes its snapshot, so the reason is saved with the end it explains.
+            if let expiredKeepAliveSeconds { self.activeSession?.expiredKeepAliveSeconds = expiredKeepAliveSeconds }
 
             let task = Task { @MainActor [weak self] () throws -> MeetingSession in
                 guard let self else { throw MeetingCoordinatorError.noActiveMeeting }
@@ -4327,7 +4329,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// Optional metadata uses the existing authoritative snapshot and save queue. It never
     /// owns audio, blocks admission, changes a custom title or publishes after Stop.
     private func beginLocationCapture(for session: MeetingSession, generation: UUID) {
-        guard session.mode == .inRoom, self.settings.meetingLocationEnabled,
+        guard session.mode == .inRoom, session.locationName == nil, self.settings.meetingLocationEnabled,
               let resolver = self.locationResolver else { return }
         // Session creation precedes native/model startup and can be much earlier than
         // actual capture. Freshness is measured from this newly admitted location request.

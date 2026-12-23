@@ -14,6 +14,8 @@ Before expensive jobs, inspect CPU, memory pressure and existing ownership once.
 
 Physical devices, foreground UI, microphones and audio routing each require one explicit owner. Parallel simulator work requires distinct owned devices and output paths. Age, an idle process or a directory name does not establish ownership. Coordinate ambiguous resources first.
 
+A physical test device carries one installed app per product. Update that app in place, with the same bundle identifier and a higher build number, normally through TestFlight, so its recordings and settings stay. Do not install a second bundle identifier for a test or API variant: recordings end up scattered between the variants, and two apps that declare the `pichivoice` scheme compete for one link. If another variant already holds recordings, move them into the main app and verify them there before removing it. The audio of a completed recording is deleted 7 days after it ends unless Keep recordings says otherwise, so change that setting before old recordings arrive.
+
 ## Bounded implementation and review
 
 Before expensive validation, identify acceptance behavior, changed contracts, selected checks and the slowest dependency. Aim for a small usable increment; say early if compilation dominates. Reassess scope when progress exceeds the estimate instead of quietly adding a regression campaign.
