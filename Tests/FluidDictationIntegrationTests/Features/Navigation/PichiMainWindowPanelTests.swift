@@ -60,7 +60,7 @@ final class PichiMainWindowPanelTests: XCTestCase {
         let actions = MeetingHomeActions(
             openMeeting: { _ in }, startRecording: {}, retry: { _ in }, revealAudio: { _ in }, exportAudio: { _ in },
             exportTranscript: { _, _ in }, requestAudioDeletion: { _ in }, requestDeletion: { _ in }, rename: { _, _ in },
-            recordAgain: { _ in }, openIntegrations: {}, openSettings: {}
+            recordAgain: { _ in }, openIntegrations: {}
         )
         let transcript = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Review", state: .completed))
         for scheme in [ColorScheme.light, .dark] {

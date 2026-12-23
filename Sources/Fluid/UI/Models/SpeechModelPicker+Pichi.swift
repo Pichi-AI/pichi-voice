@@ -18,10 +18,7 @@ struct SpeechModelPichiFacts: View {
             FluidFactRow(label: "Runs on", value: AppLocalization.text(execution.backend.label))
                 .help("The configured execution device is not a live utilization measurement.")
             if let reason = execution.fallbackReason {
-                Label(AppLocalization.text(reason), systemImage: "exclamationmark.triangle.fill")
-                    .fluidText(.label)
-                    .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
-                    .fixedSize(horizontal: false, vertical: true)
+                FluidWarningLabel(reason)
                     .padding(.bottom, self.theme.metrics.spacing.sm)
             }
         }

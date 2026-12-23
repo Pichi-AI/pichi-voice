@@ -284,7 +284,7 @@ struct CommandModeView: View {
                     } label: {
                         Label("Latest", systemImage: "arrow.down")
                     }
-                    .fluidGlassAction()
+                    .fluidAction()
                     .padding(.bottom, 8)
                 }
             }
@@ -401,7 +401,7 @@ struct CommandModeView: View {
                     Button("Cancel") {
                         guard self.service.pendingCommand?.id == pending.id, !self.service.isProcessing else { return }
                         self.service.cancelPendingCommand()
-                    }.fluidGlassAction(quiet: true)
+                    }.fluidAction()
                     Button {
                         Task {
                             guard self.service.pendingCommand?.id == pending.id, !self.service.isProcessing else { return }
@@ -410,7 +410,7 @@ struct CommandModeView: View {
                     } label: {
                         Label("Run command", systemImage: "play.fill")
                     }
-                    .fluidGlassAction(prominent: true)
+                    .fluidAction(.primary)
                 }
             }
         }
@@ -488,10 +488,8 @@ struct CommandModeView: View {
                 self.setAttachment(nil)
             } label: {
                 Image(systemName: "xmark.circle.fill")
-                    .font(.fluidSystem(size: 16))
-                    .foregroundStyle(self.theme.palette.secondaryText)
             }
-            .fluidGlassAction(circular: true, quiet: true)
+            .fluidAction(size: .icon, quiet: true)
             .help("Remove image")
             .accessibilityLabel("Remove image")
             if self.selectedModelDoesAcceptImages == false {
@@ -526,21 +524,16 @@ struct CommandModeView: View {
                 HStack(spacing: 8) {
                     Button(action: self.chooseImage) {
                         Image(systemName: "paperclip")
-                            .font(.fluidSystem(size: 18))
-                            .frame(width: 24, height: 24)
-                            .foregroundStyle(self.theme.palette.secondaryText)
                     }
-                    .fluidGlassAction(circular: true, quiet: true)
+                    .fluidAction(size: .icon, quiet: true)
                     .disabled(self.attachmentBlockingReason != nil || self.ownsASRRecording)
                     .help(self.attachmentBlockingReason ?? AppLocalization.text("Attach an image, or drop one here"))
                     .accessibilityLabel("Attach image")
                     Button(action: self.toggleRecording) {
                         Image(systemName: self.ownsASRRecording ? "mic.fill" : "mic")
-                            .font(.fluidSystem(size: 20))
-                            .frame(width: 24, height: 24)
-                            .foregroundStyle(self.ownsASRRecording ? self.theme.palette.readableText(.red) : self.theme.palette.secondaryText)
+                            .foregroundStyle(self.ownsASRRecording ? self.theme.look.destructive : self.theme.palette.secondaryText)
                     }
-                    .fluidGlassAction(circular: true, quiet: true)
+                    .fluidAction(size: .icon, quiet: true)
                     .disabled(self.isSubmissionPending || self.service.isProcessing || self.service.pendingCommand != nil || self.isASRStartPending || self.isASRStopPending || (self.asr.isRunning && !self.ownsASRRecording))
                     .help(AppLocalization.text(self.ownsASRRecording ? "Stop recording and send" : "Speak a command"))
                     .accessibilityLabel(AppLocalization.text(self.ownsASRRecording ? "Stop recording and send" : "Speak a command"))
@@ -548,10 +541,8 @@ struct CommandModeView: View {
                         if self.ownsASRRecording { self.toggleRecording() } else { self.submitCommand() }
                     } label: {
                         Image(systemName: self.ownsASRRecording ? "stop.fill" : "arrow.up")
-                            .font(.fluidSystem(size: 17, weight: .semibold))
-                            .frame(width: 24, height: 24)
                     }
-                    .fluidGlassAction(prominent: true, circular: true, tone: self.theme.palette.primaryText)
+                    .fluidAction(.primary, size: .icon)
                     .disabled(self.ownsASRRecording ? self.isASRStopPending : !self.canSubmitCommand)
                     .help(AppLocalization.text(self.ownsASRRecording ? "Stop recording and send" : "Send message"))
                     .accessibilityLabel(AppLocalization.text(self.ownsASRRecording ? "Stop recording and send" : "Send message"))

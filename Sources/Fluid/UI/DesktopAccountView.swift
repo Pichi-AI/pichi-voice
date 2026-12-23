@@ -44,10 +44,7 @@ struct DesktopAccountView: View {
             }
 
             if let error = self.visibleError {
-                Label(AppLocalization.text("account.error.\(error.rawValue)"), systemImage: "exclamationmark.circle")
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
-                    .fixedSize(horizontal: false, vertical: true)
+                FluidWarningLabel(AppLocalization.text("account.error.\(error.rawValue)"))
                     .accessibilityIdentifier("account.error")
             }
 

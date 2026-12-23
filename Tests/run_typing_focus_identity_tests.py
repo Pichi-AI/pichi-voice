@@ -247,7 +247,7 @@ if not args.rewrite_reference:
     callbacks['accept']=block(view,'                                Button("Replace Original") {')
     callbacks['escape']=block(view,'        .onExitCommand {')
     callbacks['disappear']=block(view,'        .onDisappear {')
-    close_marker='Button(action: { self.cancelAcceptance(closeAfterJoining: true) })'
+    close_marker='FluidCloseButton(title: "Close Edit Mode") { self.cancelAcceptance(closeAfterJoining: true) }'
     assert view.count(close_marker)==1
     callbacks['close']='{ self.cancelAcceptance(closeAfterJoining: true) }'
     wrappers=[]

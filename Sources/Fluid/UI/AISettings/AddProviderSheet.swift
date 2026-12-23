@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct AddProviderSheet<Logo: View>: View {
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.fluidPopupClose) private var dismiss
     @Environment(\.theme) private var theme
     @ObservedObject var viewModel: AIEnhancementSettingsViewModel
     @ViewBuilder let logo: (String, String) -> Logo
@@ -45,10 +45,9 @@ struct AddProviderSheet<Logo: View>: View {
             }
         }
         .padding(self.theme.metrics.spacing.xxl)
-        .frame(width: 720, height: 650)
-        .background(self.theme.look.sheet)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .disabled(self.isSubmitting || self.viewModel.isSavingProviderCredentials)
-        .interactiveDismissDisabled(self.isSubmitting || self.viewModel.isSavingProviderCredentials)
+        .fluidPopupDismissDisabled(self.isSubmitting || self.viewModel.isSavingProviderCredentials)
         .onChange(of: self.draft.connectionIdentity) { _, _ in
             self.cancelModelFetch()
             self.modelFetchError = nil
@@ -194,16 +193,15 @@ struct AddProviderSheet<Logo: View>: View {
                                     Image(systemName: "arrow.clockwise")
                                 }
                             }
-                            .fluidToolbarIcon()
                         }
-                        .buttonStyle(FluidHoverIconButtonStyle())
+                        .fluidAction(size: .icon, quiet: true)
                         .disabled(!self.draft.isValid || self.modelFetchID != nil)
                         .help("Load models from this provider")
                         .accessibilityLabel("Load models")
                         Button { self.showingManualModel.toggle() } label: {
-                            Image(systemName: "plus").fluidToolbarIcon()
+                            Image(systemName: "plus")
                         }
-                        .buttonStyle(FluidHoverIconButtonStyle())
+                        .fluidAction(size: .icon, quiet: true)
                         .help("Enter a model ID manually")
                         .accessibilityLabel("Enter model ID manually")
                     }

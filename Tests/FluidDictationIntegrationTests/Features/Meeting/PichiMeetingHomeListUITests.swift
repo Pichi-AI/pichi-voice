@@ -39,7 +39,7 @@ final class PichiMeetingHomeListUITests: XCTestCase {
             retry: { recorder.retried.append($0) }, revealAudio: { _ in }, exportAudio: { _ in }, exportTranscript: { _, _ in },
             requestAudioDeletion: { _ in }, requestDeletion: { _ in },
             rename: { recorder.renamed.append(($0, $1)) }, recordAgain: { recorder.recordedAgain.append($0.id) },
-            openIntegrations: {}, openSettings: {}
+            openIntegrations: {}
         )
     }
 

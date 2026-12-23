@@ -27,12 +27,8 @@ struct ReleaseHighlightsView: View {
                     }
                 }
                 Spacer()
-                Button { self.onClose(nil) } label: {
-                    Image(systemName: "xmark")
-                }
-                .fluidGlassAction(circular: true, quiet: true)
-                .accessibilityLabel(AppLocalization.text("Close what’s new"))
-                .help(AppLocalization.text("Close (Esc)"))
+                FluidCloseButton(title: "Close what’s new") { self.onClose(nil) }
+                    .help(AppLocalization.text("Close (Esc)"))
             }
             HStack(alignment: .top, spacing: 18) {
                 ForEach(self.content.features(for: self.locale)) { feature in
@@ -47,8 +43,6 @@ struct ReleaseHighlightsView: View {
         }
         .padding(self.theme.metrics.spacing.xl)
         .frame(width: AppTheme.Look.releaseHighlightsWidth)
-        .background(self.theme.look.sheet)
-        .onExitCommand { self.onClose(nil) }
     }
 
     private func feature(_ feature: ReleaseHighlightsContent.Feature) -> some View {
@@ -85,7 +79,7 @@ struct ReleaseHighlightsView: View {
             if let destination = feature.destination, !feature.action.isEmpty {
                 FluidGlassControlGroup {
                     Button(AppLocalization.text(feature.action), systemImage: "arrow.right") { self.onClose(destination) }
-                        .fluidGlassAction(prominent: true)
+                        .fluidAction()
                         .disabled(!self.canExplore)
                 }
             }

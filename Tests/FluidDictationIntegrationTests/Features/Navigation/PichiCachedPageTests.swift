@@ -25,7 +25,11 @@ final class PichiCachedPageTests: XCTestCase {
     }
 
     private final class PopupState: ObservableObject {
+        struct Question: Identifiable { let id = UUID() }
+
         @Published var isPresented = false
+        @Published var question: Question?
+        var dismissals = 0
     }
 
     /// A page that opens a pop-up the way the main window opens Settings.
@@ -35,8 +39,23 @@ final class PichiCachedPageTests: XCTestCase {
         let recorder: Recorder
 
         var body: some View {
-            Color.clear.pichiPopup(isPresented: self.$state.isPresented, profiles: self.profiles) {
+            Color.clear.fluidPopup(isPresented: self.$state.isPresented, profiles: self.profiles,
+                                   onDismiss: { self.state.dismissals += 1 }) {
                 EnvironmentProbe(recorder: self.recorder)
+            }
+        }
+    }
+
+    /// A page that asks a short question about one item, in a pop-up as big as its content.
+    private struct QuestionPage: View {
+        @ObservedObject var state: PopupState
+        let profiles: PrivateProfileService
+        let recorder: Recorder
+
+        var body: some View {
+            Color.clear.fluidPopup(item: self.$state.question, size: .fitted, profiles: self.profiles,
+                                   onDismiss: { self.state.dismissals += 1 }) { _ in
+                EnvironmentProbe(recorder: self.recorder).frame(width: 320, height: 120)
             }
         }
     }
@@ -262,6 +281,7 @@ final class PichiCachedPageTests: XCTestCase {
                 XCTAssertEqual(window.childWindows ?? [], [], "A concealed profile closes the window that shows its settings")
                 XCTAssertFalse(popup.isVisible)
                 XCTAssertTrue(state.isPresented, "The page still wants its pop-up")
+                XCTAssertEqual(state.dismissals, 0, "Nobody dismissed it")
 
                 try await profile.reveal()
                 try await self.settle(view) { window.childWindows?.isEmpty == false }
@@ -270,6 +290,46 @@ final class PichiCachedPageTests: XCTestCase {
                 state.isPresented = false
                 try await self.settle(view) { window.childWindows?.isEmpty != false }
                 XCTAssertEqual(window.childWindows ?? [], [])
+                XCTAssertEqual(state.dismissals, 1, "Closing it is reported once")
+            }
+        }
+    }
+
+    /// A question about an item, such as the name of a speaker, holds private data just like Settings does.
+    func testAQuestionAboutAnItemFollowsTheLanguageAndClosesWhileTheProfileIsConcealed() async throws {
+        try await self.withTemporaryGuestProfile {
+            try await self.withInterfaceLanguage(.russian) {
+                let profile = try ConcealableProfile()
+                let recorder = Recorder()
+                let state = PopupState()
+                let view = NSHostingView(rootView: QuestionPage(state: state, profiles: profile.service, recorder: recorder))
+                let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: FluidPopupLayout.minimumWindowContentSize),
+                                      styleMask: [.borderless], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.contentView = view
+                defer { window.close() }
+
+                let question = PopupState.Question()
+                state.question = question
+                try await self.settle(view) { recorder.enabled.last == true && window.childWindows?.isEmpty == false }
+                let popup = try XCTUnwrap(window.childWindows?.first)
+                XCTAssertEqual(recorder.locales.last, PichiInterfaceLanguage.russian.locale.identifier)
+                XCTAssertLessThan(popup.frame.width, FluidPopupLayout.minimumWindowContentSize.width / 2, "It is as big as its content")
+
+                await profile.conceal()
+                try await self.settle(view) { window.childWindows?.isEmpty != false }
+                XCTAssertEqual(window.childWindows ?? [], [])
+                XCTAssertEqual(state.question?.id, question.id, "The question waits for its profile")
+                XCTAssertEqual(state.dismissals, 0)
+
+                try await profile.reveal()
+                try await self.settle(view) { window.childWindows?.isEmpty == false }
+                XCTAssertEqual(window.childWindows?.count, 1)
+
+                state.question = nil
+                try await self.settle(view) { window.childWindows?.isEmpty != false }
+                XCTAssertEqual(window.childWindows ?? [], [])
+                XCTAssertEqual(state.dismissals, 1)
             }
         }
     }

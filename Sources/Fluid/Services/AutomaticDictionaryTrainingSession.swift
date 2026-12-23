@@ -6,6 +6,7 @@ import Foundation
 final class AutomaticDictionaryTrainingSession: ObservableObject {
     enum Screen: Equatable {
         case choice
+        case options
         case training
         case success
     }
@@ -231,8 +232,16 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
         self.onOpenDictionary?()
     }
 
+    func showOptions() {
+        guard self.isProfileVisible, !self.isCancelled, self.screen == .choice, self.capturePhase == .idle else { return }
+        self.onInteraction?()
+        self.statusMessage = ""
+        self.hasError = false
+        self.screen = .options
+    }
+
     func returnToChoice() {
-        guard self.screen == .training, self.capturePhase == .idle else { return }
+        guard self.screen == .training || self.screen == .options, self.capturePhase == .idle else { return }
         self.onInteraction?()
         self.isAutomaticCaptureEnabled = false
         self.screen = .choice

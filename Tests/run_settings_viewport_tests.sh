@@ -91,7 +91,7 @@ xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     Sources/Fluid/Branding/BrandLook.swift Sources/Fluid/Branding/BrandCopyText.swift \
     Sources/Fluid/Theme/FluidTypography.swift \
     Sources/Fluid/Theme/AppTheme.swift Sources/Fluid/Theme/AppThemeLook.swift "$task_test_dir/ThemeEnvironment.swift" \
-    Sources/Fluid/Theme/Components/FluidOutlinedButtonStyle.swift Sources/Fluid/Theme/NativeButtonStyles.swift \
+    Sources/Fluid/Theme/Components/FluidButton.swift Sources/Fluid/Theme/Components/FluidSwitch.swift \
     Sources/Fluid/Theme/Components/FluidDropdown.swift Sources/Fluid/Theme/Components/FluidGlassControls.swift \
     Sources/Fluid/Theme/Components/FluidLookControls.swift Sources/Fluid/Theme/Components/FluidListControls.swift \
     Sources/Fluid/Theme/Components/FluidSettingsControls.swift Sources/Fluid/Theme/Components/FluidPopupLayout.swift \

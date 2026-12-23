@@ -711,7 +711,7 @@ extension ExternalDictationHistoryCorrectionTests {
                 profiles: { [] }, entries: { [entry] }, textRejections: textRejections, enabled: { true })
             let priorEntries = SettingsStore.shared.customDictionaryEntries
             let original = try XCTUnwrap(history.entries.first)
-            let controller = NSHostingController(rootView: HistoryTextComparisonView(entry: original, copy: { _ in }, historyStore: history, rejectionService: service).appTheme(.dark))
+            let controller = NSHostingController(rootView: HistoryTextComparisonView(entry: original, copy: { _ in true }, historyStore: history, rejectionService: service).appTheme(.dark))
             let window = NSWindow(contentViewController: controller)
             window.isReleasedWhenClosed = false
             window.setContentSize(NSSize(width: 800, height: 640))
@@ -793,7 +793,7 @@ private struct NativeDictionaryHistoryFixture: View {
     var body: some View {
         ScrollView {
             if let entry = self.history.entries.first(where: { $0.id == self.entryID }) {
-                HistoryTextComparisonView(entry: entry, copy: { _ in }, historyStore: self.history, rejectionService: self.service)
+                HistoryTextComparisonView(entry: entry, copy: { _ in true }, historyStore: self.history, rejectionService: self.service)
                     .padding(24)
             }
         }.background(self.theme.palette.contentBackground)

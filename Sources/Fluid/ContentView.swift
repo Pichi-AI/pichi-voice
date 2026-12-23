@@ -310,7 +310,6 @@ struct ContentView: View {
     @StateObject private var dictionaryTrainingWindow = DictionaryTrainingWindowReference()
     @State private var appSearchExpanded: Set<AppSearchKind> = []
 
-    @FocusState private var isSettingsSearchFocused: Bool
     @State private var playgroundUsed: Bool = SettingsStore.shared.playgroundUsed
     @State private var showsFluidIntelligenceDemo = false
     @State private var showsReleaseHighlights = false
@@ -507,13 +506,11 @@ struct ContentView: View {
                             }
                         }
                     }
-                    .pichiPopup(isPresented: Binding(
+                    .fluidPopup(isPresented: Binding(
                         get: { self.settingsNavigation.isPresented },
                         set: { presented in if !presented, self.settingsNavigation.isPresented { self.closeSettings() } }
                     ), dismissesOnOutsideClick: self.activeShortcutRecordingTarget == nil) {
                         self.settingsPopup
-                            // Pichi: the window root's brand tint, as `AdaptiveAppTheme` applies it.
-                            .tint(self.theme.palette.accent)
                             .environmentObject(self.appServices)
                             .environmentObject(self.menuBarManager)
                             .environmentObject(self.mouseTracker)
@@ -559,9 +556,6 @@ struct ContentView: View {
             .onReceive(NotificationCenter.default.publisher(for: PrivateProfileService.willConceal)) { _ in
                 self.dictionaryWordTrainingRequest = nil
                 self.playingYear = nil
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .openScreenContextSettings)) { _ in
-                self.openSettings(.experimental)
             }
             .onReceive(NotificationCenter.default.publisher(for: .fluidMeetEnabledChanged)) { _ in
                 if self.settings.fluidMeetEnabled, self.appServices.isUIReady {
@@ -613,7 +607,7 @@ struct ContentView: View {
                     }
                 }
             ))
-            .sheet(isPresented: self.$showsFluidIntelligenceDemo) {
+            .fluidPopup(isPresented: self.$showsFluidIntelligenceDemo) {
                 FluidIntelligenceDemoView(
                     asr: self.asr,
                     onStart: { _ = self.startRecording() },
@@ -628,6 +622,8 @@ struct ContentView: View {
                     }
                 )
             }
+            // Pop-ups attached out here count toward the window's minimum size too.
+            .environment(\.fluidPopupPresence, self.popupPresence)
             .alert(
                 AppLocalization.text(self.asr.errorTitle),
                 isPresented: Binding(
@@ -2008,19 +2004,10 @@ struct ContentView: View {
                         .foregroundStyle(self.theme.look.text)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 0)
-                    Button {
-                        self.closeSettings()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.fluidSystem(size: 12, weight: .semibold))
-                            .frame(width: 22, height: 22)
-                    }
-                    .buttonStyle(FluidHoverIconButtonStyle())
-                    .focusable(false)
-                    // Escape belongs to shortcut recording while a shortcut is being captured.
-                    .keyboardShortcut(self.activeShortcutRecordingTarget == nil ? .cancelAction : nil)
-                    .help("Close Settings")
-                    .accessibilityLabel("Close Settings")
+                    FluidCloseButton(title: "Close Settings") { self.closeSettings() }
+                        .focusable(false)
+                        // Escape belongs to shortcut recording while a shortcut is being captured.
+                        .keyboardShortcut(self.activeShortcutRecordingTarget == nil ? .cancelAction : nil)
                 }
                 // Same column as the page below: the title lines up with the cards' leading edge and
                 // the close button with their trailing edge, at every popup width.
@@ -2141,85 +2128,6 @@ struct ContentView: View {
         )
     }
 
-    // MARK: - Microphone Permission View (Kept inline for RecordingView)
-
-    private var microphonePermissionView: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                // Status indicator
-                Circle()
-                    .fill(self.asr.micStatus == .authorized ? self.theme.palette.success : self.theme.palette.warning)
-                    .frame(width: 10, height: 10)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(self.labelFor(status: self.asr.micStatus))
-                        .fontWeight(.medium)
-                        .foregroundStyle(self.asr.micStatus == .authorized ? self.theme.palette.primaryText : self.theme.palette.warning)
-
-                    if self.asr.micStatus != .authorized {
-                        Text("Microphone access is required for voice recording")
-                            .font(self.theme.typography.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer()
-
-                self.microphoneActionButton
-            }
-
-            // Step-by-step instructions when microphone is not authorized
-            if self.asr.micStatus != .authorized {
-                self.microphoneInstructionsView
-            }
-        }
-    }
-
-    /// Drawn inside the sidebar rather than as a toolbar item, so no macOS version can
-    /// wrap it in its own glass capsule. Sits up in the title bar band, just right of the
-    /// traffic lights, well clear of the detail toolbar's glass group.
-    /// Same height, font and corner as the section rows below it, so it reads as part of the list.
-    private var settingsSearchRow: some View {
-        HStack(spacing: self.theme.metrics.spacing.sm) {
-            Image(systemName: "magnifyingglass")
-                .font(.fluidSystem(size: 13, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 16, height: 16)
-            TextField("Search Settings", text: Binding(
-                get: { self.settingsSearchQuery },
-                set: { self.updateSettingsSearchQuery($0) }
-            ))
-            .textFieldStyle(.plain)
-            .font(self.theme.typography.sidebarItem)
-            .focused(self.$isSettingsSearchFocused)
-            if !self.settingsSearchQuery.isEmpty {
-                Button {
-                    self.updateSettingsSearchQuery("")
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.fluidSystem(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.primary.opacity(self.isSettingsSearchFocused ? 0.10 : 0.06))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(self.theme.palette.accent.opacity(self.isSettingsSearchFocused ? 0.5 : 0), lineWidth: 1)
-        )
-        .animation(.easeOut(duration: 0.12), value: self.isSettingsSearchFocused)
-        .onChange(of: self.settingsNavigation.isPresented) { _, presented in
-            if !presented { self.isSettingsSearchFocused = false }
-        }
-        .accessibilityLabel("Search Settings")
-    }
-
     private func toggleSidebar() {
         withAnimation(self.accessibilityReduceMotion ? nil : MainSidebarLayout.transition) {
             self.isSidebarCollapsed.toggle()
@@ -2276,79 +2184,8 @@ struct ContentView: View {
     private var hasPageToolbarActions: Bool {
         guard !self.settingsNavigation.isPresented else { return false }
         return switch self.selectedSidebarItem ?? .welcome {
-        case .models, .stats, .commandMode, .customDictionary, .changelog: true
+        case .models, .meetingTranscription, .stats, .commandMode, .customDictionary, .changelog: true
         default: false
-        }
-    }
-
-    private var microphoneActionButton: some View {
-        Group {
-            if self.asr.micStatus == .notDetermined {
-                Button {
-                    self.asr.requestMicAccess()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "mic.fill")
-                        Text("Grant Access")
-                            .fontWeight(.medium)
-                    }
-                }
-                .buttonStyle(GlassButtonStyle())
-
-            } else if self.asr.micStatus == .denied {
-                Button {
-                    self.asr.openSystemSettingsForMic()
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "gear")
-                        Text("Open Settings")
-                            .fontWeight(.medium)
-                    }
-                }
-                .buttonStyle(GlassButtonStyle())
-            }
-        }
-    }
-
-    private var microphoneInstructionsView: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Image(systemName: "info.circle.fill")
-                    .foregroundStyle(self.theme.palette.accent)
-                    .font(self.theme.typography.caption)
-                Text("How to enable microphone access:")
-                    .font(self.theme.typography.caption)
-                    .fontWeight(.medium)
-                    .foregroundStyle(.secondary)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                if self.asr.micStatus == .notDetermined {
-                    self.instructionStep(number: "1", text: "Click **Grant Access** above")
-                    self.instructionStep(number: "2", text: "Choose **Allow** in the system dialog")
-                } else if self.asr.micStatus == .denied {
-                    self.instructionStep(number: "1", text: "Click **Open Settings** above")
-                    self.instructionStep(number: "2", text: AppBrand.text("Find **FluidVoice** in the microphone list"))
-                    self.instructionStep(number: "3", text: AppBrand.text("Toggle **FluidVoice ON** to allow access"))
-                }
-            }
-            .padding(.leading, 4)
-        }
-        .padding(12)
-        .background(self.theme.palette.accent.opacity(0.12))
-        .cornerRadius(8)
-    }
-
-    private func instructionStep(number: String, text: String) -> some View {
-        HStack(spacing: 8) {
-            Text(number + ".")
-                .font(self.theme.typography.captionSmall)
-                .foregroundStyle(self.theme.palette.accent)
-                .fontWeight(.semibold)
-                .frame(width: 16)
-            Text(text)
-                .font(self.theme.typography.caption)
-                .foregroundStyle(.primary)
         }
     }
 
@@ -2401,14 +2238,6 @@ struct ContentView: View {
                 openApplicationsFolder: self.openApplicationsFolder
             )
         }
-    }
-
-    private var recordingView: some View {
-        RecordingView(
-            appear: self.$appear,
-            stopAndProcessTranscription: { await self.stopAndProcessTranscription() },
-            startRecording: { _ = self.startRecording() }
-        )
     }
 
     private var commandModeView: some View {
@@ -6530,16 +6359,6 @@ extension ContentView {
         self.asr.showError = true
     }
 
-    func labelFor(status: AVAuthorizationStatus) -> String {
-        switch status {
-        case .authorized: return "Microphone: Authorized"
-        case .denied: return "Microphone: Denied"
-        case .restricted: return "Microphone: Restricted"
-        case .notDetermined: return "Microphone: Not Determined"
-        @unknown default: return "Microphone: Unknown"
-        }
-    }
-
     func checkAccessibilityPermissions() -> Bool {
         return AXIsProcessTrusted()
     }
@@ -6946,19 +6765,8 @@ private struct AccessibilitySettingsFloatingGuideView: View {
 
                 Spacer()
 
-                Button {
-                    self.onClose()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.fluidSystem(size: 11, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.58))
-                        .frame(width: 26, height: 26)
-                        .background(Circle().fill(Color.white.opacity(0.075)))
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .focusable(false)
-                .help("Close guide")
+                FluidCloseButton(title: "Close guide") { self.onClose() }
+                    .focusable(false)
             }
 
             HStack(spacing: 12) {
@@ -6966,13 +6774,8 @@ private struct AccessibilitySettingsFloatingGuideView: View {
                     self.onReturnToApp()
                 } label: {
                     Image(systemName: "chevron.left")
-                        .font(.fluidSystem(size: 15, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.72))
-                        .frame(width: 34, height: 34)
-                        .background(Circle().fill(Color.white.opacity(0.075)))
-                        .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .fluidAction(size: .icon, quiet: true)
                 .focusable(false)
                 .help("Return to \(self.appName)")
 
@@ -7265,15 +7068,3 @@ private struct TodayStatsToolbarButton: View {
 }
 
 // MARK: - Card Animation Modifier
-
-struct CardAppearAnimation: ViewModifier {
-    let delay: Double
-    @Binding var appear: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .scaleEffect(self.appear ? 1.0 : 0.96)
-            .opacity(self.appear ? 1.0 : 0)
-            .animation(.spring(response: 0.8, dampingFraction: 0.75, blendDuration: 0.2).delay(self.delay), value: self.appear)
-    }
-}

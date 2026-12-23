@@ -4,7 +4,7 @@ import SwiftUI
 struct HistoryTextComparisonView: View {
     @Environment(\.theme) private var theme
     let entry: TranscriptionHistoryEntry
-    let copy: (String) -> Void
+    let copy: (String) -> Bool
     var historyStore: TranscriptionHistoryStore? = nil
     var rejectionService: DictionaryRejectionService? = nil
     @State private var showChanges = true
@@ -129,7 +129,7 @@ struct HistoryTextComparisonView: View {
         VStack(alignment: .leading, spacing: 0) {
             FluidGroupHeader(title: title) {
                 self.enhancementBadge(isOriginal: isOriginal)
-                self.copyButton(content, isOriginal: isOriginal)
+                FluidCopyButton(help: isOriginal ? "Copy raw text" : "Copy final text", quiet: true) { self.copy(content) }
             }
             FluidSettingsGroup {
                 FluidSettingsBlock {
@@ -213,8 +213,7 @@ struct HistoryTextComparisonView: View {
 
     @ViewBuilder private var inlineStatus: some View {
         if let error = self.inlineError {
-            Text(AppLocalization.text(error)).font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
+            FluidWarningLabel(error)
         } else if self.savedInlineCorrection?.entryID == self.entry.id {
             HStack(spacing: 8) {
                 Label(AppLocalization.text(self.isPreparingPronunciation ? "Preparing pronunciation sample…" : "Correction saved"), systemImage: "checkmark.circle")
@@ -266,14 +265,6 @@ struct HistoryTextComparisonView: View {
         if isOriginal ? self.entry.correctedRawText != nil : (self.entry.wasAIProcessed || self.entry.originalProcessedText != nil) {
             FluidChip(text: (isOriginal || self.entry.originalProcessedText != nil) ? "Edited by you" : "AI enhanced")
         }
-    }
-
-    private func copyButton(_ content: String, isOriginal: Bool) -> some View {
-        Button { self.copy(content) } label: { Image(systemName: "doc.on.doc") }
-            .fluidGlassAction(circular: true, quiet: true)
-            .help(AppLocalization.text(isOriginal ? "Copy raw text" : "Copy final text"))
-            .accessibilityLabel(AppLocalization.text(isOriginal ? "Copy raw text" : "Copy final text"))
-            .fixedSize()
     }
 
     private func attributedText(_ content: String, isOriginal: Bool) -> NSAttributedString {
@@ -512,16 +503,14 @@ private struct HistoryDictionaryCorrectionSheet: View {
             Text("Correct word in dictionary").font(self.theme.typography.sectionTitle)
             Text(self.selection.heardText).font(self.theme.typography.body)
                 .foregroundStyle(self.theme.palette.secondaryText)
-            TextField("Correct spelling", text: self.$corrected)
-                .textFieldStyle(.roundedBorder).font(self.theme.typography.body)
+            FluidTextField("Correct spelling", text: self.$corrected)
                 .focused(self.$spellingFocused)
                 .onSubmit(self.continueToDictionary)
             Text("Record pronunciation examples in the dictionary. The history text stays unchanged.")
                 .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             if let error = self.error {
-                Text(AppLocalization.text(error)).font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
+                FluidWarningLabel(error)
             }
             HStack {
                 Spacer()

@@ -230,7 +230,7 @@ struct ChangelogReleaseCard: View {
                             Image(systemName: "arrow.up.right")
                                 .font(.fluidSystem(size: 12, weight: .semibold))
                         }
-                        .fluidGlassAction(circular: true, quiet: true)
+                        .fluidAction(size: .icon, quiet: true)
                         .help("Open this release on GitHub")
                         .accessibilityLabel("Open this release on GitHub")
                     }

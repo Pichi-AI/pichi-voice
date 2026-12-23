@@ -112,8 +112,6 @@ struct OnboardingFlowView: View {
     @State private var hoveredLanguageID: String?
     @State private var hoveredModelRouteID: String?
     @State private var hoveredModelInfoRouteID: String?
-    @State private var hoveredModelActionButtonID: String?
-    @State private var hoveredPermissionButtonID: String?
     @State private var onboardingInputDevices: [AudioDevice.Device] = []
     @State private var selectedOnboardingInputUID = ""
     @State private var previewedOnboardingInputUID: String?
@@ -127,7 +125,6 @@ struct OnboardingFlowView: View {
     @State private var microphonePreviewGeneration: UInt64 = 0
     @State private var onboardingMicrophoneRefreshGeneration: UInt64 = 0
     @State private var isOnboardingFlowVisible = false
-    @State private var hoveredFooterButton: OnboardingFooterButton?
     @State private var isShowingAllLanguages = false
     @State private var otherModelsPage = 0
     @State private var isShowingOtherModelRoutes = false
@@ -149,27 +146,6 @@ struct OnboardingFlowView: View {
         case back
         case skip
         case next
-    }
-
-    private enum OnboardingPillButtonTone {
-        case primary
-        case secondary
-        case destructive
-        case update
-    }
-
-    private struct OnboardingPillButtonConfiguration {
-        let title: String
-        let systemImage: String?
-        let tone: OnboardingPillButtonTone
-        let width: CGFloat?
-        let height: CGFloat
-        let fontSize: CGFloat
-        let iconSize: CGFloat
-        let isHovered: Bool
-        let isEnabled: Bool
-        /// Treat `width` as a minimum and pad the title, so a longer translation widens the pill.
-        var growsWithTitle = false
     }
 
     private enum Step: Int, CaseIterable {
@@ -592,8 +568,8 @@ struct OnboardingFlowView: View {
                     .foregroundStyle(self.theme.palette.accentText)
             }
 
-            ProgressView(value: self.progressValue)
-                .tint(self.theme.palette.accent)
+            FluidProgressBar(fraction: self.progressValue)
+                .accessibilityLabel("Setup progress")
         }
         .padding(24)
     }
@@ -640,11 +616,8 @@ struct OnboardingFlowView: View {
                     }
                     HStack {
                         Spacer()
-                        FluidOnboardingLandingPrimaryButton(title: "Next", action: self.forThisStep { self.goNext() })
-                            .frame(
-                                width: FluidOnboardingLandingPrimaryButton.size.width,
-                                height: FluidOnboardingLandingPrimaryButton.size.height
-                            )
+                        self.cinematicFooterButton(title: "Next", kind: .next, isEnabled: true) { self.goNext() }
+                            .keyboardShortcut(.defaultAction)
                     }
                     .padding(.horizontal, FluidOnboardingLayout.footerHorizontalInset)
                     .padding(.bottom, FluidOnboardingLayout.footerBottomInset)
@@ -764,29 +737,13 @@ struct OnboardingFlowView: View {
         let isSelected = self.selectedLanguageID == language.id
         let isHovered = self.hoveredLanguageID == language.id
         let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
-        let cardFillOpacity = isSelected
-            ? (isHovered ? 0.15 : 0.075)
-            : (isHovered ? 0.10 : 0.04)
-        let borderColor = isSelected
-            ? self.theme.palette.accent.opacity(isHovered ? 1 : 0.92)
-            : (isHovered ? self.theme.palette.accent.opacity(0.58) : self.theme.palette.primaryText.opacity(0.10))
-        let borderWidth: CGFloat = isSelected
-            ? (isHovered ? 1.8 : 1.4)
-            : (isHovered ? 1.2 : 1)
-        let shadowColor = isSelected
-            ? self.theme.palette.accent.opacity(isHovered ? 0.36 : 0.18)
-            : self.theme.palette.accent.opacity(isHovered ? 0.18 : 0)
-        let shadowRadius: CGFloat = isSelected
-            ? (isHovered ? 24 : 18)
-            : (isHovered ? 20 : 14)
-
         return Button {
             self.selectOnboardingLanguage(language)
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: "globe")
                     .font(.fluidSystem(size: 17, weight: .semibold))
-                    .foregroundStyle(isSelected ? self.theme.palette.accentText : self.theme.palette.secondaryText)
+                    .foregroundStyle(isSelected ? self.theme.look.text : self.theme.look.secondaryText)
                     .frame(width: 22)
 
                 Text(language.localizedDisplayName(locale: self.locale))
@@ -800,22 +757,16 @@ struct OnboardingFlowView: View {
                 if isSelected {
                     Image(systemName: "checkmark")
                         .font(.fluidSystem(size: 12, weight: .bold))
-                        .foregroundStyle(self.theme.palette.accentText)
+                        .foregroundStyle(self.theme.look.text)
                 }
             }
             .padding(.horizontal, 15)
             .frame(width: 200, height: 58)
             .background(
                 shape
-                    .fill(self.theme.palette.primaryText.opacity(cardFillOpacity))
-                    .overlay(
-                        shape.stroke(
-                            borderColor,
-                            lineWidth: borderWidth
-                        )
-                    )
+                    .fill(FluidInteractionVisuals.fill(self.theme.palette, isSelected: isSelected, isHovered: isHovered))
+                    .overlay(shape.strokeBorder(isSelected ? self.theme.look.text.opacity(0.6) : self.theme.look.edge, lineWidth: 1))
             )
-            .shadow(color: shadowColor, radius: shadowRadius, x: 0, y: 0)
             .contentShape(shape)
         }
         .buttonStyle(.plain)
@@ -842,23 +793,13 @@ struct OnboardingFlowView: View {
         let isSelected = self.selectedOnboardingLanguage?.isPopular == false
         let isHovered = self.hoveredLanguageID == "other"
         let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
-        let fillOpacity = isSelected
-            ? (isHovered ? 0.15 : 0.075)
-            : (isHovered ? 0.10 : 0.04)
-        let borderColor = isSelected
-            ? self.theme.palette.accent.opacity(isHovered ? 1 : 0.92)
-            : (isHovered ? self.theme.palette.accent.opacity(0.58) : self.theme.palette.primaryText.opacity(self.isShowingAllLanguages ? 0.16 : 0.10))
-        let shadowColor = isSelected
-            ? self.theme.palette.accent.opacity(isHovered ? 0.36 : 0.18)
-            : self.theme.palette.accent.opacity(isHovered ? 0.18 : 0)
-
         return Button {
             self.toggleAllLanguagesPicker()
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: "ellipsis")
                     .font(.fluidSystem(size: 18, weight: .bold))
-                    .foregroundStyle(isSelected ? self.theme.palette.accentText : self.theme.palette.secondaryText)
+                    .foregroundStyle(isSelected ? self.theme.look.text : self.theme.look.secondaryText)
                     .frame(width: 22)
 
                 Text(isSelected
@@ -879,15 +820,9 @@ struct OnboardingFlowView: View {
             .frame(width: 200, height: 58)
             .background(
                 shape
-                    .fill(self.theme.palette.primaryText.opacity(fillOpacity))
-                    .overlay(
-                        shape.stroke(
-                            borderColor,
-                            lineWidth: isSelected ? 1.4 : 1
-                        )
-                    )
+                    .fill(FluidInteractionVisuals.fill(self.theme.palette, isSelected: isSelected, isHovered: isHovered))
+                    .overlay(shape.strokeBorder(isSelected ? self.theme.look.text.opacity(0.6) : self.theme.look.edge, lineWidth: 1))
             )
-            .shadow(color: shadowColor, radius: isSelected ? (isHovered ? 24 : 18) : 20, x: 0, y: 0)
             .contentShape(shape)
         }
         .buttonStyle(.plain)
@@ -901,37 +836,12 @@ struct OnboardingFlowView: View {
 
     private var allLanguagesPicker: some View {
         VStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.fluidSystem(size: 13, weight: .semibold))
-                    .foregroundStyle(self.theme.palette.secondaryText)
-
-                TextField(
-                    "",
-                    text: self.$languageSearchText,
-                    prompt: Text("Search supported languages")
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                )
-                .textFieldStyle(.plain)
-                .font(.fluidSystem(size: 14, weight: .medium))
-                .foregroundStyle(self.theme.palette.primaryText)
-                .focused(self.$isLanguageSearchFocused)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 12)
-            .frame(width: 530, height: 38)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                self.isLanguageSearchFocused = true
-            }
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(self.theme.palette.primaryText.opacity(0.07))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(self.theme.palette.primaryText.opacity(0.10), lineWidth: 1)
-                    )
+            FluidSearchField(
+                text: self.$languageSearchText,
+                placeholder: "Search supported languages",
+                focus: self.$isLanguageSearchFocused
             )
+            .frame(width: 530)
 
             Menu("Choose a language") {
                 ForEach(self.searchedOnboardingLanguages) { language in
@@ -943,37 +853,6 @@ struct OnboardingFlowView: View {
             .fluidDropdownStyle()
             .frame(width: 632)
         }
-    }
-
-    private func languageSearchRow(for language: VoiceEngineLanguage) -> some View {
-        let isSelected = self.selectedLanguageID == language.id
-
-        return Button {
-            self.selectOnboardingLanguage(language)
-        } label: {
-            HStack(spacing: 10) {
-                Text(language.localizedDisplayName(locale: self.locale))
-                    .font(.fluidSystem(size: 13, weight: .semibold))
-                    .foregroundStyle(self.theme.palette.primaryText)
-
-                Spacer()
-
-                if isSelected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.fluidSystem(size: 13, weight: .bold))
-                        .foregroundStyle(self.theme.palette.accentText)
-                }
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 34)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? self.theme.palette.elevatedCardBackground : self.theme.palette.cardBackground)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .focusable(false)
     }
 
     private func cinematicFooter(
@@ -1029,38 +908,12 @@ struct OnboardingFlowView: View {
         isEnabled: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        let isPrimary = kind == .next
-        let isHovered = self.hoveredFooterButton == kind && isEnabled
-
-        return self.onboardingPillButton(
-            configuration: OnboardingPillButtonConfiguration(
-                title: title,
-                systemImage: nil,
-                tone: isPrimary ? .primary : .secondary,
-                width: FluidOnboardingLayout.footerButtonWidth,
-                height: FluidOnboardingLayout.footerButtonHeight,
-                fontSize: FluidOnboardingLayout.footerButtonFontSize,
-                iconSize: 14,
-                isHovered: isHovered,
-                isEnabled: isEnabled,
-                growsWithTitle: true
-            ),
-            action: self.forThisStep(action)
-        ) { isHovered in
-            self.setHoveredFooterButton(isHovered ? kind : nil)
+        Button(action: self.forThisStep(action)) {
+            Text(LocalizedStringKey(title)).frame(minWidth: 96)
         }
-        .accessibilityLabel(Text(LocalizedStringKey(title)))
-    }
-
-    private func setHoveredFooterButton(_ button: OnboardingFooterButton?) {
-        guard self.hoveredFooterButton != button else { return }
-        if self.reduceMotion {
-            self.hoveredFooterButton = button
-        } else {
-            withAnimation(.easeOut(duration: 0.14)) {
-                self.hoveredFooterButton = button
-            }
-        }
+        .fluidAction(kind == .next ? .primary : .secondary, size: .large)
+        .focusable(false)
+        .disabled(!isEnabled)
     }
 
     private func setHoveredLanguage(_ languageID: String?) {
@@ -1221,18 +1074,11 @@ struct OnboardingFlowView: View {
 
                             if self.isModelPreparationInProgress {
                                 Label(AppBrand.text("First-time setup can take a few minutes while your Mac prepares the model. Please keep FluidVoice open."), systemImage: "clock.arrow.circlepath")
-                                    .font(self.theme.typography.captionStrong)
-                                    .foregroundStyle(self.theme.palette.warning)
+                                    .fluidText(.label)
+                                    .foregroundStyle(self.theme.look.secondaryText)
                                     .labelStyle(.titleAndIcon)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.86)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(
-                                        Capsule()
-                                            .fill(self.theme.palette.elevatedCardBackground)
-                                            .overlay(Capsule().stroke(self.theme.palette.warning.opacity(0.24), lineWidth: 1))
-                                    )
                                     .padding(.top, 14)
                             }
 
@@ -1482,18 +1328,8 @@ struct OnboardingFlowView: View {
                 Image(systemName: self.isShowingOtherModelRoutes ? "chevron.up" : "chevron.down")
                     .font(.fluidSystem(size: 8, weight: .bold))
             }
-            .font(.fluidSystem(size: 11, weight: .semibold))
-            .foregroundStyle(self.theme.palette.secondaryText)
-            .padding(.horizontal, 10)
-            .frame(height: 24)
-            .background(
-                Capsule()
-                    .fill(self.theme.palette.primaryText.opacity(0.025))
-                    .overlay(Capsule().stroke(self.theme.palette.primaryText.opacity(0.07), lineWidth: 1))
-            )
-            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .fluidAction()
         .focusable(false)
         .accessibilityLabel(self.isShowingOtherModelRoutes ? "Hide other models" : "Show other models")
     }
@@ -1698,8 +1534,7 @@ struct OnboardingFlowView: View {
 
             Spacer(minLength: 0)
 
-            Divider()
-                .overlay(self.theme.palette.primaryText.opacity(0.10))
+            FluidHairline()
 
             HStack(spacing: 10) {
                 Image(systemName: "internaldrive")
@@ -1726,10 +1561,9 @@ struct OnboardingFlowView: View {
 
                     if isPreparing {
                         self.onboardingModelActionButton(
-                            id: "\(route.id)-cancel",
                             title: self.isCancellingModelImport || self.asr.isCancellingModelPreparation || self.asr.isCancellingModelDownload ? "Cancelling…" : "Cancel",
                             systemImage: "xmark",
-                            tone: .secondary,
+                            role: .secondary,
                             width: 104,
                             isDisabled: self.isCancellingModelImport || self.asr.isCancellingModelPreparation || self.asr.isCancellingModelDownload
                         ) {
@@ -1740,10 +1574,9 @@ struct OnboardingFlowView: View {
                 .frame(height: 42, alignment: .center)
             } else if isDownloaded, isBuiltInAppleModel {
                 self.onboardingModelActionButton(
-                    id: "\(route.id)-activate",
                     title: self.onboardingModelActionButtonTitle(isPreparing: false, isDownloaded: true, isReady: isReady),
                     systemImage: isReady ? "checkmark" : "bolt.fill",
-                    tone: .primary,
+                    role: .primary,
                     width: nil,
                     isDisabled: areModelActionsBlocked || isReady
                 ) {
@@ -1757,10 +1590,9 @@ struct OnboardingFlowView: View {
                     }
                 } else {
                     self.onboardingModelActionButton(
-                        id: "\(route.id)-retry-check",
                         title: "Retry check",
                         systemImage: "arrow.clockwise",
-                        tone: .primary,
+                        role: .primary,
                         width: nil,
                         isDisabled: false
                     ) { self.installations.refresh() }
@@ -1770,37 +1602,33 @@ struct OnboardingFlowView: View {
                 HStack(spacing: 8) {
                     if hasUpdate {
                         self.onboardingModelActionButton(
-                            id: "\(route.id)-update",
                             title: "Update",
-                            systemImage: "arrow.down.circle",
-                            tone: .update,
-                            width: 84,
+                            systemImage: nil,
+                            role: .secondary,
+                            width: nil,
                             isDisabled: areModelActionsBlocked
                         ) { self.updateOnboardingRoute(route) }
                     }
                     self.onboardingModelActionButton(
-                        id: "\(route.id)-activate",
                         title: hasUpdate && isReady ? "Active" : self.onboardingModelActionButtonTitle(isPreparing: false, isDownloaded: true, isReady: isReady),
-                        systemImage: isReady ? "checkmark" : "bolt.fill",
-                        tone: hasUpdate ? .secondary : .primary,
-                        width: hasUpdate ? 88 : 124,
+                        systemImage: hasUpdate ? nil : isReady ? "checkmark" : "bolt.fill",
+                        role: hasUpdate ? .secondary : .primary,
+                        width: hasUpdate ? nil : 124,
                         isDisabled: areModelActionsBlocked || isReady
                     ) { self.prepareOnboardingRoute(route) }
                     self.onboardingModelActionButton(
-                        id: "\(route.id)-uninstall",
                         title: "Delete",
-                        systemImage: "trash",
-                        tone: .destructive,
-                        width: hasUpdate ? 72 : 124,
+                        systemImage: hasUpdate ? nil : "trash",
+                        role: .destructive,
+                        width: hasUpdate ? nil : 124,
                         isDisabled: areModelActionsBlocked
                     ) { self.uninstallOnboardingRoute(route) }
                 }
             } else {
                 self.onboardingModelActionButton(
-                    id: "\(route.id)-download-activate",
                     title: model.requiresFolderImport ? "Import & Activate" : self.onboardingModelActionButtonTitle(isPreparing: false, isDownloaded: false, isReady: false),
                     systemImage: model.requiresFolderImport ? "folder.badge.plus" : "arrow.down.circle.fill",
-                    tone: .primary,
+                    role: .primary,
                     width: nil,
                     isDisabled: areModelActionsBlocked
                 ) {
@@ -1816,7 +1644,7 @@ struct OnboardingFlowView: View {
                 .overlay(
                     shape.stroke(
                         isSelected
-                            ? self.theme.palette.accent.opacity(isHovered ? 0.92 : 0.78)
+                            ? self.theme.look.text.opacity(0.6)
                             : (isHovered ? self.theme.palette.primaryText.opacity(0.20) : self.theme.palette.primaryText.opacity(0.10)),
                         lineWidth: isSelected ? 1.4 : 1
                     )
@@ -1881,8 +1709,7 @@ struct OnboardingFlowView: View {
                       self.asr.modelPreparationPhase == .downloading,
                       let progress = self.asr.downloadProgress
             {
-                ProgressView(value: progress)
-                    .tint(self.theme.palette.accent)
+                FluidProgressBar(fraction: progress)
 
                 HStack(spacing: 6) {
                     Text(AppLocalization.text(self.asr.modelPreparationStatusText))
@@ -1992,127 +1819,26 @@ struct OnboardingFlowView: View {
     }
 
     private func onboardingModelActionButton(
-        id: String,
         title: String,
-        systemImage: String,
-        tone: OnboardingPillButtonTone = .primary,
+        systemImage: String?,
+        role: FluidActionRole = .primary,
         width: CGFloat?,
         isDisabled: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        let isHovered = self.hoveredModelActionButtonID == id && !isDisabled
-
-        return self.onboardingPillButton(
-            configuration: OnboardingPillButtonConfiguration(
-                title: title,
-                systemImage: systemImage,
-                tone: tone,
-                width: width,
-                height: 36,
-                fontSize: 12,
-                iconSize: 14,
-                isHovered: isHovered,
-                isEnabled: !isDisabled
-            ),
-            action: action
-        ) { isHovered in
-            self.setHoveredModelActionButton(isHovered ? id : nil)
+        Button(action: action) {
+            if let systemImage {
+                Label(LocalizedStringKey(title), systemImage: systemImage)
+            } else {
+                Text(LocalizedStringKey(title))
+            }
         }
-    }
-
-    private func onboardingPillButton(
-        configuration: OnboardingPillButtonConfiguration,
-        action: @escaping () -> Void,
-        onHover: @escaping (Bool) -> Void
-    ) -> some View {
-        let shape = Capsule()
-        let accentColor: Color = switch configuration.tone {
-        case .destructive: .red
-        case .update: .orange
-        default: self.theme.palette.accent
-        }
-        let isFilledTone = configuration.tone != .secondary
-        let fillColor: Color = {
-            guard configuration.isEnabled else {
-                return self.theme.palette.primaryText.opacity(0.045)
-            }
-            switch configuration.tone {
-            case .primary, .destructive, .update:
-                return accentColor
-            case .secondary:
-                return self.theme.palette.primaryText.opacity(configuration.isHovered ? 0.11 : 0.07)
-            }
-        }()
-        let borderColor: Color = {
-            guard configuration.isEnabled else { return self.theme.palette.cardBorder }
-            switch configuration.tone {
-            case .primary, .destructive, .update:
-                return self.theme.palette.primaryText.opacity(configuration.isHovered && configuration.isEnabled ? 0.30 : 0)
-            case .secondary:
-                return configuration.isHovered && configuration.isEnabled ? self.theme.palette.accent.opacity(0.30) : self.theme.palette.primaryText.opacity(0.07)
-            }
-        }()
-        let foregroundColor: Color = {
-            guard configuration.isEnabled else { return self.theme.palette.primaryText }
-            let color = configuration.tone == .primary ? self.theme.palette.accentForeground
-                : (isFilledTone ? Color.white : self.theme.palette.primaryText)
-            return color.opacity(isFilledTone ? 1.0 : (configuration.isHovered ? 0.94 : 0.78))
-        }()
-        let shadowOpacity: Double = {
-            guard configuration.isEnabled else { return 0 }
-            switch configuration.tone {
-            case .primary, .destructive, .update:
-                return configuration.isHovered ? 0.56 : 0.26
-            case .secondary:
-                return configuration.isHovered ? 0.08 : 0
-            }
-        }()
-        let ringOpacity: Double = configuration.isHovered && configuration.isEnabled ? 0.50 : 0
-
-        return Button {
-            action()
-        } label: {
-            HStack(spacing: configuration.systemImage == nil ? 0 : 8) {
-                if let systemImage = configuration.systemImage {
-                    Image(systemName: systemImage)
-                        .font(.fluidSystem(size: configuration.iconSize, weight: .bold))
-                }
-
-                Text(LocalizedStringKey(configuration.title))
-                    .font(.fluidSystem(size: configuration.fontSize, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
-            }
-            .foregroundStyle(foregroundColor)
-            .padding(.horizontal, configuration.growsWithTitle ? 16 : 0)
-            .frame(width: configuration.growsWithTitle ? nil : configuration.width, height: configuration.height)
-            .frame(minWidth: configuration.growsWithTitle ? configuration.width : nil, maxWidth: configuration.width == nil ? .infinity : nil)
-            .background(
-                shape
-                    .fill(fillColor)
-                    .overlay(shape.fill(self.theme.palette.primaryText.opacity(isFilledTone && configuration.isHovered && configuration.isEnabled ? 0.10 : 0)))
-                    .overlay(shape.stroke(borderColor, lineWidth: configuration.isHovered && configuration.isEnabled ? 1.2 : 1))
-                    .overlay(
-                        shape
-                            .stroke(accentColor.opacity(ringOpacity), lineWidth: configuration.isHovered && configuration.isEnabled ? 1.4 : 1)
-                            .padding(-2)
-                    )
-                    .shadow(
-                        color: accentColor.opacity(shadowOpacity),
-                        radius: configuration.isHovered && configuration.isEnabled ? 16 : 9,
-                        x: 0,
-                        y: configuration.isHovered && configuration.isEnabled ? 6 : 3
-                    )
-            )
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
+        .fluidAction(role, fillsWidth: true)
+        // Pichi: a longer translation gets smaller before it is cut.
+        .minimumScaleFactor(0.72)
+        .frame(width: width)
         .focusable(false)
-        .contentShape(shape)
-        .disabled(!configuration.isEnabled)
-        .onHover { isHovered in
-            onHover(isHovered && configuration.isEnabled)
-        }
+        .disabled(isDisabled)
     }
 
     private func onboardingModelTooltip(for route: VoiceEngineLanguageRoute) -> String {
@@ -2212,25 +1938,13 @@ struct OnboardingFlowView: View {
 
             if !isReady {
                 let actionIcon = ["Open Settings", "Show Guide"].contains(actionTitle) ? "arrow.up.right" : "hand.tap.fill"
-                let buttonID = "permission-\(stepNumber)"
 
-                self.onboardingPillButton(
-                    configuration: OnboardingPillButtonConfiguration(
-                        title: actionTitle,
-                        systemImage: actionIcon,
-                        tone: .primary,
-                        width: 140,
-                        height: 40,
-                        fontSize: 13,
-                        iconSize: 11,
-                        isHovered: self.hoveredPermissionButtonID == buttonID,
-                        isEnabled: true,
-                        growsWithTitle: true
-                    ),
-                    action: action
-                ) { isHovered in
-                    self.setHoveredPermissionButton(isHovered ? buttonID : nil)
+                // Pichi: a longer translation widens the button.
+                Button(action: action) {
+                    Label(LocalizedStringKey(actionTitle), systemImage: actionIcon).frame(minWidth: 116)
                 }
+                .fluidAction(.primary)
+                .focusable(false)
             }
         }
         .padding(.horizontal, 18)
@@ -2304,28 +2018,6 @@ struct OnboardingFlowView: View {
         } else {
             withAnimation(.easeOut(duration: 0.14)) {
                 self.hoveredModelRouteID = routeID
-            }
-        }
-    }
-
-    private func setHoveredModelActionButton(_ buttonID: String?) {
-        guard self.hoveredModelActionButtonID != buttonID else { return }
-        if self.reduceMotion {
-            self.hoveredModelActionButtonID = buttonID
-        } else {
-            withAnimation(.easeOut(duration: 0.14)) {
-                self.hoveredModelActionButtonID = buttonID
-            }
-        }
-    }
-
-    private func setHoveredPermissionButton(_ buttonID: String?) {
-        guard self.hoveredPermissionButtonID != buttonID else { return }
-        if self.reduceMotion {
-            self.hoveredPermissionButtonID = buttonID
-        } else {
-            withAnimation(.easeOut(duration: 0.14)) {
-                self.hoveredPermissionButtonID = buttonID
             }
         }
     }
@@ -2936,7 +2628,7 @@ private struct OnboardingMicrophoneSetupPanel: View {
 
     private var status: (text: String, color: Color) {
         if let errorMessage, errorMessage.isEmpty == false {
-            return ("Microphone unavailable", self.theme.palette.readableText(self.theme.palette.warning))
+            return ("Microphone unavailable", self.theme.look.text)
         }
         return ("Input level", self.theme.palette.secondaryText)
     }
@@ -2956,7 +2648,7 @@ private struct OnboardingMicrophoneSetupPanel: View {
                 if self.devices.isEmpty {
                     Text("No microphone available")
                         .font(.fluidSystem(size: 12, weight: .semibold))
-                        .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
+                        .foregroundStyle(self.theme.look.text)
                 } else {
                     FluidDropdownPicker(
                         "Input microphone",

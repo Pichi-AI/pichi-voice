@@ -34,8 +34,8 @@ xcrun swiftc -default-isolation MainActor -parse-as-library -module-cache-path "
     Sources/Fluid/Branding/BrandAppearanceController.swift \
     Sources/Fluid/Theme/FluidTypography.swift Sources/Fluid/Theme/AppTheme.swift \
     Sources/Fluid/Theme/AppThemeLook.swift Sources/Fluid/Branding/BrandLook.swift Sources/Fluid/Branding/BrandCopyText.swift \
-    "$task_theme_source" Sources/Fluid/Theme/NativeButtonStyles.swift \
-    Sources/Fluid/Theme/Components/FluidOutlinedButtonStyle.swift \
+    "$task_theme_source" Sources/Fluid/Theme/Components/FluidButton.swift \
+    Sources/Fluid/Theme/Components/FluidSwitch.swift \
     Sources/Fluid/Theme/Components/FluidDropdown.swift Sources/Fluid/Theme/Components/FluidGlassControls.swift \
     Sources/Fluid/Theme/Components/FluidPageLayout.swift \
     Sources/Fluid/Theme/Components/FluidLookControls.swift Sources/Fluid/Theme/Components/FluidListControls.swift \

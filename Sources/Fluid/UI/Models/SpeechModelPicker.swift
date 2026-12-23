@@ -210,7 +210,7 @@ struct SpeechModelPicker<Back: View>: View {
                     if self.viewModel.isSpeechModelUpdateAvailable(model) {
                         Button("Update") { self.viewModel.downloadSpeechModel(model, updateWeights: true) }.fluidAction()
                     }
-                    Button("Remove…") { self.removalTarget = model }.fluidAction()
+                    Button("Remove…") { self.removalTarget = model }.fluidAction(.destructive)
                 }
                 .disabled(self.viewModel.areSpeechModelActionsBlocked)
             } else if !installed, !model.requiresFolderImport, model.cohereV2Descriptor?.hasPinnedArchive != false {
@@ -326,7 +326,7 @@ private struct CohereFastModePresenter: ViewModifier {
     @State private var accepted: CohereFastModeOffer?
 
     func body(content: Content) -> some View {
-        content.sheet(item: self.$offer, onDismiss: {
+        content.fluidPopup(item: self.$offer, size: .fitted, dismissesOnOutsideClick: false, onDismiss: {
             guard let accepted = self.accepted else { return }
             self.accepted = nil
             self.activate(accepted)
@@ -338,7 +338,6 @@ private struct CohereFastModePresenter: ViewModifier {
                 self.accepted = current
                 self.offer = nil
             }
-            .interactiveDismissDisabled()
         }
     }
 }

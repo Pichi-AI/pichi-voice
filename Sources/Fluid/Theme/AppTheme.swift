@@ -224,12 +224,18 @@ struct AppTheme {
         struct CornerRadius {
             let sm: CGFloat
             let md: CGFloat
+            /// Grouped settings rows and the panels that match them.
+            let group: CGFloat
+            /// Surface cards.
+            let card: CGFloat
             let lg: CGFloat
             let pill: CGFloat
 
             static let standard = CornerRadius(
                 sm: 6,
                 md: 10,
+                group: 12,
+                card: 14,
                 lg: 16,
                 pill: 999
             )
@@ -447,6 +453,7 @@ struct AppTheme {
                 md: self.metrics.spacing.md * scale, lg: self.metrics.spacing.lg * scale,
                 xl: self.metrics.spacing.xl * scale, xxl: self.metrics.spacing.xxl * scale),
             corners: Metrics.CornerRadius(sm: self.metrics.corners.sm * radius, md: self.metrics.corners.md * radius,
+                group: self.metrics.corners.group * radius, card: self.metrics.corners.card * radius,
                 lg: self.metrics.corners.lg * radius, pill: self.metrics.corners.pill),
             formRow: self.metrics.formRow, pickerControl: self.metrics.pickerControl,
             cardSurface: self.metrics.cardSurface, onboardingSurface: self.metrics.onboardingSurface,

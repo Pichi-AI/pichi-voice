@@ -36,7 +36,7 @@ private struct DesktopCloudPublicationPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            Divider()
+            FluidHairline()
             if self.account.state == .reauthenticationRequired {
                 Text(DesktopCloudPublicationCopy.pause(.authenticationRequired))
                     .font(self.theme.typography.bodySmall)
@@ -102,10 +102,7 @@ private struct DesktopCloudPublicationPanel: View {
                 }
             }
             if let failure = self.state.failure {
-                Text(DesktopCloudPublicationCopy.failure(failure))
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
-                    .fixedSize(horizontal: false, vertical: true)
+                FluidWarningLabel(DesktopCloudPublicationCopy.failure(failure))
                     .accessibilityIdentifier("cloud.error")
             }
         }
@@ -182,9 +179,7 @@ private struct DesktopCloudRecordingPanel: View {
                         .foregroundStyle(self.theme.palette.secondaryText)
                 }
                 if case let .acceptedNeedsReview(_, reason) = status {
-                    Text(DesktopCloudPublicationCopy.pause(reason))
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
+                    FluidWarningLabel(DesktopCloudPublicationCopy.pause(reason))
                 }
                 if showsActions, let action = DesktopCloudPublicationPolicy.action(for: status, now: self.now()) {
                     Button(DesktopCloudPublicationCopy.action(action)) { self.perform(action) }
@@ -217,9 +212,7 @@ private struct DesktopCloudRecordingPanel: View {
             }
             if self.state.isWorking { ProgressView().controlSize(.small) }
             if let failure = self.state.failure, self.status != nil {
-                Text(DesktopCloudPublicationCopy.failure(failure))
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
+                FluidWarningLabel(DesktopCloudPublicationCopy.failure(failure))
             }
         }
         .foregroundStyle(self.theme.palette.primaryText)
@@ -285,9 +278,7 @@ private struct DesktopCloudAssessmentSheet: View {
                             ProgressView(AppLocalization.text("cloud.assessment.loading", defaultValue: "Loading assessment options"))
                         }
                         if let failure = self.state.failure {
-                            Text(DesktopCloudPublicationCopy.failure(failure))
-                                .font(self.theme.typography.bodySmall)
-                                .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
+                            FluidWarningLabel(DesktopCloudPublicationCopy.failure(failure))
                         }
                         Button(AppLocalization.text("cloud.assessment.reload", defaultValue: "Reload options")) {
                             self.state.reloadAssessment(epoch: self.session.id)
@@ -296,7 +287,7 @@ private struct DesktopCloudAssessmentSheet: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Divider()
+                FluidHairline()
                 HStack {
                     Button(AppLocalization.text("cloud.assessment.cancel", defaultValue: "Cancel")) {
                         self.state.dismissAssessment(epoch: self.session.id)

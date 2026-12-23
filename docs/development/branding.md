@@ -82,6 +82,15 @@ The product owner set these principles on December 22, 2026. Check a new or chan
 
 Buttons that appear under the pointer keep their actions in the context menu, stay visible while VoiceOver or keyboard navigation is on, and do not disappear while the pointer moves to them. `PichiMeetingCanvasUITests`, `PichiDictionaryHomeRowTests` and `PichiMainWindowPanelTests` hold the transcript, the dictionary and the page color to this.
 
+## Shared controls
+
+Buttons, switches, fields, cards and pop-ups are the parent's shared controls in `Sources/Fluid/Theme/Components`. Pages take them as they are; Pichi adds these rules inside the controls, not on the pages:
+
+- A control that draws a title draws it with `BrandCopyText`, and its help and accessibility texts with `AppBrand.text`, so a page passes the English key. A name that the user typed is marked as user data and stays as it is.
+- On the iPhone and iPad a regular button is 44 points high and a switch is the system switch.
+- `fluidPopup` opens a window of its own. It brings the interface language and the brand tint along, and closes for as long as a private profile is concealed.
+- Standard segmented selections use `AppSegmentedPicker` with caller-resolved display labels and the existing selection binding. Its native cell owns opaque label surfaces and paired palette ink, because AppKit flattens SwiftUI segment label colors. Native bezels, tracking, keyboard focus and accessibility remain.
+
 ## Shared native typography
 
 `style.bodyFontDesign` and `style.titleFontDesign` optionally select `sans`, `serif` or `rounded`. These are native Apple font designs, not installed font names or downloadable font files. Missing fields preserve the original SF body, New York editorial headings and existing sizes/weights. The bank examples explicitly choose `sans` for both fields. Existing semantic title roles and editorial headings use the title choice; body, buttons, captions and owned native search input use the body choice. Numeric rounded metrics, monospaced code/live transcripts and SF Symbol-only icons retain their distinct roles. Standard macOS menus and controls retain system typography.

@@ -21,7 +21,7 @@ struct HistoryInlineAudioView: View {
                         Button { self.playback.togglePlayback() } label: {
                             Image(systemName: self.playback.isPlaying ? "pause.fill" : "play.fill")
                         }
-                        .fluidGlassAction(circular: true, quiet: true)
+                        .fluidAction(size: .icon, quiet: true)
                         .accessibilityLabel(AppLocalization.text(self.playback.isPlaying ? "Pause recording" : "Play recording"))
                         Text(Self.timeLabel(self.playback.elapsed)).fluidMonospacedDigit().frame(width: 42)
                         Slider(

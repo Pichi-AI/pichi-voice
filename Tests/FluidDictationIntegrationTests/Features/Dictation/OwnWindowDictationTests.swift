@@ -87,7 +87,7 @@ final class OwnWindowDictationTests: XCTestCase {
         let actions = MeetingHomeActions(
             openMeeting: { _ in }, startRecording: {}, retry: { _ in }, revealAudio: { _ in }, exportAudio: { _ in },
             exportTranscript: { _, _ in }, requestAudioDeletion: { _ in }, requestDeletion: { _ in }, rename: { _, _ in },
-            recordAgain: { _ in }, openIntegrations: {}, openSettings: {}
+            recordAgain: { _ in }, openIntegrations: {}
         )
         let list = MeetingHomeList(sessions: [PichiMeetingUIFixtures.session("Planning", state: .completed)], historyErrorMessage: nil,
                                    actionErrorMessage: nil, isLoading: false, isQuiescent: true, canStartRecording: true, actions: actions)

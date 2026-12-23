@@ -87,7 +87,11 @@ struct ReleaseHighlightsPresenter: ViewModifier {
             .onGeometryChange(for: Bool.self) { proxy in
                 proxy.size.height - proxy.safeAreaInsets.top - proxy.safeAreaInsets.bottom >= AppTheme.Look.releaseHighlightsExpandedHeight
             } action: { self.showsIllustrations = $0 }
-            .sheet(isPresented: self.$isPresented, onDismiss: self.didDismiss) {
+            .fluidPopup(
+                isPresented: Binding(get: { self.isPresented }, set: { if !$0 { self.close(nil) } }),
+                size: .fitted,
+                onDismiss: self.didDismiss
+            ) {
                 if let highlights {
                     ReleaseHighlightsView(
                         canExplore: self.canExplore,
@@ -285,7 +289,7 @@ private struct ReviewInvitationBanner: View {
                 .fluidCardButton()
                 .overlay(alignment: .trailing) {
                     Button("Dismiss", systemImage: "xmark") { self.invitation.bannerYear = nil }
-                        .labelStyle(.iconOnly).fluidGlassAction(circular: true, quiet: true).help("Dismiss")
+                        .labelStyle(.iconOnly).fluidAction(size: .icon, quiet: true).help("Dismiss")
                         .padding(.trailing, 14)
                 }
                 .shadow(color: .black.opacity(0.12), radius: 10, y: 4).padding(18)

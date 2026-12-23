@@ -275,13 +275,13 @@ struct MeetingAgentIntegrations: View {
                         FluidHairline()
                         self.otherAgentsRow
                     } else {
-                        self.statusLabel(AppBrand.text("This build of FluidVoice cannot share meetings with coding agents."), symbol: "exclamationmark.circle.fill", color: self.theme.palette.warning)
+                        FluidWarningLabel("This build of FluidVoice cannot share meetings with coding agents.")
                     }
                 }
             }
             self.checkLine
             if let issue = self.model.issue {
-                self.statusLabel(issue, symbol: "exclamationmark.circle.fill", color: self.theme.palette.warning)
+                FluidWarningLabel(issue)
                     .textSelection(.enabled)
             }
         }
@@ -293,19 +293,12 @@ struct MeetingAgentIntegrations: View {
     private var checkLine: some View {
         switch self.model.check {
         case .accessOff:
-            self.statusLabel(AppLocalization.text("Meetings are not reaching your agents yet. Remove the skill and add it again."), symbol: "exclamationmark.circle.fill", color: self.theme.palette.warning)
+            FluidWarningLabel("Meetings are not reaching your agents yet. Remove the skill and add it again.")
         case let .failed(reason):
-            self.statusLabel(reason, symbol: "exclamationmark.circle.fill", color: self.theme.palette.warning)
+            FluidWarningLabel(reason)
         case .working, nil:
             EmptyView()
         }
-    }
-
-    private func statusLabel(_ text: String, symbol: String, color: Color) -> some View {
-        Label(text, systemImage: symbol)
-            .fluidText(.label)
-            .foregroundStyle(color)
-            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func tile(@ViewBuilder _ content: () -> some View) -> some View {
@@ -338,20 +331,20 @@ struct MeetingAgentIntegrations: View {
             switch status {
             case .notInstalled:
                 Button("Add skill") { Task { await self.model.install(agent) } }
-                    .meetingGlassAction(prominent: true)
+                    .fluidAction(.primary)
             case .needsUpdate:
                 Button("Update skill") { Task { await self.model.install(agent) } }
-                    .meetingGlassAction(prominent: true)
+                    .fluidAction(.primary)
                 Button("Remove skill") { Task { await self.model.remove(agent) } }
-                    .meetingGlassAction()
+                    .fluidAction(.destructive)
             case .installed:
                 if agent == .codex, self.model.codexAppIsInstalled {
                     Button("Open Codex") { self.model.openCodexChat() }
-                        .meetingGlassAction(prominent: true)
+                        .fluidAction(.primary)
                         .help(AppLocalization.text("Starts a new Codex chat with a first question typed in. Nothing is sent until you send it."))
                 }
                 Button("Remove skill") { Task { await self.model.remove(agent) } }
-                    .meetingGlassAction()
+                    .fluidAction(.destructive)
             case .agentNotFound, .foreign, nil:
                 EmptyView()
             }
@@ -389,11 +382,13 @@ struct MeetingAgentIntegrations: View {
                 }
             }
             Spacer(minLength: self.theme.metrics.spacing.md)
-            Button("Copy instructions") { self.model.copyAgentInstructions() }
-                .meetingGlassAction()
+            FluidCopyButton(help: "Copy instructions", title: "Copy instructions") {
+                self.model.copyAgentInstructions()
+                return self.model.copiedAgentInstructions
+            }
             if self.model.sharedOnlyWithOtherAgents {
                 Button("Stop sharing") { Task { await self.model.stopSharingWithOtherAgents() } }
-                    .meetingGlassAction()
+                    .fluidAction()
                     .help(AppLocalization.text("No agent can read your meetings until you add one again."))
             }
         }
@@ -403,8 +398,8 @@ struct MeetingAgentIntegrations: View {
 
     private func color(for tone: Tone) -> Color {
         switch tone {
-        case .good: return self.theme.palette.success
-        case .attention: return self.theme.palette.warning
+        case .good: return self.theme.palette.accentText
+        case .attention: return self.theme.look.text
         case .neutral: return self.theme.look.secondaryText
         }
     }
@@ -426,8 +421,8 @@ struct MeetingAgentIntegrations: View {
         case .agentNotFound: return (AppLocalization.text("Not on this Mac", language: language, bundle: bundle), "minus.circle", .neutral)
         case .notInstalled: return (AppLocalization.text("Not added", language: language, bundle: bundle), "circle", .neutral)
         case .installed: return (AppLocalization.text("Skill added", language: language, bundle: bundle), "checkmark.circle.fill", .good)
-        case .needsUpdate: return (AppLocalization.text("Needs update", language: language, bundle: bundle), "exclamationmark.circle.fill", .attention)
-        case .foreign: return (AppLocalization.text("Another pichimeet skill is already there", language: language, bundle: bundle), "exclamationmark.circle.fill", .attention)
+        case .needsUpdate: return (AppLocalization.text("Needs update", language: language, bundle: bundle), "exclamationmark.triangle", .attention)
+        case .foreign: return (AppLocalization.text("Another pichimeet skill is already there", language: language, bundle: bundle), "exclamationmark.triangle", .attention)
         }
     }
 }

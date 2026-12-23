@@ -12,19 +12,29 @@ final class PichiMeetingPageUITests: XCTestCase {
         @Published var route: MeetingRoute?
     }
 
+    /// The page below the window's toolbar, which holds the page's own actions.
     private struct Page: View {
+        static let toolbarHeight: CGFloat = 44
+
         @ObservedObject var model: RouteModel
         let coordinator: MeetingSessionCoordinator
         let asrService: ASRService
         let history: MeetingHistorySnapshot
         let resuming: MeetingSessionID?
+        let toolbar = FluidPageToolbarStore()
 
         var body: some View {
-            MeetingTranscriptionView(coordinator: self.coordinator, asrService: self.asrService, historySnapshot: self.history,
-                                     requestedRoute: self.$model.route, resumingSummarySessionID: self.resuming,
-                                     onOpenVoiceEngine: {}, onOpenSettings: { _ in })
-                // Page changes swap screens at once; an off-screen window may never finish a transition.
-                .transaction { $0.disablesAnimations = true; $0.animation = nil }
+            VStack(spacing: 0) {
+                HStack { FluidPageToolbarActions(store: self.toolbar, page: .meetingTranscription) }
+                    .frame(maxWidth: .infinity, minHeight: Self.toolbarHeight, maxHeight: Self.toolbarHeight, alignment: .trailing)
+                MeetingTranscriptionView(coordinator: self.coordinator, asrService: self.asrService, historySnapshot: self.history,
+                                         requestedRoute: self.$model.route, resumingSummarySessionID: self.resuming,
+                                         onOpenVoiceEngine: {}, onOpenSettings: { _ in })
+                    .environment(\.fluidPageToolbarStore, self.toolbar)
+                    .environment(\.fluidPageToolbarPage, .meetingTranscription)
+            }
+            // Page changes swap screens at once; an off-screen window may never finish a transition.
+            .transaction { $0.disablesAnimations = true; $0.animation = nil }
         }
     }
 
@@ -160,8 +170,8 @@ final class PichiMeetingPageUITests: XCTestCase {
         await card.settle(timeout: 0.2)
         XCTAssertEqual(try host.rgb(at: NSPoint(x: 6, y: 6)), try card.rgb(at: NSPoint(x: 6, y: 6)), "The meeting has its page's color")
 
-        // Command-[ is the header's Back.
-        XCTAssertTrue(host.keyEquivalent("[", keyCode: 33), "The header handles Command-[")
+        // Command-[ is the page's Back.
+        XCTAssertTrue(host.keyEquivalent("[", keyCode: 33), "The bar above the meeting handles Command-[")
         let back = await host.settle(timeout: 2) { self.isShowingHome(host) && !self.isShowingParagraph("Hello there.", in: host) }
         XCTAssertTrue(back, "Back returns to the list\n\(host.dump())")
 
@@ -173,7 +183,7 @@ final class PichiMeetingPageUITests: XCTestCase {
         XCTAssertTrue(failedNotes, "The failed meeting shows its notes\n\(host.dump())")
         XCTAssertEqual(notes.sessionID, fixture.failed.id)
 
-        // Command-N in a meeting's header opens a new recording's setup, which Back leaves for the list.
+        // Command-N in the toolbar opens a new recording's setup, which Back leaves for the list.
         host.keyEquivalent("n", keyCode: 45)
         let setup = await host.settle(timeout: 2) {
             host.textView(showing: "Follow up", editable: true) == nil && !self.isShowingHome(host)
@@ -196,6 +206,46 @@ final class PichiMeetingPageUITests: XCTestCase {
         await host.settle(timeout: 0.8)
         XCTAssertGreaterThanOrEqual(settledLoads, loads)
         XCTAssertEqual(fixture.loads.count, settledLoads, "A quick return skips the history reload")
+    }
+
+    /// The toolbar holds what the open screen allows. A meeting being finished offers the next recording and keeps
+    /// its settings to itself; a live one offers neither.
+    func testToolbarOffersWhatTheOpenScreenAllows() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let newRecording = AppLocalization.text("New recording"), settings = AppBrand.text("FluidMeet settings")
+        let fixture = try await self.makeFixture()
+        defer { fixture.processing.finish() }
+        let model = RouteModel()
+        let host = self.host(fixture, model: model)
+        defer { host.close() }
+        func toolbar() -> [String] {
+            [newRecording, settings].filter { name in
+                host.centers(ofControlsLabelled: name).contains { $0.y > host.view.bounds.height - Page.toolbarHeight }
+            }
+        }
+
+        let home = await host.settle(timeout: 3) { fixture.history.hasLoaded && toolbar() == [settings] }
+        XCTAssertTrue(home, "The list has its own Start recording: \(toolbar())")
+        model.route = .meeting(fixture.planning.id)
+        let opened = await host.settle(timeout: 2) { toolbar() == [newRecording, settings] }
+        XCTAssertTrue(opened, "A finished meeting offers both: \(toolbar())")
+
+        fixture.processing.isHeld = true
+        let started = try await fixture.coordinator.startRecording(configuration: MeetingCaptureConfiguration(
+            mode: .inRoom, title: "Budget call", microphone: MeetingMicrophoneIdentity(captureDeviceID: "mic-1", displayName: "Mic")))
+        let live = await host.settle(timeout: 3) { AppServices.shared.meetingNotes?.sessionID == started.id && toolbar().isEmpty }
+        XCTAssertTrue(live, "A live recording offers neither: \(toolbar())")
+
+        let stop = Task { try await fixture.coordinator.stopAndTranscribe() }
+        let offered = await self.offersNewRecording(whileProcessing: started, fixture, in: host)
+        XCTAssertTrue(offered, host.dump())
+        let finishing = await host.settle(timeout: 2) { toolbar() == [newRecording] }
+        XCTAssertTrue(finishing, "A meeting being finished offers the next recording: \(toolbar())")
+
+        fixture.processing.finish()
+        _ = try await stop.value
+        let result = await host.settle(timeout: 3) { toolbar() == [newRecording, settings] }
+        XCTAssertTrue(result, "The result offers both again: \(toolbar())")
     }
 
     /// Building the list again took most of the way back, and lost the reader's place in it.

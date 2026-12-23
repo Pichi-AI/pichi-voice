@@ -22,8 +22,7 @@ def snippet(file, start, end):
     return text[first:text.index(end, first)]
 
 # The system's own button styles pick their label color without the brand package, so a screen must not bring them
-# back. These files are the known exceptions: two screens shared with the phone, the parent's onboarding wrapper and
-# the parent's old speech page, which no screen shows.
+# back. These files are the known exceptions: two screens shared with the phone, which keeps the system's buttons there.
 system_styles = {}
 for path in sorted(Path('Sources/Fluid').rglob('*.swift')):
     found = re.findall(r'\.buttonStyle\(\.(glassProminent|glass|borderedProminent|bordered)\)', path.read_text())
@@ -31,8 +30,6 @@ for path in sorted(Path('Sources/Fluid').rglob('*.swift')):
         system_styles[str(path)] = len(found)
 expected_system_styles = {
     'Sources/Fluid/Account/PrivateProfileRoot.swift': 2,
-    'Sources/Fluid/Theme/Components/OnboardingComponents.swift': 2,
-    'Sources/Fluid/UI/AISettingsView+SpeechRecognition.swift': 1,
     'Sources/Fluid/UI/MeetingOwnerVoiceSettings.swift': 2,
 }
 assert system_styles == expected_system_styles, f'Use the shared action style (fluidAction) instead: {system_styles}'
@@ -221,6 +218,9 @@ dictionary_parser = input_part(input_paths[2], 'enum CustomDictionaryManualEntry
 # Match with or without a Sendable conformance, which the index declaration has carried at times.
 dictionary_triggers = input_part(input_paths[2], 'nonisolated struct DictionaryTriggerIndex', 'enum CustomDictionaryManualEntry {')
 meeting_actions = input_part(input_paths[3], '/// Pointer-only feedback;', 'enum MeetingDocumentSection:')
+# What a view inside the shared pop-up calls: closing it and holding it open. The window itself stays out.
+popup_text = Path('Sources/Fluid/Theme/Components/FluidPopupFrame.swift').read_text()
+popup_calls = popup_text[popup_text.index('private struct FluidPopupDismissBlockedKey: PreferenceKey {'):popup_text.index('/// Counts the pop-ups that are open,')]
 # The retranscription language sheet in the transcript root uses these two production types.
 # VoiceEngineLanguage is exact; MeetingRetranscriptionLanguage is exact except `choices`, whose
 # real body drags in the provider factory and model catalogue. It is inert here (no choices).
@@ -238,7 +238,7 @@ first = metadata.index('    nonisolated struct CustomDictionaryEntry:')
 metadata = metadata[first:metadata.index('\n    }\n', first) + len('\n    }\n')]
 Path(sys.argv[1]).with_name('ProductionNativeInputPresentations.swift').write_text('import AppKit\nimport SwiftUI\n'
     + 'extension SettingsStore {\n' + metadata + '\n}\n'
-    + language_struct + '\n' + retranscription + '\n'
+    + language_struct + '\n' + retranscription + '\n' + popup_calls
     + 'struct ProductionWPMEditor: View {\n @Environment(\\.theme) private var theme\n'
       ' @State private var editingWPM = "55"\n @State private var showWPMEditor = true\n'
       ' private let settings = SettingsStore.shared\n' + wpm_root + '\n}\n'
@@ -263,7 +263,7 @@ Path(sys.argv[1]).with_name('NativeInputPresentationProductionSource.json').writ
 # Extract the complete production participant editor, not a parallel test field.
 participant_path = 'Sources/Fluid/UI/MeetingAssignSpeakersSheet.swift'
 participant_source = Path(participant_path).read_text()
-participant_match = re.search(r'(?m)^(?P<indent>[ \t]*)TextField\(\n(?P=indent)    (?:speaker\.displayName|self\.edits\.label\(of: speaker\)),', participant_source)
+participant_match = re.search(r'(?m)^(?P<indent>[ \t]*)FluidTextField\(\n(?P=indent)    userData: self\.edits\.label\(of: speaker\),', participant_source)
 assert participant_match is not None, 'Expected the exact production participant-name field'
 participant_first = participant_match.start()
 participant_indent = participant_match.group('indent')
@@ -402,9 +402,7 @@ xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     Sources/Fluid/Theme/FluidTypography.swift \
     Sources/Fluid/Theme/AppTheme.swift Sources/Fluid/Theme/AppThemeLook.swift \
     Sources/Fluid/Theme/ThemeEnvironment.swift \
-    Sources/Fluid/Theme/NativeButtonStyles.swift \
-    Sources/Fluid/Theme/Components/FluidOutlinedButtonStyle.swift \
-    Sources/Fluid/Theme/Components/FluidIconTile.swift \
+    Sources/Fluid/Theme/Components/FluidButton.swift Sources/Fluid/Theme/Components/FluidSwitch.swift \
     Sources/Fluid/Theme/Components/FluidEditControls.swift \
     Sources/Fluid/Theme/Components/FluidLookControls.swift \
     Sources/Fluid/Theme/Components/FluidListControls.swift \

@@ -1,5 +1,3 @@
-// Existing UI composition; splitting it is outside this integration fix.
-// swiftlint:disable file_length
 //
 //  CustomDictionaryView.swift
 //  fluid
@@ -18,8 +16,6 @@ private final class DictionaryReloadTracker {
     var needsReload = true
 }
 
-// This legacy screen still owns several dictionary editors; split them into standalone views incrementally.
-// swiftlint:disable:next type_body_length
 struct CustomDictionaryView: View {
     private let profile = PrivateProfileStorage.current
     private var isProfileVisible: Bool {
@@ -100,16 +96,12 @@ struct CustomDictionaryView: View {
     @State private var isTrainingProcessing = false
     @State private var isAutomaticTrainingEnabled = false
     @StateObject private var trainingRestart = DictionaryTrainingRestart()
-    @State private var isTrainedReplacementButtonHovered = false
-    @State private var isTrainedReplacementGlowExpanded = false
     @State private var replacementConfirmation: ReplacementConfirmation?
-    @State private var composerMode: DictionaryComposerMode = .train
     @State private var manualSourceWord = ""
     @State private var manualReturnStep: DictionaryWordWizardStep = .spelling
     @State private var manualDraft = DictionaryManualDraft()
     @State private var manualEntryFocusRequest = 0
     @FocusState private var manualReplacementFocused: Bool
-    @State private var isYourDictionaryPresented = false
     @State private var isPunctuationDictionaryPresented = false
     @State private var punctuationAutoConvertEnabled = SettingsStore.shared.autoConvertPunctuationEnabled
     @State private var punctuationPrefix = SettingsStore.shared.punctuationDictionaryPrefix
@@ -129,40 +121,6 @@ struct CustomDictionaryView: View {
 
     private var activePronunciationMatching: Bool {
         self.pronunciationEnabled && SettingsStore.shared.selectedSpeechModel.supportsPronunciationMatching
-    }
-
-    private var pronunciationMatchingBinding: Binding<Bool> {
-        Binding(
-            get: { self.activePronunciationMatching },
-            set: { self.pronunciationMatchingEnabled = $0 }
-        )
-    }
-
-    private var trainingTargetReference: String {
-        DictionaryTrainingCopy.target(for: self.normalizedTrainingReplacement)
-    }
-
-    private var composerModeDetail: String {
-        DictionaryTrainingCopy.composerDetail(mode: self.composerMode, target: self.trainingTargetReference)
-    }
-
-    private var canUseTrainingRecorderButton: Bool {
-        if self.isAutomaticTrainingEnabled {
-            return true
-        }
-        guard !self.trainingStopRequestedDuringStart, !self.isTrainingProcessing else { return false }
-        return self.isTrainingRecording || (self.canRecordTrainingSample || self.canRetryTrainingAfterMaximum)
-    }
-
-    private var trainingRecorderIsStop: Bool {
-        self.isAutomaticTrainingEnabled || self.isTrainingRecording || self.isTrainingStarting
-    }
-
-    private var trainingRecorderButtonTitle: String {
-        if self.trainingRecorderIsStop {
-            return "Stop"
-        }
-        return self.canRetryTrainingAfterMaximum ? "Try Again" : "Start"
     }
 
     private var trainingProgress: DictionaryTrainingProgress {
@@ -196,26 +154,6 @@ struct CustomDictionaryView: View {
         )
     }
 
-    private var trainingReadinessProgress: Int {
-        if self.activePronunciationMatching {
-            return min(self.savedPronunciationCount + self.trainingPronunciationEnrollments.count, CustomDictionaryTrainingMerge.readyCoveredCount)
-        }
-        guard !self.trainingAlreadyCorrectWithoutReplacement else {
-            return CustomDictionaryTrainingMerge.readyCoveredCount
-        }
-        guard self.trainingOutputIsCovered else { return 0 }
-        return min(self.consecutiveCoveredCaptures, CustomDictionaryTrainingMerge.readyCoveredCount)
-    }
-
-    private var trainingOutputIsCovered: Bool {
-        self.lastTrainingOutputIsCovered || (self.activePronunciationMatching && !self.trainingPronunciationEnrollments.isEmpty)
-    }
-
-    private var trainingFinalOutputText: String {
-        guard !self.lastTrainingOutput.isEmpty else { return AppLocalization.text("Record to check") }
-        return self.trainingOutputIsCovered ? self.normalizedTrainingReplacement : self.lastTrainingOutput
-    }
-
     private var canRecordTrainingSample: Bool {
         !self.normalizedTrainingReplacement.isEmpty &&
             !self.isTrainingProcessing &&
@@ -240,12 +178,6 @@ struct CustomDictionaryView: View {
             !self.isTrainingRecording &&
             !self.isTrainingProcessing &&
             self.trainingFinalOutputIsReady
-    }
-
-    private var shouldPulseTrainedReplacementButton: Bool {
-        self.shouldEmphasizeTrainedReplacementButton &&
-            !self.isTrainedReplacementButtonHovered &&
-            !self.reduceMotion
     }
 
     private var manualTriggers: [String] {
@@ -390,7 +322,7 @@ struct CustomDictionaryView: View {
                     .allowsHitTesting(false)
             }
         }
-        .sheet(item: self.$editingEntry) { entry in
+        .fluidPopup(item: self.$editingEntry, size: .fitted, dismissesOnOutsideClick: false) { entry in
             EditDictionaryEntrySheet(
                 entry: entry,
                 existingTriggers: self.allExistingTriggers(excluding: entry.id),
@@ -399,12 +331,13 @@ struct CustomDictionaryView: View {
                 guard self.isProfileVisible else { return }
                 let pronunciationStore = PronunciationDictionaryStore.shared
                 if let index = self.entries.firstIndex(where: { $0.id == updatedEntry.id }) {
+                    let previousReplacement = self.entries[index].replacement
                     self.entries[index] = updatedEntry
                     self.saveEntries()
                     Task {
                         guard self.isProfileVisible else { return }
                         if PronunciationProfileEditPolicy.shouldDiscardProfile(
-                            previousReplacement: entry.replacement,
+                            previousReplacement: previousReplacement,
                             updatedReplacement: updatedEntry.replacement
                         ) {
                             try? await pronunciationStore.delete(dictionaryEntryID: updatedEntry.id)
@@ -417,6 +350,7 @@ struct CustomDictionaryView: View {
                     }
                 }
             }
+            .environmentObject(self.appServices)
         }
         .onReceive(SettingsStore.shared.objectWillChange) { _ in self.reloadTracker.needsReload = true }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -478,7 +412,6 @@ struct CustomDictionaryView: View {
             self.isAutomaticTrainingEnabled = false
             self.editingEntry = nil
             self.isCustomWordsPresented = false
-            self.isYourDictionaryPresented = false
             self.isPunctuationDictionaryPresented = false
             self.isAddingWord = false
         }
@@ -674,109 +607,6 @@ struct CustomDictionaryView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var dictionaryComposerModePicker: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            self.dictionaryComposerModeSegmented
-
-            Text(AppLocalization.text(self.composerModeDetail))
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var dictionaryComposerModeSegmented: some View {
-        HStack(spacing: 2) {
-            ForEach(DictionaryComposerMode.allCases) { mode in
-                DictionaryComposerModeTab(
-                    mode: mode,
-                    isSelected: self.composerMode == mode,
-                    isDisabled: self.isTrainingRecording || self.isTrainingProcessing
-                ) {
-                    self.selectComposerMode(mode)
-                }
-            }
-        }
-        .padding(3)
-        .background(
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.5))
-                .overlay(
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.25), lineWidth: 1)
-                )
-        )
-    }
-
-    private var trainReplacementComposer: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            TextField(AppBrand.text("Type the correct text, e.g. FluidVoice"), text: self.$trainingReplacement)
-                .dictionaryInputChrome()
-                .disabled(self.isTrainingRecording || self.isTrainingProcessing)
-                .onChange(of: self.trainingReplacement) { oldValue, newValue in
-                    self.handleTrainingReplacementChange(oldValue: oldValue, newValue: newValue)
-                }
-
-            self.voiceMatchingSettingsRow
-
-            self.trainingRecorderPanel
-
-            self.trainingFinalOutputPanel
-
-            if !self.trainingVariants.isEmpty {
-                self.trainingHeardSection
-            }
-
-            self.trainingFooter
-
-            Spacer(minLength: 0)
-
-            Button {
-                Task { await self.addTrainedReplacement() }
-            } label: {
-                Label(
-                    AppLocalization.text(self.trainedReplacementButtonTitle),
-                    systemImage: self.shouldEmphasizeTrainedReplacementButton
-                        ? "sparkles"
-                        : (self.trainingAlreadyCorrectWithoutReplacement ? "checkmark" : "plus")
-                )
-                .frame(maxWidth: .infinity)
-                .frame(height: 38)
-            }
-            .fluidButton(self.shouldEmphasizeTrainedReplacementButton ? .accent : .compact, size: .small)
-            .disabled(!self.canAddTrainedReplacement)
-            .overlay(self.trainedReplacementButtonReadyOutline)
-            .shadow(
-                color: self.shouldEmphasizeTrainedReplacementButton
-                    ? self.theme.palette.accent.opacity(self.isTrainedReplacementGlowExpanded ? 0.34 : 0.14)
-                    : .clear,
-                radius: self.shouldEmphasizeTrainedReplacementButton
-                    ? (self.isTrainedReplacementGlowExpanded ? 18 : 8)
-                    : 0,
-                x: 0,
-                y: 4
-            )
-            .onHover { self.isTrainedReplacementButtonHovered = $0 }
-            .onAppear { self.updateTrainedReplacementGlow() }
-            .onChange(of: self.shouldPulseTrainedReplacementButton) { _, _ in
-                self.updateTrainedReplacementGlow()
-            }
-        }
-        .task {
-            await DictionaryTrainingEndpointMonitor.shared.prepare()
-        }
-    }
-
-    private var trainedReplacementButtonReadyOutline: some View {
-        RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-            .stroke(
-                self.shouldEmphasizeTrainedReplacementButton ? self.theme.palette.success.opacity(0.72) : .clear,
-                lineWidth: 1.5
-            )
-            .padding(-3)
-            .allowsHitTesting(false)
-    }
-
     private var manualReplacementComposer: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
             ViewThatFits(in: .horizontal) {
@@ -794,15 +624,13 @@ struct CustomDictionaryView: View {
             DictionaryCaseMatchingToggle(isOn: self.$manualDraft.caseSensitive)
 
             if !self.manualDuplicateTriggers.isEmpty {
-                Label("Already used: \(self.manualDuplicateTriggers.joined(separator: ", "))", systemImage: "exclamationmark.triangle.fill")
-                    .fluidText(.label)
-                    .foregroundStyle(self.theme.palette.warning)
+                FluidWarningLabel(AppLocalization.format("Already used: %@", self.manualDuplicateTriggers.joined(separator: ", ")))
             }
 
             if !self.manualTriggers.isEmpty || !self.manualDraft.replacement.isEmpty {
                 FlowLayout(spacing: 6) {
                     ForEach(self.manualTriggers, id: \.self) { trigger in
-                        DictionaryPreviewChip(text: trigger)
+                        FluidChip(text: trigger, isUserData: true)
                     }
 
                     Image(systemName: "arrow.right")
@@ -863,279 +691,11 @@ struct CustomDictionaryView: View {
         }
     }
 
-    private var voiceMatchingSettingsRow: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            Text(AppLocalization.text(self.pronunciationEnabled
-                ? "Pronunciation matching is on for dictation. Dictation and finished meetings use saved spelling corrections."
-                : "Voice training is off. Enable “Learn from your pronunciation” in Settings → Experimental."))
-        .fluidText(.label)
-                .foregroundStyle(self.theme.look.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-            Toggle(AppLocalization.text("Save complete dictation audio with accepted corrections"), isOn: Binding(
-                get: { self.settings.dictionaryCorrectionArchiveEnabled },
-                set: { enabled in
-                    guard self.isProfileVisible else { return }
-                    self.settings.dictionaryCorrectionArchiveEnabled = enabled
-                }))
-                .font(self.theme.typography.caption)
-            Text(AppLocalization.text("Off by default. Applies only to new recordings. Stores the full dictated phrase and correction locally, separately from pronunciation clips and history. Nothing is uploaded."))
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
     private var pronunciationRevisionNoticeRequest: String {
         "\(self.settings.selectedSpeechModel.rawValue):\(self.modelInstallations.installedArchiveHashes[self.settings.selectedSpeechModel.id] ?? ""): \(self.pronunciationRevisionNoticeRefresh)"
     }
 
-    private var trainingRecorderPanel: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
-            Text(AppBrand.text("Teach FluidVoice your pronunciation"))
-                .font(self.theme.typography.bodySmallStrong)
-
-            if self.trainingAlreadyCorrectWithoutReplacement {
-                Label("\(self.trainingTargetReference) is already recognized correctly.", systemImage: "checkmark.circle.fill")
-                    .font(self.theme.typography.captionStrong)
-                    .foregroundStyle(self.theme.palette.accentText)
-            } else if self.trainingFinalOutputIsReady {
-                Label(
-                    self.activePronunciationMatching
-                        ? AppLocalization.format("Voice profile for %@ captured 3 times.", self.trainingTargetReference)
-                        : AppLocalization.text("The last 3 recordings are covered by this correction."),
-                    systemImage: "checkmark.circle.fill"
-                )
-                .font(self.theme.typography.captionStrong)
-                .foregroundStyle(self.theme.palette.accentText)
-            } else {
-                VStack(alignment: .leading, spacing: 7) {
-                    self.trainingInstruction(
-                        number: 1,
-                        text: "Type the correct word you want to teach in the box above."
-                    )
-                    self.trainingInstruction(
-                        number: 2,
-                        text: "Press Start once."
-                    )
-                    self.trainingInstruction(
-                        number: 3,
-                        text: AppBrand.format("Say %@ naturally, then pause. FluidVoice records and listens again automatically.", self.trainingTargetReference)
-                    )
-                    self.trainingInstruction(
-                        number: 4,
-                        text: self.activePronunciationMatching
-                            ? "Repeat 3 times to capture pronunciation samples."
-                            : "Keep repeating it until the circle reaches 3/3."
-                    )
-                }
-            }
-
-            HStack(spacing: self.theme.metrics.spacing.md) {
-                DictionaryTrainingReadinessRing(
-                    progress: self.trainingReadinessProgress,
-                    total: CustomDictionaryTrainingMerge.readyCoveredCount,
-                    isReady: self.trainingFinalOutputIsReady || self.trainingAlreadyCorrectWithoutReplacement,
-                    usesVoiceMatching: self.activePronunciationMatching
-                )
-
-                Text(self.trainingReadinessCaption)
-                    .font(self.theme.typography.captionStrong)
-                    .foregroundStyle(
-                        self.trainingFinalOutputIsReady
-                            ? self.theme.palette.accent
-                            : self.theme.palette.secondaryText
-                    )
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Spacer()
-
-                Button {
-                    Task { await self.toggleAutomaticTraining() }
-                } label: {
-                    Label(
-                        AppLocalization.text(self.trainingRecorderButtonTitle),
-                        systemImage: self.trainingRecorderIsStop ? "stop.fill" : "mic.fill"
-                    )
-                }
-                .fluidButton(self.trainingRecorderIsStop ? .destructive : .accent, size: .small)
-                .disabled(!self.canUseTrainingRecorderButton)
-            }
-        }
-        .padding(self.theme.metrics.spacing.md)
-        .background(
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.5))
-                .overlay(
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                        .stroke(
-                            self.trainingFinalOutputIsReady
-                                ? self.theme.palette.accent.opacity(0.26)
-                                : self.theme.palette.cardBorder.opacity(0.25),
-                            lineWidth: 1
-                        )
-                )
-        )
-    }
-
-    private var trainingReadinessCaption: String {
-        DictionaryTrainingCopy.readinessCaption(
-            target: self.trainingTargetReference,
-            isAlreadyCorrect: self.trainingAlreadyCorrectWithoutReplacement,
-            isReady: self.trainingFinalOutputIsReady,
-            usesVoiceMatching: self.activePronunciationMatching
-        )
-    }
-
-    private var trainingHeardSection: some View {
-        HStack(spacing: self.theme.metrics.spacing.sm) {
-            Text("Captured")
-                .font(self.theme.typography.captionStrong)
-                .foregroundStyle(self.theme.palette.secondaryText)
-
-            HStack(spacing: 6) {
-                ForEach(Array(self.trainingVariants.prefix(5).enumerated()), id: \.element) { index, variant in
-                    TrainingVariantChip(number: index + 1, variant: variant) {
-                        self.removeTrainingVariant(variant)
-                    }
-                }
-
-                if self.trainingVariants.count > 5 {
-                    Text("+\(self.trainingVariants.count - 5)")
-                        .font(self.theme.typography.captionStrong)
-                        .foregroundStyle(self.theme.palette.tertiaryText)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(self.theme.palette.cardBackground.opacity(0.65))
-                        )
-                }
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, self.theme.metrics.spacing.md)
-        .padding(.vertical, self.theme.metrics.spacing.sm)
-        .background(
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.5))
-                .overlay(
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.25), lineWidth: 1)
-                )
-        )
-    }
-
-    private var trainingFinalOutputPanel: some View {
-        HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(AppLocalization.text(self.activePronunciationMatching ? "Spelling to save" : "Final output"))
-                    .font(self.theme.typography.captionStrong)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-
-                Text(self.activePronunciationMatching ? self.normalizedTrainingReplacement : self.trainingFinalOutputText)
-                    .font(self.theme.typography.bodySmallStrong)
-                    .foregroundStyle(self.lastTrainingOutput.isEmpty ? self.theme.palette.tertiaryText : self.theme.palette.primaryText)
-                    .lineLimit(1)
-
-                if !self.lastTrainingOutput.isEmpty, self.lastTrainingOutput.caseInsensitiveCompare(self.trainingFinalOutputText) != .orderedSame {
-                    Text("Heard: \(self.lastTrainingOutput)")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.tertiaryText)
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer()
-        }
-        .padding(.horizontal, self.theme.metrics.spacing.md)
-        .padding(.vertical, self.theme.metrics.spacing.sm)
-        .background(
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.42))
-                .overlay(
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                        .stroke(
-                            self.trainingFinalOutputIsReady ? self.theme.palette.success.opacity(0.28) : self.theme.palette.cardBorder.opacity(0.22),
-                            lineWidth: 1
-                        )
-                )
-        )
-    }
-
-    @ViewBuilder
-    private var trainingFooter: some View {
-        if self.trainingHasError || self.isTrainingActive || !self.trainingVariants.isEmpty {
-            HStack(spacing: self.theme.metrics.spacing.sm) {
-                if self.trainingHasError {
-                    Label(AppLocalization.text(self.trainingStatusMessage), systemImage: "exclamationmark.triangle.fill")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.warning)
-                }
-
-                if self.isTrainingActive || !self.trainingVariants.isEmpty || !self.normalizedTrainingReplacement.isEmpty {
-                    Spacer()
-
-                    Button("Clear") {
-                        self.resetTraining()
-                    }
-                    .fluidButton(.compact, size: .compact)
-                    .disabled(self.isTrainingRecording || self.isTrainingProcessing)
-                } else {
-                    Spacer(minLength: 0)
-                }
-            }
-        }
-    }
-
     // MARK: - Your Dictionary
-
-    private var yourDictionarySection: some View {
-        ThemedCard(style: .standard, hoverEffect: false) {
-            HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
-                self.settingsIconTile(systemName: "book.closed.fill")
-
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text("Your Dictionary")
-                            .fluidText(.groupTitle)
-                        if !self.entries.isEmpty {
-                            Text("(\(self.entries.count))")
-                                .fluidText(.label)
-                                .foregroundStyle(self.theme.look.tertiaryText)
-                        }
-                    }
-                    Text(AppBrand.text("Words and phrases FluidVoice will correct automatically."))
-                        .fluidText(.label)
-                        .foregroundStyle(self.theme.look.secondaryText)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                self.yourDictionaryControls
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var yourDictionaryControls: some View {
-        HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
-            Button {
-                self.presentYourDictionary()
-            } label: {
-                Label("Modify", systemImage: "slider.horizontal.3")
-            }
-            .fluidAction()
-            .help("Modify dictionary replacements")
-            .fluidPopover(isPresented: self.$isYourDictionaryPresented, arrowEdge: .top) {
-                self.yourDictionaryPopover
-            }
-
-            Color.clear
-                .frame(width: Self.DictionaryHeaderControlLayout.toggleColumnWidth)
-                .accessibilityHidden(true)
-        }
-        .frame(width: Self.DictionaryHeaderControlLayout.controlsWidth, height: Self.DictionaryHeaderControlLayout.controlHeight, alignment: .leading)
-    }
 
     private var punctuationDictionarySection: some View {
         HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
@@ -1197,167 +757,7 @@ struct CustomDictionaryView: View {
             .help("Turn Spoken Formatting on or off.")
     }
 
-    private var entriesListView: some View {
-        VStack(spacing: self.theme.metrics.spacing.sm) {
-            ForEach(self.entries) { entry in
-                VStack(alignment: .leading, spacing: 4) {
-                    DictionaryEntryRow(
-                        entry: entry,
-                        heardVariants: self.savedVoiceSummaries[entry.id]?.heardVariants ?? [],
-                        onEdit: {
-                            self.closeYourDictionary()
-                            self.editingEntry = entry
-                        },
-                        onDelete: { self.deleteEntry(entry) }
-                    )
-                    if let summary = self.savedVoiceSummaries[entry.id] {
-                        DictionarySavedAudioSummaryView(summary: summary, onManage: {
-                            self.closeYourDictionary()
-                            self.savedRecordingsEntry = entry
-                        })
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: 760)
-        .frame(maxWidth: .infinity, alignment: .center)
-    }
-
-    private var yourDictionaryPopover: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-            HStack(alignment: .top, spacing: self.theme.metrics.spacing.md) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Your Dictionary")
-                        .fluidText(.groupTitle)
-
-                    Text(AppBrand.text("FluidVoice automatically corrects these words and phrases."))
-                        .fluidText(.label)
-                        .foregroundStyle(self.theme.look.secondaryText)
-                }
-
-                Spacer()
-
-                Button {
-                    self.closeYourDictionary()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.fluidSystem(size: 11, weight: .bold))
-                        .frame(width: 28, height: 28)
-                }
-                .buttonStyle(SquareIconButtonStyle())
-                .help("Close")
-            }
-
-            self.yourDictionaryHelpNote
-
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Saved Replacements")
-                        .fluidText(.label).fontWeight(.semibold)
-                    Text("Applied to dictation and finished meeting transcripts.")
-                        .fluidText(.label)
-                        .foregroundStyle(self.theme.look.secondaryText)
-                }
-
-                if self.entries.isEmpty {
-                    self.dictionaryEmptyState(
-                        title: "No replacements yet",
-                        detail: "Add your first word using the guided steps."
-                    )
-                } else {
-                    FluidScrollView(.vertical, showsIndicators: true) {
-                        self.entriesListView
-                    }
-                    .frame(maxHeight: 235)
-                }
-            }
-        }
-        .padding(self.theme.metrics.spacing.lg)
-        .frame(width: 640, alignment: .leading)
-        .foregroundStyle(self.theme.palette.primaryText)
-        .background(self.theme.palette.cardBackground)
-    }
-
-    private var yourDictionaryHelpNote: some View {
-        Label {
-            Text("Add a word using the guided steps. You can record your voice or enter a known mistake.")
-                .fluidText(.label)
-                .foregroundStyle(self.theme.look.secondaryText)
-        } icon: {
-            Image(systemName: "info.circle")
-                .font(.fluidSystem(size: 12, weight: .semibold))
-                .foregroundStyle(self.theme.look.text)
-        }
-        .padding(self.theme.metrics.spacing.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.theme.look.sheet)
-                .overlay(
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                        .stroke(self.theme.look.edge.opacity(0.25), lineWidth: 1)
-                )
-        )
-    }
-
     // MARK: - Custom Words
-
-    private var aiPostProcessingSection: some View {
-        ThemedCard(style: .standard, hoverEffect: false) {
-            HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
-                self.settingsIconTile(systemName: "character.book.closed")
-
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text("Custom Words")
-                            .fluidText(.groupTitle)
-                        if !self.boostTerms.isEmpty {
-                            Text("(\(self.boostTerms.count))")
-                                .fluidText(.label)
-                                .foregroundStyle(self.theme.look.tertiaryText)
-                        }
-                    }
-                    Text("Help the Parakeet voice engine recognize names, products, and uncommon terms.")
-                        .fluidText(.label)
-                        .foregroundStyle(self.theme.look.secondaryText)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                self.customWordsControls
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var customWordsControls: some View {
-        HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
-            Button {
-                self.presentCustomWords()
-            } label: {
-                Label("Modify", systemImage: "slider.horizontal.3")
-            }
-            .fluidAction()
-            .disabled(!self.vocabBoostingEnabled)
-            .help(AppLocalization.text(self.vocabBoostingEnabled ? "Modify custom words" : "Turn on Boosting to modify custom words."))
-            .fluidPopover(isPresented: self.$isCustomWordsPresented, arrowEdge: .top) {
-                self.customWordsPopover(showsBoostingSwitch: false)
-            }
-
-            self.customWordsBoostingToggle
-        }
-        .frame(width: Self.DictionaryHeaderControlLayout.controlsWidth, height: Self.DictionaryHeaderControlLayout.controlHeight, alignment: .leading)
-    }
-
-    private var customWordsBoostingToggle: some View {
-        Toggle("Custom Words Boosting", isOn: self.$vocabBoostingEnabled)
-            .labelsHidden()
-            .fluidSwitch()
-            .onChange(of: self.vocabBoostingEnabled) { _, newValue in
-                if self.isProfileVisible { SettingsStore.shared.vocabularyBoostingEnabled = newValue }
-            }
-            .frame(width: Self.DictionaryHeaderControlLayout.toggleColumnWidth, alignment: .trailing)
-            .help("Improve recognition of your custom words when using Parakeet.")
-    }
 
     private func customWordsPopover(showsBoostingSwitch: Bool) -> some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
@@ -1373,14 +773,7 @@ struct CustomDictionaryView: View {
 
                 Spacer()
 
-                Button {
-                    self.closeCustomWords()
-                } label: {
-                    Image(systemName: "xmark")
-                }
-                .fluidGlassAction(circular: true, quiet: true)
-                .help("Close")
-                .accessibilityLabel("Close")
+                FluidCloseButton { self.closeCustomWords() }
             }
 
             if showsBoostingSwitch {
@@ -1458,9 +851,7 @@ struct CustomDictionaryView: View {
             }
 
             if self.boostHasError {
-                Label(AppLocalization.text(self.boostStatusMessage), systemImage: "exclamationmark.triangle.fill")
-                    .fluidText(.label)
-                    .foregroundStyle(self.theme.palette.warning)
+                FluidWarningLabel(self.boostStatusMessage)
             }
         }
         .padding(self.theme.metrics.spacing.lg)
@@ -1489,18 +880,23 @@ struct CustomDictionaryView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Word Priority")
                     .fluidText(.label).fontWeight(.semibold)
-                AppSegmentedPicker(title: "Word Priority", options: BoostStrengthPreset.allCases.map {
-                    (value: $0, title: AppLocalization.text($0.rawValue))
-                }, selection: self.$boostTermStrength)
+                HStack(spacing: self.theme.metrics.spacing.sm) {
+                    ForEach(BoostStrengthPreset.allCases) { preset in
+                        let isSelected = self.boostTermStrength == preset
+                        Button(AppLocalization.text(preset.rawValue)) { self.boostTermStrength = preset }
+                            .buttonStyle(FluidTabButtonStyle(isSelected: isSelected))
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Word Priority")
                 Text(AppLocalization.text(self.boostTermStrength.hint))
                     .fluidText(.label)
                     .foregroundStyle(self.theme.look.secondaryText)
             }
 
             if self.isBoostTermDuplicate {
-                Text("This word already exists.")
-                    .fluidText(.label)
-                    .foregroundStyle(self.theme.palette.warning)
+                FluidWarningLabel("This word already exists.")
             }
 
             HStack {
@@ -1550,10 +946,8 @@ struct CustomDictionaryView: View {
                             }
                         } label: {
                             Image(systemName: "info.circle")
-                                .font(.fluidSystem(size: 12, weight: .semibold))
-                                .frame(width: 28, height: 28)
                         }
-                        .buttonStyle(SquareIconButtonStyle())
+                        .fluidAction(size: .icon)
                         .help("About spoken formatting")
                         .accessibilityLabel("About spoken formatting")
                     }
@@ -1565,15 +959,7 @@ struct CustomDictionaryView: View {
 
                 Spacer()
 
-                Button {
-                    self.closePunctuationDictionary()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.fluidSystem(size: 11, weight: .bold))
-                        .frame(width: 28, height: 28)
-                }
-                .buttonStyle(SquareIconButtonStyle())
-                .help("Close")
+                FluidCloseButton { self.closePunctuationDictionary() }
             }
             .padding(.horizontal, self.theme.metrics.spacing.lg)
             .padding(.top, self.theme.metrics.spacing.lg)
@@ -1619,7 +1005,7 @@ struct CustomDictionaryView: View {
                         Button("Reset All Defaults") {
                             self.isFormattingResetAlertPresented = true
                         }
-                        .fluidButton(.compact, size: .compact)
+                        .fluidAction(.destructive)
                     }
                 }
                 .padding(.horizontal, self.theme.metrics.spacing.lg)
@@ -1729,7 +1115,7 @@ struct CustomDictionaryView: View {
                     } label: {
                         Label("Add Rule", systemImage: "plus")
                     }
-                    .fluidButton(.accent, size: .small)
+                    .fluidAction(.primary)
                 }
             }
 
@@ -1782,7 +1168,7 @@ struct CustomDictionaryView: View {
             Button(AppLocalization.text("action.edit", defaultValue: "Edit")) {
                 self.startEditingFormattingAction(action)
             }
-            .fluidButton(.compact, size: .compact)
+            .fluidAction()
 
             Toggle(action.title, isOn: self.formattingActionEnabledBinding(for: action))
                 .labelsHidden()
@@ -1823,12 +1209,12 @@ struct CustomDictionaryView: View {
                 Button("Cancel") {
                     self.dismissFormattingActionEditor()
                 }
-                .fluidButton(.compact, size: .compact)
+                .fluidAction()
 
                 Button("Save Phrases") {
                     self.saveFormattingActionAliases(action)
                 }
-                .fluidButton(.accent, size: .small)
+                .fluidAction(.primary)
             }
         }
         .padding(self.theme.metrics.spacing.md)
@@ -1924,19 +1310,19 @@ struct CustomDictionaryView: View {
                 Button("Clear") {
                     self.clearPunctuationRuleFields()
                 }
-                .fluidButton(.compact, size: .compact)
+                .fluidAction()
 
                 Spacer()
 
                 Button("Cancel") {
                     self.dismissPunctuationRuleEditor()
                 }
-                .fluidButton(.compact, size: .compact)
+                .fluidAction()
 
                 Button("Save Rule") {
                     self.savePunctuationRuleIfValid()
                 }
-                .fluidButton(.accent, size: .small)
+                .fluidAction(.primary)
                 .disabled(!self.canSavePunctuationRule)
             }
         }
@@ -2004,7 +1390,7 @@ struct CustomDictionaryView: View {
                 Spacer()
 
                 Button("Add", action: action)
-                    .fluidButton(.compact, size: .compact)
+                    .fluidAction()
             }
         }
         .padding(self.theme.metrics.spacing.md)
@@ -2028,20 +1414,6 @@ struct CustomDictionaryView: View {
         NotificationCenter.default.post(name: .parakeetVocabularyDidChange, object: nil)
     }
 
-    private func updateTrainedReplacementGlow() {
-        guard self.shouldPulseTrainedReplacementButton else {
-            withAnimation(.easeOut(duration: 0.16)) {
-                self.isTrainedReplacementGlowExpanded = false
-            }
-            return
-        }
-
-        self.isTrainedReplacementGlowExpanded = false
-        withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
-            self.isTrainedReplacementGlowExpanded = true
-        }
-    }
-
     private func addReplacementEntry(_ entry: SettingsStore.CustomDictionaryEntry) {
         self.entries.insert(entry, at: 0)
         self.saveEntries()
@@ -2049,11 +1421,6 @@ struct CustomDictionaryView: View {
             title: "Replacement added",
             detail: "It is at the top of the list."
         )
-    }
-
-    private func selectComposerMode(_ mode: DictionaryComposerMode) {
-        guard !self.isTrainingRecording, !self.isTrainingProcessing else { return }
-        self.composerMode = mode
     }
 
     private func addManualReplacementIfValid() {
@@ -2156,15 +1523,6 @@ struct CustomDictionaryView: View {
         self.savedPronunciationCount = profiles.first {
             entryIDs.contains($0.dictionaryEntryID) && $0.label.caseInsensitiveCompare(target) == .orderedSame
         }?.enrollments.count ?? 0
-    }
-
-    private func presentYourDictionary() {
-        self.entries = SettingsStore.shared.customDictionaryEntries
-        self.isYourDictionaryPresented = true
-    }
-
-    private func closeYourDictionary() {
-        self.isYourDictionaryPresented = false
     }
 
     private func presentPunctuationDictionary() {
@@ -2368,14 +1726,6 @@ struct CustomDictionaryView: View {
         self.editingBoostTermIndex = nil
         self.clearBoostTermFields()
         self.isBoostWordEditorPresented = false
-    }
-
-    private func toggleAutomaticTraining() async {
-        if self.isAutomaticTrainingEnabled {
-            await self.pauseAutomaticTraining()
-            return
-        }
-        await self.startAutomaticTrainingIfIdle()
     }
 
     private func pauseAutomaticTraining() async {
@@ -3091,15 +2441,6 @@ private extension CustomDictionaryView {
         self.appServices.asr
     }
 
-    var trainedReplacementButtonTitle: String {
-        self.activePronunciationMatching ? "Save Word"
-            : (self.trainingAlreadyCorrectWithoutReplacement ? "Nothing to Save" : "Add Replacement")
-    }
-
-    var shouldEmphasizeTrainedReplacementButton: Bool {
-        self.trainingFinalOutputIsReady && self.canAddTrainedReplacement
-    }
-
     func trainingInstruction(number: Int, text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text("\(number)")
@@ -3110,128 +2451,6 @@ private extension CustomDictionaryView {
             Text(AppLocalization.text(text))
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.secondaryText)
-        }
-    }
-
-    func handlePronunciationMatchingChange(enabled: Bool) {
-        self.trainingRestart.cancel()
-        guard self.isProfileVisible else { return }
-        SettingsStore.shared.pronunciationMatchingEnabled = enabled
-        self.isAutomaticTrainingEnabled = false
-        DictionaryTrainingEndpointMonitor.shared.stop()
-        self.trainingVariants = self.existingTrainingVariants(for: self.trainingReplacement)
-        self.manualTrainingSpellings = []
-        self.trainingPronunciationEnrollments = []
-        self.resetTrainingVerificationAttempts()
-        self.trainingStatusMessage = self.normalizedTrainingReplacement.isEmpty
-            ? "Type the correct text."
-            : ""
-    }
-}
-
-private struct VoiceMatchingSettingsRow: View {
-    @Binding var isEnabled: Bool
-
-    let isDisabled: Bool
-    let isAdvancedAvailable: Bool
-    let onChange: (Bool) -> Void
-
-    @Environment(\.theme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hoveredMethod: Bool?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            HStack(spacing: self.theme.metrics.spacing.sm) {
-                self.methodButton(title: "Basic", systemImage: "checkmark", enabledValue: false)
-                self.methodButton(title: "Advanced", systemImage: "waveform", enabledValue: true, isResearchPreview: true)
-            }
-
-            if self.isEnabled {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "flask.fill")
-                        .foregroundStyle(self.theme.palette.accentText)
-                    Text(AppBrand.text("Research Preview: Compares how your voice sounds instead of only the words FluidVoice hears. Results may vary."))
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, 2)
-            } else if !self.isAdvancedAvailable {
-                Text("Advanced voice matching requires Parakeet TDT on Apple Silicon.")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .padding(.horizontal, 2)
-            }
-        }
-        .padding(self.theme.metrics.spacing.md)
-        .background(
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.theme.palette.contentBackground.opacity(0.42))
-                .overlay(
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.24), lineWidth: 1)
-                )
-        )
-    }
-
-    private func methodButton(
-        title: String,
-        systemImage: String,
-        enabledValue: Bool,
-        isResearchPreview: Bool = false
-    ) -> some View {
-        let isSelected = self.isEnabled == enabledValue
-        let isHovered = self.hoveredMethod == enabledValue
-        return Button {
-            guard !isSelected else { return }
-            self.isEnabled = enabledValue
-            self.onChange(enabledValue)
-        } label: {
-            HStack(spacing: 7) {
-                Image(systemName: systemImage)
-                Text(enabledValue ? AppLocalization.text("dictionary.matching.advanced", defaultValue: title) : AppLocalization.text(title))
-                if isResearchPreview {
-                    Text("Research Preview")
-                        .font(self.theme.typography.captionSmall)
-                        .foregroundStyle(isSelected ? self.theme.palette.accentForeground : self.theme.palette.accentText)
-                }
-            }
-            .font(self.theme.typography.captionStrong)
-            .foregroundStyle(isSelected ? self.theme.palette.accentForeground : self.theme.palette.primaryText)
-            .frame(maxWidth: .infinity, minHeight: 36)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? self.theme.palette.accent
-                            : (
-                                isHovered
-                                    ? self.theme.palette.accent.opacity(0.1)
-                                    : self.theme.palette.cardBackground.opacity(0.5)
-                            )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .stroke(
-                                isSelected || isHovered
-                                    ? self.theme.palette.accent
-                                    : self.theme.palette.primaryText.opacity(0.22),
-                                lineWidth: isSelected || isHovered ? 1.25 : 1
-                            )
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .disabled(self.isDisabled || (enabledValue && !self.isAdvancedAvailable))
-        .onHover { hovering in
-            let update = { self.hoveredMethod = hovering ? enabledValue : nil }
-            if self.reduceMotion {
-                update()
-            } else {
-                withAnimation(.easeOut(duration: 0.14), update)
-            }
         }
     }
 }
@@ -3311,137 +2530,6 @@ private struct DictionaryFocusDismissMonitor: NSViewRepresentable {
             NSEvent.removeMonitor(eventMonitor)
             self.eventMonitor = nil
         }
-    }
-}
-
-private enum DictionaryTrainingCopy {
-    static func target(for normalizedTarget: String) -> String {
-        normalizedTarget.isEmpty ? AppLocalization.text("the word") : "“\(normalizedTarget)”"
-    }
-
-    static func composerDetail(mode: DictionaryComposerMode, target: String) -> String {
-        mode == .train && target != AppLocalization.text("the word") ? AppLocalization.format("Teach %@ by speaking it.", target) : AppLocalization.text(mode.detail)
-    }
-
-    static func readinessCaption(
-        target: String,
-        isAlreadyCorrect: Bool,
-        isReady: Bool,
-        usesVoiceMatching: Bool
-    ) -> String {
-        if isAlreadyCorrect {
-            return AppLocalization.format("No replacement is needed for %@.", target)
-        }
-        if isReady {
-            return usesVoiceMatching
-                ? AppLocalization.format("3 samples captured for %@. Save, then try it in a sentence.", target)
-                : AppLocalization.text("Ready. The last 3 recordings are covered by this correction.")
-        }
-        return usesVoiceMatching
-            ? AppLocalization.format("Say %@ 3 times to capture pronunciation samples.", target)
-            : AppLocalization.text("Repeat until 3 recordings in a row need no new corrections.")
-    }
-}
-
-private enum DictionaryComposerMode: CaseIterable, Identifiable {
-    case train
-    case manual
-
-    var id: Self {
-        self
-    }
-
-    var title: String {
-        switch self {
-        case .train:
-            return "Train by Voice"
-        case .manual:
-            return "Add Manually"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .train:
-            return "mic.fill"
-        case .manual:
-            return "keyboard"
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .train:
-            return "Teach a word by speaking it."
-        case .manual:
-            return "Type the misheard text and the spelling you want."
-        }
-    }
-}
-
-private struct DictionaryComposerModeTab: View {
-    let mode: DictionaryComposerMode
-    let isSelected: Bool
-    let isDisabled: Bool
-    let action: () -> Void
-
-    @Environment(\.theme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: self.action) {
-            HStack(spacing: self.theme.metrics.spacing.sm) {
-                Image(systemName: self.mode.systemImage)
-                    .font(.fluidSystem(size: 12, weight: .semibold))
-                Text(AppLocalization.text(self.mode.title))
-                    .font(self.theme.typography.bodySmallStrong)
-            }
-            .foregroundStyle(self.foreground)
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 30)
-            .padding(.horizontal, self.theme.metrics.spacing.md)
-            .background(self.background)
-            .contentShape(RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .disabled(self.isDisabled)
-        .onHover { hovering in
-            guard !self.reduceMotion else {
-                self.isHovered = hovering
-                return
-            }
-            withAnimation(.easeOut(duration: 0.14)) {
-                self.isHovered = hovering
-            }
-        }
-        .accessibilityAddTraits(self.isSelected ? .isSelected : [])
-    }
-
-    private var foreground: Color {
-        self.isSelected ? self.theme.palette.accentForeground : self.theme.palette.primaryText
-    }
-
-    private var background: some View {
-        RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm, style: .continuous)
-            .fill(
-                self.isSelected
-                    ? self.theme.palette.accent
-                    : (
-                        self.isHovered
-                            ? self.theme.palette.accent.opacity(0.1)
-                            : self.theme.palette.cardBackground.opacity(0.5)
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm, style: .continuous)
-                    .stroke(
-                        self.isSelected || self.isHovered
-                            ? self.theme.palette.accent
-                            : self.theme.palette.primaryText.opacity(0.22),
-                        lineWidth: self.isSelected || self.isHovered ? 1.25 : 1
-                    )
-            )
     }
 }
 
@@ -3801,114 +2889,6 @@ private struct ReplacementConfirmationToast: View {
     }
 }
 
-private struct DictionaryTrainingReadinessRing: View {
-    let progress: Int
-    let total: Int
-    let isReady: Bool
-    let usesVoiceMatching: Bool
-
-    @Environment(\.theme) private var theme
-
-    private var fraction: Double {
-        guard self.total > 0 else { return 0 }
-        return min(max(Double(self.progress) / Double(self.total), 0), 1)
-    }
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .stroke(self.theme.palette.cardBorder.opacity(0.62), lineWidth: 8)
-
-            Circle()
-                .trim(from: 0, to: self.fraction)
-                .stroke(
-                    self.theme.palette.accent,
-                    style: StrokeStyle(lineWidth: 8, lineCap: .round)
-                )
-                .rotationEffect(.degrees(-90))
-
-            VStack(spacing: 1) {
-                Text("\(self.progress)/\(self.total)")
-                    .font(self.theme.typography.sectionTitle)
-                    .foregroundStyle(self.isReady ? self.theme.palette.accentText : self.theme.palette.primaryText)
-                    .fluidMonospacedDigit()
-
-                Text(AppLocalization.text(self.usesVoiceMatching ? "samples" : "covered"))
-                    .font(self.theme.typography.captionSmall)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-            }
-        }
-        .frame(width: 92, height: 92)
-        .shadow(color: self.isReady ? self.theme.palette.accent.opacity(0.2) : .clear, radius: 10)
-        .animation(.easeOut(duration: 0.24), value: self.progress)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Training progress")
-        .accessibilityValue(AppLocalization.format("%lld of %lld %@", self.progress, self.total, AppLocalization.text(self.usesVoiceMatching ? "samples captured" : "recordings covered")))
-    }
-}
-
-private struct TrainingVariantChip: View {
-    let number: Int
-    let variant: String
-    let onDelete: () -> Void
-
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Text("\(self.number)")
-                .font(self.theme.typography.captionSmall)
-                .foregroundStyle(self.theme.palette.accentText)
-                .frame(minWidth: 11)
-
-            Text(self.variant)
-                .font(self.theme.typography.caption)
-                .lineLimit(1)
-                .truncationMode(.tail)
-
-            Button(action: self.onDelete) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.fluidSystem(size: 11, weight: .semibold))
-                    .foregroundStyle(self.theme.palette.tertiaryText)
-            }
-            .buttonStyle(.plain)
-            .help("Remove \(self.variant)")
-        }
-        .frame(maxWidth: 165)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4)
-        .background(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(self.theme.palette.cardBackground.opacity(0.85))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.35), lineWidth: 1)
-                )
-        )
-    }
-}
-
-private struct DictionaryPreviewChip: View {
-    let text: String
-
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        Text(self.text)
-            .fluidText(.label)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
-            .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(self.theme.look.sheet)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .stroke(self.theme.look.edge.opacity(0.35), lineWidth: 1)
-                    )
-            )
-    }
-}
-
 private enum BoostStrengthPreset: String, CaseIterable, Identifiable {
     case mild = "Mild"
     case balanced = "Balanced"
@@ -3959,12 +2939,7 @@ struct BoostTermRow: View {
 
             if let weight = self.term.weight {
                 let strength = BoostStrengthPreset.nearest(for: weight)
-                Text(AppLocalization.text(strength.rawValue))
-                    .fluidText(.body).fontWeight(.semibold)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(self.theme.look.quietFill))
-                    .foregroundStyle(self.theme.look.text)
+                FluidChip(text: strength.rawValue)
             }
 
             HStack(spacing: 2) {
@@ -3973,7 +2948,7 @@ struct BoostTermRow: View {
                 } label: {
                     Image(systemName: "slider.horizontal.3")
                 }
-                .fluidGlassAction(circular: true, quiet: true)
+                .fluidAction(size: .icon, quiet: true)
                 .help("Configure \(self.term.text)")
 
                 Button(role: .destructive) {
@@ -3981,7 +2956,7 @@ struct BoostTermRow: View {
                 } label: {
                     Image(systemName: "trash")
                 }
-                .fluidGlassAction(circular: true, tone: self.theme.look.secondaryText, quiet: true)
+                .fluidAction(size: .icon, quiet: true)
                 .help("Delete \(self.term.text)")
             }
         }
@@ -3999,60 +2974,6 @@ struct BoostTermRow: View {
 }
 
 // MARK: - Dictionary Entry Row
-
-struct DictionaryEntryRow: View {
-    let entry: SettingsStore.CustomDictionaryEntry
-    var heardVariants: [String] = []
-    let onEdit: () -> Void
-    let onDelete: () -> Void
-
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        HStack(alignment: .center, spacing: self.theme.metrics.spacing.sm) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(CustomDictionaryManualEntry.replacementDisplayText(self.entry.replacement))
-                    .fluidText(.body).fontWeight(.semibold)
-                    .foregroundStyle(self.theme.look.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                DictionarySavedSpellingsView(entry: self.entry, heardVariants: self.heardVariants)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            HStack(spacing: 2) {
-                Button {
-                    self.onEdit()
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.fluidSystem(size: 12, weight: .semibold))
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(SquareIconButtonStyle())
-                .help("Configure replacement")
-
-                Button(role: .destructive) {
-                    self.onDelete()
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.fluidSystem(size: 12, weight: .semibold))
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(SquareIconButtonStyle(foreground: .red, borderColor: .red))
-                .help("Delete replacement")
-            }
-        }
-        .padding(.horizontal, self.theme.metrics.spacing.md)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(self.theme.look.sheet)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .stroke(self.theme.look.edge.opacity(0.28), lineWidth: 1)
-                )
-        )
-    }
-}
 
 private struct PunctuationDictionaryRuleRow: View {
     let rule: SettingsStore.PunctuationDictionaryRule
@@ -4085,20 +3006,16 @@ private struct PunctuationDictionaryRuleRow: View {
                     self.onEdit()
                 } label: {
                     Image(systemName: "slider.horizontal.3")
-                        .font(.fluidSystem(size: 12, weight: .semibold))
-                        .frame(width: 32, height: 32)
                 }
-                .buttonStyle(SquareIconButtonStyle())
+                .fluidAction(size: .icon)
                 .help("Edit punctuation rule")
 
                 Button(role: .destructive) {
                     self.onDelete()
                 } label: {
                     Image(systemName: "trash")
-                        .font(.fluidSystem(size: 12, weight: .semibold))
-                        .frame(width: 32, height: 32)
                 }
-                .buttonStyle(SquareIconButtonStyle(foreground: .red, borderColor: .red))
+                .fluidAction(.destructive, size: .icon)
                 .help("Delete punctuation rule")
             }
         }
@@ -4116,130 +3033,6 @@ private struct PunctuationDictionaryRuleRow: View {
 }
 
 // MARK: - Add Entry Sheet
-
-struct AddDictionaryEntrySheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.theme) private var theme
-
-    let existingTriggers: DictionaryTriggerIndex
-    let onSave: (SettingsStore.CustomDictionaryEntry) -> Void
-
-    @State private var triggersText = ""
-    @State private var replacement = ""
-    @State private var caseSensitive = false
-
-    private var duplicateTriggers: [String] {
-        self.existingTriggers.duplicates(self.parseTriggers(), caseSensitive: self.caseSensitive)
-    }
-
-    private var canSave: Bool {
-        !self.parseTriggers().isEmpty &&
-            !self.replacement.trimmingCharacters(in: .whitespaces).isEmpty &&
-            self.duplicateTriggers.isEmpty
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            // Header
-            HStack {
-                Text("Add Dictionary Entry")
-                    .fluidText(.sheetTitle)
-                Spacer()
-                Button("Cancel") { self.dismiss() }
-                    .fluidAction()
-                    .keyboardShortcut(.cancelAction)
-            }
-
-            FluidHairline()
-
-            FluidScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    // Triggers input
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Misheard Words (triggers)")
-                            .fluidText(.rowTitle)
-                        Text("Add one version per line. Commas can be saved too.")
-                            .fluidText(.label)
-                            .foregroundStyle(self.theme.look.secondaryText)
-                        TextEditor(text: self.$triggersText)
-                            .fluidSmallScrollbars()
-                            .fluidText(.body)
-                            .frame(minHeight: 54, maxHeight: 76)
-                            .scrollContentBackground(.hidden)
-                            .dictionaryInputChrome(minHeight: 54)
-
-                        // Duplicate warning
-                        if !self.duplicateTriggers.isEmpty {
-                            HStack(spacing: 4) {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
-                                Text("Duplicate triggers: \(self.duplicateTriggers.joined(separator: ", "))")
-                                    .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
-                            }
-                            .fluidText(.label)
-                        }
-                    }
-
-                    DictionaryCaseMatchingToggle(isOn: self.$caseSensitive)
-
-                    // Replacement input
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Correct Spelling (replacement)")
-                            .fluidText(.rowTitle)
-                        Text("This is what will appear in the final transcription.")
-                            .fluidText(.label)
-                            .foregroundStyle(self.theme.look.secondaryText)
-                        TextField(AppBrand.text("FluidVoice"), text: self.$replacement)
-                            .dictionaryInputChrome()
-                            .onSubmit { self.saveIfValid() }
-                    }
-
-                    if !self.parseTriggers().isEmpty && !self.replacement.isEmpty {
-                        DictionaryReplacementPreview(
-                            triggers: self.parseTriggers(),
-                            replacement: self.replacement,
-                            duplicateTriggers: self.duplicateTriggers
-                        )
-                    }
-                }
-                .padding(2)
-            }
-            .frame(minHeight: 0, maxHeight: .infinity)
-
-            FluidHairline()
-            // Save button
-            HStack {
-                Spacer()
-                Button("Add Replacement") { self.saveIfValid() }
-                    .fluidAction(.primary)
-                    .disabled(!self.canSave)
-                    .keyboardShortcut(.return, modifiers: [])
-            }
-        }
-        .padding(20)
-        .frame(minWidth: 400, idealWidth: 480, maxWidth: 560)
-        .frame(minHeight: 360, idealHeight: 500, maxHeight: 600)
-        .dismissTextFocusOnBackgroundTap()
-    }
-
-    private func parseTriggers() -> [String] {
-        CustomDictionaryManualEntry.normalizedTriggers(
-            self.triggersText.components(separatedBy: .newlines), caseSensitive: self.caseSensitive
-        )
-    }
-
-    private func saveIfValid() {
-        guard self.canSave else { return }
-
-        let entry = SettingsStore.CustomDictionaryEntry(
-            triggers: self.parseTriggers(),
-            replacement: self.replacement.trimmingCharacters(in: .whitespaces),
-            caseSensitive: self.caseSensitive
-        )
-        self.onSave(entry)
-        self.dismiss()
-    }
-}
 
 private struct DictionaryReplacementPreview: View {
     @Environment(\.theme) private var theme
@@ -4302,19 +3095,35 @@ private struct DictionaryReplacementPreview: View {
 // MARK: - Edit Entry Sheet
 
 struct EditDictionaryEntrySheet: View {
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.fluidPopupClose) private var dismiss
     @Environment(\.theme) private var theme
 
-    let entry: SettingsStore.CustomDictionaryEntry
     let existingTriggers: DictionaryTriggerIndex
     let isCaptureBusy: Bool
     let onSave: (SettingsStore.CustomDictionaryEntry) -> Void
 
-    @State private var triggersText = ""
-    @State private var replacement = ""
-    @State private var caseSensitive = false
+    /// The last saved version. "Save and test" updates it while the pop-up stays open.
+    @State private var savedEntry: SettingsStore.CustomDictionaryEntry
+    @State private var triggersText: String
+    @State private var replacement: String
+    @State private var caseSensitive: Bool
     @State private var isTestingWord = false
     @State private var isTestBusy = false
+
+    init(
+        entry: SettingsStore.CustomDictionaryEntry,
+        existingTriggers: DictionaryTriggerIndex,
+        isCaptureBusy: Bool,
+        onSave: @escaping (SettingsStore.CustomDictionaryEntry) -> Void
+    ) {
+        self.existingTriggers = existingTriggers
+        self.isCaptureBusy = isCaptureBusy
+        self.onSave = onSave
+        self._savedEntry = State(initialValue: entry)
+        self._triggersText = State(initialValue: entry.triggers.joined(separator: "\n"))
+        self._replacement = State(initialValue: entry.replacement)
+        self._caseSensitive = State(initialValue: entry.caseSensitive)
+    }
 
     private var duplicateTriggers: [String] {
         self.existingTriggers.duplicates(self.parseTriggers(), caseSensitive: self.caseSensitive)
@@ -4327,9 +3136,14 @@ struct EditDictionaryEntrySheet: View {
     }
 
     private var hasUnsavedChanges: Bool {
-        self.parseTriggers() != self.entry.triggers ||
-            CustomDictionaryManualEntry.sanitizedReplacement(self.replacement) != self.entry.replacement ||
-            self.caseSensitive != self.entry.caseSensitive
+        self.parseTriggers() != self.savedEntry.triggers ||
+            CustomDictionaryManualEntry.sanitizedReplacement(self.replacement) != self.savedEntry.replacement ||
+            self.caseSensitive != self.savedEntry.caseSensitive
+    }
+
+    private var testButtonTitle: String {
+        if self.hasUnsavedChanges { return "Save and test" }
+        return self.isTestingWord ? "Hide test" : "Test word"
     }
 
     var body: some View {
@@ -4340,8 +3154,7 @@ struct EditDictionaryEntrySheet: View {
                     .fluidText(.sheetTitle)
                     .foregroundStyle(self.theme.look.text)
                 Spacer()
-                Button("Cancel") { self.dismiss() }
-                    .fluidAction()
+                FluidCloseButton { self.dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
 
@@ -4367,13 +3180,7 @@ struct EditDictionaryEntrySheet: View {
 
                             // Duplicate warning
                             if !self.duplicateTriggers.isEmpty {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "exclamationmark.triangle.fill")
-                                        .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
-                                    Text("Already used by another word: \(self.duplicateTriggers.joined(separator: ", "))")
-                                        .foregroundStyle(self.theme.look.secondaryText)
-                                }
-                                .fluidText(.label)
+                                FluidWarningLabel(AppLocalization.format("Already used by another word: %@", self.duplicateTriggers.joined(separator: ", ")))
                             }
                         }
                         .disabled(self.isTestBusy)
@@ -4406,11 +3213,18 @@ struct EditDictionaryEntrySheet: View {
                         if self.isTestingWord {
                             FluidHairline()
                             DictionaryWordPlayground(
-                                word: self.entry.replacement,
+                                word: self.savedEntry.replacement,
                                 onPracticeMore: nil,
                                 busy: self.$isTestBusy
                             )
+                            // Any saved change starts a fresh test, not only a new spelling.
+                            .id(self.savedEntry)
                             .id("dictionary-word-test")
+                            if self.hasUnsavedChanges {
+                                Text("This tests the saved version. Choose Save and test to try your changes.")
+                                    .fluidText(.label)
+                                    .foregroundStyle(self.theme.look.secondaryText)
+                            }
                         }
                     }
                     .padding(2)
@@ -4427,12 +3241,17 @@ struct EditDictionaryEntrySheet: View {
             FluidHairline()
             // Save button
             HStack {
-                Button(AppLocalization.text(self.isTestingWord ? "Hide test" : "Test word")) {
-                    self.isTestingWord.toggle()
+                Button(AppLocalization.text(self.testButtonTitle)) {
+                    if self.hasUnsavedChanges {
+                        self.save()
+                        self.isTestingWord = true
+                    } else {
+                        self.isTestingWord.toggle()
+                    }
                 }
                 .fluidAction()
-                .disabled(self.hasUnsavedChanges || self.isCaptureBusy || self.isTestBusy)
-                .help(AppLocalization.text(self.hasUnsavedChanges ? "Save your changes before testing this word." : "Try this word with your dictation shortcut."))
+                .disabled((self.hasUnsavedChanges && !self.canSave) || self.isCaptureBusy || self.isTestBusy)
+                .help("Try this word with your dictation shortcut.")
                 Spacer()
                 Button("Save Changes") { self.saveIfValid() }
                     .fluidAction(.primary)
@@ -4441,21 +3260,10 @@ struct EditDictionaryEntrySheet: View {
             }
         }
         .padding(20)
-        .frame(minWidth: 400, idealWidth: 480, maxWidth: 560)
-        .background(self.theme.look.sheet)
-        .frame(minHeight: 360, idealHeight: self.isTestingWord ? 680 : 500, maxHeight: self.isTestingWord ? 780 : 600)
-        .background(self.theme.palette.windowBackground)
-        .appTheme(self.theme)
+        .frame(width: 480)
+        .frame(minHeight: 0, idealHeight: self.isTestingWord ? 680 : 500, maxHeight: .infinity)
         .dismissTextFocusOnBackgroundTap()
-        .background(SheetOutsideClickDismisser(isEnabled: !self.isTestBusy) { self.dismiss() })
-        .onChange(of: self.hasUnsavedChanges) { _, changed in
-            if changed { self.isTestingWord = false }
-        }
-        .onAppear {
-            self.triggersText = self.entry.triggers.joined(separator: "\n")
-            self.replacement = self.entry.replacement
-            self.caseSensitive = self.entry.caseSensitive
-        }
+        .fluidPopupDismissDisabled(self.isTestBusy)
     }
 
     private func parseTriggers() -> [String] {
@@ -4466,69 +3274,19 @@ struct EditDictionaryEntrySheet: View {
 
     private func saveIfValid() {
         guard self.canSave, !self.isTestBusy else { return }
+        self.save()
+        self.dismiss()
+    }
 
+    private func save() {
         let updatedEntry = SettingsStore.CustomDictionaryEntry(
-            id: self.entry.id,
+            id: self.savedEntry.id,
             triggers: self.parseTriggers(),
             replacement: CustomDictionaryManualEntry.sanitizedReplacement(self.replacement),
             caseSensitive: self.caseSensitive
         )
+        self.savedEntry = updatedEntry
         self.onSave(updatedEntry)
-        self.dismiss()
-    }
-}
-
-/// Native sheets swallow clicks on their parent window; treat such a click as Cancel.
-private struct SheetOutsideClickDismisser: NSViewRepresentable {
-    let isEnabled: Bool
-    let onOutsideClick: () -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
-    }
-
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        context.coordinator.view = view
-        context.coordinator.install()
-        return view
-    }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        context.coordinator.isEnabled = self.isEnabled
-        context.coordinator.onOutsideClick = self.onOutsideClick
-    }
-
-    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
-        coordinator.remove()
-    }
-
-    @MainActor
-    final class Coordinator {
-        weak var view: NSView?
-        var isEnabled = true
-        var onOutsideClick: () -> Void = {}
-        private var monitor: Any?
-
-        func install() {
-            self.monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-                MainActor.assumeIsolated {
-                    guard let self, self.isEnabled,
-                          let sheet = self.view?.window,
-                          let clicked = event.window,
-                          clicked !== sheet,
-                          clicked.attachedSheet === sheet
-                    else { return event }
-                    self.onOutsideClick()
-                    return nil
-                }
-            }
-        }
-
-        func remove() {
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            self.monitor = nil
-        }
     }
 }
 

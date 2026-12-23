@@ -1058,23 +1058,6 @@
         }
       }
     },
-    "%@ is already recognized correctly.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ is already recognized correctly."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ уже распознаётся правильно."
-          }
-        }
-      }
-    },
     "%@ is no longer available": {
       "extractionState": "manual",
       "localizations": {
@@ -1449,23 +1432,6 @@
         }
       }
     },
-    "%@ · On-device": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ · On-device"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ · На устройстве"
-          }
-        }
-      }
-    },
     "%@ · Saved on this Mac": {
       "localizations": {
         "en": {
@@ -1618,23 +1584,6 @@
         }
       }
     },
-    "%@. %@ Browse without changing the selected model.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@. %@ Browse without changing the selected model."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@. %@ Просмотр не меняет выбранную модель."
-          }
-        }
-      }
-    },
     "%@. Higher values help long transcripts but use more RAM.": {
       "extractionState": "manual",
       "localizations": {
@@ -1699,23 +1648,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@: %@"
-          }
-        }
-      }
-    },
-    "%@: illustrative level %lld of 5, not a benchmark score": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@: illustrative level %lld of 5, not a benchmark score"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@: условный уровень %lld из 5, не результат тестирования"
           }
         }
       }
@@ -2156,23 +2088,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ещё %lld (используйте поиск)"
-          }
-        }
-      }
-    },
-    "%lld of %lld %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld of %lld %@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld из %lld %@"
           }
         }
       }
@@ -2719,23 +2634,6 @@
         }
       }
     },
-    "+ Add Model": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "+ Add Model"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "+ Добавить модель"
-          }
-        }
-      }
-    },
     "+%@ today": {
       "extractionState": "manual",
       "localizations": {
@@ -3140,23 +3038,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "3 месяца"
-          }
-        }
-      }
-    },
-    "3 samples captured for %@. Save, then try it in a sentence.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "3 samples captured for %@. Save, then try it in a sentence."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Для %@ записано 3 примера. Сохраните, затем проверьте в предложении."
           }
         }
       }
@@ -4202,23 +4083,6 @@
       },
       "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
     },
-    "AI-powered speech recognition": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI-powered speech recognition"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Распознавание речи с ИИ"
-          }
-        }
-      }
-    },
     "API Key": {
       "extractionState": "manual",
       "localizations": {
@@ -4236,23 +4100,6 @@
         }
       }
     },
-    "API Key (optional for local endpoints)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "API Key (optional for local endpoints)"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "API-ключ (необязателен для локального сервера)"
-          }
-        }
-      }
-    },
     "API key": {
       "extractionState": "manual",
       "localizations": {
@@ -4266,23 +4113,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "API-ключ"
-          }
-        }
-      }
-    },
-    "API key required for AI enhancement to work": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "API key required for AI enhancement to work"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Для обработки ИИ нужен API-ключ"
           }
         }
       }
@@ -4678,23 +4508,6 @@
         }
       }
     },
-    "Active Model": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Active Model"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Активная модель"
-          }
-        }
-      }
-    },
     "Active microphone": {
       "extractionState": "manual",
       "localizations": {
@@ -4844,40 +4657,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Добавить своего провайдера"
-          }
-        }
-      }
-    },
-    "Add Dictionary Entry": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add Dictionary Entry"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Добавить запись в словарь"
-          }
-        }
-      }
-    },
-    "Add Manually": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add Manually"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Добавить вручную"
           }
         }
       }
@@ -5084,23 +4863,6 @@
         }
       }
     },
-    "Add a word using the guided steps. You can record your voice or enter a known mistake.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add a word using the guided steps. You can record your voice or enter a known mistake."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Добавьте слово по шагам. Можно записать голос или ввести известную ошибку."
-          }
-        }
-      }
-    },
     "Add an AI provider to use Edit Mode.": {
       "localizations": {
         "ru": {
@@ -5270,23 +5032,6 @@
         }
       }
     },
-    "Add more recordings for this word to enable matching.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add more recordings for this word to enable matching."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Добавьте ещё записи этого слова, чтобы включить сопоставление."
-          }
-        }
-      }
-    },
     "Add names, words or phrases that should also be hidden when data cleanup is enabled. The dictionary stays on this device and applies to new recordings.": {
       "extractionState": "manual",
       "localizations": {
@@ -5334,23 +5079,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "По одному варианту в строке. Запятые тоже можно сохранять."
-          }
-        }
-      }
-    },
-    "Add or Modify API Key": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add or Modify API Key"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Добавить или изменить API-ключ"
           }
         }
       }
@@ -5507,23 +5235,6 @@
         }
       }
     },
-    "Add your first word using the guided steps.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add your first word using the guided steps."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Добавьте первое слово по шагам."
-          }
-        }
-      }
-    },
     "Add “%@” to dictionary": {
       "extractionState": "manual",
       "localizations": {
@@ -5657,23 +5368,6 @@
         }
       }
     },
-    "Advanced Angular F": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Advanced Angular F"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Угловая F"
-          }
-        }
-      }
-    },
     "Advanced and modern on-device recognition for newer macOS devices.": {
       "extractionState": "manual",
       "localizations": {
@@ -5704,23 +5398,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Расширенные настройки"
-          }
-        }
-      }
-    },
-    "Advanced voice matching requires Parakeet TDT on Apple Silicon.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Advanced voice matching requires Parakeet TDT on Apple Silicon."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Расширенное сопоставление голоса требует Parakeet TDT на Apple Silicon."
           }
         }
       }
@@ -6937,23 +6614,6 @@
         }
       }
     },
-    "Applies to “%@” on your next dictation.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Applies to “%@” on your next dictation."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Будет применено к «%@» при следующей диктовке."
-          }
-        }
-      }
-    },
     "Apply": {
       "extractionState": "manual",
       "localizations": {
@@ -7271,23 +6931,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Указать участников"
-          }
-        }
-      }
-    },
-    "At least one recording clears your match level · “%@”": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "At least one recording clears your match level · “%@”"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Как минимум одна запись достигает вашего порога сходства · «%@»"
           }
         }
       }
@@ -7853,23 +7496,6 @@
         }
       }
     },
-    "Auto-replace: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Auto-replace: %@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Автозамена: %@"
-          }
-        }
-      }
-    },
     "Automatic": {
       "extractionState": "manual",
       "localizations": {
@@ -7951,40 +7577,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Автоматический выбор использует обнаруженный звонок."
-          }
-        }
-      }
-    },
-    "Automatic search · before trimming": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatic search · before trimming"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Автоматический поиск · до обрезки"
-          }
-        }
-      }
-    },
-    "Automatic search: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatic search: %@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Автоматический поиск: %@"
           }
         }
       }
@@ -8173,23 +7765,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Доступно"
-          }
-        }
-      }
-    },
-    "Available Models": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Available Models"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Доступные модели"
           }
         }
       }
@@ -8471,23 +8046,6 @@
         }
       }
     },
-    "Backend & context": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Backend & context"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Движок и контекст"
-          }
-        }
-      }
-    },
     "Backup & Restore": {
       "extractionState": "manual",
       "localizations": {
@@ -8638,23 +8196,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "При скорости печати %lld слов/мин"
-          }
-        }
-      }
-    },
-    "Based on your Mac’s RAM. You can choose either model.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Based on your Mac’s RAM. You can choose either model."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "С учётом памяти вашего Mac. Можно выбрать любую модель."
           }
         }
       }
@@ -9057,23 +8598,6 @@
         }
       }
     },
-    "Better understanding.\nHandles more context.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Better understanding.\nHandles more context."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Лучше понимает текст.\nУчитывает больше контекста."
-          }
-        }
-      }
-    },
     "Biggest day": {
       "extractionState": "manual",
       "localizations": {
@@ -9311,23 +8835,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Взятки и незаконное вознаграждение"
-          }
-        }
-      }
-    },
-    "Browse without changing the selected model": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Browse without changing the selected model"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Просматривайте модели без смены выбранной"
           }
         }
       }
@@ -10608,23 +10115,6 @@
         }
       }
     },
-    "Changes sample selection only": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Changes sample selection only"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Меняется только выбор в примере"
-          }
-        }
-      }
-    },
     "Changes take effect after you restart FluidVoice.": {
       "extractionState": "manual",
       "localizations": {
@@ -10876,23 +10366,6 @@
         }
       }
     },
-    "Checking downloaded models…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checking downloaded models…"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Проверка загруженных моделей…"
-          }
-        }
-      }
-    },
     "Checking downloads…": {
       "extractionState": "manual",
       "localizations": {
@@ -11041,23 +10514,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Проверка модели речи…"
-          }
-        }
-      }
-    },
-    "Checking this recording…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checking this recording…"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Проверка этой записи…"
           }
         }
       }
@@ -12428,23 +11884,6 @@
         }
       }
     },
-    "Choose your model": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose your model"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Выберите модель"
-          }
-        }
-      }
-    },
     "Claude & ChatGPT MCP links": {
       "extractionState": "manual",
       "localizations": {
@@ -12834,23 +12273,6 @@
         }
       }
     },
-    "Clear model search": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clear model search"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Очистить поиск моделей"
-          }
-        }
-      }
-    },
     "Clear search": {
       "extractionState": "manual",
       "localizations": {
@@ -12864,23 +12286,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Очистить поиск"
-          }
-        }
-      }
-    },
-    "Clear session search": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clear session search"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Очистить поиск сессий"
           }
         }
       }
@@ -13000,23 +12405,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Когда macOS запросит доступ к микрофону, нажмите «Разрешить»."
-          }
-        }
-      }
-    },
-    "Click a row to preview. Press Activate to load the model.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Click a row to preview. Press Activate to load the model."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Нажмите строку для предпросмотра. Нажмите «Активировать», чтобы загрузить модель."
           }
         }
       }
@@ -13243,23 +12631,6 @@
         }
       }
     },
-    "Close information for %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Close information for %@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Закрыть сведения о %@"
-          }
-        }
-      }
-    },
     "Close meeting history": {
       "extractionState": "manual",
       "localizations": {
@@ -13273,23 +12644,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Закрыть историю встреч"
-          }
-        }
-      }
-    },
-    "Close model information": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Close model information"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Закрыть сведения о модели"
           }
         }
       }
@@ -13324,23 +12678,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Закрыть уведомление. Сохранённые слова останутся в словаре."
-          }
-        }
-      }
-    },
-    "Close panel": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Close panel"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Закрыть панель"
           }
         }
       }
@@ -13973,23 +13310,6 @@
         }
       }
     },
-    "Compare models": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Compare models"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Сравнить модели"
-          }
-        }
-      }
-    },
     "Compatible AI connections": {
       "extractionState": "manual",
       "localizations": {
@@ -14189,23 +13509,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Сначала настройте запись, расшифровку и хранение. Режим киоска использует эти настройки и показывает только управление записью."
-          }
-        }
-      }
-    },
-    "Configure replacement": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configure replacement"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Настроить замену"
           }
         }
       }
@@ -14446,23 +13749,6 @@
         }
       }
     },
-    "Connection and models.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connection and models."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Подключение и модели."
-          }
-        }
-      }
-    },
     "Connection details": {
       "extractionState": "manual",
       "localizations": {
@@ -14527,23 +13813,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Подключение проверено"
-          }
-        }
-      }
-    },
-    "Connection · Models · Preferences": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connection · Models · Preferences"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Подключение · Модели · Настройки"
           }
         }
       }
@@ -15237,23 +14506,6 @@
         }
       }
     },
-    "Correct Spelling (replacement)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Correct Spelling (replacement)"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Правильное написание (замена)"
-          }
-        }
-      }
-    },
     "Correct spelling": {
       "localizations": {
         "en": {
@@ -15717,23 +14969,6 @@
         }
       }
     },
-    "Couldn't check downloaded models. Try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't check downloaded models. Try again."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Не удалось проверить загруженные модели. Попробуйте ещё раз."
-          }
-        }
-      }
-    },
     "Couldn't check these words. Try saving again, or add a replacement manually.": {
       "extractionState": "manual",
       "localizations": {
@@ -15864,23 +15099,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Не удалось автоматически сохранить исправление."
-          }
-        }
-      }
-    },
-    "Couldn't save this match level. Try again.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't save this match level. Try again."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Не удалось сохранить порог сходства. Попробуйте снова."
           }
         }
       }
@@ -16085,23 +15303,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Всего слов · выбранный период"
-          }
-        }
-      }
-    },
-    "Current default": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Current default"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "По умолчанию"
           }
         }
       }
@@ -17438,23 +16639,6 @@
         }
       }
     },
-    "Delete replacement": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete replacement"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Удалить замену"
-          }
-        }
-      }
-    },
     "Delete saved audio?": {
       "extractionState": "manual",
       "localizations": {
@@ -17662,23 +16846,6 @@
         }
       }
     },
-    "Deleting %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Deleting %@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Удаление %@"
-          }
-        }
-      }
-    },
     "Deleting download…": {
       "extractionState": "manual",
       "localizations": {
@@ -17709,40 +16876,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Удаляем…"
-          }
-        }
-      }
-    },
-    "Deleting…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Deleting…"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Удаление…"
-          }
-        }
-      }
-    },
-    "Design preview · sample data": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Design preview · sample data"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Предпросмотр дизайна · примеры данных"
           }
         }
       }
@@ -17934,23 +17067,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Диктуйте в любом приложении"
-          }
-        }
-      }
-    },
-    "Dictate in the textbox to see how closely it matches “%@”.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Dictate in the textbox to see how closely it matches “%@”."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Продиктуйте в текстовое поле, чтобы проверить сходство со словом «%@»."
           }
         }
       }
@@ -19242,23 +18358,6 @@
         }
       }
     },
-    "Downloading model…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Downloading model…"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Скачивание модели…"
-          }
-        }
-      }
-    },
     "Downloading the update. FluidVoice will restart automatically.": {
       "extractionState": "manual",
       "localizations": {
@@ -19528,23 +18627,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Срок: "
-          }
-        }
-      }
-    },
-    "Duplicate triggers: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Duplicate triggers: %@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Повторяющиеся условия замены: %@"
           }
         }
       }
@@ -20681,23 +19763,6 @@
       },
       "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
     },
-    "Enter %@ API Key": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enter %@ API Key"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Введите API-ключ %@"
-          }
-        }
-      }
-    },
     "Enter API key": {
       "extractionState": "manual",
       "localizations": {
@@ -21018,23 +20083,6 @@
         }
       }
     },
-    "Example providers": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Example providers"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Примеры провайдеров"
-          }
-        }
-      }
-    },
     "Example result": {
       "extractionState": "manual",
       "localizations": {
@@ -21254,23 +20302,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Эксперименты"
-          }
-        }
-      }
-    },
-    "Experimental comparisons are enabled. Replay scores below show the original matcher; use live dictation to compare results. This cutoff controls fallback matching.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Experimental comparisons are enabled. Replay scores below show the original matcher; use live dictation to compare results. This cutoff controls fallback matching."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Включены экспериментальные сравнения. Оценки ниже показывают исходное сопоставление. Для сравнения результатов используйте диктовку. Этот порог управляет запасным сопоставлением."
           }
         }
       }
@@ -21959,23 +20990,6 @@
         }
       }
     },
-    "Fast and lightweight.\nGreat for everyday use.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fast and lightweight.\nGreat for everyday use."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Быстро и легко.\nДля повседневных задач."
-          }
-        }
-      }
-    },
     "Fast cleanup to thoughtful rewrites. Explore local AI built for your words.": {
       "extractionState": "manual",
       "localizations": {
@@ -22317,23 +21331,6 @@
         }
       }
     },
-    "Filter: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Filter: %@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Фильтр: %@"
-          }
-        }
-      }
-    },
     "Final output": {
       "extractionState": "manual",
       "localizations": {
@@ -22435,24 +21432,6 @@
           }
         }
       }
-    },
-    "Find **FluidVoice** in the microphone list": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Find **FluidVoice** in the microphone list"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Найдите **FluidVoice** в списке доступа к микрофону"
-          }
-        }
-      },
-      "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
     },
     "Find the key decisions and outcomes in one place.": {
       "extractionState": "manual",
@@ -23135,24 +22114,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Выбор FluidVoice"
-          }
-        }
-      },
-      "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
-    },
-    "FluidVoice automatically corrects these words and phrases.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FluidVoice automatically corrects these words and phrases."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FluidVoice автоматически исправляет эти слова и фразы."
           }
         }
       },
@@ -25144,23 +24105,6 @@
         }
       }
     },
-    "Help the Parakeet voice engine recognize names, products, and uncommon terms.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Help the Parakeet voice engine recognize names, products, and uncommon terms."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Помогите Parakeet распознавать имена, названия продуктов и редкие термины."
-          }
-        }
-      }
-    },
     "Hide": {
       "extractionState": "manual",
       "localizations": {
@@ -25775,23 +24719,6 @@
         }
       }
     },
-    "How to enable microphone access:": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "How to enable microphone access:"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Как разрешить доступ к микрофону:"
-          }
-        }
-      }
-    },
     "How to use": {
       "extractionState": "manual",
       "localizations": {
@@ -26077,23 +25004,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Пропустить это исправление"
-          }
-        }
-      }
-    },
-    "Illustrative design preview — not benchmark scores": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Illustrative design preview — not benchmark scores"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Иллюстративный предпросмотр дизайна, а не результаты тестов"
           }
         }
       }
@@ -26401,23 +25311,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Импорт…"
-          }
-        }
-      }
-    },
-    "Improve recognition of your custom words when using Parakeet.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Improve recognition of your custom words when using Parakeet."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Улучшить распознавание особых слов при использовании Parakeet."
           }
         }
       }
@@ -26876,23 +25769,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Вставить последнее"
-          }
-        }
-      }
-    },
-    "Inspect audio cuts": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Inspect audio cuts"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Посмотреть фрагменты аудио"
           }
         }
       }
@@ -27653,23 +26529,6 @@
         }
       }
     },
-    "Keep repeating it until the circle reaches 3/3.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep repeating it until the circle reaches 3/3."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Продолжайте повторять, пока круг не покажет 3/3."
-          }
-        }
-      }
-    },
     "Keep the model ready between dictations.": {
       "extractionState": "manual",
       "localizations": {
@@ -27936,23 +26795,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Языки"
-          }
-        }
-      }
-    },
-    "Languages: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Languages: %@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Языки: %@"
           }
         }
       }
@@ -28552,23 +27394,6 @@
         }
       }
     },
-    "Listening to your current test.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Listening to your current test."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Прослушивание текущей проверки."
-          }
-        }
-      }
-    },
     "Listening — stop when you’re finished": {
       "extractionState": "manual",
       "localizations": {
@@ -28891,23 +27716,6 @@
         }
       }
     },
-    "Load an older recording into the textbox.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Load an older recording into the textbox."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Загрузить старую запись в текстовое поле."
-          }
-        }
-      }
-    },
     "Load models": {
       "extractionState": "manual",
       "localizations": {
@@ -29111,23 +27919,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Загрузка встреч…"
-          }
-        }
-      }
-    },
-    "Loading model…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loading model…"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Загрузка модели…"
           }
         }
       }
@@ -29779,23 +28570,6 @@
         }
       }
     },
-    "Long context": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Long context"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Длинный контекст"
-          }
-        }
-      }
-    },
     "Longest dictation": {
       "extractionState": "manual",
       "localizations": {
@@ -30046,23 +28820,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "МНОГОЯЗЫЧНОЕ РАСПОЗНАВАНИЕ"
-          }
-        }
-      }
-    },
-    "Mac with %lld GB+ RAM": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mac with %lld GB+ RAM"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mac с %lld ГБ ОЗУ или больше"
           }
         }
       }
@@ -30337,40 +29094,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Markdown…"
-          }
-        }
-      }
-    },
-    "Match level": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Match level"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Порог сходства"
-          }
-        }
-      }
-    },
-    "Match level for %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Match level for %@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Порог сходства для %@"
           }
         }
       }
@@ -32076,23 +30799,6 @@
         }
       }
     },
-    "Microphone access is required for voice recording": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Microphone access is required for voice recording"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Для записи речи нужен доступ к микрофону"
-          }
-        }
-      }
-    },
     "Microphone access is restricted by system policy.": {
       "extractionState": "manual",
       "localizations": {
@@ -32467,23 +31173,6 @@
         }
       }
     },
-    "Misheard Words (triggers)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Misheard Words (triggers)"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ошибочно распознанные слова (условия замены)"
-          }
-        }
-      }
-    },
     "Mixed Russian and English speech may contain errors or transliteration.": {
       "localizations": {
         "en": {
@@ -32705,23 +31394,6 @@
         }
       }
     },
-    "Model downloads": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Model downloads"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Загрузка моделей"
-          }
-        }
-      }
-    },
     "Model files are downloaded separately. These notices do not indicate which models are installed.": {
       "extractionState": "manual",
       "localizations": {
@@ -32803,23 +31475,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Модель не скачана"
-          }
-        }
-      }
-    },
-    "Model not ready": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Model not ready"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Модель не готова"
           }
         }
       }
@@ -33028,40 +31683,6 @@
         }
       }
     },
-    "Modify custom words": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Modify custom words"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Изменить особые слова"
-          }
-        }
-      }
-    },
-    "Modify dictionary replacements": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Modify dictionary replacements"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Изменить правила замены в словаре"
-          }
-        }
-      }
-    },
     "Modify spoken formatting": {
       "extractionState": "manual",
       "localizations": {
@@ -33219,23 +31840,6 @@
         }
       }
     },
-    "More exact": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "More exact"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Более точно"
-          }
-        }
-      }
-    },
     "More flexible meetings and reliable delivery": {
       "localizations": {
         "ru": {
@@ -33248,23 +31852,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "More flexible meetings and reliable delivery"
-          }
-        }
-      }
-    },
-    "More forgiving": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "More forgiving"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Менее строго"
           }
         }
       }
@@ -33299,23 +31886,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Другие действия с расшифровкой"
-          }
-        }
-      }
-    },
-    "Most capable.\nFor complex tasks.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Most capable.\nFor complex tasks."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Больше возможностей.\nДля сложных задач."
           }
         }
       }
@@ -33794,24 +32364,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nemotron 3.5 - несколько языков"
-          }
-        }
-      }
-    },
-    "Nemotron Speech 3.5 - Streaming Capable": {
-      "comment": "Trusted marketing/language-support copy for the model card. Technical display names, model identifiers and third-party attribution remain unchanged.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nemotron Speech 3.5 - Streaming Capable"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nemotron Speech 3.5 - поддержка потокового распознавания"
           }
         }
       }
@@ -34339,23 +32891,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Настройки не найдены"
-          }
-        }
-      }
-    },
-    "No active model yet. Download and activate one below.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No active model yet. Download and activate one below."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Активной модели пока нет. Загрузите и активируйте одну из моделей ниже."
           }
         }
       }
@@ -35136,23 +33671,6 @@
         }
       }
     },
-    "No other providers added": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No other providers added"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Другие провайдеры не добавлены"
-          }
-        }
-      }
-    },
     "No output": {
       "extractionState": "manual",
       "localizations": {
@@ -35289,40 +33807,6 @@
         }
       }
     },
-    "No replacement is needed for %@.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No replacement is needed for %@."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Для %@ замена не требуется."
-          }
-        }
-      }
-    },
-    "No replacements yet": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No replacements yet"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Замен пока нет"
-          }
-        }
-      }
-    },
     "No results": {
       "extractionState": "manual",
       "localizations": {
@@ -35370,23 +33854,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Резервная копия для отката не найдена."
-          }
-        }
-      }
-    },
-    "No saved audio yet.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No saved audio yet."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Сохранённых аудиозаписей пока нет."
           }
         }
       }
@@ -35843,23 +34310,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ещё не проверялось"
-          }
-        }
-      }
-    },
-    "Not downloaded": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not downloaded"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Не загружено"
           }
         }
       }
@@ -36383,23 +34833,6 @@
         }
       }
     },
-    "Nothing to Save": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nothing to Save"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Сохранять нечего"
-          }
-        }
-      }
-    },
     "Nothing was captured": {
       "extractionState": "manual",
       "localizations": {
@@ -36638,23 +35071,6 @@
         }
       }
     },
-    "Off. Click to turn it on in Settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Off. Click to turn it on in Settings."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Выключен. Нажмите, чтобы включить в настройках."
-          }
-        }
-      }
-    },
     "Off. Turn it on in Settings to use Edit Mode.": {
       "localizations": {
         "ru": {
@@ -36756,40 +35172,6 @@
         }
       }
     },
-    "On your Mac": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "On your Mac"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "На вашем Mac"
-          }
-        }
-      }
-    },
-    "On-Device": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "On-Device"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "На устройстве"
-          }
-        }
-      }
-    },
     "On-device Edit Mode needs Apple Silicon. Choose an AI provider.": {
       "localizations": {
         "ru": {
@@ -36853,40 +35235,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Контекст активного окна"
-          }
-        }
-      }
-    },
-    "On-screen context, %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "On-screen context, %@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Контекст активного окна: %@"
-          }
-        }
-      }
-    },
-    "On. Click to change it in Settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "On. Click to change it in Settings."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Включён. Нажмите, чтобы изменить в настройках."
           }
         }
       }
@@ -37791,23 +36139,6 @@
         }
       }
     },
-    "OpenAI-compatible base URL": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OpenAI-compatible base URL"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Базовый URL, совместимый с OpenAI"
-          }
-        }
-      }
-    },
     "OpenAI-compatible endpoint": {
       "extractionState": "manual",
       "localizations": {
@@ -37838,23 +36169,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Открывает страницу статистики"
-          }
-        }
-      }
-    },
-    "Opens the setting in Settings, Experimental.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Opens the setting in Settings, Experimental."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Открывает параметр в разделе «Настройки», «Экспериментальные функции»."
           }
         }
       }
@@ -38288,23 +36602,6 @@
         }
       }
     },
-    "Other Models": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Other Models"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Другие модели"
-          }
-        }
-      }
-    },
     "Other agents": {
       "extractionState": "manual",
       "localizations": {
@@ -38640,23 +36937,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Не удалось экспортировать пару"
-          }
-        }
-      }
-    },
-    "Panel layout preview. Settings and connections are not wired yet.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Panel layout preview. Settings and connections are not wired yet."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Предпросмотр панели. Настройки и подключения пока не работают."
           }
         }
       }
@@ -40227,74 +38507,6 @@
         }
       }
     },
-    "Preview %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preview %@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Предпросмотр %@"
-          }
-        }
-      }
-    },
-    "Preview %@, coming soon": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preview %@, coming soon"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Предпросмотр %@, скоро появится"
-          }
-        }
-      }
-    },
-    "Preview only. This model cannot be activated or downloaded.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preview only. This model cannot be activated or downloaded."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Только предпросмотр. Эту модель нельзя активировать или загрузить."
-          }
-        }
-      }
-    },
-    "Previewed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Previewed"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Просмотрено"
-          }
-        }
-      }
-    },
     "Previewing": {
       "extractionState": "manual",
       "localizations": {
@@ -40461,23 +38673,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Конфиденциально"
-          }
-        }
-      }
-    },
-    "Private, on-device intelligence.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Private, on-device intelligence."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Конфиденциальный ИИ на устройстве."
           }
         }
       }
@@ -41054,23 +39249,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Название провайдера"
-          }
-        }
-      }
-    },
-    "Provider settings": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Provider settings"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Настройки провайдера"
           }
         }
       }
@@ -41724,23 +39902,6 @@
         }
       }
     },
-    "Ready. The last 3 recordings are covered by this correction.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ready. The last 3 recordings are covered by this correction."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Готово. Это исправление охватывает последние 3 записи."
-          }
-        }
-      }
-    },
     "Reasoning": {
       "extractionState": "manual",
       "localizations": {
@@ -42030,23 +40191,6 @@
         }
       }
     },
-    "Recommended for your Mac": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recommended for your Mac"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Рекомендуется для вашего Mac"
-          }
-        }
-      }
-    },
     "Recommended only for Macs with more than %d GB of memory.": {
       "extractionState": "manual",
       "localizations": {
@@ -42077,23 +40221,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Рекомендуемый объём оперативной памяти системы. Потребление памяти моделью не измерено. Размер выше относится к месту на диске."
-          }
-        }
-      }
-    },
-    "Recommended: Mac with %lld GB or more RAM.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recommended: Mac with %lld GB or more RAM."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Рекомендуется Mac с %lld ГБ ОЗУ или больше."
           }
         }
       }
@@ -42786,23 +40913,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Записи"
-          }
-        }
-      }
-    },
-    "Recordings (%lld)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recordings (%lld)"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Аудиозаписи (%lld)"
           }
         }
       }
@@ -43665,22 +41775,6 @@
         }
       }
     },
-    "Remove spelling %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove spelling %@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Удалить вариант написания %@"
-          }
-        }
-      }
-    },
     "Remove the %@download from this Mac. Your meetings and saved summaries stay. You can download it again anytime.": {
       "extractionState": "manual",
       "localizations": {
@@ -43694,22 +41788,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Удалить скачанную модель %@с этого Mac. Встречи и сохранённые итоги останутся. Модель можно скачать снова."
-          }
-        }
-      }
-    },
-    "Remove this spelling correction; keep the voice examples": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove this spelling correction; keep the voice examples"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Удалить это исправление написания, сохранив голосовые примеры"
           }
         }
       }
@@ -43937,23 +42015,6 @@
         }
       }
     },
-    "Repeat 3 times to capture pronunciation samples.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Repeat 3 times to capture pronunciation samples."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Повторите 3 раза, чтобы записать примеры произношения."
-          }
-        }
-      }
-    },
     "Repeat naturally until the circle reaches 3/3.": {
       "extractionState": "manual",
       "localizations": {
@@ -43967,23 +42028,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Повторяйте обычным голосом, пока круг не покажет 3/3."
-          }
-        }
-      }
-    },
-    "Repeat until 3 recordings in a row need no new corrections.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Repeat until 3 recordings in a row need no new corrections."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Повторяйте, пока 3 записи подряд не перестанут требовать новых исправлений."
           }
         }
       }
@@ -44242,41 +42286,6 @@
           }
         }
       }
-    },
-    "Research Preview": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Research Preview"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Предварительная экспериментальная версия"
-          }
-        }
-      }
-    },
-    "Research Preview: Compares how your voice sounds instead of only the words FluidVoice hears. Results may vary.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Research Preview: Compares how your voice sounds instead of only the words FluidVoice hears. Results may vary."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Экспериментальная версия: сравнивает звучание голоса, а не только слова, которые распознаёт FluidVoice. Результаты могут различаться."
-          }
-        }
-      },
-      "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
     },
     "Research preview": {
       "extractionState": "manual",
@@ -45595,23 +43604,6 @@
         }
       }
     },
-    "Save Provider": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Save Provider"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Сохранить провайдера"
-          }
-        }
-      }
-    },
     "Save Rule": {
       "extractionState": "manual",
       "localizations": {
@@ -45867,22 +43859,6 @@
         }
       }
     },
-    "Save your changes before testing this word.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Save your changes before testing this word."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Сохраните изменения перед проверкой этого слова."
-          }
-        }
-      }
-    },
     "Saved %lld custom words.": {
       "extractionState": "manual",
       "localizations": {
@@ -45967,23 +43943,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Не удалось проверить сохранённые API-ключи в Связке ключей."
-          }
-        }
-      }
-    },
-    "Saved Replacements": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Saved Replacements"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Сохранённые замены"
           }
         }
       }
@@ -46375,23 +44334,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Сохранение…"
-          }
-        }
-      }
-    },
-    "Say %@ 3 times to capture pronunciation samples.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Say %@ 3 times to capture pronunciation samples."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Произнесите %@ 3 раза, чтобы записать примеры произношения."
           }
         }
       }
@@ -46789,23 +44731,6 @@
       },
       "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
     },
-    "Search all models…": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Search all models…"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Поиск по всем моделям…"
-          }
-        }
-      }
-    },
     "Search filenames and transcript text": {
       "extractionState": "manual",
       "localizations": {
@@ -46819,23 +44744,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Поиск по именам файлов и тексту расшифровок"
-          }
-        }
-      }
-    },
-    "Search languages": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Search languages"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Поиск языков"
           }
         }
       }
@@ -46908,23 +44816,6 @@
         }
       }
     },
-    "Search models...": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Search models..."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Поиск моделей…"
-          }
-        }
-      }
-    },
     "Search providers": {
       "extractionState": "manual",
       "localizations": {
@@ -46938,23 +44829,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Поиск провайдеров"
-          }
-        }
-      }
-    },
-    "Search providers...": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Search providers..."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Поиск провайдеров…"
           }
         }
       }
@@ -47943,23 +45817,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Настройте обработку текста ИИ"
-          }
-        }
-      }
-    },
-    "Set as default": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Set as default"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Сделать по умолчанию"
           }
         }
       }
@@ -49173,40 +47030,6 @@
         }
       }
     },
-    "Similar sound, but no clear word boundary was found.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Similar sound, but no clear word boundary was found."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Звучание похоже, но чёткую границу слова найти не удалось."
-          }
-        }
-      }
-    },
-    "Similar, but too close to another saved word.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Similar, but too close to another saved word."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Звучание похоже, но слишком близко к другому сохранённому слову."
-          }
-        }
-      }
-    },
     "Simultaneous speech: %@": {
       "localizations": {
         "en": {
@@ -49377,23 +47200,6 @@
         }
       }
     },
-    "Smart cleanup": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Smart cleanup"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Умная обработка"
-          }
-        }
-      }
-    },
     "Smart dictation": {
       "extractionState": "manual",
       "localizations": {
@@ -49525,23 +47331,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Что-то мешает? Есть идея? Расскажите нам."
-          }
-        }
-      }
-    },
-    "Sort by: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sort by: %@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Сортировка: %@"
           }
         }
       }
@@ -50205,23 +47994,6 @@
         }
       }
     },
-    "Spelling to save": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Spelling to save"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Написание для сохранения"
-          }
-        }
-      }
-    },
     "Spellings linked to “%@”": {
       "extractionState": "manual",
       "localizations": {
@@ -50406,23 +48178,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Стандартный вариант"
-          }
-        }
-      }
-    },
-    "Standard Geometric F": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Standard Geometric F"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Стандартная геометрическая F"
           }
         }
       }
@@ -50847,23 +48602,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Открывает новый чат Codex с подготовленным вопросом. Отправка произойдет только после вашего действия."
-          }
-        }
-      }
-    },
-    "Startup preferences": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Startup preferences"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Настройки запуска"
           }
         }
       }
@@ -51340,23 +49078,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Хранилище"
-          }
-        }
-      }
-    },
-    "Storage & maintenance": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Storage & maintenance"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Хранение и обслуживание"
           }
         }
       }
@@ -52234,23 +49955,6 @@
         }
       }
     },
-    "Teach %@ by speaking it.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Teach %@ by speaking it."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Обучите слову %@, произнеся его."
-          }
-        }
-      }
-    },
     "Teach FluidVoice your pronunciation": {
       "extractionState": "manual",
       "localizations": {
@@ -52268,23 +49972,6 @@
         }
       },
       "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
-    },
-    "Teach a word by speaking it.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Teach a word by speaking it."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Обучите слову, произнеся его."
-          }
-        }
-      }
     },
     "Telemetry is disabled in this distribution": {
       "extractionState": "manual",
@@ -53281,23 +50968,6 @@
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "The last 3 recordings are covered by this correction.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The last 3 recordings are covered by this correction."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Это исправление охватывает последние 3 записи."
           }
         }
       }
@@ -56828,24 +54498,6 @@
         }
       }
     },
-    "Toggle **FluidVoice ON** to allow access": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Toggle **FluidVoice ON** to allow access"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Включите переключатель **FluidVoice**, чтобы разрешить доступ"
-          }
-        }
-      },
-      "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
-    },
     "Toggle meeting recording using your saved source": {
       "localizations": {
         "en": {
@@ -58015,23 +55667,6 @@
         }
       }
     },
-    "Turn on Boosting to modify custom words.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Turn on Boosting to modify custom words."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Включите усиление, чтобы изменять особые слова."
-          }
-        }
-      }
-    },
     "Turn spoken thoughts into lists, emails, and polished paragraphs.": {
       "extractionState": "manual",
       "localizations": {
@@ -58150,24 +55785,6 @@
         }
       }
     },
-    "Type the correct text, e.g. FluidVoice": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Type the correct text, e.g. FluidVoice"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Введите правильный текст, например FluidVoice"
-          }
-        }
-      },
-      "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
-    },
     "Type the correct text.": {
       "extractionState": "manual",
       "localizations": {
@@ -58181,40 +55798,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Введите правильный текст."
-          }
-        }
-      }
-    },
-    "Type the correct word you want to teach in the box above.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Type the correct word you want to teach in the box above."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Введите слово с правильным написанием в поле выше."
-          }
-        }
-      }
-    },
-    "Type the misheard text and the spelling you want.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Type the misheard text and the spelling you want."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Введите ошибочно распознанный текст и нужное написание."
           }
         }
       }
@@ -58670,23 +56253,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Обновить"
-          }
-        }
-      }
-    },
-    "Update %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update %@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Обновить %@"
           }
         }
       }
@@ -59333,23 +56899,6 @@
         }
       }
     },
-    "Use this provider for the main dictation shortcut": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use this provider for the main dictation shortcut"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Использовать этого провайдера для основного сочетания клавиш диктовки"
-          }
-        }
-      }
-    },
     "Use this provider for your main dictation shortcut. Choose a model and complete setup first; verification is optional.": {
       "extractionState": "manual",
       "localizations": {
@@ -59431,23 +56980,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Говорите обычным голосом. Предложение не требуется."
-          }
-        }
-      }
-    },
-    "Used by the main dictation shortcut": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Used by the main dictation shortcut"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Используется основным сочетанием клавиш диктовки"
           }
         }
       }
@@ -59992,23 +57524,6 @@
         }
       }
     },
-    "Voice Dictation": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Voice Dictation"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Голосовая диктовка"
-          }
-        }
-      }
-    },
     "Voice Engine": {
       "extractionState": "manual",
       "localizations": {
@@ -60090,23 +57605,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Для голосовой практики нужна готовая модель распознавания и доступ к микрофону. Письменные примеры доступны уже сейчас."
-          }
-        }
-      }
-    },
-    "Voice profile for %@ captured 3 times.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Voice profile for %@ captured 3 times."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Голосовой профиль для %@ записан 3 раза."
           }
         }
       }
@@ -60211,23 +57709,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Настройка голоса уже выполняется. Дождитесь её завершения."
-          }
-        }
-      }
-    },
-    "Voice training is off. Enable “Learn from your pronunciation” in Settings → Experimental.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Voice training is off. Enable “Learn from your pronunciation” in Settings → Experimental."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Обучение по голосу выключено. Включите «Обучаться вашему произношению» в разделе «Настройки → Экспериментальные функции»."
           }
         }
       }
@@ -61690,24 +59171,6 @@
           }
         }
       }
-    },
-    "Words and phrases FluidVoice will correct automatically.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Words and phrases FluidVoice will correct automatically."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Слова и фразы, которые FluidVoice исправляет автоматически."
-          }
-        }
-      },
-      "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
     },
     "Words and phrases for cleanup": {
       "extractionState": "manual",
@@ -63200,23 +60663,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Здесь появятся ваши слова"
-          }
-        }
-      }
-    },
-    "Your words stay on your Mac": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your words stay on your Mac"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ваши слова остаются на вашем Mac"
           }
         }
       }
@@ -66355,24 +63801,6 @@
         }
       }
     },
-    "dictionary.matching.advanced": {
-      "comment": "Advanced dictionary matching method, masculine method.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Advanced"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Расширенный"
-          }
-        }
-      }
-    },
     "dismiss overlay stop hotkey shortcut": {
       "extractionState": "manual",
       "localizations": {
@@ -67860,23 +65288,6 @@
         }
       }
     },
-    "recordings covered": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "recordings covered"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "записей охвачено"
-          }
-        }
-      }
-    },
     "reinsert recent text hotkey shortcut clipboard": {
       "extractionState": "manual",
       "localizations": {
@@ -67941,23 +65352,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "примеров"
-          }
-        }
-      }
-    },
-    "samples captured": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "samples captured"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "примеров записано"
           }
         }
       }
@@ -69317,23 +66711,6 @@
         }
       }
     },
-    "Applied to dictation and finished meeting transcripts.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Applied to dictation and finished meeting transcripts."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Применяется к диктовке и готовым расшифровкам встреч."
-          }
-        }
-      }
-    },
     "Recommendations for your Mac": {
       "extractionState": "manual",
       "localizations": {
@@ -70061,23 +67438,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "По умолчанию выключено. Применяется только к новым записям. Полная продиктованная фраза и исправление сохраняются локально, отдельно от произносительных клипов и истории. Ничего не отправляется в сеть."
-          }
-        }
-      }
-    },
-    "Pronunciation matching is on for dictation. Dictation and finished meetings use saved spelling corrections.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pronunciation matching is on for dictation. Dictation and finished meetings use saved spelling corrections."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Произносительные исправления включены для диктовки. Диктовка и готовые расшифровки встреч используют сохранённые текстовые замены."
           }
         }
       }
@@ -77527,23 +74887,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Параметры"
-          }
-        }
-      }
-    },
-    "%@ Supports 14 languages with automatic or manual language selection.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ Supports 14 languages with automatic or manual language selection."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ Поддерживает 14 языков, язык определяется сам или выбирается вручную."
           }
         }
       }
@@ -91997,6 +89340,142 @@
         }
       },
       "comment": "Letters that flicker on the board of the dictionary slide before a name settles."
+    },
+    "Finish or cancel the summary before starting a new recording": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish or cancel the summary before starting a new recording"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завершите или отмените подготовку итогов перед новой записью"
+          }
+        }
+      }
+    },
+    "Search all models": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search all models"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поиск по всем моделям"
+          }
+        }
+      }
+    },
+    "Search models": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search models"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поиск моделей"
+          }
+        }
+      }
+    },
+    "Nemotron 3 Diarization · %@ · stays on this Mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nemotron 3 Diarization · %@ · stays on this Mac"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nemotron 3 Diarization · %@ · остаётся на этом Mac"
+          }
+        }
+      }
+    },
+    "Save and test": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save and test"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранить и проверить"
+          }
+        }
+      }
+    },
+    "This tests the saved version. Choose Save and test to try your changes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This tests the saved version. Choose Save and test to try your changes."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверяется сохранённая версия. Чтобы проверить свои изменения, нажмите «Сохранить и проверить»."
+          }
+        }
+      }
+    },
+    "Progress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Progress"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ход выполнения"
+          }
+        }
+      }
+    },
+    "In progress": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In progress"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выполняется"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

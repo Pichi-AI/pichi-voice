@@ -766,13 +766,8 @@ private struct MeetingDetectionPromptFace<Progress: View>: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Button { self.onDismiss() } label: {
-                Image(systemName: "xmark")
-            }
-            .fluidGlassAction(circular: true, quiet: true)
-            .disabled(self.isStarting)
-            .help("Dismiss")
-            .accessibilityLabel(AppLocalization.text("Dismiss"))
+            FluidCloseButton(title: "Dismiss") { self.onDismiss() }
+                .disabled(self.isStarting)
             if let icon = self.appIcon {
                 Image(nsImage: icon)
                     .resizable()
@@ -791,7 +786,7 @@ private struct MeetingDetectionPromptFace<Progress: View>: View {
                     .foregroundStyle(self.theme.palette.primaryText)
                     .lineLimit(1)
                 if let error = self.error {
-                    Text(error).foregroundStyle(self.theme.palette.warning).help(error)
+                    Text(error).foregroundStyle(self.theme.look.text).help(error)
                 } else {
                     Text(self.isStarting ? AppLocalization.text("Starting…") : self.appName)
                         .foregroundStyle(self.theme.palette.secondaryText)
@@ -1013,12 +1008,9 @@ struct MeetingStillRecordingNudgeContent: View {
     var body: some View {
         let presentationID = self.controller.presentationID
         HStack(spacing: 10) {
-            Button { self.controller.dismiss(presentationID: presentationID) } label: { Image(systemName: "xmark") }
-                .fluidGlassAction(circular: true, quiet: true)
-                .help("Keep recording")
-                .accessibilityLabel(AppLocalization.text("Keep recording"))
+            FluidCloseButton(title: "Keep recording") { self.controller.dismiss(presentationID: presentationID) }
             Image(systemName: "clock.badge.exclamationmark")
-                .foregroundStyle(self.theme.palette.warning)
+                .foregroundStyle(self.theme.look.text)
                 .frame(width: 32, height: 32)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Meeting ended")
@@ -1034,11 +1026,11 @@ struct MeetingStillRecordingNudgeContent: View {
             FluidGlassControlGroup {
                 HStack(spacing: 4) {
                     Button("Stop now") { self.controller.stopNow(presentationID: presentationID) }
-                        .fluidGlassAction(quiet: true)
+                        .fluidAction(quiet: true)
                         .help("Stop recording and transcribe this meeting")
                         .accessibilityIdentifier("meeting-end-stop-now")
                     Button("Keep recording") { self.controller.dismiss(presentationID: presentationID) }
-                        .buttonStyle(FluidOutlinedButtonStyle(height: 34))
+                        .fluidAction()
                         .fixedSize(horizontal: true, vertical: false)
                         .accessibilityIdentifier("meeting-end-keep-recording")
                 }

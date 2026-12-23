@@ -37,7 +37,7 @@ struct ShortcutKeyField: View {
                         .foregroundStyle(self.theme.look.text)
                 } else if let shortcut {
                     ForEach(Array(ShortcutKeycaps.localizedCaps(for: shortcut.displayString).enumerated()), id: \.offset) { _, cap in
-                        self.keycap(cap)
+                        FluidKeycap(text: cap)
                     }
                 } else {
                     Text("Record shortcut")
@@ -84,21 +84,5 @@ struct ShortcutKeyField: View {
         .accessibilityLabel(self.isRecording ? "Recording \(self.shownTitle) shortcut" : "\(self.shownTitle) shortcut")
         .accessibilityValue(self.shortcut?.displayString ?? AppLocalization.text("Not set"))
         .accessibilityHint(self.isRecording ? "Press the new shortcut" : "Press to record a new shortcut")
-    }
-
-    private func keycap(_ text: String) -> some View {
-        Text(text)
-            .font(self.theme.typography.bodySmall.weight(.medium))
-            .foregroundStyle(self.theme.palette.primaryText)
-            .padding(.horizontal, 6)
-            .frame(minWidth: 22, minHeight: 22)
-            .background(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(self.theme.palette.primaryText.opacity(0.10))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .strokeBorder(self.theme.palette.primaryText.opacity(0.08), lineWidth: 0.5)
-            )
     }
 }

@@ -76,7 +76,7 @@ struct MeetingOwnerVoiceSettingsContent: View {
                     .accessibilityIdentifier("ownerVoice.status")
             }
             if let error = self.model.error {
-                Text(error).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.warning)
+                FluidWarningLabel(error)
                     .accessibilityIdentifier("ownerVoice.error")
             }
             if self.layout == .settings {

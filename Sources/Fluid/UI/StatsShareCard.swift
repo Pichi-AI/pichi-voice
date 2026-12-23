@@ -97,13 +97,14 @@ enum StatsShareStat: String, CaseIterable, Identifiable {
 
 /// Fixed-size artwork rendered to an image; sized for a 1200×675 social preview at 2×.
 struct StatsShareCard: View {
-    @Environment(\.theme) private var theme
     @Environment(\.locale) private var interfaceLocale
     static let size = CGSize(width: 600, height: 337.5)
 
     let content: StatsShareContent
     let stats: [StatsShareStat]
     let showsActivity: Bool
+    /// Passed in, because the exported image is drawn outside the app's view tree.
+    let look: AppTheme.Look
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -115,22 +116,21 @@ struct StatsShareCard: View {
                 Spacer()
                 Text(Date.now.formatted(.dateTime.month(.wide).year().locale(self.interfaceLocale)))
                     .font(.fluidSystem(size: 12, weight: .medium))
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .foregroundStyle(self.look.tertiaryText)
             }
 
             Spacer(minLength: 0)
 
             Text(self.content.totalWords.formatted())
-                .font(.fluidSystem(size: 76, weight: .bold, design: .rounded))
+                .font(.fluidSystem(size: 76, weight: .medium))
+                .tracking(-1.5)
                 .fluidMonospacedDigit()
-                .foregroundStyle(self.theme.palette.primaryText)
             Text("words dictated")
-                .font(.fluidSystem(size: 17, weight: .semibold))
-                .foregroundStyle(self.theme.palette.primaryText)
+                .font(.fluidSystem(size: 17, weight: .medium))
                 .padding(.top, -6)
             Text(self.content.headline)
-                .font(.fluidSystem(size: 13, weight: .medium))
-                .foregroundStyle(self.theme.palette.secondaryText)
+                .font(.fluidSystem(size: 13))
+                .foregroundStyle(self.look.secondaryText)
                 .padding(.top, 6)
 
             Spacer(minLength: 0)
@@ -143,10 +143,15 @@ struct StatsShareCard: View {
                 self.statsRow(activityDays: 0)
             }
         }
-        .foregroundStyle(self.theme.palette.primaryText)
+        .foregroundStyle(self.look.text)
         .padding(28)
         .frame(width: Self.size.width, height: Self.size.height)
-        .background(self.theme.palette.windowBackground)
+        .background {
+            ZStack {
+                self.look.canvas
+                self.look.card.top
+            }
+        }
     }
 
     private func statsRow(activityDays: Int) -> some View {
@@ -165,27 +170,26 @@ struct StatsShareCard: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(stat.value(in: self.content))
-                    .font(.fluidSystem(size: 22, weight: .bold, design: .rounded))
+                    .font(.fluidSystem(size: 22, weight: .medium))
                     .fluidMonospacedDigit()
-                if stat == .streak, let flame = self.streakFlame {
+                if stat == .streak, let flameSize = self.streakFlameSize {
                     Image(systemName: "flame.fill")
-                        .font(.system(size: flame.size, weight: .semibold))
-                        .foregroundStyle(flame.color)
+                        .font(.system(size: flameSize, weight: .semibold))
                 }
             }
             Text(stat == .streak ? AppLocalization.formattedStreakUnit(days: self.content.currentStreak) : AppLocalization.text(stat.label))
-                .font(.fluidSystem(size: 11, weight: .medium))
-                .foregroundStyle(self.theme.palette.secondaryText)
+                .font(.fluidSystem(size: 11))
+                .foregroundStyle(self.look.secondaryText)
         }
         .fixedSize()
     }
 
-    /// The flame grows and heats up at a week, a month and a hundred days.
-    private var streakFlame: (size: CGFloat, color: Color)? {
+    /// The flame grows at a week, a month and a hundred days.
+    private var streakFlameSize: CGFloat? {
         switch self.content.currentStreak {
-        case 100...: return (20, self.theme.palette.warning)
-        case 30...: return (17, self.theme.palette.warning)
-        case 7...: return (14, self.theme.palette.warning)
+        case 100...: return 20
+        case 30...: return 17
+        case 7...: return 14
         default: return nil
         }
     }
@@ -196,7 +200,7 @@ struct StatsShareCard: View {
         return HStack(alignment: .bottom, spacing: 3) {
             ForEach(Array(activity.enumerated()), id: \.offset) { _, words in
                 Capsule()
-                    .fill(words == 0 ? self.theme.palette.tertiaryText : self.theme.palette.accentText)
+                    .fill(words == 0 ? self.look.quietFill : self.look.data)
                     .frame(width: 4, height: max(4, 46 * CGFloat(words) / CGFloat(peak)))
             }
         }
@@ -213,7 +217,6 @@ struct StatsShareSheet: View {
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("StatsShareSelectedStats", store: PrivateProfileDefaults.shared) private var storedSelection = ""
     @AppStorage("StatsShareShowsActivity", store: PrivateProfileDefaults.shared) private var showsActivity = true
-    @State private var copied = false
 
     /// Kept in the enum's order so the card layout is stable however chips were tapped.
     private var selection: [StatsShareStat] {
@@ -223,7 +226,7 @@ struct StatsShareSheet: View {
     }
 
     private var card: StatsShareCard {
-        StatsShareCard(content: self.content, stats: self.selection, showsActivity: self.showsActivity)
+        StatsShareCard(content: self.content, stats: self.selection, showsActivity: self.showsActivity, look: self.theme.look)
     }
 
     private var image: NSImage? {
@@ -252,6 +255,39 @@ struct StatsShareSheet: View {
                 Button("Done", action: self.close).fluidAction()
             }
 
+            // Scrolls in a short window, so the buttons below always stay in reach.
+            ViewThatFits(in: .vertical) {
+                self.preview
+                FluidScrollView { self.preview }
+            }
+
+            HStack(spacing: spacing.sm) {
+                if let image {
+                    ShareLink(
+                        item: Image(nsImage: image),
+                        preview: SharePreview(AppBrand.text("My FluidVoice stats"), image: Image(nsImage: image))
+                    ) {
+                        Text("Share…")
+                    }
+                    .fluidAction(.primary, size: .large)
+                }
+                FluidCopyButton(help: "Copy image", title: "Copy image", size: .large, copy: self.copy)
+                    // A changed card is not the one on the clipboard, so its tick goes.
+                    .id("\(self.selection.map(\.rawValue)) \(self.showsActivity)")
+                Button("Save…", action: self.save)
+                    .fluidAction(size: .large)
+                Spacer()
+            }
+        }
+        .padding(spacing.xl)
+        .frame(width: StatsShareCard.size.width + spacing.xl * 2)
+        .background(look.sheet)
+    }
+
+    private var preview: some View {
+        let look = self.theme.look
+        let spacing = self.theme.metrics.spacing
+        return VStack(alignment: .leading, spacing: spacing.lg) {
             self.card
                 .clipShape(RoundedRectangle(cornerRadius: FluidSurfaceCard<EmptyView>.cornerRadius, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: FluidSurfaceCard<EmptyView>.cornerRadius, style: .continuous).strokeBorder(look.edge, lineWidth: 1))
@@ -272,30 +308,7 @@ struct StatsShareSheet: View {
                     }
                 }
             }
-
-            HStack(spacing: spacing.sm) {
-                if let image {
-                    ShareLink(
-                        item: Image(nsImage: image),
-                        preview: SharePreview(AppBrand.text("My FluidVoice stats"), image: Image(nsImage: image))
-                    ) {
-                        Text("Share…")
-                    }
-                    .fluidAction(.primary, size: .large)
-                }
-                Button(AppLocalization.text(self.copied ? "Copied" : "Copy image"), action: self.copy)
-                    .fluidAction(size: .large)
-                Button("Save…", action: self.save)
-                    .fluidAction(size: .large)
-                Spacer()
-            }
         }
-        .padding(spacing.xl)
-        .frame(width: StatsShareCard.size.width + spacing.xl * 2)
-        .foregroundStyle(look.text)
-        .background(look.sheet)
-        .onChange(of: self.storedSelection) { _, _ in self.copied = false }
-        .onChange(of: self.showsActivity) { _, _ in self.copied = false }
     }
 
     /// An on/off chip: a tick and full ink when it is on the card, a plus when it can be added.
@@ -329,11 +342,10 @@ struct StatsShareSheet: View {
         self.storedSelection = chosen.isEmpty ? "none" : chosen.map(\.rawValue).joined(separator: ",")
     }
 
-    private func copy() {
-        guard let image else { return }
+    private func copy() -> Bool {
+        guard let image else { return false }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.writeObjects([image])
-        self.copied = true
+        return NSPasteboard.general.writeObjects([image])
     }
 
     private func save() {

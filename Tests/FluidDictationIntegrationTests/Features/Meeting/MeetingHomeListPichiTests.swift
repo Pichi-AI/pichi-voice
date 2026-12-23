@@ -227,7 +227,6 @@ final class MeetingHomeListPichiTests: XCTestCase {
         actions.rename(session.id, "Renamed")
         actions.recordAgain(session)
         actions.openIntegrations()
-        actions.openSettings()
     }
 }
 
@@ -235,7 +234,7 @@ final class MeetingHomeListPichiTests: XCTestCase {
 private final class HomeActionLog {
     static let allActions = [
         "openMeeting", "startRecording", "retry", "revealAudio", "exportAudio", "exportTranscript",
-        "requestAudioDeletion", "requestDeletion", "rename", "recordAgain", "openIntegrations", "openSettings",
+        "requestAudioDeletion", "requestDeletion", "rename", "recordAgain", "openIntegrations",
     ]
 
     private(set) var calls: [String] = []
@@ -252,8 +251,7 @@ private final class HomeActionLog {
             requestDeletion: { _ in self.calls.append("requestDeletion") },
             rename: { _, _ in self.calls.append("rename") },
             recordAgain: { _ in self.calls.append("recordAgain") },
-            openIntegrations: { self.calls.append("openIntegrations") },
-            openSettings: { self.calls.append("openSettings") }
+            openIntegrations: { self.calls.append("openIntegrations") }
         )
     }
 }

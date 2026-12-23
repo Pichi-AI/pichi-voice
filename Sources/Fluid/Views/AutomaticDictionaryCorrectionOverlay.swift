@@ -160,8 +160,11 @@ final class DictionaryCorrectionOverlayController {
                            outcome: @escaping (AutomaticDictionarySuggestionOutcome) -> Void) {
         let id = session.candidate.id
         self.outcomes[id] = outcome
-        // Opening a row or undoing it never resets the shared countdown.
-        session.onInteraction = { }
+        // Opening a row or undoing it never resets the shared countdown. Leaving a row's options does:
+        // the time went into reading them, not into the choice.
+        session.onInteraction = { [weak self, weak session] in
+            if session?.screen == .options { self?.restartCountdown() }
+        }
         session.onSuccess = { [weak self, weak session] in
             guard let session else { return }
             self?.outcomes.removeValue(forKey: id)?(.accepted)
@@ -178,6 +181,14 @@ final class DictionaryCorrectionOverlayController {
     }
 
     private func didAdd(_ session: AutomaticDictionaryTrainingSession) {
+        self.restartCountdown()
+        self.presentGroup()
+        #if DEBUG
+        self.onPresentation?(session)
+        #endif
+    }
+
+    private func restartCountdown() {
         self.generation &+= 1
         self.deadline = self.now().advanced(by: Self.displayDuration)
         self.state.progressGeneration &+= 1
@@ -188,10 +199,6 @@ final class DictionaryCorrectionOverlayController {
             guard let self, self.generation == admittedGeneration else { return }
             self.expireIfDue()
         }
-        self.presentGroup()
-        #if DEBUG
-        self.onPresentation?(session)
-        #endif
     }
 
     /// The timer defers closing an active Undo/training operation or its error.
@@ -199,7 +206,8 @@ final class DictionaryCorrectionOverlayController {
     func expireIfDue() {
         guard !self.isDragging, let deadline, self.now() >= deadline,
               !self.state.sessions.contains(where: {
-                  $0.isUndoingSavedCorrection || $0.capturePhase != .idle || $0.screen == .training || $0.hasError || $0.archiveWarning != nil
+                  $0.isUndoingSavedCorrection || $0.capturePhase != .idle || $0.screen == .training || $0.screen == .options
+                      || $0.hasError || $0.archiveWarning != nil
               }) else { return }
         for id in Array(self.outcomes.keys) {
             self.outcomes.removeValue(forKey: id)?(.timedOut)
@@ -240,8 +248,11 @@ final class DictionaryCorrectionOverlayController {
         guard let session = self.state.sessions.first(where: { $0.candidate.id == id }) else { return }
         self.release(session)
         self.state.sessions.removeAll { $0.candidate.id == id }
-        if self.state.sessions.isEmpty { self.hide() }
-        else { self.resizeAndPositionPanel(animated: true) }
+        guard !self.state.sessions.isEmpty else { return self.hide() }
+        // Only this row's options or error kept the window past its time. Without a new countdown the other rows
+        // would stay on screen for good.
+        if let deadline = self.deadline, self.now() >= deadline { self.restartCountdown() }
+        self.resizeAndPositionPanel(animated: true)
     }
 
     private func release(_ session: AutomaticDictionaryTrainingSession) {
@@ -574,9 +585,6 @@ private struct MicrophoneChangeOverlayView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var interfaceLocale
-    @State private var isCloseHovered = false
-    @State private var isDisableHovered = false
-    @State private var isSettingsHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -592,18 +600,8 @@ private struct MicrophoneChangeOverlayView: View {
 
                 Spacer(minLength: 8)
 
-                Button(action: self.onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.fluidSystem(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(self.isCloseHovered ? 0.95 : 0.68))
-                        .frame(width: 24, height: 24)
-                        .background(Circle().fill(Color.white.opacity(self.isCloseHovered ? 0.13 : 0.06)))
-                }
-                .buttonStyle(.plain)
-                .contentShape(Circle())
-                .onHover { self.isCloseHovered = $0 }
-                .help("Dismiss")
-                .accessibilityLabel("Dismiss microphone change")
+                FluidCloseButton(title: "Dismiss microphone change", action: self.onDismiss)
+                    .help("Dismiss")
             }
 
             Text(self.detailText)
@@ -622,13 +620,11 @@ private struct MicrophoneChangeOverlayView: View {
                 Spacer(minLength: 8)
 
                 Button("Do not show again", action: self.onDisable)
-                    .buttonStyle(TransientOverlaySettingsButtonStyle(isHovered: self.isDisableHovered))
-                    .onHover { self.isDisableHovered = $0 }
+                    .fluidAction()
                     .help("Turn off microphone change alerts")
 
                 Button("Settings", action: self.onSettings)
-                    .buttonStyle(TransientOverlaySettingsButtonStyle(isHovered: self.isSettingsHovered))
-                    .onHover { self.isSettingsHovered = $0 }
+                    .fluidAction()
                     .help("Open microphone settings")
             }
         }
@@ -683,31 +679,6 @@ private struct MicrophoneChangeOverlayView: View {
             return AppBrand.text("FluidVoice selected this microphone for capture.")
         }
         return AppBrand.text("FluidVoice confirmed this microphone is capturing audio.")
-    }
-}
-
-struct TransientOverlaySettingsButtonStyle: ButtonStyle {
-    let isHovered: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.fluidSystem(size: 11, weight: .semibold))
-            .foregroundStyle(.white.opacity(configuration.isPressed ? 1 : 0.9))
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.white.opacity(configuration.isPressed ? 0.20 : self.isHovered ? 0.14 : 0.09))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(
-                                Color.white.opacity(configuration.isPressed ? 0.28 : 0.12),
-                                lineWidth: 1
-                            )
-                    )
-            )
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
     }
 }
 
@@ -789,7 +760,6 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var interfaceLocale
-    @State private var isDismissHovered = false
     @State private var progress: CGFloat = 1
 
     private var accent: Color {
@@ -805,6 +775,8 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
             switch self.session.screen {
             case .choice:
                 self.choiceContent
+            case .options:
+                self.optionsContent
             case .training:
                 self.trainingContent
             case .success:
@@ -835,6 +807,10 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
             self.startProgressAnimation()
         }
         .onChange(of: self.session.candidate.id) { _, _ in self.startProgressAnimation() }
+        .onChange(of: self.session.screen) { previous, screen in
+            guard previous == .options, screen == .choice else { return }
+            self.startProgressAnimation()
+        }
         .onChange(of: self.pronunciationEnabled) { _, enabled in
             if !enabled { self.session.disablePronunciationTraining() }
         }
@@ -848,76 +824,92 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
                     .font(self.theme.typography.captionSmall)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("That Was a Wrong Match", action: self.session.confirmWrongMatch)
-                    .font(self.theme.typography.captionStrong)
-                    .fluidButton(.accent, size: .small)
-                    .disabled(!self.pronunciationEnabled || self.session.capturePhase != .idle)
-            } else {
-                Text(AppLocalization.text(self.session.candidate.trainingExample?.recording.archiveAdmission != nil
-                    ? "Saves this correction and its complete dictation audio on this Mac."
-                    : "Couldn't save this correction automatically."))
+            } else if self.session.candidate.trainingExample?.recording.archiveAdmission != nil {
+                Text("Saves this correction and its complete dictation audio on this Mac.")
                     .font(self.theme.typography.captionSmall)
-                    .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
+                    .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
+            } else {
+                FluidWarningLabel("Couldn't save this correction automatically.")
             }
-            HStack {
+            HStack(spacing: 8) {
                 Spacer()
-                if self.session.candidate.negativeCorrection == nil {
-                    Button(AppLocalization.text("Save correction"), action: self.session.addOnlyCorrection)
-                        .buttonStyle(FluidOutlinedButtonStyle(height: 28))
+                if self.session.candidate.negativeCorrection != nil {
+                    Button("That Was a Wrong Match", action: self.session.confirmWrongMatch)
+                        .fluidAction(.primary)
+                        .disabled(!self.pronunciationEnabled || self.session.capturePhase != .idle)
+                } else {
+                    Button("Save correction", action: self.session.addOnlyCorrection)
+                        .fluidAction(.primary)
                         .disabled(self.session.capturePhase != .idle)
                 }
                 Button("Done", action: self.onDismiss)
-                    .buttonStyle(FluidOutlinedButtonStyle(height: 28, foreground: self.theme.palette.accentText))
+                    .fluidAction()
+                if self.session.candidate.negativeCorrection == nil {
+                    Button("More options", systemImage: "ellipsis", action: self.session.showOptions)
+                        .labelStyle(.iconOnly)
+                        .fluidAction(size: .icon)
+                        .help("More correction options")
+                        .disabled(self.session.capturePhase != .idle)
+                }
             }
-            if self.session.capturePhase == .processing || self.session.hasError {
+            if self.session.capturePhase == .processing {
                 Text(AppLocalization.text(self.session.statusMessage, locale: self.interfaceLocale))
                     .font(self.theme.typography.captionSmall)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
+            } else if self.session.hasError {
+                FluidWarningLabel(self.session.statusMessage)
             }
         }
         .transition(.opacity)
     }
 
-    private var moreOptionsMenu: some View {
-        Menu {
-            if self.pronunciationEnabled {
-                Button("Record pronunciation", systemImage: "mic.fill", action: self.session.continueInDictionary)
-                Divider()
-            }
-            Button("Ignore This Correction", systemImage: "eye.slash", action: self.onIgnore)
+    /// Shown in the card because a system menu opened from this inactive panel never appears on screen.
+    private var optionsContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            self.header(title: "More options", allowsBack: true)
 
-            Menu("Ask after") {
+            Text("Ask after")
+                .font(.fluidSystem(size: 13, weight: .semibold))
+                .foregroundStyle(self.theme.palette.primaryText)
+
+            HStack(spacing: 8) {
                 ForEach(SettingsStore.AutomaticDictionarySuggestionFrequency.allCases) { frequency in
+                    let isSelected = self.settings.automaticDictionarySuggestionFrequency == frequency
                     Button {
                         self.onFrequencyChange(frequency)
-                        self.startProgressAnimation()
                     } label: {
-                        if self.settings.automaticDictionarySuggestionFrequency == frequency {
-                            Label(AppLocalization.text(frequency.displayName, locale: self.interfaceLocale), systemImage: "checkmark")
-                        } else {
+                        HStack(spacing: 5) {
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .font(.fluidSystem(size: 9, weight: .bold))
+                            }
                             Text(AppLocalization.text(frequency.displayName, locale: self.interfaceLocale))
+                                .font(.fluidSystem(size: 12, weight: .medium))
                         }
+                        .foregroundStyle(isSelected ? self.theme.palette.primaryText : self.theme.palette.secondaryText)
+                        .frame(maxWidth: .infinity, minHeight: FluidActionSize.regular.height)
+                        .background(self.theme.palette.elevatedCardBackground, in: Capsule())
+                        .contentShape(Capsule())
                     }
+                    .fluidSelectableRow(isSelected: isSelected, cornerRadius: 999)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
 
-            Divider()
-
-            Button("Stop asking", role: .destructive, action: self.onDisableSuggestions)
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.fluidSystem(size: 12, weight: .semibold))
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .frame(width: 28, height: 28)
-                .background(self.panelSurface)
+            if self.pronunciationEnabled {
+                Button("Record pronunciation", systemImage: "mic.fill", action: self.session.continueInDictionary)
+                    .fluidAction(fillsWidth: true)
+            }
+            HStack(spacing: 8) {
+                Button("Ignore This Correction", systemImage: "eye.slash", action: self.onIgnore)
+                    .fluidAction(fillsWidth: true)
+                Button("Stop asking", action: self.onDisableSuggestions)
+                    .fluidAction(.destructive, fillsWidth: true)
+            }
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("More correction options")
-        .accessibilityLabel("More correction options")
+        .transition(.opacity)
     }
 
     private var trainingContent: some View {
@@ -961,13 +953,13 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
 
                     Spacer(minLength: 8)
 
-                    CorrectionOverlayRecordButton(
-                        title: self.session.recordButtonTitle,
-                        isStop: self.session.recordButtonIsStop,
-                        isEnabled: self.session.canUseRecordButton,
-                        accent: self.accent,
+                    Button(
+                        AppLocalization.text(self.session.recordButtonTitle, locale: self.interfaceLocale),
+                        systemImage: self.session.recordButtonIsStop ? "stop.fill" : "mic.fill",
                         action: self.session.toggleCapture
                     )
+                    .fluidAction(self.session.recordButtonIsStop ? .destructive : .primary)
+                    .disabled(!self.session.canUseRecordButton)
                 }
             }
             .padding(10)
@@ -980,24 +972,13 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
             }
 
             if self.session.capturePhase == .idle, self.session.hasError, !self.session.statusMessage.isEmpty {
-                Label(
-                    AppLocalization.text(self.session.statusMessage, locale: self.interfaceLocale),
-                    systemImage: "exclamationmark.triangle.fill"
-                )
-                .font(.fluidSystem(size: 10.5, weight: .medium))
-                .foregroundStyle(Color.red.opacity(0.9))
-                .lineLimit(1)
+                FluidWarningLabel(self.session.statusMessage)
+                    .lineLimit(1)
             }
 
-            CorrectionOverlayActionButton(
-                title: "Add Replacement",
-                systemImage: self.session.isReady ? "sparkles" : "plus",
-                style: .accent,
-                accent: self.accent,
-                isEnabled: self.session.canSave,
-                isReady: self.session.isReady,
-                action: self.session.addTrainedReplacement
-            )
+            Button("Add Replacement", systemImage: "plus", action: self.session.addTrainedReplacement)
+                .fluidAction(.primary, fillsWidth: true)
+                .disabled(!self.session.canSave)
         }
         .transition(.opacity.combined(with: .move(edge: .bottom)))
     }
@@ -1041,25 +1022,21 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
                         .foregroundStyle(self.theme.palette.secondaryText)
                     HStack(spacing: 8) {
                         if self.session.savedCorrection?.wasAlreadyPresent != true {
-                            CorrectionOverlayActionButton(
-                                title: self.session.isUndoingSavedCorrection ? "Undoing..." : "Undo save",
-                                systemImage: "arrow.uturn.backward", style: .accent, accent: self.accent,
+                            Button(
+                                AppLocalization.text(self.session.isUndoingSavedCorrection ? "Undoing..." : "Undo save", locale: self.interfaceLocale),
+                                systemImage: "arrow.uturn.backward",
                                 action: self.session.undoSavedCorrection
                             )
+                            .fluidAction(.primary, fillsWidth: true)
                             .disabled(self.session.isUndoingSavedCorrection)
                         }
-                        CorrectionOverlayActionButton(
-                            title: "Open Dictionary", systemImage: "text.book.closed", style: .secondary, accent: self.accent,
-                            action: self.session.openSavedDictionary
-                        )
-                        .disabled(self.session.isUndoingSavedCorrection)
+                        Button("Open Dictionary", systemImage: "text.book.closed", action: self.session.openSavedDictionary)
+                            .fluidAction(fillsWidth: true)
+                            .disabled(self.session.isUndoingSavedCorrection)
                     }
                 }
                 if self.session.hasError {
-                    Text(AppLocalization.text(self.session.statusMessage, locale: self.interfaceLocale))
-                        .font(.fluidSystem(size: 11))
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
+                    FluidWarningLabel(self.session.statusMessage)
                 }
             }
             .padding(.vertical, 4)
@@ -1086,39 +1063,31 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
                     Button(action: self.session.undoSavedCorrection) {
                         Text(AppLocalization.text(self.session.isUndoingSavedCorrection ? "Undoing..." : "Undo dictionary save", locale: self.interfaceLocale))
                     }
-                    .buttonStyle(FluidOutlinedButtonStyle(height: 28))
-                    .fixedSize()
+                    .fluidAction()
                     .disabled(self.session.isUndoingSavedCorrection)
                     .help(AppLocalization.text(self.session.savedCorrection?.wasAlreadyPresent == true
                         ? "No new sample was added. Undo only dismisses this confirmation."
                         : "Undo removes this dictionary save. Your text stays as edited.", locale: self.interfaceLocale))
                 }
                 Button("Done", action: self.onConfirm)
-                    .buttonStyle(FluidOutlinedButtonStyle(height: 28, foreground: self.theme.palette.accentText))
+                    .fluidAction()
                     .disabled(self.session.isUndoingSavedCorrection || self.session.hasError)
                     .help("Keep this save and dismiss its notification")
                 if !self.session.didUndoSavedCorrection {
                     Button(action: self.session.openSavedDictionary) {
-                        Image(systemName: "text.book.closed").frame(width: 28, height: 28)
+                        Image(systemName: "text.book.closed")
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(self.theme.palette.accentText)
+                    .fluidAction(size: .icon, quiet: true)
                     .help("Listen to or manage this word in the dictionary")
                     .accessibilityLabel("Open Dictionary")
                     .disabled(self.session.isUndoingSavedCorrection)
                 }
             }
             if let warning = self.session.archiveWarning {
-                Text(warning)
-                    .font(self.theme.typography.captionSmall)
-                    .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
-                    .fixedSize(horizontal: false, vertical: true)
+                FluidWarningLabel(warning)
             }
             if self.session.hasError {
-                Text(AppLocalization.text(self.session.statusMessage, locale: self.interfaceLocale))
-                    .font(self.theme.typography.captionSmall)
-                    .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
-                    .fixedSize(horizontal: false, vertical: true)
+                FluidWarningLabel(self.session.statusMessage)
             }
         }
     }
@@ -1150,10 +1119,7 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .lineLimit(1)
                 if let warning = self.session.archiveWarning {
-                    Text(warning)
-                        .font(.fluidSystem(size: 11))
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                    FluidWarningLabel(warning)
                 }
             }
 
@@ -1170,14 +1136,9 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
                 if allowsBack {
                     Button(action: self.session.returnToChoice) {
                         Image(systemName: "chevron.left")
-                            .font(.fluidSystem(size: 10, weight: .semibold))
-                            .foregroundStyle(self.theme.palette.secondaryText)
-                            .frame(width: 24, height: 24)
-                            .background(Circle().fill(self.theme.palette.elevatedCardBackground))
                     }
-                    .buttonStyle(.plain)
+                    .fluidAction(size: .icon, quiet: true)
                     .disabled(self.session.capturePhase != .idle)
-                    .opacity(self.session.capturePhase == .idle ? 1 : 0.35)
                     .help("Back")
                 } else {
                     Image(systemName: self.session.isSavedCorrection ? "checkmark.circle.fill" : "mic.fill")
@@ -1192,21 +1153,8 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
 
                 Spacer(minLength: 8)
 
-                Button(action: self.onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.fluidSystem(size: 10, weight: .semibold))
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                        .frame(width: 24, height: 24)
-                        .background(
-                            Circle()
-                                .fill(self.theme.palette.elevatedCardBackground)
-                        )
-                }
-                .buttonStyle(.plain)
-                .disabled(self.session.isUndoingSavedCorrection)
-                .contentShape(Circle())
-                .onHover { self.isDismissHovered = $0 }
-                .help("Dismiss")
+                FluidCloseButton(title: "Dismiss", action: self.onDismiss)
+                    .disabled(self.session.isUndoingSavedCorrection)
             }
         }
     }
@@ -1271,9 +1219,7 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
             FluidScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(self.session.variants, id: \.self) { variant in
-                        CorrectionOverlayVariantChip(variant: variant) {
-                            self.session.removeVariant(variant)
-                        }
+                        FluidChip(text: variant, isUserData: true, onRemove: { self.session.removeVariant(variant) })
                     }
                 }
             }
@@ -1345,187 +1291,5 @@ private struct CorrectionOverlayReadinessRing: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Training progress")
         .accessibilityValue("\(self.progress) of \(self.total) correct")
-    }
-}
-
-private struct CorrectionOverlayActionButton: View {
-    @Environment(\.theme) private var theme
-    enum Style {
-        case accent
-        case secondary
-    }
-
-    let title: String
-    let systemImage: String
-    let style: Style
-    let accent: Color
-    var isEnabled = true
-    var isReady = false
-    let action: () -> Void
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.locale) private var interfaceLocale
-    @State private var isHovered = false
-    @State private var isGlowExpanded = false
-
-    private var shouldPulse: Bool {
-        self.isReady && self.isEnabled && !self.isHovered && !self.reduceMotion
-    }
-
-    var body: some View {
-        Button(action: self.action) {
-            Label(AppLocalization.text(self.title, locale: self.interfaceLocale), systemImage: self.systemImage)
-                .font(.fluidSystem(size: 12, weight: .semibold))
-                .foregroundStyle(self.foreground)
-                .frame(maxWidth: .infinity)
-                .frame(height: 36)
-                .background(self.background)
-        }
-        .buttonStyle(.plain)
-        .disabled(!self.isEnabled)
-        .onHover { self.isHovered = $0 }
-        .onAppear { self.updateGlow() }
-        .onChange(of: self.shouldPulse) { _, _ in
-            self.updateGlow()
-        }
-    }
-
-    private var background: some View {
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(self.fillColor)
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(self.borderColor, lineWidth: self.isReady ? 1.5 : 1)
-            )
-            .shadow(
-                color: self.isReady ? self.accent.opacity(self.isGlowExpanded ? 0.34 : 0.14) : .clear,
-                radius: self.isReady ? (self.isGlowExpanded ? 16 : 7) : 0,
-                y: 3
-            )
-    }
-
-    private var fillColor: Color {
-        guard self.isEnabled else {
-            return self.theme.palette.elevatedCardBackground
-        }
-        switch self.style {
-        case .accent:
-            return self.accent
-        case .secondary:
-            return self.isHovered ? self.accent.opacity(0.12) : self.theme.palette.elevatedCardBackground
-        }
-    }
-
-    private var foreground: Color {
-        guard self.isEnabled else { return self.theme.palette.secondaryText }
-        switch self.style {
-        case .accent:
-            return AppTheme.Palette.contrastingInk(on: self.accent)
-        case .secondary:
-            return self.theme.palette.primaryText
-        }
-    }
-
-    private var borderColor: Color {
-        guard self.isEnabled else {
-            return self.theme.palette.cardBorder
-        }
-        if self.isReady {
-            return self.accent.opacity(0.78)
-        }
-        switch self.style {
-        case .accent:
-            return self.theme.palette.cardBorder
-        case .secondary:
-            return self.isHovered ? self.accent : self.theme.palette.cardBorder
-        }
-    }
-
-    private func updateGlow() {
-        guard self.shouldPulse else {
-            withAnimation(.easeOut(duration: 0.16)) {
-                self.isGlowExpanded = false
-            }
-            return
-        }
-
-        self.isGlowExpanded = false
-        withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
-            self.isGlowExpanded = true
-        }
-    }
-}
-
-private struct CorrectionOverlayRecordButton: View {
-    @Environment(\.theme) private var theme
-    @Environment(\.locale) private var interfaceLocale
-    let title: String
-    let isStop: Bool
-    let isEnabled: Bool
-    let accent: Color
-    let action: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: self.action) {
-            Label(AppLocalization.text(self.title, locale: self.interfaceLocale), systemImage: self.isStop ? "stop.fill" : "mic.fill")
-                .font(.fluidSystem(size: 12, weight: .semibold))
-                .foregroundStyle(self.isEnabled ? AppTheme.Palette.contrastingInk(on: self.buttonColor) : self.theme.palette.secondaryText)
-                .padding(.horizontal, 13)
-                .frame(height: 36)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(self.isEnabled ? self.buttonColor : self.buttonColor.opacity(0.25))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(self.isHovered ? self.accent : self.theme.palette.cardBorder, lineWidth: 1)
-                        }
-                )
-        }
-        .buttonStyle(.plain)
-        .disabled(!self.isEnabled)
-        .onHover { self.isHovered = $0 }
-    }
-
-    private var buttonColor: Color {
-        self.isStop ? Color(red: 0.82, green: 0.18, blue: 0.2) : self.accent
-    }
-}
-
-private struct CorrectionOverlayVariantChip: View {
-    @Environment(\.theme) private var theme
-    let variant: String
-    let onRemove: () -> Void
-
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: self.onRemove) {
-            HStack(spacing: 4) {
-                Text(self.variant)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                Image(systemName: "xmark.circle.fill")
-                    .font(.fluidSystem(size: 9))
-                    .foregroundStyle(self.theme.palette.secondaryText)
-            }
-            .font(.fluidSystem(size: 10.5, weight: .medium))
-            .foregroundStyle(self.theme.palette.secondaryText)
-            .padding(.horizontal, 7)
-            .frame(height: 23)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(self.isHovered ? self.theme.palette.accent.opacity(0.12) : self.theme.palette.elevatedCardBackground)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(self.theme.palette.cardBorder, lineWidth: 1)
-                    )
-            )
-        }
-        .buttonStyle(.plain)
-        .frame(maxWidth: 112)
-        .onHover { self.isHovered = $0 }
-        .help("Remove \(self.variant)")
     }
 }

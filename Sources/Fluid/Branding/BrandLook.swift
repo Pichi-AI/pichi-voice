@@ -35,6 +35,7 @@ extension AppTheme.Look {
             switchOffKnob: self.switchOffKnob,
             removed: self.removed,
             added: self.added,
+            destructive: palette.readableText(self.destructive),
             primaryAction: Action(body: .flat(palette.accent), label: palette.accentForeground),
             secondaryAction: Action(body: .flat(ink.opacity(0.08)), label: ink.opacity(0.9)),
             glow: self.glow,

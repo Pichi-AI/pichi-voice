@@ -142,19 +142,17 @@ struct UIContrastTests {
     /// Buttons whose ink must fit their own fill. They keep their contrast in every valid palette.
     @MainActor private static func actionSamples(_ theme: AppTheme) -> [Sample] {
         let palette = theme.palette
-        let tones: [(String, Color)] = [("accent", palette.accent), ("white", .white), ("black", .black), ("yellow", .yellow), ("red", .red)]
+        let main = theme.look.primaryAction
         return [
             Sample("primary", Button("Main action") {}.fluidAction(.primary),
                    ink: palette.accentForeground, on: palette.accent, labelOnly: true),
-            // The send button of Command Mode: the text ink as a fill, with the opposite ink on it.
-            Sample("send", Button {} label: { Image(systemName: "arrow.up").font(.system(size: 16, weight: .bold)) }
-                .fluidGlassAction(prominent: true, circular: true, tone: palette.primaryText),
-                ink: palette.foreground(on: palette.primaryText), on: palette.primaryText),
+            Sample("primary-large", Button("Main action of a page") {}.fluidAction(.primary, size: .large),
+                   ink: main.label, on: main.body.top, labelOnly: true),
+            // The send button of Command Mode.
+            Sample("send", Button {} label: { Image(systemName: "arrow.up") }.fluidAction(.primary, size: .icon),
+                   ink: main.label, on: main.body.top),
             Sample("copied-notice", CopyToastFixture(), ink: palette.accentForeground, on: palette.accent, labelOnly: true),
-        ] + tones.map { name, tone in
-            Sample("tone-\(name)", Button("Tone action") {}.fluidGlassAction(prominent: true, tone: tone),
-                   ink: palette.foreground(on: tone), on: tone, labelOnly: true)
-        }
+        ]
     }
 
     /// Text on the plain card, readable wherever the palette's own text is.
@@ -170,12 +168,12 @@ struct UIContrastTests {
             Sample("settings-row-footnote", row, ink: look.tertiaryText, on: card, required: 3),
             Sample("page-row-title", link, ink: look.text, on: card),
             Sample("page-row-detail", link, ink: look.secondaryText, on: card, required: 3),
-            Sample("warning", Text("Warning text").foregroundStyle(palette.readableText(palette.warning)),
+            // A plain warning is marked by its symbol; only the few places where the color itself says something keep it.
+            Sample("warning", FluidWarningLabel("Warning text"), ink: look.text, on: card),
+            Sample("warning-color", Text("Warning text").foregroundStyle(palette.readableText(palette.warning)),
                    ink: palette.readableText(palette.warning), on: card, required: 3),
-            Sample("edit-symbol", Button {} label: { Image(systemName: "pencil").font(.system(size: 20, weight: .bold)) }
-                .buttonStyle(FluidHoverIconButtonStyle()), ink: look.secondaryText, on: card, required: 3),
-            Sample("icon-tile", FluidIconTile(icon: "gearshape.fill", tint: palette.accent),
-                   ink: palette.readableText(palette.accent), on: palette.elevatedCardBackground, required: 3),
+            Sample("edit-symbol", Button {} label: { Image(systemName: "pencil") }.fluidAction(size: .icon, quiet: true),
+                   ink: look.secondaryAction.label, on: card, required: 3),
             // The knob says whether a switch is on.
             Sample("switch-on", Toggle("Switch", isOn: .constant(true)).fluidSettingsSwitch(),
                    ink: look.switchOnKnob, on: look.switchOn, required: 3),
@@ -192,18 +190,21 @@ struct UIContrastTests {
         let notice = self.composite(look.surface, over: card)
         let banner = FluidNoticeBanner(title: "Notice title", message: "Notice message") { EmptyView() }
         let tooltip = StatsTooltip(title: "Monday", value: "123 words")
-        let picked = self.composite(palette.accent.opacity(theme.metrics.pickerControl.selectedRowOpacity), over: card)
+        let picked = self.composite(FluidInteractionVisuals.fill(palette, isSelected: true), over: card)
+        let keycap = self.composite(look.text.opacity(0.1), over: card)
         return [
             Sample("secondary", Button("Other action") {}.fluidAction(), ink: look.secondaryAction.label, on: quiet, labelOnly: true),
-            Sample("quiet", Button("Quiet action") {}.fluidGlassAction(quiet: true), ink: look.secondaryAction.label, on: card, labelOnly: true),
-            Sample("emphasized", Button("Chosen action") {}.buttonStyle(FluidActionStyle(emphasized: true)),
-                   ink: look.secondaryAction.label, on: look.selection, labelOnly: true),
-            Sample("emphasized-destructive", Button("Delete key") {}.fluidCompactButton(foreground: .red, borderColor: .red),
-                   ink: palette.readableText(.red), on: quiet, required: 3, labelOnly: true),
+            Sample("quiet", Button("Quiet action") {}.fluidAction(quiet: true), ink: look.secondaryAction.label, on: card, labelOnly: true),
+            // The role of the button is enough, and a view that has no such button can ask for the color itself.
             Sample("destructive", Button("Delete item", role: .destructive) {}.fluidAction(),
-                   ink: palette.readableText(.red), on: quiet, required: 3, labelOnly: true),
-            Sample("accent-text", Button("Accent action") {}.fluidGlassAction(tone: palette.accent),
-                   ink: palette.readableText(palette.accent), on: quiet, required: 3, labelOnly: true),
+                   ink: look.destructive, on: quiet, required: 3, labelOnly: true),
+            Sample("destructive-asked", Button("Delete item") {}.fluidAction(.destructive),
+                   ink: look.destructive, on: quiet, required: 3, labelOnly: true),
+            Sample("copy-title", FluidCopyLabel(title: "Copy text", isCopied: false).padding(8).background(look.secondaryAction.body.top),
+                   ink: look.text, on: quiet, labelOnly: true),
+            Sample("icon-tile", FluidGlyphTile(systemImage: "gearshape.fill"),
+                   ink: look.tileGlyph, on: self.composite(look.quietFill, over: card), required: 3),
+            Sample("keycap", FluidKeycap(text: "Shift"), ink: look.text, on: keycap),
             Sample("chip-highlight", FluidChip(text: "Supported", style: .highlight),
                    ink: look.highlightText, on: self.composite(look.highlightFill, over: card)),
             Sample("chip-neutral", FluidChip(text: "Plain label"),
@@ -217,7 +218,7 @@ struct UIContrastTests {
             Sample("notice-message", banner, ink: look.secondaryText, on: notice, required: 3),
             Sample("chart-label-title", tooltip, ink: look.secondaryText, on: look.sheet, required: 3),
             Sample("chart-label-value", tooltip, ink: look.text, on: look.sheet),
-            Sample("picked-row", Text("Picked model").frame(width: 160, height: 44).searchablePickerSelectedRowBackground(isSelected: true),
+            Sample("picked-row", Button {} label: { Text("Picked model").frame(width: 160, height: 44) }.fluidSelectableRow(isSelected: true),
                    ink: look.text, on: picked, labelOnly: true, surface: picked),
         ]
     }

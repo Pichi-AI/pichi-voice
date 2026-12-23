@@ -22,8 +22,8 @@ method = source[source.index('    private func addTrainedReplacement() async {')
 prefix_save = source[source.index('    private func savePunctuationDictionaryPrefix() {'):source.index('    private func savePunctuationRules() {')].replace('private func savePunctuationDictionaryPrefix', 'func savePunctuationDictionaryPrefix')
 progress = source[source.index('struct DictionaryTrainingProgress {'):source.index('enum CustomDictionaryTrainingMerge {')]
 readiness = source[source.index('    private var trainingProgress:'):source.index('    private var trainingAlreadyCorrectWithoutReplacement:')]
-already_correct = source[source.index('    private var trainingAlreadyCorrectWithoutReplacement:'):source.index('    private var trainingReadinessProgress:')]
-can_save = source[source.index('    private var canAddTrainedReplacement:'):source.index('    private var shouldPulseTrainedReplacementButton:')]
+already_correct = source[source.index('    private var trainingAlreadyCorrectWithoutReplacement:'):source.index('    private var canRecordTrainingSample:')]
+can_save = source[source.index('    private var canAddTrainedReplacement:'):source.index('    private var manualTriggers:')]
 merge = source[source.index('enum CustomDictionaryTrainingMerge {'):source.index('private struct ReplacementConfirmation:')]
 spelling_policy_source = (repo / 'Sources/Fluid/Services/DictionaryCorrectionEditPolicy.swift').read_text()
 # The policy file now also holds the replacement plan and text map (101), which call DictionaryCorrectionEditPolicy
