@@ -137,7 +137,7 @@ final class MobileLocalAPITests: XCTestCase {
     }
 
     /// Pichi finalizes speech as word-sized rows; clients get phrases.
-    func testLogJoinsWordRowsIntoPhrasesAndKeepsThemWhenTheLiveWindowMoves() throws {
+    func testLogJoinsWordRowsIntoPhrases() throws {
         let log = MobileLocalAPISessionLog(id: UUID(), startedAt: Date())
         log.transition(to: .recording)
         let words = ["Расскажите,", "как", "работает", "этот", "препарат?", "Он", "снижает", "риск"]
@@ -176,12 +176,11 @@ final class MobileLocalAPITests: XCTestCase {
         XCTAssertTrue(log.ingest(snapshot))
         XCTAssertEqual(try utterances().suffix(2).map { $0["id"] as? String }, [afterPause, reply].map(\.uuidString))
 
-        // Rows leaving the live window change nothing; a corrected word revises its phrase.
+        // The same rows change nothing; a corrected word revises its phrase.
         let count = log.events.count
-        snapshot.utterances.removeFirst(3)
         XCTAssertFalse(log.ingest(snapshot))
         XCTAssertEqual(log.events.count, count)
-        snapshot.utterances[0].text = "этот новый"
+        snapshot.utterances[3].text = "этот новый"
         XCTAssertTrue(log.ingest(snapshot))
         let revised = try XCTUnwrap(utterances().last)
         XCTAssertEqual(revised["id"] as? String, ids[0].uuidString)
@@ -190,8 +189,7 @@ final class MobileLocalAPITests: XCTestCase {
         XCTAssertFalse(MobileLocalAPISessionLog.endsPhrase("риск,"))
     }
 
-    /// Words that privacy cleanup takes back disappear for clients too; words that only left
-    /// the live window stay.
+    /// Words that privacy cleanup takes back disappear for clients too, wherever they stand.
     func testLogWithdrawsWordsTheAppNoLongerShows() throws {
         let log = MobileLocalAPISessionLog(id: UUID(), startedAt: Date())
         log.transition(to: .recording)
@@ -205,15 +203,49 @@ final class MobileLocalAPITests: XCTestCase {
         func texts() throws -> [String?] { try log.utterancePayloads(after: 0).map { try json($0)["text"] as? String } }
         XCTAssertEqual(try texts(), ["Первая.", "Пациент Иванов придёт.", "Петрова."])
 
-        // The oldest row left the window, one word and the last phrase were taken back.
-        snapshot.utterances = [rows[1], rows[3]]
+        // One word and the last phrase were taken back, then the first phrase.
+        snapshot.revision = 2
+        snapshot.utterances = [rows[0], rows[1], rows[3]]
         XCTAssertTrue(log.ingest(snapshot))
         XCTAssertEqual(try texts(), ["Первая.", "Пациент придёт.", ""])
         XCTAssertFalse(log.ingest(snapshot))
+        snapshot.revision = 3
+        snapshot.utterances = [rows[1], rows[3]]
+        XCTAssertTrue(log.ingest(snapshot))
+        XCTAssertEqual(try texts(), ["", "Пациент придёт.", ""])
 
-        // An empty snapshot is a reset at the end of capture, not a withdrawal.
+        // Everything was taken back; what cleanup lets through again returns to its phrase.
+        snapshot.revision = 4
+        snapshot.utterances = []
+        snapshot.availability = .available
+        XCTAssertTrue(log.ingest(snapshot))
+        XCTAssertEqual(try texts(), ["", "", ""])
+        let replay = log.events.map { String(decoding: $0.payload, as: UTF8.self) }.joined()
+        for word in ["Первая", "Пациент", "Иванов", "Петрова"] { XCTAssertFalse(replay.contains(word), word) }
+        snapshot.revision = 5
+        snapshot.utterances = [rows[1], rows[3]]
+        XCTAssertTrue(log.ingest(snapshot))
+        XCTAssertEqual(try texts(), ["", "Пациент придёт.", ""])
+    }
+
+    /// The recorder clears its text once capture has ended. That is no withdrawal, and neither is
+    /// a late draft that comes on top of the cleared text.
+    func testLogKeepsItsTextWhenTheRecorderClearsItsOwn() throws {
+        let log = MobileLocalAPISessionLog(id: UUID(), startedAt: Date())
+        log.transition(to: .recording)
+        var snapshot = MeetingLiveTranscriptSnapshot()
+        snapshot.revision = 7
+        snapshot.utterances = [MeetingLiveUtterance(id: UUID(), speaker: .you, text: "Первая.", start: 1, end: 1.5)]
+        XCTAssertTrue(log.ingest(snapshot))
+        log.transition(to: .stopping)
         XCTAssertFalse(log.ingest(.empty))
-        XCTAssertEqual(try texts(), ["Первая.", "Пациент придёт.", ""])
+        var late = MeetingLiveTranscriptSnapshot.empty
+            .settingPartial(MeetingLivePartial(id: UUID(), text: "Вторая", start: 2), for: .you)
+        late.revision = 1
+        XCTAssertTrue(log.ingest(late))
+        XCTAssertEqual(try log.utterancePayloads(after: 0).map { try json($0)["text"] as? String }, ["Первая."])
+        log.transition(to: .stopped)
+        XCTAssertEqual(try log.utterancePayloads(after: 0).map { try json($0)["text"] as? String }, ["Первая.", "Вторая"])
     }
 
     /// A client that starts over reads only current text: what was taken back is in no event.

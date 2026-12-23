@@ -90,7 +90,7 @@ final class MobileLocalAPISessionLog {
     // Pichi finalizes speech as timed word-sized rows; its own captions join them into
     // paragraphs (`MeetingLiveCaptionParagraphs`). Clients get phrases instead: rows of one
     // source up to a sentence end, a pause or a length cap. A phrase takes its first row's id,
-    // and a row keeps its phrase when older rows leave the live window.
+    // and a row that is taken back and shown again returns to its phrase.
     nonisolated static let phrasePause: Double = 1.0
     nonisolated static let phraseLengthLimit = 240
     private var rows: [UUID: Rendered] = [:]
@@ -99,6 +99,7 @@ final class MobileLocalAPISessionLog {
     private var openPhrase: OpenPhrase?
     /// Most snapshots change only the partial; their rows need no second look.
     private var ingestedUtterances: [MeetingLiveUtterance] = []
+    private var ingestedRevision: UInt64 = 0
 
     private struct OpenPhrase {
         let id: UUID
@@ -161,6 +162,9 @@ final class MobileLocalAPISessionLog {
         var touched: [UUID] = []
         let hasNewRows = snapshot.utterances != ingestedUtterances
         ingestedUtterances = snapshot.utterances
+        // A cleared text counts its revisions anew: what it lacks was not taken back.
+        let startsOver = snapshot.revision < ingestedRevision
+        ingestedRevision = max(ingestedRevision, snapshot.revision)
         for utterance in hasNewRows ? snapshot.utterances : [] {
             let row = Rendered(text: utterance.text.trimmingCharacters(in: .whitespacesAndNewlines),
                 source: utterance.speaker,
@@ -175,7 +179,7 @@ final class MobileLocalAPISessionLog {
             let phrase = place(row, id: utterance.id)
             if !touched.contains(phrase) { touched.append(phrase) }
         }
-        if hasNewRows {
+        if hasNewRows, !startsOver {
             for phrase in withdrawRows(missingFrom: snapshot.utterances) where !touched.contains(phrase) { touched.append(phrase) }
         }
         for phrase in touched where publish(phrase) { changed = true }
@@ -202,13 +206,12 @@ final class MobileLocalAPISessionLog {
         return changed
     }
 
-    /// Privacy cleanup can take back a row it has already shown; clients must lose it too. The
-    /// live window drops its oldest rows, so a row before the window only left it and stays.
+    /// Privacy cleanup can take back a row it has already shown; clients must lose it too. A snapshot
+    /// holds everything Pichi shows of the recording, so a row it lacks was taken back, the first as well.
     private func withdrawRows(missingFrom utterances: [MeetingLiveUtterance]) -> [UUID] {
-        guard let windowStart = utterances.first.map({ MobileLocalAPI.seconds($0.start) }) else { return [] }
         let present = Set(utterances.map(\.id))
         var phrases: [UUID] = []
-        for (id, row) in rows where !row.text.isEmpty && row.start > windowStart && !present.contains(id) {
+        for (id, row) in rows where !row.text.isEmpty && !present.contains(id) {
             rows[id] = Rendered(text: "", source: row.source, start: row.start, end: row.end)
             if let phrase = phraseOfRow[id], !phrases.contains(phrase) { phrases.append(phrase) }
         }
