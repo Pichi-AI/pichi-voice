@@ -1,5 +1,6 @@
 @testable import FluidVoice_Debug
 import Foundation
+import SQLite3
 import XCTest
 
 final class AnalyticsErrorCodeTests: XCTestCase {
@@ -122,5 +123,31 @@ final class AnalyticsErrorCodeTests: XCTestCase {
         XCTAssertEqual(try reports.queued(.daily), [])
         XCTAssertEqual(try reports.queued(.detailed), [AnalyticsEvent.onboardingStarted.rawValue],
                        "The detailed report keeps its own choice")
+    }
+
+    /// Up to 0.7 one queue held every report. What still waited there after the update went out with the detailed report,
+    /// also when the person had switched the daily one off, which is the one that carries errors and crashes.
+    func testErrorsAndCrashesAnEarlierVersionQueuedLeaveTheDetailedReport() async throws {
+        let reports = try AnalyticsTestReports()
+        let queue = reports.url(.detailed)
+        do {
+            let earlier = try AnalyticsDatabase(url: queue, distinctID: "earlier-version", appVersion: "0.7.1")
+            try earlier.recordError(area: .meetingStart, code: AnalyticsErrorCode(domain: "LLMClient", code: "3"), at: Date())
+            try earlier.recordCrash(AnalyticsCrashReport(identity: "fixture", exceptionType: "1", signal: "11", objcException: "",
+                                                         appVersion: "0.7.1", appBuild: "1"), at: Date())
+            try earlier.recordOnboardingStarted(origin: .firstRun, at: Date())
+            XCTAssertEqual(try earlier.readyOutbox(limit: 10, at: .distantFuture).count, 3)
+        }
+        // The queue of an earlier version has no layout number.
+        var connection: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(queue.path, &connection), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(connection, "PRAGMA user_version = 0", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_close(connection), SQLITE_OK)
+
+        try await reports.setEnabled(true, for: .detailed)
+        try await reports.setEnabled(false, for: .daily)
+
+        XCTAssertEqual(try reports.queued(.detailed), [AnalyticsEvent.onboardingStarted.rawValue])
+        XCTAssertEqual(try reports.queued(.daily), [])
     }
 }
