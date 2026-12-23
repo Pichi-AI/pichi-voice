@@ -3660,7 +3660,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             processingSession.languageCode = requestedLanguageCode ?? session.languageCode
             // A recording saved without participants gets them when it is processed again. Until the new
             // transcript is saved, the stored one keeps saying that it has none.
-            if requestedLanguageCode != nil, session.speakerLabelsEnabled == false, self.settings.meetingSpeakerLabelsEnabled {
+            if requestedLanguageCode != nil, session.speakerLabelsEnabled == false, self.settings.meetingSpeakerLabelsEnabled,
+               CPUArchitecture.isAppleSilicon {
                 processingSession.speakerLabelsEnabled = true
             }
             var result = try await MeetingModelContext.$deliversResultFirst.withValue(true) {

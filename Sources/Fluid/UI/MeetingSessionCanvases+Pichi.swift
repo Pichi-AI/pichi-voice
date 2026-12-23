@@ -17,8 +17,10 @@ struct MeetingMissingSpeakersNotice: View {
     @Environment(\.theme) private var theme
 
     static func applies(to session: MeetingSession) -> Bool {
-        CPUArchitecture.isAppleSilicon && session.state == .completed && session.hasRetryableAudio
-            && PichiMeetingProviderFactory.isTranscriptOnlyDiarizationFingerprint(session.processingAttempts.last?.diarizationModel)
+        // A redo that failed or was cancelled leaves an attempt of its own, but the text shown is the last finished one's.
+        let shown = session.processingAttempts.last { $0.stage == .completed && $0.completedAt != nil && $0.errorCode == nil }
+        return CPUArchitecture.isAppleSilicon && session.state == .completed && session.hasRetryableAudio
+            && PichiMeetingProviderFactory.isTranscriptOnlyDiarizationFingerprint(shown?.diarizationModel)
     }
 
     var body: some View {

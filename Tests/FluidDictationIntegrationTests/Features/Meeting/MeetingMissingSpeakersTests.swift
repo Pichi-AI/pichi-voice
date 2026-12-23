@@ -42,6 +42,7 @@ final class MeetingMissingSpeakersTests: XCTestCase {
             XCTAssertEqual(saved.speakerLabelsEnabled, false, "\(failure)")
             XCTAssertEqual(saved.transcriptSegments.map(\.text), session.transcriptSegments.map(\.text))
             XCTAssertEqual(saved.state, .completed)
+            XCTAssertTrue(MeetingMissingSpeakersNotice.applies(to: saved), "\(failure): the page keeps its offer")
         }
     }
 
