@@ -339,13 +339,19 @@ nonisolated struct WordDictionaryCorrector: Sendable {
 
     private static func isLink(_ gap: Substring, _ links: String) -> Bool { gap.count == 1 && links.contains(gap[gap.startIndex]) }
 
-    /// Whether only the letter case or the signs of an address would change: "hr@mail.ru" names no "HR", "https://asp.net" no ".NET".
+    /// Whether an address is right as it stands: "hr@mail.ru" names no "HR", "https://asp.net" no ".NET", and Latin letters
+    /// stay there for a word that the person writes in Russian ones ("info@lumeko.example", "github.com/lumeko").
     private static func isAddress(_ correction: Correction, in text: String) -> Bool {
         func letters(_ text: some StringProtocol) -> String { WordDictionaryIndex.folded(text).filter { $0.isLetter || $0.isNumber } }
         let place = correction.range, before = text[..<place.lowerBound].suffix(500), after = text[place.upperBound...].prefix(500)
-        guard letters(text[place]) == letters(correction.text) else { return false }
-        let beside = (before[(before.lastIndex(where: \.isWhitespace) ?? before.startIndex)...] + after.prefix { !$0.isWhitespace }).lowercased()
-        return ["@", "://", "www."].contains(where: beside.contains)
+        let isOtherScript = text[place].allSatisfy { $0.isASCII || !$0.isLetter } && correction.text.contains { $0.isLetter && !$0.isASCII }
+        guard isOtherScript || letters(text[place]) == letters(correction.text) else { return false }
+        let start = before[(before.lastIndex(where: \.isWhitespace) ?? before.startIndex)...], end = after.prefix { !$0.isWhitespace }
+        if ["@", "://", "www."].contains(where: (start + end).lowercased().contains) { return true }
+        guard isOtherScript else { return false }
+        // Only a dot inside the word is its own: "apteca.ru" is a listed way to hear "Аптека.ру".
+        let word = text[place].replacingOccurrences(of: "[A-Za-z0-9](.*[A-Za-z0-9])?", with: "aa", options: .regularExpression)
+        return "\(start)\(word)\(end)".range(of: "[A-Za-z0-9][.][A-Za-z]{2}", options: .regularExpression) != nil
     }
 
     /// The only dictionary word that is close enough, or nil when nothing is or two are. The same
