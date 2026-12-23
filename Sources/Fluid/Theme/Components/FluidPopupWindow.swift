@@ -27,7 +27,7 @@ struct FluidPopupPresenter: NSViewRepresentable {
         controller.dismissesOnOutsideClick = self.dismissesOnOutsideClick
         controller.onDismiss = { isPresented.wrappedValue = false }
         if self.isPresented {
-            controller.show(self.content())
+            controller.present(self.content())
         } else {
             controller.close()
         }
@@ -51,6 +51,14 @@ final class FluidPopupController {
     private var scrim: FluidPopupScrim?
     private var observers: [NSObjectProtocol] = []
     private var appearanceObservation: NSKeyValueObservation?
+
+    /// Pichi: opens the window right after the update that asked for it. A view made during the page's own
+    /// update leaves its keyboard shortcuts with the page, so Return and Escape did nothing in the pop-up.
+    func present(_ content: AnyView) {
+        guard self.window == nil else { return self.show(content) }
+        self.pendingContent = content
+        self.anchorMoved()
+    }
 
     func show(_ content: AnyView) {
         if let host {
