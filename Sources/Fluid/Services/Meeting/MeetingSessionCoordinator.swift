@@ -586,17 +586,17 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// True when no capture/stop/interruption/termination/retry activity is in flight and the
     /// session isn't mid-transition — safe for the UI to offer delete/retry/record-again actions.
     var isQuiescent: Bool {
-        guard !self.hasBlockingActivityTask,
-              !self.isRecording,
-              !self.isProcessing,
-              !self.isDeleting,
-              !self.isMutatingSession
-        else { return false }
+        !self.ownsRecordingWork && !self.isDeleting && !self.isMutatingSession
+    }
+
+    /// Pichi: a recording being made, stopped or transcribed. A quit finishes it in full, however long that takes.
+    var ownsRecordingWork: Bool {
+        guard !self.hasBlockingActivityTask, !self.isRecording, !self.isProcessing else { return true }
         switch self.state {
         case .preparing, .stopping:
-            return false
-        default:
             return true
+        default:
+            return false
         }
     }
 
@@ -2443,6 +2443,12 @@ final class MeetingSessionCoordinator: ObservableObject {
             return
         }
         self.isReadingRetentionSessions = true
+        // Every way out of the sweep must let go of a profile change that waits for it.
+        defer {
+            let waiters = self.retentionReadWaiters
+            self.retentionReadWaiters.removeAll()
+            for waiter in waiters { waiter.resume() }
+        }
         // A queued tail save landing after this read would hide a newly eligible session.
         await self.flushQueuedPersistence()
 
@@ -2501,7 +2507,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         // A queued tail save landing after our deletes would resurrect the audio manifest.
         await self.flushQueuedPersistence()
 
-        for (id, ownership, leftover) in leftovers where self.isSafeToSweep(sessionID: id) {
+        // A quit waits for the gate. What is left is swept at the next launch.
+        for (id, ownership, leftover) in leftovers where self.terminationTask == nil && self.isSafeToSweep(sessionID: id) {
             switch leftover {
             case let .workingState(directory): try? MeetingRetainedProcessingCheckpoint.remove(in: directory)
             case .audioFiles:
@@ -2511,7 +2518,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
 
         var deletedAudio = false
-        for id in expiredIDs {
+        for id in expiredIDs where self.terminationTask == nil {
             guard self.isSafeToSweep(sessionID: id) else {
                 // Contended, not expired: retry soon.
                 nextDeadline = min(nextDeadline ?? .distantFuture, Date().addingTimeInterval(60))
@@ -2548,9 +2555,6 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// A request that arrived while manifests were being read runs once this read is finished.
     private func finishRetentionRead() {
         self.isReadingRetentionSessions = false
-        let waiters = self.retentionReadWaiters
-        self.retentionReadWaiters.removeAll()
-        for waiter in waiters { waiter.resume() }
         guard self.sweepPending, !self.isMutatingSession else { return }
         self.sweepPending = false
         guard self.terminationTask == nil else { return }
