@@ -121,7 +121,7 @@ struct FluidIntelligenceDemoView: View {
             }
         }
         .padding(28)
-        .frame(width: 740, height: 620)
+        .pichiSheetFrame(width: 740, height: 620)
         .background(self.theme.palette.contentBackground)
         .interactiveDismissDisabled(self.busy)
         .task {

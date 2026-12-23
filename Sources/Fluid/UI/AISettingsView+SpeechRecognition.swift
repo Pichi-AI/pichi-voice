@@ -899,7 +899,7 @@ extension VoiceEngineSettingsView {
             }
             .padding(.vertical, 6)
         }
-        .frame(width: 260, height: 532)
+        .pichiSheetFrame(width: 260, height: 532)
         .foregroundStyle(self.theme.palette.primaryText)
         .background(self.theme.palette.cardBackground)
     }

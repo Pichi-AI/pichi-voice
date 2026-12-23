@@ -1505,7 +1505,8 @@ struct SettingsView: View {
         }
         .sheet(isPresented: self.$showAnalyticsPrivacy) {
             AnalyticsPrivacyView()
-                .frame(minWidth: 520, minHeight: 520)
+                .frame(minWidth: 520)
+                .pichiSheetHeight(min: 520)
                 .appTheme(self.theme)
         }
         .sheet(isPresented: self.detailedAnalyticsConfirmationBinding) {

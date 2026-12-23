@@ -1,0 +1,229 @@
+import AppKit
+@testable import FluidVoice_Debug
+import SwiftUI
+import XCTest
+
+/// Windows and sheets on screens as small as 1024 x 640, where the menu bar and the Dock leave about 546 points of height.
+@MainActor
+final class PichiSmallScreenTests: XCTestCase {
+    /// What a 1024 x 640 screen leaves to windows.
+    private static let smallScreen = CGSize(width: 1024, height: 546)
+
+    func testWhatsNewStaysInsideAShortWindowWithItsTitleAndCloseButton() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let content = try XCTUnwrap(ReleaseHighlightsContent.current)
+        for language in ["en", "ru"] {
+            for room in [CGSize(width: 800, height: 500), Self.smallScreen] {
+                let sheet = ReleaseHighlightsView(canExplore: true, content: content, limit: room) { _ in }
+                    .environment(\.locale, Locale(identifier: language))
+                let size = NSHostingView(rootView: sheet).fittingSize
+                XCTAssertLessThanOrEqual(size.width, room.width, "\(language) \(room)")
+                XCTAssertLessThanOrEqual(size.height, room.height, "\(language) \(room)")
+
+                let (window, host) = self.window(sheet, size: size)
+                defer { window.close() }
+                await self.settle(host)
+                let close = try XCTUnwrap(self.element(labelled: AppLocalization.text("Close what’s new"), under: host),
+                                          "\(language) \(room)")
+                let frame = try XCTUnwrap(close.value(forKey: "accessibilityFrame") as? NSValue).rectValue
+                XCTAssertTrue(window.frame.insetBy(dx: -1, dy: -1).contains(frame), "\(language) \(room): \(frame) in \(window.frame)")
+            }
+        }
+    }
+
+    /// The default window is 1000 x 700, about 672 points under its title bar.
+    func testWhatsNewKeepsItsSizeWhereThereIsRoom() throws {
+        let content = try XCTUnwrap(ReleaseHighlightsContent.current)
+        for language in ["en", "ru"] {
+            func size(_ limit: CGSize?) -> CGSize {
+                NSHostingView(rootView: ReleaseHighlightsView(canExplore: true, content: content, limit: limit) { _ in }
+                    .environment(\.locale, Locale(identifier: language))).fittingSize
+            }
+            let natural = size(nil)
+            XCTAssertEqual(natural.width, 800)
+            XCTAssertEqual(size(CGSize(width: 1440, height: 860)), natural, language)
+            XCTAssertEqual(size(CGSize(width: 1000, height: 672)), natural, language)
+        }
+    }
+
+    func testALayoutMinimumLargerThanTheScreenIsReducedToTheScreen() async {
+        let visible = NSRect(x: 0, y: 40, width: 1024, height: 546)
+        let window = SmallScreenWindow(visible: visible, frame: NSRect(x: 20, y: -100, width: 1000, height: 700))
+        window.contentView = FluidWindowSizingNSView(sizing: .minimum(width: 940, height: 700))
+        await self.drain()
+        XCTAssertEqual(window.minSize, NSSize(width: 940, height: 546))
+        XCTAssertEqual(window.frame.height, 546)
+        XCTAssertTrue(visible.contains(window.frame), "\(window.frame)")
+    }
+
+    func testAScreenThatHoldsTheLayoutMinimumKeepsIt() async {
+        let visible = NSRect(x: 0, y: 40, width: 1440, height: 860)
+        let window = SmallScreenWindow(visible: visible, frame: NSRect(x: 20, y: 60, width: 800, height: 500))
+        window.contentView = FluidWindowSizingNSView(sizing: .minimum(width: 940, height: 700))
+        await self.drain()
+        XCTAssertEqual(window.minSize, NSSize(width: 940, height: 700))
+        XCTAssertEqual(window.frame.size, NSSize(width: 940, height: 700))
+        XCTAssertTrue(visible.contains(window.frame), "Growing at the edge must not push the window off the screen: \(window.frame)")
+    }
+
+    func testAnOnboardingPageScrollsRatherThanShrinkingItsTextFurther() async throws {
+        let tall = OnboardingFittedContent(width: 760) { Color.clear.frame(height: 900) }
+            .frame(width: 940, height: 400)
+        let (window, host) = self.window(tall, size: CGSize(width: 940, height: 400))
+        defer { window.close() }
+        await self.settle(host)
+        let scroll = try XCTUnwrap(self.scrollView(in: host))
+        let document = try XCTUnwrap(scroll.documentView)
+        XCTAssertEqual(document.frame.height, 900 * 0.72, accuracy: 2)
+        XCTAssertEqual(scroll.contentView.bounds.height, 400, accuracy: 2)
+    }
+
+    func testAnOnboardingPageThatFitsByScalingDoesNotScroll() async throws {
+        let page = OnboardingFittedContent(width: 760) { Color.clear.frame(height: 500) }
+            .frame(width: 940, height: 400)
+        let (window, host) = self.window(page, size: CGSize(width: 940, height: 400))
+        defer { window.close() }
+        await self.settle(host)
+        let scroll = try XCTUnwrap(self.scrollView(in: host))
+        XCTAssertEqual(try XCTUnwrap(scroll.documentView).frame.height, 400, accuracy: 2)
+    }
+
+    func testSheetsAreNoLargerThanTheScreen() {
+        let room = CGSize(width: Self.smallScreen.width, height: Self.smallScreen.height - 52)
+        for (name, sheet) in self.sheets() {
+            let size = NSHostingView(rootView: sheet.environment(\.pichiSheetRoom, room)).fittingSize
+            XCTAssertLessThanOrEqual(size.width, room.width, name)
+            XCTAssertLessThanOrEqual(size.height, room.height, name)
+        }
+    }
+
+    func testSheetsKeepTheirSizeOnALargeScreen() {
+        let room = CGSize(width: 1728, height: 942)
+        let expected: [String: CGSize] = [
+            "management": CGSize(width: 720, height: 650),
+            "meeting settings": CGSize(width: 820, height: 640),
+        ]
+        for (name, sheet) in self.sheets() {
+            let size = NSHostingView(rootView: sheet.environment(\.pichiSheetRoom, room)).fittingSize
+            if let expected = expected[name] {
+                XCTAssertEqual(size, expected, name)
+            } else {
+                XCTAssertEqual(size.width, 640, name)
+                XCTAssertGreaterThan(size.height, 494, "The card keeps its full size: \(name)")
+            }
+        }
+    }
+
+    private func sheets() -> [(String, AnyView)] {
+        let management = FluidManagementSheet(title: "Model", subtitle: "Connection and models.", symbol: "network", close: {}) {
+            Color.clear.frame(height: 900)
+        }
+        let readiness = MeetingSetupReadiness(
+            isCheckingSources: false,
+            meetingAudioStatus: "Ready",
+            meetingAudioReady: true,
+            microphoneStatus: "Ready",
+            microphoneReady: true,
+            modelStatus: "Ready",
+            modelReady: true,
+            storageStatus: "Ready",
+            storageReady: true,
+            activityStatus: "Ready",
+            activityReady: true,
+            showMicrophoneSettingsAction: false,
+            showScreenRecordingSettingsAction: false,
+            blockingMessage: nil
+        )
+        let meeting = MeetingRecordingSettingsSheet(
+            draft: .constant(MeetingTranscriptionSetupDraft()),
+            retentionPolicy: .constant(.days7),
+            applications: [],
+            microphones: [],
+            readiness: readiness,
+            isFirstSetup: false,
+            onRefreshSources: {},
+            onOpenMicrophoneSettings: {},
+            onOpenScreenRecordingSettings: {},
+            onOpenVoiceEngine: {},
+            onCancel: {},
+            onSave: {}
+        )
+        let totals = StatsShareContent(
+            totalWords: 12_400,
+            timeSavedMinutes: 210,
+            currentStreak: 5,
+            totalTranscriptions: 320,
+            keystrokesSaved: 61000,
+            aiPolishRate: 40,
+            talkingWordsPerMinute: 130,
+            biggestDayWords: 2100,
+            longestDictationWords: 420,
+            activity: Array(repeating: 3, count: 28)
+        )
+        let share = StatsShareSheet(content: totals, close: {})
+        return [("management", AnyView(management)), ("meeting settings", AnyView(meeting)), ("share", AnyView(share))]
+    }
+
+    private func window(_ view: some View, size: CGSize) -> (NSWindow, NSView) {
+        let host = NSHostingView(rootView: view)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.setContentSize(size)
+        return (window, host)
+    }
+
+    private func settle(_ view: NSView) async {
+        for _ in 0..<10 {
+            view.layoutSubtreeIfNeeded()
+            await self.drain()
+        }
+    }
+
+    private func drain() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { continuation.resume() }
+        }
+    }
+
+    private func scrollView(in view: NSView) -> NSScrollView? {
+        (view as? NSScrollView) ?? view.subviews.lazy.compactMap { self.scrollView(in: $0) }.first
+    }
+
+    private func element(labelled label: String, under root: NSObject) -> NSObject? {
+        var pending: [NSObject] = [root]
+        var visited = 0
+        while let node = pending.popLast(), visited < 10_000 {
+            visited += 1
+            let selector = NSSelectorFromString("accessibilityLabel")
+            if node.responds(to: selector), node.perform(selector)?.takeUnretainedValue() as? String == label { return node }
+            let children = NSSelectorFromString("accessibilityChildren")
+            guard node.responds(to: children), let found = node.perform(children)?.takeUnretainedValue() as? [Any] else { continue }
+            pending.append(contentsOf: found.compactMap { $0 as? NSObject })
+        }
+        return nil
+    }
+}
+
+private final class SmallScreen: NSScreen {
+    var area = NSRect.zero
+    override var visibleFrame: NSRect { self.area }
+}
+
+/// A window that reports a screen of the test's size, whatever the Mac's own screen is.
+@MainActor
+private final class SmallScreenWindow: NSWindow {
+    private let small = SmallScreen()
+
+    init(visible: NSRect, frame: NSRect) {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        self.small.area = visible
+        self.isReleasedWhenClosed = false
+        self.setFrame(frame, display: false)
+    }
+
+    override var screen: NSScreen? { self.small }
+
+    /// Keeps AppKit's own fitting to the Mac's real screen out of the test.
+    override func constrainFrameRect(_ frameRect: NSRect, to _: NSScreen?) -> NSRect { frameRect }
+}

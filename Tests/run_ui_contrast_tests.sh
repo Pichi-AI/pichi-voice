@@ -857,7 +857,7 @@ xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     Sources/Fluid/Theme/Components/FluidOutlinedButtonStyle.swift \
     Sources/Fluid/Theme/Components/FluidIconTile.swift \
     Sources/Fluid/Theme/Components/FluidEditControls.swift \
-    Sources/Fluid/Theme/Components/FluidManagementSheet.swift \
+    Sources/Fluid/Theme/Components/FluidManagementSheet.swift Sources/Fluid/Theme/Components/PichiFittedSheet.swift \
     Sources/Fluid/UI/AISettings/ProviderConnectionFields.swift \
     Sources/Fluid/Theme/Components/AppSegmentedPicker.swift \
     Sources/Fluid/Theme/Components/FluidDropdown.swift \

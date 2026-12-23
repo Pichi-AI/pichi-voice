@@ -47,6 +47,7 @@ struct ReleaseHighlightsPresenter: ViewModifier {
     @State private var processing = false
     @State private var refining = false
     @State private var isPresented = false
+    @State private var room: CGSize?
     @State private var session: ReleaseHighlightsPolicy.Session?
     @State private var pendingDestination: ReleaseHighlightsContent.Destination?
     private let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
@@ -71,9 +72,10 @@ struct ReleaseHighlightsPresenter: ViewModifier {
                 self.host.window = window
                 self.presentIfNeeded()
             })
+            .pichiMeasuresRoom(self.$room)
             .sheet(isPresented: self.$isPresented, onDismiss: self.didDismiss) {
                 if let highlights {
-                    ReleaseHighlightsView(canExplore: self.canExplore, content: highlights, onClose: self.close)
+                    ReleaseHighlightsView(canExplore: self.canExplore, content: highlights, limit: self.room, onClose: self.close)
                 }
             }
             .onAppear { self.visible = true; self.presentIfNeeded() }

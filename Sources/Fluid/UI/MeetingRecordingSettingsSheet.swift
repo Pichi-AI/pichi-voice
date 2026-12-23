@@ -199,7 +199,7 @@ struct MeetingRecordingSettingsSheet: View {
             self.footer
         }
         .frame(width: 820)
-        .frame(minHeight: 540, idealHeight: 640)
+        .pichiSheetHeight(min: 540, ideal: 640)
         .background(self.theme.palette.windowBackground)
         .onAppear { self.adoptSupportedLanguage() }
         .onChange(of: self.settings.selectedSpeechModel) { _, _ in self.adoptSupportedLanguage() }

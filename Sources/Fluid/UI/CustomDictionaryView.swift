@@ -1631,7 +1631,7 @@ struct CustomDictionaryView: View {
                 .padding(.horizontal, self.theme.metrics.spacing.lg)
                 .padding(.bottom, self.theme.metrics.spacing.lg)
             }
-            .frame(maxHeight: 650)
+            .pichiSheetHeight(max: 650)
         }
         .frame(width: 680, alignment: .leading)
         .foregroundStyle(self.theme.palette.primaryText)
@@ -4286,7 +4286,7 @@ struct AddDictionaryEntrySheet: View {
         }
         .padding(20)
         .frame(minWidth: 400, idealWidth: 480, maxWidth: 560)
-        .frame(minHeight: 360, idealHeight: 500, maxHeight: 600)
+        .pichiSheetHeight(min: 360, ideal: 500, max: 600)
         .dismissTextFocusOnBackgroundTap()
     }
 
@@ -4507,7 +4507,7 @@ struct EditDictionaryEntrySheet: View {
         }
         .padding(20)
         .frame(minWidth: 400, idealWidth: 480, maxWidth: 560)
-        .frame(minHeight: 360, idealHeight: self.isTestingWord ? 680 : 500, maxHeight: self.isTestingWord ? 780 : 600)
+        .pichiSheetHeight(min: 360, ideal: self.isTestingWord ? 680 : 500, max: self.isTestingWord ? 780 : 600)
         .background(self.theme.palette.windowBackground)
         .appTheme(self.theme)
         .dismissTextFocusOnBackgroundTap()
