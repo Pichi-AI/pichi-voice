@@ -667,6 +667,69 @@ final class PichiMeetingPageUITests: XCTestCase {
 
     /// The person left the second meeting for the list and searches it. Neither its result nor the meeting
     /// that continues next may take the list away.
+    /// The menu bar, a shortcut or a detected call begins a recording while the list is in use.
+    func testARecordingBegunElsewhereClosesTheListsAlertAndSearch() async throws {
+        let fixture = try await self.makeFixture()
+        defer { fixture.processing.finish() }
+        let host = self.host(fixture)
+        defer { host.close() }
+        let home = await host.settle(timeout: 3) { fixture.history.hasLoaded && self.isShowingHome(host) }
+        XCTAssertTrue(home, host.dump())
+        let search = try XCTUnwrap(host.descendants(NSTextField.self).first { $0.isEditable && host.isOnPage($0) })
+        try host.type("Plan", into: search)
+        await host.settle(timeout: 0.5)
+        var menu: NSMenu?
+        for y in stride(from: CGFloat(20), to: host.view.bounds.height - 200, by: 12) where menu == nil {
+            menu = host.contextMenu(at: NSPoint(x: host.view.bounds.width * 0.3, y: y)).flatMap { $0.items.count > 3 ? $0 : nil }
+        }
+        let rowMenu = try XCTUnwrap(menu, "The row found by the search has its menu\n\(host.dump())")
+        rowMenu.performActionForItem(at: 0)
+        let alert = await host.presentedSheet()
+        XCTAssertNotNil(alert, "Rename opens an alert")
+
+        let (recording, stop) = try await self.recordAndStop(fixture, title: "Second call")
+        let closed = await host.settle(timeout: 3) { host.window.attachedSheet == nil }
+        XCTAssertTrue(closed, "The alert goes with its list, whose buttons no longer work")
+        rowMenu.performActionForItem(at: 0)
+        await host.settle(timeout: 0.5) { host.window.attachedSheet != nil }
+        XCTAssertNil(host.window.attachedSheet, "A menu still open when the page came asks for no alert either")
+        fixture.processing.finish()
+        _ = try await stop.value
+        let listed = await host.settle(timeout: 3) { fixture.history.sessions.contains { $0.id == recording.id } }
+        XCTAssertTrue(listed)
+
+        XCTAssertTrue(host.keyEquivalent("[", keyCode: 33))
+        let back = await host.settle(timeout: 3) { self.isShowingHome(host) && search.stringValue.isEmpty }
+        XCTAssertTrue(back, "The old search would hide the new meeting\n\(host.dump())")
+        let planning = try await fixture.store.load(id: fixture.planning.id)
+        XCTAssertEqual(planning?.title, "Planning", "Nothing was renamed")
+    }
+
+    /// Another page of the app takes this one out of the window, where SwiftUI sees nothing of the recording.
+    func testARecordingMadeBehindAnotherPageClearsTheListsSearch() async throws {
+        let fixture = try await self.makeFixture()
+        defer { fixture.processing.finish() }
+        let host = self.host(fixture)
+        defer { host.close() }
+        let home = await host.settle(timeout: 3) { fixture.history.hasLoaded && self.isShowingHome(host) }
+        XCTAssertTrue(home, host.dump())
+        func searchField() -> NSTextField? { host.descendants(NSTextField.self).first { $0.isEditable && host.isOnPage($0) } }
+        try host.type("Plan", into: XCTUnwrap(searchField()))
+        await host.settle(timeout: 0.5)
+
+        host.window.contentView = NSView()
+        let (recording, stop) = try await self.recordAndStop(fixture, title: "Second call")
+        fixture.processing.finish()
+        _ = try await stop.value
+        host.window.contentView = host.view
+
+        let listed = await host.settle(timeout: 3) { fixture.history.sessions.contains { $0.id == recording.id } }
+        XCTAssertTrue(listed)
+        if !self.isShowingHome(host) { XCTAssertTrue(host.keyEquivalent("[", keyCode: 33)) }
+        let cleared = await host.settle(timeout: 3) { self.isShowingHome(host) && searchField()?.stringValue == "" }
+        XCTAssertTrue(cleared, "The old search would hide the new meeting\n\(host.dump())")
+    }
+
     func testListKeepsItsSearchWhileMeetingsFinishBehindIt() async throws {
         let fixture = try await self.makeFixture()
         defer { fixture.processing.finish() }

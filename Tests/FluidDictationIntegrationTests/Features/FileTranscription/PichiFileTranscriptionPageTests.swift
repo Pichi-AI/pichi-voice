@@ -462,6 +462,39 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
 
     // MARK: - Library list
 
+    /// A transcript opened from elsewhere takes the list off the page while its alert is open.
+    func testTheRenameAlertGoesWithItsList() async throws {
+        final class Model: ObservableObject { @Published var isShown = true }
+        struct Page: View {
+            @ObservedObject var model: Model
+            let list: FileTranscriptionHomeList
+            var body: some View { self.list.modifier(FluidKeptBehindDetail(isShown: self.model.isShown)) }
+        }
+        let entry = FileTranscriptionEntry(timestamp: Date(), fileName: "row.wav", duration: 65, processingTime: 1, confidence: 0.9, text: "Row")
+        let model = Model()
+        let (window, host) = self.host(Page(model: model, list: FileTranscriptionHomeList(
+            sections: [FileTranscriptDaySection(date: Calendar.current.startOfDay(for: Date()), entries: [entry])],
+            previews: [:], isSearching: false, onOpen: { _ in }, onRename: { _, _ in XCTFail("Nothing was confirmed") },
+            onCopy: { _ in }, onExport: { _, _ in }, onDelete: { _ in }
+        )), size: NSSize(width: 700, height: 500))
+        defer { self.close(window) }
+        try await self.settle(host) { self.visibleMenus(in: host).count == 1 }
+        let row = self.frame(of: try XCTUnwrap(self.visibleMenus(in: host).first), in: host)
+        let menu = try self.contextMenu(at: NSPoint(x: 200, y: row.midY), in: window, host: host)
+        menu.performActionForItem(at: 0)
+        try await self.settle(host) { window.attachedSheet != nil }
+        XCTAssertNotNil(window.attachedSheet, "Rename opens an alert")
+        model.isShown = false
+        try await self.settle(host, timeout: 3) { window.attachedSheet == nil }
+        XCTAssertNil(window.attachedSheet, "The alert goes with its list, whose buttons no longer work")
+        menu.performActionForItem(at: 0)
+        try await self.settle(host, timeout: 0.5) { window.attachedSheet != nil }
+        XCTAssertNil(window.attachedSheet, "A menu still open when the page came asks for no alert either")
+        model.isShown = true
+        try await self.settle(host, timeout: 0.5) { window.attachedSheet != nil }
+        XCTAssertNil(window.attachedSheet, "Nor does the alert come back with the list")
+    }
+
     func testRowContextMenuExportsTheChosenFormatAndRowTimesFollowTheInterfaceLanguage() async throws {
         let entries = (1...2).map { index in
             FileTranscriptionEntry(timestamp: Date().addingTimeInterval(-Double(index) * 60), fileName: "row-\(index).wav",
