@@ -682,6 +682,7 @@ final class PichiMeetingUIStubArbiter: MeetingAudioActivityArbitrating {
 final class PichiMeetingUIFakeCalendar: MeetingCalendarProviding, @unchecked Sendable {
     var currentAccess: MeetingCalendarAccess
     var fixedEvents: [MeetingCalendarEvent]
+    var fixedCalendars: [MeetingCalendarSource] = []
     private(set) var accessRequests = 0
 
     init(access: MeetingCalendarAccess, events: [MeetingCalendarEvent] = []) {
@@ -696,7 +697,7 @@ final class PichiMeetingUIFakeCalendar: MeetingCalendarProviding, @unchecked Sen
         return self.currentAccess == .granted
     }
 
-    func calendars() -> [MeetingCalendarSource] { [] }
+    func calendars() -> [MeetingCalendarSource] { self.fixedCalendars }
 
     func events(from start: Date, to end: Date, excludingCalendarIDs: Set<String>) -> [MeetingCalendarEvent] {
         self.fixedEvents

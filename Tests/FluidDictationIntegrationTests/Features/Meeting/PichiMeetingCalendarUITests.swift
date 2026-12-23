@@ -99,6 +99,31 @@ final class PichiMeetingCalendarUITests: XCTestCase {
                        "An invite with only you shows no line")
     }
 
+    /// The list of meetings follows this state and asks for it on every visit. The same answer must not build the list again.
+    func testAskingTheCalendarAgainPublishesOnlyWhatChanged() async {
+        let calendar = PichiMeetingUIFakeCalendar(access: .granted)
+        calendar.fixedCalendars = [MeetingCalendarSource(id: "work", title: "Work", accountTitle: "Synthetic")]
+        let connection = MeetingCalendarConnection(provider: calendar)
+        await connection.refresh()
+        XCTAssertTrue(connection.hasLoaded)
+        var changes = 0
+        let observation = connection.objectWillChange.sink { _ in changes += 1 }
+        defer { observation.cancel() }
+
+        await connection.refresh()
+        XCTAssertEqual(changes, 0, "The same access and the same calendars change nothing on the page")
+
+        calendar.fixedCalendars.append(MeetingCalendarSource(id: "home", title: "Home", accountTitle: "Synthetic"))
+        await connection.refresh()
+        XCTAssertEqual(connection.calendars.map(\.id), ["work", "home"])
+        XCTAssertEqual(changes, 1, "A new calendar is shown")
+
+        calendar.currentAccess = .denied
+        await connection.refresh()
+        XCTAssertEqual(connection.access, .denied)
+        XCTAssertEqual(changes, 2, "Access taken away in System Settings is shown")
+    }
+
     func testBlockedCalendarPromptStaysAndAnOffCalendarConnectsThroughTheProvider() async throws {
         PichiHostedAccessibility.turnOn(for: self)
         // Denied by macOS after the user turned matching on: the prompt can't be dismissed.

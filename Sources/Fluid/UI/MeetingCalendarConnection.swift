@@ -56,9 +56,10 @@ final class MeetingCalendarConnection: ObservableObject {
             (provider.access(), provider.calendars())
         }.value
         guard generation == self.refreshGeneration else { return }
-        self.access = snapshot.0
-        self.calendars = snapshot.1
-        self.hasLoaded = true
+        // Pichi: the list of meetings asks on every visit, and the same answer again would build the whole list once more.
+        if self.access != snapshot.0 { self.access = snapshot.0 }
+        if self.calendars != snapshot.1 { self.calendars = snapshot.1 }
+        if !self.hasLoaded { self.hasLoaded = true }
     }
 
     func openPrivacySettings() {
