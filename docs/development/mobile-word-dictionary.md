@@ -166,6 +166,8 @@ The list is a spelling aid. It is not a register of medicines and gives no medic
 - Everything works offline. Words are never logged or sent.
 - A row of the transcript keeps what was recognized in `MeetingTranscriptSegment.heardText`. Speakers, time and
   the revision of the row stay as they are.
+- A corrected word shows at once and is saved behind the page. Copy and export wait for that save, so they give the
+  words on the screen.
 - Recognition often gives every word a row of its own. Several rows corrected into one word keep it in the row
   where it begins; the others become empty and stay marked by `heardText`. Reading and export skip them and
   put the next word where it would stand without them. A row emptied by text normalization on the Mac has no

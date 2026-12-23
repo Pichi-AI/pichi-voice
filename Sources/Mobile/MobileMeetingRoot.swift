@@ -1289,9 +1289,18 @@ struct MobileMeetingRoot: View {
         do { microphoneSnapshot = try await microphones() } catch { report(error) }
     }
 
+    /// The recording as its page shows it. A corrected word stands there before it is saved, and nobody sends out
+    /// what the screen no longer shows.
+    static func saved(_ session: MeetingSession, with words: MobileTranscriptWords?) async -> MeetingSession {
+        guard let words, words.isText(of: session) else { return session }
+        return await words.settle()
+    }
+
     private func copyTranscript(_ session: MeetingSession) {
         guard canPresent(session) else { return }
         runPrivate { admission in
+            let session = await Self.saved(session, with: transcriptWords)
+            guard privatePresentation.publications.canPublish(admission), canPresent(session) else { return }
             let output: MeetingSession
             if settings.meetingPIIRedactionRequested {
                 let redactor = try settings.transcriptPrivacyRedactor(wrapping: privacy)
@@ -1314,6 +1323,7 @@ struct MobileMeetingRoot: View {
         guard canPresent(session) else { return }
         runPrivate { admission in
             let redactor = settings.meetingPIIRedactionRequested ? try settings.transcriptPrivacyRedactor(wrapping: privacy) : nil
+            let session = await Self.saved(session, with: transcriptWords)
             guard let source = try await historySnapshot.storedSource(of: session, in: store) else { throw CocoaError(.fileNoSuchFile) }
             let fresh = source.session
             guard privatePresentation.publications.canPublish(admission), canPresent(fresh) else { return }
@@ -1349,6 +1359,7 @@ struct MobileMeetingRoot: View {
     private func exportProtectedTranscript(_ session: MeetingSession) {
         guard canPresent(session) else { return }
         runPrivate { admission in
+            let session = await Self.saved(session, with: transcriptWords)
             guard let source = try await historySnapshot.storedSource(of: session, in: store) else { throw CocoaError(.fileNoSuchFile) }
             let fresh = source.session
             guard privatePresentation.publications.canPublish(admission), canPresent(fresh) else { return }
