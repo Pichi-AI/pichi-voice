@@ -207,8 +207,11 @@ struct DictionaryCorrectionOverlayGroupView: View {
         return height
     }
 
+    /// Says once for all rows that they are saved.
+    private var title: String { self.state.sessions.contains(where: \.isNewlySaved) ? "Saved to Dictionary" : "Personal Dictionary" }
+
     private var contentHeight: CGFloat {
-        Self.listHeight(self.state.sessions.map { self.heights[$0.candidate.id] ?? ($0.isSavedCorrection ? 52 : 108) },
+        Self.listHeight(self.state.sessions.map { self.heights[$0.candidate.id] ?? ($0.isSavedCorrection ? 48 : 108) },
             limit: self.state.maximumListHeight)
     }
 
@@ -217,7 +220,7 @@ struct DictionaryCorrectionOverlayGroupView: View {
             HStack(spacing: 8) {
                 HStack(spacing: 8) {
                     Image(systemName: "text.book.closed.fill").foregroundStyle(self.theme.palette.accentText)
-                    Text("Personal Dictionary").font(self.theme.typography.bodySmallStrong)
+                    Text(AppLocalization.text(self.title, locale: self.interfaceLocale)).font(self.theme.typography.bodySmallStrong)
                     Spacer()
                     Image(systemName: "hand.draw").font(self.theme.typography.caption)
                 }
@@ -313,17 +316,29 @@ extension DictionaryAudioLearningService.SavedCorrection {
     }
 }
 
-/// One saved correction. The window names the two columns once, and the buttons stay small.
+extension AutomaticDictionaryTrainingSession {
+    var isNewlySaved: Bool { self.savedCorrection?.wasAlreadyPresent == false && !self.isSaveUndone && !self.didUndoSavedCorrection }
+
+    /// The full outcome of a saved row. Pointing at the words shows it.
+    var outcome: String {
+        if self.didUndoSavedCorrection || self.isSaveUndone { return self.successTitle }
+        return self.savedCorrection?.noticeStatus ?? self.successTitle
+    }
+
+    /// nil when the title of the window says it already.
+    var ownOutcome: String? {
+        guard self.isNewlySaved, let receipt = self.savedCorrection, !receipt.protectedSpelling,
+              receipt.audioWasSaved || receipt.addedTrigger != nil else { return self.outcome }
+        return nil
+    }
+}
+
+/// One saved correction in one line. The window names the columns and the outcome once for all of them.
 struct DictionaryCorrectionSavedRow: View {
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var interfaceLocale
     @ObservedObject var session: AutomaticDictionaryTrainingSession
     let onConfirm: () -> Void
-
-    private var status: String {
-        if self.session.didUndoSavedCorrection || self.session.isSaveUndone { return self.session.successTitle }
-        return self.session.savedCorrection?.noticeStatus ?? self.session.successTitle
-    }
 
     private var warnings: [String] {
         [self.session.repeatFailed ? "Could not confirm changes to the other occurrences." : nil,
@@ -340,20 +355,23 @@ struct DictionaryCorrectionSavedRow: View {
                 Text(verbatim: self.session.candidate.heardText)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Text(verbatim: self.session.candidate.correctedText)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(self.theme.palette.accentText)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(verbatim: self.session.candidate.correctedText)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(self.theme.palette.accentText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .help(self.text(self.session.outcome))
+                    self.actions
+                }
+                .frame(maxWidth: .infinity)
             }
             .font(self.theme.typography.bodySmall)
             .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                Text(self.text(self.status))
+            if let outcome = self.session.ownOutcome {
+                Text(self.text(outcome))
                     .font(self.theme.typography.captionSmall)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                self.actions
             }
             ForEach(self.warnings, id: \.self) { warning in
                 Text(self.text(warning))
@@ -366,19 +384,12 @@ struct DictionaryCorrectionSavedRow: View {
 
     @ViewBuilder private var actions: some View {
         if self.session.canUndo {
-            let label = self.session.undoesOnlyRepeats ? "Undo replacements" : "Undo dictionary save"
-            Button(action: self.session.undoSavedCorrection) {
-                Text(self.text(self.session.isUndoingSavedCorrection ? "Undoing..." : label))
-                    .font(self.theme.typography.captionStrong)
-                    .frame(minHeight: 24).contentShape(Rectangle())
-            }
-            .fixedSize()
-            .disabled(self.session.isUndoingSavedCorrection)
-            .help(self.text(self.session.undoesOnlyRepeats
-                ? "Puts back the words changed in the other places. The dictionary stays as it is."
-                : "Removes this save and puts back the words changed in the other places."))
-            .buttonStyle(.plain)
-            .foregroundStyle(self.theme.palette.accentText)
+            self.icon("arrow.uturn.backward", action: self.session.undoSavedCorrection)
+                .help(self.text(self.session.undoesOnlyRepeats
+                    ? "Puts back the words changed in the other places. The dictionary stays as it is."
+                    : "Removes this save and puts back the words changed in the other places."))
+                .accessibilityLabel(self.text(self.session.undoesOnlyRepeats ? "Undo replacements" : "Undo dictionary save"))
+                .disabled(self.session.isUndoingSavedCorrection)
         }
         if !self.session.didUndoSavedCorrection {
             self.icon("text.book.closed", action: self.session.openSavedDictionary)
@@ -399,6 +410,7 @@ struct DictionaryCorrectionSavedRow: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(self.theme.palette.secondaryText)
+        .accessibilityIdentifier("DictionaryCorrection." + name)
     }
 }
 

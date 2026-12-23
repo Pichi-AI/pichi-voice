@@ -269,6 +269,79 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
         XCTAssertEqual(self.receipt(present: true).noticeStatus, "Already in Dictionary")
     }
 
+    func testARowSaysOnlyWhatTheTitleDoesNot() throws {
+        typealias Receipt = DictionaryAudioLearningService.SavedCorrection
+        func row(present: Bool = false, _ change: (inout Receipt) -> Void = { _ in }) throws -> AutomaticDictionaryTrainingSession {
+            var receipt = self.receipt(present: present)
+            change(&receipt)
+            self.panel.dismiss()
+            self.panel.showSavedCorrection(receipt) { $0(true) }
+            return try XCTUnwrap(self.panel.presentedSessions.first)
+        }
+        let changes: [(inout Receipt) -> Void] = [{ $0.addedTrigger = "пиччи" }, { $0.audioWasSaved = true }]
+        for change in changes {
+            let plain = try row(change)
+            XCTAssertTrue(plain.isNewlySaved)
+            XCTAssertNil(plain.ownOutcome)
+        }
+        XCTAssertEqual(try row().ownOutcome, "Word saved. Audio clip not saved.")
+        XCTAssertEqual(try row { $0.protectedSpelling = true }.ownOutcome, "Word saved without automatic replacement.")
+        let present = try row(present: true)
+        XCTAssertFalse(present.isNewlySaved, "The title must not say that this word was saved now")
+        XCTAssertEqual(present.ownOutcome, "Already in Dictionary")
+    }
+
+    func testTheSmallButtonsOfARowWork() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        var saved = self.receipt(present: false)
+        saved.addedTrigger = "пиччи"
+        var undone = 0, confirmed: [UUID] = []
+        self.panel.showSavedCorrection(saved) { done in undone += 1; done(true) }
+        let row = try XCTUnwrap(self.panel.presentedSessions.first)
+        let state = DictionaryCorrectionOverlayState()
+        state.sessions = [row]
+        let host = NSHostingView(rootView: self.group(state, language: "ru", scheme: .light, confirm: { confirmed.append($0) }))
+        let window = NSPanel(contentRect: .init(x: -10000, y: -10000, width: 500, height: 200), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.contentView = nil; window.close() }
+        func button(_ name: String) async throws -> NSObject {
+            let limit = ContinuousClock.now.advanced(by: .seconds(5))
+            while AccessibilityTree.element("DictionaryCorrection." + name, under: host) == nil, ContinuousClock.now < limit {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            return try XCTUnwrap(AccessibilityTree.element("DictionaryCorrection." + name, under: host), name)
+        }
+        let undo = try await button("arrow.uturn.backward")
+        let texts = AccessibilityTree.texts(under: host)
+        for said in ["Сохранено в словарь", "Отменить сохранение", "Открыть словарь", "Готово"] { XCTAssertTrue(texts.contains(said), said) }
+        XCTAssertFalse(texts.contains("Вариант сохранён для следующих диктовок."), "The title has said it")
+        AccessibilityTree.press(try await button("checkmark"))
+        XCTAssertEqual(confirmed, [row.candidate.id])
+        AccessibilityTree.press(undo)
+        let limit = ContinuousClock.now.advanced(by: .seconds(5))
+        while !row.didUndoSavedCorrection, ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(row.didUndoSavedCorrection)
+        XCTAssertEqual(undone, 1)
+    }
+
+    private func group(_ state: DictionaryCorrectionOverlayState, language: String, scheme: ColorScheme, confirm: @escaping (UUID) -> Void = { _ in }) -> some View {
+        DictionaryCorrectionOverlayGroupView(state: state,
+            onDismissAll: {},
+            onDismissRow: { _ in },
+            onConfirmRow: confirm,
+            onDragBegan: {},
+            onDragEnded: { _ in },
+            onIgnore: { _ in },
+            onFrequencyChange: { _ in },
+            onDisableSuggestions: {},
+            onLayout: {})
+            .appTheme(.adaptive(accent: FluidBrandColors.blue, colorScheme: scheme))
+            .environment(\.colorScheme, scheme).environment(\.locale, Locale(identifier: language))
+    }
+
     func testAWindowWithoutAFieldKeepsThePlaceItWasGiven() {
         let screen = CGRect(x: 0, y: 0, width: 1200, height: 800), size = CGSize(width: 500, height: 200)
         let frame = DictionaryCorrectionOverlayPlacement.edgeFrame
@@ -327,19 +400,7 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
                     let state = DictionaryCorrectionOverlayState()
                     state.sessions = self.panel.presentedSessions
                     XCTAssertEqual(state.sessions.count, mode == "group" ? 12 : 1)
-                    let view = DictionaryCorrectionOverlayGroupView(state: state,
-                        onDismissAll: {},
-                        onDismissRow: { _ in },
-                        onConfirmRow: { _ in },
-                        onDragBegan: {},
-                        onDragEnded: { _ in },
-                        onIgnore: { _ in },
-                        onFrequencyChange: { _ in },
-                        onDisableSuggestions: {},
-                        onLayout: {})
-                        .appTheme(.adaptive(accent: FluidBrandColors.blue, colorScheme: scheme))
-                        .environment(\.colorScheme, scheme).environment(\.locale, Locale(identifier: language))
-                    let host = NSHostingView(rootView: view)
+                    let host = NSHostingView(rootView: self.group(state, language: language, scheme: scheme))
                     let window = NSPanel(contentRect: .init(x: -10000, y: -10000, width: 500, height: 560),
                         styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered,

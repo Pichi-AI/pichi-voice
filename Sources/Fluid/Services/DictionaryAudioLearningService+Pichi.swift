@@ -72,11 +72,33 @@ nonisolated enum DictionaryKnownWords {
         return letters.allSatisfy { (97...122).contains($0.value) } ? .latin : .other
     }
 
-    /// The case of the list tells names from ordinary words.
-    private static let english: Set<String> = {
-        guard let text = try? String(contentsOfFile: "/usr/share/dict/words", encoding: .utf8) else { return [] }
-        return Set(text.split(whereSeparator: \.isNewline).map(String.init))
+    /// The case of the list tells names from ordinary words. Sorted hashes take 2 MB, the words themselves took 25.
+    private static let english: [UInt64] = {
+        guard let list = try? Data(contentsOf: URL(fileURLWithPath: "/usr/share/dict/words"), options: .mappedIfSafe) else { return [] }
+        return list.withUnsafeBytes { bytes in
+            var result: [UInt64] = [], hash = Self.emptyHash
+            for byte in bytes {
+                if byte == 10 {
+                    result.append(hash)
+                    hash = Self.emptyHash
+                } else { hash = Self.hash(hash, byte) }
+            }
+            return result.sorted()
+        }
     }()
+    private static let emptyHash: UInt64 = 14_695_981_039_346_656_037
+    private static func hash(_ hash: UInt64, _ byte: UInt8) -> UInt64 { (hash ^ UInt64(byte)) &* 1_099_511_628_211 }
+
+    private static func isListed(_ word: String) -> Bool {
+        let wanted = word.utf8.reduce(self.emptyHash, self.hash)
+        var low = 0, high = self.english.count
+        while low < high {
+            let middle = (low + high) / 2
+            if self.english[middle] < wanted { low = middle + 1 } else { high = middle }
+        }
+        return low < self.english.count && self.english[low] == wanted
+    }
+
     private static let vocabulary = NLEmbedding.wordEmbedding(for: .english)
     private static let calendarNames: Set<String> = {
         var calendar = Calendar(identifier: .gregorian)
@@ -105,8 +127,8 @@ nonisolated enum DictionaryKnownWords {
             return names && self.lemma(word, .russian) != nil
         case .latin:
             guard !self.english.isEmpty else { return nil }
-            if self.english.contains(word) || self.calendarNames.contains(word) || self.vocabulary?.contains(word) == true { return true }
-            guard let base = self.lemma(word, .english) else { return names && self.english.contains(word.capitalized) }
+            if self.isListed(word) || self.calendarNames.contains(word) || self.vocabulary?.contains(word) == true { return true }
+            guard let base = self.lemma(word, .english) else { return names && self.isListed(word.capitalized) }
             return names || base.first?.isLowercase == true
         case .other: return nil
         }
