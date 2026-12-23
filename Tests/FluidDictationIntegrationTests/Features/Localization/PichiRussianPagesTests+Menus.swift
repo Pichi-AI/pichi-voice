@@ -59,8 +59,6 @@ extension PichiRussianPagesTests {
             return []
         }
         let frame = window.convertFromScreen(AccessibilityTree.frame(of: menu.menu))
-        let hit = view.hitTest(NSPoint(x: frame.midX, y: frame.midY)).map { "\(type(of: $0)) \($0.frame) first \($0.acceptsFirstMouse(for: nil))" } ?? "nothing"
-        if sheet != nil { print("LAB2 menu \(name) at \(frame) hit \(hit) window \(window.frame) page \(host.window.frame) attached \(window.attachedSheet != nil) children \(window.childWindows?.count ?? 0) key \(window.isKeyWindow)\n\(AccessibilityTree.describe(view))") }
         let options = host.chooseFromMenu(at: NSPoint(x: frame.midX, y: frame.midY), in: sheet) ?? []
         XCTAssertFalse(options.isEmpty, "\(name) offers nothing", file: file, line: line)
         // The interface languages stand there under their own names.

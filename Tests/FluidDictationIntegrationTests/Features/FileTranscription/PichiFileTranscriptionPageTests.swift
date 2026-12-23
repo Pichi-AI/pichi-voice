@@ -228,9 +228,7 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
         let deadline = Date().addingTimeInterval(10)
         while self.opened(over: window) === sheet, Date() < deadline {
             if let content = sheet.contentView { try await self.settle(content, timeout: 0.1) }
-            let responder = sheet.firstResponder.map { "\(type(of: $0))" } ?? "-"
-            let handled = try self.press(keyCode, characters, in: sheet)
-            print("LAB2 key \(keyCode) handled \(handled) responder \(responder) key \(sheet.isKeyWindow) private \(PrivateProfileService.shared.isPrivateDataVisible) enabled \(self.editableFields(in: sheet).map(\.isEnabled)) frame \(sheet.frame) in \(window.frame)\n\(sheet.contentView.map { AccessibilityTree.describe($0) } ?? "-")")
+            try self.press(keyCode, characters, in: sheet)
             try await self.settle(host, timeout: 0.5) { self.opened(over: window) !== sheet }
         }
     }
