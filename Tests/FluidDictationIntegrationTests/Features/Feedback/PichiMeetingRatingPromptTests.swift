@@ -268,6 +268,32 @@ final class PichiMeetingRatingPromptTests: XCTestCase {
         XCTAssertEqual(conditions.opened, [session.id])
     }
 
+    /// The request posted first would find the main window still behind, or on another page.
+    func testOpeningARecordingShowsTheMeetingPageAndThenAsksForThatRecording() throws {
+        let controller = self.controller(Conditions(), defaults: try self.isolatedDefaults())
+        var steps: [String] = []
+        controller.connectRecordingPage { steps.append("page") }
+        let observer = NotificationCenter.default.addObserver(forName: .appNavigationRequested, object: nil, queue: nil) { _ in
+            steps.append("request")
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        XCTAssertEqual(steps, [], "Connecting opens nothing")
+
+        let id = MeetingSessionID()
+        controller.onOpenRecording?(id)
+        XCTAssertEqual(steps, ["page", "request"])
+        XCTAssertEqual(AppNavigationRouter.shared.consumePendingDestination()?.meetingRoute, .meeting(id))
+    }
+
+    func testOnlyTheMeetingDestinationsNameWhatTheMeetingPageShows() {
+        let id = MeetingSessionID()
+        XCTAssertEqual(AppNavigationDestination.meeting(id).meetingRoute, .meeting(id))
+        XCTAssertEqual(AppNavigationDestination.meetingHome.meetingRoute, .home)
+        for destination in [AppNavigationDestination.aiEnhancements, .history, .dictationShortcuts, .meetingTranscription, .feedback] {
+            XCTAssertNil(destination.meetingRoute, "\(destination)")
+        }
+    }
+
     /// The main window may still be closed when the person asks for the recording: the request waits for it, once.
     func testTheRequestedRecordingWaitsForTheWindow() {
         let id = MeetingSessionID()

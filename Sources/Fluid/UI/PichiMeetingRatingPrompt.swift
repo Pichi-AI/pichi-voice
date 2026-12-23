@@ -92,6 +92,14 @@ final class PichiMeetingRatingPromptController: ObservableObject {
             }
     }
 
+    /// `showPage` brings the main window forward on the meeting page, which is then asked for the recording.
+    func connectRecordingPage(_ showPage: @escaping @MainActor () -> Void) {
+        self.onOpenRecording = { id in
+            showPage()
+            AppNavigationRouter.shared.request(.meeting(id))
+        }
+    }
+
     func observe(_ coordinator: MeetingSessionCoordinator) {
         self.stateSubscription = coordinator.$state
             .receive(on: DispatchQueue.main)

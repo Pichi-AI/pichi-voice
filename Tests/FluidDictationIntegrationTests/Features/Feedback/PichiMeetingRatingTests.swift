@@ -45,6 +45,9 @@ final class PichiMeetingRatingTests: XCTestCase {
         var reported: [String] = []
         var failure: Error?
         var sentExpectation: XCTestExpectation?
+        /// Keeps a send in flight until the test resumes `held`.
+        var holdsSend = false
+        var held: CheckedContinuation<Void, Never>?
     }
 
     private func model(
@@ -60,7 +63,14 @@ final class PichiMeetingRatingTests: XCTestCase {
             registeredModuleIDs: ["zoom"],
             sender: { answer in
                 probe.sent.append(answer)
-                probe.sentExpectation?.fulfill()
+                if probe.holdsSend {
+                    await withCheckedContinuation { continuation in
+                        probe.held = continuation
+                        probe.sentExpectation?.fulfill()
+                    }
+                } else {
+                    probe.sentExpectation?.fulfill()
+                }
                 if let failure = probe.failure { throw failure }
             },
             log: { probe.logged.append($0) },
@@ -255,6 +265,38 @@ final class PichiMeetingRatingTests: XCTestCase {
         XCTAssertEqual(probe.sent.count, 1, "A rated meeting sends nothing more")
         XCTAssertEqual(self.model(session, defaults: defaults, probe: probe).phase, .hidden, "Also after a relaunch")
         XCTAssertEqual(self.model(self.meeting(), defaults: defaults, probe: probe).phase, .asking, "Other meetings are still asked about")
+    }
+
+    func testASendInFlightIsNamedUntilItIsDelivered() async throws {
+        let probe = Probe()
+        probe.holdsSend = true
+        defer { probe.held?.resume() }
+        let session = self.meeting()
+        let model = self.model(session, defaults: try self.isolatedDefaults(), probe: probe)
+        let (window, host) = self.host(session, model: model)
+        defer { window.close() }
+        let sending = AppLocalization.text("Sending…")
+        let privacy = AppLocalization.text("Anonymous, without the recording or transcript. Leave out private information.")
+        try self.press("pichi-meeting-rating-good", in: host)
+        XCTAssertTrue(AccessibilityTree.texts(under: host).contains(privacy))
+        XCTAssertFalse(AccessibilityTree.texts(under: host).contains(sending))
+
+        let started = self.expectation(description: "send started")
+        probe.sentExpectation = started
+        try self.press("pichi-meeting-rating-send", in: host)
+        await self.fulfillment(of: [started], timeout: 30)
+        self.settle(host)
+        XCTAssertTrue(model.sending)
+        XCTAssertTrue(AccessibilityTree.texts(under: host).contains(sending))
+        XCTAssertFalse(AccessibilityTree.texts(under: host).contains(privacy))
+
+        let held = try XCTUnwrap(probe.held)
+        probe.held = nil
+        held.resume()
+        await self.finishSending(model)
+        self.settle(host)
+        XCTAssertEqual(model.phase, .thanked)
+        XCTAssertFalse(AccessibilityTree.texts(under: host).contains(sending))
     }
 
     func testBadOpensACommentAndIsSentOnlyBySend() async throws {
