@@ -428,11 +428,13 @@ final class AppSearchServiceTests: XCTestCase {
         service.query = "budget"
         service.finish(with: hit)
         XCTAssertEqual(service.query, "")
+        XCTAssertEqual(service.openedResults, 1)
         XCTAssertNil(service.takeWords(thatOpened: .transcript(UUID())))
         XCTAssertEqual(service.takeWords(thatOpened: hit.target), "budget")
         XCTAssertNil(service.takeWords(thatOpened: hit.target))
         service.query = "private words"
         service.finish(with: hit)
+        XCTAssertEqual(service.openedResults, 2, "The same result again is another one to look at")
         service.stop()
         XCTAssertNil(service.takeWords(thatOpened: hit.target), "Another profile hears nothing")
     }

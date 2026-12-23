@@ -72,6 +72,11 @@ final class PichiMeetingUIHost {
         return ((root as? T).map { [$0] } ?? []) + root.subviews.flatMap { self.descendants(type, in: $0) }
     }
 
+    /// As on a Mac with a mouse, where scroll bars always show and take their width from the page.
+    func showScrollBars() {
+        self.descendants(NSScrollView.self).forEach { $0.scrollerStyle = .legacy }
+    }
+
     /// Native text the user typed or the meeting holds, as AppKit draws it beside SwiftUI.
     func texts() -> [String] {
         self.descendants(NSTextField.self).map(\.stringValue) + self.descendants(NSTextView.self).map(\.string)

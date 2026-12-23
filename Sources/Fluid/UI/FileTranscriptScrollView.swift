@@ -44,6 +44,12 @@ final class FileTranscriptScrollView: NSScrollView {
         self.transcriptView.setFrameOrigin(.zero)
     }
 
+    /// Pichi: a scroll bar that always shows stands in the margin of the text, as in `TranscriptPage`.
+    override func tile() {
+        super.tile()
+        if self.contentView.frame.width != self.bounds.width { self.contentView.frame.size.width = self.bounds.width }
+    }
+
     func display(entryID: UUID, text: String, font: NSFont, color: NSColor, inset: CGFloat) {
         let insets = NSSize(width: inset, height: inset)
         if self.transcriptView.textContainerInset != insets { self.transcriptView.textContainerInset = insets }

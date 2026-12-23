@@ -387,8 +387,9 @@ final class PichiHistoryPageTests: XCTestCase {
     }
 
     /// The buttons above the text go under each other where a narrow window has no room for them. The player that a click
-    /// opens must not be the reason, or the clicked word leaves the pointer. It has to fit there itself, and this recording
-    /// is from before words had times, so it also has to say that the place is an estimate.
+    /// opens must not be the reason, or the clicked word leaves the pointer. Nor must a scroll bar that shows only then.
+    /// The player has to fit there itself, and this recording is from before words had times, so it also has to say that the
+    /// place is an estimate.
     func testThePlayerFitsAndMovesNoWordAtAnyWidth() async throws {
         PichiHostedAccessibility.turnOn(for: self)
         let store = TranscriptionHistoryStore.shared
@@ -412,11 +413,13 @@ final class PichiHistoryPageTests: XCTestCase {
             return host.window.convertFromScreen(AccessibilityTree.frame(of: try XCTUnwrap(element, host.dump())))
         }
         await host.settle(timeout: 5) { words()?.sound != nil }
-        var tops = Set<CGFloat>()
+        var tops = Set<CGFloat>(), shownBars = 0
+        host.showScrollBars()
         for value in stride(from: CGFloat(610), through: 1110, by: 25) {
             width.value = value
             await host.settle(timeout: 0.1)
             let text = try XCTUnwrap(words(), host.dump()), place = host.frameInWindow(text)
+            let bar = try XCTUnwrap(text.enclosingScrollView?.verticalScroller), isBarShown = !bar.isHidden
             tops.insert(place.maxY.rounded())
             host.click(try host.point(of: "today", in: text), throughApplication: true)
             await host.settle(timeout: 5) { host.playerSays("Recording position") }
@@ -425,9 +428,11 @@ final class PichiHistoryPageTests: XCTestCase {
             XCTAssertTrue(host.playerSays("Approximate place"), "\(value)\n\(host.dump())")
             XCTAssertGreaterThan(try frame("Recording position").width, 60, "Room to choose a place at a width of \(value)")
             XCTAssertLessThan(try frame("Close audio player").maxX, value, "At a width of \(value)")
+            if !isBarShown, !bar.isHidden { shownBars += 1 }
             try await host.closePlayer()
         }
         XCTAssertGreaterThan(tops.count, 1, "The buttons change their order at some of these widths")
+        XCTAssertGreaterThan(shownBars, 0, "The player brings a scroll bar at some of these widths")
     }
 
     private func quietFile() throws -> URL {

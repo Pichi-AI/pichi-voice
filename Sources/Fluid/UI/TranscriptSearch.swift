@@ -103,9 +103,9 @@ extension EnvironmentValues {
 
 extension View {
     /// The texts in this view belong to `entry`, which was found with `words` in the list of its page. `elsewhere` tells,
-    /// once, what it was found with in the search of the whole app.
-    func searched(for words: String, in entry: some Hashable, elsewhere: @escaping () -> String? = { nil }) -> some View {
-        self.modifier(SearchedTranscript(words: words.trimmingCharacters(in: .whitespacesAndNewlines), entry: entry, elsewhere: elsewhere))
+    /// once, what it was found with in the search of the whole app, and is asked again when that has `opened` another result.
+    func searched(for words: String, in entry: some Hashable, opened: Int = 0, elsewhere: @escaping () -> String? = { nil }) -> some View {
+        self.modifier(SearchedTranscript(words: words.trimmingCharacters(in: .whitespacesAndNewlines), entry: entry, opened: opened, elsewhere: elsewhere))
     }
 }
 
@@ -134,6 +134,8 @@ private struct SearchedRow<ID: Hashable>: ViewModifier {
 private struct SearchedTranscript: ViewModifier {
     let words: String
     let entry: AnyHashable
+    /// SwiftUI asks this modifier only when one of its values is new, and the same note can be opened twice.
+    let opened: Int
     let elsewhere: () -> String?
     @State private var last = Last()
 

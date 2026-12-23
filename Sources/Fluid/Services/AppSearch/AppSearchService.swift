@@ -101,6 +101,8 @@ final class AppSearchService: ObservableObject {
     private var vocabularyTerms: [ParakeetVocabularyStore.VocabularyConfig.Term] = []
     private var hasVocabularySnapshot = false
     private var opened: (target: AppSearchHit.Target, words: String)?
+    /// Pichi: how many results the reader has chosen.
+    private(set) var openedResults = 0
     private var vocabularyGeneration: UInt64 = 0
     private var stopped = false
 
@@ -147,6 +149,7 @@ final class AppSearchService: ObservableObject {
     /// Pichi: the reader has chosen a result. Its page asks once for the words that led there and marks them.
     func finish(with hit: AppSearchHit) {
         self.opened = (hit.target, self.query)
+        self.openedResults += 1
         self.query = ""
     }
 

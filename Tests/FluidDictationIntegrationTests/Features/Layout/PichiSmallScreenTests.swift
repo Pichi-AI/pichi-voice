@@ -31,7 +31,8 @@ final class PichiSmallScreenTests: XCTestCase {
         }
     }
 
-    /// The default window is 1000 x 700, about 648 points under its title bar and toolbar.
+    /// The default window is 1000 x 700, about 648 points under its title bar and toolbar. The same texts are a little
+    /// higher on another macOS, so some points stay free.
     func testWhatsNewKeepsItsSizeWhereThereIsRoom() throws {
         let content = try self.releaseNotes()
         for language in ["en", "ru"] {
@@ -42,7 +43,7 @@ final class PichiSmallScreenTests: XCTestCase {
             let natural = size(nil)
             XCTAssertEqual(natural.width, 800)
             XCTAssertEqual(size(CGSize(width: 1440, height: 860)), natural, language)
-            XCTAssertEqual(size(CGSize(width: 1000, height: 648)), natural, language)
+            XCTAssertEqual(size(CGSize(width: 1000, height: 640)), natural, "\(language): shorter cards keep their pictures")
         }
     }
 
@@ -68,6 +69,49 @@ final class PichiSmallScreenTests: XCTestCase {
         XCTAssertEqual(window.minSize, NSSize(width: 940, height: 700))
         XCTAssertEqual(window.frame.size, NSSize(width: 940, height: 700))
         XCTAssertTrue(visible.contains(window.frame), "Growing at the edge must not push the window off the screen: \(window.frame)")
+    }
+
+    func testTheAppsWindowsFollowTheirOwnScreen() async throws {
+        let window = UnfittedWindow(frame: NSRect(x: 20, y: 60, width: 800, height: 500))
+        window.contentView = NSHostingView(rootView: Color.clear.fluidWindowSizing(.minimum(width: 20_000, height: 20_000)))
+        await self.drain()
+        XCTAssertEqual(window.minSize, try XCTUnwrap(window.screen).visibleFrame.size)
+    }
+
+    /// The player at the lower edge makes a page lower. The bar that a Mac with a mouse then shows takes nothing from the text.
+    func testAScrollBarThatAppearsLeavesTheLinesOfATranscriptAsTheyAre() async throws {
+        final class Room: ObservableObject { @Published var height: CGFloat = 400 }
+        struct Page: View {
+            @ObservedObject var room: Room
+            var body: some View {
+                TranscriptPage(inset: 16) { Marker().frame(maxWidth: .infinity).frame(height: 340) }.frame(width: 500, height: self.room.height)
+                    .frame(maxHeight: .infinity, alignment: .top)
+            }
+        }
+        struct Marker: NSViewRepresentable {
+            func makeNSView(context _: Context) -> NSView { NSTextField(labelWithString: "marker") }
+            func updateNSView(_: NSView, context _: Context) {}
+        }
+        let room = Room(), (window, host) = self.window(Page(room: room), size: CGSize(width: 500, height: 420))
+        defer { window.close() }
+        await self.settle(host)
+        let scroll = try XCTUnwrap(self.scrollView(in: host)), long = FileTranscriptScrollView(frame: NSRect(x: 0, y: 0, width: 500, height: 400))
+        for view in [scroll, long] { view.scrollerStyle = .legacy }
+        func marker(in view: NSView) -> NSView? { view is NSTextField ? view : view.subviews.lazy.compactMap { marker(in: $0) }.first }
+        long.display(entryID: UUID(), text: String(repeating: "Words of a recording that go on. ", count: 60), font: .systemFont(ofSize: 13), color: .black, inset: 16)
+        let lines = try XCTUnwrap(long.transcriptView.layoutManager), container = try XCTUnwrap(long.transcriptView.textContainer)
+        lines.ensureLayout(for: container)
+        let height = lines.usedRect(for: container).height + 32
+        for (isLow, isBarShown) in [(false, false), (true, true), (false, false)] {
+            room.height = isLow ? 360 : 400
+            long.frame.size.height = height + (isLow ? -20 : 20)
+            await self.settle(host)
+            XCTAssertEqual(scroll.verticalScroller?.isHidden, !isBarShown)
+            XCTAssertEqual(long.verticalScroller?.isHidden, !isBarShown)
+            let frame = try XCTUnwrap(marker(in: host).map { $0.convert($0.bounds, to: host) })
+            XCTAssertEqual([frame.minX, frame.width], [16, 500 - 16 - 20], "low: \(isLow)")
+            XCTAssertEqual(container.size.width, 500 - 32, "low: \(isLow)")
+        }
     }
 
     func testAnOnboardingPageScrollsRatherThanShrinkingItsTextFurther() async throws {
@@ -210,9 +254,12 @@ final class PichiSmallScreenTests: XCTestCase {
         return [("management", AnyView(management)), ("meeting settings", AnyView(meeting)), ("share", AnyView(share))]
     }
 
-    /// The 0.7.0 cards the report came with. A test build's own version has no notes to show.
+    /// The cards of the newest release. A test build's own version has no notes to show.
     private func releaseNotes() throws -> ReleaseHighlightsContent {
-        let info = ["CFBundleShortVersionString": "0.7.0", "CFBundleVersion": "101", "AppReleaseTag": "v0.7.0"]
+        let names = (Bundle.main.urls(forResourcesWithExtension: "md", subdirectory: nil) ?? [])
+            .map { $0.deletingPathExtension().lastPathComponent }.filter { $0.hasPrefix("PichiReleaseNotes-v") }
+        let tag = try XCTUnwrap(names.max { $0.compare($1, options: .numeric) == .orderedAscending }).dropFirst("PichiReleaseNotes-".count)
+        let info = ["CFBundleShortVersionString": String(tag.dropFirst()), "CFBundleVersion": "1", "AppReleaseTag": String(tag)]
         return try XCTUnwrap(ReleaseHighlightsContent.load(info: info, bundle: .main))
     }
 

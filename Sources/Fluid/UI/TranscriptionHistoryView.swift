@@ -138,7 +138,7 @@ struct TranscriptionHistoryView: View {
 
             if let entry = selectedEntry {
                 self.entryDetailView(entry)
-                    .searched(for: self.projection.searchQuery, in: entry.id,
+                    .searched(for: self.projection.searchQuery, in: entry.id, opened: AppSearchService.shared.openedResults,
                               elsewhere: { AppSearchService.shared.takeWords(thatOpened: .history(entry.id)) })
                     .frame(minWidth: 300)
             } else {
@@ -589,7 +589,7 @@ struct TranscriptionHistoryView: View {
     }
 
     private func entryDetailText(_ entry: TranscriptionHistoryEntry) -> some View {
-        FluidScrollView {
+        TranscriptPage {
             VStack(alignment: .leading, spacing: 20) {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 16) {
@@ -658,7 +658,6 @@ struct TranscriptionHistoryView: View {
                     }
                 }
             }
-            .fluidPageContent()
         }
         .background(self.theme.palette.contentBackground)
     }

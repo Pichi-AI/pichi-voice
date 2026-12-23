@@ -37,7 +37,9 @@ private struct FluidWindowSizingBridge: NSViewRepresentable {
     let sizing: FluidWindowSizing
 
     func makeNSView(context _: Context) -> NSView {
-        FluidWindowSizingNSView(sizing: self.sizing)
+        let view = FluidWindowSizingNSView(sizing: self.sizing)
+        view.visibleFrame = { $0.screen?.visibleFrame }
+        return view
     }
 
     func updateNSView(_ nsView: NSView, context _: Context) {
@@ -58,8 +60,8 @@ final class FluidWindowSizingNSView: NSView {
     private var windowObservers: [NSObjectProtocol] = []
     private var isApplyingSizing = false
     private var isSizingScheduled = false
-    /// The part of the window's screen that the menu bar and the Dock leave free. Tests give a smaller one.
-    var visibleFrame: (NSWindow) -> NSRect? = { $0.screen?.visibleFrame }
+    /// The part of the window's screen that the menu bar and the Dock leave free. Without it every window keeps the minimum.
+    var visibleFrame: (NSWindow) -> NSRect? = { _ in nil }
 
     init(sizing: FluidWindowSizing) {
         self.sizing = sizing

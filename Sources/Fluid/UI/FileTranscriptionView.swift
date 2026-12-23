@@ -171,7 +171,7 @@ struct FileTranscriptionView: View {
                 .modifier(FluidKeptBehindDetail(isShown: isShowingHome))
             if let entry {
                 self.transcriptDetail(entry: entry)
-                    .searched(for: self.privateProjection.searchQuery, in: entry.id,
+                    .searched(for: self.privateProjection.searchQuery, in: entry.id, opened: AppSearchService.shared.openedResults,
                               elsewhere: { AppSearchService.shared.takeWords(thatOpened: .transcript(entry.id)) })
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
@@ -651,7 +651,7 @@ struct FileTranscriptionView: View {
                     self.transcriptText(entry.text, of: entry)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    FluidScrollView {
+                    TranscriptPage(inset: self.theme.metrics.spacing.lg) {
                         LazyVStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
                             if let notice = entry.speakerLabelingNotice {
                                 self.speakerNotice(notice)
@@ -688,8 +688,6 @@ struct FileTranscriptionView: View {
                         .font(self.theme.typography.body)
                         .textSelection(.enabled)
                         .lineSpacing(4)
-                        .padding(self.theme.metrics.spacing.lg)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .pageKeysReachItsEnds(lastRow: entry.speakerSegments.last?.id)
                     .frame(maxHeight: .infinity)

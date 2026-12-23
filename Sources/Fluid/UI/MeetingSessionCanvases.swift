@@ -673,7 +673,7 @@ struct MeetingResultCanvas: View {
         let readableSpeakers = latest?.speakers ?? []
         let activeSpeakers = readableSpeakers.filter { reading?.participantIDs.contains($0.id) == true }
         // One scroller preserves a readable document at short window heights.
-        let scroller = FluidScrollView {
+        let scroller = TranscriptPage {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xxl) {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                     self.documentHeader(hasText: pageCount > 0, protectsDraft: protectsDraft)
@@ -756,7 +756,6 @@ struct MeetingResultCanvas: View {
                     .padding(.bottom, self.theme.metrics.spacing.xxl)
                 }
             }
-            .fluidPageContent()
         }
         let document = VStack(spacing: 0) {
             scroller.id(pageIndex)
