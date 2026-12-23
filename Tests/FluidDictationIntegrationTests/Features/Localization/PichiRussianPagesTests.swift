@@ -12,12 +12,12 @@ import XCTest
 final class PichiRussianPagesTests: XCTestCase {
     /// What the sidebar leaves for a page, and for a page of the settings sheet over the same window.
     private static let pageWidth = 1000 - MainSidebarLayout.expandedWidth - 2 * MainWindowChrome.margin
-    private static let settingsWidth = FluidPopupLayout(windowContentSize: CGSize(width: 1000, height: 700)).width
+    static let settingsWidth = FluidPopupLayout(windowContentSize: CGSize(width: 1000, height: 700)).width
         - SettingsPopupLayout.sidebarWidth
 
     private var guest: PichiMeetingGuestProfile!
     private var selected: SettingsStore.SpeechModel!
-    private var menuBar: MenuBarManager!
+    private(set) var menuBar: MenuBarManager!
 
     override func setUp() async throws {
         PichiHostedAccessibility.turnOn(for: self)
@@ -89,10 +89,27 @@ final class PichiRussianPagesTests: XCTestCase {
             CommandModeView(service: CommandModeService(), isActive: true, onClose: {})
         }
         try await self.checkPage("Edit Mode") { RewriteModeView(service: RewriteModeService(), onClose: {}) }
+        try await self.checkPage("Edit Mode, how to use", contains: "Создать новый текст", pressing: "Как пользоваться") {
+            RewriteModeView(service: RewriteModeService(), onClose: {})
+        }
+    }
+
+    /// Windows that open over a page. The page itself never shows their words.
+    func testWindowsOverAPageHaveNoEnglishText() async throws {
+        let providers = AIEnhancementSettingsViewModel(settings: .shared, menuBarManager: self.menuBar, promptTest: .shared)
+        providers.onAppear()
+        let ownService = "Свой провайдер, Ваш сервис или сервер"
+        for (name, expected, button) in [("new provider", "Локальное подключение", nil), ("form of a provider", "URL сервера", ownService)] {
+            try await self.checkPage("Window, \(name)", contains: expected, width: 640, pressing: button) {
+                AddProviderSheet(viewModel: providers) { _, _ in EmptyView() }
+            }
+        }
+        try await self.checkPage("Window, what we collect", contains: "Что мы собираем", width: 640) { AnalyticsPrivacyView() }
     }
 
     func testFilesPageHasNoEnglishText() async throws {
         let store = FileTranscriptionHistoryStore.shared
+        let history = PichiKeptSettings(\.saveTranscriptionHistory)
         // Every run of the test program shares this list, so it may hold a file of another test.
         let earlier = (entries: store.makeBackupPayload(), selection: store.selectedEntryID)
         store.clearAll()
@@ -109,11 +126,14 @@ final class PichiRussianPagesTests: XCTestCase {
             store.clearAll()
             store.restore(from: earlier.entries)
             store.selectedEntryID = earlier.selection
+            history.restore()
         }
         try await self.checkPage("Files, none yet") { page() }
         files.forEach { store.addEntry($0) }
         store.selectedEntryID = nil
         try await self.checkPage("Files", contains: "Интервью") { page() }
+        SettingsStore.shared.saveTranscriptionHistory = false
+        try await self.checkPage("Files, history off", contains: "История выключена: новые результаты не сохраняются") { page() }
     }
 
     func testMeetingPagesHaveNoEnglishText() async throws {
@@ -199,6 +219,7 @@ final class PichiRussianPagesTests: XCTestCase {
         names.formUnion([SettingsStore.PrivateAIBackendPreference.llama, .mlx].map(\.displayName))
         names.formUnion(SettingsStore.SpokenSendKey.allCases.map(\.displayName))
         names.formUnion(FluidServeSkillInstaller.Agent.allCases.map(\.displayName))
+        names.formUnion(CloudTextProvider.registered.map(\.name))
         names.formUnion([PrivateAIProviderFeature.displayName, AppBrand.appName, AppBrand.meetingName])
         return names
     }()
@@ -265,12 +286,12 @@ final class PichiRussianPagesTests: XCTestCase {
         return (finished, interrupted, earlier)
     }
 
-    private func checkPage(_ page: String, contains expected: String? = nil, width: CGFloat? = nil, @ViewBuilder _ content: () -> some View,
-                           file: StaticString = #filePath, line: UInt = #line) async throws {
-        let texts = try await self.texts(of: page, width: width, until: expected, content)
+    func checkPage(_ page: String, contains expected: String? = nil, width: CGFloat? = nil, pressing button: String? = nil,
+                   @ViewBuilder _ content: () -> some View, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let texts = try await self.texts(of: page, width: width, until: expected, pressing: button, content)
         XCTAssertTrue(texts.contains(where: Self.isRussian), "\(page) shows no text at all", file: file, line: line)
         if let expected {
-            XCTAssertTrue(texts.contains { $0.localizedCaseInsensitiveContains(expected) }, "\(page) lacks \(expected)", file: file, line: line)
+            XCTAssertTrue(texts.contains { $0.localizedCaseInsensitiveContains(expected) }, "\(page) lacks \(expected) and says \(texts.sorted())", file: file, line: line)
         }
         let english = PichiInterfaceLanguageOverride.run(.russian) { texts.filter(Self.isUntranslated).sorted() }
         XCTAssertEqual(english, [], "\(page) shows English text in the Russian interface", file: file, line: line)
@@ -284,8 +305,9 @@ final class PichiRussianPagesTests: XCTestCase {
         self.add(latin)
     }
 
-    /// What the page says in the Russian interface once it says `expected`, or anything in Russian.
-    private func texts(of page: String, width: CGFloat? = nil, until expected: String? = nil,
+    /// What the page says in the Russian interface once it says `expected`, or anything in Russian. A button named
+    /// `button` is pressed as soon as it is there.
+    private func texts(of page: String, width: CGFloat? = nil, until expected: String? = nil, pressing button: String? = nil,
                        @ViewBuilder _ content: () -> some View) async throws -> Set<String> {
         try await PichiInterfaceLanguageOverride.run(.russian) {
             let size = NSSize(width: width ?? Self.pageWidth, height: 1600)
@@ -303,11 +325,16 @@ final class PichiRussianPagesTests: XCTestCase {
                 window.close()
             }
             var texts: Set<String> = []
+            var button = button
             let deadline = Date().addingTimeInterval(5)
             repeat {
                 view.layoutSubtreeIfNeeded()
                 view.displayIfNeeded()
                 try await Task.sleep(for: .milliseconds(50))
+                if let name = button, let control = AccessibilityTree.elements(labelled: name, under: view).first {
+                    AccessibilityTree.press(control)
+                    button = nil
+                }
                 texts = AccessibilityTree.texts(under: view)
             } while Date() < deadline && !texts.contains { text in
                 expected.map { text.localizedCaseInsensitiveContains($0) } ?? Self.isRussian(text)
@@ -327,12 +354,12 @@ final class PichiRussianPagesTests: XCTestCase {
     }
 
     /// The app's own colors, from its brand package. The plain themes of the parent are another look.
-    private static func theme(_ scheme: ColorScheme) throws -> AppTheme {
+    static func theme(_ scheme: ColorScheme) throws -> AppTheme {
         let accent = scheme == .light ? AppBrand.profile.accentLight : AppBrand.profile.accentDark
         return AppTheme.adaptive(accent: try XCTUnwrap(Color(hex: accent)), colorScheme: scheme)
     }
 
-    private func root(_ page: AnyView, size: NSSize, theme: AppTheme) -> AnyView {
+    func root(_ page: AnyView, size: NSSize, theme: AppTheme) -> AnyView {
         AnyView(
             PichiLocalizedContent { page }
                 .frame(width: size.width, height: size.height)
@@ -358,12 +385,12 @@ final class PichiRussianPagesTests: XCTestCase {
         self.add(picture)
     }
 
-    private static func isRussian(_ text: String) -> Bool {
+    static func isRussian(_ text: String) -> Bool {
         text.unicodeScalars.contains { ("а"..."я").contains($0) || ("А"..."Я").contains($0) || $0 == "ё" || $0 == "Ё" }
     }
 
     /// An English text that has a Russian translation, or an English phrase that nobody translated.
-    private static func isUntranslated(_ text: String) -> Bool {
+    static func isUntranslated(_ text: String) -> Bool {
         guard !self.isRussian(text), !self.names.contains(text) else { return false }
         if AppLocalization.text(text, language: .russian, bundle: .main) != AppLocalization.text(text, language: .english, bundle: .main) { return true }
         let words = text.split { !$0.isLetter }.filter { $0.count > 2 && $0.allSatisfy(\.isASCII) }
@@ -371,7 +398,7 @@ final class PichiRussianPagesTests: XCTestCase {
         return words.filter { !known.contains(String($0)) }.count > 1 && !text.contains("/") && !text.contains("@")
     }
 
-    private func settings(_ section: SettingsSection, coordinator: MeetingSessionCoordinator) -> some View {
+    func settings(_ section: SettingsSection, coordinator: MeetingSessionCoordinator, outputs: [AudioDevice.Device] = []) -> some View {
         let settings = SettingsStore.shared
         return SettingsView(
             selectedSection: section, searchResults: [], searchScrollRequest: 0,
@@ -383,8 +410,8 @@ final class PichiRussianPagesTests: XCTestCase {
             },
             microphonePreferenceCoordinator: AppServices.shared.microphonePreferenceCoordinator,
             appear: .constant(true), visualizerNoiseThreshold: .constant(settings.visualizerNoiseThreshold),
-            selectedInputUID: .constant(""), selectedOutputUID: .constant(""),
-            inputDevices: .constant([]), outputDevices: .constant([]), accessibilityEnabled: .constant(true),
+            selectedInputUID: .constant(""), selectedOutputUID: .constant(outputs.first?.uid ?? ""),
+            inputDevices: .constant([]), outputDevices: .constant(outputs), accessibilityEnabled: .constant(true),
             primaryDictationShortcuts: .constant(settings.primaryDictationShortcuts),
             activeShortcutRecordingTarget: .constant(nil), shortcutRecordingMessage: .constant(nil),
             commandModeShortcut: .constant(nil), rewriteShortcut: .constant(settings.promptModeHotkeyShortcut),

@@ -48,6 +48,25 @@ enum AccessibilityTree {
         return found
     }
 
+    /// The drop-downs of the page from top to bottom, each with the name assistive apps say. A drop-down has its
+    /// options only while it is open: `PichiMeetingUIHost.chooseFromMenu` opens one and reads them.
+    static func menus(under root: NSObject) -> [(name: String, menu: NSObject)] {
+        var found: [(name: String, menu: NSObject)] = []
+        var visited = 0
+        func walk(_ node: NSObject) {
+            visited += 1
+            guard visited < 10_000 else { return }
+            if ["AXMenuButton", "AXPopUpButton"].contains(self.string(node, "accessibilityRole")) {
+                let names = ["accessibilityLabel", "accessibilityTitle"].compactMap { self.string(node, $0) }
+                found.append((names.first { !$0.isEmpty } ?? "", node))
+            } else {
+                self.children(of: node).forEach(walk)
+            }
+        }
+        walk(root)
+        return found
+    }
+
     static func isOn(_ toggle: NSObject) -> Bool {
         let selector = NSSelectorFromString("accessibilityValue")
         guard toggle.responds(to: selector) else { return false }
@@ -57,6 +76,23 @@ enum AccessibilityTree {
     /// The controls with this name, from top to bottom. What a control contains is part of it, not another control.
     static func elements(labelled label: String, under root: NSObject) -> [NSObject] {
         self.elements(with: label, in: ["accessibilityLabel", "accessibilityTitle"], under: root)
+    }
+
+    /// The controls whose name holds these words, from top to bottom: a row is named by all of its texts.
+    static func controls(naming words: String, under root: NSObject) -> [NSObject] {
+        var found: [NSObject] = []
+        var visited = 0
+        func walk(_ node: NSObject) {
+            visited += 1
+            guard visited < 10_000 else { return }
+            if self.string(node, "accessibilityRole") == "AXButton", self.string(node, "accessibilityLabel")?.contains(words) == true {
+                found.append(node)
+            } else {
+                self.children(of: node).forEach(walk)
+            }
+        }
+        walk(root)
+        return found
     }
 
     /// The plain texts with these words, from top to bottom. A text has its words as the value, not as a name.
@@ -86,9 +122,11 @@ enum AccessibilityTree {
         return (element.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue ?? .zero
     }
 
-    /// Everything the page says: labels, values, titles, hints and placeholders.
+    /// Everything the page says: labels, values, titles, hints and placeholders. A control that has a number as its
+    /// value, and an element without a role, tell a value given in words as its description.
     static func texts(under root: NSObject) -> Set<String> {
-        let names = ["accessibilityLabel", "accessibilityValue", "accessibilityTitle", "accessibilityHelp", "accessibilityPlaceholderValue"]
+        let names = ["accessibilityLabel", "accessibilityValue", "accessibilityValueDescription", "accessibilityTitle", "accessibilityHelp",
+                     "accessibilityPlaceholderValue"]
         var found: Set<String> = []
         var pending: [NSObject] = [root]
         var visited = 0
@@ -102,6 +140,27 @@ enum AccessibilityTree {
         return found
     }
 
+    /// Everything an assistive app can read about the page, one element a line, for a failure message.
+    static func describe(_ root: NSObject) -> String {
+        let facts = ["Role", "Subrole", "Label", "Title", "Value", "ValueDescription", "Help", "Identifier", "PlaceholderValue"]
+        var lines: [String] = []
+        func walk(_ node: NSObject, _ depth: Int) {
+            guard lines.count < 300 else { return }
+            let told = facts.compactMap { fact -> String? in
+                let selector = NSSelectorFromString("accessibility" + fact)
+                guard node.responds(to: selector), let value = node.perform(selector)?.takeUnretainedValue() else { return nil }
+                let text = "\(value)"
+                return text.isEmpty ? nil : "\(fact)=\(text.prefix(80))"
+            }
+            let frame = self.frame(of: node)
+            let place = "(\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width)),\(Int(frame.height)))"
+            lines.append(String(repeating: "  ", count: depth) + "\(type(of: node))".prefix(60) + " " + place + " " + told.joined(separator: " "))
+            self.children(of: node).forEach { walk($0, depth + 1) }
+        }
+        walk(root, 0)
+        return lines.joined(separator: "\n")
+    }
+
     static func isEnabled(_ element: NSObject) -> Bool? {
         guard element.responds(to: NSSelectorFromString("isAccessibilityEnabled")) else { return nil }
         return element.value(forKey: "accessibilityEnabled") as? Bool
@@ -111,6 +170,13 @@ enum AccessibilityTree {
         let selector = NSSelectorFromString("accessibilityPerformPress")
         guard element.responds(to: selector) else { return XCTFail("The element cannot be pressed") }
         _ = element.perform(selector)
+    }
+
+    /// Moves a slider one step up or down.
+    static func change(_ slider: NSObject, by step: Int) {
+        let selector = NSSelectorFromString(step > 0 ? "accessibilityPerformIncrement" : "accessibilityPerformDecrement")
+        guard slider.responds(to: selector) else { return XCTFail("The element has no steps") }
+        _ = slider.perform(selector)
     }
 
     private static func string(_ node: NSObject, _ name: String) -> String? {
