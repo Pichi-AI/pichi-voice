@@ -14,6 +14,8 @@ final class QuitWithoutWaitingTests: XCTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
+        // The first test that logs would otherwise tie the log file to its own profile.
+        await FileLogger.shared.activateProfile(PrivateProfileStorage.current)
         self.previousModel = SettingsStore.shared.selectedSpeechModel
         SettingsStore.shared.selectedSpeechModel = .whisperTiny
     }
@@ -160,6 +162,40 @@ final class QuitWithoutWaitingTests: XCTestCase {
         XCTAssertEqual(quit.result, true)
         XCTAssertThrowsError(try RawLoopbackConnection(port: port), "The server must have ended with its routes")
         withExtendedLifetime(client) {}
+    }
+
+    /// A save that never returns holds the gate of the meetings. It must not use up the time of the last save behind it.
+    func testTheMeetingOnThePageIsSavedAlthoughAnotherSaveIsStuck() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("QuitWithoutWaitingTests-\(UUID().uuidString)", isDirectory: true)
+        self.addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let files = MeetingSessionStore(rootDirectory: directory)
+        let sound = directory.appendingPathComponent("sound")
+        var finished = try Self.recordedMeeting(in: sound), interrupted = try Self.recordedMeeting(in: sound)
+        finished.endedAt = Date()
+        try await files.create(finished)
+        interrupted.state = .interrupted
+        try await files.create(interrupted)
+        _ = try await Self.recordedTrack(in: files.sessionDirectory(for: interrupted.id))
+        let store = StuckSaveStore(files: files, stuck: finished.id)
+        let library = try self.library(store: store)
+        await library.coordinator.ensureRestored()
+        XCTAssertEqual(library.coordinator.activeSession?.id, interrupted.id)
+
+        let edit = Task { _ = try? await library.coordinator.updateNotes(sessionID: finished.id, to: "Synthetic note") }
+        for _ in 0..<200 where await !store.isStuck { try await Task.sleep(for: .milliseconds(10)) }
+        let isStuck = await store.isStuck
+        XCTAssertTrue(isStuck)
+        let quit = try Quit(AppServices.forQuitTests(asr: self.speechService(), meetings: library.coordinator,
+                                                     account: self.account(StuckTransport(isOpen: true))))
+        let didEnd = await self.waitUntil(6) { quit.result != nil }
+
+        XCTAssertTrue(didEnd)
+        XCTAssertEqual(quit.result, true, "The meetings must finish within the limit of their step")
+        let saved = try await files.load(id: interrupted.id)
+        XCTAssertEqual(saved?.events.map(\.kind), [.appTermination])
+        await store.release()
+        await edit.value
     }
 
     func testAnOrdinaryQuitTakesLessThanASecond() async throws {
@@ -349,12 +385,12 @@ final class QuitWithoutWaitingTests: XCTestCase {
     }
 
     private struct Library {
-        let store: MeetingSessionStore
+        let store: any MeetingSessionStoring
         let capture: SlowCapture
         let coordinator: MeetingSessionCoordinator
     }
 
-    private func library() throws -> Library {
+    private func library(store given: (any MeetingSessionStoring)? = nil) throws -> Library {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("QuitWithoutWaitingTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -366,7 +402,7 @@ final class QuitWithoutWaitingTests: XCTestCase {
         }
         let settings = SettingsStore(defaults: defaults)
         settings.selectedSpeechModel = .whisperTiny
-        let store = MeetingSessionStore(rootDirectory: directory), capture = SlowCapture()
+        let store = given ?? MeetingSessionStore(rootDirectory: directory), capture = SlowCapture()
         // A missing recognizer defers the text; the recording itself goes on.
         let coordinator = MeetingSessionCoordinator(
             store: store, capture: capture, processing: NoProcessing(), audioArbiter: OpenArbiter(), settings: settings,
@@ -577,6 +613,43 @@ private final class BusyModel: TranscriptionProvider {
     }
 
     func release() { self.isReleased = true }
+}
+
+/// A disk that takes a moment for each meeting and never answers for one of them.
+private actor StuckSaveStore: MeetingSessionStoring {
+    private let files: MeetingSessionStore
+    private let stuck: MeetingSessionID
+    private var waiting: CheckedContinuation<Void, Never>?
+    var isStuck: Bool { self.waiting != nil }
+
+    init(files: MeetingSessionStore, stuck: MeetingSessionID) {
+        self.files = files
+        self.stuck = stuck
+    }
+
+    func save(_ session: MeetingSession) async throws {
+        if session.id == self.stuck {
+            await withCheckedContinuation { self.waiting = $0 }
+        }
+        try await self.files.save(session)
+    }
+
+    func release() {
+        self.waiting?.resume()
+        self.waiting = nil
+    }
+
+    func create(_ session: MeetingSession) async throws { try await self.files.create(session) }
+    func load(id: MeetingSessionID) async throws -> MeetingSession? { try await self.files.load(id: id) }
+    func loadAll() async throws -> [MeetingSession] { try await self.files.loadAll() }
+    func loadRecoverable() async throws -> [MeetingSession] { try await self.files.loadRecoverable() }
+    func sessionDirectory(for id: MeetingSessionID) async throws -> URL { try await self.files.sessionDirectory(for: id) }
+    func existingSessionDirectory(for id: MeetingSessionID) async throws -> URL? {
+        try await self.files.existingSessionDirectory(for: id)
+    }
+
+    func delete(id: MeetingSessionID) async throws { try await self.files.delete(id: id) }
+    func deleteAudioFiles(for id: MeetingSessionID) async throws { try await self.files.deleteAudioFiles(for: id) }
 }
 
 @MainActor private final class NoPaste: PasteCommandPosting {

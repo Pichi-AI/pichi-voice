@@ -2912,15 +2912,21 @@ final class MeetingSessionCoordinator: ObservableObject {
             await terminationTask.value
             return
         }
+        // Pichi: read before the task exists, which itself counts as such work.
+        let hasRecordingWork = self.ownsRecordingWork
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.performShutdownForTermination()
+            await self.performShutdownForTermination(hasRecordingWork: hasRecordingWork)
         }
         self.terminationTask = task
         await task.value
     }
 
-    private func performShutdownForTermination() async {
+    private func performShutdownForTermination(hasRecordingWork: Bool) async {
+        // Pichi: without a recording this is a quit step of 3 s, so queued edits are saved before anything that waits.
+        // A recording is stopped first: a slow save must not keep the microphone open.
+        let mutationDeadline = ContinuousClock.now + .seconds(hasRecordingWork ? 5 : 2)
+        if !hasRecordingWork { await self.flushQueuedPersistence() }
         self.locationTask?.cancel()
         await self.locationTask?.value
         self.locationTask = nil
@@ -2928,8 +2934,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         // post-await ownership checks will then release any acquired lease and abort.
         self.startReservation = nil
         // Bounded: termination must never hang on a stuck mutation save.
-        for _ in 0..<100 {
-            guard self.isMutatingSession else { break }
+        // Pichi: by the clock, because a sleep takes far longer on a busy Mac.
+        while self.isMutatingSession, ContinuousClock.now < mutationDeadline {
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
         self.resumeTask?.cancel()
