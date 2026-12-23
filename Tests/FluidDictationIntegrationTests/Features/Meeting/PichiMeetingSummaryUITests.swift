@@ -88,8 +88,10 @@ final class PichiMeetingSummaryUITests: XCTestCase {
             }, size: NSSize(width: 500, height: 300), dark: dark)
             defer { host.close() }
             await host.settle(timeout: 0.4)
+            /// Whether something is drawn below the first line.
+            func sourcesAreDrawn() -> Bool { (try? host.hasInk(in: NSRect(x: 0, y: 0, width: 500, height: 260))) ?? false }
             XCTAssertEqual(shown.quotes, [], "dark \(dark): closed")
-            XCTAssertFalse(try host.hasInk(in: NSRect(x: 0, y: 0, width: 500, height: 260)), "dark \(dark): one line of text and nothing below it")
+            XCTAssertFalse(sourcesAreDrawn(), "dark \(dark): one line of text and nothing below it")
 
             // The button is the only control, at the end of the first line.
             var button: NSPoint?
@@ -99,10 +101,11 @@ final class PichiMeetingSummaryUITests: XCTestCase {
                 if !shown.quotes.isEmpty { button = point }
             }
             XCTAssertEqual(shown.quotes, ["First quote", "Second quote"], "dark \(dark): every source is shown")
-            XCTAssertTrue(try host.hasInk(in: NSRect(x: 0, y: 0, width: 500, height: 260)), "dark \(dark)")
+            let opened = await host.settle(timeout: 2) { sourcesAreDrawn() }
+            XCTAssertTrue(opened, "dark \(dark): the sources are drawn")
             host.click(try XCTUnwrap(button))
-            await host.settle(timeout: 0.4)
-            XCTAssertFalse(try host.hasInk(in: NSRect(x: 0, y: 0, width: 500, height: 260)), "dark \(dark): closed again")
+            let closed = await host.settle(timeout: 2) { !sourcesAreDrawn() }
+            XCTAssertTrue(closed, "dark \(dark): closed again")
         }
     }
 

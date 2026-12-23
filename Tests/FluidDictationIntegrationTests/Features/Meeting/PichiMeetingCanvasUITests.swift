@@ -222,13 +222,12 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         var unnamed = named
         unnamed.speakerLabelsEnabled = false
         unnamed.speakers = []
+        let sources = [MeetingAudioTrackID(), MeetingAudioTrackID()]
         for index in unnamed.transcriptSegments.indices {
-            // Two minutes apart, so reading does not join them into one paragraph.
             unnamed.transcriptSegments[index].speakerID = nil
             unnamed.transcriptSegments[index].attributionState = .unassigned
-            unnamed.transcriptSegments[index].start = MeetingMediaTime(value: Int64(index) * 120_000, timescale: 1000)
-            unnamed.transcriptSegments[index].end = MeetingMediaTime(value: Int64(index) * 120_000 + 1500, timescale: 1000)
-            unnamed.transcriptSegments[index].nativeTiming = .init(start: Double(index) * 120, end: Double(index) * 120 + 1.5)
+            // Without names only another source starts another paragraph.
+            unnamed.transcriptSegments[index].sourceTrackID = sources[index % 2]
         }
         func gaps(_ session: MeetingSession) async throws -> [CGFloat] {
             let host = await self.openTranscript(session)
@@ -237,8 +236,13 @@ final class PichiMeetingCanvasUITests: XCTestCase {
             return zip(frames, frames.dropFirst()).map { $0.minY - $1.maxY }
         }
         let spacing = AppTheme.light.metrics.spacing
-        for gap in try await gaps(named) { XCTAssertEqual(gap, spacing.xxl + 28 + spacing.sm, accuracy: 3, "A name has its line") }
-        for gap in try await gaps(unnamed) { XCTAssertEqual(gap, spacing.xxl, accuracy: 3, "Without a name there is no line") }
+        for gap in try await gaps(named) {
+            XCTAssertEqual(gap, spacing.xxl + 28 + spacing.sm, accuracy: 2, "A name has its line, hidden buttons add nothing to it")
+        }
+        for gap in try await gaps(unnamed) {
+            XCTAssertLessThan(gap, spacing.xxl + 14, "Without a name there is no line")
+            XCTAssertGreaterThanOrEqual(gap, spacing.xxl, "Paragraphs stay apart")
+        }
     }
 
     /// Clicks through the controls in the band above a paragraph until Edit opens its editor.

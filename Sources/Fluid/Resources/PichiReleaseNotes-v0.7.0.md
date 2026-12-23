@@ -29,6 +29,7 @@ Meetings have a page of their own with search, notes and names from your calenda
 - **A recording overlay that stays out of the way.** Drag it to another place or hide it. The recording continues.
 - **More room for the content.** Collapse the sidebar to icons. Your dictionary is one list with search, one line per word. In a transcript, the buttons of a paragraph appear when you point at it, and the sources of a summary open from an icon beside the text.
 - **Exported audio is whole.** Some meetings lost fractions of a second when exported as M4A. The recording itself was not affected: if its audio is still stored, export it again.
+- **Your settings and dictionary are safe.** If macOS stops handing over the settings of a running app, Pichi Voice reads them from their file. Before, it took them for empty, and the next new word could replace the whole dictionary.
 - **Two short questions.** After at least a week and five recordings, Pichi Voice may ask how likely you are to recommend it, at most once in 180 days. After a crash it may ask what you were doing. An answer is sent only when you press **Send** and does not depend on the analytics setting. **Not now** closes the question.
 - **Spoken Send may now be off.** The Send Immediately switch is gone: Spoken Send now always sends by itself after a short wait. If you had Send Immediately off, Spoken Send is now off too, so that nothing is sent without you. To use it again, turn on **Spoken Send** in Settings.
 
@@ -69,6 +70,7 @@ The app is signed with Developer ID and notarized by Apple. Corresponding source
 - **Индикатор записи не мешает.** Перетащите его в другое место или скройте. Запись продолжится.
 - **Больше места.** Боковую панель можно свернуть до значков. Словарь стал одним списком с поиском, по строке на слово. В расшифровке кнопки абзаца появляются, когда вы наводите на него указатель, а источники в итогах встречи открываются по значку рядом с текстом.
 - **Экспорт аудио без пропусков.** У некоторых встреч в файле M4A пропадали доли секунды. Сама запись не пострадала: если её звук ещё хранится, экспортируйте его ещё раз.
+- **Настройки и словарь не пропадут.** Если macOS перестала отдавать работающей программе её настройки, Pichi Voice прочитает их из файла. Раньше программа считала их пустыми, и следующее новое слово могло заменить собой весь словарь.
 - **Два коротких вопроса.** Не раньше чем через неделю и пять записей Pichi Voice может спросить, готовы ли вы его рекомендовать, не чаще раза в 180 дней. После сбоя приложение может спросить, что вы делали. Ответ уходит только по кнопке **Отправить** и не зависит от настройки аналитики. **Не сейчас** закрывает вопрос.
 - **Голосовая отправка могла выключиться.** Переключателя «Отправлять сразу» больше нет: голосовая отправка теперь всегда отправляет текст сама после короткого ожидания. Если «Отправлять сразу» было выключено, теперь выключена и она, чтобы ничего не ушло без вас. Чтобы вернуть её, включите в настройках **Голосовая отправка**.
 

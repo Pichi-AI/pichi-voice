@@ -1726,6 +1726,8 @@ private struct MeetingTranscriptSegmentRow: View {
 
     private var segment: MeetingTranscriptSegment { self.paragraph.firstSegment }
     private var isEditingText: Bool { self.editingSegment != nil }
+    /// Pichi: without a name the text starts beside its time.
+    private var missingNameInset: CGFloat { self.showsSpeakerLabel ? 0 : -self.theme.metrics.spacing.xs }
     /// Pichi: the buttons appear on the paragraph under the pointer, as in the history list, so a long meeting
     /// does not repeat them on every row. Whoever moves through the window without a pointer sees them all.
     private var showsActions: Bool {
@@ -1738,7 +1740,7 @@ private struct MeetingTranscriptSegmentRow: View {
                 .font(self.theme.typography.codeCaption)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .frame(width: 58, alignment: .leading)
-                .frame(height: self.showsSpeakerLabel ? 28 : 20)
+                .frame(height: 28)
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
                 HStack(spacing: self.theme.metrics.spacing.sm) {
                     if self.showsSpeakerLabel { self.speakerLabel }
@@ -1781,10 +1783,9 @@ private struct MeetingTranscriptSegmentRow: View {
                     .help(self.isAudioExpanded ? AppLocalization.text("Close audio player") : (self.canPlayAudio ? AppLocalization.text("Play this speaker chunk") : AppLocalization.text("Audio unavailable")))
                     .accessibilityLabel(self.isAudioExpanded ? AppLocalization.text("Close audio player") : AppLocalization.format("Play audio chunk for %@", self.speakerName))
                 }
-                .frame(minHeight: 28)
-                // Pichi: a paragraph without a name keeps no empty line; its buttons appear in the gap above it.
-                .frame(height: self.showsSpeakerLabel ? nil : 0, alignment: .bottom)
-                .padding(.bottom, self.showsSpeakerLabel ? 0 : -self.theme.metrics.spacing.sm)
+                // Pichi: hidden buttons take no room, however high they are. The name keeps its line of 28 points, and a
+                // paragraph without a name has no line: its buttons appear in the gap above it.
+                .frame(height: self.showsSpeakerLabel ? 28 : 0, alignment: self.showsSpeakerLabel ? .center : .bottom)
                 if let editing = self.editingSegment {
                     MeetingTranscriptTextEditor(
                         text: editing.text,
@@ -1793,8 +1794,10 @@ private struct MeetingTranscriptSegmentRow: View {
                         onCancel: self.onCancelEditText
                     )
                     .id(editing.id)
+                    .padding(.top, self.missingNameInset)
                 } else {
                     MeetingParagraphText(text: self.displayedText)
+                        .padding(.top, self.missingNameInset)
                         .contentShape(Rectangle())
                         .simultaneousGesture(TapGesture(count: 2).onEnded { self.beginEditing() })
                         .accessibilityAction(named: Text("Edit text")) { self.beginEditing() }

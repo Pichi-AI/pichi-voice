@@ -12,6 +12,8 @@ N1 remains the only account/token manager. N2 supplies one `PrivateProfileServic
 
 Guest roots remain at their legacy paths. Account-private defaults use an explicit persistent domain with no guest fallback, through `PrivateProfileDefaults.shared` or `PrivateProfileDefaults.bound(to: snapshot) -> UserDefaults`. Legacy provider credentials/dictionaries are not copied into a login. The explicit device allowlist is in `PrivateProfileDefaults.sharedDeviceKeys`.
 
+The first value saved in a domain also saves `PrivateProfileDefaults.savedMark` there, and nothing removes the mark. When the macOS settings service is overloaded or restarted, it can answer a running app with empty settings while their file stays intact. A domain that answers without a mark its file has was not read, so its missing values come from the file. Without this, a list such as the dictionary looks empty and the next change saves over the whole list. Read and write user settings through this class, not `UserDefaults.standard`. Injected guest defaults have no known file, so they get neither the mark nor the fallback unless a test passes `guestFile`.
+
 ### Shared device guest meeting history
 
 The October 28 meeting policy explicitly shares device-owned guest recordings across accounts. `PrivateProfileMeetingStore` presents guest meetings together with the current account's meetings. Other accounts and workspaces remain excluded. Guest files stay in the original root, retain guest ownership, and gain no account publication consent. Reading legacy ownerless guest data from an account adds guest provenance only to the returned value; an ordinary later edit persists the guest marker in the original guest file.

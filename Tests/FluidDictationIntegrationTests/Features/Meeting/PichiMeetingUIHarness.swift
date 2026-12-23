@@ -173,8 +173,9 @@ final class PichiMeetingUIHost {
         for y in stride(from: 0, to: image.pixelsHigh, by: 2) {
             for x in stride(from: 0, to: image.pixelsWide, by: 2) {
                 guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                // A view without a background draws on a transparent one, where black differs only by its opacity.
                 let difference = max(abs(color.redComponent - background.redComponent), abs(color.greenComponent - background.greenComponent),
-                                     abs(color.blueComponent - background.blueComponent))
+                                     abs(color.blueComponent - background.blueComponent), abs(color.alphaComponent - background.alphaComponent))
                 if difference > 0.05 { return true }
             }
         }
