@@ -45,7 +45,8 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
         XCTAssertEqual(plan.text, "क्योम Alfa योन. योन और क्योम.")
         XCTAssertEqual(plan.ranges.count, 2)
         let accented = "Cafe\u{301} Cafe"
-        XCTAssertEqual(DictionaryCorrectionReplacementPlan.exactTermRanges(of: "Cafe", in: accented,
+        XCTAssertEqual(DictionaryCorrectionReplacementPlan.exactTermRanges(of: "Cafe",
+            in: accented,
             scope: NSRange(location: 0, length: accented.utf16.count)), [.init(location: 6, length: 4)])
     }
 
@@ -80,7 +81,8 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
             XCTAssertTrue(map.replace(range: .init(location: location, length: 5), replacement: "Orb"))
         }
         let plan = try XCTUnwrap(DictionaryCorrectionReplacementPlan(sourceText: map.text,
-            range: .init(location: 6, length: 3), replacement: "Orbit"))
+            range: .init(location: 6, length: 3),
+            replacement: "Orbit"))
         let saved = plan.preservingOriginalSpellings(in: map, scope: .init(location: 0, length: map.text.utf16.count))
         let undo = try XCTUnwrap(DictionaryCorrectionReplacementPlan(undoing: saved, in: plan.text))
         XCTAssertEqual(undo.text, before)
@@ -92,17 +94,23 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
         let text = "Orbit and Orbis.", caret = NSRange(location: 5, length: 0)
         let scope = NSRange(location: 0, length: text.utf16.count)
         let plan = try XCTUnwrap(DictionaryCorrectionReplacementPlan(sourceText: text,
-            range: (text as NSString).range(of: "Orbis"), replacement: "Orbit"))
+            range: (text as NSString).range(of: "Orbis"),
+            replacement: "Orbit"))
         for moved in [false, true] {
             let other = NSRange(location: 2, length: 0)
             var selection = caret, requests = 0
-            XCTAssertFalse(plan.writeOnce(scope: scope, before: caret, after: caret, canSelect: true, canSetValue: true,
-                canWrite: { requests == 0 }, read: { .init(value: text, selection: selection) },
+            XCTAssertFalse(plan.writeOnce(scope: scope,
+                before: caret,
+                after: caret,
+                access: (true, true),
+                canWrite: { requests == 0 },
+                read: { .init(value: text, selection: selection) },
                 select: { range in
                     requests += 1
                     selection = moved ? other : range
                     return true
-                }, send: { _, _ in XCTFail("Key pressed during selection"); return true }))
+                },
+                send: { _, _ in XCTFail("Key pressed during selection"); return true }))
             XCTAssertEqual(selection, moved ? other : caret)
             XCTAssertEqual(requests, moved ? 1 : 2)
         }

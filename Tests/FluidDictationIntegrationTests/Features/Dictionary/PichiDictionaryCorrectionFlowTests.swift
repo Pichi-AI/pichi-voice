@@ -40,8 +40,10 @@ final class CorrectionTestField: DictionaryCorrectionEditor {
     var writes = 0
     func snapshot() -> DictionaryCorrectionSnapshot {
         defer { self.nextSnapshotSelection = nil }
-        return .init(value: self.secure ? nil : self.value, selection: self.nextSnapshotSelection ?? self.selection,
-            focused: self.focused, secure: self.secure)
+        return .init(value: self.secure ? nil : self.value,
+            selection: self.nextSnapshotSelection ?? self.selection,
+            focused: self.focused,
+            secure: self.secure)
     }
 
     func replace(_ plan: DictionaryCorrectionReplacementPlan, selection: NSRange) -> Bool {
@@ -257,7 +259,8 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let writer = TranscriptionHistoryWriter(defaults: defaults, url: self.directory.appendingPathComponent("history.sqlite3"))
-        let history = TranscriptionHistoryStore(writer: writer, audioStore: DictationAudioHistoryStore(rootDirectory: self.directory),
+        let history = TranscriptionHistoryStore(writer: writer,
+            audioStore: DictationAudioHistoryStore(rootDirectory: self.directory),
             removeDictionaryEvidence: { _ in })
         try await history.waitUntilLoaded()
         for pause in [60, 2_950] {
@@ -271,8 +274,10 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
                 let id = UUID(), before = "Open \(heard) then \(heard)" + suffix
                 let count = self.shown, writes = self.field.writes
                 history.addEntry(id: id, rawText: before, processedText: before, appName: "Fixture", windowTitle: "Fixture")
-                let row = try XCTUnwrap(DictationHistoryCorrectionSession(history: history, entryID: id,
-                    deliveredText: before, profile: PrivateProfileStorage.current))
+                let row = try XCTUnwrap(DictationHistoryCorrectionSession(history: history,
+                    entryID: id,
+                    deliveredText: before,
+                    profile: PrivateProfileStorage.current))
                 self.field.value = before
                 self.field.selection = NSRange(location: before.utf16.count, length: 0)
                 self.tracker.beginObservingInsertion(before, targetPID: nil, historyCorrection: row)
@@ -375,19 +380,30 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let writer = TranscriptionHistoryWriter(defaults: defaults, url: self.directory.appendingPathComponent("history.sqlite3"))
-        let history = TranscriptionHistoryStore(writer: writer, audioStore: DictationAudioHistoryStore(rootDirectory: self.directory),
+        let history = TranscriptionHistoryStore(writer: writer,
+            audioStore: DictationAudioHistoryStore(rootDirectory: self.directory),
             removeDictionaryEvidence: { _ in })
         try await history.waitUntilLoaded()
-        let hit = DictionaryHistoryReplacement(id: UUID(), entryID: UUID(), label: "Orbit", heard: "Orbeat",
-            location: 5, length: 5, kind: .textRule)
+        let hit = DictionaryHistoryReplacement(id: UUID(),
+            entryID: UUID(),
+            label: "Orbit",
+            heard: "Orbeat",
+            location: 5,
+            length: 5,
+            kind: .textRule)
         let text = "Open Orbit and Orbit.", id = UUID()
         history.addEntry(id: id, rawText: text, processedText: text, appName: "Fixture", windowTitle: "Fixture", dictionaryReplacements: [hit])
         let entry = try XCTUnwrap(history.entries.first)
         XCTAssertEqual(entry.rejectedDictionaryReplacement(at: hit.range, replacement: "Orbis")?.id, hit.id)
         let rejection = entry.rejectedDictionaryReplacement(at: hit.range, replacement: "Orbit Go")
         XCTAssertNil(rejection)
-        XCTAssertTrue(history.applyWordCorrection(entryID: id, expectedText: text, range: hit.range, replacement: "Orbit Go",
-            profile: PrivateProfileStorage.current, isOriginal: true, replacesAllOccurrences: rejection == nil))
+        XCTAssertTrue(history.applyWordCorrection(entryID: id,
+            expectedText: text,
+            range: hit.range,
+            replacement: "Orbit Go",
+            profile: PrivateProfileStorage.current,
+            isOriginal: true,
+            replacesAllOccurrences: rejection == nil))
         XCTAssertEqual(history.entries.first?.processedText, "Open Orbit Go and Orbit.")
         XCTAssertEqual(history.entries.first?.rejectionRemainsValid(hit.id), false)
         await history.finishPendingWrites()
@@ -777,8 +793,14 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
         XCTAssertTrue(service.confirm(word, spellings: word.triggers))
         XCTAssertFalse(store.rejects(entryID: word.id, label: word.replacement, heard: "пичии"))
         XCTAssertTrue(store.rejects(entryID: other.id, label: other.replacement, heard: "ране"))
-        let hit = DictionaryHistoryReplacement(id: UUID(), entryID: word.id, label: word.replacement,
-            heard: "previous", location: 0, length: 5, kind: .textRule, ruleInput: "пиччи")
+        let hit = DictionaryHistoryReplacement(id: UUID(),
+            entryID: word.id,
+            label: word.replacement,
+            heard: "previous",
+            location: 0,
+            length: 5,
+            kind: .textRule,
+            ruleInput: "пиччи")
         let job = try XCTUnwrap(service.enqueue(hit, corrected: "other", profile: PrivateProfileStorage.current))
         XCTAssertTrue(service.confirm(word, spellings: ["пиччи"]))
         let saved = await job.value

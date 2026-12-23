@@ -444,7 +444,7 @@ final class AutomaticDictionaryCorrectionTracker {
            let scope = self.session?.insertedRange, previous.location >= scope.location, NSMaxRange(previous) <= NSMaxRange(scope),
            self.session?.pendingRepeat == nil, let before = self.session?.lastValue,
            selection.location == NSMaxRange(previous) + value.utf16.count - before.utf16.count,
-           (!sameText || valueChanged), previous.length <= 320 {
+           !sameText || valueChanged, previous.length <= 320 {
             self.session?.textMap.protectSelection(.init(location: previous.location - scope.location, length: previous.length))
         }
         if valueChanged, sameText, moved, let selection, selection.length == 0,
@@ -935,10 +935,15 @@ final class AutomaticDictionaryCorrectionTracker {
             dictionaryRejection = DictionaryReplacementTrace.rejection(in: self.session?.dictionaryReplacements ?? [],
                 originalRange: originalRange, replacement: historyCandidate.correctedText) ??
                 history?.dictionaryRejection(originalDeliveredRange: originalRange, replacement: historyCandidate.correctedText)
-            let applied = history?.apply(originalDeliveredRange: originalRange, replacement: historyCandidate.correctedText,
-                replacesAllOccurrences: detected != nil && dictionaryRejection == nil &&
-                    self.session.map { $0.repeats.canRepeat(historyCandidate.heardText, as: historyCandidate.correctedText,
-                        correctedAt: originalRange, in: $0.textMap) } != false) == true
+            let repeatInHistory = detected != nil && dictionaryRejection == nil && self.session.map {
+                $0.repeats.canRepeat(historyCandidate.heardText,
+                    as: historyCandidate.correctedText,
+                    correctedAt: originalRange,
+                    in: $0.textMap)
+            } != false
+            let applied = history?.apply(originalDeliveredRange: originalRange,
+                replacement: historyCandidate.correctedText,
+                replacesAllOccurrences: repeatInHistory) == true
             if let hit = dictionaryRejection {
                 let approval = CorrectionApproval(range: NSRange(location: range.location, length: historyCandidate.correctedText.utf16.count), text: historyCandidate.correctedText)
                 approval.originalRange = original
@@ -1247,7 +1252,10 @@ final class AutomaticDictionaryCorrectionTracker {
         var selected = DarwinBoolean(false), value = DarwinBoolean(false)
         let canSelect = AXUIElementIsAttributeSettable(target, kAXSelectedTextAttribute as CFString, &selected) == .success && selected.boolValue
         let canSet = AXUIElementIsAttributeSettable(target, kAXValueAttribute as CFString, &value) == .success && value.boolValue
-        return plan.writeOnce(scope: scope, before: selection, after: pending.selectionAfter, canSelect: canSelect, canSetValue: canSet,
+        return plan.writeOnce(scope: scope,
+            before: selection,
+            after: pending.selectionAfter,
+            access: (canSelect, canSet),
             canWrite: { PasteVerifier.secondsSinceLastUserInput() >= 0.35 },
             read: {
                 guard lease.active, PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork else {

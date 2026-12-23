@@ -132,13 +132,14 @@ extension DictionaryCorrectionReplacementPlan {
     /// Pair an unconfirmed selection with a restore, but never move a different
     /// caret, write after a changed snapshot, or retry a dispatched write.
     nonisolated func writeOnce(scope: NSRange, before: NSRange, after: NSRange,
-                               canSelect: Bool, canSetValue: Bool,
+                               access: (canSelect: Bool, canSetValue: Bool),
                                canWrite: () -> Bool = { true }, read: () -> DictionaryCorrectionSnapshot,
                                select: (NSRange) -> Bool, send: (String, Bool) -> Bool) -> Bool {
         func current() -> DictionaryCorrectionSnapshot? {
             let snapshot = read()
             return snapshot.focused && !snapshot.secure ? snapshot : nil
         }
+        let (canSelect, canSetValue) = access
         guard canSelect || canSetValue, let initial = current(),
               self.isCurrent(in: initial.value), initial.selection == before, canWrite() else { return false }
         let updated = NSRange(location: scope.location, length: scope.length + self.text.utf16.count - self.sourceText.utf16.count)
@@ -158,8 +159,7 @@ extension DictionaryCorrectionReplacementPlan {
             caret == NSRange(location: self.text.utf16.count, length: 0) {
             _ = select(after)
         } else if canSelect, self.isCurrent(in: echo.value) {
-            if caret == scope { _ = select(before) }
-            else if sent, caret == NSRange(location: NSMaxRange(updated), length: 0) { _ = select(after) }
+            if caret == scope { _ = select(before) } else if sent, caret == NSRange(location: NSMaxRange(updated), length: 0) { _ = select(after) }
         }
         return sent || matches
     }

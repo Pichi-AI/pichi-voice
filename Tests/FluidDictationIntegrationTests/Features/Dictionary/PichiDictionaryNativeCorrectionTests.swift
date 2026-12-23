@@ -71,9 +71,13 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
         let scope = NSRange(location: 0, length: self.edited.utf16.count)
         let caret = NSRange(location: 5, length: 0)
         let plan = try XCTUnwrap(DictionaryCorrectionReplacementPlan(sourceText: self.edited,
-            range: (self.edited as NSString).range(of: "Пиччи"), replacement: "Pichi"))
+            range: (self.edited as NSString).range(of: "Пиччи"),
+            replacement: "Pichi"))
         var requests: [NSRange] = []
-        XCTAssertFalse(plan.writeOnce(scope: scope, before: caret, after: caret, canSelect: true, canSetValue: true,
+        XCTAssertFalse(plan.writeOnce(scope: scope,
+            before: caret,
+            after: caret,
+            access: (true, true),
             read: { .init(value: self.edited, selection: caret) },
             select: { requests.append($0); return true },
             send: { _, _ in XCTFail("Unconfirmed selection"); return true }))
@@ -201,8 +205,10 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
                 r.insertNode(document.createTextNode("x"))
             }
             return field[property]
-            """, arguments: ["property": property, "original": self.edited,
-                             "requests": delayed.map { [$0.location, NSMaxRange($0)] }], in: nil, contentWorld: .page)
+            """,
+            arguments: ["property": property, "original": self.edited, "requests": delayed.map { [$0.location, NSMaxRange($0)] }],
+            in: nil,
+            contentWorld: .page)
         XCTAssertEqual(result as? String, "Pichix, Пиччи!")
         XCTAssertEqual(self.panel.presentedSessions.count, 1)
         XCTAssertEqual(self.worker.dictionaryEntries.first?.triggers, ["пиччи"])

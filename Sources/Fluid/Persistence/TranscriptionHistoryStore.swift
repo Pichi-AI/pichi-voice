@@ -908,8 +908,10 @@ final class TranscriptionHistoryStore: ObservableObject {
             $0.range == range && !DictionaryCorrectionEditPolicy.rejects($0.label, replacedWith: replacement)
         }
         let protected = substitutions.map(\.range)
-        let plan = replacesAllOccurrences && !extendsLabel ? DictionaryCorrectionReplacementPlan(sourceText: expectedText, range: range,
-            replacement: replacement, protectedRanges: protected) : nil
+        let plan = replacesAllOccurrences && !extendsLabel ? DictionaryCorrectionReplacementPlan(sourceText: expectedText,
+            range: range,
+            replacement: replacement,
+            protectedRanges: protected) : nil
         let final = plan?.text ?? expectedText.replacingCharacters(in: swiftRange, with: replacement)
         guard !final.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               final.utf16.count <= 100_000 else { return false }
