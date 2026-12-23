@@ -230,6 +230,7 @@ One independent reader, another model that had not worked on the merge, read the
 - The parent's test `testDisablingFluidMeetDuringModelPreparationDoesNotStartCapture` fails when a test with a real speech model ran before it in the same process. The gate runs those tests apart.
 - The samples of the window "What Fluid Intelligence can do" and of the practice step of the setup are English in the Russian interface, as they were before this step.
 - Interface tests of other branches that press the old meeting header, the segmented word priority or the old provider rows need the names of the new controls.
+- After a change of the interface language, five older sheets keep the old one until the app starts again, because macOS gives the content of a sheet the language of the process. They are in `MeetingSessionCanvases.swift`, `CustomDictionaryView.swift`, `DesktopCloudPublicationView.swift`, `PichiSurveyPromptView.swift` and `HistoryTextComparisonView.swift`. The pop-ups of this step follow the change at once.
 
 ## 13. Divergence from the parent
 
