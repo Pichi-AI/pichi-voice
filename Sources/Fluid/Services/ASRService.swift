@@ -3096,7 +3096,8 @@ final class ASRService: ObservableObject {
         else {
             return
         }
-        self.modelsExistOnDisk = exists
+        // Pichi: Home asks on every visit, and the same answer again would redraw every page that follows this service.
+        if self.modelsExistOnDisk != exists { self.modelsExistOnDisk = exists }
         DebugLogger.shared.debug("Models exist on disk: \(self.modelsExistOnDisk)", source: "ASRService")
     }
 

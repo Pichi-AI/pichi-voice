@@ -73,7 +73,9 @@ struct WelcomeView: View {
             await AudioStartupGate.shared.scheduleOpenAfterInitialUISettled()
             await AudioStartupGate.shared.waitUntilOpen()
             guard !Task.isCancelled else { return }
-            self.appServices.asr.micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+            // Pichi: the same answer again is not published, or every page that follows the service is drawn once more.
+            let microphone = AVCaptureDevice.authorizationStatus(for: .audio)
+            if self.appServices.asr.micStatus != microphone { self.appServices.asr.micStatus = microphone }
             await self.appServices.asr.checkIfModelsExistAsync()
         }
     }
