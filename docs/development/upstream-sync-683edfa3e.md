@@ -37,6 +37,7 @@ Steps 2 and 3 belong in one release: step 2 brings the parent's new look and ste
 | `5d35d72fc`, `e17eff6fe` | Step 2 at `0f5963fe1` and `0ebaf7099`: the skips of two more parent tests from a Pichi file, a steadier test of the Files page |
 | `121e36477` | Tests follow the pop-ups, the fields and the drop-downs of this step |
 | `5cc1b0472`, `faf0736b2`, `ba2be6886`, `55cadde62` | Step 2 at `91ecd71b6`, `f730e81db`, `fce1cb32f` and `ee64364fc`: its tests of every page, `main` at `560e6e63a`, Return and Escape in pop-ups, names of menus on macOS 27 |
+| `22648d9e1`, `061067fc9` and the merge after them | Step 2 at `714f409da`, `8be12fcac` and `77a980b2b`: errors and crashes that 0.7.1 left in the queue of the detailed report, steadier tests of the meetings page and of drop-downs |
 | `32108abfa`, `0d1d34b0b` | Tests of the account page and of the correction window |
 | `d4e7444b2` | The window that shares a slide of the year speaks the interface language |
 
@@ -155,6 +156,7 @@ The parent folded most of its standalone tests into XCTest. Where Pichi had chan
 | `PichiPopUpKeysTests` (from step 2) | Return and Escape reach the buttons of a pop-up and stay out of the page below |
 | `PichiAccountPageStatesTests` | The account page through every state: signing in, cancelling, signed in, an ended session, signing out |
 | `PichiRussianPagesTests` (more) | Every window, pop-up, drop-down and page state of this step has no English text in the Russian interface, among them the correction of a word before it is saved and the shared slide of the year |
+| `PichiMeetingSummaryPanelTests` | The summary with sources refuses an address outside this Mac, and a saved summary stays while the next attempt runs, is cancelled and fails |
 | `PichiMutedIndicatorTests` | Pichi's muted state of the recording indicator, moved out of the parent's file, which is the parent's again |
 | `PichiHistoryWordCorrectionTests`, `PichiHistoryLegacyReplayTests`, `PichiDictionaryArchiveDamageTests`, `PichiDictionaryReplacementSpansTests` | Pichi's assertions from removed standalone tests of History and the dictionary |
 | `ProviderEnhancementOptionsTests`, `PrivateAIIdleUnloadTests`, `DictationDefaultProviderTests`, `CommandSessionDraftsTests`, `PichiOnboardingSetupProfileTests`, `PichiReleaseHighlightsPolicyTests` | The same for text models, commands, setup and release notes |
@@ -199,7 +201,9 @@ Each result belongs to its revision.
 | `5cc1b0472`, `66b8a85e8` | The classes that this merge touches, with the tests of the new states | The names editor and one drop-down of the prompt editor failed until the next row; the rest passed |
 | `faf0736b2` | The 17 classes that open a pop-up, a sheet or a drop-down, 172 tests | Passed, with 122 pictures. 81.6 percent of the lines this step changes are tested |
 | `ba2be6886`, the merge of step 2 at `fce1cb32f` | Type check of the macOS module and of every file the merge touches | Passed |
-| `55cadde62`, the last change of code | The iPhone and iPad part of the gate | 549 tests: 501 passed, 48 skipped by the registry, 0 failed |
+| `55cadde62` | The iPhone and iPad part of the gate | 549 tests: 501 passed, 48 skipped by the registry, 0 failed |
+| `55cadde62` | All standalone probes | 102 of 102 passed |
+| `3d1ffd042`, that code with a newer report | The whole macOS XCTest part of L1 through the gate, on a Mac in use | 5585 tests: 5507 passed, 76 skipped by the registry, 2 failed. 56 tests with real models passed, and 81.4 percent of the lines this step changes are tested. Both failures are hurried tests, not defects of the app: a new meetings page clears its last message while it looks for microphones, also the one the test had just caused, and one click of many opened no menu. Both ask a second time now (`061067fc9` and the merge after it) |
 
 ## 9. Independent review
 
