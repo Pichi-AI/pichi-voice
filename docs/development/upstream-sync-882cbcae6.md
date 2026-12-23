@@ -82,6 +82,7 @@ Commits on the branch, first parent order:
 | `f730e81db` | Return and Escape in pop-ups (section 9) |
 | `00b8c12ac`, `ee64364fc` | Names of menus on macOS 27 (sections 5 and 7); the test of the Files page speaks the interface language |
 | `9b96ee5db` | Errors and crashes of an earlier version leave the detailed report (section 9) |
+| `8be12fcac`, `77a980b2b` | Two hurried tests ask a second time: for a title whose reason the new page had just cleared, and for a drop-down that a click did not open |
 
 ## 3. Owner decisions
 
@@ -394,7 +395,11 @@ Each result belongs to its revision. Builds and tests on the shared Mac go throu
 | `f730e81db` | The 14 classes that open a pop-up, a sheet or a drop-down, 151 tests | Passed |
 | `00b8c12ac` | Type check of the macOS app, its module and all test files; repository checks and SwiftLint | Passed |
 | `fce1cb32f` | The ten classes that read names of menus, started in Russian | 76 of 78 passed. Two of the Files page were in the language of the run before, fixed in `ee64364fc` |
+| `ee64364fc` | The whole gate on GitHub, macOS 27 | All six parts passed: macOS XCTest with the tests of real models, both probe parts, iPhone and iPad, repository checks, SwiftLint. 84.3 percent of the changed lines (1776 of 2107) are tested |
 | `9b96ee5db` | The queue of 0.7.1 with an error, a crash and a setup event, opened by the old and the new file in a small program; the probes `analytics_config` and `analytics_private_profile` | Without the fix the error and the crash stay, with it only the setup event does; the probes passed |
+| `8be12fcac` | The eight classes of analytics, the Files page and the events of the meetings page, 104 tests | Passed |
+| `77a980b2b` | Type check of the changed test file; project settings, mobile project, localization, skip policy, SwiftLint | Passed |
+| `77a980b2b` | Type check of the macOS app (750 files) without `DEBUG`, as a release build compiles it | Passed |
 
 The whole gate (macOS XCTest with the share of tested changed lines, probes, iPhone and iPad) runs on the pull request.
 
