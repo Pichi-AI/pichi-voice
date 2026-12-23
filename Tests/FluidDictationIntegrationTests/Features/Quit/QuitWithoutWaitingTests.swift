@@ -44,6 +44,124 @@ final class QuitWithoutWaitingTests: XCTestCase {
         transport.release()
     }
 
+    /// The app ends a command after 30 seconds. Without the app nothing does.
+    func testACommandStillRunningIsEnded() async throws {
+        let root = try self.temporaryProfile(), profiles = PrivateProfileService()
+        let service = CommandModeService()
+        service.enableNotchOutput = false
+        profiles.register(service)
+        let marker = root.appendingPathComponent("process")
+        service.pendingCommand = .init(id: "synthetic", command: "echo $$ > '\(marker.path)'; exec sleep 25",
+                                       workingDirectory: root.path, purpose: nil)
+        let command = Task { await service.confirmAndExecute() }
+        var process: pid_t = 0
+        let isRunning = await self.waitUntil(10) {
+            process = (try? String(contentsOf: marker, encoding: .utf8)).flatMap { pid_t($0.dropLast()) } ?? 0
+            return process > 0
+        }
+        XCTAssertTrue(isRunning)
+        guard process > 0 else { return }
+        XCTAssertEqual(kill(process, 0), 0)
+
+        let quit = try self.quit(ending: profiles)
+        let didEnd = await self.waitUntil(6) { quit.result != nil }
+
+        XCTAssertTrue(didEnd)
+        XCTAssertEqual(quit.result, true)
+        let isGone = kill(process, 0) != 0
+        XCTAssertTrue(isGone, "The command must not go on without the app")
+        if !isGone { kill(process, SIGKILL) }
+        await command.value
+    }
+
+    /// The copies lie in a hidden folder beside the file the person asked for, so nobody would find them.
+    func testAnExportLeavesNoCopiesOfPrivateSoundBehind() async throws {
+        let root = try self.temporaryProfile(), profiles = PrivateProfileService()
+        let recording = root.appendingPathComponent("recording"), chosen = root.appendingPathComponent("chosen")
+        try FileManager.default.createDirectory(at: chosen, withIntermediateDirectories: true)
+        let session = try Self.recordedMeeting(in: recording)
+        let page = MeetingViewPrivateProjection()
+        profiles.register(page)
+        var hasEnded = false
+        page.run(isExport: true) { _ in
+            _ = try? await MeetingAudioExporter.export(of: session, from: recording, into: chosen, copyItem: { source, copy in
+                try FileManager.default.copyItem(at: source, to: copy)
+                // The next copy of a long meeting, until somebody ends it.
+                let deadline = Date().addingTimeInterval(15)
+                while !Task.isCancelled, Date() < deadline { usleep(10_000) }
+            })
+            hasEnded = true
+        }
+        let copies = { (try? FileManager.default.subpathsOfDirectory(atPath: chosen.path)) ?? [] }
+        let isCopying = await self.waitUntil(10) { copies().contains { $0.hasSuffix(".wav") } }
+        XCTAssertTrue(isCopying)
+
+        let quit = try self.quit(ending: profiles)
+        let didEnd = await self.waitUntil(6) { quit.result != nil }
+
+        XCTAssertTrue(didEnd)
+        XCTAssertEqual(quit.result, true)
+        XCTAssertEqual(copies(), [])
+        try await page.prepareForPrivateProfileTransition()
+        XCTAssertTrue(hasEnded)
+    }
+
+    func testAnAcceptedCorrectionIsStoredBeforeTheQuitEnds() async throws {
+        let root = try self.temporaryProfile(), profiles = PrivateProfileService()
+        SettingsStore.shared.dictionaryCorrectionArchiveEnabled = true
+        let saves = DictionaryCorrectionArchiveSaveCoordinator()
+        profiles.register(saves)
+        let recording = try XCTUnwrap(DictionaryCorrectionRecording(
+            model: "synthetic", rawTranscript: "one two", samples: [0, 0.25, -0.5, 0],
+            archiveAdmission: .capture(filePersistenceAllowed: true)
+        ))
+        let example = try XCTUnwrap(DictionaryCorrectionExample.make(
+            id: UUID(), recording: recording, before: "one two", after: "one three",
+            insertedRange: NSRange(location: 0, length: 7), heardWord: "two", correctedWord: "three"
+        ))
+        let folder = root.appendingPathComponent("examples"), archive = DictionaryCorrectionArchive(directory: folder)
+        let isAccepted = saves.accept(example, archive: { example in
+            // A slow disk. Not `Task.sleep`, which returns at once in a cancelled task.
+            await withCheckedContinuation { next in
+                DispatchQueue.global().asyncAfter(deadline: .now() + 1) { next.resume() }
+            }
+            try await archive.saveAccepted(example)
+        })
+        XCTAssertTrue(isAccepted)
+
+        let quit = try self.quit(ending: profiles)
+        let didEnd = await self.waitUntil(6) { quit.result != nil }
+
+        XCTAssertTrue(didEnd)
+        XCTAssertEqual(quit.result, true)
+        let stored = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        XCTAssertEqual(Set(stored), [example.id.uuidString, "README.txt"])
+        await saves.retireAndJoin()
+    }
+
+    /// A route keeps the sound it was sent in a temporary file and removes it when it ends.
+    func testARequestToTheLocalAPIEndsBeforeTheQuit() async throws {
+        let port = try LocalAPIRequestLifetimeTests.availableLoopbackPort()
+        let server = LocalAPIServer(), profiles = PrivateProfileService()
+        profiles.register(server)
+        self.addTeardownBlock { @MainActor in await server.stop().value }
+        server.start(configuration: .init(enabled: true, port: port))
+        try await LocalAPIRequestLifetimeTests.waitUntilAccepting(port: port)
+        // The body never comes, so the route is still running at the quit.
+        let client = try RawLoopbackConnection(port: port)
+        try client.send("POST /v1/postprocess HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\n"
+            + "Content-Type: application/json\r\nContent-Length: 11\r\n\r\n")
+        try await Task.sleep(for: .milliseconds(200))
+
+        let quit = try self.quit(ending: profiles)
+        let didEnd = await self.waitUntil(6) { quit.result != nil }
+
+        XCTAssertTrue(didEnd)
+        XCTAssertEqual(quit.result, true)
+        XCTAssertThrowsError(try RawLoopbackConnection(port: port), "The server must have ended with its routes")
+        withExtendedLifetime(client) {}
+    }
+
     func testAnOrdinaryQuitTakesLessThanASecond() async throws {
         let library = try self.library()
         let services = try AppServices.forQuitTests(asr: self.speechService(), meetings: library.coordinator,
@@ -97,7 +215,7 @@ final class QuitWithoutWaitingTests: XCTestCase {
         DebugLogger.shared.finishWriting()
 
         let lines = try self.log().dropFirst(before).split(separator: "\n").filter { $0.contains("Quit step") }
-        for name in ["speech model", "meetings", "cloud queue", "clipboard", "saves", "local AI"] {
+        for name in ["speech model", "meetings", "cloud queue", "clipboard", "saves", "outside work", "local AI"] {
             XCTAssertEqual(lines.filter { $0.wholeMatch(of: self.line(name, "took")) != nil }.count, 1, name)
         }
         XCTAssertEqual(lines.filter { $0.wholeMatch(of: self.line("account", "is still running after")) != nil }.count, 1)
@@ -296,6 +414,64 @@ final class QuitWithoutWaitingTests: XCTestCase {
     private func quit(during file: FileWork) throws -> Quit {
         let account = try self.account(StuckTransport(isOpen: true))
         return Quit(AppServices.forQuitTests(asr: file.asr, meetings: nil, account: account, files: file.service))
+    }
+
+    /// The quit of an app where only the participants of this profile service have something to end.
+    private func quit(ending profiles: PrivateProfileService) throws -> Quit {
+        try Quit(AppServices.forQuitTests(asr: self.speechService(), meetings: nil,
+                                          account: self.account(StuckTransport(isOpen: true)), profiles: profiles))
+    }
+
+    /// A profile of its own, so that no chat, setting or marker reaches the profile of the test host.
+    private func temporaryProfile() throws -> URL {
+        let original = PrivateProfileStorage.current
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("QuitWithoutWaitingTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let profile = PrivateProfileSnapshot(id: "quit-test-\(UUID().uuidString)", context: nil, generation: UUID(),
+                                             rootDirectory: root, legacyRootDirectory: root, isReadable: true)
+        PrivateProfileStorage.select(profile)
+        SettingsStore.shared.selectedSpeechModel = .whisperTiny
+        self.addTeardownBlock { @MainActor in
+            PrivateProfileStorage.select(original)
+            UserDefaults().removePersistentDomain(forName: AppBrand.storageNamespace + ".private-profile." + profile.id)
+            try? FileManager.default.removeItem(at: root)
+        }
+        return root
+    }
+
+    private static func meeting() -> MeetingSession {
+        MeetingSession(
+            configuration: MeetingCaptureConfiguration(
+                mode: .inRoom, title: "Synthetic meeting", microphone: .init(captureDeviceID: "mic-1", displayName: "Mic")
+            ),
+            startedAt: Date(timeIntervalSinceNow: -60),
+            timebase: MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1,
+                                              firstPresentationTime: nil)
+        )
+    }
+
+    private static func recordedMeeting(in directory: URL) throws -> MeetingSession {
+        var session = self.meeting()
+        session.state = .completed
+        session.audioTracks = [try self.recordedTrack(in: directory)]
+        return session
+    }
+
+    /// One second of sound, saved the way a recording saves it.
+    private static func recordedTrack(in directory: URL) throws -> MeetingAudioTrack {
+        let chunk = MeetingAudioChunk(
+            id: UUID(), sequence: 0, relativeFilePath: "tracks/microphone/chunk_0.wav",
+            presentationStart: MeetingMediaTime(value: 0, timescale: 1000),
+            presentationEnd: MeetingMediaTime(value: 1000, timescale: 1000),
+            discontinuities: [], sha256: "synthetic", byteCount: 128, finalizationState: .finalized
+        )
+        let file = chunk.fileURL(relativeTo: directory)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try self.writeSecond(to: file)
+        var track = SlowCapture().track
+        track.chunks = [chunk]
+        return track
     }
 
     private static func writeSecond(to url: URL) throws {

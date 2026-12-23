@@ -1619,7 +1619,7 @@ struct MeetingTranscriptionView: View {
         guard panel.runModal() == .OK, self.privateState.accepts(projection), let destinationFolder = panel.url else { return }
 
         self.privateState.actionErrorMessage = nil
-        self.privateState.run { stamp in
+        self.privateState.run(isExport: true) { stamp in
             do {
                 // Reload fresh: the passed-in session may predate a since-completed audio deletion.
                 let loaded = try await MeetingSessionStore.shared.loadExistingSource(id: session.id,

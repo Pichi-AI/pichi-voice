@@ -12,6 +12,12 @@ import Foundation
     func saveBeforePrivateProfileTransition() async
 }
 
+/// A participant whose work reaches outside the process: a running command, or a folder with copies of private sound.
+/// Everything else ends with the process, so a quit asks only these. They cancel that work and wait until it is gone.
+@MainActor protocol PrivateProfileOutsideWork: PrivateProfileTransitionParticipant {
+    func endOutsideWork() async
+}
+
 /// N1's single composition-owned local-data participant. This service stores no auth credentials.
 @MainActor final class PrivateProfileService: ObservableObject, AccountSessionLifecycle {
     static let shared = PrivateProfileService()
@@ -184,6 +190,13 @@ import Foundation
         PrivateProfileStorage.closeAdmission()
         try? persistHiddenMarker(generation: generation)
         await joinPrivateWrites()
+    }
+
+    /// Side by side, so an owner that does not answer keeps no other from cleaning up.
+    func endOutsideWorkBeforeQuit() async {
+        let owners = participants.compactMap { $0.value as? any PrivateProfileOutsideWork }
+        let ending = owners.map { owner in Task { await owner.endOutsideWork() } }
+        for task in ending { await task.value }
     }
 
     /// Edits typed just before the switch belong to the outgoing profile. A cleanup retry after a

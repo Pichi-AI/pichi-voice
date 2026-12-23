@@ -855,6 +855,8 @@ final class AppServices: ObservableObject {
             // A dictation nobody has read yet lies on the clipboard. What the person had copied exists only in memory.
             Task { await QuitStep.run("clipboard") { try? await self.pasteDelivery.prepareForPrivateProfileTransition() } },
             Task { await QuitStep.run("saves", self.finishSavesBeforeQuit) },
+            // A command in the terminal, or copies of private sound in a folder, would outlive the app.
+            Task { await QuitStep.run("outside work") { await self.privateProfiles.endOutsideWorkBeforeQuit() } },
             Task { await QuitStep.run("local AI") {
                 await self.privateAIStartupWarmup?.value
                 await self._localAIModelResidency?.shutdown()
@@ -878,6 +880,7 @@ final class AppServices: ObservableObject {
     /// Quitting ends the services for good, so a quit test closes its own set of them, never the shared one.
     static func forQuitTests(asr: ASRService, meetings: MeetingSessionCoordinator?, account: AccountSessionService,
                              files: FileTranscriptionService? = nil, pasteDelivery: PasteDeliveryCoordinator? = nil,
+                             profiles: PrivateProfileService? = nil,
                              finishSaves: @escaping @MainActor () async -> Void = {}) -> AppServices {
         let services = AppServices()
         services._asr = asr
@@ -885,6 +888,7 @@ final class AppServices: ObservableObject {
         services.accountSession = account
         services._fileTranscriptionService = files
         if let pasteDelivery { services.pasteDelivery = pasteDelivery }
+        services.privateProfiles = profiles ?? PrivateProfileService()
         services.finishSavesBeforeQuit = finishSaves
         return services
     }
