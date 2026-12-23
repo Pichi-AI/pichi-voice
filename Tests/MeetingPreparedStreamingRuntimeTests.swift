@@ -1475,6 +1475,8 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
         func run(recordEarly: Bool = false, slowDownstream: Bool = false,
                  futurePCMWait: Bool = false, pending: Int = 0) async throws -> (calls: [String], text: [String]) {
             let recorder = Recorder(), prepared = make(recorder)
+            // Judged over half a second, the delays below weigh as much as seconds of work do in a recording.
+            prepared.pacing = MeetingPCMPreviewPacing(judgedAudioSeconds: 0.5)
             let controller = try await MeetingStreamingPCMController.prepare { body in
                 do { try await body(prepared) } catch { await prepared.cleanup(); throw error }
                 await prepared.cleanup()

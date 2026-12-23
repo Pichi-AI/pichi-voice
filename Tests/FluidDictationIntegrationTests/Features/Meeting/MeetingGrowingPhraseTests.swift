@@ -1,0 +1,618 @@
+import AVFoundation
+import CoreMedia
+@testable import FluidVoice_Debug
+import Foundation
+import XCTest
+
+/// Drafts of a long phrase hear only its end. The words around every seam, the order of the last
+/// words and the finished text are checked against a recognizer with a known script.
+@MainActor
+final class MeetingGrowingPhraseTests: XCTestCase {
+    private static let twoSentences = "раз два три четыре пять шесть семь восемь. Девять десять одиннадцать двенадцать "
+        + "тринадцать четырнадцать"
+
+    // MARK: - How often a phrase is recognized
+
+    func testAReadingAppGetsNewWordsSoonerButNeverWithoutARestForTheDevice() async throws {
+        var phrase = MeetingGrowingPhrase()
+        XCTAssertEqual(phrase.samplesBeforeNextPass(.wholePhrase), 48_000)
+        XCTAssertEqual(phrase.samplesBeforeNextPass(.screen), 48_000)
+        XCTAssertEqual(phrase.samplesBeforeNextPass(.reader), 12_000)
+
+        let script = Script("раз два три четыре пять шесть", secondsPerWord: 0.5)
+        script.secondsPerSpokenSecond = 0.3
+        _ = try await script.pass(over: 3, of: &phrase, policy: .reader)
+        XCTAssertEqual(phrase.samplesBeforeNextPass(.reader), Int(2 * 0.9 * 16_000), "Twice the time of the last pass")
+        script.secondsPerSpokenSecond = 1
+        _ = try await script.pass(over: 3, of: &phrase, policy: .reader)
+        XCTAssertEqual(phrase.samplesBeforeNextPass(.reader), 48_000, "A slow device never waits longer than before")
+    }
+
+    func testAHotDeviceStopsHurrying() {
+        for state in [ProcessInfo.ThermalState.nominal, .fair] {
+            XCTAssertEqual(MeetingGrowingPhrasePolicy.forDevice(isRead: true, thermalState: state), .reader)
+            XCTAssertEqual(MeetingGrowingPhrasePolicy.forDevice(isRead: false, thermalState: state), .screen)
+        }
+        for state in [ProcessInfo.ThermalState.serious, .critical] {
+            XCTAssertEqual(MeetingGrowingPhrasePolicy.forDevice(isRead: true, thermalState: state), .screen)
+        }
+    }
+
+    func testAReaderIsPresentForHalfAMinuteAfterItsLastSign() {
+        let audience = MeetingLiveTextAudience()
+        XCTAssertFalse(audience.isPresent(now: 100))
+        audience.isReading(now: 100)
+        XCTAssertTrue(audience.isPresent(now: 100))
+        XCTAssertTrue(audience.isPresent(now: 129))
+        XCTAssertFalse(audience.isPresent(now: 130))
+        audience.isReading(now: 131)
+        XCTAssertTrue(audience.isPresent(now: 140))
+    }
+
+    func testDraftsGoOnInTheBackgroundOnlyForAReader() async {
+        let audience = MeetingLiveTextAudience()
+        for isOnScreen in [true, false] {
+            let wanted = await audience.wantsDrafts(now: 100) { isOnScreen }
+            XCTAssertEqual(wanted, isOnScreen)
+        }
+        audience.isReading(now: 100)
+        let forReader = await audience.wantsDrafts(now: 101) { XCTFail("A reader needs no screen"); return false }
+        XCTAssertTrue(forReader)
+        let afterReader = await audience.wantsDrafts(now: 130) { false }
+        XCTAssertFalse(afterReader)
+    }
+
+    // MARK: - What a draft hears
+
+    func testAQuickDeviceAlwaysHearsTheWholePhrase() async throws {
+        let script = Script("раз два три четыре пять шесть семь восемь девять десять", secondsPerWord: 1)
+        script.secondsPerSpokenSecond = 0.03
+        var phrase = MeetingGrowingPhrase()
+        for seconds in [4.0, 7, 10] {
+            let text = try await script.pass(over: seconds, of: &phrase, policy: .reader)
+            XCTAssertEqual(text, script.text(until: seconds))
+        }
+        XCTAssertEqual(script.heardSeconds, [4, 7, 10])
+        XCTAssertEqual(phrase.heardFrom, 0)
+    }
+
+    func testAWholePhrasePolicyNeverHearsOnlyTheEnd() async throws {
+        let script = Script(Self.twoSentences, secondsPerWord: 1)
+        var phrase = MeetingGrowingPhrase()
+        for seconds in [4.0, 7, 10, 13] { _ = try await script.pass(over: seconds, of: &phrase, policy: .wholePhrase) }
+        let text = try await script.pass(over: 14, of: &phrase, policy: .wholePhrase, isFinal: true)
+        XCTAssertEqual(script.heardSeconds, [4, 7, 10, 13, 14])
+        XCTAssertEqual(text, script.text(until: 14))
+    }
+
+    func testDraftsOfALongPhraseHearOnlyItsEndAndKeepEveryWordOnce() async throws {
+        let script = Script("Сегодня мы говорим про эффективность, безопасность и дозировку. Потом про цену и про то, "
+            + "как часто пациенты забывают принять таблетку утром", secondsPerWord: 0.8)
+        var phrase = MeetingGrowingPhrase()
+        for seconds in stride(from: 4.0, through: 16, by: 1) {
+            let pass = try await script.pass(over: seconds, of: &phrase, policy: .reader)
+            XCTAssertEqual(pass, script.text(until: seconds), "after \(seconds) s")
+        }
+        XCTAssertEqual(script.heardSeconds.first, 4)
+        XCTAssertTrue(script.heardSeconds.dropFirst().allSatisfy { $0 <= 4 }, "three seconds of known speech and one new: \(script.heardSeconds)")
+        XCTAssertGreaterThan(phrase.heardFrom, 12 * 16_000)
+    }
+
+    func testAWordCutByTheStartOfADraftKeepsItsKnownForm() async throws {
+        // No pause anywhere: the draft must begin inside a word, which the recognizer mishears.
+        let script = Script("параллелепипедами неэффективность противопоказания взаимодействия", secondsPerWord: 1.6, gap: 0)
+        script.speech.mishearsCutWords = true
+        var phrase = MeetingGrowingPhrase()
+        _ = try await script.pass(over: 4.8, of: &phrase, policy: .reader)
+        let text = try await script.pass(over: 6.4, of: &phrase, policy: .reader)
+        XCTAssertGreaterThan(phrase.heardFrom, 0)
+        XCTAssertEqual(text, "параллелепипедами неэффективность противопоказания взаимодействия")
+    }
+
+    func testTimesOfJoinedWordsCountFromTheBeginningOfThePhrase() async throws {
+        let script = Script("раз два три четыре пять шесть семь восемь", secondsPerWord: 1)
+        var phrase = MeetingGrowingPhrase()
+        _ = try await script.words(over: 5, of: &phrase, policy: .reader)
+        let words = try await script.words(over: 8, of: &phrase, policy: .reader)
+        XCTAssertEqual(words.map(\.text), ["раз", "два", "три", "четыре", "пять", "шесть", "семь", "восемь"])
+        for (index, word) in words.enumerated() {
+            XCTAssertEqual(word.start, Double(index), accuracy: 0.001)
+            XCTAssertEqual(word.end, Double(index) + 0.8, accuracy: 0.001)
+        }
+        XCTAssertEqual(words.first?.timingProvenance?.sourceWindowID, "script")
+        let scoped = try XCTUnwrap(words.last?.timingProvenance?.sourceWindowID)
+        XCTAssertTrue(scoped.hasPrefix("from:") && scoped.hasSuffix("/script"), "two passes must not claim the same native word: \(scoped)")
+    }
+
+    func testADraftThatHearsNothingKeepsTheKnownText() async throws {
+        let script = Script("раз два три четыре пять шесть", secondsPerWord: 1)
+        var phrase = MeetingGrowingPhrase()
+        _ = try await script.pass(over: 5, of: &phrase, policy: .reader)
+        script.speech.isDeaf = true
+        let text = try await script.pass(over: 6, of: &phrase, policy: .reader)
+        XCTAssertGreaterThan(phrase.heardFrom, 0)
+        XCTAssertEqual(text, "раз два три четыре пять")
+    }
+
+    func testTextsWithoutACommonWordMeetAtTheQuietPlace() async throws {
+        let script = Script("раз два три четыре пять шесть", secondsPerWord: 1)
+        var phrase = MeetingGrowingPhrase()
+        _ = try await script.pass(over: 5, of: &phrase, policy: .reader)
+        script.speech.hears = ["четыре": "сорок", "пять": "опять", "шесть": "шерсть"]
+        let text = try await script.pass(over: 6, of: &phrase, policy: .reader)
+        XCTAssertTrue((44_800...48_000).contains(phrase.heardFrom), "the pause after the third word: \(phrase.heardFrom)")
+        XCTAssertEqual(text, "раз два три сорок опять шерсть")
+    }
+
+    func testTheSameWordSaidQuicklyIsNeitherDoubledNorLost() async throws {
+        for period in [0.2, 0.25, 0.28] {
+            let script = Script(Array(repeating: "да", count: Int(10 / period)).joined(separator: " "), secondsPerWord: period, gap: 0.05)
+            var phrase = MeetingGrowingPhrase()
+            for seconds in stride(from: 4.0, through: 9, by: 1) {
+                let text = try await script.pass(over: seconds, of: &phrase, policy: .reader)
+                XCTAssertEqual(text, script.text(until: seconds), "every \(period) s, after \(seconds) s")
+            }
+            XCTAssertGreaterThan(phrase.heardFrom, 0)
+        }
+    }
+
+    func testAProviderWhoseWordsDoNotSpellItsTextIsNeverJoined() async throws {
+        let script = Script(Self.twoSentences, secondsPerWord: 1)
+        script.speech.textHasNoSpaces = true
+        var phrase = MeetingGrowingPhrase()
+        for seconds in [4.0, 7, 10, 13] { _ = try await script.pass(over: seconds, of: &phrase, policy: .reader) }
+        XCTAssertEqual(script.heardSeconds, [4, 7, 10, 13])
+    }
+
+    // MARK: - Finished sentences
+
+    func testAFinishedSentenceIsNotHeardAgain() async throws {
+        let script = Script(Self.twoSentences, secondsPerWord: 1)
+        var phrase = MeetingGrowingPhrase(), drafts: [String] = []
+        for seconds in stride(from: 4.0, through: 12, by: 1) {
+            let text = try await script.pass(over: seconds, of: &phrase, policy: .reader)
+            XCTAssertEqual(text, script.text(until: seconds), "after \(seconds) s")
+        }
+        XCTAssertEqual(script.heardSeconds.filter { $0 > 4 }, [11], "once from its beginning, two seconds after its end")
+        let text = try await script.pass(over: 14, of: &phrase, policy: .reader, isFinal: true) { drafts.append($0) }
+        XCTAssertEqual(text, script.text(until: 14))
+        XCTAssertEqual(drafts, [script.text(until: 14)], "a draft contains the finished sentence as well")
+        let last = try XCTUnwrap(script.heardSeconds.last)
+        XCTAssertTrue((10.1...11.2).contains(last), "the second sentence and four or five seconds before it: \(last)")
+        XCTAssertFalse(phrase.isDrafted)
+    }
+
+    func testAFinishedSentenceHasNoMistakesOfDraftsAndDoesNotChangeLater() async throws {
+        let script = Script(Self.twoSentences, secondsPerWord: 1)
+        var phrase = MeetingGrowingPhrase()
+        script.speech.hears = ["семь": "семья"]
+        for seconds in stride(from: 4.0, through: 10, by: 1) { _ = try await script.pass(over: seconds, of: &phrase, policy: .reader) }
+        script.speech.hears = [:]
+        _ = try await script.pass(over: 11, of: &phrase, policy: .reader)
+        // The last pass hears these two words once more, only to understand the next ones.
+        script.speech.hears = ["семь": "семью", "восемь.": "восьмой", "десять": "десятка"]
+        let text = try await script.pass(over: 14, of: &phrase, policy: .reader, isFinal: true)
+        XCTAssertEqual(text, script.text(until: 14).replacingOccurrences(of: "десять", with: "десятка"))
+    }
+
+    func testAShortSentenceOrOneWithoutSpeechAfterItIsNotFinished() async throws {
+        for (words, length) in [("раз два три четыре. Пять шесть семь восемь девять десять", 10.0), (Self.twoSentences, 9)] {
+            let script = Script(words, secondsPerWord: 1)
+            var phrase = MeetingGrowingPhrase()
+            for seconds in stride(from: 4.0, to: length, by: 1) { _ = try await script.pass(over: seconds, of: &phrase, policy: .reader) }
+            let text = try await script.pass(over: length, of: &phrase, policy: .reader, isFinal: true)
+            XCTAssertEqual(text, script.text(until: length))
+            XCTAssertEqual(script.heardSeconds.last, length, words)
+        }
+    }
+
+    func testNewWordsDoNotWaitForTheLongPassOverAFinishedSentence() async throws {
+        let script = Script(Self.twoSentences, secondsPerWord: 1)
+        var phrase = MeetingGrowingPhrase()
+        for seconds in stride(from: 4.0, through: 10, by: 1) { _ = try await script.pass(over: seconds, of: &phrase, policy: .reader) }
+        let usual = phrase.samplesBeforeNextPass(.reader)
+        _ = try await script.pass(over: 11, of: &phrase, policy: .reader)
+        XCTAssertEqual(phrase.lastPassSeconds, 2.2, accuracy: 0.001)
+        XCTAssertEqual(phrase.samplesBeforeNextPass(.reader), usual)
+    }
+
+    func testWordsAfterAFinishedSentenceKeepTheirTimesAndIdentities() async throws {
+        let script = Script(Self.twoSentences, secondsPerWord: 1)
+        var phrase = MeetingGrowingPhrase()
+        for seconds in stride(from: 4.0, through: 13, by: 1) { _ = try await script.pass(over: seconds, of: &phrase, policy: .reader) }
+        let words = try await script.words(over: 14, of: &phrase, policy: .reader, isFinal: true)
+        XCTAssertEqual(words.count, 14)
+        for (index, word) in words.enumerated() {
+            XCTAssertEqual(word.start, Double(index), accuracy: 0.001)
+            XCTAssertEqual(word.end, Double(index) + 0.8, accuracy: 0.001)
+        }
+        let identities = Set(words.map { "\($0.timingProvenance?.sourceWindowID ?? "")#\($0.timingProvenance?.sourceWordIndex ?? -1)" })
+        XCTAssertEqual(identities.count, words.count)
+        XCTAssertEqual(Set(words.compactMap(\.timingProvenance?.sourceWindowID)).count, 2, "one pass for each sentence")
+    }
+
+    func testAPartWithoutUsableWordsIsHeardOnceMoreInTheWholePhrase() async throws {
+        // Whisper and Parakeet return a text without word times when one time is invalid, and
+        // Whisper returns nothing at all for a text that it does not trust.
+        for part in [Speech.Part.withoutTimes, .silent] {
+            let script = Script(Self.twoSentences, secondsPerWord: 1)
+            var phrase = MeetingGrowingPhrase(), drafts: [String] = []
+            for seconds in stride(from: 4.0, through: 12, by: 1) { _ = try await script.pass(over: seconds, of: &phrase, policy: .reader) }
+            script.speech.part = part
+            let text = try await script.pass(over: 14, of: &phrase, policy: .reader, isFinal: true) { drafts.append($0) }
+            XCTAssertEqual(text, script.text(until: 14), "\(part): no word may be lost after a finished sentence")
+            XCTAssertEqual(script.heardSeconds.last, 14)
+            XCTAssertEqual(script.heardSeconds.filter { $0 == 14 }.count, 1, "the whole phrase is heard once: \(script.heardSeconds)")
+        }
+    }
+
+    func testAShortWordRightAfterAFinishedSentenceIsNeitherLostNorDoubled() async throws {
+        // Quick talk without a pause between two sentences, and a pass that hears its words a little
+        // earlier or later than the pass before: the quiet place alone would cut a word.
+        let words = (1...28).map { "слово\($0)" } + ["конец.", "И"] + (1...16).map { "дальше\($0)" }
+        for shift in [-0.25, -0.15, 0, 0.15, 0.25] {
+            let script = Script(words.joined(separator: " "), secondsPerWord: 0.3, gap: 0.04)
+            var phrase = MeetingGrowingPhrase()
+            for seconds in stride(from: 4.0, through: 13, by: 1) { _ = try await script.pass(over: seconds, of: &phrase, policy: .reader) }
+            script.speech.part = .shifted(shift)
+            let text = try await script.pass(over: 14, of: &phrase, policy: .reader, isFinal: true)
+            XCTAssertEqual(text, script.text(until: 14), "words move by \(shift) s")
+            XCTAssertLessThan(try XCTUnwrap(script.heardSeconds.last), 14, "the finished sentence is not heard again")
+        }
+    }
+
+    func testAPartThatMissesTheWordsAfterAFinishedSentenceIsHeardOnceMoreInTheWholePhrase() async throws {
+        let script = Script(Self.twoSentences, secondsPerWord: 1)
+        var phrase = MeetingGrowingPhrase()
+        for seconds in stride(from: 4.0, through: 13, by: 1) { _ = try await script.pass(over: seconds, of: &phrase, policy: .reader) }
+        script.speech.part = .until(8)
+        let text = try await script.pass(over: 13.5, of: &phrase, policy: .reader, isFinal: true)
+        XCTAssertEqual(text, script.text(until: 13.5), "words that were already shown do not disappear")
+        XCTAssertEqual(script.heardSeconds.last, 13.5)
+    }
+
+    func testADraftWithoutWordTimesEndsTheDraftsOfThisPhrase() async throws {
+        let script = Script(Self.twoSentences, secondsPerWord: 1)
+        var phrase = MeetingGrowingPhrase()
+        for seconds in stride(from: 4.0, through: 11, by: 1) { _ = try await script.pass(over: seconds, of: &phrase, policy: .reader) }
+        script.speech.part = .withoutTimes
+        for seconds in [12.0, 13] {
+            let text = try await script.pass(over: seconds, of: &phrase, policy: .reader)
+            XCTAssertEqual(text, script.text(until: seconds))
+            XCTAssertEqual(script.heardSeconds.last, seconds)
+        }
+        XCTAssertFalse(phrase.isDrafted)
+    }
+
+    // MARK: - The finished phrase
+
+    func testTheFinishedPhraseIsHeardWholeAndItsLastWordsComeFirst() async throws {
+        let script = Script("раз два три четыре пять шесть семь восемь", secondsPerWord: 1)
+        var phrase = MeetingGrowingPhrase(), drafts: [String] = []
+        _ = try await script.pass(over: 6, of: &phrase, policy: .reader)
+        let text = try await script.pass(over: 8, of: &phrase, policy: .reader, isFinal: true) { drafts.append($0) }
+        XCTAssertEqual(drafts, ["раз два три четыре пять шесть семь восемь"])
+        XCTAssertEqual(text, "раз два три четыре пять шесть семь восемь")
+        XCTAssertEqual(script.heardSeconds.count, 3)
+        XCTAssertLessThan(script.heardSeconds[1], 6, "the last words do not wait for the whole phrase")
+        XCTAssertEqual(script.heardSeconds[2], 8)
+        XCTAssertEqual(phrase.heardFrom, 0)
+    }
+
+    func testTheFinishedPhraseHasNoExtraDraftAfterOnlyAPause() async throws {
+        let script = Script("раз два три четыре пять шесть", secondsPerWord: 1)
+        var phrase = MeetingGrowingPhrase(), drafts = 0
+        _ = try await script.pass(over: 6, of: &phrase, policy: .reader)
+        _ = try await script.pass(over: 6.768, of: &phrase, policy: .reader, isFinal: true) { _ in drafts += 1 }
+        XCTAssertEqual(drafts, 0)
+        XCTAssertEqual(script.heardSeconds, [6, 6.768])
+    }
+
+    func testMistakesOfDraftsDoNotReachTheFinishedPhrase() async throws {
+        let script = Script("раз два три четыре пять шесть семь восемь девять десять", secondsPerWord: 1)
+        var phrase = MeetingGrowingPhrase()
+        _ = try await script.pass(over: 5, of: &phrase, policy: .reader)
+        script.speech.hears = ["шесть": "шерсть", "семь": "семья"]
+        let draft = try await script.pass(over: 7, of: &phrase, policy: .reader)
+        XCTAssertTrue(draft.contains("шерсть семья"), draft)
+        script.speech.hears = [:]
+        let text = try await script.pass(over: 10, of: &phrase, policy: .reader, isFinal: true)
+        XCTAssertEqual(text, script.text(until: 10))
+    }
+
+    // MARK: - The recognition loop
+
+    func testTheLoopPublishesJoinedDraftsAndSavesTheWholePass() async throws {
+        let recognizer = SlowRecognizer(Speech("раз два три четыре пять шесть семь восемь", secondsPerWord: 1, gap: 0.2))
+        let result = try await self.recognize(seconds: [4, 2, 2], with: recognizer)
+        XCTAssertEqual(result.saved, ["раз два три четыре пять шесть семь восемь"])
+        let heard = await recognizer.heardSeconds
+        XCTAssertEqual(heard.count, 4)
+        XCTAssertEqual(heard.first, 4)
+        XCTAssertEqual(heard.last, 8, "the saved text comes from the whole phrase")
+        XCTAssertTrue(heard.dropFirst().dropLast().allSatisfy { $0 < 5 }, "drafts hear only the end: \(heard)")
+        XCTAssertTrue(result.previews.contains("раз два три четыре пять шесть"), "\(result.previews)")
+    }
+
+    func testTheLoopHearsTheWholePhraseEvenWhenTheLastDraftCoveredAllOfIt() async throws {
+        let recognizer = SlowRecognizer(Speech("раз два три четыре пять шесть", secondsPerWord: 1, gap: 0.2))
+        // Everything was heard by the last draft, then the recording ends without new speech.
+        let result = try await self.recognize(seconds: [4, 2], with: recognizer)
+        let heard = await recognizer.heardSeconds
+        XCTAssertEqual(heard.count, 3)
+        XCTAssertEqual(heard.first, 4)
+        XCTAssertLessThan(try XCTUnwrap(heard.dropFirst().first), 5)
+        XCTAssertEqual(heard.last, 6)
+        XCTAssertEqual(result.saved, ["раз два три четыре пять шесть"])
+    }
+
+    func testTheLoopSavesFinishedSentencesWithTheWordsAfterThem() async throws {
+        let recognizer = SlowRecognizer(Speech(Self.twoSentences, secondsPerWord: 1, gap: 0.2))
+        let result = try await self.recognize(seconds: [4, 2, 2, 2, 1, 1], with: recognizer)
+        let heard = await recognizer.heardSeconds
+        XCTAssertEqual(heard.count, 7, "\(heard)")
+        XCTAssertEqual(heard.firstIndex(of: 11), 4, "the first sentence is over")
+        XCTAssertLessThan(try XCTUnwrap(heard.last), 10, "its beginning is not heard again at the end")
+        XCTAssertEqual(result.saved, ["раз два три четыре пять шесть семь восемь. Девять десять одиннадцать двенадцать"])
+        XCTAssertEqual(result.coveredFrames, [192_000])
+    }
+
+    func testTextThatOnlyDraftsHeardIsNotSaved() async throws {
+        // Everything longer than five seconds is refused: the last pass over the whole phrase too.
+        let recognizer = SlowRecognizer(Speech("раз два три четыре пять шесть семь восемь", secondsPerWord: 1, gap: 0.2), longestPassWithSpeech: 5)
+        let result = try await self.recognize(seconds: [4, 2, 2], with: recognizer)
+        XCTAssertTrue(result.previews.contains("раз два три четыре пять шесть семь восемь"), "\(result.previews)")
+        XCTAssertEqual(result.saved.last, "раз два три четыре", "the last text that comes from a pass over the whole phrase")
+        XCTAssertEqual(result.coveredFrames, [64_000], "the rest is marked as not heard")
+    }
+
+    func testTheLastWordsOfALongPhraseAreShownBeforeItsWholePass() async throws {
+        // The whole phrase of 5.5 s is refused, so its text can only come from the draft before it.
+        // A pass that takes 0.7 s for 4 s of speech is slow enough for that draft.
+        let recognizer = SlowRecognizer(Speech("раз два три четыре пять", secondsPerWord: 1, gap: 0.2),
+            policy: .init(wait: 2...2, rest: 0, hearsOnlyTheEnd: true), longestPassWithSpeech: 5, passMilliseconds: 700)
+        let result = try await self.recognize(seconds: [4, 1.5], with: recognizer, waitsForLast: false)
+        let heard = await recognizer.heardSeconds
+        XCTAssertEqual(heard.count, 3, "\(heard)")
+        XCTAssertEqual(heard.last, 5.5)
+        XCTAssertTrue(result.previews.contains("раз два три четыре пять"), "\(result.previews)")
+        XCTAssertEqual(result.saved.last, "раз два три четыре")
+    }
+
+    func testDraftsThatRestForTheirOwnCostDoNotCountAsWorkOfThePhrase() async throws {
+        // Every pass takes ten seconds of this clock. Work that is counted switches drafts off.
+        for (rest, counted) in [(2.0, 10.0), (0, 30)] {
+            let clock = Clock()
+            let recognizer = SlowRecognizer(Speech("раз два три четыре", secondsPerWord: 1, gap: 0.2),
+                policy: .init(wait: 1...1, rest: rest, hearsOnlyTheEnd: false), clock: clock)
+            let timing = MeetingPCMWindowComputeTiming(now: { clock.now })
+            _ = try await self.recognize(seconds: [1, 1.5, 0.5], with: recognizer, timing: timing, waitsForLast: false)
+            XCTAssertEqual(timing.computeSeconds, counted, "rest \(rest)")
+        }
+    }
+
+    func testANoiseThatOnlyAQuickDraftHeardIsNotSaved() async throws {
+        // The first second sounds like a letter, the finished phrase has no speech.
+        let recognizer = SlowRecognizer(Speech("а", secondsPerWord: 1, gap: 0.2), policy: .reader, longestPassWithSpeech: 1)
+        let result = try await self.recognize(seconds: [1, 1.2], with: recognizer)
+        let heard = await recognizer.heardSeconds
+        XCTAssertEqual(heard, [1, 2.2])
+        XCTAssertEqual(result.previews.first, "а", "a reader sees the draft at once")
+        XCTAssertEqual(result.previews.last, "", "and the correction as well")
+        XCTAssertEqual(result.saved.filter { !$0.isEmpty }, [])
+        XCTAssertEqual(result.coveredFrames, [35_200], "the whole phrase counts as heard")
+    }
+
+    func testAnOrdinaryDraftStillStandsInForALastPassThatHearsNothing() async throws {
+        let recognizer = SlowRecognizer(Speech("раз два три", secondsPerWord: 1, gap: 0.2), policy: .reader, longestPassWithSpeech: 3)
+        let result = try await self.recognize(seconds: [3, 0.9], with: recognizer)
+        XCTAssertEqual(result.saved.last, "раз два три")
+        XCTAssertEqual(result.coveredFrames, [48_000], "the rest of the phrase stays marked as not heard")
+    }
+
+    func testALastDraftOfTheWholePhraseIsItsLastPass() async throws {
+        // Nothing new after the draft, so the phrase is not recognized again.
+        let recognizer = SlowRecognizer(Speech("раз", secondsPerWord: 1, gap: 0.2), policy: .reader, longestPassWithSpeech: 1)
+        let result = try await self.recognize(seconds: [1], with: recognizer)
+        let heard = await recognizer.heardSeconds
+        XCTAssertEqual(heard, [1])
+        XCTAssertEqual(result.saved.last, "раз")
+        XCTAssertEqual(result.coveredFrames, [16_000])
+    }
+
+    func testOnlyOneQuickDraftInThreeSecondsMayBeSaved() {
+        let reader = MeetingGrowingPhrasePolicy.reader
+        XCTAssertFalse(reader.mayBeSaved(draftOf: 47_999, after: 0))
+        XCTAssertTrue(reader.mayBeSaved(draftOf: 48_000, after: 0))
+        XCTAssertFalse(reader.mayBeSaved(draftOf: 90_000, after: 48_000))
+        XCTAssertTrue(reader.mayBeSaved(draftOf: 96_000, after: 48_000))
+        for policy in [MeetingGrowingPhrasePolicy.wholePhrase, .screen] {
+            XCTAssertTrue(policy.mayBeSaved(draftOf: 8_000, after: 0), "every draft counts without a reader, as before")
+        }
+    }
+
+    /// Real transport and loop; only the recognizer is a double. A capture packet holds up to four seconds.
+    private func recognize(
+        seconds: [Double], with recognizer: SlowRecognizer, timing: MeetingPCMWindowComputeTiming = .init(), waitsForLast: Bool = true
+    ) async throws -> (previews: [String], saved: [String], coveredFrames: [Int]) {
+        let runtime = MeetingParakeetNemotronRuntime(asrServiceProvider: { fatalError("No speech model in this test") },
+            modelLocator: NoSpeakerModel(), ownerVoiceProfileSnapshot: nil)
+        let previews = Texts(), saved = Texts(), covered = Texts(), track = UUID(), attempt = UUID()
+        let consumer = try MeetingProcessingPipeline.makeProgressiveMemoryAudioConsumer(
+            chunkSeconds: 20, initialPreviewSeconds: 0.5, previewIntervalSeconds: 0.5,
+            confidentlyNonSpeech: { _, _ in false }, pauseEndpointSilenceSeconds: 0.768,
+            recognize: { window, offset in
+                let epoch = MeetingAnalysisEpochID(trackID: track, ordinal: 0)
+                let result = try await runtime.recognizeProgressivePCMPhase(session: recognizer, window: window, offset: offset,
+                    epoch: epoch, attemptID: attempt, timing: timing, permitsIntermediateObservations: true,
+                    preview: { batch in await previews.add(batch.segments.map(\.text).joined(separator: " ")) })
+                let output = try XCTUnwrap(result.outputs.first)
+                await covered.add(String(output.sampleCount))
+                return try runtime.pcmSpeechObservation(output: output, epoch: epoch, offset: offset,
+                    duration: Double(output.sampleCount) / 16_000, attemptID: attempt)
+            },
+            checkpoint: { batch in await saved.add(batch.segments.map(\.text).joined(separator: " ")) },
+            failure: { XCTFail("\($0)") })
+        var start = 0
+        for (index, length) in seconds.enumerated() {
+            let frames = Int(length * 16_000)
+            await recognizer.speak(length)
+            XCTAssertTrue(consumer.enqueue(try self.packet(of: recognizer.speech, frames: frames, start: start)))
+            start += frames
+            // The next piece is spoken after the recognizer has heard this one.
+            for _ in 0..<400 where waitsForLast || index < seconds.count - 1 {
+                if await recognizer.heardSeconds.count > index { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        try await consumer.finish()
+        return (await previews.all, await saved.all, await covered.all.compactMap(Int.init))
+    }
+
+    private func packet(of speech: Speech, frames: Int, start: Int) throws -> CMSampleBuffer {
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false))
+        let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+        pcm.frameLength = AVAudioFrameCount(frames)
+        let data = try XCTUnwrap(pcm.floatChannelData?[0])
+        for (index, sample) in speech.samples(Double(start + frames) / 16_000)[start...].enumerated() { data[index] = sample }
+        return try MeetingCapturePCMConverter.sampleBuffer(buffer: pcm, presentationTime: CMTime(value: Int64(start), timescale: 16_000))
+    }
+}
+
+/// Speech with known words: what an ideal recognizer finds in any part of it.
+private nonisolated struct Speech: Sendable {
+    /// What the recognizer returns for a part that does not begin with the phrase.
+    enum Part: Equatable { case words, withoutTimes, silent, shifted(Double), until(Double) }
+
+    let words: [(text: String, start: Double, end: Double)]
+    let gap: Double
+    var part = Part.words
+    var hears: [String: String] = [:]
+    var mishearsCutWords = false
+    var isDeaf = false
+    var textHasNoSpaces = false
+
+    init(_ text: String, secondsPerWord: Double, gap: Double) {
+        self.gap = gap
+        self.words = text.split(separator: " ").enumerated().map { index, word in
+            (String(word), Double(index) * secondsPerWord, Double(index + 1) * secondsPerWord - gap)
+        }
+    }
+
+    /// Loud words and quiet gaps between them.
+    func samples(_ seconds: Double) -> [Float] {
+        var samples = [Float](repeating: 0.001, count: Int((seconds * 16_000).rounded()))
+        for word in self.words {
+            let first = Int(word.start * 16_000), last = min(samples.count, Int(word.end * 16_000))
+            for index in stride(from: first, to: last, by: 1) { samples[index] = 0.1 }
+        }
+        return samples
+    }
+
+    func recognized(from start: Double, until end: Double) -> MeetingGrowingPhrase.Pass {
+        guard !self.isDeaf, start < 0.001 || self.part != .silent else { return (.init(text: ""), []) }
+        var result: [ASRWordTiming] = [], end = end, shift = 0.0
+        if start >= 0.001 {
+            if case .until(let last) = self.part { end = min(end, last) }
+            if case .shifted(let seconds) = self.part { shift = seconds }
+        }
+        for (index, word) in self.words.enumerated() where word.end <= end + 0.001 && word.end > start + 0.05 {
+            let isCut = word.start < start - 0.001
+            if isCut, !self.mishearsCutWords { continue }
+            result.append(.init(text: isCut ? String(word.text.suffix(5)) : self.hears[word.text] ?? word.text,
+                                start: max(0, word.start - start + shift), end: max(0, word.end - start + shift),
+                                timingProvenance: .init(basis: .tokenEmission, sourceWindowID: "script", sourceWordIndex: index)))
+        }
+        let text = ASRTranscriptionResult(text: result.map(\.text).joined(separator: self.textHasNoSpaces ? "" : " "))
+        return (text, start >= 0.001 && self.part == .withoutTimes ? [] : result)
+    }
+}
+
+/// Speaks its text into a phrase and keeps the time that a device would need for it.
+@MainActor
+private final class Script {
+    var speech: Speech
+    var secondsPerSpokenSecond = 0.2
+    private(set) var heardSeconds: [Double] = []
+    private var clock = 0.0
+
+    init(_ text: String, secondsPerWord: Double, gap: Double = 0.2) {
+        self.speech = Speech(text, secondsPerWord: secondsPerWord, gap: gap)
+    }
+
+    func text(until seconds: Double) -> String {
+        self.speech.words.filter { $0.end <= seconds + 0.001 }.map(\.text).joined(separator: " ")
+    }
+
+    func words(over seconds: Double, of phrase: inout MeetingGrowingPhrase, policy: MeetingGrowingPhrasePolicy,
+               isFinal: Bool = false, draft: (String) -> Void = { _ in }) async throws -> [ASRWordTiming] {
+        try await self.recognize(seconds, of: &phrase, policy: policy, isFinal: isFinal, draft: draft).words
+    }
+
+    func pass(over seconds: Double, of phrase: inout MeetingGrowingPhrase, policy: MeetingGrowingPhrasePolicy,
+              isFinal: Bool = false, draft: (String) -> Void = { _ in }) async throws -> String {
+        try await self.recognize(seconds, of: &phrase, policy: policy, isFinal: isFinal, draft: draft).result.text
+    }
+
+    private func recognize(_ seconds: Double, of phrase: inout MeetingGrowingPhrase, policy: MeetingGrowingPhrasePolicy,
+                           isFinal: Bool, draft: (String) -> Void) async throws -> MeetingGrowingPhrase.Pass {
+        try await phrase.recognize(self.speech.samples(seconds), isFinal: isFinal, policy: policy, now: { self.clock },
+            draft: { draft($0.result.text) }, with: { samples in
+                let length = Double(samples.count) / 16_000
+                self.heardSeconds.append((length * 1_000).rounded() / 1_000)
+                self.clock += length * self.secondsPerSpokenSecond
+                return self.speech.recognized(from: seconds - length, until: seconds)
+            })
+    }
+}
+
+/// A recognizer that needs a while for every pass, as a slow device does for a long phrase.
+private actor SlowRecognizer: MeetingParakeetASRSession {
+    let speech: Speech
+    private let policy: MeetingGrowingPhrasePolicy
+    private let longestPassWithSpeech: Double
+    private let passMilliseconds: Int
+    private let clock: Clock?
+    private var spoken = 0.0
+    private(set) var heardSeconds: [Double] = []
+
+    init(_ speech: Speech, policy: MeetingGrowingPhrasePolicy = .init(wait: 1...1, rest: 0, hearsOnlyTheEnd: true),
+         longestPassWithSpeech: Double = .infinity, passMilliseconds: Int = 400, clock: Clock? = nil) {
+        self.speech = speech
+        self.policy = policy
+        self.longestPassWithSpeech = longestPassWithSpeech
+        self.passMilliseconds = passMilliseconds
+        self.clock = clock
+    }
+
+    func speak(_ seconds: Double) { self.spoken += seconds }
+
+    func growingPhrasePolicy() async -> MeetingGrowingPhrasePolicy { self.policy }
+
+    func transcribeWithTimings(_ samples: [Float]) async throws -> (result: ASRTranscriptionResult, words: [ASRWordTiming]) {
+        let length = Double(samples.count) / 16_000
+        if let clock { clock.advance(10) } else { try await Task.sleep(for: .milliseconds(self.passMilliseconds)) }
+        self.heardSeconds.append((length * 1_000).rounded() / 1_000)
+        guard length <= self.longestPassWithSpeech else { return (.init(text: ""), []) }
+        return self.speech.recognized(from: self.spoken - length, until: self.spoken)
+    }
+}
+
+private final nonisolated class Clock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var seconds = 0.0
+    var now: Double { self.lock.withLock { self.seconds } }
+    func advance(_ seconds: Double) { self.lock.withLock { self.seconds += seconds } }
+}
+
+private actor Texts {
+    private(set) var all: [String] = []
+    func add(_ text: String) { self.all.append(text) }
+}
+
+private nonisolated struct NoSpeakerModel: MeetingNemotronModelLocating {
+    func locate() throws -> MeetingNemotronModelArtifact { throw MeetingNemotronModelReadinessError.modelNotInstalled(path: "test") }
+    func recheck(_ artifact: MeetingNemotronModelArtifact) throws -> MeetingNemotronModelArtifact {
+        throw MeetingNemotronModelReadinessError.modelNotInstalled(path: "test")
+    }
+}

@@ -49,6 +49,50 @@ final class MobilePCMRuntimeCoverageTests: XCTestCase {
         }
     }
 
+    func testAnotherAppThatReadsTheTextGetsNewWordsWithinASecondInsteadOfThree() async throws {
+        for isRead in [false, true] {
+            let fixture = try self.makeNativePCMPreviewFixture()
+            addTeardownBlock { await MainActor.run { fixture.service.releaseExclusiveActivity(fixture.lease) } }
+            let text = "дозировка"
+            for count in stride(from: 4_000, through: 48_000, by: 4_000) {
+                fixture.provider.timedResponses[count] = (text, [.init(text: text, start: 0.1, end: 0.4)])
+            }
+            MeetingLiveTextAudience.shared.isReading(now: isRead ? ProcessInfo.processInfo.systemUptime : 0)
+            addTeardownBlock { MeetingLiveTextAudience.shared.isReading(now: 0) }
+            let attempt = UUID(), track = UUID()
+            try await fixture.runtime.preparePCMResources(attemptID: attempt, configuration: fixture.configuration)
+            let consumer = try MeetingProcessingPipeline.makeProgressiveMemoryAudioConsumer(
+                chunkSeconds: 20, initialPreviewSeconds: MeetingProcessingPipeline.pcmDeliverySeconds,
+                previewIntervalSeconds: MeetingProcessingPipeline.pcmDeliverySeconds,
+                confidentlyNonSpeech: { _, _ in false }, pauseEndpointSilenceSeconds: 0.768,
+                recognize: { window, offset in
+                    try await fixture.runtime.recognizePCM(window: window, offset: offset, trackID: track,
+                        attemptID: attempt, configuration: fixture.configuration, preview: { _ in })
+                }, checkpoint: { _ in }, failure: { _ in XCTFail("Drafts cannot interrupt capture") })
+            let due = isRead ? 12_000 : 48_000
+            for spoken in stride(from: 4_000, through: 48_000, by: 4_000) {
+                XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 4_000, start: Int64(spoken - 4_000))))
+                // The recognizer hears words that are due before the next ones are spoken, also on
+                // a busy machine. Elsewhere it only gets the time to begin too early.
+                for _ in 0..<(spoken % due == 0 ? 2_000 : 20) where fixture.provider.timedSampleCounts.last != spoken {
+                    try await Task.sleep(for: .milliseconds(5))
+                }
+            }
+            try await consumer.finish()
+            XCTAssertEqual(fixture.provider.timedSampleCounts, Array(stride(from: due, through: 48_000, by: due)))
+        }
+    }
+
+    func testSpeakersOfOneMicrophoneAreFoundBesideTheRecognizer() {
+        let model = IdleSpeakerModel()
+        XCTAssertTrue(MeetingDiarizerBesideRecognition.placed(model, sharesInference: false) is MeetingDiarizerBesideRecognition)
+        // Two sources take turns already.
+        XCTAssertTrue(MeetingDiarizerBesideRecognition.placed(model, sharesInference: true) as AnyObject === model)
+        // The owner's voice is looked up in this audio once the speakers are known.
+        XCTAssertGreaterThanOrEqual(MeetingStreamingOwnerVoiceSamples.maximumAdaptivePCMFrames,
+            MeetingDiarizerBesideRecognition.maximumLag + 16_000 + 5_760)
+    }
+
     func testConfidentNonSpeechSkipsASRWithFullPhysicalCoverageAndUnknownFailsOpen() async throws {
         for confidentlyQuiet in [true, false] {
             let fixture = try self.makeNativePCMPreviewFixture()
@@ -887,4 +931,14 @@ private actor PCMObserverLatch {
         waiters.removeAll()
         for waiter in pending { waiter.resume() }
     }
+}
+
+private actor IdleSpeakerModel: MeetingIncrementalNemotronDiarizerSession {
+    private let nothing = MeetingIncrementalDiarizationUpdate(activity: [], acceptedThroughSample: 0,
+        processedThroughSample: 0, retainedFromSample: 0, isFinal: false)
+    func appendStreaming(_ samples: [Float], sourceStartSample: Int) async throws -> MeetingIncrementalDiarizationUpdate { self.nothing }
+    func finishStreaming(totalSamples: Int) async throws -> MeetingIncrementalDiarizationUpdate { self.nothing }
+    func discardActivity(beforeSample: Int) async throws {}
+    func cleanupStreaming() async {}
+    func diarize(samples: [Float]) async throws -> [MeetingNemotronSpeakerSegment] { [] }
 }

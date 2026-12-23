@@ -31,6 +31,20 @@ struct MeetingPCMPreviewPacingTests {
         }
         print("PASS startup, headroom and recovery hysteresis")
 
+        // Seconds of work and of sound in consecutive windows of an iPad recording: speaker analysis fell on a second of
+        // silence, and the phrase of twelve seconds after it was shown only when it had ended.
+        var visit = MeetingPCMPreviewPacing()
+        for (compute, audio) in [(1.446, 9.506), (0.18, 1.381), (0.12, 0.908), (0.4, 0.908), (2.199, 0.908), (3.916, 11.795)] {
+            visit.record(computeSeconds: compute, audioSeconds: audio)
+            try require(visit.permitsIntermediateObservations, "One heavy second of silence must not silence the next phrase")
+        }
+        var overloaded = MeetingPCMPreviewPacing()
+        for _ in 0..<20 { overloaded.record(computeSeconds: 0.7, audioSeconds: 1) }
+        try require(!overloaded.permitsIntermediateObservations, "Short windows that stay heavy still give way")
+        for _ in 0..<20 { overloaded.record(computeSeconds: 0.3, audioSeconds: 1) }
+        try require(overloaded.permitsIntermediateObservations, "Live text returns once the load has been light for a while")
+        print("PASS load judged over ten seconds of sound")
+
         pacing.record(computeSeconds: 0.1, audioSeconds: 20,
             chargedPendingFrames: 36 * 16_000, maximumPendingFrames: 60 * 16_000)
         try require(!pacing.permitsIntermediateObservations,
@@ -91,7 +105,7 @@ struct MeetingPCMPreviewPacingTests {
             try require(pacing.permitsIntermediateObservations == (compute < 4.8),
                         "Pacing must follow current measured headroom without historical accumulation")
         }
-        try require(MemoryLayout<MeetingPCMPreviewPacing>.size == MemoryLayout<Bool>.size,
+        try require(MemoryLayout<MeetingPCMPreviewPacing>.size <= 4 * MemoryLayout<TimeInterval>.size,
                     "Preview scheduling must retain no duration-dependent history")
         print("PASS accelerated eight-hour pacing without accumulated state")
     }
