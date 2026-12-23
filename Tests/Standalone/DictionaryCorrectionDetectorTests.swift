@@ -26,6 +26,7 @@ struct DictionaryNegativeCorrection {}
             ("move", "moving"), ("move", "moved"), ("The cat sits", "The cats sits"),
             ("I use tools", "I use better tools"), ("I use tools daily", "I use tools often daily"),
             ("cat", "black cat"), ("cat", "cat today"), ("black cat", "cat"),
+            ("Orbit", "Orbit Desk"), ("Orbit Desk", "Orbit"), ("Desk", "Orbit Desk"),
             ("hello", "hello"), ("hello", "hello!"), ("hello", ""),
             ("use foo now", "use bar baz now"), ("use foo now", "use bar,baz now"),
             ("use foo now", "use bar.baz now"), ("use foo now", "use bar/baz now"),
