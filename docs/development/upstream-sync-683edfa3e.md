@@ -40,6 +40,7 @@ Steps 2 and 3 belong in one release: step 2 brings the parent's new look and ste
 | `22648d9e1`, `061067fc9` and the merge after them | Step 2 at `714f409da`, `8be12fcac` and `77a980b2b`: errors and crashes that 0.7.1 left in the queue of the detailed report, steadier tests of the meetings page and of drop-downs |
 | `32108abfa`, `0d1d34b0b` | Tests of the account page and of the correction window |
 | `d4e7444b2` | The window that shares a slide of the year speaks the interface language |
+| `35299f367`, `e5d25a2fc`, `3cd264414`, `3f1e464a7` | Pages open with less work: a dictionary row with one spelling is drawn once, and answers that have not changed no longer redraw the pages behind the open one |
 
 ## 3. Owner decisions
 
@@ -103,9 +104,10 @@ Rule: the parent's look and structure, Pichi's words, privacy and behaviour.
 - The options screen of a correction was cut in Russian, and so was the widest notice about a microphone. Both show everything.
 - The card about a text that was not inserted put English quotation marks around a Russian text. It uses the marks of the interface language now.
 - The parent draws the shortcut keys of its setup for a dark page. Pichi's setup follows the theme, so the keys do too; the percentages of the speech models use the readable ink that their icons already had.
-
 - Return and Escape did nothing in a pop-up, so the names of the speakers, the prompt of a style and other forms could not be saved or closed with them. The parent makes the window of a pop-up during the update of the page below, and SwiftUI then registers the keyboard shortcuts inside with that page. The window opens right after the update now; the correction itself is in step 2, whose Settings window has the same fault.
 - The window that shares a slide of the year started in the language of the process. It has the interface language now.
+- The parent draws the heard spellings of every dictionary row in two layouts and keeps the one that fits. With one spelling both are the same, so such a row is drawn once and the page opens sooner (section 8).
+- Opening a page published answers that had not changed: Home the microphone permission and the speech model on the disk, the meetings the state of the calendar, and every page the mode of the recording indicator. Pages that stay behind the open one follow these states and were all drawn again. Each value is published only when it changes now. Pichi's `main` and the parent have the same lines, so this correction does not depend on this step.
 
 ## 6. The parent's code instead of Pichi's
 
@@ -156,6 +158,9 @@ The parent folded most of its standalone tests into XCTest. Where Pichi had chan
 | `PichiPopUpKeysTests` (from step 2) | Return and Escape reach the buttons of a pop-up and stay out of the page below |
 | `PichiAccountPageStatesTests` | The account page through every state: signing in, cancelling, signed in, an ended session, signing out |
 | `PichiRussianPagesTests` (more) | Every window, pop-up, drop-down and page state of this step has no English text in the Russian interface, among them the correction of a word before it is saved and the shared slide of the year |
+| `PichiHomeVisitTests` | A visit to Home asks for the microphone and the speech model again and puts a wrong answer right, but the same answers, and the same mode of the recording indicator, publish nothing |
+| `PichiMeetingCalendarUITests` (one more) | The same access and calendars publish nothing; a new calendar and access taken away do |
+| `PichiDictionaryHomeRowTests` (one more) | The only heard spelling of a word stands on its row |
 | `PichiMeetingSummaryPanelTests` | The summary with sources refuses an address outside this Mac, and a saved summary stays while the next attempt runs, is cancelled and fails |
 | `PichiMutedIndicatorTests` | Pichi's muted state of the recording indicator, moved out of the parent's file, which is the parent's again |
 | `PichiHistoryWordCorrectionTests`, `PichiHistoryLegacyReplayTests`, `PichiDictionaryArchiveDamageTests`, `PichiDictionaryReplacementSpansTests` | Pichi's assertions from removed standalone tests of History and the dictionary |
@@ -208,6 +213,9 @@ Each result belongs to its revision.
 | `672c388be` | Type check of the macOS app (733 files) without `DEBUG`, as a release build compiles it | Passed |
 | `e06b8150e`, `672c388be` | The five classes changed after that run: errors and crashes in the reports, events of the meetings page, both classes of the meeting summary, the Russian pages. 57 tests | Passed. In the first try the new test of the summary panel had invented a meeting without a recording |
 | `bb0d55dd9` against `main` at `560e6e63a` | How long the main thread works after the click that opens a page, with the same temporary test on both, in a Debug build with invented data: twice with 300 dictations and 200 meetings, once with 3000 and 800. Rounds with the same data differ by 8 ms at most, the meetings on `main` by up to 23 | Faster by 5 to 50 ms: statistics (220 ms instead of 240), models (197 instead of 238), settings, one meeting (354 instead of 392) and the way back to the list. The same: files (92 and 89). Slower by 25 to 40 ms, the meetings with the large data by 55: Home (229 instead of 199), the meetings (155 instead of 117), the dictionary (109 instead of 81), the history (131 instead of 105). The first opening after a start takes less work on Home, the meetings and settings. Statistics takes more while the cover of Year in Review plays its 4.2 seconds, once |
+| `35299f367` | The classes of the dictionary page and of its words, 105 tests | 102 passed, 3 skipped |
+| `3f1e464a7` | The 24 classes that use the calendar, the recording indicator or a visit to Home, 515 tests | 510 passed, 5 skipped |
+| `3f1e464a7` against `main` at `560e6e63a` | The same measurement with the smaller data after the four corrections of section 2, one run each, one after the other | No page opens slower than on `main` now. Home 126 ms (`main` 207), the meetings 103 (126), files 82 (92), the dictionary 84 (80), the history 97 (109), statistics 210 (236), models 187 (239), settings 114 (126), one meeting 363 (415), back to the list 129 (155) |
 
 ## 9. Independent review
 
@@ -248,7 +256,7 @@ Swift files that exist in the parent, compared with the parent revision of the t
 | | Parent files | Files that differ | Lines Pichi adds | Parent lines missing |
 | --- | --- | --- | --- | --- |
 | Sources, step 2 against `882cbcae6` | 484 | 332 | 38 920 | 12 325 |
-| Sources, this branch against `683edfa3e` | 465 | 333 | 38 622 | 12 086 |
+| Sources, this branch against `683edfa3e` | 465 | 333 | 38 643 | 12 095 |
 | Tests, step 2 against `882cbcae6` | 201 | 100 | 29 915 | 1 333 |
 | Tests, this branch against `683edfa3e` | 124 | 69 | 27 034 | 1 096 |
 
