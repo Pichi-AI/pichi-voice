@@ -260,6 +260,7 @@ final class PichiSurveyPromptTests: XCTestCase {
     private let transportKeys: Set<String> = ["$process_person_profile", "$geoip_disable", "$ip", "app_bundle_id", "app_product"]
     private let answerKeys: Set<String> = [
         "distinct_id", "platform", "$os", "app_version", "$survey_id", "$survey_response", "$survey_submission_id", "$survey_completed",
+        "feedback_category", "feedback_text",
     ]
 
     func testNPSAnswerIsOneSurveyEventWithTheScoreAndReason() throws {
@@ -271,6 +272,8 @@ final class PichiSurveyPromptTests: XCTestCase {
         XCTAssertEqual(properties["$survey_id"] as? String, self.npsSurveyID)
         XCTAssertEqual(properties["$survey_response"] as? String, "9")
         XCTAssertEqual(properties["$survey_response_1"] as? String, "Fast and private")
+        XCTAssertEqual(properties["feedback_category"] as? String, "nps", "The Slack destination reads only the plain feedback fields")
+        XCTAssertEqual(properties["feedback_text"] as? String, "9/10\n\nFast and private")
         XCTAssertEqual(properties["$survey_submission_id"] as? String, item.id)
         XCTAssertEqual(properties["$survey_completed"] as? Bool, true)
         XCTAssertEqual(properties["app_version"] as? String, "0.5.4")
@@ -284,6 +287,7 @@ final class PichiSurveyPromptTests: XCTestCase {
         let first = try self.sentEvent(PichiSurveyAnswer(prompt: .nps, score: 0, text: " \n "), surveyID: self.npsSurveyID)
         let properties = try XCTUnwrap(first.event["properties"] as? [String: Any])
         XCTAssertEqual(properties["$survey_response"] as? String, "0")
+        XCTAssertEqual(properties["feedback_text"] as? String, "0/10")
         XCTAssertEqual(Set(properties.keys), self.answerKeys.union(self.transportKeys))
         let second = try self.sentEvent(PichiSurveyAnswer(prompt: .nps, score: 10, text: ""), surveyID: self.npsSurveyID)
         let secondProperties = try XCTUnwrap(second.event["properties"] as? [String: Any])
@@ -298,6 +302,8 @@ final class PichiSurveyPromptTests: XCTestCase {
         let properties = try XCTUnwrap(event["properties"] as? [String: Any])
         XCTAssertEqual(properties["$survey_id"] as? String, self.crashSurveyID)
         XCTAssertEqual(properties["$survey_response"] as? String, "Stopping a Zoom recording")
+        XCTAssertEqual(properties["feedback_category"] as? String, "crash", "The Slack destination reads only the plain feedback fields")
+        XCTAssertEqual(properties["feedback_text"] as? String, "Stopping a Zoom recording")
         XCTAssertEqual(Set(properties.keys), self.answerKeys.union(self.transportKeys))
     }
 

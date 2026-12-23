@@ -158,6 +158,18 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         }
     }
 
+    func testCorrectionReleaseCardsExplainThemselvesWithoutButtons() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v0.7.1", withExtension: "md"))
+        let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
+                                                             displayVersion: "0.7.1", tag: "v0.7.1"))
+        for language in ["en", "ru"] {
+            let cards = release.features(for: Locale(identifier: language))
+            XCTAssertEqual(cards.map(\.preview), [.closedWindow, .correctedText])
+            XCTAssertEqual(cards.map(\.destination), [nil, nil], "Neither correction has a place of its own in the app")
+            XCTAssertFalse(cards.contains { $0.title.characters.isEmpty || $0.detail.characters.isEmpty })
+        }
+    }
+
     func testReleaseWithoutCardEntriesShowsTextOnlyWithoutButtons() throws {
         let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
         let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "9.9.9"))
@@ -174,7 +186,7 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
         let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "0.5.3"))
         for kind in [ReleaseHighlightsContent.Preview.liveTranscript, .savedRecording, .callDetection, .meetingList, .transcriptPages, .browserCalls,
-                     .meetingSearch, .meetingNotes, .calendarNames] {
+                     .meetingSearch, .meetingNotes, .calendarNames, .closedWindow, .correctedText] {
             for language in ["en", "ru"] {
                 let preview = ReleaseFeaturePreview(kind: kind, content: content)
                     .frame(width: 240, height: 156)
