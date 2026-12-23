@@ -316,6 +316,9 @@ private struct DictionaryHomeRow: View {
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.tertiaryText)
                 .lineLimit(1)
+        } else if self.entry.triggers.count == 1 {
+            // Pichi: with one spelling both layouts below are the same, and trying them takes most of a row's time.
+            self.spellings(limit: 1)
         } else {
             ViewThatFits(in: .horizontal) {
                 self.spellings(limit: Self.visibleTriggerLimit)

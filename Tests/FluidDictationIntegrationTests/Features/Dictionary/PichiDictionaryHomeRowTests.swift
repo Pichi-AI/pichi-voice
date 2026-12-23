@@ -28,9 +28,10 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
     }
 
     /// The pixel lines of the page from top to bottom, as the list draws them with or without the Pichi actions.
-    private func lines(_ pichi: PichiDictionaryRowActions?, theme: AppTheme, appearance: NSAppearance.Name) async throws -> [Data] {
+    private func lines(_ pichi: PichiDictionaryRowActions?, theme: AppTheme = .light, appearance: NSAppearance.Name = .aqua,
+                       entries: [SettingsStore.CustomDictionaryEntry] = [learned, plain, long]) async throws -> [Data] {
         let list = DictionaryHomeList(
-            entries: [Self.learned, Self.plain, Self.long], notice: nil,
+            entries: entries, notice: nil,
             actions: DictionaryHomeActions(addWord: {}, edit: { _ in }, delete: { _ in }, importDictionary: {}, exportDictionary: {},
                                            openCustomWords: {}, pichi: pichi),
             isCustomWordsPresented: .constant(false)
@@ -81,6 +82,18 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
                            "The first difference from the parent's list is below the last word")
             XCTAssertGreaterThan(try XCTUnwrap(pichi.lastIndex { $0 != empty }), lastWord, "The note is still there")
         }
+    }
+
+    /// A word with one heard spelling skips the choice between two layouts, and its spelling still stands on the row.
+    func testTheOnlySpellingOfAWordStandsOnItsRow() async throws {
+        func word(_ spellings: [String]) -> [SettingsStore.CustomDictionaryEntry] { [.init(triggers: spellings, replacement: "GitHub")] }
+        let one = try await self.lines(nil, entries: word(["гитхаб"]))
+        let again = try await self.lines(nil, entries: word(["гитхаб"]))
+        let another = try await self.lines(nil, entries: word(["джитхаб"]))
+        let voiceOnly = try await self.lines(nil, entries: word([]))
+        XCTAssertEqual(one, again)
+        XCTAssertNotEqual(one, another, "The row shows what was heard")
+        XCTAssertNotEqual(one, voiceOnly)
     }
 
     func testAudioSummaryExcludesFeatureOnlyReferences() {
