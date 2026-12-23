@@ -41,7 +41,7 @@ enum AutomaticDictionaryCorrectionDetector {
     private static let maxCombinedLength = 160
 
     static func textChange(before: String, after: String) -> AutomaticDictionaryTextChange? {
-        guard before != after else { return nil }
+        guard !before.utf16.elementsEqual(after.utf16) else { return nil }
 
         let oldText = before as NSString
         let newText = after as NSString
@@ -100,7 +100,8 @@ enum AutomaticDictionaryCorrectionDetector {
         after: String,
         insertedRange: NSRange,
         allowsInsertionAtEnd: Bool = false,
-        knownCanonicalTerms: [String] = []
+        knownCanonicalTerms: [String] = [],
+        allowsAddedWords: Bool = false
     ) -> AutomaticDictionaryCorrectionCandidate? {
         guard let change = self.textChange(before: before, after: after),
               self.isChangeInsideInsertedRange(
@@ -131,7 +132,8 @@ enum AutomaticDictionaryCorrectionDetector {
               self.isMeaningfulCorrection(heard: heard, corrected: corrected),
               DictionaryCorrectionEditPolicy.allows(heard: heard,
                   corrected: corrected,
-                  inSavedCompound: knownRanges.first.map { $0.length > corrected.utf16.count } == true),
+                  inSavedCompound: knownRanges.first.map { $0.length > corrected.utf16.count } == true,
+                  addedWords: allowsAddedWords),
               heard != corrected, heard.count + corrected.count <= self.maxCombinedLength else { return nil }
         // The audio/approval range must describe the spelling, excluding sentence
         // punctuation trimmed from heardText. History follows this exact span.

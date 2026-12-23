@@ -197,6 +197,57 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
         XCTAssertEqual(self.entries.first?.triggers, ["пиччи"])
     }
 
+    func testRealMovesAndTypingRestartOnlyTheActiveDeadline() async {
+        for delay in SettingsStore.AutomaticDictionaryPromptDelay.allCases {
+            SettingsStore.shared.automaticDictionaryPromptDelay = delay
+            let before = self.shown
+            self.insert("для пиччи")
+            self.edit("для пиччи", caret: 5)
+            self.edit("для Pich", caret: 5)
+            await self.finish(.milliseconds(delay.rawValue - 1))
+            self.edit("для Pich", caret: 6)
+            await self.finish(.milliseconds(delay.rawValue - 1))
+            XCTAssertEqual(self.shown, before)
+            self.edit("для Pichi", caret: 6)
+            self.tracker.observe(.init(value: self.field.value, selection: nil))
+            await self.finish(.milliseconds(delay.rawValue - 1))
+            XCTAssertEqual(self.shown, before)
+            self.edit("для Pichi", caret: 0)
+            await self.finish(.zero)
+            XCTAssertEqual(self.shown, before + 1)
+            self.tracker.cancel()
+            self.edit("для Pichii")
+            await self.finish(.seconds(4))
+            XCTAssertEqual(self.shown, before + 1)
+        }
+    }
+
+    func testTakenBackEditFollowsTextTypedBeforeDictation() async {
+        self.insert("claud", prefix: "claud: ")
+        self.edit("claud: clau")
+        self.edit("claud: claud")
+        self.edit("my claud: claud", caret: 3)
+        await self.finish()
+        XCTAssertEqual(self.shown, 0)
+        self.edit("my claud: Claude")
+        await self.finish()
+        self.assertSaved("Claude")
+        XCTAssertEqual(self.field.value, "my claud: Claude")
+        XCTAssertEqual(self.field.writes, 0)
+    }
+
+    func testCaretInsideAnotherOccurrenceWaitsForNextEdit() async {
+        self.insert("пиччи, пиччи и чятжпт")
+        self.edit("Pichi, пиччи и чятжпт", caret: 8)
+        await self.finish()
+        XCTAssertEqual(self.field.writes, 0)
+        self.edit("Pichi, пиччи и ChatGPT")
+        await self.finish()
+        XCTAssertEqual(self.field.value, "Pichi, Pichi и ChatGPT")
+        XCTAssertEqual(self.field.writes, 1)
+        XCTAssertEqual(self.shown, 2)
+    }
+
     func testCompletionSignals() async {
         for signal in [" ", ".", ",", "!", "?", "\n", "cursor", "focus", "closed", "recording"] {
             let count = self.shown

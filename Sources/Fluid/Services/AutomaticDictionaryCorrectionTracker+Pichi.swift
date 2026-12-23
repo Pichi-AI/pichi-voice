@@ -50,6 +50,15 @@ nonisolated enum DictionaryCorrectionAnchor {
 }
 
 nonisolated enum DictionaryCorrectionTiming {
+    /// After a pending edit was taken back, a change outside the dictation
+    /// moves its anchor without evaluating the discarded candidate.
+    static func shiftedInsertion(_ insertion: NSRange, for change: AutomaticDictionaryTextChange) -> NSRange? {
+        if NSMaxRange(change.oldRange) <= insertion.location {
+            return NSRange(location: insertion.location + change.newRange.length - change.oldRange.length, length: insertion.length)
+        }
+        return change.oldRange.location >= NSMaxRange(insertion) ? insertion : nil
+    }
+
     static func delay(selection: NSRange?, candidate: NSRange?, inactivity: UInt64) -> UInt64 {
         guard let selection, let candidate else { return inactivity }
         return AutomaticDictionaryCorrectionDetector.selectionTouchesCandidate(selection, candidateRange: candidate) ? inactivity : 0

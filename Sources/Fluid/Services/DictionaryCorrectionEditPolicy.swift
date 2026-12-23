@@ -15,7 +15,7 @@ nonisolated enum DictionaryCorrectionEditPolicy {
         self.feedbackIdentity(text).replacingOccurrences(of: "ё", with: "е")
     }
 
-    static func allows(heard: String, corrected: String, inSavedCompound: Bool = false) -> Bool {
+    static func allows(heard: String, corrected: String, inSavedCompound: Bool = false, addedWords: Bool = false) -> Bool {
         guard self.isTerm(heard), self.isTerm(corrected) else { return false }
         let before = heard.lowercased()
         let after = corrected.lowercased()
@@ -25,7 +25,7 @@ nonisolated enum DictionaryCorrectionEditPolicy {
         let newWords = after.split(whereSeparator: \.isWhitespace)
         if before.filter(\.isNumber) != after.filter(\.isNumber) { return false }
         if oldWords.count > 1 || newWords.count > 1 {
-            guard !self.containsWords(oldWords, in: newWords), !self.containsWords(newWords, in: oldWords) else { return false }
+            if self.containsWords(oldWords, in: newWords) || self.containsWords(newWords, in: oldWords) { return addedWords }
             let differentScripts = self.crossesAlphabets(before, after)
             if differentScripts {
                 // A short spoken name or a sequence of letter names, never two unrelated sentences.
@@ -187,7 +187,7 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
 
     /// Reverse this one verified batch. Keep each original spelling and case.
     init?(undoing plan: Self, in value: String) {
-        guard value == plan.text else { return nil }
+        guard value.utf16.elementsEqual(plan.text.utf16) else { return nil }
         self.sourceText = value
         self.text = plan.sourceText
         self.replacement = ""
@@ -222,13 +222,14 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
         return writeValue()
     }
 
+    /// Swift may consider two spellings equal even though their UTF-16 offsets differ.
+    func isCurrent(in text: String?) -> Bool {
+        text?.utf16.elementsEqual(self.sourceText.utf16) == true
+    }
+
     func mappedRange(_ range: NSRange) -> NSRange? {
         var result = range
         for (edit, word) in zip(self.ranges, self.replacements).reversed() {
-            if result.length == 0, result.location > edit.location, result.location < NSMaxRange(edit) {
-                result.location = edit.location + min(result.location - edit.location, word.utf16.count)
-                continue
-            }
             guard let mapped = Self.project(result, replacing: edit, withLength: word.utf16.count) else { return nil }
             result = mapped
         }
@@ -328,6 +329,9 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
 /// Corrections typed into one dictated text. Each is repeated at most once in the other places of its word,
 /// so the application can never go on rewriting a field that belongs to the user.
 nonisolated struct DictionaryCorrectionRepeats {
+    /// Even an editor which changes every response cannot authorize unbounded writes.
+    static let maximumWrites = 20
+
     private struct Correction {
         let heard: String
         let corrected: String
@@ -350,7 +354,7 @@ nonisolated struct DictionaryCorrectionRepeats {
     /// The same spoken span has one current correction. In particular,
     /// restoring the original spelling must not reapply an earlier typo.
     mutating func accept(heard: String, corrected: String, sourceRange: NSRange, isRepeated: Bool, id: UUID = UUID()) {
-        let isWaiting = isRepeated && heard != corrected && self.canRepeat(heard, correctedAt: sourceRange)
+        let isWaiting = isRepeated && heard != corrected
         self.corrections.removeAll { NSIntersectionRange($0.sourceRange, sourceRange).length > 0 }
         self.corrections.append(Correction(heard: heard, corrected: corrected, sourceRange: sourceRange, isWaiting: isWaiting, id: id))
         if self.corrections.count > 64 { self.corrections.removeFirst() }
@@ -358,24 +362,30 @@ nonisolated struct DictionaryCorrectionRepeats {
 
     /// The next repetition to write with the selection after it, or nil when nothing is left.
     mutating func next(in text: String, scope: NSRange, selection: NSRange,
-                       protectedRanges: [NSRange]) -> (plan: DictionaryCorrectionReplacementPlan, selection: NSRange)? {
+                       protectedRanges: [NSRange], writes: Int) -> (plan: DictionaryCorrectionReplacementPlan, selection: NSRange)? {
         self.dispatchedID = nil
+        guard writes < Self.maximumWrites else { return nil }
         for index in self.corrections.indices where self.corrections[index].isWaiting {
-            self.corrections[index].isWaiting = false
             let correction = self.corrections[index]
             let heard = correction.heard, corrected = correction.corrected
-            if let first = DictionaryCorrectionReplacementPlan.unfinishedRanges(
+            // Another edit may have made the two places deliberately different.
+            if self.canRepeat(heard, correctedAt: correction.sourceRange),
+               let first = DictionaryCorrectionReplacementPlan.unfinishedRanges(
                 of: heard, replacement: corrected, in: text, scope: scope, protectedRanges: protectedRanges, ignoringCase: true).first,
                 let plan = DictionaryCorrectionReplacementPlan(sourceText: text,
                     range: first,
                     replacement: corrected,
                     scope: scope,
-                                                               protectedRanges: protectedRanges,
-                                                               matchingCaseVariants: true),
-                let restored = plan.mappedRange(selection), plan.text != text {
+                    protectedRanges: protectedRanges,
+                    matchingCaseVariants: true),
+                !plan.text.utf16.elementsEqual(text.utf16) {
+                // A caret inside another occurrence only delays the batch.
+                guard let restored = plan.mappedRange(selection) else { continue }
+                self.corrections[index].isWaiting = false
                 self.dispatchedID = correction.id
                 return (plan, restored)
             }
+            self.corrections[index].isWaiting = false
         }
         return nil
     }
