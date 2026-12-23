@@ -102,7 +102,16 @@ final class MobileAutomaticSettingsUITests: XCTestCase {
             waitForValue(automatic, "0")
             tap(automatic, app: app, step: prefix + "-automatic-visible")
             XCTAssertTrue(question.waitForExistence(timeout: 5))
-            question.buttons[language == "ru" ? "Включить обе функции" : "Turn on both"].tap()
+            confirmCleanup(question, language: language)
+            let consent = SharingConsent(app: app)
+            consent.verifyDisclosure(language: language) { capture(prefix + "-sharing-" + $0) }
+            consent.decline()
+            waitForValue(automatic, "0")
+            // Declining the disclosure turned nothing on, so data cleanup is still off and asks again.
+            tap(automatic, app: app, step: prefix + "-automatic-asked-again")
+            XCTAssertTrue(question.waitForExistence(timeout: 5))
+            confirmCleanup(question, language: language)
+            consent.agree()
             waitForValue(automatic, "1")
             XCTAssertFalse(app.descendants(matching: .any)["cloud.sync.cleanup.required"].firstMatch.exists)
             openPrivacy(app, step: prefix + "-protected-sync")
@@ -199,6 +208,42 @@ final class MobileAutomaticSettingsUITests: XCTestCase {
             close.tap()
             XCTAssertTrue(app.descendants(matching: .any)["automatic.review.closed"].firstMatch.waitForExistence(timeout: 10))
             app.terminate()
+        }
+    }
+
+    /// iOS reports an alert button that carries an identifier as two nested buttons with the same label.
+    private func confirmCleanup(_ question: XCUIElement, language: String) {
+        question.buttons[language == "ru" ? "Включить обе функции" : "Turn on both"].firstMatch.tap()
+    }
+
+    /// The question between the switch and the service. Every turn-on shows it.
+    private struct SharingConsent {
+        let app: XCUIApplication
+        private var agreement: XCUIElement { app.buttons["cloud.sharing.agree"] }
+
+        func verifyDisclosure(language: String, capture: (String) -> Void) {
+            XCTAssertTrue(agreement.waitForExistence(timeout: 5), "Turning sending on asks first")
+            XCTAssertTrue(agreement.isHittable && app.buttons["cloud.sharing.decline"].isHittable, "Both answers are visible without scrolling")
+            capture("top")
+            let ai = app.staticTexts["cloud.sharing.ai"], recipient = app.staticTexts["cloud.sharing.recipient"]
+            for provider in ["Anthropic", "OpenAI", "Google", "Alibaba Cloud", "Yandex Cloud"] {
+                XCTAssertTrue(ai.label.contains(provider), "The disclosure names \(provider)")
+            }
+            XCTAssertTrue(recipient.label.contains("automatic-settings.example") && recipient.label.contains("Aspirity Inc"))
+            XCTAssertEqual(app.buttons["cloud.sharing.decline"].label, language == "ru" ? "Не сейчас" : "Not now")
+            let policy = app.descendants(matching: .any)["cloud.sharing.privacyPolicy"].firstMatch
+            for _ in 0..<5 where !policy.isHittable { app.descendants(matching: .any)["cloud.sharing.consent"].firstMatch.swipeUp() }
+            XCTAssertTrue(policy.isHittable && app.descendants(matching: .any)["cloud.sharing.providers"].firstMatch.exists)
+            capture("bottom")
+        }
+        func decline() {
+            app.buttons["cloud.sharing.decline"].tap()
+            XCTAssertTrue(agreement.waitForNonExistence(timeout: 5))
+        }
+        func agree() {
+            XCTAssertTrue(agreement.waitForExistence(timeout: 5))
+            agreement.tap()
+            XCTAssertTrue(agreement.waitForNonExistence(timeout: 5))
         }
     }
 
