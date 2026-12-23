@@ -5,6 +5,8 @@ nonisolated enum AgentPluginStatus: Equatable, Sendable {
     /// The agent is not on this Mac.
     case absent
     case notConnected
+    /// No plugin, but the older `pichimeet` skill is there as the app wrote it, and the agent reads meetings through it.
+    case olderSkill
     case connected
     /// Connected, but by an older plugin or for an app that has since moved.
     case needsUpdate
@@ -65,8 +67,12 @@ nonisolated struct AgentPluginInstaller: Sendable {
     // MARK: - State
 
     func status(of host: AgentPluginHost) async -> AgentPluginStatus {
-        do { return try await self.readStatus(of: host) }
-        catch let error as AgentPluginError { return .unreadable(error.localizedDescription) }
+        do {
+            let status = try await self.readStatus(of: host)
+            guard status == .notConnected, let agent = host.legacySkillAgent,
+                  AgentPluginLegacySkill.isUntouched(for: agent, home: self.environment.home) else { return status }
+            return .olderSkill
+        } catch let error as AgentPluginError { return .unreadable(error.localizedDescription) }
         catch { return .unreadable(error.localizedDescription) }
     }
 
@@ -204,6 +210,13 @@ nonisolated struct AgentPluginInstaller: Sendable {
             await self.removeUnusedFiles()
             return .done
         }
+    }
+
+    /// Takes away the older skill without connecting the plugin. One that a person changed stays, as everywhere.
+    func removeOlderSkill(_ host: AgentPluginHost) throws -> Outcome {
+        guard let agent = host.legacySkillAgent, AgentPluginLegacySkill.isUntouched(for: agent, home: self.environment.home) else { return .done }
+        try FluidServeSkillInstaller.remove(for: agent, home: self.environment.home)
+        return .done
     }
 
     private func takeBack(_ host: AgentPluginHost, _ program: URL) async {

@@ -142,6 +142,7 @@ final class AgentPluginListTests: XCTestCase {
             line(.foreign("/theirs")), line(.unreadable("unread")), line(.notConnected, note: .failed("refused")),
             line(.notConnected, note: .finishInClaude), line(.connected, note: .removeInClaude),
             line(.connected, change: .updating), line(.notConnected, change: .connecting), line(.connected, change: .disconnecting),
+            line(.olderSkill),
         ]
         XCTAssertEqual(Set(lines.map(\.text)).count, lines.count)
         XCTAssertFalse(lines.contains { $0.text.isEmpty })
@@ -182,6 +183,31 @@ final class AgentPluginListTests: XCTestCase {
         try XCTUnwrap(self.control(in: view)).performClick(nil)
         try await self.wait("disconnected") { model.statuses[.codex] == .notConnected && model.changes.isEmpty }
         XCTAssertFalse(fixture.exists("home/codex/market"))
+    }
+
+    /// The first thing a person with the older skill sees: the agent does read meetings, and both ways on are there.
+    func testOlderSkillIsShownAndRemovedWithItsButton() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let fixture = try AgentPluginFixture(self, agents: [.claudeCode])
+        try FluidServeSkillInstaller.install(for: .claudeCode, toolPath: "/tool", home: fixture.environment.home)
+        let model = self.model(fixture)
+        let view = NSHostingView(rootView: AgentPluginList(model: model).appTheme(.dark).environment(\.locale, AppLocalization.locale)
+            .frame(width: 640, height: 320))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 320), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        window.orderBack(nil)
+        defer { window.close() }
+        try await self.wait("the skill is found") { model.statuses[.claudeCode] == .olderSkill }
+        view.layoutSubtreeIfNeeded()
+        let line = AgentPluginList.line(for: .claudeCode, status: .olderSkill, change: nil, note: nil, answer: nil).text
+        try await self.wait("the row says so") { AccessibilityTree.texts(under: view).contains { $0.contains(line) } }
+        XCTAssertEqual(self.control(in: view)?.state, .off, "The switch still connects the plugin")
+
+        AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.element("agentPlugin.claudeCode.removeSkill", under: view)))
+        try await self.wait("removed") { model.statuses[.claudeCode] == .notConnected && model.changes.isEmpty }
+        XCTAssertFalse(fixture.exists("home/.claude/skills/pichimeet/SKILL.md"))
+        XCTAssertEqual(fixture.changes("claude"), [], "The agent itself was not changed")
     }
 
     private func control(in view: NSView) -> NSSwitch? {

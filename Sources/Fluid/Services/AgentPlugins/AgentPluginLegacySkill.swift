@@ -13,15 +13,27 @@ nonisolated enum AgentPluginLegacySkill {
         "de537f54bbd0f0c071573a210e1a6fc404632e62b2c621ab031044fa58d0dfdf", // after 0.7.0, names Settings > AI Agents
     ]
 
-    /// Returns the file that stays because a person changed it, or because it could not be removed.
-    static func retire(for agent: FluidServeSkillInstaller.Agent, home: URL) -> String? {
-        let ours = [FluidServeSkill.name, FluidServeSkill.legacyName].compactMap { name -> (file: URL, text: String)? in
+    /// Whether the agent still has the skill as the app wrote it, so it reads the meetings without the plugin.
+    static func isUntouched(for agent: FluidServeSkillInstaller.Agent, home: URL) -> Bool {
+        let ours = self.ours(for: agent, home: home)
+        return !ours.isEmpty && ours.allSatisfy { self.isKnown($0.text) }
+    }
+
+    private static func isKnown(_ text: String) -> Bool { self.knownTexts.contains(self.fingerprint(text) ?? "") }
+
+    private static func ours(for agent: FluidServeSkillInstaller.Agent, home: URL) -> [(file: URL, text: String)] {
+        [FluidServeSkill.name, FluidServeSkill.legacyName].compactMap { name in
             let file = FluidServeSkillInstaller.skillFile(for: agent, home: home, name: name)
             guard let text = try? String(contentsOf: file, encoding: .utf8),
                   FluidServeSkill.isOurs(text, ownerBundleIdentifier: AppBrand.bundleIdentifier) else { return nil }
             return (file, text)
         }
-        if let edited = ours.first(where: { !self.knownTexts.contains(self.fingerprint($0.text) ?? "") }) { return edited.file.path }
+    }
+
+    /// Returns the file that stays because a person changed it, or because it could not be removed.
+    static func retire(for agent: FluidServeSkillInstaller.Agent, home: URL) -> String? {
+        let ours = self.ours(for: agent, home: home)
+        if let edited = ours.first(where: { !self.isKnown($0.text) }) { return edited.file.path }
         guard let first = ours.first else { return nil }
         do { try FluidServeSkillInstaller.remove(for: agent, home: home) } catch { return first.file.path }
         return nil

@@ -6973,6 +6973,23 @@
       },
       "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
     },
+    "Connected the old way, through a skill. It reads only meetings, and only while they are open.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected the old way, through a skill. It reads only meetings, and only while they are open."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключён по-старому, через навык. Читает только встречи и только пока они открыты."
+          }
+        }
+      }
+    },
     "Connected, but there is no answer: %@": {
       "extractionState": "manual",
       "localizations": {

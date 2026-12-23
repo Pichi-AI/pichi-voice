@@ -86,7 +86,7 @@ final class AgentPluginFixture: @unchecked Sendable {
     }
 
     /// Reads a plugin in place. With a file `copies` it behaves as older versions did and keeps a copy by version.
-    /// With a file `flaky` the first installation after a removal fails.
+    /// With a file `flaky` the first installation after a removal fails, and with a file `slow` a removal takes a while.
     private static let claude = AgentPluginFixture.common("claude") + """
         COPY="$S/cache"
         case "$*" in
@@ -100,7 +100,8 @@ final class AgentPluginFixture: @unchecked Sendable {
           fi; echo ']';;
         "plugin install pichi-voice@pichi-voice --scope user") [ -f "$S/market" ] || exit 1; [ -f "$S/broken" ] && { rm "$S/broken"; exit 1; }; rm -f "$S/off"
           printf %s "$3" > "$S/plugin"; [ -d "$COPY" ] || cp -R "$(cat "$S/market")/plugins/pichi-voice" "$COPY";;
-        "plugin uninstall pichi-voice@pichi-voice --scope user") rm "$S/plugin" && rm -rf "$COPY"; [ -f "$S/flaky" ] && mv "$S/flaky" "$S/broken"; true;;
+        "plugin uninstall pichi-voice@pichi-voice --scope user") rm "$S/plugin" && rm -rf "$COPY"; [ -f "$S/flaky" ] && mv "$S/flaky" "$S/broken"
+          [ -f "$S/slow" ] && { touch "$S/removed"; /bin/sleep 1; }; true;;
         *) echo "unknown command" >&2; exit 2;;
         esac
         """

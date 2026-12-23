@@ -69,7 +69,11 @@ struct AgentPluginList: View {
             }
         } else {
             switch status {
-            case .notConnected, .connected, .needsUpdate:
+            case .notConnected, .olderSkill, .connected, .needsUpdate:
+                if status == .olderSkill {
+                    Button("Remove skill") { self.model.removeOlderSkill(host) }.controlSize(.small)
+                        .accessibilityIdentifier("agentPlugin.\(host.rawValue).removeSkill")
+                }
                 if status == .needsUpdate {
                     Button("Update") { self.model.connect(host) }.controlSize(.small)
                 }
@@ -146,6 +150,7 @@ struct AgentPluginList: View {
         case nil: return (AppLocalization.text("Checking…"), .neutral)
         case .absent: return (AppLocalization.text("Not on this Mac"), .neutral)
         case .notConnected: return (self.place(host), .neutral)
+        case .olderSkill: return (AppLocalization.text("Connected the old way, through a skill. It reads only meetings, and only while they are open."), .neutral)
         case .needsUpdate: return (AppBrand.text("The plugin is from another version or an old location of FluidVoice."), .attention)
         case let .foreign(place): return (AgentPluginError.foreign(place).localizedDescription, .attention)
         case let .unreadable(message): return (message, .attention)

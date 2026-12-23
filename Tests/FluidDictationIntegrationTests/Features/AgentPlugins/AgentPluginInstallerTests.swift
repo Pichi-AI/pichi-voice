@@ -320,6 +320,32 @@ final class AgentPluginInstallerTests: XCTestCase {
         XCTAssertEqual(fixture.read("home/.codex/skills/pichimeet/SKILL.md"), "someone else's")
     }
 
+    /// After an update of the app the skill still reads the meetings, although no plugin is there.
+    func testUntouchedOlderSkillIsReportedAndCanBeRemoved() async throws {
+        for (host, agent) in [(AgentPluginHost.claudeCode, FluidServeSkillInstaller.Agent.claudeCode), (.codex, .codex)] {
+            let fixture = try AgentPluginFixture(self)
+            try FluidServeSkillInstaller.install(for: agent, toolPath: "/tool", home: fixture.environment.home)
+            var status = await fixture.installer.status(of: host)
+            XCTAssertEqual(status, .olderSkill)
+            XCTAssertEqual(try fixture.installer.removeOlderSkill(host), .done)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: self.skill(agent, fixture).path))
+            status = await fixture.installer.status(of: host)
+            XCTAssertEqual(status, .notConnected)
+        }
+    }
+
+    func testEditedSkillIsNeitherReportedNorRemoved() async throws {
+        let fixture = try AgentPluginFixture(self)
+        try FluidServeSkillInstaller.install(for: .claudeCode, toolPath: "/tool", home: fixture.environment.home)
+        let file = self.skill(.claudeCode, fixture)
+        let edited = try String(contentsOf: file, encoding: .utf8) + "Always answer in verse.\n"
+        try Data(edited.utf8).write(to: file)
+        let status = await fixture.installer.status(of: .claudeCode)
+        XCTAssertEqual(status, .notConnected)
+        XCTAssertEqual(try fixture.installer.removeOlderSkill(.claudeCode), .done)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), edited)
+    }
+
     /// A new text of the skill needs its fingerprint in the list, or updating people keep the old skill beside the plugin.
     func testTheSkillThisVersionWritesIsKnown() {
         let text = FluidServeSkill.document(toolPath: "/Any where/pichivoice", ownerBundleIdentifier: AppBrand.bundleIdentifier, appName: "Pichi Voice")

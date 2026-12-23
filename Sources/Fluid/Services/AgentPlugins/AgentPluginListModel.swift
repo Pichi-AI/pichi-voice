@@ -39,6 +39,7 @@ final class AgentPluginListModel: ObservableObject {
     private var lastChange: Task<Void, Never>?
     /// Counts looks at an agent, so a slow one that ends late cannot replace a newer answer.
     private var looks: [AgentPluginHost: Int] = [:]
+    private var isQuitting = false
 
     init(
         installer: @escaping () -> AgentPluginInstaller = { AgentPluginInstaller(environment: .current()) },
@@ -103,6 +104,11 @@ final class AgentPluginListModel: ObservableObject {
         self.start(.disconnecting, host) { try await $0.disconnect(host) }
     }
 
+    /// The agent keeps no plugin either way; only the skill of an earlier version goes.
+    func removeOlderSkill(_ host: AgentPluginHost) {
+        self.start(.disconnecting, host) { try $0.removeOlderSkill(host) }
+    }
+
     /// Stops a connection under way. What it already did is taken back.
     func cancel(_ host: AgentPluginHost) {
         guard self.changes[host] != .disconnecting else { return }
@@ -112,9 +118,18 @@ final class AgentPluginListModel: ObservableObject {
     /// Waits for the changes under way.
     func settle() async { await self.lastChange?.value }
 
+    /// An update can stand between the removal of the old plugin and the installation of the new one, and a process that
+    /// ended there would leave the agent with none. Before that point an update stops and the old plugin stays; from it
+    /// on, and for every other change, this waits for the end. Nothing is read again for a page that is closing.
+    func finishBeforeQuit() async {
+        self.isQuitting = true
+        for (host, change) in self.changes where change == .updating { self.tasks[host]?.cancel() }
+        await self.settle()
+    }
+
     /// A press while the same agent is still changing does nothing.
     private func start(_ change: Change, _ host: AgentPluginHost, _ work: @escaping @Sendable (AgentPluginInstaller) async throws -> AgentPluginInstaller.Outcome) {
-        guard self.changes[host] == nil else { return }
+        guard !self.isQuitting, self.changes[host] == nil else { return }
         self.changes[host] = change
         self.notes[host] = nil
         self.looks[host, default: 0] += 1
@@ -140,10 +155,10 @@ final class AgentPluginListModel: ObservableObject {
 
     private func finish(_ host: AgentPluginHost, note: Note?, with installer: AgentPluginInstaller) async {
         self.notes[host] = note
-        await self.look(at: host, with: installer)
+        if !self.isQuitting { await self.look(at: host, with: installer) }
         self.changes[host] = nil
         self.tasks[host] = nil
-        await self.askHelper(installer.environment)
+        if !self.isQuitting { await self.askHelper(installer.environment) }
     }
 
     private static func note(after change: Change, _ outcome: AgentPluginInstaller.Outcome) -> Note? {
