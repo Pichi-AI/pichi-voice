@@ -65,7 +65,7 @@ struct BrandProfileTests {
         object["formatVersion"] = 99
         self.reject { _ = try BrandPackage.decode(JSONSerialization.data(withJSONObject: object)) }
         object["formatVersion"] = 1
-        for forbidden in ["bundleIdentifier", "updatesEnabled", "analytics", "remoteLogoURL", "feedbackEndpoint", "feedbackEmail", "privacyPolicyURL"] {
+        for forbidden in ["bundleIdentifier", "updatesEnabled", "analytics", "remoteLogoURL", "feedbackEndpoint", "feedbackEmail", "privacyPolicyURL", "aiProvidersURL"] {
             var injected = object
             injected[forbidden] = "https://attacker.invalid"
             self.reject { _ = try BrandPackage.decode(JSONSerialization.data(withJSONObject: injected)) }
@@ -195,8 +195,10 @@ struct BrandProfileTests {
         try self.require(try JSONDecoder().decode(BrandDistribution.self, from: JSONEncoder().encode(privacyPolicy)) == privacyPolicy)
         for invalid in ["", "/privacy", "not a URL", "http://example.com/privacy", "file:///privacy", "https://user:password@example.com/privacy", "https://user@example.com/privacy", "https://example.com/\nprivacy"] {
             self.reject { try BrandDistribution(formatVersion: 1, privacyPolicyURL: invalid).validate() }
+            self.reject { try BrandDistribution(formatVersion: 1, aiProvidersURL: invalid).validate() }
         }
-        precondition(AppBrand.privacyPolicyURL == nil, "An unconfigured bundle must not derive legal links from imported appearance")
+        try BrandDistribution(formatVersion: 1, aiProvidersURL: "https://example.com/providers").validate()
+        precondition(AppBrand.privacyPolicyURL == nil && AppBrand.aiProvidersURL == nil, "An unconfigured bundle must not derive legal links from imported appearance")
         print("Portable brand package: validation, atomic activation, cache, legacy migration and identity isolation passed")
     }
 

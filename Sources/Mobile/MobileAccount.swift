@@ -691,6 +691,7 @@ struct MobileCloudSyncSettings: View {
     @ObservedObject var session: AccountSessionService
     @ObservedObject private var profiles = PrivateProfileService.shared
     @StateObject private var interaction: MobileCloudInteraction
+    @StateObject private var sharing = MobileCloudSharingRequest()
     @State private var showsDetails = false
     @State private var asksForCleanup = false
     @State private var cleanupFailed = false
@@ -710,7 +711,7 @@ struct MobileCloudSyncSettings: View {
                     get: { service.snapshot.cloudSyncEnabled },
                     set: { enabled in
                         if enabled, service.isLegacySession, let privacy, !privacy.isRequested { asksForCleanup = true }
-                        else { setDelivery(enabled) }
+                        else { requestDelivery(enabled) }
                     }))
                     .disabled(isBusy || unavailable)
                     .accessibilityIdentifier("cloud.sync.toggle")
@@ -725,8 +726,7 @@ struct MobileCloudSyncSettings: View {
                     ProgressView().accessibilityIdentifier("cloud.sync.progress")
                 } else if service.snapshot.availability == .storageUnavailable {
                     Button(MobileCloudCopy.text("action.recover")) {
-                        let enabled = service.snapshot.cloudSyncEnabled
-                        command(.toggle(enabled)) { try await service.setCloudSyncEnabled(enabled) }
+                        requestDelivery(service.snapshot.cloudSyncEnabled)
                     }.accessibilityIdentifier("cloud.sync.recover")
                     Text(MobileCloudCopy.text("storageRecovery"))
                         .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
@@ -754,14 +754,19 @@ struct MobileCloudSyncSettings: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("cloud.sync.settings")
             .onChange(of: profiles.projectionRevision) { _, _ in
-                showsDetails = false; asksForCleanup = false; cleanupFailed = false
+                showsDetails = false; asksForCleanup = false; cleanupFailed = false; sharing.isAsking = false
             }
             .alert(AppLocalization.text("Turn on data cleanup?"), isPresented: $asksForCleanup) {
-                Button(AppLocalization.text("Turn on both")) { setDelivery(true) }
+                Button(AppLocalization.text("Turn on both")) { requestDelivery(true) }
                     .accessibilityIdentifier("cloud.sync.cleanup.confirm")
                 Button(AppLocalization.text("Cancel"), role: .cancel) {}
             } message: {
                 Text(AppLocalization.text("Drafts can be sent to your account only while data cleanup is on. It removes personal data from new transcripts on this device. The cleanup model may need to download first."))
+            }
+            .sheet(isPresented: $sharing.isAsking) {
+                MobileCloudSharingConsentSheet(host: service.legacyDestinationURL?.host ?? "",
+                    agree: { sharing.agree(deliver: setDelivery) },
+                    decline: { sharing.isAsking = false })
             }
         }
     }
@@ -802,6 +807,7 @@ struct MobileCloudSyncSettings: View {
         }
         if !service.snapshot.cloudSyncEnabled,
            service.snapshot.availability == .ready || service.snapshot.availability == .paused {
+            if service.snapshot.needsSharingReview { return MobileCloudCopy.text("sharing.reviewNeeded") }
             return AppLocalization.text("cloud.automatic.off", defaultValue: "Automatic sending is off.")
         }
         return MobileCloudCopy.availability(service.snapshot.availability)
@@ -820,13 +826,20 @@ struct MobileCloudSyncSettings: View {
             .foregroundStyle(theme.palette.warning).fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("cloud.sync.error")
     }
-    private func setDelivery(_ enabled: Bool) {
+    private func requestDelivery(_ enabled: Bool) {
+        sharing.setEnabled(enabled, service: service, deliver: setDelivery)
+    }
+    private func setDelivery(_ enabled: Bool, acceptedDisclosure: Int?) {
         cleanupFailed = false
         command(.toggle(enabled)) {
             guard enabled, service.isLegacySession, let privacy else {
-                return try await service.setCloudSyncEnabled(enabled)
+                return try await service.setCloudSyncEnabled(enabled, acceptedDisclosure: acceptedDisclosure)
             }
-            do { try await privacy.enable(requiredBy: { try await service.setCloudSyncEnabled(true) }) }
+            do {
+                try await privacy.enable(requiredBy: {
+                    try await service.setCloudSyncEnabled(true, acceptedDisclosure: acceptedDisclosure)
+                })
+            }
             catch MeetingProcessingError.modelUnavailable {
                 cleanupFailed = true
                 throw MeetingProcessingError.modelUnavailable

@@ -57,9 +57,9 @@ class StandaloneRunnerTests(unittest.TestCase):
         self.assertEqual(len(pending), 1)
         self.assertEqual(pending[0].interpreter, "sh")
         self.assertFalse(pending[0].requires_ui)
-        self.assertEqual(len(RUNNER.PROBES), 101)
+        self.assertEqual(len(RUNNER.PROBES), 102)
         self.assertEqual(sum(probe.interpreter == "sh" for probe in RUNNER.PROBES), 56)
-        self.assertEqual(sum(probe.interpreter == "python3" for probe in RUNNER.PROBES), 24)
+        self.assertEqual(sum(probe.interpreter == "python3" for probe in RUNNER.PROBES), 25)
         self.assertEqual(sum(probe.interpreter == "bash" for probe in RUNNER.PROBES), 21)
         for name, interpreter in (("account_session", "sh"), ("mobile_account", "sh"), ("publication_outbox", "bash"), ("sensitive_topic_classifier", "bash"), ("sensitive_policy_settings", "bash"),
                                   ("test-prepared-streaming-runtime", "bash")):

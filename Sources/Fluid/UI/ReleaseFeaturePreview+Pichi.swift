@@ -15,6 +15,8 @@ struct PichiReleaseFeaturePreview: View {
         case .meetingSearch: self.meetingSearch
         case .meetingNotes: self.meetingNotes
         case .calendarNames: self.calendarNames
+        case .closedWindow: self.closedWindow
+        case .correctedText: self.correctedText
         default: EmptyView()
         }
     }
@@ -153,6 +155,54 @@ struct PichiReleaseFeaturePreview: View {
                 self.initial("M")
                 Text(self.text("Name from calendar invite")).font(.fluidSystem(size: 10))
             }
+        }
+    }
+
+    /// The menu bar keeps the app while its window is being closed.
+    private var closedWindow: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                self.symbol("waveform")
+                Image(systemName: "wifi")
+                Image(systemName: "battery.75percent")
+                Text(verbatim: "10:00").font(.fluidSystem(size: 9, design: .monospaced))
+            }
+            .font(.fluidSystem(size: 10))
+            .foregroundStyle(self.theme.palette.secondaryText)
+            Divider()
+            HStack(spacing: 6) {
+                Image(systemName: "xmark.circle.fill").font(.fluidSystem(size: 12)).foregroundStyle(self.theme.palette.warning)
+                ForEach(0..<2, id: \.self) { _ in
+                    Circle().fill(self.theme.palette.cardBorder).frame(width: 10, height: 10)
+                }
+                Text(self.text("Meetings")).font(.fluidSystem(size: 10, weight: .semibold))
+                    .foregroundStyle(self.theme.palette.secondaryText)
+                Spacer(minLength: 0)
+            }
+            .padding(8)
+            .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 6))
+        }
+    }
+
+    /// A message in another app: the word added by hand stands in it once.
+    private var correctedText: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                self.symbol("text.cursor")
+                Text(self.text("Message")).font(.fluidSystem(size: 11, weight: .semibold))
+            }
+            HStack(spacing: 3) {
+                Text(verbatim: "Pichi")
+                Text(verbatim: "Voice").foregroundStyle(self.theme.palette.accentText)
+                    .padding(.horizontal, 3)
+                    .background(self.theme.palette.accent.opacity(0.18), in: RoundedRectangle(cornerRadius: 3))
+                Rectangle().fill(self.theme.palette.accent).frame(width: 1, height: 13)
+                Spacer(minLength: 0)
+            }
+            .font(.fluidSystem(size: 11))
+            .padding(8)
+            .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 6))
         }
     }
 
