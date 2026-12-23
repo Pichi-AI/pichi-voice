@@ -32,6 +32,7 @@ struct FileTranscriptionHomeList: View {
     let onDelete: (FileTranscriptionEntry) -> Void
 
     @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
     @State private var renamingEntry: FileTranscriptionEntry?
     @State private var renameDraft = ""
 
@@ -52,6 +53,8 @@ struct FileTranscriptionHomeList: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Behind a page the list is disabled, its alert with it, and an alert nobody can close blocks the window.
+        .onChange(of: self.isEnabled) { _, isEnabled in if !isEnabled { self.renamingEntry = nil } }
         .alert("Rename transcript", isPresented: Binding(
             get: { self.renamingEntry != nil },
             set: { if !$0 { self.renamingEntry = nil } }

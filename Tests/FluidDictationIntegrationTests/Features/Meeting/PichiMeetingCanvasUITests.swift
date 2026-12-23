@@ -162,6 +162,45 @@ final class PichiMeetingCanvasUITests: XCTestCase {
     }
 
     /// Edit and Audio belong to the paragraph under the pointer, so a long transcript does not repeat them on every row.
+    func testTheRenameDialogOfAPageTakesNoEmptyTitle() async throws {
+        let session = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Planning", state: .completed))
+        var renamed: [String] = []
+        let watchdog = PichiModalWatchdog()
+        defer { watchdog.stop() }
+        let host = PichiMeetingUIHost(MeetingResultCanvas(
+            session: session, isQuiescent: true, canUndo: false, notes: MeetingNotesModel { _, _ in throw CancellationError() },
+            onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
+            onEditTranscriptSegment: { _, _, _ in nil }, onNameUnknownSegment: { _, _ in }, onUndo: { false },
+            onRenameSession: { renamed.append($0) }, onAssignSpeakers: { _ in nil }, onClose: nil
+        ), size: NSSize(width: 1000, height: 900))
+        defer { host.close() }
+        let shown = await host.settle(timeout: 3) { !host.popUpButtons().isEmpty || PichiMeetingUIHost.menusMayBeDrawnInSwiftUI }
+        XCTAssertTrue(shown, host.dump())
+        let title = AppLocalization.text("Rename meeting…")
+        var isChosen = false
+        for popUp in host.popUpButtons() where !isChosen {
+            host.chooseFromMenu(at: host.center(of: popUp)) { items in
+                let index = items.firstIndex { $0.title == title }
+                isChosen = index != nil
+                return index
+            }
+        }
+        if !isChosen, PichiMeetingUIHost.menusMayBeDrawnInSwiftUI { throw XCTSkip("This system draws the menu without AppKit") }
+        let sheet = await host.presentedSheet()
+        let alert = try XCTUnwrap(sheet, "The menu opens the dialog\n\(host.dump())")
+        let field = try XCTUnwrap(PichiMeetingUIHost.allDescendants(NSTextField.self, in: alert.contentView).first { $0.isEditable })
+        let button = try XCTUnwrap(PichiMeetingUIHost.actionButton(in: alert), PichiMeetingUIHost.describeButtons(in: alert))
+        XCTAssertTrue(button.isEnabled)
+        try host.type(" ", into: field)
+        await host.settle(timeout: 2) { !button.isEnabled }
+        XCTAssertFalse(button.isEnabled, "An empty title would close the dialog and change nothing")
+        try host.type("Second round", into: field)
+        await host.settle(timeout: 2) { button.isEnabled }
+        button.performClick(nil)
+        await host.settle(timeout: 2) { !renamed.isEmpty }
+        XCTAssertEqual(renamed, ["Second round"])
+    }
+
     func testParagraphButtonsAppearOnlyUnderThePointer() async throws {
         let session = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Review", state: .completed))
         let texts = session.transcriptSegments.map(\.text)

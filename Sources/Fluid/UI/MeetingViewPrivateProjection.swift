@@ -29,6 +29,8 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
     @Published var searchText = ""
     /// The meeting list has been on screen, so it stays built behind an open meeting. Read by the next update, not a reason for one.
     var hasShownHome = false
+    /// The list drops its search for each of them. Read by its next update too.
+    var recordingsBegun = 0
     private var epoch = UUID()
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private var panel: NSSavePanel?
