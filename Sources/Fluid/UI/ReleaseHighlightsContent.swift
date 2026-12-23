@@ -4,7 +4,7 @@ import Foundation
 nonisolated struct ReleaseHighlightsContent {
     enum Destination { case history, meetings, meetingSettings, privacy }
     enum Preview { case updates, history, meeting, privacy, liveTranscript, savedRecording, callDetection, meetingList, transcriptPages, browserCalls,
-                       meetingSearch, meetingNotes, calendarNames }
+                       meetingSearch, meetingNotes, calendarNames, closedWindow, correctedText }
 
     struct Feature: Identifiable {
         let id: Int
@@ -106,6 +106,8 @@ nonisolated struct ReleaseHighlightsContent {
         case ("v0.7.0", 0): (.meetingSearch, "Meetings", "Open meetings", .meetings)
         case ("v0.7.0", 1): (.meetingNotes, "Notes", "Open meetings", .meetings)
         case ("v0.7.0", 2): (.calendarNames, "Calendar", "Open meetings", .meetings)
+        case ("v0.7.1", 0): (.closedWindow, "Pichi Voice", "", nil)
+        case ("v0.7.1", 1): (.correctedText, "Dictation", "", nil)
         default: nil
         }
     }
