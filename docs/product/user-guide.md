@@ -31,7 +31,11 @@ In recording settings, open **Automation & storage** to choose whether Pichi fol
 
 After Stop, review the saved transcript and speaker labels. Processing may refine results after capture stops. Correct participant labels and check generated summaries before sharing.
 
-To correct the text, click a word or drag across a phrase, type the right one and press Return. Escape or the cross keeps the text as it was. History and file transcripts are corrected the same way. Without a pointer, press Tab to reach a paragraph, choose a word with the arrow keys, hold Shift for a phrase, and press Return.
+Click a word to listen from it: the recording plays, and its player opens at the bottom of the page. History does the same while the audio of a dictation is saved, and a file transcript while the file you transcribed can be found and is unchanged. **Approximate place** in the player means that the time of this word is not known, as in entries from an older version, and the sound begins near it. While you dictate or record a meeting, a click only chooses the word, and a recording that was playing pauses, because the microphone would hear it. The buttons of the player and **Audio** still work then. Words you searched for are marked in the text, which opens at the first of them.
+
+To correct the text, double-click a word or drag across a phrase, type the right one and press Return. Escape or the cross keeps the text as it was. History and file transcripts are corrected the same way. To copy a piece without correcting it, click where it begins and Shift-click where it ends, or click a paragraph three times, then press Command-C.
+
+Without a pointer, press Tab to reach a paragraph and choose a word with the arrow keys. Space listens from it and pauses. Return corrects it. Hold Shift with the arrow keys for a phrase.
 
 ## In-person recording on iPhone and iPad
 
