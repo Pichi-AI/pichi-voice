@@ -26,7 +26,7 @@ nonisolated struct FileTranscriptionEntry: Codable, Identifiable, Equatable {
     let confidence: Float
     private(set) var text: String
     /// Speaker-attributed segments when diarization was enabled; empty otherwise.
-    let speakerSegments: [SpeakerTranscriptSegment]
+    private(set) var speakerSegments: [SpeakerTranscriptSegment]
     /// Names are keyed by the original diarization label, keeping speaker identities stable.
     private(set) var speakerNames: [String: String] = [:]
     let speakerLabelingNotice: String?
@@ -145,6 +145,23 @@ nonisolated struct FileTranscriptionEntry: Codable, Identifiable, Equatable {
         }
         guard updated != self.speakerNames else { return false }
         self.speakerNames = updated
+        self.text = self.speakerSegments.map { self.namedSegment($0).plainText }.joined(separator: "\n\n")
+        return true
+    }
+
+    /// Corrects one speaker's part, or the whole text of a transcript without speakers, while it still reads `expected`.
+    mutating func correctText(segmentID: String?, from expected: String, to corrected: String) -> Bool {
+        guard corrected != expected, !corrected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        guard let segmentID else {
+            guard self.speakerSegments.isEmpty, self.text == expected else { return false }
+            self.text = corrected
+            return true
+        }
+        guard let index = self.speakerSegments.firstIndex(where: { $0.id == segmentID && $0.text == expected }) else { return false }
+        let segment = self.speakerSegments[index]
+        self.speakerSegments[index] = SpeakerTranscriptSegment(
+            speaker: segment.speaker, startSeconds: segment.startSeconds, endSeconds: segment.endSeconds, text: corrected
+        )
         self.text = self.speakerSegments.map { self.namedSegment($0).plainText }.joined(separator: "\n\n")
         return true
     }
@@ -402,6 +419,17 @@ final class FileTranscriptionHistoryStore: ObservableObject {
         let revision = self.entries[index].searchRevision ?? 1
         self.entries[index].searchRevision = revision == .max ? .max : revision + 1
         self.saveEntries()
+    }
+
+    /// False when the text changed since its reader saw it; the correction is not stored then.
+    func correctText(entryID: UUID, segmentID: String? = nil, from expected: String, to corrected: String) -> Bool {
+        guard self.canAccess,
+              let index = self.entries.firstIndex(where: { $0.id == entryID }),
+              self.entries[index].correctText(segmentID: segmentID, from: expected, to: corrected) else { return false }
+        let revision = self.entries[index].searchRevision ?? 1
+        self.entries[index].searchRevision = revision == .max ? .max : revision + 1
+        self.saveEntries()
+        return true
     }
 
     func deleteEntry(id: UUID) {

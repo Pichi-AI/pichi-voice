@@ -83,6 +83,7 @@ struct FileTranscriptionView: View {
     // Other presentation state lives in privateProjection. Concealment clears these in body.
     @State private var openTranscriptID: UUID?
     @State private var speakerEditor: SpeakerEditorRequest?
+    @State private var correctionStatus: TranscriptCorrectionStatus?
 
     private struct SpeakerEditorRequest: Identifiable {
         let entry: FileTranscriptionEntry
@@ -153,6 +154,7 @@ struct FileTranscriptionView: View {
                 self.librarySections = []
             }
         }
+        .onChange(of: self.openTranscriptID) { _, _ in self.correctionStatus = nil }
     }
 
     @ViewBuilder
@@ -640,7 +642,7 @@ struct FileTranscriptionView: View {
                         self.speakerNotice(notice)
                             .padding(self.theme.metrics.spacing.lg)
                     }
-                    FileTranscriptTextView(entryID: entry.id, text: entry.text)
+                    self.transcriptText(entry.text, of: entry)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     FluidScrollView {
@@ -666,9 +668,13 @@ struct FileTranscriptionView: View {
                                         .help("Edit speaker name for every segment")
                                         .accessibilityLabel("Edit speaker name: \(entry.speakerDisplayName(for: segment.speaker))")
                                         Text(segment.timestampText).foregroundStyle(self.theme.palette.secondaryText)
+                                        Spacer(minLength: self.theme.metrics.spacing.md)
+                                        TranscriptCorrectionOffer(identity: self.textIdentity(of: entry, segmentID: segment.id),
+                                                                  status: self.$correctionStatus, isAmongButtons: true)
+                                            .frame(height: 0)
                                     }
                                     .font(self.theme.typography.captionStrong)
-                                    Text(segment.text)
+                                    self.transcriptText(segment.text, of: entry, segmentID: segment.id)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             }
@@ -679,6 +685,7 @@ struct FileTranscriptionView: View {
                         .padding(self.theme.metrics.spacing.lg)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .pageKeysReachItsEnds(lastRow: entry.speakerSegments.last?.id)
                     .frame(maxHeight: .infinity)
                     .id(entry.id)
                 }
@@ -688,6 +695,25 @@ struct FileTranscriptionView: View {
             .padding(.top, FluidPageLayout.inset)
         }
         .background(self.theme.palette.contentBackground)
+    }
+
+    private func textIdentity(of entry: FileTranscriptionEntry, segmentID: String?) -> String { "\(entry.id):\(segmentID ?? "")" }
+
+    /// Pichi: the whole transcript, or one speaker's part of it, corrected in place as in history and meetings.
+    private func transcriptText(_ text: String, of entry: FileTranscriptionEntry, segmentID: String? = nil) -> some View {
+        CorrectableTranscriptText(
+            text: text, identity: self.textIdentity(of: entry, segmentID: segmentID), documentID: segmentID == nil ? entry.id : nil,
+            lineSpacing: 4, status: self.$correctionStatus, showsOffer: segmentID == nil
+        ) { edit, replacement in
+            do {
+                let corrected = try MeetingTranscriptTextCorrection.text(for: edit, replacement: replacement)
+                let isStored = self.privateProjection.isCurrent && self.fileHistoryStore.correctText(
+                    entryID: entry.id, segmentID: segmentID, from: edit.sourceText, to: corrected)
+                return isStored ? nil : AppLocalization.text("This transcription changed. Select the word again.")
+            } catch {
+                return error.localizedDescription
+            }
+        }
     }
 
     private func transcriptMetadata(entry: FileTranscriptionEntry) -> some View {

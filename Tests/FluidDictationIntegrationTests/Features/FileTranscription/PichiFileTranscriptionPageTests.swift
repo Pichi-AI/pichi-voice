@@ -132,12 +132,10 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
             .sorted { self.frame(of: $0, in: host).minY < self.frame(of: $1, in: host).minY }
     }
 
-    /// A transcript text as the page shows it: a selectable field before macOS 27, text that macOS 27 draws
-    /// itself (see `PichiDrawnText`). The library keeps its hidden rows left of the page.
+    /// A transcript text as the page shows it, ready to be corrected. The library keeps its hidden rows left of the page.
     private func shownText(_ value: String, in host: NSView) -> NSView? {
-        let fields: [NSView] = self.all(NSTextField.self, in: host).filter { !$0.isEditable && $0.stringValue == value }
-        return (fields + PichiDrawnText.views(showing: value, editable: false, in: host))
-            .first { !$0.isHiddenOrHasHiddenAncestor && self.frame(of: $0, in: host).minX >= 0 }
+        self.all(DictionarySelectableTextView.self, in: host)
+            .first { $0.string == value && !$0.isHiddenOrHasHiddenAncestor && self.frame(of: $0, in: host).minX >= 0 }
     }
 
     private func menuDump(_ host: NSView) -> String {
@@ -458,6 +456,92 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
         try await self.dismiss(again, on: window, host: host, keyCode: 53, characters: "\u{1b}")
         XCTAssertNil(window.attachedSheet, "Escape closes the sheet")
         XCTAssertEqual(self.entry(meeting.id)?.speakerDisplayName(for: "Speaker 1"), name)
+    }
+
+    /// A word is corrected where it stands, in a plain transcript and in one speaker's part of another.
+    func testAClickOnAWordCorrectsTheStoredTranscript() async throws {
+        let previousSelection = self.store.selectedEntryID
+        let spoken = "Start with queue books today."
+        let plain = self.addEntry("plain", text: spoken)
+        let meeting = self.addEntry("speakers", text: "[0:00] Speaker 1: \(spoken)\n\n[0:02] Speaker 2: Hi.", speakers: [
+            SpeakerTranscriptSegment(speaker: "Speaker 1", startSeconds: 0, endSeconds: 2, text: spoken),
+            SpeakerTranscriptSegment(speaker: "Speaker 2", startSeconds: 2, endSeconds: 3, text: "Hi."),
+        ])
+        defer {
+            self.store.deleteEntry(id: plain.id)
+            self.store.deleteEntry(id: meeting.id)
+            self.store.selectedEntryID = previousSelection
+        }
+        let guardTimer = self.modalGuard()
+        defer { guardTimer.invalidate() }
+        let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
+        for (id, expected) in [(plain.id, "Start with queue books tomorrow."),
+                               (meeting.id, "[0:00] Speaker 1: Start with queue books tomorrow.\n\n[0:02] Speaker 2: Hi.")] {
+            let reveal = Box<AppSearchHit.Target?>(.transcript(id))
+            let page = FileTranscriptionView(asrService: asr, transcriptionService: FileTranscriptionService(asrService: asr),
+                                             revealTarget: Binding(get: { reveal.value }, set: { reveal.value = $0 }))
+            // The page slides in, which an off-screen window may never finish.
+            let host = PichiMeetingUIHost(page.transaction { $0.disablesAnimations = true; $0.animation = nil }, size: NSSize(width: 900, height: 700))
+            defer { host.close() }
+            await host.settle(timeout: 5) { host.transcript(showing: spoken) != nil }
+            let text = try XCTUnwrap(host.transcript(showing: spoken), host.dump())
+            let below = host.transcript(showing: "Hi."), place = below.map { host.frameInWindow($0) }
+
+            try host.type("draft", into: try await host.openCorrection(of: "today", in: text))
+            host.press(53, "\u{1b}")
+            await host.settle(timeout: 2) { host.correctionField == nil }
+            XCTAssertNotEqual(self.entry(id)?.text, expected, "Escape stores nothing")
+
+            // Another section takes the page out of the window. The words typed there wait for the reader who comes back.
+            let field = try await host.openCorrection(of: "today", in: text)
+            try host.type("tomorrow", into: field)
+            host.window.contentView = NSView()
+            try await Task.sleep(for: .milliseconds(100))
+            host.window.contentView = host.view
+            await host.settle(timeout: 0.5)
+            XCTAssertEqual(host.correctionField?.stringValue, "tomorrow", host.dump())
+            XCTAssertNotEqual(self.entry(id)?.text, expected)
+            host.window.makeFirstResponder(field)
+            host.pressReturn()
+            await host.settle(timeout: 5) { host.correctionField == nil && self.entry(id)?.text == expected }
+            XCTAssertEqual(self.entry(id)?.text, expected)
+            XCTAssertEqual(text.string, "Start with queue books tomorrow.", "The page shows what is stored")
+            XCTAssertEqual(below.map { host.frameInWindow($0) }, place, "The next part does not move")
+        }
+        XCTAssertEqual(self.entry(meeting.id)?.speakerSegments.map(\.text), ["Start with queue books tomorrow.", "Hi."])
+    }
+
+    /// A long conversation builds its lines as they come into view, so nobody knows beforehand how tall it is.
+    func testHomeAndEndReachTheEndsOfALongConversation() async throws {
+        let segments: [SpeakerTranscriptSegment] = (0..<150).map { index in
+            let line = (0..<(index < 10 ? 1 : 1 + index * 7 % 9)).map { "Sentence \($0) of line \(index) is about the budget." }.joined(separator: " ")
+            return SpeakerTranscriptSegment(speaker: "Speaker \(index % 3)", startSeconds: Double(index), endSeconds: Double(index + 1), text: line)
+        }
+        let talk = self.addEntry("talk", text: segments.map(\.text).joined(separator: "\n\n"), speakers: segments), previousSelection = self.store.selectedEntryID
+        defer {
+            self.store.deleteEntry(id: talk.id)
+            self.store.selectedEntryID = previousSelection
+        }
+        let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator()), reveal = Box<AppSearchHit.Target?>(.transcript(talk.id))
+        let page = FileTranscriptionView(asrService: asr, transcriptionService: FileTranscriptionService(asrService: asr),
+                                         revealTarget: Binding(get: { reveal.value }, set: { reveal.value = $0 }))
+        let host = PichiMeetingUIHost(page.transaction { $0.disablesAnimations = true; $0.animation = nil }, size: NSSize(width: 900, height: 700))
+        defer { host.close() }
+        for (key, code, characters, near, far) in [("End", 119, "\u{F72B}", 0, 149), ("Home", 115, "\u{F729}", 149, 0),
+                                                   ("End again", 119, "\u{F72B}", 0, 149)] as [(String, UInt16, String, Int, Int)] {
+            await host.settle(timeout: 5) { host.transcript(showing: segments[near].text) != nil }
+            let text = try XCTUnwrap(host.transcript(showing: segments[near].text), host.dump()), scroll = try XCTUnwrap(text.enclosingScrollView)
+            func isThere() -> Bool {
+                guard let end = host.transcript(showing: segments[far].text), let document = scroll.documentView else { return false }
+                let sight = scroll.documentVisibleRect
+                return sight.contains(end.convert(end.bounds, to: document)) && abs(far == 0 ? sight.minY : document.frame.height - sight.maxY) < 1
+            }
+            XCTAssertTrue(host.window.makeFirstResponder(text))
+            host.press(code, characters, modifiers: .function)
+            await host.settle(timeout: 2, until: isThere)
+            await host.settle(timeout: 0.4)
+            XCTAssertTrue(isThere(), "\(key): \(scroll.documentVisibleRect) of \(scroll.documentView?.frame.height ?? 0)")
+        }
     }
 
     // MARK: - Library list

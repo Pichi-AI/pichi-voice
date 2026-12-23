@@ -3,7 +3,7 @@ import Foundation
 import XCTest
 
 /// Pichi extensions on the parent's transcript library (#1425): day headers, row times and
-/// menu copy follow the interface language, and speaker names stay inside the private profile.
+/// menu copy follow the interface language, a transcript can be corrected, and speaker names stay inside the private profile.
 @MainActor
 final class FileTranscriptLibraryTests: XCTestCase {
     func testDayHeadersFollowTheInterfaceLanguage() throws {
@@ -88,6 +88,71 @@ final class FileTranscriptLibraryTests: XCTestCase {
         XCTAssertEqual(cleared.text, original.text, "Clearing a name restores the numbered label")
         XCTAssertEqual(cleared.searchRevision, 3)
     }
+
+    // MARK: - Corrections
+
+    func testACorrectedTranscriptIsSavedSearchedAndExported() throws {
+        let defaults = InMemoryTranscriptHistoryDefaults()
+        let store = FileTranscriptionHistoryStore(defaults: defaults)
+        store.addEntry(TranscriptionResult(text: "Start with queue books today.", confidence: 0.9, duration: 9, processingTime: 1, fileName: "note.wav"))
+        let entry = try XCTUnwrap(store.selectedEntry)
+        XCTAssertTrue(store.correctText(entryID: entry.id, from: entry.text, to: "Start with QuickBooks today."))
+        let corrected = try XCTUnwrap(store.selectedEntry)
+        XCTAssertEqual(corrected.text, "Start with QuickBooks today.")
+        XCTAssertEqual(corrected.searchRevision, 2, "Search reads the corrected text")
+        XCTAssertEqual(corrected.fileName, entry.fileName)
+        XCTAssertEqual(FileTranscriptionHistoryStore(defaults: defaults).entries, [corrected], "The correction is stored")
+        let text = try XCTUnwrap(TranscriptionDocument(entry: corrected, format: .text).fileWrapper().regularFileContents)
+        XCTAssertTrue(String(decoding: text, as: UTF8.self).contains("Start with QuickBooks today."))
+    }
+
+    func testACorrectedSpeakersPartKeepsItsTimeNameAndNeighbors() throws {
+        let defaults = InMemoryTranscriptHistoryDefaults()
+        let store = FileTranscriptionHistoryStore(defaults: defaults)
+        store.addEntry(Self.diarizedResult())
+        let entry = try XCTUnwrap(store.selectedEntry), part = entry.speakerSegments[0]
+        store.renameSpeakers(entryID: entry.id, names: ["Speaker 1": "Алёна"])
+        XCTAssertTrue(store.correctText(entryID: entry.id, segmentID: part.id, from: part.text, to: "Здравствуй, Ёж 🦔!"))
+
+        let corrected = try XCTUnwrap(store.selectedEntry)
+        XCTAssertEqual(corrected.speakerSegments, [
+            SpeakerTranscriptSegment(speaker: "Speaker 1", startSeconds: 0, endSeconds: 4, text: "Здравствуй, Ёж 🦔!"), entry.speakerSegments[1],
+        ])
+        XCTAssertEqual(corrected.speakerNames, ["Speaker 1": "Алёна"])
+        XCTAssertEqual(corrected.text, "[0:00] Алёна: Здравствуй, Ёж 🦔!\n\n[0:05] Speaker 2: Second turn", "Copying, search and exports read this text")
+        XCTAssertEqual(FileTranscriptionHistoryStore(defaults: defaults).entries, [corrected])
+        let json = try XCTUnwrap(TranscriptionDocument(entry: corrected, format: .json).fileWrapper().regularFileContents)
+        XCTAssertTrue(String(decoding: json, as: UTF8.self).contains("Здравствуй, Ёж 🦔!"))
+    }
+
+    func testATextThatChangedOrWouldBeEmptyIsNotCorrected() async throws {
+        let defaults = InMemoryTranscriptHistoryDefaults()
+        let store = FileTranscriptionHistoryStore(defaults: defaults)
+        store.addEntry(Self.diarizedResult())
+        let entry = try XCTUnwrap(store.selectedEntry), part = entry.speakerSegments[0], other = entry.speakerSegments[1]
+        XCTAssertTrue(store.correctText(entryID: entry.id, segmentID: part.id, from: part.text, to: "Здравствуй, Ёж!"))
+        let kept = try XCTUnwrap(store.selectedEntry), writes = defaults.writeCount
+        let refused: [(entry: UUID, segment: String?, expected: String, corrected: String)] = [
+            (entry.id, part.id, part.text, "A draft typed over the text before the last correction"),
+            (entry.id, part.id, other.text, "The words of another part"),
+            (entry.id, other.id, other.text, " \n "),
+            (entry.id, other.id, other.text, other.text),
+            (entry.id, "Speaker 9-0.0", other.text, "A part that is gone"),
+            (entry.id, nil, kept.text, "The whole text of a transcript with speakers"),
+            (UUID(), other.id, other.text, "A transcript that is gone"),
+        ]
+        for refusal in refused {
+            XCTAssertFalse(store.correctText(entryID: refusal.entry, segmentID: refusal.segment, from: refusal.expected, to: refusal.corrected), refusal.corrected)
+        }
+        XCTAssertEqual(store.selectedEntry, kept)
+        XCTAssertEqual(defaults.writeCount, writes)
+
+        try await store.prepareForProfileTransition()
+        XCTAssertFalse(store.correctText(entryID: entry.id, segmentID: other.id, from: other.text, to: "Another profile's text"))
+        XCTAssertEqual(FileTranscriptionHistoryStore(defaults: defaults).entries, [kept], "A retired store never writes the old profile's history")
+    }
+
+    // MARK: - Profiles
 
     func testConcealedProfileRefusesSpeakerNamesWithoutRewritingHistory() throws {
         try self.withTemporaryGuestProfile { profile in
