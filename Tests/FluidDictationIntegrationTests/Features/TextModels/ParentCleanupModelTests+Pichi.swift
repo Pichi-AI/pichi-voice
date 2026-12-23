@@ -24,27 +24,9 @@ private extension XCTestCase {
     func leaveRegistryEmpty(for test: String) {
         guard self.name.contains(test), PrivateAIProviderFeature.shared.providerID == S1MiniProviderFeature.shared.providerID else { return }
         let registered = PrivateAIProviderRegistry.feature
-        PrivateAIProviderRegistry.feature = NoTextModelProvider()
+        PrivateAIProviderRegistry.feature = StandInTextModels(models: [])
         self.addTeardownBlock { PrivateAIProviderRegistry.feature = registered }
     }
-}
-
-private struct NoTextModelProvider: PrivateAIProviderFeatureProviding {
-    let isAvailable = false
-    let providerID = "none"
-    let providerName = ""
-    let promptSelectionID = ""
-    let defaultModelID = ""
-    let selectedModelDefaultsKey = "NoTextModelProviderModel"
-    let localModelPathDefaultsKey = "NoTextModelProviderPath"
-    let prefixCacheDefaultsKey = "NoTextModelProviderPrefixCache"
-    let boostDefaultsKey = "NoTextModelProviderBoost"
-    let modelDirectoryName = "NoTextModelProvider"
-
-    func modelIDs() -> [String] { [] }
-    func model(id _: String) -> PrivateAIRegisteredModel? { nil }
-    func canonicalModelID(for _: String) -> String? { nil }
-    func isKnownModelID(_: String) -> Bool { false }
 }
 
 final class ParentCleanupModelTests: XCTestCase {

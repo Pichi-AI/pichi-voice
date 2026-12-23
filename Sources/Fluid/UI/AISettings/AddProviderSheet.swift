@@ -77,7 +77,7 @@ struct AddProviderSheet<Logo: View>: View {
                 self.providerChoice(
                     AppLocalization.text("Custom Provider"),
                     detail: "Your service or server",
-                    makeDraft: { ProviderSetupDraft(name: "Custom Provider") }
+                    makeDraft: { ProviderSetupDraft(name: AppLocalization.text("Custom Provider")) }
                 ) {
                     FluidGlyphTile(systemImage: "server.rack", size: 38)
                 }

@@ -328,15 +328,6 @@ nonisolated enum CohereV2SpeechModelCatalog {
         }
     }
 
-    static func defaultModelsDirectory() -> URL? {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("FluidAudio/Models", isDirectory: true)
-    }
-
-    static func defaultCacheDirectory(for descriptor: Descriptor) -> URL? {
-        self.defaultModelsDirectory().map { descriptor.cacheDirectory(in: $0) }
-    }
-
     static let maximumArchiveBytes: Int64 = 3_221_225_472
 
     static let supportedLanguageCodes = [

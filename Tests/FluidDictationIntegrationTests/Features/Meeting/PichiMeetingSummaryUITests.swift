@@ -249,10 +249,9 @@ final class PichiMeetingSummaryUITests: XCTestCase {
             let picker = try XCTUnwrap(format(), "dark \(dark): the summary format is a drop-down\n\(host.dump())")
             let place = host.window.convertFromScreen(AccessibilityTree.frame(of: picker))
             let target = dark ? MeetingSummaryWorkflow.grounded : .templates
-            let index = try XCTUnwrap(MeetingSummaryWorkflow.allCases.firstIndex(of: target))
-            // Choose it as a user does, from the open menu; its items follow the workflow order.
-            let titles = host.chooseFromMenu(at: NSPoint(x: place.midX, y: place.midY)) { items in items.indices.contains(index) ? index : nil }
-            XCTAssertEqual(titles?.count, MeetingSummaryWorkflow.allCases.count, "dark \(dark): one item per workflow")
+            // Choose it as a user does, from the open menu; under the name of the choice its items follow the workflow order.
+            let titles = host.chooseFromMenu(at: NSPoint(x: place.midX, y: place.midY)) { items in items.firstIndex { $0.title == target.title } }
+            XCTAssertEqual(titles, [title] + MeetingSummaryWorkflow.allCases.map(\.title), "dark \(dark): one item per workflow")
             let saved = await host.settle(timeout: 1) {
                 PrivateProfileDefaults.shared.string(forKey: "MeetingSummaryWorkflow") == target.rawValue
             }

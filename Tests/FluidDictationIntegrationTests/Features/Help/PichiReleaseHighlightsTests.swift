@@ -186,7 +186,7 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
         let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "0.5.3"))
         for kind in [ReleaseHighlightsContent.Preview.liveTranscript, .savedRecording, .callDetection, .meetingList, .transcriptPages, .browserCalls,
-                     .meetingSearch, .meetingNotes, .calendarNames, .closedWindow, .correctedText] {
+                     .meetingSearch, .meetingNotes, .calendarNames, .closedWindow, .correctedText, .meeting, .privacy] {
             for language in ["en", "ru"] {
                 let preview = ReleaseFeaturePreview(kind: kind, content: content)
                     .frame(width: 240, height: 156)

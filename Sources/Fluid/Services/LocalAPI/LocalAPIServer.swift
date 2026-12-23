@@ -21,6 +21,7 @@ final class LocalAPIServer {
         }
 
         self.isStopping = false
+        PrivateProfileService.shared.register(self)
         self.serverTask = Task {
             defer { self.serverTask = nil }
             await self.run(port: config.port)
@@ -106,6 +107,12 @@ final class LocalAPIServer {
         defer { self.serviceGroup = nil }
         try await group.run()
     }
+}
+
+/// Pichi: a request with audio keeps it in a temporary file until its route ends, so a quit waits for the routes too.
+extension LocalAPIServer: PrivateProfileOutsideWork {
+    func prepareForPrivateProfileTransition() async throws { await self.stop().value }
+    func endOutsideWork() async { await self.stop().value }
 }
 
 /// Preserve one request per connection, including rejections that leave the request body unread.

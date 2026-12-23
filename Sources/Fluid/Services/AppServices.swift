@@ -76,7 +76,7 @@ final class AppServices: ObservableObject {
                 YearReviewInvitation.shared.prepare(fresh: false)
             }, yieldOptionalWork: { [weak self] in
                 await self?._asr?.cancelLaunchModelLoadAndWait()
-            })
+            }, endsWithProcess: true)
         } catch {
             DebugLogger.shared.warning("Private profile composition unavailable", source: "AppServices")
         }
@@ -830,31 +830,93 @@ final class AppServices: ObservableObject {
         DebugLogger.shared.info("✅ All services initialized", source: "AppServices")
     }
 
-    func shutdownForTermination() async {
+    /// Pichi: what was recorded comes first, as in FluidVoice. The other steps then run side by side, so one that never
+    /// returns cannot keep the speech model loaded. False when a step was still running at its limit.
+    @discardableResult
+    func shutdownForTermination() async -> Bool {
         self.isTerminating = true
         MeetingRecordingSourcePromptController.shared.cancel()
         self.accountRestorationTask?.cancel()
-        await self.accountRestorationTask?.value
-        self.accountRestorationTask = nil
         self.accountValidationTask?.cancel()
-        await self.accountValidationTask?.value
-        self.accountValidationTask = nil
-        await self._cloudPublicationActivation?.shutdown()
-        await self.accountSession.shutdown()
         self.privateAIStartupWarmup?.cancel()
-        await self.privateAIStartupWarmup?.value
-        self.privateAIStartupWarmup = nil
-        await self._localAIModelResidency?.shutdown()
-        self._localAIModelResidency = nil
         MeetingCallObservationService.shared.detachDetection(self._meetingAutoDetector)
         self._meetingAutoDetector = nil
-        if let meetingSessionCoordinator = self._meetingSessionCoordinator {
-            await meetingSessionCoordinator.shutdownForTermination()
-            self._meetingSessionCoordinator = nil
+        if let coordinator = self._meetingSessionCoordinator, coordinator.ownsRecordingWork {
+            await QuitStep.run("recording", limit: nil) { await coordinator.shutdownForTermination() }
         }
-        if let asr = self._asr {
-            await asr.shutdownForTermination()
-            self._asr = nil
+        var finished = true
+        if TranscriptionHistoryStore.shared.admittedRecordingWriteCount > 0, self._asr?.isRunning != true {
+            finished = await QuitStep.run("dictation") {
+                PrivateProfileService.shared.finishStoppedCaptureForQuit()
+                while TranscriptionHistoryStore.shared.admittedRecordingWriteCount > 0 {
+                    try? await Task.sleep(nanoseconds: 20_000_000)
+                }
+                await TranscriptionHistoryStore.shared.finishPendingWrites()
+            }
         }
+        let steps = [
+            Task { await QuitStep.run("speech model") {
+                // A file is transcribed outside the queue that the speech service joins. `exit` must not meet it running.
+                let file = Task { try? await self._fileTranscriptionService?.prepareForPrivateProfileTransition() }
+                await self._asr?.shutdownForTermination()
+                await file.value
+            } },
+            Task { await QuitStep.run("meetings") { await self._meetingSessionCoordinator?.shutdownForTermination() } },
+            Task {
+                // The queue pauses while the account that owns it is still open.
+                let cloud = await QuitStep.run("cloud queue") { await self._cloudPublicationActivation?.shutdown() }
+                let closing = Task {
+                    await self.accountRestorationTask?.value
+                    await self.accountValidationTask?.value
+                    await self.accountSession.shutdown()
+                }
+                var account = await QuitStep.run("account") { await closing.value }
+                if !account, self.accountSession.isRotatingGrant {
+                    // Its own limits are those of the request and of the whole quit: a lost answer means a new sign-in.
+                    await QuitStep.run("account refresh", limit: nil) {
+                        while self.accountSession.isRotatingGrant { try? await Task.sleep(nanoseconds: 20_000_000) }
+                    }
+                    account = await QuitStep.run("account") { await closing.value }
+                }
+                return cloud && account
+            },
+            // A dictation nobody has read yet lies on the clipboard. What the person had copied exists only in memory.
+            Task { await QuitStep.run("clipboard") { try? await self.pasteDelivery.prepareForPrivateProfileTransition() } },
+            Task { await QuitStep.run("saves", self.finishSavesBeforeQuit) },
+            // A command in the terminal, or copies of private sound in a folder, would outlive the app.
+            Task { await QuitStep.run("outside work") { await self.privateProfiles.endOutsideWorkBeforeQuit() } },
+            Task { await QuitStep.run("local AI") {
+                await self.privateAIStartupWarmup?.value
+                await self._localAIModelResidency?.shutdown()
+                self._localAIModelResidency = nil
+            } },
+        ]
+        for step in steps {
+            let stepFinished = await step.value
+            finished = finished && stepFinished
+        }
+        // The closed services stay: the window still asks for them, and would get new ones.
+        return finished
     }
+
+    private var finishSavesBeforeQuit: @MainActor () async -> Void = PrivateProfileSources.finishSavesBeforeQuit
+    private lazy var pasteDelivery = PasteDeliveryCoordinator.shared
+
+    #if DEBUG
+    /// Quitting ends the services for good, so a quit test closes its own set of them, never the shared one.
+    static func forQuitTests(asr: ASRService, meetings: MeetingSessionCoordinator?, account: AccountSessionService,
+                             files: FileTranscriptionService? = nil, pasteDelivery: PasteDeliveryCoordinator? = nil,
+                             profiles: PrivateProfileService? = nil,
+                             finishSaves: @escaping @MainActor () async -> Void = {}) -> AppServices {
+        let services = AppServices()
+        services._asr = asr
+        services._meetingSessionCoordinator = meetings
+        services.accountSession = account
+        services._fileTranscriptionService = files
+        if let pasteDelivery { services.pasteDelivery = pasteDelivery }
+        services.privateProfiles = profiles ?? PrivateProfileService()
+        services.finishSavesBeforeQuit = finishSaves
+        return services
+    }
+    #endif
 }

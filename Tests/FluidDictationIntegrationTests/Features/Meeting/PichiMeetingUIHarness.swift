@@ -271,9 +271,11 @@ final class PichiMeetingUIHost {
     /// items of its pop-up buttons only while they open, and draws some menus without a pop-up button, so
     /// this is the one way to read and pick them. Returns the visible item titles, or nil if no menu opened.
     /// A menu that stays open past `timeout` is closed, and Escape is sent, so a failed test cannot hang.
+    /// `sheet` is the window of the control when it is not the page's own.
     @discardableResult
-    func chooseFromMenu(at point: NSPoint, timeout: TimeInterval = 3,
+    func chooseFromMenu(at point: NSPoint, in sheet: NSWindow? = nil, timeout: TimeInterval = 3,
                         choose: @escaping @MainActor ([NSMenuItem]) -> Int? = { _ in nil }) -> [String]? {
+        let window = sheet ?? self.window
         final class Tracking {
             var menu: NSMenu?
             var titles: [String]?
@@ -316,16 +318,16 @@ final class PichiMeetingUIHost {
         }
         // A pop-up button's own tracking ends the click; a menu that SwiftUI draws still waits for the release,
         // and without it the next menu of the window does not open.
-        let endsItsClick = self.hitView(at: point).map(Self.isInsidePopUp) ?? false
+        let endsItsClick = (sheet == nil ? self.hitView(at: point) : window.contentView?.hitTest(point)).map(Self.isInsidePopUp) ?? false
         let timestamp = ProcessInfo.processInfo.systemUptime
         for (offset, type) in [NSEvent.EventType.leftMouseDown, .leftMouseUp].enumerated() {
             self.eventNumber += 1
             guard let event = NSEvent.mouseEvent(
                 with: type, location: point, modifierFlags: [], timestamp: timestamp + Double(offset) * 0.05,
-                windowNumber: self.window.windowNumber, context: nil, eventNumber: self.eventNumber,
+                windowNumber: window.windowNumber, context: nil, eventNumber: self.eventNumber,
                 clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
             ) else { return nil }
-            self.window.sendEvent(event)
+            window.sendEvent(event)
             for _ in 0..<5 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
             if tracking.titles != nil, endsItsClick { break }
         }

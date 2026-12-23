@@ -37,7 +37,9 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
         ) { EmptyView() }
         let size = NSSize(width: 760, height: 900)
         let host = NSHostingView(rootView: list.frame(width: size.width, height: size.height)
-            .background(theme.palette.contentBackground).appTheme(theme))
+            .background(theme.palette.contentBackground).appTheme(theme)
+            // An off-screen window may never finish an animation.
+            .transaction { $0.disablesAnimations = true; $0.animation = nil })
         host.frame = NSRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: size),
                               styleMask: [.borderless], backing: .buffered, defer: false)
@@ -45,8 +47,17 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
         window.contentView = host
         window.orderFrontRegardless()
         defer { window.contentView = nil; window.close() }
-        let deadline = Date().addingTimeInterval(0.6)
-        while Date() < deadline {
+        // The rows of a scrolling list come after the page around them, on a busy Mac much later.
+        let deadline = Date().addingTimeInterval(8)
+        var isListed = false
+        while Date() < deadline, !isListed {
+            host.layoutSubtreeIfNeeded()
+            host.displayIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+            isListed = AccessibilityTree.texts(under: host).contains { $0.contains(Self.plain.replacement) }
+        }
+        XCTAssertTrue(isListed, "The list never showed its words\n\(AccessibilityTree.describe(host))")
+        for _ in 0..<20 {
             host.layoutSubtreeIfNeeded()
             host.displayIfNeeded()
             try await Task.sleep(for: .milliseconds(20))
@@ -69,6 +80,7 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
     /// Everything down to the last word is drawn exactly as in the parent's list: the Pichi actions add nothing to a
     /// row, and the note about hidden words stands below the words instead of pushing them down.
     func testWordsAreDrawnAsInTheParentsListAndTheNoteStandsBelowThem() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
         for theme in [AppTheme.light, AppTheme.dark] {
             let parent = try await self.lines(nil, theme: theme)
             let pichi = try await self.lines(self.actions(Recorder()), theme: theme)

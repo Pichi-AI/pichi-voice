@@ -98,6 +98,52 @@ import XCTest
         XCTAssertFalse(self.helperMayRead)
     }
 
+    /// Nothing follows a quit, so a window that never lets go of its readers must not hold it. What the person just typed
+    /// is saved, the account is hidden from the helper, and the log still takes the lines of the other quit steps.
+    func testQuitSavesAndHidesAnAccountWithoutWaitingForItsReaders() async throws {
+        let account = try self.profile(context: self.accountContext())
+        PrivateProfileStorage.select(account)
+        try PrivateProfileStorage.persistAccessMarker(account)
+        let (session, profiles) = try self.composition(isBusy: { true }, endsWithProcess: true)
+        let typing = TypingWindow(), stuck = StuckWindow()
+        profiles.register(typing)
+        profiles.register(stuck)
+        let write = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(100))
+            typing.finishedWrite = true
+            profiles.finishPrivateWrite(id: account.generation)
+        }
+        profiles.retainPrivateWrite(write, id: account.generation)
+
+        let quit = Task { @MainActor in await session.shutdown(); return true }
+        let inTime = Task { @MainActor in
+            for _ in 0..<200 where !typing.quitReturned { try? await Task.sleep(for: .milliseconds(10)) }
+            return typing.quitReturned
+        }
+        Task { @MainActor in typing.quitReturned = await quit.value }
+        let returned = await inTime.value
+
+        XCTAssertTrue(returned, "The quit waited for a window that never answers")
+        XCTAssertEqual(typing.saves, 1, "The last edits are saved while the profile still takes them")
+        XCTAssertTrue(typing.finishedWrite, "A dictation result being written is finished")
+        XCTAssertFalse(stuck.wasAsked, "A quit does not ask the windows to let go")
+        XCTAssertFalse(PrivateProfileStorage.acceptsNewWork)
+        XCTAssertFalse(self.helperMayRead)
+        XCTAssertTrue(PrivateProfileStorage.current.isReadable, "A concealed profile writes no log lines")
+        stuck.release()
+        _ = await quit.value
+    }
+
+    func testAQuitThatEndsWithTheProcessKeepsTheGuestReadable() async throws {
+        try PrivateProfileStorage.persistAccessMarker(PrivateProfileStorage.current)
+        let (session, _) = try self.composition(isBusy: { true }, endsWithProcess: true)
+
+        await session.shutdown()
+
+        XCTAssertTrue(self.helperMayRead)
+        XCTAssertFalse(PrivateProfileStorage.acceptsNewWork)
+    }
+
     func testSwitchingAccountsStillHidesTheGuestWhileItRuns() async throws {
         try PrivateProfileStorage.persistAccessMarker(PrivateProfileStorage.current)
         let (_, profiles) = try self.composition(prepare: { throw AccountError.credentialsUnavailable })
@@ -131,15 +177,42 @@ import XCTest
             legacyRootDirectory: current.legacyRootDirectory, isReadable: false))
     }
 
-    private func composition(isBusy: @escaping @MainActor () -> Bool = { false },
+    private func composition(isBusy: @escaping @MainActor () -> Bool = { false }, endsWithProcess: Bool = false,
                              prepare: @escaping @MainActor () async throws -> Void = {}) throws
         -> (AccountSessionService, PrivateProfileService) {
         let profiles = PrivateProfileService()
-        try profiles.configure(isBusy: isBusy, prepare: prepare, activate: { _ in })
+        try profiles.configure(isBusy: isBusy, prepare: prepare, activate: { _ in }, endsWithProcess: endsWithProcess)
         let session = AccountSessionService(configuration: nil, browser: SyntheticMarkerBrowser(),
             transport: SyntheticMarkerTransport(), credentials: SyntheticMarkerCredentials())
         try session.installLifecycle(profiles)
         return (session, profiles)
+    }
+}
+
+@MainActor private final class TypingWindow: PrivateProfileTransitionSaving {
+    private(set) var saves = 0
+    var finishedWrite = false
+    var quitReturned = false
+
+    func saveBeforePrivateProfileTransition() async {
+        if PrivateProfileStorage.acceptsNewWork { self.saves += 1 }
+    }
+
+    func prepareForPrivateProfileTransition() async throws {}
+}
+
+@MainActor private final class StuckWindow: PrivateProfileTransitionParticipant {
+    private(set) var wasAsked = false
+    private var waiting: CheckedContinuation<Void, Never>?
+
+    func prepareForPrivateProfileTransition() async throws {
+        self.wasAsked = true
+        await withCheckedContinuation { self.waiting = $0 }
+    }
+
+    func release() {
+        self.waiting?.resume()
+        self.waiting = nil
     }
 }
 

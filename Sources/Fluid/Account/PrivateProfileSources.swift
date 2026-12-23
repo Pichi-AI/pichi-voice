@@ -15,6 +15,15 @@ import Foundation
         await PrivateProfileAuxiliaryServices.prepareForTransition()
     }
 
+    #if os(macOS)
+    /// The part of `conceal` that writes something a person just did. A quit needs no more of it.
+    static func finishSavesBeforeQuit() async {
+        await SettingsStore.finishKeySavesBeforeQuit()
+        await DictionaryRejectionService.shared.prepareForPrivateProfileTransition()
+        await DictionaryAudioLearningService.shared.prepareForPrivateProfileTransition()
+    }
+    #endif
+
     static func prepare(coordinator: MeetingSessionCoordinator?, asr: ASRService?) async throws {
         var firstError: Error?
         var lease: ASRActivityLease?

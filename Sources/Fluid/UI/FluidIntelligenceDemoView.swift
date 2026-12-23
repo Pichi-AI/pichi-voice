@@ -31,6 +31,7 @@ struct FluidIntelligenceDemoView: View {
         let expected: String
     }
 
+    /// Pichi: English keys, shown and tried in the language of the interface, as the practice of the setup does.
     private static let examples: [Example] = {
         let practice = OnboardingPolishPractice.examples
         return [
@@ -167,7 +168,7 @@ struct FluidIntelligenceDemoView: View {
                 Text("You say")
                     .fluidText(.label)
                     .foregroundStyle(self.theme.look.tertiaryText)
-                Text("“\(example.spoken)”")
+                Text("“\(AppLocalization.text(example.spoken))”")
                     .fluidText(.body)
                     .foregroundStyle(self.theme.look.secondaryText)
                     .textSelection(.enabled)
@@ -181,7 +182,7 @@ struct FluidIntelligenceDemoView: View {
                     .fluidText(.label)
                     .foregroundStyle(self.theme.look.tertiaryText)
                 FluidSurfaceCard(padding: self.theme.metrics.spacing.lg) {
-                    Text(self.result.isEmpty ? example.expected : self.result)
+                    Text(self.result.isEmpty ? AppLocalization.text(example.expected) : self.result)
                         .fluidText(.body)
                         .foregroundStyle(self.theme.look.text)
                         .textSelection(.enabled)
@@ -250,7 +251,7 @@ struct FluidIntelligenceDemoView: View {
         guard self.sessionID == self.sandbox.sessionID else { return }
         self.runningSample = true
         self.sandbox.isProcessing = true
-        let input = Self.examples[self.selected].spoken
+        let input = AppLocalization.text(Self.examples[self.selected].spoken)
         self.sampleTask = Task { @MainActor in
             defer {
                 self.runningSample = false

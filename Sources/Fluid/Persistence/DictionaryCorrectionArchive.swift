@@ -319,12 +319,12 @@ actor DictionaryCorrectionArchive {
 }
 
 /// Accepted saves outlive notices. The existing profile owner cancels/joins them before selection.
-@MainActor final class DictionaryCorrectionArchiveSaveCoordinator {
+@MainActor final class DictionaryCorrectionArchiveSaveCoordinator: PrivateProfileOutsideWork {
     static var shared: DictionaryCorrectionArchiveSaveCoordinator {
         PrivateProfileObjectCache.value(key: "DictionaryCorrectionArchiveSaveCoordinator") { Self() }
     }
     private let profile = PrivateProfileStorage.current
-    private let owner = PrivateProfileOperationOwner(registerForTransitions: true)
+    private let owner = PrivateProfileOperationOwner()
     private final class Work { var task: Task<Void, Never>? }
     /// The existing pronunciation queue retains only this bounded optional archive lease.
     /// Dropping/cancelling a queue request releases PCM even when it has no failure callback.
@@ -363,6 +363,7 @@ actor DictionaryCorrectionArchive {
     private let budget: Budget
     init(maximumPendingBytes: Int = 128 * 1024 * 1024, maximumPendingSaves: Int = 32) {
         self.budget = Budget(bytes: maximumPendingBytes, count: maximumPendingSaves)
+        PrivateProfileService.shared.register(self)
     }
 
     func holdForCommit(_ example: DictionaryCorrectionExample) -> PendingExample? {
@@ -406,4 +407,7 @@ actor DictionaryCorrectionArchive {
     }
 
     func retireAndJoin() async { await self.owner.retireAndJoin() }
+    func prepareForPrivateProfileTransition() async throws { await self.retireAndJoin() }
+    /// An accepted example that is cut off is lost, and its `.pending-` folder keeps the sound.
+    func endOutsideWork() async { await self.retireAndJoin() }
 }

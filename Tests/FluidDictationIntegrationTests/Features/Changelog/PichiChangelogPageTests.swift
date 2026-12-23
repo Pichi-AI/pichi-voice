@@ -95,6 +95,27 @@ final class PichiChangelogPageTests: XCTestCase {
         }
     }
 
+    /// The notes of a release begin with links to their languages and part them with a line.
+    func testACardLinksToItsReleaseAndToTheSectionsOfItsNotes() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let notes = "[English](#english) · [Русский](#russian)\n\n## English\n\nFaster start.\n\n---\n\n## Русский\n\nБыстрый запуск."
+        let kinds = ChangelogNote.make(from: notes, releaseTitle: "Pichi Voice 1.2.3", version: "1.2.3").map(\.kind)
+        XCTAssertEqual(kinds, [.paragraph, .heading(level: 2), .paragraph, .divider, .heading(level: 2), .paragraph])
+        let release = SimpleUpdater.ReleaseNote(
+            version: "1.2.3", title: "Pichi Voice 1.2.3", notes: notes, publishedAt: nil, url: URL(string: "https://example.com/release"), isPrerelease: false
+        )
+        await PichiInterfaceLanguageOverride.run(.russian) {
+            let card = self.card(release, theme: .light).environment(\.locale, PichiInterfaceLanguage.russian.locale)
+            let host = PichiMeetingUIHost(card, size: NSSize(width: 640, height: 500))
+            defer { host.close() }
+            let expected: Set = ["Открыть этот выпуск на GitHub", "English", "Русский", "Faster start.", "Быстрый запуск."]
+            let isShown = await host.settle(timeout: 3) { AccessibilityTree.texts(under: host.view).isSuperset(of: expected) }
+            let texts = AccessibilityTree.texts(under: host.view)
+            XCTAssertTrue(isShown, "Missing: \(expected.subtracting(texts).sorted())")
+            XCTAssertFalse(texts.contains { $0.trimmingCharacters(in: .whitespaces) == "·" }, "The dot between the links is not read aloud")
+        }
+    }
+
     func testPageShowsTheSavedNotesOfItsChannelAndPublishesItsRefreshAction() async throws {
         let key = "FluidVoiceChangelogCache.\(SettingsStore.shared.betaReleasesEnabled ? "beta" : "stable")"
         let original = UserDefaults.standard.data(forKey: key)

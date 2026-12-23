@@ -67,6 +67,39 @@ final class AnalyticsProfileChoicesTests: XCTestCase {
         XCTAssertNotNil(AnalyticsIdentityStore.shared.installID)
     }
 
+    /// Up to 0.7 an opt-out that was taken back before its cleanup ran left only a file that asked for the cleanup.
+    func testAnUnfinishedOptOutOfAnEarlierVersionStillDeletesItsReports() async throws {
+        try self.select("updated")
+        let folder = PrivateProfileStorage.current.directory("Analytics")
+        let reports = folder.appendingPathComponent(AnalyticsReport.detailed.databaseName)
+        let request = folder.appendingPathComponent("pending-detailed-consent-revocation")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let earlier = try AnalyticsDatabase(url: reports, distinctID: "earlier-version", appVersion: "0.7.1")
+        try earlier.recordOnboardingStarted(origin: .firstRun, at: Date())
+        XCTAssertFalse(try earlier.readyOutbox(limit: 10, at: .distantFuture).isEmpty)
+        try Data("request".utf8).write(to: request)
+
+        let store = AnalyticsIdentityStore.shared
+        let id = try XCTUnwrap(store.installID, "The report is switched on again")
+        XCTAssertTrue(store.needsPurge)
+        XCTAssertFalse(AnalyticsIdentityStore.daily.needsPurge, "The request was about details only")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: request.path), "The request is kept with the choice now")
+
+        // The app quits here once more: the saved request outlives it.
+        try self.select("updated")
+        let reopened = AnalyticsIdentityStore.shared
+        XCTAssertTrue(reopened.needsPurge)
+        let core = AnalyticsCore(identity: reopened, storageURL: reports, log: { _ in })
+        await core.bootstrap(context: AnalyticsContext(
+            config: AnalyticsConfig(postHogApiKey: "phc_test_fixture", postHogHost: "https://analytics.invalid"),
+            distinctID: id,
+            appVersion: "0.8.0",
+            collectsBetaPerformance: false
+        ))
+        XCTAssertTrue(try earlier.readyOutbox(limit: 10, at: .distantFuture).isEmpty, "Nothing from before the opt-out is sent")
+        XCTAssertFalse(reopened.needsPurge)
+    }
+
     func testRestoredBackupOnlySwitchesReportsOff() throws {
         try self.select("restored")
         let suite = "AnalyticsProfileChoices-\(UUID().uuidString)"
