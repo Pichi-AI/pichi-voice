@@ -10,37 +10,58 @@ struct BrandSettingsSection: View {
     @State private var errorMessage: String?
     @State private var importing = false
 
+    /// Rows of the Appearance group, in the shapes every settings page uses.
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Appearance").font(self.theme.typography.bodyStrong)
-                Spacer()
+        VStack(alignment: .leading, spacing: 0) {
+            FluidSettingsRow(title: "Theme") {
                 AppSegmentedPicker(title: "Theme", options: SettingsStore.ThemePreference.allCases.map {
                     (value: $0, title: AppLocalization.text($0.displayName, locale: self.interfaceLocale))
                 }, selection: Binding(get: { self.settings.themePreference }, set: { self.settings.themePreference = $0 }))
                 .frame(width: 240)
             }
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(AppLocalization.text("Brand package")).font(self.theme.typography.bodyStrong)
-                    Text(AppBrand.appName).font(self.theme.typography.bodySmall).foregroundStyle(self.theme.palette.secondaryText)
+            FluidHairline().padding(.leading, FluidSettingsLayout.rowInset)
+            FluidSettingsBlock { self.brandPackage }
+        }
+    }
+
+    private var brandPackage: some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: self.theme.metrics.spacing.sm) {
+                    Text(AppLocalization.text("Brand package")).fluidText(.rowTitle).foregroundStyle(self.theme.look.text)
+                    if self.importing { ProgressView().controlSize(.small) }
                 }
-                Spacer()
-                if self.importing { ProgressView().controlSize(.small) }
-                Button(AppLocalization.text("Import brand"), action: self.importPackage).controlSize(.small)
-                Button(AppLocalization.text("Export brand"), action: self.exportPackage).controlSize(.small)
-                Button("Import logo", action: self.importLogo).controlSize(.small)
-                Button("Reset", action: self.reset).controlSize(.small)
+                Text(AppBrand.appName).fluidText(.body).foregroundStyle(self.theme.look.secondaryText)
+                Text(AppLocalization.text("One JSON file contains names, logos, light and dark palettes, style and links. Import applies them immediately. Installation identity and network policy belong to the signed distribution."))
+                    .fluidText(.label).foregroundStyle(self.theme.look.tertiaryText)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            // The four names stand whole on their own line; a narrow window gives them two.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: self.theme.metrics.spacing.sm) { self.fileActions; self.logoActions }
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                    HStack(spacing: self.theme.metrics.spacing.sm) { self.fileActions }
+                    HStack(spacing: self.theme.metrics.spacing.sm) { self.logoActions }
+                }
+            }
+            .fluidAction()
             .disabled(self.importing)
-            Text(AppLocalization.text("One JSON file contains names, logos, light and dark palettes, style and links. Import applies them immediately. Installation identity and network policy belong to the signed distribution."))
-                .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
-                .lineLimit(nil)
-                .fixedSize(horizontal: false, vertical: true)
             if let errorMessage {
-                Text(AppLocalization.text(errorMessage)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.warning)
+                Text(AppLocalization.text(errorMessage)).fluidText(.label).foregroundStyle(self.theme.palette.warning)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    @ViewBuilder private var fileActions: some View {
+        Button(AppLocalization.text("Import brand"), action: self.importPackage)
+        Button(AppLocalization.text("Export brand"), action: self.exportPackage)
+    }
+
+    @ViewBuilder private var logoActions: some View {
+        Button("Import logo", action: self.importLogo)
+        Button("Reset", action: self.reset)
     }
 
     private func importPackage() {

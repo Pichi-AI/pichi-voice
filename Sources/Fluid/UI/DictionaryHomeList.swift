@@ -104,7 +104,8 @@ struct DictionaryHomeList<CustomWords: View>: View {
 
     private var titleRow: some View {
         HStack(alignment: .center, spacing: self.theme.metrics.spacing.sm) {
-            Text("\(self.entries.count) saved \(self.entries.count == 1 ? "word" : "words")")
+            // Pichi: the catalog holds the plural forms; an English "s" cannot be translated.
+            Text("\(self.entries.count) saved words")
                 .fluidText(.groupTitle)
                 .foregroundStyle(self.theme.look.text)
             Spacer()

@@ -52,7 +52,7 @@ final class PichiRussianPagesTests: XCTestCase {
         let sections: [(ModelsSection, String)] = [
             (.overview, "Модель распознавания"), (.speechPicker, "Модель распознавания"), (.cleanupPicker, "Модель обработки"),
             (.cleanupManagement, "Управление моделями обработки"), (.cloudProviders, "Облачные провайдеры ИИ"),
-            (.cleanupStyles, "Стили обработки"), (.editMode, "Режим редактирования"),
+            (.cleanupStyles, "Выберите, как обрабатывать диктовку"), (.editMode, "Редактирование"),
         ]
         for (section, expected) in sections {
             try await self.checkPage("Models, \(section)", contains: expected) {
@@ -166,6 +166,26 @@ final class PichiRussianPagesTests: XCTestCase {
         }
     }
 
+    /// Places of a fixed width that the parent sized for the English words. A longer word is cut there, and nothing
+    /// but the picture shows it.
+    func testRussianWordsFitTheirFixedPlaces() throws {
+        let theme = try Self.theme(.light)
+        let places: [(key: String, width: CGFloat)] = [
+            ("Record shortcut", ShortcutKeyField.width - 14), ("Press keys…", ShortcutKeyField.width - 14),
+            // The cleanup column of the shortcuts, without the margins and the arrow of its dropdown.
+            ("Basic \u{2014} No cleanup", 184 - 42),
+            // What the two model pickers leave for the request in Edit Mode.
+            ("Ask me to write or edit...", 155), ("How should I edit this?", 155),
+        ]
+        for (key, width) in places {
+            let text = AppLocalization.text(key, language: .russian, bundle: .main)
+            XCTAssertTrue(Self.isRussian(text), "\(key) has a translation")
+            let whole = NSHostingController(rootView: Text(verbatim: text).font(theme.typography.bodySmall))
+                .sizeThatFits(in: NSSize(width: 1000, height: 100)).width
+            XCTAssertLessThanOrEqual(whole, width, "\(text) is cut")
+        }
+    }
+
     /// Names that are the same in every language.
     private static let names: Set<String> = {
         var names: Set<String> = []
@@ -174,6 +194,9 @@ final class PichiRussianPagesTests: XCTestCase {
         }
         names.formUnion(PrivateAIModelRegistry.modelIDs().compactMap { PrivateAIModelRegistry.model(id: $0)?.displayName })
         names.formUnion(SpeechProviderFilter.allCases.map(\.displayName))
+        names.formUnion([SettingsStore.PrivateAIBackendPreference.llama, .mlx].map(\.displayName))
+        names.formUnion(SettingsStore.SpokenSendKey.allCases.map(\.displayName))
+        names.formUnion(FluidServeSkillInstaller.Agent.allCases.map(\.displayName))
         names.formUnion([PrivateAIProviderFeature.displayName, AppBrand.appName, AppBrand.meetingName])
         return names
     }()
@@ -252,6 +275,11 @@ final class PichiRussianPagesTests: XCTestCase {
         // The abbreviated style of the system writes a Russian time ago as "-2 ч".
         let negative = texts.filter { $0.range(of: #"(^|[\s,·])[-\u2212]\d+ (с|мин|ч|дн|нед|мес|г)"#, options: .regularExpression) != nil }
         XCTAssertEqual(negative, [], "\(page) shows a time ago with a minus sign", file: file, line: line)
+        // One untranslated word looks like a name, so these are listed beside the picture for a person to read.
+        let latin = XCTAttachment(string: texts.filter { !Self.isRussian($0) && $0.contains(where: \.isLetter) }.sorted().joined(separator: "\n"))
+        latin.name = "\(page), Latin texts"
+        latin.lifetime = .keepAlways
+        self.add(latin)
     }
 
     /// What the page says in the Russian interface once it says `expected`, or anything in Russian.
@@ -260,7 +288,7 @@ final class PichiRussianPagesTests: XCTestCase {
         try await PichiInterfaceLanguageOverride.run(.russian) {
             let size = NSSize(width: width ?? Self.pageWidth, height: 1600)
             let body = AnyView(content())
-            let view = NSHostingView(rootView: self.root(body, size: size, theme: .light))
+            let view = NSHostingView(rootView: self.root(body, size: size, theme: try Self.theme(.light)))
             view.frame = NSRect(origin: .zero, size: size)
             let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: size),
                                   styleMask: [.borderless], backing: .buffered, defer: false)
@@ -288,12 +316,18 @@ final class PichiRussianPagesTests: XCTestCase {
             texts.formUnion(AccessibilityTree.texts(under: view))
             try self.keepPicture(of: view, named: "\(page), light")
             window.appearance = NSAppearance(named: .darkAqua)
-            view.rootView = self.root(body, size: size, theme: .dark)
+            view.rootView = self.root(body, size: size, theme: try Self.theme(.dark))
             try await Task.sleep(for: .milliseconds(200))
             view.layoutSubtreeIfNeeded()
             try self.keepPicture(of: view, named: "\(page), dark")
             return texts
         }
+    }
+
+    /// The app's own colors, from its brand package. The plain themes of the parent are another look.
+    private static func theme(_ scheme: ColorScheme) throws -> AppTheme {
+        let accent = scheme == .light ? AppBrand.profile.accentLight : AppBrand.profile.accentDark
+        return AppTheme.adaptive(accent: try XCTUnwrap(Color(hex: accent)), colorScheme: scheme)
     }
 
     private func root(_ page: AnyView, size: NSSize, theme: AppTheme) -> AnyView {

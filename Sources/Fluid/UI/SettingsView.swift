@@ -1043,7 +1043,8 @@ struct SettingsView: View {
             HStack(spacing: 14) {
                 Text("Key").frame(width: ShortcutKeyField.width, alignment: .center)
                 Text("Cleanup").frame(width: Self.dictationStyleColumnWidth, alignment: .leading)
-                Text("Auto-send").frame(width: Self.dictationAutoSendColumnWidth, alignment: .center)
+                // Pichi: the Russian word is wider than the switch under it and has free room on both sides.
+                Text("Auto-send").fixedSize().frame(width: Self.dictationAutoSendColumnWidth, alignment: .center)
                 Spacer(minLength: 0)
             }
             .fluidText(.label)
@@ -2429,12 +2430,10 @@ private extension SettingsView {
                     .frame(width: 170, alignment: .trailing)
                 }
                 .settingsSearchTarget(.interfaceLanguage)
-            }
 
-            FluidSettingsGroup {
-                FluidSettingsBlock { BrandSettingsSection() }
+                BrandSettingsSection()
+                    .settingsSearchTarget(.appearance)
             }
-            .settingsSearchTarget(.appearance)
 
             self.updatesGroup
         }

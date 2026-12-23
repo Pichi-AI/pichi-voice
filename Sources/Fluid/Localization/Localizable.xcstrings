@@ -7204,7 +7204,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Что написать или отредактировать…"
+            "value": "Попросите написать…"
           }
         }
       }
@@ -8723,7 +8723,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Базовый - без обработки"
+            "value": "Базовый, без ИИ"
           }
         }
       }
@@ -25770,7 +25770,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Как отредактировать этот текст?"
+            "value": "Как изменить текст?"
           }
         }
       }
@@ -80402,7 +80402,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Папка меняется сразу, сохранять не нужно."
+            "value": "Изменение применяется сразу, сохранять не нужно."
           }
         }
       }
@@ -88037,6 +88037,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "Последняя"
+          }
+        }
+      }
+    },
+    "Original": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исходный"
+          }
+        }
+      }
+    },
+    "Smoked Glass": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Smoked Glass"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дымчатое стекло"
+          }
+        }
+      }
+    },
+    "Clear Glass": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Glass"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Прозрачное стекло"
+          }
+        }
+      }
+    },
+    "Velvet": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Velvet"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бархат"
+          }
+        }
+      }
+    },
+    "Aurora": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aurora"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сияние"
           }
         }
       }

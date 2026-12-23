@@ -47,7 +47,8 @@ struct ShortcutKeyField: View {
             .font(self.theme.typography.bodySmall)
             .lineLimit(1)
             // Equal room on both sides keeps the keys centred and clear of the hover clear button.
-            .padding(.horizontal, self.onClear == nil ? 7 : 24)
+            // Pichi: without a shortcut there is no such button, and the Russian invitation needs the room.
+            .padding(.horizontal, self.canClear ? 24 : 7)
             .frame(width: Self.width, height: Self.height)
             .fluidDropdownSurface(cornerRadius: 10)
             .overlay {

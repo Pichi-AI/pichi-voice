@@ -72,6 +72,8 @@ struct SpeechModelPicker<Back: View>: View {
                 ForEach(SpeechProviderFilter.allCases) { Text($0 == .all ? AppLocalization.text("All providers") : $0.displayName).tag($0) }
             }
             .fluidDropdownStyle(appearance: .text)
+            // Pichi: as in the sort menu, or a longer Russian name is cut although the line has room.
+            .fixedSize()
             Text("Sort by:")
             ModelPickerSortMenu(columns: Self.columns, sort: self.$sort, offersProvider: true)
         } notice: {

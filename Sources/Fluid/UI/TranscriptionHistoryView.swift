@@ -346,6 +346,9 @@ struct TranscriptionHistoryView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    // Pichi: the room around the words belongs to the row, so its fill surrounds them and a click
+                    // anywhere on the fill selects it.
+                    .padding(self.theme.metrics.spacing.md)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -395,6 +398,7 @@ struct TranscriptionHistoryView: View {
                     .help("Report an issue with this dictation")
                     .accessibilityLabel("Report issue")
                 }
+                .padding(self.theme.metrics.spacing.md)
                 .opacity(showsActions ? 1 : 0)
                 .disabled(!showsActions)
                 .allowsHitTesting(showsActions)
@@ -412,9 +416,9 @@ struct TranscriptionHistoryView: View {
                 .help(entry.isStarred ? "Unpin transcription" : "Pin transcription")
                 .accessibilityLabel(entry.isStarred ? "Unpin transcription" : "Pin transcription")
                 .accessibilityIdentifier("History.Pin.\(entry.id.uuidString)")
+                .padding(self.theme.metrics.spacing.md)
             }
         }
-        .padding(self.theme.metrics.spacing.md)
         .contextMenu { self.entryActions(entry) }
     }
 

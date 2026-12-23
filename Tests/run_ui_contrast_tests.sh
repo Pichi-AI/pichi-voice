@@ -33,7 +33,7 @@ expected_system_styles = {
     'Sources/Fluid/Account/PrivateProfileRoot.swift': 2,
     'Sources/Fluid/Theme/Components/OnboardingComponents.swift': 2,
     'Sources/Fluid/UI/AISettingsView+SpeechRecognition.swift': 1,
-    'Sources/Fluid/UI/MeetingOwnerVoiceSettings.swift': 3,
+    'Sources/Fluid/UI/MeetingOwnerVoiceSettings.swift': 2,
 }
 assert system_styles == expected_system_styles, f'Use the shared action style (fluidAction) instead: {system_styles}'
 

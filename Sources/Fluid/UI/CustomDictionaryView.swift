@@ -1142,12 +1142,10 @@ struct CustomDictionaryView: View {
             self.settingsIconTile(systemName: "textformat")
 
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text("Spoken Formatting")
-                        .fluidText(.groupTitle)
-                    Text("\(SettingsStore.SpokenFormattingAction.allCases.count) actions · \(self.punctuationRules.count) punctuation")
-                        .fluidText(.label)
-                        .foregroundStyle(self.theme.look.tertiaryText)
+                // Pichi: the Russian title leaves no room beside it, so the counts go below it instead of wrapping.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) { self.spokenFormattingTitle }
+                    VStack(alignment: .leading, spacing: 3) { self.spokenFormattingTitle }
                 }
                 Text("Use a start word to safely insert formatting actions, punctuation, and symbols.")
                     .fluidText(.label)
@@ -1158,6 +1156,14 @@ struct CustomDictionaryView: View {
             self.punctuationDictionaryControls
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var spokenFormattingTitle: some View {
+        Text("Spoken Formatting")
+            .fluidText(.groupTitle)
+        Text("\(SettingsStore.SpokenFormattingAction.allCases.count) actions · \(self.punctuationRules.count) punctuation")
+            .fluidText(.label)
+            .foregroundStyle(self.theme.look.tertiaryText)
     }
 
     private var punctuationDictionaryControls: some View {

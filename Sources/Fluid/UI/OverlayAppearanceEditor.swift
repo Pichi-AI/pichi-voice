@@ -141,7 +141,7 @@ struct OverlayAppearanceEditor: View {
                         cornerRadius: 12
                     )
                 HStack(spacing: 4) {
-                    Text(material.displayName)
+                    Text(AppLocalization.text(material.displayName))
                         .fluidText(.label)
                         .multilineTextAlignment(.center)
                     if isSelected {
@@ -155,7 +155,7 @@ struct OverlayAppearanceEditor: View {
             .padding(8)
         }
         .fluidSelectableRow(isSelected: isSelected, cornerRadius: 14)
-        .accessibilityLabel(material.displayName)
+        .accessibilityLabel(AppLocalization.text(material.displayName))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
