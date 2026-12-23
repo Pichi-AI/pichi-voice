@@ -30,6 +30,33 @@ final class CorrectableTranscriptTextTests: XCTestCase {
         private(set) var saved: [String] = []
         var begins = 0
         var ends = 0
+        /// Moves the text down, as a page does when something opens above it.
+        @Published var inset: CGFloat = 0
+        /// A player without any sound, in place of the page's own.
+        @Published var hasSound = false
+        var played: [String] = []
+        var isPlayerOpen = false
+        var isPlaying = false
+        /// A dictation or a recording runs.
+        var isHeard = false
+
+        var sound: TranscriptSound? {
+            guard self.hasSound else { return nil }
+            return TranscriptSound(
+                play: { range in
+                    self.played.append((self.text as NSString).substring(with: range))
+                    (self.isPlayerOpen, self.isPlaying) = (true, true)
+                },
+                setPaused: { isPaused in
+                    guard self.isPlayerOpen, self.isPlaying == isPaused else { return false }
+                    self.isPlaying = !isPaused
+                    return true
+                },
+                isPlayerOpen: { self.isPlayerOpen },
+                closePlayer: { (self.isPlayerOpen, self.isPlaying) = (false, false) },
+                isHeard: { self.isHeard }
+            )
+        }
 
         func save(_ edit: DictionaryInlineTextEdit, _ replacement: String) async -> String? {
             while self.isStoring { try? await Task.sleep(for: .milliseconds(10)) }
@@ -53,11 +80,13 @@ final class CorrectableTranscriptTextTests: XCTestCase {
                     CorrectableTranscriptText(
                         text: self.model.text, identity: self.model.identity, documentID: self.model.documentID, isEnabled: self.model.isEnabled,
                         savingEnabled: self.model.savingEnabled, usesOwnerMenu: self.model.usesOwnerMenu,
-                        editRequest: self.model.editRequest, teachesDictionary: self.model.teachesDictionary, status: self.$model.status,
+                        editRequest: self.model.editRequest, teachesDictionary: self.model.teachesDictionary,
+                        sound: self.model.sound, status: self.$model.status,
                         onBegin: { self.model.begins += 1; return true }, onEnd: { self.model.ends += 1 },
                         onLoseDraft: { self.model.lost.append($0) }, save: self.model.save
                     )
                     .frame(width: self.model.width)
+                    .padding(.top, self.model.inset)
                 }
                 Spacer(minLength: 0)
             }
@@ -95,6 +124,16 @@ final class CorrectableTranscriptTextTests: XCTestCase {
             windowNumber: host.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)))
     }
 
+    private func tip(_ sentences: String...) -> String {
+        sentences.map { AppLocalization.text($0) }.joined(separator: " ")
+    }
+
+    private func enterPointer(_ text: DictionarySelectableTextView, in host: PichiMeetingUIHost) throws {
+        text.mouseEntered(with: try XCTUnwrap(NSEvent.enterExitEvent(
+            with: .mouseEntered, location: host.center(of: text), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: host.window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)))
+    }
+
     /// The check mark and the cross beside the field.
     private func buttons(of text: DictionarySelectableTextView, in host: PichiMeetingUIHost) -> [NSButton] {
         host.descendants(NSButton.self, in: text).sorted { host.center(of: $0).x < host.center(of: $1).x }
@@ -102,7 +141,7 @@ final class CorrectableTranscriptTextTests: XCTestCase {
 
     // MARK: - Pointer
 
-    func testAClickedWordIsCorrectedWhereItStands() async throws {
+    func testADoubleClickedWordIsCorrectedWhereItStands() async throws {
         let model = Model(), (host, text) = try await self.open(model)
         host.movePointer(to: try host.point(of: "today", in: text))
         XCTAssertNil(host.correctionField, "Pointing only highlights the word")
@@ -449,6 +488,125 @@ final class CorrectableTranscriptTextTests: XCTestCase {
         }
     }
 
+    /// The other ways to choose a piece, as in any other text: a second click with Shift, and three clicks for a paragraph.
+    func testShiftAndThreeClicksChooseWhatIsCopied() async throws {
+        let model = Model()
+        model.text = "Let us start with queue books today.\nPlease ask Vera first.\nAgreed."
+        model.hasSound = true
+        let (host, text) = try await self.open(model)
+        func chosen() -> String? { text.chosenRange.map { (text.string as NSString).substring(with: $0) } }
+        host.click(try host.point(of: "queue", in: text), throughApplication: true)
+        XCTAssertEqual(chosen(), "queue")
+        for (word, piece) in [("ask", "queue books today.\nPlease ask"), ("start", "start with queue")] {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { try self.send(type, at: host.point(of: word, in: text), modifiers: .shift, to: host) }
+            await host.settle(timeout: 0.2)
+            XCTAssertEqual(chosen(), piece)
+        }
+        XCTAssertEqual(model.played, ["queue"], "Only the first click listens")
+
+        let place = try host.point(of: "Vera", in: text)
+        for count in 1...3 {
+            host.click(place, count: count, throughApplication: true)
+            await host.settle(timeout: 0.1)
+            XCTAssertEqual(host.correctionField != nil, count == 2)
+        }
+        XCTAssertEqual(chosen(), "Please ask Vera first.")
+        XCTAssertFalse(model.isPlaying)
+        text.copy(nil)
+        XCTAssertEqual(text.pasteboard.string(forType: .string), "Please ask Vera first.")
+    }
+
+    /// Near the end of a line the field has no room and opens in the next one, not under the pointer. Beside the words
+    /// there is nothing to open at all.
+    func testThreeClicksTakeTheParagraphWhereverTheyAre() async throws {
+        let model = Model()
+        model.width = 300
+        model.text = "Agreed.\nPlease ask Vera first whether the numbers of the last quarter are ready, and tell us.\nLet us start."
+        let (host, text) = try await self.open(model), source = text.string as NSString
+        let paragraph = source.paragraphRange(for: source.range(of: "Vera"))
+        let words = DictionaryInlineTextEdit.wordRanges(in: text.string).filter { NSIntersectionRange($0, paragraph).length > 0 }
+        var places = try words.map { try (source.substring(with: $0), host.point(of: source.substring(with: $0), in: text)) }
+        places.append(("a space", try host.point(of: " ask", in: text, at: 0.02)))
+        places.append(("the full stop", try host.point(of: "tell us.", in: text, at: 0.99)))
+        places.append(("the end of a line", NSPoint(x: host.frameInWindow(text).maxX - 3, y: try host.point(of: "tell us.", in: text).y)))
+        var movedFields = 0
+        for (name, place) in places {
+            for count in 1...3 {
+                host.click(place, count: count, throughApplication: true)
+                await host.settle(timeout: 0.05)
+                if count == 2, let field = host.correctionField, !host.frameInWindow(field).contains(place) { movedFields += 1 }
+            }
+            XCTAssertNil(host.correctionField, name)
+            XCTAssertEqual(text.chosenRange.map(source.substring(with:)), source.substring(with: paragraph).trimmingCharacters(in: .newlines), name)
+            host.press(53, "\u{1b}")
+        }
+        XCTAssertGreaterThan(movedFields, 0, "Some of the fields did not fit under the pointer")
+    }
+
+    /// The player that the first click opens takes the lower part of the page, and the lowest lines move up for it.
+    func testTheThirdClickTakesTheParagraphOfTheFirstWhenTheTextMoves() async throws {
+        let source = (1...80).map { "Line \($0) is about queue books." }.joined(separator: "\n")
+        for (isEnabled, startsInField) in [(true, false), (true, true), (false, false)] {
+            let model = Model()
+            (model.text, model.documentID, model.hasSound, model.isEnabled) = (source, UUID(), true, isEnabled)
+            let (host, text) = try await self.open(model), scroll = try XCTUnwrap(text.enclosingScrollView)
+            let place = try host.point(of: "Line 4 ", in: text), name = "corrected: \(isEnabled), a field was open: \(startsInField)"
+            if startsInField {
+                // The first click of the next series only closes this one.
+                _ = try await host.openCorrection(of: "9", in: text)
+            }
+            for count in 1...3 {
+                host.click(place, count: count, throughApplication: true)
+                await host.settle(timeout: 0.05)
+                guard count == 1 else { continue }
+                scroll.contentView.scroll(to: NSPoint(x: 0, y: scroll.documentVisibleRect.minY + 60))
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
+            let taken = text.chosenRange ?? text.selectedRange()
+            XCTAssertEqual((text.string as NSString).substring(with: taken), "Line 4 is about queue books.", name)
+            XCTAssertNil(host.correctionField, name)
+            host.close()
+        }
+    }
+
+    /// Whatever was taken at once, the arrows and Shift go on from its words.
+    func testArrowsAndShiftGoOnFromAPiece() async throws {
+        let model = Model()
+        model.text = "Let us start with queue books today.\nPlease ask Vera first.\nAgreed."
+        let (host, text) = try await self.open(model)
+        func chosen() -> String? { text.chosenRange.map { (text.string as NSString).substring(with: $0) } }
+        func arrow(_ code: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags = []) { host.press(code, characters, modifiers: flags.union([.function, .numericPad])) }
+        func takeParagraph() async throws {
+            let place = try host.point(of: "Vera", in: text)
+            for count in 1...3 { host.click(place, count: count, throughApplication: true); await host.settle(timeout: 0.05) }
+            XCTAssertEqual(chosen(), "Please ask Vera first.")
+        }
+        for (code, characters, flags, expected) in [
+            (124, "\u{F703}", [], "Agreed"), (123, "\u{F702}", [], "today"), (125, "\u{F701}", [], "Agreed"),
+            (124, "\u{F703}", .shift, "Please ask Vera first.\nAgreed"), (123, "\u{F702}", .shift, "Please ask Vera"),
+        ] as [(UInt16, String, NSEvent.ModifierFlags, String)] {
+            try await takeParagraph()
+            arrow(code, characters, flags)
+            XCTAssertEqual(chosen(), expected, "\(code) \(flags)")
+        }
+        text.selectAll(nil)
+        arrow(123, "\u{F702}")
+        XCTAssertEqual(chosen(), "Let")
+        text.selectAll(nil)
+        arrow(124, "\u{F703}")
+        XCTAssertEqual(chosen(), "Agreed")
+
+        // A piece of two paragraphs fits no field. Shift moves the end of the drag, wherever the drag began.
+        for (from, to, click, expected) in [("start", "Agreed", "ask", "start with queue books today.\nPlease ask"),
+                                            ("Agreed", "start", "ask", "ask Vera first.\nAgreed")] {
+            host.drag(from: try host.point(of: from, in: text), to: try host.point(of: to, in: text))
+            await host.settle(timeout: 0.2)
+            XCTAssertEqual(chosen(), "start with queue books today.\nPlease ask Vera first.\nAgreed")
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] { try self.send(type, at: host.point(of: click, in: text), modifiers: .shift, to: host) }
+            XCTAssertEqual(chosen(), expected)
+        }
+    }
+
     /// Beyond the edge a drag scrolls a long transcript, also while the pointer rests there and tells nothing more.
     func testADragThatRestsBeyondTheEdgeScrollsOn() async throws {
         let model = Model()
@@ -497,6 +655,56 @@ final class CorrectableTranscriptTextTests: XCTestCase {
             XCTAssertEqual(chosen.location, 0)
             XCTAssertGreaterThan(chosen.length, 320)
         }
+    }
+
+    /// The names of the speakers stay at the upper edge of a meeting, over the paragraph that scrolls under them.
+    func testNoLineStaysUnderTheHeaderOfThePage() async throws {
+        let words = (1...30).map { "Line \($0) is about queue books today." }.joined(separator: " "), headerHeight: CGFloat = 84
+        let page = ScrollView {
+            LazyVStack(alignment: .leading, spacing: 24, pinnedViews: [.sectionHeaders]) {
+                Section {
+                    VStack(alignment: .leading, spacing: 24) {
+                        CorrectableTranscriptText(text: "Agreed.", identity: "first", status: .constant(nil)) { _, _ in nil }
+                        Color.clear.frame(height: 150)
+                        CorrectableTranscriptText(text: words, identity: "paragraph", status: .constant(nil)) { _, _ in nil }
+                        Color.clear.frame(height: 2000)
+                    }
+                } header: { Text(verbatim: "Speakers").frame(maxWidth: .infinity, minHeight: headerHeight).background(Color.white) }
+            }
+        }
+        let host = PichiMeetingUIHost(page, size: NSSize(width: 500, height: 400))
+        defer { host.close() }
+        await host.settle(timeout: 2) { host.transcript(showing: words) != nil }
+        let text = try XCTUnwrap(host.transcript(showing: words), host.dump()), scroll = try XCTUnwrap(text.enclosingScrollView)
+        let sight = host.frameInWindow(scroll), above = NSPoint(x: sight.midX, y: sight.maxY + 15)
+        func showEnd() async {
+            let end = text.convert(text.bounds, to: scroll.documentView).maxY
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: end - 150))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            await host.settle(timeout: 0.3)
+        }
+        await showEnd()
+        XCTAssertGreaterThan(host.frameInWindow(text).maxY, sight.maxY, "It begins above the edge")
+        try self.send(.leftMouseDown, at: host.point(of: "Line 30 ", in: text), to: host)
+        try self.send(.leftMouseDragged, at: above, to: host)
+        await host.settle(timeout: 5) { host.frameInWindow(text).maxY <= sight.maxY - headerHeight }
+        await host.settle(timeout: 0.3)
+        XCTAssertLessThanOrEqual(host.frameInWindow(text).maxY, sight.maxY - headerHeight, "Its first line is below the header")
+        XCTAssertGreaterThan(host.frameInWindow(text).maxY, sight.maxY - headerHeight - 60, "The page goes no further")
+        try self.send(.leftMouseUp, at: above, to: host)
+        XCTAssertEqual(text.chosenRange?.location, 0)
+
+        // The keyboard walks up to the same line.
+        await showEnd()
+        host.click(try host.point(of: "Line 30 ", in: text), throughApplication: true)
+        for _ in 0..<40 where text.chosenRange?.location != 0 {
+            host.press(126, "\u{F700}", modifiers: [.function, .numericPad])
+            let chosen = try XCTUnwrap(text.chosenRange), manager = try XCTUnwrap(text.layoutManager), container = try XCTUnwrap(text.textContainer)
+            let box = manager.boundingRect(forGlyphRange: manager.glyphRange(forCharacterRange: chosen, actualCharacterRange: nil), in: container)
+            XCTAssertLessThanOrEqual(text.convert(box, to: nil).maxY, sight.maxY - headerHeight, "The chosen word can be seen")
+            if chosen.location < 40 { break }
+        }
+        XCTAssertLessThan(try XCTUnwrap(text.chosenRange).location, 40)
     }
 
     /// Around a paragraph the pointer belongs to the page. AppKit does not cut the area of a cursor to the view that asks for it.
@@ -685,7 +893,7 @@ final class CorrectableTranscriptTextTests: XCTestCase {
         model.isStoring = true
         host.pressReturn()
         let shown = "Let us start with queue books next Friday." as NSString
-        host.click(try host.point(of: "Friday", in: text), throughApplication: true)
+        host.doubleClick(try host.point(of: "Friday", in: text), throughApplication: true)
         await host.settle(timeout: 0.2)
         XCTAssertEqual(text.chosenRange, shown.range(of: "Friday"), "A typed word is pointed at like any other")
         host.drag(from: try host.point(of: "queue", in: text), to: try host.point(of: "books", in: text))
@@ -720,7 +928,7 @@ final class CorrectableTranscriptTextTests: XCTestCase {
             XCTAssertFalse(text.beginInlineEdit(range: NSRange(location: 0, length: 3)), "The page has not taken the new text yet")
             model.text = "Let us start with queue books tomorrow."
             await host.settle(timeout: 0.2)
-            host.click(try host.point(of: "start", in: text), throughApplication: true)
+            host.doubleClick(try host.point(of: "start", in: text), throughApplication: true)
             await host.settle(timeout: 2) { text.inlineEditor?.stringValue == "start" }
             let next = try XCTUnwrap(text.inlineEditor, host.dump())
             XCTAssertEqual(next.stringValue, "start")
@@ -756,7 +964,7 @@ final class CorrectableTranscriptTextTests: XCTestCase {
         model.text = "Let us start with queue books tomorrow. Agreed."
         await host.settle(timeout: 2) { text.string == model.text }
         XCTAssertEqual(text.string, "Let us start with queue books tomorrow. Agreed.")
-        host.click(try host.point(of: "Agreed", in: text), throughApplication: true)
+        host.doubleClick(try host.point(of: "Agreed", in: text), throughApplication: true)
         await host.settle(timeout: 2) { text.inlineEditor?.stringValue == "Agreed" }
         XCTAssertEqual(text.inlineEditor?.stringValue, "Agreed")
         XCTAssertEqual(model.saved, [])
@@ -779,7 +987,7 @@ final class CorrectableTranscriptTextTests: XCTestCase {
             await host.settle(timeout: 1) { text.string == source }
             XCTAssertEqual(text.string, source, "Nobody waits for the end of the save to see it")
             guard refusal == nil else { break }
-            host.click(try host.point(of: "queue", in: text), throughApplication: true)
+            host.doubleClick(try host.point(of: "queue", in: text), throughApplication: true)
             await host.settle(timeout: 2) { text.inlineEditor?.stringValue == "queue" }
             XCTAssertEqual(text.inlineEditor?.stringValue, "queue", "The next word opens")
             host.press(53, "\u{1b}")
@@ -860,7 +1068,7 @@ final class CorrectableTranscriptTextTests: XCTestCase {
         model.isStoring = true
         model.refusal = "This paragraph changed."
         host.pressReturn()
-        host.click(try host.point(of: "start", in: text), throughApplication: true)
+        host.doubleClick(try host.point(of: "start", in: text), throughApplication: true)
         await host.settle(timeout: 0.2)
         XCTAssertNotNil(text.chosenRange)
         model.isStoring = false
@@ -872,13 +1080,14 @@ final class CorrectableTranscriptTextTests: XCTestCase {
 
     /// Two paragraphs of a page that lets one of them be corrected at a time.
     private struct Pair: View {
+        var sound: (String) -> TranscriptSound? = { _ in nil }
         @State private var edited: String?
 
         var body: some View {
             VStack(alignment: .leading) {
                 ForEach(["Hello there.", "Let us start."], id: \.self) { text in
                     CorrectableTranscriptText(
-                        text: text, identity: text, status: .constant(nil),
+                        text: text, identity: text, sound: self.sound(text), status: .constant(nil),
                         onBegin: {
                             guard self.edited == nil || self.edited == text else { return false }
                             self.edited = text
@@ -901,7 +1110,7 @@ final class CorrectableTranscriptTextTests: XCTestCase {
         let first = try XCTUnwrap(host.transcript(showing: "Hello there.")), second = try XCTUnwrap(host.transcript(showing: "Let us start."))
         let field = try await host.openCorrection(of: "Hello", in: first)
         try host.type("Draft", into: field)
-        host.click(try host.point(of: "start", in: second), throughApplication: true)
+        host.doubleClick(try host.point(of: "start", in: second), throughApplication: true)
         // Its turn is asked for in the next event, when something else can have the focus.
         host.window.makeFirstResponder(field)
         await host.settle(timeout: 0.2)
@@ -949,16 +1158,344 @@ final class CorrectableTranscriptTextTests: XCTestCase {
         let (host, text) = try await self.open(model)
         XCTAssertTrue(text.isSelectable)
         XCTAssertFalse(text.isEditable)
-        host.click(try host.point(of: "today", in: text))
+        host.doubleClick(try host.point(of: "today", in: text))
         await host.settle(timeout: 0.3)
         XCTAssertNil(host.correctionField)
         XCTAssertNil(text.accessibilityCustomActions())
+        XCTAssertNil(text.toolTip)
         model.isEnabled = true
         await host.settle(timeout: 1) { !text.isSelectable }
         _ = try await host.openCorrection(of: "today", in: text)
     }
 
+    // MARK: - Listening
+
+    func testAClickPlaysFromItsWordAtOnce() async throws {
+        let model = Model()
+        model.hasSound = true
+        let (host, text) = try await self.open(model)
+        host.click(try host.point(of: "queue", in: text), throughApplication: true)
+        XCTAssertEqual(model.played, ["queue"], "Nobody waits whether a second click follows")
+        XCTAssertEqual(text.chosenRange, (text.string as NSString).range(of: "queue"), "The word stays marked")
+        host.click(try host.point(of: "today", in: text), throughApplication: true)
+        XCTAssertEqual(model.played, ["queue", "today"])
+        await host.settle(timeout: NSEvent.doubleClickInterval + 0.2)
+        XCTAssertNil(host.correctionField)
+        XCTAssertEqual(model.begins, 0)
+
+        // The clicked word is chosen, so the keyboard goes on from it.
+        host.press(36, "\r")
+        await host.settle(timeout: 1) { host.correctionField != nil }
+        XCTAssertEqual(host.correctionField?.stringValue, "today")
+        XCTAssertFalse(model.isPlaying, "Whoever types does not listen")
+        XCTAssertTrue(model.isPlayerOpen, "The sound can go on afterwards")
+    }
+
+    func testADoubleClickCorrectsItsWordAndTakesTheSoundBack() async throws {
+        let model = Model()
+        model.hasSound = true
+        let (host, text) = try await self.open(model)
+        for wasOpen in [false, true] {
+            (model.played, model.isPlayerOpen, model.isPlaying) = ([], wasOpen, false)
+            let field = try await host.openCorrection(of: "start", in: text)
+            XCTAssertEqual(field.stringValue, "start")
+            XCTAssertEqual(model.played, ["start"])
+            XCTAssertFalse(model.isPlaying)
+            XCTAssertEqual(model.isPlayerOpen, wasOpen, "Only a player that the first click opened goes away")
+            host.press(53, "\u{1b}")
+            await host.settle(timeout: 1) { host.correctionField == nil }
+        }
+
+        // Beside the words there is nothing to take back.
+        model.isPlayerOpen = false
+        host.click(try host.point(of: "start", in: text), throughApplication: true)
+        await host.settle(timeout: NSEvent.doubleClickInterval + 0.1)
+        host.doubleClick(NSPoint(x: host.frameInWindow(text).maxX - 5, y: try host.point(of: "start", in: text).y), throughApplication: true)
+        await host.settle(timeout: 0.2)
+        XCTAssertNil(host.correctionField)
+        XCTAssertTrue(model.isPlayerOpen)
+        XCTAssertTrue(model.isPlaying)
+    }
+
+    /// The player that opens for the first click can cover its word or move it.
+    func testTheSecondClickMeansTheWordOfTheFirst() async throws {
+        let model = Model()
+        model.hasSound = true
+        let (host, text) = try await self.open(model)
+        let point = try host.point(of: "queue", in: text)
+        host.click(point, throughApplication: true)
+        model.inset = 60
+        await host.settle(timeout: 0.1)
+        XCTAssertGreaterThan(abs(try host.point(of: "queue", in: text).y - point.y), 40, "The word is not there any more")
+        host.click(point, count: 2, throughApplication: true)
+        await host.settle(timeout: 1) { host.correctionField != nil }
+        XCTAssertEqual(host.correctionField?.stringValue, "queue")
+        XCTAssertFalse(model.isPlayerOpen)
+        host.press(53, "\u{1b}")
+        await host.settle(timeout: 1) { host.correctionField == nil }
+
+        // A click of its own means what is under it, however fast it follows.
+        host.click(try host.point(of: "queue", in: text), throughApplication: true)
+        host.click(try host.point(of: "today", in: text), throughApplication: true)
+        await host.settle(timeout: 0.3)
+        XCTAssertNil(host.correctionField)
+        XCTAssertEqual(model.played.suffix(2), ["queue", "today"])
+    }
+
+    /// A text that is only read has no field. There the second click selects the word, wherever the player has moved it.
+    func testTheSecondClickSelectsTheWordOfATextThatIsOnlyRead() async throws {
+        let model = Model()
+        (model.hasSound, model.isEnabled) = (true, false)
+        let (host, text) = try await self.open(model)
+        // This text follows the pointer itself until the release, so the page has to stand still by then.
+        await host.settle(timeout: 0.2)
+        let point = try host.point(of: "queue", in: text)
+        host.click(point, throughApplication: true)
+        XCTAssertEqual(model.played, ["queue"])
+        XCTAssertTrue(model.isPlayerOpen)
+        model.inset = 60
+        await host.settle(timeout: 0.1)
+        XCTAssertGreaterThan(abs(try host.point(of: "queue", in: text).y - point.y), 40, "The word is not there any more")
+        host.click(point, count: 2, throughApplication: true)
+        await host.settle(timeout: 0.3)
+        XCTAssertEqual(text.selectedRange(), (text.string as NSString).range(of: "queue"))
+        XCTAssertFalse(model.isPlayerOpen)
+        XCTAssertNil(host.correctionField)
+    }
+
+    func testDraggingCorrectsThePhraseAndPausesTheSound() async throws {
+        let model = Model()
+        model.hasSound = true
+        let (host, text) = try await self.open(model)
+        (model.isPlayerOpen, model.isPlaying) = (true, true)
+        host.drag(from: try host.point(of: "queue", in: text), to: try host.point(of: "books", in: text))
+        await host.settle(timeout: 2) { host.correctionField != nil }
+        XCTAssertEqual(host.correctionField?.stringValue, "queue books")
+        XCTAssertEqual(model.played, [])
+        XCTAssertTrue(model.isPlayerOpen)
+        XCTAssertFalse(model.isPlaying)
+    }
+
+    func testWithoutItsSoundAClickOnlyChoosesTheWord() async throws {
+        let model = Model(), (host, text) = try await self.open(model)
+        XCTAssertEqual(text.toolTip, AppLocalization.text("Double-click a word or drag across a phrase to correct it."))
+        host.click(try host.point(of: "queue", in: text), throughApplication: true)
+        host.press(49, " ")
+        await host.settle(timeout: 0.3)
+        XCTAssertNil(host.correctionField)
+        XCTAssertEqual(text.chosenRange, (text.string as NSString).range(of: "queue"))
+        XCTAssertEqual(model.played, [])
+        XCTAssertEqual(text.accessibilityCustomActions()?.map(\.name), [AppLocalization.text("Edit text")])
+        let field = try await host.openCorrection(of: "queue", in: text)
+        XCTAssertEqual(field.stringValue, "queue")
+    }
+
+    func testATextThatIsOnlyReadPlaysToo() async throws {
+        let model = Model()
+        (model.hasSound, model.isEnabled) = (true, false)
+        let (host, text) = try await self.open(model)
+        XCTAssertEqual(text.toolTip, AppLocalization.text("Click a word to listen from it."))
+        // For the first click in a window AppKit follows the real pointer, which is elsewhere.
+        host.click(try host.point(of: "queue", in: text))
+        model.played = []
+        text.setSelectedRange(NSRange(location: 0, length: 6))
+        host.click(try host.point(of: "queue", in: text))
+        XCTAssertEqual(model.played, ["queue"])
+        XCTAssertEqual(text.selectedRange().length, 0)
+        host.doubleClick(try host.point(of: "today", in: text))
+        XCTAssertEqual(text.selectedRange(), (text.string as NSString).range(of: "today"), "A double click selects, as in any text")
+        XCTAssertFalse(model.isPlaying)
+        XCTAssertNil(host.correctionField)
+        XCTAssertEqual(text.accessibilityCustomActions()?.map(\.name), [AppLocalization.text("Listen from this word")])
+    }
+
+    /// The microphone would hear an old recording, so its words start nothing while a new one runs.
+    func testWhileARecordingRunsAClickOnlyChoosesTheWord() async throws {
+        let model = Model()
+        (model.hasSound, model.isHeard) = (true, true)
+        let (host, text) = try await self.open(model), words = text.string as NSString
+        XCTAssertEqual(text.toolTip, self.tip("While a recording is running, a click plays no sound.",
+                                              "Double-click a word or drag across a phrase to correct it."))
+        XCTAssertEqual(text.accessibilityCustomActions()?.map(\.name), [AppLocalization.text("Edit text")])
+        XCTAssertEqual(text.accessibilityHelp(), AppLocalization.text("Choose a word with the arrow keys and press Return to correct it."))
+        host.click(try host.point(of: "queue", in: text), throughApplication: true)
+        XCTAssertEqual(text.chosenRange, words.range(of: "queue"))
+        host.press(49, " ")
+        let field = try await host.openCorrection(of: "books", in: text)
+        XCTAssertEqual(field.stringValue, "books")
+        host.press(53, "\u{1b}")
+        await host.settle(timeout: 1) { host.correctionField == nil }
+        XCTAssertEqual(model.played, [])
+        XCTAssertFalse(model.isPlayerOpen)
+
+        // A button of the page plays all the same. The space bar pauses it, but starts nothing, and a word leads nowhere.
+        (model.isPlayerOpen, model.isPlaying) = (true, true)
+        host.click(try host.point(of: "today", in: text), throughApplication: true)
+        XCTAssertTrue(model.isPlaying)
+        host.press(49, " ")
+        XCTAssertFalse(model.isPlaying)
+        host.press(49, " ")
+        XCTAssertFalse(model.isPlaying)
+        XCTAssertEqual(model.played, [])
+
+        // The recording is over.
+        model.isHeard = false
+        try self.enterPointer(text, in: host)
+        XCTAssertEqual(text.toolTip, self.tip("Click a word to listen from it.", "Double-click a word or drag across a phrase to correct it."))
+        host.press(49, " ")
+        XCTAssertEqual(model.played, ["today"])
+    }
+
+    func testWhileARecordingRunsATextThatIsOnlyReadIsSilentToo() async throws {
+        let model = Model()
+        (model.hasSound, model.isEnabled) = (true, false)
+        let (host, text) = try await self.open(model)
+        // For the first click in a window AppKit follows the real pointer, which is elsewhere.
+        host.click(try host.point(of: "queue", in: text))
+        (model.played, model.isHeard) = ([], true)
+        try self.enterPointer(text, in: host)
+        XCTAssertEqual(text.toolTip, AppLocalization.text("While a recording is running, a click plays no sound."))
+        (model.isPlayerOpen, model.isPlaying) = (false, false)
+        host.click(try host.point(of: "today", in: text))
+        host.press(49, " ")
+        XCTAssertEqual(model.played, [])
+        XCTAssertFalse(model.isPlayerOpen)
+        XCTAssertNil(text.accessibilityCustomActions())
+    }
+
+    /// The word that plays stays marked, and the one the next click would take is marked as well.
+    func testTheWordUnderThePointerIsMarkedBesideTheChosenOne() async throws {
+        let model = Model()
+        model.hasSound = true
+        let (host, text) = try await self.open(model)
+        let words = text.string as NSString
+        host.movePointer(to: try host.point(of: "queue", in: text))
+        XCTAssertEqual(text.highlightedRanges, [words.range(of: "queue")])
+        host.click(try host.point(of: "queue", in: text))
+        host.movePointer(to: try host.point(of: "queue", in: text, at: 0.2))
+        XCTAssertEqual(text.highlightedRanges, [words.range(of: "queue")])
+        host.movePointer(to: try host.point(of: "today", in: text))
+        XCTAssertEqual(text.highlightedRanges, [words.range(of: "queue"), words.range(of: "today")])
+        host.press(124, "\u{F703}", modifiers: [.function, .numericPad])
+        XCTAssertEqual(text.highlightedRanges, [words.range(of: "books")], "The arrows lead now")
+    }
+
+    func testTheTextHasOneTipAndAReplacedWordItsOwn() async throws {
+        let model = Model()
+        model.hasSound = true
+        let (host, text) = try await self.open(model)
+        let tip = self.tip("Click a word to listen from it.", "Double-click a word or drag across a phrase to correct it.")
+        XCTAssertEqual(text.toolTip, tip)
+        let marked = NSMutableAttributedString(attributedString: text.attributedString())
+        marked.addAttribute(.toolTip, value: "Dictionary: queue", range: (text.string as NSString).range(of: "queue"))
+        text.updateDisplayedText(marked)
+        host.movePointer(to: try host.point(of: "queue", in: text))
+        XCTAssertEqual(text.toolTip, "Dictionary: queue")
+        host.movePointer(to: try host.point(of: "today", in: text))
+        XCTAssertEqual(text.toolTip, tip)
+        host.movePointer(to: try host.point(of: "queue", in: text))
+        XCTAssertEqual(text.highlightedRanges, [(text.string as NSString).range(of: "queue")])
+        text.mouseExited(with: try XCTUnwrap(NSEvent.enterExitEvent(
+            with: .mouseExited, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: host.window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)))
+        XCTAssertEqual(text.toolTip, tip, "The pointer has left the text")
+        XCTAssertEqual(text.highlightedRanges, [])
+    }
+
     // MARK: - Keyboard, VoiceOver and copying
+
+    func testTheSpaceBarPlaysPausesAndGoesOn() async throws {
+        let model = Model()
+        model.hasSound = true
+        let (host, text) = try await self.open(model)
+        let before = try XCTUnwrap(host.descendants(NSTextField.self).first(where: \.isEditable))
+        XCTAssertTrue(host.window.makeFirstResponder(before))
+        host.press(48, "\t")
+        await host.settle(timeout: 1) { host.window.firstResponder === text }
+        host.press(49, " ")
+        XCTAssertEqual(model.played, ["Let"])
+        host.press(49, " ")
+        XCTAssertFalse(model.isPlaying)
+        host.press(49, " ")
+        XCTAssertTrue(model.isPlaying)
+        XCTAssertEqual(model.played, ["Let"], "It goes on where it was paused")
+
+        // Another word chosen while it plays: the bar pauses first and then plays from there.
+        host.press(124, "\u{F703}", modifiers: [.function, .numericPad])
+        host.press(49, " ")
+        XCTAssertFalse(model.isPlaying)
+        host.press(49, " ")
+        XCTAssertEqual(model.played, ["Let", "us"])
+        XCTAssertNil(host.correctionField)
+    }
+
+    /// All paragraphs have one player. The space bar plays the words of the paragraph that the reader is in.
+    func testTheSpaceBarLeavesTheSoundOfAnotherParagraph() async throws {
+        var played: [String] = [], isPlaying = false
+        let host = PichiMeetingUIHost(Pair(sound: { text in
+            TranscriptSound(play: { played.append((text as NSString).substring(with: $0)); isPlaying = true },
+                            setPaused: { isPaused in
+                                guard !played.isEmpty, isPlaying == isPaused else { return false }
+                                isPlaying = !isPaused
+                                return true
+                            },
+                            isPlayerOpen: { !played.isEmpty }, closePlayer: {})
+        }), size: NSSize(width: 600, height: 300))
+        defer { host.close() }
+        await host.settle(timeout: 3) { host.transcript(showing: "Let us start.") != nil }
+        let first = try XCTUnwrap(host.transcript(showing: "Hello there.")), second = try XCTUnwrap(host.transcript(showing: "Let us start."))
+        host.click(try host.point(of: "Hello", in: first), throughApplication: true)
+        host.click(try host.point(of: "start", in: second), throughApplication: true)
+        XCTAssertEqual(played, ["Hello", "start"])
+        host.press(48, "\u{19}", modifiers: .shift)
+        await host.settle(timeout: 1) { first.chosenRange != nil }
+        XCTAssertEqual(first.chosenRange, NSRange(location: 0, length: 5))
+        host.press(49, " ")
+        XCTAssertFalse(isPlaying)
+        host.press(49, " ")
+        XCTAssertEqual(played, ["Hello", "start", "Hello"])
+    }
+
+    /// The result of a dictation is only read, and has a caret instead of a chosen word.
+    func testTheSpaceBarPlaysATextThatIsOnlyRead() async throws {
+        let model = Model()
+        (model.hasSound, model.isEnabled) = (true, false)
+        let (host, text) = try await self.open(model)
+        XCTAssertTrue(host.window.makeFirstResponder(text))
+        text.setSelectedRange((text.string as NSString).range(of: "queue"))
+        host.press(49, " ")
+        XCTAssertEqual(model.played, ["queue"])
+        host.press(49, " ")
+        XCTAssertFalse(model.isPlaying)
+        host.press(49, " ")
+        XCTAssertTrue(model.isPlaying)
+        XCTAssertEqual(model.played, ["queue"], "It goes on where it was paused")
+        // A key that is held down sends its press many times.
+        text.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: host.window.windowNumber, context: nil,
+            characters: " ", charactersIgnoringModifiers: " ", isARepeat: true, keyCode: 49)))
+        XCTAssertTrue(model.isPlaying)
+        text.setSelectedRange(NSRange(location: 0, length: 0))
+        host.press(49, " ")
+        host.press(49, " ")
+        XCTAssertEqual(model.played, ["queue", "Let"])
+        XCTAssertEqual(text.string, model.text)
+    }
+
+    func testVoiceOverListensFromTheChosenWord() async throws {
+        let model = Model()
+        model.hasSound = true
+        let (host, text) = try await self.open(model)
+        XCTAssertEqual(text.accessibilityHelp(),
+                       AppLocalization.text("Choose a word with the arrow keys. Press Space to listen from it or Return to correct it."))
+        let actions = try XCTUnwrap(text.accessibilityCustomActions())
+        XCTAssertEqual(actions.map(\.name), ["Edit text", "Listen from this word"].map { AppLocalization.text($0) })
+        XCTAssertEqual(actions.last?.handler?(), true)
+        XCTAssertEqual(model.played, ["Let"])
+        host.click(try host.point(of: "books", in: text))
+        XCTAssertEqual(text.accessibilityCustomActions()?.last?.handler?(), true)
+        XCTAssertEqual(model.played, ["Let", "books", "books"])
+    }
 
     func testWordsAreCorrectedWithoutAPointer() async throws {
         let model = Model(), (host, text) = try await self.open(model)
@@ -1053,6 +1590,17 @@ final class CorrectableTranscriptTextTests: XCTestCase {
         XCTAssertEqual(host.correctionField?.stringValue, "queue", "The word the menu was opened on")
         host.press(53, "\u{1b}")
         await host.settle(timeout: 1) { host.correctionField == nil }
+
+        // A word that was clicked, to listen from it for instance, takes nothing from that menu, there or at another word.
+        for word in ["queue", "today"] {
+            host.click(try host.point(of: "queue", in: text), throughApplication: true)
+            XCTAssertNil(try menu(at: word), word)
+            model.editRequest += 1
+            await host.settle(timeout: 1) { host.correctionField != nil }
+            XCTAssertEqual(host.correctionField?.stringValue, word)
+            host.press(53, "\u{1b}")
+            await host.settle(timeout: NSEvent.doubleClickInterval + 0.2)
+        }
 
         text.selectAll(nil)
         XCTAssertEqual(try menu(at: "queue")?.items.map(\.title), [AppLocalization.text("Copy")])

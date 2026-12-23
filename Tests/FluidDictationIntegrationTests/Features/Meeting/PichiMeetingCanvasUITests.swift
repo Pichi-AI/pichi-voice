@@ -295,9 +295,9 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         let first = try XCTUnwrap(host.transcript(showing: "Hello there.")), second = try XCTUnwrap(host.transcript(showing: "Let us start."))
         let field = try await host.openCorrection(of: "Hello", in: first)
         try host.type("Draft", into: field)
-        host.click(try host.point(of: "start", in: second), throughApplication: true)
+        host.doubleClick(try host.point(of: "start", in: second), throughApplication: true)
         await host.settle(timeout: 0.5)
-        XCTAssertEqual(host.correctionField?.stringValue, "Draft", "A click elsewhere does not lose what was typed")
+        XCTAssertEqual(host.correctionField?.stringValue, "Draft", "A double click elsewhere does not lose what was typed")
         XCTAssertEqual(second.chosenRange, (second.string as NSString).range(of: "start"), "The clicked word is only highlighted")
 
         host.window.makeFirstResponder(field)
@@ -307,9 +307,9 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         XCTAssertEqual(first.string, "Hello there.")
         let next = try await host.openCorrection(of: "start", in: second)
         XCTAssertEqual(next.stringValue, "start", "Then the next one opens")
-        host.click(try host.point(of: "Hello", in: first), throughApplication: true)
+        host.doubleClick(try host.point(of: "Hello", in: first), throughApplication: true)
         await host.settle(timeout: 2) { host.correctionField?.stringValue == "Hello" }
-        XCTAssertEqual(host.correctionField?.stringValue, "Hello", "One click is enough while nothing is typed")
+        XCTAssertEqual(host.correctionField?.stringValue, "Hello", "One double click is enough while nothing is typed")
     }
 
     /// The name of an unknown speaker belongs to the whole paragraph, however many words store it.

@@ -377,7 +377,7 @@ final class PichiMeetingPageUITests: XCTestCase {
         XCTAssertEqual(approved?.transcriptSegments.last?.text, "Approved.")
     }
 
-    /// Corrections follow each other: the next word is clicked while the last one is still being written. No
+    /// Corrections follow each other: the next word is double-clicked while the last one is still being written. No
     /// paragraph moves under the pointer, neither for the field nor for what the page says about the correction.
     func testTheNextParagraphIsCorrectedRightAfterTheLastOne() async throws {
         PichiHostedAccessibility.turnOn(for: self)
@@ -393,9 +393,9 @@ final class PichiMeetingPageUITests: XCTestCase {
         await host.settle(timeout: 2) { host.correctionField != nil }
         try host.type("QuickBooks", into: try XCTUnwrap(host.correctionField, host.dump()))
         host.pressReturn()
-        host.click(try host.point(of: "Vika", in: second), throughApplication: true)
+        host.doubleClick(try host.point(of: "Vika", in: second), throughApplication: true)
         await host.settle(timeout: 3) { host.correctionField?.stringValue == "Vika" }
-        let next = try XCTUnwrap(host.correctionField, "The click is not lost\n\(host.dump())")
+        let next = try XCTUnwrap(host.correctionField, "The double click is not lost\n\(host.dump())")
         XCTAssertEqual(next.stringValue, "Vika")
         XCTAssertEqual(first.string, "Let us start with QuickBooks today.")
         XCTAssertEqual(places(), before)
@@ -443,7 +443,7 @@ final class PichiMeetingPageUITests: XCTestCase {
 
         // Two words of one paragraph, then a word of another.
         for (word, typed, text) in [("queue", "cue", first), ("today", "tomorrow", first), ("Vika", "Vera", second)] {
-            host.click(try host.point(of: word, in: text), throughApplication: true)
+            host.doubleClick(try host.point(of: word, in: text), throughApplication: true)
             await host.settle(timeout: 2) { text.inlineEditor?.stringValue == word }
             let field = try XCTUnwrap(text.inlineEditor, "\(word) opens while the last correction is stored\n\(host.dump())")
             XCTAssertEqual(field.stringValue, word)
@@ -634,7 +634,7 @@ final class PichiMeetingPageUITests: XCTestCase {
                 sessionID: review.id, edits: [.init(segmentID: word.id, text: "Victoria", expectedRevision: word.revision)])
             switch place {
             case "the next word":
-                host.click(try host.point(of: "ask", in: text), throughApplication: true)
+                host.doubleClick(try host.point(of: "ask", in: text), throughApplication: true)
                 await host.settle(timeout: 2) { text.inlineEditor?.stringValue == "ask" }
                 try host.type("tell", into: try XCTUnwrap(text.inlineEditor, host.dump()))
             case "the notes":

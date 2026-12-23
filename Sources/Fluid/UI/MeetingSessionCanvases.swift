@@ -700,16 +700,11 @@ struct MeetingResultCanvas: View {
                     LazyVStack(alignment: .leading, spacing: self.theme.metrics.spacing.xxl, pinnedViews: [.sectionHeaders]) {
                         Section {
                             if !activeSpeakers.isEmpty, self.session.state == .completed,
-                               let note = Self.speakerAccuracyNote(speakerCount: readableSpeakers.count)
+                               let note = Self.speakerAccuracyNote(speakerCount: readableSpeakers.count, canPlayAudio: self.canPlayAudio)
                             {
                                 self.speakerAccuracyNoteView(note, speakerCount: readableSpeakers.count)
                                     // Cancels the stack spacing so the note stays attached to the strip, as before pinning.
                                     .padding(.top, -self.theme.metrics.spacing.xxl)
-                            }
-                            if let errorMessage = self.playback.errorMessage {
-                                Label(AppLocalization.text(errorMessage), systemImage: "exclamationmark.triangle")
-                                    .font(self.theme.typography.caption)
-                                    .foregroundStyle(self.theme.palette.warning)
                             }
                             if reading == nil {
                                 if let saved = MeetingStoredTranscriptRows(session: self.session) {
@@ -761,6 +756,7 @@ struct MeetingResultCanvas: View {
         }
         let document = VStack(spacing: 0) {
             scroller.id(pageIndex)
+            if self.playback.activeSegmentID != nil || self.playback.errorMessage != nil, !self.isShowingAssignSpeakers { self.playerBar }
             if self.visibleDocumentSection == .transcript, pageCount > 1 {
                 Divider()
                 HStack(spacing: self.theme.metrics.spacing.lg) {
@@ -820,6 +816,7 @@ struct MeetingResultCanvas: View {
             }
             .onChange(of: self.session.retention.audioDeletedAt) { _, _ in self.playback.stop() }
             .onChange(of: self.isAvailable) { _, value in if !value { self.playback.stop() } }
+            .onReceive(MicrophoneUse.shared.begins) { _ = self.playback.setPaused(true) }
             .onChange(of: self.documentSection) { _, _ in
                 self.playback.stop()
                 self.copied = false
@@ -829,7 +826,7 @@ struct MeetingResultCanvas: View {
             // The sheet plays samples through the same player; never leave a row player open behind or after it.
             .onChange(of: self.isShowingAssignSpeakers) { _, _ in self.playback.stop() }
             .onChange(of: self.showsProbableEchoes) { _, _ in self.playback.stop() }
-            .onChange(of: readingInput) { _, _ in self.playback.stop() }
+            .onChange(of: readingInput) { _, _ in self.playback.stopIfReplaced(in: self.session) }
             .loadMeetingTranscript(self.session, source: readingInput, isEditing: self.editedParagraphID != nil, into: self.$readingProjection)
             .task(id: self.copyRevision) {
                 guard self.copied else { return }
@@ -908,6 +905,20 @@ struct MeetingResultCanvas: View {
         }
     }
 
+    /// Pichi: one player at the edge of the page, not below its paragraph. A long paragraph would hide it, and the text
+    /// would jump when a click on a word of another paragraph closes it.
+    private var playerBar: some View {
+        TranscriptPlayerBar(isApproximate: self.playback.isApproximate, onClose: self.playback.stop) {
+            if let errorMessage = self.playback.errorMessage {
+                Label(AppLocalization.text(errorMessage), systemImage: "exclamationmark.triangle")
+                    .font(self.theme.typography.caption)
+                    .foregroundStyle(self.theme.palette.warning)
+            } else {
+                MeetingSegmentAudioPlayer(playback: self.playback, isLoading: self.playback.isLoading, isOneLine: true)
+            }
+        }
+    }
+
     private func transcriptParagraph(_ entry: MeetingResultTranscriptProjection.Document.Entry, onPage page: Int,
                                      of reading: MeetingResultTranscriptProjection.Document) -> some View {
         let row = reading.rows[entry.rowIndex]
@@ -932,8 +943,8 @@ struct MeetingResultCanvas: View {
             onReassign: { speakerID in self.onReassignSegments(row.memberIDs, speakerID) },
             canPlayAudio: self.canPlayAudio,
             isAudioExpanded: audioExpanded, playback: self.playback,
-            isLoadingAudio: audioExpanded && self.playback.isLoading,
             onPlayAudio: { self.playback.toggle(session: self.session, segmentIDs: row.memberIDs) },
+            sound: self.canPlayAudio ? self.sound(of: row, from: { reading.start(of: entry, onPage: page) }) : nil,
             isEditingText: isEditing,
             // One field at a time: a word of another paragraph waits highlighted until this one is stored.
             allowsEditing: self.isEditEnabled || self.editedParagraphID != nil,
@@ -963,6 +974,20 @@ struct MeetingResultCanvas: View {
             }
         )
         .accessibilityIdentifier("transcript.paragraph.\(row.id.uuidString)")
+    }
+
+    /// Pichi: `start` tells at which place of the paragraph the text on the page begins.
+    private func sound(of row: MeetingResultTranscriptProjection.Row, from start: @escaping () -> Int) -> TranscriptSound {
+        TranscriptSound(
+            play: { range in
+                let word = NSRange(location: start() + range.location, length: range.length)
+                guard let place = MeetingTranscriptTextCorrection.wordTimes(of: row.paragraph).place(of: word) else { return }
+                self.playback.play(session: self.session, segmentIDs: row.memberIDs, from: place.seconds, isApproximate: !place.isExact)
+            },
+            setPaused: self.playback.setPaused,
+            isPlayerOpen: { self.playback.activeSegmentID != nil },
+            closePlayer: self.playback.stop
+        )
     }
 
     /// Actions sit beside the title so the header has no empty corner above the tabs.
@@ -1007,10 +1032,11 @@ struct MeetingResultCanvas: View {
     static let reliableSpeakerLimit = 8
 
     /// Uses the same count as the history row, so both places describe the same number.
-    static func speakerAccuracyNote(speakerCount: Int) -> String? {
+    static func speakerAccuracyNote(speakerCount: Int, canPlayAudio: Bool = true) -> String? {
         guard speakerCount > 0 else { return nil }
         guard speakerCount > self.reliableSpeakerLimit else {
-            return AppLocalization.text("Speaker labels are automatic. Name speakers above; use Edit on a paragraph to fix its text.")
+            return AppLocalization.text(canPlayAudio ? "Speaker labels are automatic. Name speakers above; use Edit on a paragraph to fix its text."
+                : "Speaker labels are automatic. Name speakers above; double-click a paragraph to edit its text.")
         }
         return AppLocalization.format("%lld speakers found. Above %lld, labels are less reliable: one person may show up twice, or two people as one.", speakerCount, self.reliableSpeakerLimit)
     }
@@ -1717,8 +1743,8 @@ private struct MeetingTranscriptSegmentRow: View {
     let canPlayAudio: Bool
     let isAudioExpanded: Bool
     let playback: MeetingSegmentPlayback
-    let isLoadingAudio: Bool
     let onPlayAudio: () -> Void
+    let sound: TranscriptSound?
     let isEditingText: Bool
     let allowsEditing: Bool
     let textIdentity: String
@@ -1794,17 +1820,12 @@ private struct MeetingTranscriptSegmentRow: View {
                     text: self.displayedText, identity: self.textIdentity,
                     isEnabled: self.allowsEditing, savingEnabled: self.isQuiescent,
                     usesOwnerMenu: true, editRequest: self.editRequest, teachesDictionary: self.teachesDictionary,
-                    status: self.$correctionStatus, showsOffer: false,
+                    sound: self.sound, status: self.$correctionStatus, showsOffer: false,
                     onBegin: self.onBeginEdit, onEnd: self.onEndEdit, onLoseDraft: self.onLoseDraft, save: self.onSaveText
                 )
                 .padding(.top, self.missingNameInset)
                 if self.segment.isEcho {
                     Text("Probable echo").font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
-                }
-                if self.isAudioExpanded {
-                    MeetingSegmentAudioPlayer(playback: self.playback, isLoading: self.isLoadingAudio)
-                        .frame(maxWidth: 360)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
         }

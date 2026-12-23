@@ -769,6 +769,7 @@ final class AppServices: ObservableObject {
     /// Forward ASRService changes to trigger UI updates
     private func setupASRForwarding() {
         guard let asr = _asr else { return }
+        MicrophoneUse.shared.follow(asr)
         asr.objectWillChange
             .sink { [weak self, weak asr] _ in
                 guard asr?.defersStopUIInvalidation == false else { return }
@@ -779,6 +780,7 @@ final class AppServices: ObservableObject {
 
     private func setupMeetingCoordinatorForwarding() {
         guard let coordinator = self._meetingSessionCoordinator else { return }
+        MicrophoneUse.shared.follow(coordinator)
         coordinator.changesOutsideLiveText
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &self.cancellables)
@@ -892,4 +894,25 @@ final class AppServices: ObservableObject {
         return services
     }
     #endif
+}
+
+extension MicrophoneUse {
+    func follow(_ asr: ASRService) {
+        self.follow(.dictation, asr.$isStarting.combineLatest(asr.$isRunning) { $0 || $1 })
+    }
+
+    /// The transcription after a meeting needs no microphone, although it keeps the activity of the meeting.
+    func follow(_ meetings: MeetingSessionCoordinator) {
+        self.follow(.meeting, meetings.$state.map { state in
+            switch state {
+            case .preparing, .recording, .recordingDegraded, .stopping: true
+            case .idle, .processing, .completed, .interrupted, .failed: false
+            }
+        })
+    }
+
+    /// The sample of the owner's own voice. An open meeting offers it in its settings, and that meeting can be playing.
+    func follow(_ sample: MeetingOwnerVoiceEnrollmentModel) {
+        self.follow(.voiceSample, sample.$phase.map { $0 == .preparing || $0 == .recording })
+    }
 }

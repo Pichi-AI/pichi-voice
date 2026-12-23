@@ -12191,6 +12191,108 @@
         }
       }
     },
+    "Choose a word with the arrow keys. Press Space to listen from it or Return to correct it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a word with the arrow keys. Press Space to listen from it or Return to correct it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите слово стрелками. Нажмите пробел, чтобы слушать с него, или Enter, чтобы исправить его."
+          }
+        }
+      }
+    },
+    "Click a word to listen from it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click a word to listen from it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нажмите на слово, чтобы слушать с него."
+          }
+        }
+      }
+    },
+    "While a recording is running, a click plays no sound.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "While a recording is running, a click plays no sound."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пока идёт запись, звук по нажатию не включается."
+          }
+        }
+      }
+    },
+    "Double-click a word or drag across a phrase to correct it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Double-click a word or drag across a phrase to correct it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дважды нажмите на слово или проведите по фразе, чтобы исправить."
+          }
+        }
+      }
+    },
+    "Listen from this word": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listen from this word"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Слушать с этого слова"
+          }
+        }
+      }
+    },
+    "Approximate place": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approximate place"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Примерное место"
+          }
+        }
+      }
+    },
     "Choose the Enter behavior expected by the destination app.": {
       "extractionState": "manual",
       "localizations": {
@@ -50007,13 +50109,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Speaker labels are automatic. Name speakers above; double-click a paragraph to edit its text."
+            "value": "Speaker labels are automatic. Name speakers above. Double-click a word to correct it."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Участники определены автоматически. Задайте имена выше; дважды нажмите на фрагмент, чтобы изменить текст."
+            "value": "Участники определяются автоматически. Укажите их имена выше. Дважды нажмите на слово, чтобы исправить его."
           }
         }
       }
@@ -76533,13 +76635,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Speaker labels are automatic. Name speakers above. Click a word to correct it. Point at a paragraph to hear the recording."
+            "value": "Speaker labels are automatic. Name speakers above. Click a word to hear it. Double-click to correct it."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Участники определяются автоматически. Укажите их имена выше. Нажмите на слово, чтобы исправить его. Наведите указатель на абзац, чтобы послушать запись."
+            "value": "Участники определяются автоматически. Укажите их имена выше. Нажмите на слово, чтобы услышать его. Нажмите дважды, чтобы исправить."
           }
         }
       }

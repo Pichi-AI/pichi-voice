@@ -2,6 +2,19 @@ import AppKit
 import Combine
 import SwiftUI
 
+/// The sound of a text and the player its page shows for it. A click on a word plays from it.
+struct TranscriptSound {
+    /// Opens the player and plays from the word at this place of the text.
+    let play: (NSRange) -> Void
+    /// Pauses or goes on, and answers whether it did.
+    let setPaused: (Bool) -> Bool
+    let isPlayerOpen: () -> Bool
+    let closePlayer: () -> Void
+    /// A dictation or a meeting recording would hear it. A click and the space bar start nothing then, as without a
+    /// sound. The buttons of the page still do: nobody presses them by accident.
+    var isHeard: () -> Bool = { MicrophoneUse.shared.isActive }
+}
+
 /// A transcript can opt into a temporary word editor. The owner of the text checks
 /// and persists the exact occurrence without changing the original model bytes.
 struct DictionarySelectableTranscript: NSViewRepresentable {
@@ -27,6 +40,8 @@ struct DictionarySelectableTranscript: NSViewRepresentable {
     /// Hears why. The typed words come along when their field is gone by then and nothing else has them any more.
     var onRefuse: ((_ reason: String, _ lostWords: String?) -> Void)?
     var onConfirmFragment: ((NSRange) -> Void)?
+    /// Nil where the sound was not kept: a click only chooses its word then.
+    var sound: TranscriptSound?
     /// Teaches the dictionary a word without changing the text. Nil leaves it out of the menu.
     let onCorrect: ((NSRange) -> Void)?
 
@@ -64,6 +79,7 @@ struct DictionarySelectableTranscript: NSViewRepresentable {
         view.onSave = self.onSave
         view.onRefuse = self.onRefuse
         view.onConfirmFragment = self.onConfirmFragment
+        view.sound = self.sound
         view.savingEnabled = self.savingEnabled
         view.usesOwnerMenu = self.usesOwnerMenu
         view.configureInlineEditing(
@@ -73,6 +89,7 @@ struct DictionarySelectableTranscript: NSViewRepresentable {
             backgroundColor: self.editorBackgroundColor,
             textColor: self.editorTextColor
         )
+        view.updateToolTip()
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView view: DictionarySelectableTextView, context: Context) -> CGSize? {
@@ -87,6 +104,7 @@ struct DictionarySelectableTranscript: NSViewRepresentable {
         view.onSave = nil
         view.onRefuse = nil
         view.onConfirmFragment = nil
+        view.sound = nil
         view.onBeginEdit = nil
         view.onEndEdit = nil
     }
@@ -158,6 +176,7 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
     var onSave: ((DictionaryInlineTextEdit, String) async -> String?)?
     var onRefuse: ((String, String?) -> Void)?
     var onConfirmFragment: ((NSRange) -> Void)?
+    var sound: TranscriptSound?
     var savingEnabled = true { didSet { self.updateEditorButtons() } }
     var usesOwnerMenu = false
     var editRequest = 0
@@ -166,7 +185,7 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
     var pasteboard = NSPasteboard.general
     private(set) var inlineEdit: DictionaryInlineTextEdit?
     private(set) var inlineEditor: NSTextField?
-    /// Words chosen with the keyboard, or a dragged piece too long for the field. They stay
+    /// A clicked word, words chosen with the keyboard, or a dragged piece too long for the field. They stay
     /// highlighted, Command-C copies them and Return opens them.
     private(set) var chosenRange: NSRange?
     private var choiceAnchor: NSRange?
@@ -197,6 +216,14 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
     private var draggedRange: NSRange?
     private var lastDrag: NSEvent?
     private var gestureGeneration: UInt64 = 0
+    private var secondClickMonitor: Any?
+    /// The words whose sound began last. The space bar goes on with it until other words are chosen.
+    private var playedRange: NSRange?
+    /// What the first click of a double click did. The reader did not want that.
+    private enum FirstClick { case nothing, played, openedPlayer }
+    private var firstClick = FirstClick.nothing
+    /// The character it was made at.
+    private var clickedPlace: Int?
     private var inlineEditingEnabled = false
     private var interactionIdentity = ""
     private var accentColor = NSColor.controlAccentColor
@@ -213,6 +240,8 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
     /// The words on the screen. Typed ones count from Return on.
     private var readableText: NSAttributedString { self.saveState == .draft ? self.sourceText : self.shownText }
     private var isUntouched: Bool { self.saveState == .draft && self.inlineEditor?.stringValue == self.inlineEdit?.heardText }
+    /// What a word may start now.
+    private var startableSound: TranscriptSound? { self.sound?.isHeard() == false ? self.sound : nil }
 
     func configureInlineEditing(
         enabled: Bool, identity: String, accentColor: NSColor,
@@ -403,48 +432,92 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
         }
     }
 
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        // A recording can have begun or ended meanwhile.
+        self.updateToolTip()
+    }
+
     override func mouseMoved(with event: NSEvent) {
         guard self.inlineEditingEnabled, !self.isFieldOpen else { return }
         let range = self.wordRange(at: self.convert(event.locationInWindow, from: nil))
         guard range != self.hoveredRange else { return }
         self.hoveredRange = range
+        self.updateToolTip()
         self.needsDisplay = true
     }
 
     override func mouseExited(with event: NSEvent) {
         self.hoveredRange = nil
+        self.updateToolTip()
         self.needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
         // NSTextView skips drawBackground when drawsBackground is false.
         // Paint the decoration before native glyphs, without changing source attributes.
-        if !self.isFieldOpen, let range = self.draggedRange ?? self.chosenRange ?? self.hoveredRange,
-           let manager = self.layoutManager, let container = self.textContainer {
-            let glyphs = manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-            self.accentColor.withAlphaComponent(0.26).setFill()
-            manager.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
-                                           in: container) { box, _ in
-                let highlight = box.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y)
-                    .insetBy(dx: -2, dy: -1)
-                let path = NSBezierPath(roundedRect: highlight, xRadius: 3, yRadius: 3)
-                path.fill()
-                self.accentColor.withAlphaComponent(0.55).setStroke()
-                path.lineWidth = 0.75
-                path.stroke()
+        if !self.isFieldOpen, let manager = self.layoutManager, let container = self.textContainer {
+            for range in self.highlightedRanges {
+                let glyphs = manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+                self.accentColor.withAlphaComponent(0.26).setFill()
+                manager.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                               in: container) { box, _ in
+                    let highlight = box.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y)
+                        .insetBy(dx: -2, dy: -1)
+                    let path = NSBezierPath(roundedRect: highlight, xRadius: 3, yRadius: 3)
+                    path.fill()
+                    self.accentColor.withAlphaComponent(0.55).setStroke()
+                    path.lineWidth = 0.75
+                    path.stroke()
+                }
             }
         }
         super.draw(dirtyRect)
     }
 
+    /// The chosen words, and the word under the pointer that the next click would take instead.
+    var highlightedRanges: [NSRange] {
+        if let draggedRange { return [draggedRange] }
+        guard let chosenRange else { return [self.hoveredRange].compactMap { $0 } }
+        guard let hoveredRange, NSIntersectionRange(chosenRange, hoveredRange).length == 0 else { return [chosenRange] }
+        return [chosenRange, hoveredRange]
+    }
+
     override func mouseDown(with event: NSEvent) {
-        guard self.inlineEditingEnabled else { super.mouseDown(with: event); return }
+        let point = self.convert(event.locationInWindow, from: nil)
+        if event.clickCount < 2 { self.clickedPlace = self.characterIndex(at: point) }
+        guard self.inlineEditingEnabled else {
+            // The text has moved since the first click, so AppKit would take another paragraph.
+            if event.clickCount > 2, let paragraph = self.clickedParagraph(at: point), paragraph != self.paragraph(at: self.characterIndex(at: point)) {
+                self.setSelectedRange(paragraph)
+                return
+            }
+            // Returns when the button is up again and the text has selected what was dragged over.
+            super.mouseDown(with: event)
+            if event.clickCount > 1 { self.takeBackPlaying() } else { self.firstClick = .nothing }
+            if event.clickCount == 1, self.selectedRange().length == 0, !event.modifierFlags.contains(.control), let clicked = self.wordRange(at: point) {
+                self.playClicked(clicked)
+                self.awaitSecondClick(on: clicked)
+            }
+            return
+        }
         // AppKit offers a Control-click to this text alone. As a right click it reaches the owner's menu too.
         if self.usesOwnerMenu, event.modifierFlags.contains(.control) { self.rightMouseDown(with: event); return }
-        let point = self.convert(event.locationInWindow, from: nil)
-        if self.isFieldOpen { self.cancelInlineWord(); return }
+        let wasOpen = self.isFieldOpen
+        if wasOpen { self.cancelInlineWord() }
+        // The third click takes the paragraph as in any other text. The field of a double click gives way to it.
+        if event.clickCount > 2 {
+            self.clearFragmentDrag()
+            self.choose(self.clickedParagraph(at: point))
+            return
+        }
+        if wasOpen { return }
+        if event.clickCount > 1 { self.takeBackPlaying() } else { self.firstClick = .nothing }
+        let anchor = event.modifierFlags.contains(.shift) ? self.choiceAnchor : nil
         self.clearFragmentDrag()
         self.choose(nil)
+        // A click with Shift takes everything up to it.
+        if let anchor, let end = self.dragEndpoint(at: point) { self.choose(NSUnionRange(anchor, end), from: anchor); return }
         guard let clicked = self.wordRange(at: point) else { return }
         self.window?.makeFirstResponder(self)
         self.dragAnchor = clicked
@@ -472,8 +545,18 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
     override func mouseUp(with event: NSEvent) {
         guard self.inlineEditingEnabled else { super.mouseUp(with: event); return }
         guard let range = self.draggedRange else { return }
-        let anchor = self.dragAnchor
+        let anchor = self.dragAnchor, isClick = event.clickCount < 2 && range == anchor
         self.clearFragmentDrag()
+        if isClick {
+            self.choose(range)
+            self.playClicked(range)
+            self.awaitSecondClick(on: range)
+            return
+        }
+        self.correct(range, from: anchor)
+    }
+
+    private func correct(_ range: NSRange, from anchor: NSRange? = nil) {
         let source = self.readableText.string
         guard DictionaryInlineTextEdit(sourceText: source, range: range) != nil else {
             // More than one field takes: keep it highlighted, ready to be copied.
@@ -488,6 +571,60 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
                   self.readableText.string == source, self.interactionIdentity == identity else { return }
             self.open(range)
         }
+    }
+
+    private func play(_ range: NSRange) {
+        guard let sound = self.startableSound else { return }
+        self.playedRange = range
+        sound.play(range)
+        // The player opens under the text and can cover its last lines.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self, self.playedRange == range, let box = self.boundingBox(of: range) else { return }
+            self.scrollToVisible(box)
+        }
+    }
+
+    private func playClicked(_ range: NSRange) {
+        guard let sound = self.startableSound else { return }
+        self.firstClick = sound.isPlayerOpen() ? .played : .openedPlayer
+        self.play(range)
+    }
+
+    /// The second click wants the word, not its sound.
+    private func takeBackPlaying() {
+        switch self.firstClick {
+        case .nothing: break
+        case .played: _ = self.sound?.setPaused(true)
+        case .openedPlayer: self.sound?.closePlayer()
+        }
+        self.firstClick = .nothing
+    }
+
+    /// The first click plays at once instead of waiting whether a second one follows. The player that opens for it can
+    /// cover or move the word by then, and the second click still means the word of the first.
+    private func awaitSecondClick(on range: NSRange) {
+        self.stopAwaitingSecondClick()
+        guard self.startableSound != nil else { return }
+        self.secondClickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            guard let self else { return event }
+            self.stopAwaitingSecondClick()
+            let point = self.convert(event.locationInWindow, from: nil)
+            guard event.clickCount == 2, event.window === self.window, self.playedRange == range,
+                  !self.visibleRect.contains(point) || self.wordRange(at: point) != range else { return event }
+            self.takeBackPlaying()
+            // A text that is only read has no field, so there the word is selected.
+            if self.inlineEditingEnabled { self.correct(range) } else { self.setSelectedRange(range) }
+            return nil
+        }
+        let generation = self.gestureGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + NSEvent.doubleClickInterval) { [weak self] in
+            if self?.gestureGeneration == generation { self?.stopAwaitingSecondClick() }
+        }
+    }
+
+    private func stopAwaitingSecondClick() {
+        if let monitor = self.secondClickMonitor { NSEvent.removeMonitor(monitor) }
+        self.secondClickMonitor = nil
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -510,6 +647,8 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
     /// Ranges of one text mean nothing in another.
     private func forgetPointing() {
         self.clearFragmentDrag()
+        self.playedRange = nil
+        self.clickedPlace = nil
         self.hoveredRange = nil
         self.choose(nil)
     }
@@ -531,6 +670,8 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
     private var headerRoom: CGFloat { self.enclosingScrollView?.documentView === self ? 0 : 100 }
 
     override func keyDown(with event: NSEvent) {
+        // A held key would pause and go on many times a second.
+        if event.keyCode == 49, self.sound != nil { if !event.isARepeat { self.playOrPause() }; return }
         // Home, page up, end, page down and an arrow with Command scroll as in any other text.
         let scrolls = [115, 116, 119, 121].contains(event.keyCode) || (123...126).contains(event.keyCode) && event.modifierFlags.contains(.command)
         guard self.inlineEditingEnabled, !scrolls else {
@@ -565,6 +706,17 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
         }
     }
 
+    /// A paused sound goes on, unless other words were chosen meanwhile.
+    private func playOrPause() {
+        guard let sound = self.sound, !sound.setPaused(true), !sound.isHeard() else { return }
+        let range = self.chosenRange ?? self.hoveredRange ?? self.wordAtCaret
+        if range == nil || range == self.playedRange, sound.setPaused(false) { return }
+        if let range { self.play(range) }
+    }
+
+    /// A text that is only read has a caret instead of a chosen word.
+    private var wordAtCaret: NSRange? { self.isSelectable ? self.word(upTo: self.selectedRange().location) : nil }
+
     override func becomeFirstResponder() -> Bool {
         guard super.becomeFirstResponder() else { return false }
         // Tab leads here. A click has its own word, and a closing field returns to the one it had.
@@ -574,6 +726,8 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
 
     override func resignFirstResponder() -> Bool {
         if !self.isFieldOpen { self.choose(nil) }
+        // The player can belong to another paragraph by the time the reader comes back.
+        self.playedRange = nil
         return super.resignFirstResponder()
     }
 
@@ -584,12 +738,26 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
         return words
     }
 
+    /// The one of the first click: the player that opened for it can have moved the text from under the pointer.
+    private func clickedParagraph(at point: NSPoint) -> NSRange? {
+        self.paragraph(at: self.clickedPlace ?? self.characterIndex(at: point))
+    }
+
+    private func paragraph(at place: Int?) -> NSRange? {
+        guard let place, place < self.readableText.length else { return nil }
+        var start = 0, end = 0
+        (self.readableText.string as NSString).getParagraphStart(&start, end: nil, contentsEnd: &end, for: NSRange(location: place, length: 0))
+        return end > start ? NSRange(location: start, length: end - start) : nil
+    }
+
     private func word(upTo location: Int) -> NSRange? {
         self.wordRanges.last { $0.location <= location } ?? self.wordRanges.first
     }
 
     private func choose(_ range: NSRange?, from anchor: NSRange? = nil) {
         self.chosenRange = range
+        // Only a pointer that moves again points at something else.
+        if range != nil { self.hoveredRange = nil }
         // Shift and the arrows go on from a word, also when a whole piece was taken at once.
         let words = range.map { range in self.wordRanges.filter { NSIntersectionRange($0, range).length > 0 } } ?? []
         self.choiceAnchor = anchor ?? words.first
@@ -651,16 +819,41 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
     }
 
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-        guard self.inlineEditingEnabled, !self.isFieldOpen else { return super.accessibilityCustomActions() }
-        return [NSAccessibilityCustomAction(name: AppLocalization.text("Edit text")) { [weak self] in
-            guard let self, self.window?.makeFirstResponder(self) == true else { return false }
-            self.chooseFirstWord()
-            return true
-        }]
+        var actions = super.accessibilityCustomActions() ?? []
+        if self.inlineEditingEnabled, !self.isFieldOpen {
+            actions.append(NSAccessibilityCustomAction(name: AppLocalization.text("Edit text")) { [weak self] in
+                guard let self, self.window?.makeFirstResponder(self) == true else { return false }
+                self.chooseFirstWord()
+                return true
+            })
+        }
+        if self.startableSound != nil, !self.isFieldOpen {
+            actions.append(NSAccessibilityCustomAction(name: AppLocalization.text("Listen from this word")) { [weak self] in
+                guard let self, let range = self.chosenRange ?? self.wordAtCaret ?? self.word(upTo: 0) else { return false }
+                self.play(range)
+                return true
+            })
+        }
+        return actions.isEmpty ? nil : actions
     }
 
     override func accessibilityHelp() -> String? {
-        self.inlineEditingEnabled ? AppLocalization.text("Choose a word with the arrow keys and press Return to correct it.") : super.accessibilityHelp()
+        guard self.inlineEditingEnabled else { return super.accessibilityHelp() }
+        return AppLocalization.text(self.startableSound == nil ? "Choose a word with the arrow keys and press Return to correct it."
+            : "Choose a word with the arrow keys. Press Space to listen from it or Return to correct it.")
+    }
+
+    /// One for the whole text: a tip for every word would follow the pointer over the lines. A word that the dictionary
+    /// replaced tells of that instead.
+    func updateToolTip() {
+        let listening = self.sound.map { $0.isHeard() ? "While a recording is running, a click plays no sound." : "Click a word to listen from it." }
+        let correcting = self.inlineEditingEnabled ? "Double-click a word or drag across a phrase to correct it." : nil
+        let tip = [listening, correcting].compactMap { $0.map { AppLocalization.text($0) } }.joined(separator: " ")
+        let word = self.hoveredRange.flatMap { range in
+            NSMaxRange(range) <= self.readableText.length ? self.readableText.attribute(.toolTip, at: range.location, effectiveRange: nil) as? String : nil
+        }
+        let text = word ?? (tip.isEmpty ? nil : tip)
+        if self.toolTip != text { self.toolTip = text }
     }
 
     override func copy(_ sender: Any?) {
@@ -700,7 +893,7 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
     }
 
     private func wordRange(at point: NSPoint) -> NSRange? {
-        guard self.inlineEditingEnabled, let manager = self.layoutManager,
+        guard self.inlineEditingEnabled || self.sound != nil, let manager = self.layoutManager,
               let container = self.textContainer, manager.numberOfGlyphs > 0 else { return nil }
         let position = NSPoint(x: point.x - self.textContainerOrigin.x, y: point.y - self.textContainerOrigin.y)
         let glyph = manager.glyphIndex(for: position, in: container)
@@ -738,6 +931,8 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
         self.inlineEdit = edit
         self.saveState = .draft
         self.opensFromKeyboard = false
+        // The field takes dictation too, and whoever types does not listen.
+        _ = self.sound?.setPaused(true)
         self.clearFragmentDrag()
         self.choose(nil)
         self.hoveredRange = nil
@@ -865,9 +1060,11 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
             guard let self, self.isFieldOpen, event.window === self.window, let holder = self.editorContainer else { return event }
             let point = holder.convert(event.locationInWindow, from: nil)
             guard !holder.bounds.contains(point) else { return event }
-            let inParagraph = self.bounds.contains(self.convert(event.locationInWindow, from: nil))
+            let place = self.convert(event.locationInWindow, from: nil), inParagraph = self.bounds.contains(place)
             if !self.keepsDraft || self.isUntouched { self.cancelInlineEdit() }
-            return inParagraph ? nil : event // A paragraph click cancels, without opening another word.
+            if inParagraph, event.clickCount < 2 { self.clickedPlace = self.characterIndex(at: place) }
+            // A paragraph click cancels, without opening another word. A third one goes on and takes the paragraph.
+            return inParagraph && (self.isFieldOpen || event.clickCount < 3) ? nil : event
         }
         if let window = self.window, !self.keepsDraft {
             self.resignKeyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
@@ -1064,6 +1261,7 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
 
     isolated deinit {
         if let monitor = self.dismissMouseMonitor { NSEvent.removeMonitor(monitor) }
+        if let monitor = self.secondClickMonitor { NSEvent.removeMonitor(monitor) }
         if let observer = self.resignKeyObserver { NotificationCenter.default.removeObserver(observer) }
     }
 }

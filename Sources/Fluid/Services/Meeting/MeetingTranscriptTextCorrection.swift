@@ -44,6 +44,20 @@ nonisolated enum MeetingTranscriptTextCorrection {
         try self.readable(self.texts(of: [edit.sourceText], shownAs: edit.sourceText, replacing: edit.range, with: replacement)).joined()
     }
 
+    /// When each stored word of a paragraph was heard, at its place in the paragraph's text.
+    static func wordTimes(of paragraph: Paragraph) -> TranscriptWordTimes {
+        let text = paragraph.text as NSString
+        guard let spans = try? self.spans(of: paragraph.segments.map(\.text), in: text) else {
+            let end = paragraph.segments.map(\.end.seconds).max() ?? paragraph.firstSegment.end.seconds
+            return TranscriptWordTimes(paragraph.text, parts: [
+                .init(range: NSRange(location: 0, length: text.length), start: paragraph.firstSegment.start.seconds, end: end),
+            ])
+        }
+        return TranscriptWordTimes(paragraph.text, parts: zip(spans, paragraph.segments).map {
+            .init(range: $0, start: $1.start.seconds, end: $1.end.seconds)
+        })
+    }
+
     private static func readable(_ texts: [String]) throws -> [String] {
         guard texts.contains(where: MeetingTranscriptSegment.textContainsLexicalContent) else {
             throw MeetingDomainError.emptyTranscriptText

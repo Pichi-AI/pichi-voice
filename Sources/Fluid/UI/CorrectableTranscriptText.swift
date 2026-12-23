@@ -27,6 +27,8 @@ struct CorrectableTranscriptText: View {
     var editRequest = 0
     /// False where typed words can be personal data that the text will hide.
     var teachesDictionary = true
+    /// Nil where the sound of the text was not kept.
+    var sound: TranscriptSound?
     @Binding var status: TranscriptCorrectionStatus?
     /// A page of paragraphs shows `TranscriptCorrectionOffer` among their buttons instead, so no text moves for it.
     var showsOffer = true
@@ -67,6 +69,7 @@ struct CorrectableTranscriptText: View {
         words.savingEnabled = self.savingEnabled
         words.usesOwnerMenu = self.usesOwnerMenu
         words.editRequest = self.editRequest
+        words.sound = self.sound
         words.interactionIdentity = self.identity
         words.onBeginEdit = { _ in
             guard self.onBegin() else { return false }

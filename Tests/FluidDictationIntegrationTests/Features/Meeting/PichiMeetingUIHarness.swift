@@ -1,5 +1,6 @@
 @testable import FluidVoice_Debug
 import AppKit
+@preconcurrency import AVFoundation
 import CoreMedia
 import SwiftUI
 import XCTest
@@ -26,6 +27,7 @@ final class PichiMeetingUIHost {
     let window: NSWindow
     let view: NSView
     private var eventNumber = 0
+    private weak var firstHit: NSView?
     private var isPointerInside = false
 
     init(_ content: some View, size: NSSize, dark: Bool = false) {
@@ -138,10 +140,12 @@ final class PichiMeetingUIHost {
     /// Event monitors see only a click that comes `throughApplication`, as every real one does.
     @discardableResult
     func click(_ point: NSPoint, count: Int = 1, throughApplication: Bool = false) -> Bool {
-        let hit = self.hitView(at: point)
+        // AppKit sends the later clicks of a series to the view that got the first one, whatever lies there by then.
+        let hit = count > 1 ? self.firstHit ?? self.hitView(at: point) : self.hitView(at: point)
+        self.firstHit = hit
         if let hit, Self.isInsidePopUp(hit) { return false }
-        // A selectable text and an AppKit button follow the pointer themselves until the release, which must already wait in the queue.
-        let followsPointer = hit is NSButton || (hit as? NSTextView)?.isSelectable == true
+        // These follow the pointer themselves until the release, which must already wait in the queue.
+        let followsPointer = hit is NSButton || (hit as? NSTextField)?.isEditable == true || (hit as? NSTextView)?.isSelectable == true
         let timestamp = ProcessInfo.processInfo.systemUptime
         for (offset, type) in (followsPointer ? [NSEvent.EventType.leftMouseUp, .leftMouseDown] : [.leftMouseDown, .leftMouseUp]).enumerated() {
             self.eventNumber += 1
@@ -198,11 +202,23 @@ final class PichiMeetingUIHost {
         return text.convert(NSPoint(x: x + text.textContainerOrigin.x, y: box.midY + text.textContainerOrigin.y), to: nil)
     }
 
-    /// Clicks a word of a transcript and waits for its field.
+    /// Clicks a word of a transcript twice, as a person does, and waits for its field.
     func openCorrection(of word: String, in text: NSTextView) async throws -> NSTextField {
-        self.click(try self.point(of: word, in: text))
+        // A page slides in. On its way the second click would land beside the word.
+        var place = NSRect.null
+        await self.settle(timeout: 2) {
+            defer { place = self.frameInWindow(text) }
+            return place == self.frameInWindow(text)
+        }
+        self.doubleClick(try self.point(of: word, in: text))
         await self.settle(timeout: 2) { self.correctionField != nil }
-        return try XCTUnwrap(self.correctionField, "A click on \(word) opens its field\n\(self.dump())")
+        return try XCTUnwrap(self.correctionField, "A double click on \(word) opens its field\n\(self.dump())")
+    }
+
+    /// Both clicks of a double click. The first one is a click of its own.
+    func doubleClick(_ point: NSPoint, throughApplication: Bool = false) {
+        self.click(point, throughApplication: throughApplication)
+        self.click(point, count: 2, throughApplication: throughApplication)
     }
 
     /// Presses a key as the keyboard does. The event goes through the application's queue, so it is the current one while the window handles it.
@@ -601,6 +617,21 @@ enum PichiMeetingUIFixtures {
                              attendees: attendees ?? [self.attendee("Ada", organizer: true), self.attendee("Grace"), self.attendee("Me", me: true)])
     }
 
+    /// Something to play that nobody hears, 16 000 samples a second.
+    static func quietSound(seconds: Int) -> [Float] {
+        (0..<seconds * 16_000).map { 0.001 * sin(Float($0 % 16_000) * 0.1) }
+    }
+
+    static func quietBuffer(seconds: Int) throws -> AVAudioPCMBuffer {
+        let samples = self.quietSound(seconds: seconds)
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)))
+        buffer.frameLength = buffer.frameCapacity
+        let channel = try XCTUnwrap(buffer.floatChannelData?[0])
+        for (frame, sample) in samples.enumerated() { channel[frame] = sample }
+        return buffer
+    }
+
     static func temporaryDirectory(_ name: String) -> URL {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true)
@@ -671,6 +702,32 @@ struct PichiDefaultsSnapshot {
     }
 }
 
+/// The player at the lower edge of a transcript's page, as an assistive app reads it. `PichiHostedAccessibility.turnOn(for:)`
+/// comes before the first look.
+extension PichiMeetingUIHost {
+    var player: NSObject? { AccessibilityTree.element("transcript.player", under: self.view) }
+
+    /// What the player says of itself: its buttons and the mark of an estimate.
+    func playerSays(_ text: String) -> Bool {
+        self.player.map { AccessibilityTree.texts(under: $0).contains(AppLocalization.text(text)) } ?? false
+    }
+
+    /// The whole second it has reached. The length of the sound stands beside it and is never smaller.
+    var playerSecond: Int? {
+        guard let player = self.player else { return nil }
+        return AccessibilityTree.texts(under: player).compactMap { text in
+            let parts = (text.components(separatedBy: " / ").first ?? "").split(separator: ":").compactMap { Int($0) }
+            return parts.count == 2 ? parts[0] * 60 + parts[1] : nil
+        }.min()
+    }
+
+    func closePlayer() async throws {
+        AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.element("transcript.player.close", under: self.view), self.dump()))
+        await self.settle(timeout: 2) { self.player == nil }
+        XCTAssertNil(self.player, self.dump())
+    }
+}
+
 // MARK: - Coordinator doubles, copies of the private ones in MeetingCalendarOwnershipPichiTests.swift
 
 final class PichiMeetingUIStubCapture: MeetingCaptureControlling, @unchecked Sendable {
@@ -678,6 +735,8 @@ final class PichiMeetingUIStubCapture: MeetingCaptureControlling, @unchecked Sen
     var stopResult: MeetingCaptureStopResult?
     /// Delivers a capture event to the recording started last.
     private(set) var emit: (@Sendable (MeetingCaptureEvent) -> Void)?
+    /// Runs where the real capture opens the microphone.
+    var onStart: (@MainActor () -> Void)?
 
     func preflightPermissions() async throws {}
 
@@ -689,6 +748,7 @@ final class PichiMeetingUIStubCapture: MeetingCaptureControlling, @unchecked Sen
         liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?
     ) async throws -> MeetingCaptureStartResult {
         self.emit = eventHandler
+        await self.onStart?()
         return self.startResult
     }
 
@@ -707,6 +767,8 @@ final class PichiMeetingUIStubProcessing: MeetingProcessingControlling {
     /// These meetings wait too, also after `finish(holding:)` released another one.
     private var heldSessionIDs: Set<MeetingSessionID> = []
     var failure: Error?
+    /// What is said in the next recordings.
+    var spoken: [String] = []
     private var held: CheckedContinuation<Void, Never>?
 
     func finish(holding sessionIDs: Set<MeetingSessionID> = []) {
@@ -739,9 +801,10 @@ final class PichiMeetingUIStubProcessing: MeetingProcessingControlling {
         progress(.transcribing)
         try await self.waitWhileHeld(session.id)
         if let failure = self.failure { throw failure }
+        let transcribed = PichiMeetingUIFixtures.withTranscript(session, texts: self.spoken)
         return MeetingProcessingResult(
-            speakers: [],
-            segments: [],
+            speakers: self.spoken.isEmpty ? [] : transcribed.speakers,
+            segments: transcribed.transcriptSegments,
             attempt: MeetingProcessingAttempt(
                 id: UUID(), startedAt: Date(), completedAt: Date(), stage: .completed,
                 pipelineVersion: MeetingProcessingPipeline.pipelineVersion, asrProvider: nil, asrModel: nil,
