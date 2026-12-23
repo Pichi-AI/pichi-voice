@@ -30,12 +30,7 @@ final class PichiAccountPageStatesTests: XCTestCase {
             ),
             browser: self.browser, transport: self.server, credentials: self.credentials, lifecycle: profiles
         )
-        let meetings = PrivateProfileMeetingStore(), http = CloudRetryFlowHTTP()
-        self.flow = CloudRetryFlow(
-            root: root, previous: previous, profiles: profiles, account: account, meetings: meetings, http: http,
-            service: PichiCloudPublicationService(account: account, meetings: meetings, profiles: profiles, http: http)
-        )
-        try await self.flow.service.install()
+        self.flow = try await CloudRetryFlow.idle(root: root, previous: previous, profiles: profiles, account: account)
     }
 
     override func tearDown() async throws {
