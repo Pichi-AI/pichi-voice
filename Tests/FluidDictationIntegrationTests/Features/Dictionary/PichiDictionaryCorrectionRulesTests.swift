@@ -5,8 +5,10 @@ import XCTest
 @MainActor
 final class PichiDictionaryCorrectionRulesTests: XCTestCase {
     private func detect(_ before: String, _ after: String) -> AutomaticDictionaryCorrectionCandidate? {
-        AutomaticDictionaryCorrectionDetector.candidate(before: before, after: after,
-            insertedRange: NSRange(location: 0, length: before.utf16.count), allowsInsertionAtEnd: true)
+        AutomaticDictionaryCorrectionDetector.candidate(before: before,
+            after: after,
+            insertedRange: NSRange(location: 0, length: before.utf16.count),
+            allowsInsertionAtEnd: true)
     }
 
     func testNamesAndPhrases() {
@@ -120,5 +122,26 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
         XCTAssertTrue(DictionaryAudioLearningService.safeSpelling("пи чи"))
         XCTAssertTrue(DictionaryAudioLearningService.safeSpelling("чат джи пи ти"))
         XCTAssertTrue(DictionaryAudioLearningService.safeSpelling("Pichhii"))
+    }
+
+    func testKeptVoiceMatchCannotPromoteOrdinaryWords() async throws {
+        let word = SettingsStore.CustomDictionaryEntry(triggers: ["пичи"], replacement: "Pichi")
+        var saved = [word]
+        var writes = 0
+        let learner = DictionaryVoiceSpellingLearner(window: .zero,
+            isEnabled: { true },
+            canWrite: { true },
+            load: { saved },
+            save: { saved = $0; writes += 1 })
+        defer { learner.cancelAll() }
+        learner.propose(["пить", "печи!", "voice", "пиччи"].map {
+            DictionaryVoiceSpelling(entryID: word.id, label: word.replacement, spelling: $0)
+        })
+        for _ in 0..<200 where learner.pendingCount > 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(learner.pendingCount, 0)
+        XCTAssertEqual(writes, 1)
+        XCTAssertEqual(saved.first?.triggers, ["пичи", "пиччи"])
     }
 }

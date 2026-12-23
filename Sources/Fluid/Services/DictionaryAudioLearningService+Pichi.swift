@@ -58,7 +58,8 @@ extension DictionaryAudioLearningService {
                     if try SensitiveDictionaryMorphologySnapshot().forms(for: String(part)) == nil { unknown = true }
                 } catch { return false }
             } else if part.utf8.allSatisfy({ (97...122).contains($0) }) {
-                guard let words = DictionaryEnglishWords.shared else { return false }
+                let words = DictionaryEnglishWords.shared
+                guard !words.isEmpty else { return false }
                 if part.count >= 4, !words.contains(String(part)) { unknown = true }
             } else { return false }
         }
@@ -68,9 +69,9 @@ extension DictionaryAudioLearningService {
 
 /// Standard macOS read-only word list. Load once on a worker, fail closed until ready.
 private nonisolated enum DictionaryEnglishWords {
-    static let shared: Set<String>? = {
+    static let shared: Set<String> = {
         guard let text = try? String(contentsOfFile: "/usr/share/dict/words", encoding: .utf8),
-              !text.isEmpty else { return nil }
+              !text.isEmpty else { return [] }
         return Set(text.lowercased().split(whereSeparator: \.isNewline).map(String.init))
     }()
 }

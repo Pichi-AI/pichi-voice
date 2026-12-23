@@ -181,7 +181,8 @@ final class DictionaryAudioLearningService {
         }
         var entries = self.settings.customDictionaryEntries
         guard let target = Self.correctionTarget(heard: learnSpelling ? candidate.heardText : "",
-            corrected: candidate.correctedText, entries: entries) else {
+            corrected: candidate.correctedText,
+            entries: entries) else {
             DebugLogger.shared.info("DICTIONARY_CORRECTION save_skipped reason=ambiguous_or_invalid_target", source: "DictionaryLearning")
             return nil
         }
@@ -194,7 +195,9 @@ final class DictionaryAudioLearningService {
         self.createdEntries = self.createdEntries.filter { ownershipDate.timeIntervalSince($0.value.savedAt) < 600 }
         if let previous = self.wordOnlyCorrections[evidenceID] {
             guard previous.entry == entry, self.settings.customDictionaryEntries.contains(entry) else { return nil }
-            return SavedCorrection(id: evidenceID, entry: entry, heardText: candidate.heardText,
+            return SavedCorrection(id: evidenceID,
+                entry: entry,
+                heardText: candidate.heardText,
                 correctedText: candidate.correctedText, profile: self.profile,
                 createdEntry: self.createdEntries[entry.id]?.entry == entry, audioWasSaved: false)
         }
@@ -203,16 +206,21 @@ final class DictionaryAudioLearningService {
         let created = target.previous == nil
         let changed = created || target.addedTrigger != nil
         if learnSpelling, !changed {
-            return SavedCorrection(id: evidenceID, entry: entry, heardText: candidate.heardText,
-                correctedText: candidate.correctedText, profile: self.profile, createdEntry: false,
-                wasAlreadyPresent: true, audioWasSaved: false, protectedSpelling: target.reason != nil)
+            return SavedCorrection(id: evidenceID,
+                entry: entry,
+                heardText: candidate.heardText,
+                correctedText: candidate.correctedText,
+                profile: self.profile,
+                createdEntry: false,
+                wasAlreadyPresent: true,
+                audioWasSaved: false,
+                protectedSpelling: target.reason != nil)
         }
         guard self.wordOnlyCorrections.count < 128, !created || self.createdEntries.count < 128 else {
             DebugLogger.shared.info("DICTIONARY_CORRECTION save_skipped reason=undo_capacity", source: "DictionaryLearning")
             return nil
         }
-        if let previous = target.previous, let index = entries.firstIndex(of: previous) { entries[index] = entry }
-        else { entries.append(entry) }
+        if let previous = target.previous, let index = entries.firstIndex(of: previous) { entries[index] = entry } else { entries.append(entry) }
         if changed {
             self.settings.customDictionaryEntries = entries
             guard self.settings.customDictionaryEntries.contains(entry) else {
@@ -229,8 +237,10 @@ final class DictionaryAudioLearningService {
         self.wordOnlyCorrections[evidenceID] = (entry, ownershipDate)
         return SavedCorrection(id: evidenceID, entry: entry, heardText: candidate.heardText,
             correctedText: candidate.correctedText, profile: self.profile,
-            createdEntry: self.createdEntries[entry.id]?.entry == entry, audioWasSaved: false,
-            addedTrigger: target.addedTrigger, protectedSpelling: learnSpelling && target.reason != nil)
+            createdEntry: self.createdEntries[entry.id]?.entry == entry,
+            audioWasSaved: false,
+            addedTrigger: target.addedTrigger,
+            protectedSpelling: learnSpelling && target.reason != nil)
     }
 
     /// Revert only this event. Existing words, other examples and later edits survive.

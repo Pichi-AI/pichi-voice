@@ -39,7 +39,9 @@ final class PichiDictionaryProviderCorrectionTests: XCTestCase {
         let store = PronunciationDictionaryStore(fileURL: directory.appendingPathComponent("test.json"))
         let worker = DictionaryAudioLearningService(store: store)
         let receipt = try XCTUnwrap(worker.saveCorrectionWithoutAudio(candidate: .init(heardText: "пиччи", correctedText: "Pichi"),
-            evidenceID: UUID(), learnSpelling: true, isValid: { true }))
+            evidenceID: UUID(),
+            learnSpelling: true,
+            isValid: { true }))
         for route in [SettingsStore.SpeechModel.parakeetTDT, .gigaam, .whisperTiny] {
             settings.selectedSpeechModel = route
             let provider = SyntheticProvider()

@@ -129,7 +129,8 @@ enum AutomaticDictionaryCorrectionDetector {
         guard knownRanges.count <= 1,
               self.isValidCandidate(heard), self.isValidCandidate(corrected),
               self.isMeaningfulCorrection(heard: heard, corrected: corrected),
-              DictionaryCorrectionEditPolicy.allows(heard: heard, corrected: corrected,
+              DictionaryCorrectionEditPolicy.allows(heard: heard,
+                  corrected: corrected,
                   inSavedCompound: knownRanges.first.map { $0.length > corrected.utf16.count } == true),
               heard != corrected, heard.count + corrected.count <= self.maxCombinedLength else { return nil }
         // The audio/approval range must describe the spelling, excluding sentence
@@ -322,8 +323,8 @@ enum AutomaticDictionaryCorrectionDetector {
         let correctedCharacters = corrected.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }
         let symbols = CharacterSet(charactersIn: "+#&")
         let symbolic = heard.rangeOfCharacter(from: symbols) != nil || corrected.rangeOfCharacter(from: symbols) != nil
-        guard (heardCharacters.count >= 2 || symbolic),
-              (correctedCharacters.count >= 2 || symbolic),
+        guard heardCharacters.count >= 2 || symbolic,
+              correctedCharacters.count >= 2 || symbolic,
               heardCharacters.contains(where: { CharacterSet.letters.contains($0) }),
               correctedCharacters.contains(where: { CharacterSet.letters.contains($0) })
         else {

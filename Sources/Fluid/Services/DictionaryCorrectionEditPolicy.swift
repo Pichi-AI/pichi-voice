@@ -71,13 +71,10 @@ nonisolated enum DictionaryCorrectionEditPolicy {
         return words.allSatisfy { word in
             guard word.count <= 40, let first = word.first, first.isLetter || first.isNumber else { return false }
             var body = word
-            if body.hasSuffix("++") { body = body.dropLast(2) }
-            else if body.hasSuffix("#") || body.hasSuffix("+") { body = body.dropLast() }
+            if body.hasSuffix("++") { body = body.dropLast(2) } else if body.hasSuffix("#") || body.hasSuffix("+") { body = body.dropLast() }
             var needsLetter = true
             for symbol in body {
-                if symbol.isLetter || symbol.isNumber { needsLetter = false }
-                else if !needsLetter, "'-’.&".contains(symbol) { needsLetter = true }
-                else { return false }
+                if symbol.isLetter || symbol.isNumber { needsLetter = false } else if !needsLetter, "'-’.&".contains(symbol) { needsLetter = true } else { return false }
             }
             return !needsLetter
         }
@@ -331,7 +328,14 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
 /// Corrections typed into one dictated text. Each is repeated at most once in the other places of its word,
 /// so the application can never go on rewriting a field that belongs to the user.
 nonisolated struct DictionaryCorrectionRepeats {
-    private var corrections: [(heard: String, corrected: String, sourceRange: NSRange, isWaiting: Bool, id: UUID)] = []
+    private struct Correction {
+        let heard: String
+        let corrected: String
+        let sourceRange: NSRange
+        var isWaiting: Bool
+        let id: UUID
+    }
+    private var corrections: [Correction] = []
 
     private(set) var dispatchedID: UUID?
 
@@ -348,7 +352,7 @@ nonisolated struct DictionaryCorrectionRepeats {
     mutating func accept(heard: String, corrected: String, sourceRange: NSRange, isRepeated: Bool, id: UUID = UUID()) {
         let isWaiting = isRepeated && heard != corrected && self.canRepeat(heard, correctedAt: sourceRange)
         self.corrections.removeAll { NSIntersectionRange($0.sourceRange, sourceRange).length > 0 }
-        self.corrections.append((heard, corrected, sourceRange, isWaiting, id))
+        self.corrections.append(Correction(heard: heard, corrected: corrected, sourceRange: sourceRange, isWaiting: isWaiting, id: id))
         if self.corrections.count > 64 { self.corrections.removeFirst() }
     }
 
@@ -358,13 +362,18 @@ nonisolated struct DictionaryCorrectionRepeats {
         self.dispatchedID = nil
         for index in self.corrections.indices where self.corrections[index].isWaiting {
             self.corrections[index].isWaiting = false
-            let (heard, corrected, _, _, id) = self.corrections[index]
+            let correction = self.corrections[index]
+            let heard = correction.heard, corrected = correction.corrected
             if let first = DictionaryCorrectionReplacementPlan.unfinishedRanges(
                 of: heard, replacement: corrected, in: text, scope: scope, protectedRanges: protectedRanges, ignoringCase: true).first,
-                let plan = DictionaryCorrectionReplacementPlan(sourceText: text, range: first, replacement: corrected, scope: scope,
-                                                               protectedRanges: protectedRanges, matchingCaseVariants: true),
+                let plan = DictionaryCorrectionReplacementPlan(sourceText: text,
+                    range: first,
+                    replacement: corrected,
+                    scope: scope,
+                                                               protectedRanges: protectedRanges,
+                                                               matchingCaseVariants: true),
                 let restored = plan.mappedRange(selection), plan.text != text {
-                self.dispatchedID = id
+                self.dispatchedID = correction.id
                 return (plan, restored)
             }
         }

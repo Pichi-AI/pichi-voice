@@ -134,7 +134,10 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
                 selection.addRange(range)
             }
             return field[property] === updated
-            """, arguments: ["property": property, "expected": self.edited, "updated": proposed], in: nil, contentWorld: .page)
+            """,
+            arguments: ["property": property, "expected": self.edited, "updated": proposed],
+            in: nil,
+            contentWorld: .page)
         XCTAssertEqual(applied as? Bool, true)
         let text = try await web.evaluateJavaScript(js)
         XCTAssertEqual(text as? String, self.expected)
@@ -154,13 +157,17 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
                 for mode in ["new", "audio", "existing", "protected", "readonly", "archive", "failed", "group"] {
                     self.panel.dismiss()
                     for index in 0..<(mode == "group" ? 12 : 1) {
-                        var receipt = DictionaryAudioLearningService.SavedCorrection(id: UUID(), entry: entry, heardText: "пи чи",
-                            correctedText: entry.replacement, profile: PrivateProfileStorage.current, createdEntry: mode != "existing",
-                            wasAlreadyPresent: mode == "existing", audioWasSaved: mode == "audio" || mode == "archive")
+                        var receipt = DictionaryAudioLearningService.SavedCorrection(id: UUID(),
+                            entry: entry,
+                            heardText: "пи чи",
+                            correctedText: entry.replacement,
+                            profile: PrivateProfileStorage.current,
+                            createdEntry: mode != "existing",
+                            wasAlreadyPresent: mode == "existing",
+                            audioWasSaved: mode == "audio" || mode == "archive")
                         receipt.protectedSpelling = mode == "protected"
                         if mode == "new" || mode == "group" { receipt.addedTrigger = "пи чи" }
-                        if mode == "failed" { self.panel.show(candidate: .init(heardText: "пи чи", correctedText: "Pichi")) { _ in } }
-                        else {
+                        if mode == "failed" { self.panel.show(candidate: .init(heardText: "пи чи", correctedText: "Pichi")) { _ in } } else {
                             self.panel.showSavedCorrection(receipt)
                             if mode == "readonly" || index == 1 { self.panel.setRepeatWarning(receiptID: receipt.id) }
                             if mode == "archive" {
@@ -172,14 +179,23 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
                     let state = DictionaryCorrectionOverlayState()
                     state.sessions = self.panel.presentedSessions
                     XCTAssertEqual(state.sessions.count, mode == "group" ? 12 : 1)
-                    let view = DictionaryCorrectionOverlayGroupView(state: state, onDismissAll: {}, onDismissRow: { _ in },
-                        onConfirmRow: { _ in }, onDragBegan: {}, onDragEnded: { _ in }, onIgnore: { _ in },
-                        onFrequencyChange: { _ in }, onDisableSuggestions: {}, onLayout: {})
+                    let view = DictionaryCorrectionOverlayGroupView(state: state,
+                        onDismissAll: {},
+                        onDismissRow: { _ in },
+                        onConfirmRow: { _ in },
+                        onDragBegan: {},
+                        onDragEnded: { _ in },
+                        onIgnore: { _ in },
+                        onFrequencyChange: { _ in },
+                        onDisableSuggestions: {},
+                        onLayout: {})
                         .appTheme(.adaptive(accent: FluidBrandColors.blue, colorScheme: scheme))
                         .environment(\.colorScheme, scheme).environment(\.locale, Locale(identifier: language))
                     let host = NSHostingView(rootView: view)
                     let window = NSPanel(contentRect: .init(x: -10000, y: -10000, width: 500, height: 560),
-                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+                        styleMask: [.borderless, .nonactivatingPanel],
+                        backing: .buffered,
+                        defer: false)
                     window.isReleasedWhenClosed = false
                     window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
                     window.contentView = host

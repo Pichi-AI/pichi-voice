@@ -66,6 +66,10 @@ final class DictionaryVoiceSpellingLearner {
                     if self.canWrite() { break }
                     do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 }
+                if spelling.spelling.utf8.contains(where: { (65...90).contains($0) || (97...122).contains($0) }) {
+                    await DictionaryAudioLearningService.prepareSpellingLookup()
+                }
+                guard !Task.isCancelled else { return }
                 self?.commit(id)
             }
             self.pending.append(Pending(id: id, spelling: spelling, recordingID: recordingID, task: task))
@@ -109,16 +113,15 @@ final class DictionaryVoiceSpellingLearner {
         let existing = entries[entryIndex].triggers.map(DictionaryAudioSpan.normalized)
         guard !trigger.isEmpty, !existing.contains(DictionaryAudioSpan.normalized(trigger)),
               entries[entryIndex].triggers.count < Self.maximumSpellingsPerWord else { return }
-        // A manual rule may have been added while this proposal was waiting. It owns its
-        // spellings and canonical words, including phrases contained in this new spelling.
-        let otherEntries = entries.filter { $0.id != spelling.entryID }
-        let words = trigger.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard DictionaryAudioSpan.textClaimed(words: words, entries: otherEntries).isEmpty else { return }
-        entries[entryIndex] = SettingsStore.CustomDictionaryEntry(
-            id: entries[entryIndex].id,
-            triggers: entries[entryIndex].triggers + [trigger],
-            replacement: entries[entryIndex].replacement
-        )
+        // Retaining an acoustic match must not promote an ordinary word to a text rule.
+        guard let target = DictionaryAudioLearningService.correctionTarget(heard: trigger,
+            corrected: spelling.label,
+            entries: entries),
+            target.previous == entries[entryIndex], target.addedTrigger != nil else {
+            DebugLogger.shared.info("DICTIONARY_CORRECTION trigger_skipped reason=unsafe_voice_spelling", source: "CustomDictionary")
+            return
+        }
+        entries[entryIndex] = target.entry
         self.save(entries)
         DebugLogger.shared.info("DICTIONARY_VOICE_SPELLING saved new spelling for a dictionary word", source: "CustomDictionary")
     }

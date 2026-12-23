@@ -95,8 +95,10 @@ final class DictionaryCorrectionOverlayController {
         guard receipt.isCurrent, (self.audioLearning ?? .shared).dictionaryEntries.contains(receipt.entry),
               !self.state.sessions.contains(where: { $0.savedCorrection?.id == receipt.id }) else { return }
         let candidate = AutomaticDictionaryCorrectionCandidate(heardText: receipt.heardText, correctedText: receipt.correctedText)
-        let row = AutomaticDictionaryTrainingSession(candidate: candidate, asr: AppServices.shared.asr,
-            audioLearning: self.audioLearning, savedCorrection: receipt)
+        let row = AutomaticDictionaryTrainingSession(candidate: candidate,
+            asr: AppServices.shared.asr,
+            audioLearning: self.audioLearning,
+            savedCorrection: receipt)
         row.onUndoRepeats = undoRepeats
         self.append(row, outcome: { _ in })
     }
