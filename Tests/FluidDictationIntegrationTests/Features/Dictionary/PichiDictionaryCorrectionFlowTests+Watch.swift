@@ -146,6 +146,18 @@ extension PichiDictionaryCorrectionFlowTests {
         XCTAssertEqual(self.entries.map(\.triggers), [["пиччи"], ["чятжпт"]])
     }
 
+    func testATextReplacedAcrossTheEdgeOfTheDictationEndsTheWatch() async {
+        self.field.response = .falseSuccess
+        self.insert("Orbis and Orbis", prefix: "cloud ", suffix: " end")
+        self.edit("cloud Orbit and Orbis end", caret: 11)
+        await self.finish()
+        self.edit("clear text")
+        XCTAssertEqual(self.tracker.endReason, "repeat_mapping")
+        XCTAssertEqual(self.field.value, "clear text")
+        await self.finish()
+        XCTAssertEqual(self.field.writes, 1)
+    }
+
     func testUndoReturnsPlacesAfterOtherTypingAndAfterTheWatch() async throws {
         for ending in ["typing", "away", "watch ended", "next dictation"] {
             self.tracker.cancel()

@@ -1478,6 +1478,8 @@ final class AutomaticDictionaryCorrectionTracker {
         if let shifted = DictionaryCorrectionTiming.shiftedInsertion(scope, for: change) {
             session.insertedRange = shifted
         } else {
+            // A change across the edge of the dictation leaves no certain place for it.
+            guard change.oldRange.location >= scope.location, NSMaxRange(change.oldRange) <= NSMaxRange(scope) else { return false }
             let local = NSRange(location: change.oldRange.location - scope.location, length: change.oldRange.length)
             guard session.textMap.replace(range: local, replacement: (value as NSString).substring(with: change.newRange), isTyped: true) else { return false }
             session.insertedRange.length += delta
