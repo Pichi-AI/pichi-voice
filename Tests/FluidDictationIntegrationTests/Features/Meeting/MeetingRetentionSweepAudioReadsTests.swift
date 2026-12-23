@@ -48,10 +48,101 @@ final class MeetingRetentionSweepAudioReadsTests: XCTestCase {
         XCTAssertEqual(counter.audioReads, 1)
     }
 
+    /// A change of account waits until the sweep has read the library. A sweep that found something to remove forgot it.
+    func testAProfileChangeDuringASweepThatRemovesFilesGoesOn() async throws {
+        let library = try await self.library(meetings: 1, startedAgo: 3600)
+        let residue = library.directory.appendingPathComponent(library.meetings[0].id.uuidString)
+            .appendingPathComponent(MeetingRetainedProcessingCheckpoint.fileName)
+        try Data("synthetic working state".utf8).write(to: residue)
+        library.files.holdNextListing()
+
+        let sweep = Task { await library.coordinator.sweepExpiredAudio() }
+        let isReading = await self.waitUntil { library.files.isHoldingListing }
+        XCTAssertTrue(isReading)
+        var didChange = false
+        Task { @MainActor in
+            try? await library.coordinator.prepareForPrivateProfileTransition()
+            didChange = true
+        }
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(didChange, "The change waits for the read")
+        library.files.releaseListing()
+        await sweep.value
+
+        let finished = await self.waitUntil { didChange }
+        XCTAssertTrue(finished, "The change was never told that the read is over")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: residue.path))
+    }
+
+    /// The sweep holds the gate a quit waits for. It stops at the meeting it is at; the next launch removes the rest.
+    func testAQuitDoesNotWaitForTheWholeSweep() async throws {
+        let library = try await self.library(meetings: 12, startedAgo: 90 * 86_400)
+        library.files.removalDelay = 0.3
+
+        let sweep = Task { await library.coordinator.sweepExpiredAudio() }
+        let isRemoving = await self.waitUntil { library.files.removals > 0 }
+        XCTAssertTrue(isRemoving)
+        let started = ContinuousClock.now
+        await library.coordinator.shutdownForTermination()
+        let waited = started.duration(to: .now)
+        await sweep.value
+
+        XCTAssertLessThan(waited, .seconds(1.5))
+        XCTAssertLessThan(library.files.removals, 6, "The rest waits for the next launch")
+        library.files.removalDelay = 0
+        let next = MeetingSessionCoordinator(store: library.store, capture: StubCaptureController(),
+                                             processing: StubProcessingController(), audioArbiter: StubArbiter(),
+                                             settings: library.settings)
+        await next.sweepExpiredAudio()
+        XCTAssertEqual(library.files.removals, 12, "Nothing is forgotten")
+    }
+
+    private struct Library {
+        let directory: URL
+        let files: SlowFileManager
+        let store: MeetingSessionStore
+        let settings: SettingsStore
+        let coordinator: MeetingSessionCoordinator
+        let meetings: [MeetingSession]
+    }
+
+    private func library(meetings count: Int, startedAgo: TimeInterval) async throws -> Library {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MeetingRetentionSweepAudioReadsTests-\(UUID().uuidString)", isDirectory: true)
+        let suite = "MeetingRetentionSweepAudioReads.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        self.addTeardownBlock {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let settings = SettingsStore(defaults: defaults)
+        settings.meetingAudioRetentionPolicy = .days30
+        let files = SlowFileManager()
+        let store = MeetingSessionStore(rootDirectory: directory, fileManager: files)
+        var meetings: [MeetingSession] = []
+        for index in 0..<count {
+            let meeting = try self.finishedMeeting(title: "Synthetic meeting \(index)", in: directory, startedAgo: startedAgo)
+            try await store.create(meeting)
+            try self.writeAudio(of: meeting, in: directory)
+            meetings.append(meeting)
+        }
+        let coordinator = MeetingSessionCoordinator(store: store, capture: StubCaptureController(),
+                                                    processing: StubProcessingController(), audioArbiter: StubArbiter(),
+                                                    settings: settings)
+        return Library(directory: directory, files: files, store: store, settings: settings,
+                       coordinator: coordinator, meetings: meetings)
+    }
+
+    private func waitUntil(_ predicate: @MainActor () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(5)
+        while !predicate(), Date() < deadline { try? await Task.sleep(for: .milliseconds(5)) }
+        return predicate()
+    }
+
     private static let audio = Data(repeating: 7, count: 4_096)
     private static let audioPath = "tracks/microphone/chunk_0.caf"
 
-    private func finishedMeeting(title: String, in directory: URL) throws -> MeetingSession {
+    private func finishedMeeting(title: String, in directory: URL, startedAgo: TimeInterval = 3600) throws -> MeetingSession {
         let timebase = MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1,
                                                machTimebaseDenominator: 1, firstPresentationTime: nil)
         let hash = SHA256.hash(data: Self.audio).map { String(format: "%02x", $0) }.joined()
@@ -65,7 +156,7 @@ final class MeetingRetentionSweepAudioReadsTests: XCTestCase {
                                            sha256: hash, sampleRate: 1_000, channelCount: 1, frameCount: 1_000)
         var session = MeetingSession(
             configuration: .init(mode: .inRoom, title: title, microphone: .init(captureDeviceID: "mic-1", displayName: "Mic")),
-            startedAt: Date(timeIntervalSinceNow: -3600), timebase: timebase
+            startedAt: Date(timeIntervalSinceNow: -startedAgo), timebase: timebase
         )
         session.state = .completed
         session.endedAt = session.startedAt.addingTimeInterval(60)
@@ -92,6 +183,48 @@ private final nonisolated class AudioReadCounter: FileManager, @unchecked Sendab
     override func attributesOfItem(atPath path: String) throws -> [FileAttributeKey: Any] {
         if path.hasSuffix(".caf") { self.lock.withLock { self.reads += 1 } }
         return try super.attributesOfItem(atPath: path)
+    }
+}
+
+/// Holds one listing of the library, or makes every removal of saved audio slow.
+private final nonisolated class SlowFileManager: FileManager, @unchecked Sendable {
+    private let lock = NSLock()
+    private let gate = DispatchSemaphore(value: 0)
+    private var holdsListing = false
+    private var holding = false
+    private var delay: TimeInterval = 0
+    private var removed = 0
+    var isHoldingListing: Bool { self.lock.withLock { self.holding } }
+    var removals: Int { self.lock.withLock { self.removed } }
+    var removalDelay: TimeInterval {
+        get { self.lock.withLock { self.delay } }
+        set { self.lock.withLock { self.delay = newValue } }
+    }
+
+    func holdNextListing() { self.lock.withLock { self.holdsListing = true } }
+    func releaseListing() { self.gate.signal() }
+
+    override func contentsOfDirectory(at url: URL, includingPropertiesForKeys keys: [URLResourceKey]?,
+                                      options mask: DirectoryEnumerationOptions = []) throws -> [URL] {
+        let holds = self.lock.withLock {
+            guard self.holdsListing else { return false }
+            self.holdsListing = false
+            self.holding = true
+            return true
+        }
+        if holds { self.gate.wait() }
+        return try super.contentsOfDirectory(at: url, includingPropertiesForKeys: keys, options: mask)
+    }
+
+    override func removeItem(at url: URL) throws {
+        if url.lastPathComponent == "tracks" {
+            let delay = self.lock.withLock {
+                self.removed += 1
+                return self.delay
+            }
+            Thread.sleep(forTimeInterval: delay)
+        }
+        try super.removeItem(at: url)
     }
 }
 
