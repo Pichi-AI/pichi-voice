@@ -74,20 +74,22 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
         XCTAssertTrue(cut.hasTyped("Orbit", outside: "Orbis"))
     }
 
-    func testUndoKeepsTheFirstSpellingWhenTwoRepeatedWordsChangeLength() throws {
-        let before = "Orbit OrBiS ORBIS"
-        var map = DictionaryCorrectionTextMap(originalText: before)
-        for location in [12, 6] {
-            XCTAssertTrue(map.replace(range: .init(location: location, length: 5), replacement: "Orb"))
-        }
-        let plan = try XCTUnwrap(DictionaryCorrectionReplacementPlan(sourceText: map.text,
-            range: .init(location: 6, length: 3),
-            replacement: "Orbit"))
-        let saved = plan.preservingOriginalSpellings(in: map, scope: .init(location: 0, length: map.text.utf16.count))
-        let undo = try XCTUnwrap(DictionaryCorrectionReplacementPlan(undoing: saved, in: plan.text))
-        XCTAssertEqual(undo.text, before)
-        XCTAssertEqual(undo.replacements, ["OrBiS", "ORBIS"])
-        XCTAssertEqual(undo.ranges, [.init(location: 6, length: 5), .init(location: 12, length: 5)])
+    func testUndoReturnsEveryPlaceThatStillHoldsOurWord() throws {
+        let value = "Orbit Orbital ORBIT Orbit"
+        let places = [DictionaryCorrectionPlace(range: .init(location: 20, length: 5), written: "Orbit", dictated: "OrBiS"),
+                      DictionaryCorrectionPlace(range: .init(location: 6, length: 5), written: "Orbit", dictated: "ORBIS")]
+        let undo = DictionaryCorrectionReplacementPlan.undoing(places, in: value)
+        XCTAssertEqual(undo.plan?.text, "Orbit Orbital ORBIT OrBiS")
+        XCTAssertFalse(undo.isComplete, "Orbital belongs to the person")
+        let done = DictionaryCorrectionReplacementPlan.undoing([places[0]], in: "Orbit Orbital ORBIT OrBiS")
+        XCTAssertNil(done.plan)
+        XCTAssertTrue(done.isComplete)
+        let followed = DictionaryCorrectionPlace.follow(places, from: value, to: "New Orbit Orbital ORBIT Orbit")
+        XCTAssertEqual(followed.map(\.range.location), [24, 10])
+        let edited = "Orbit Orbital ORBIT Orbx"
+        let lost = DictionaryCorrectionReplacementPlan.undoing(DictionaryCorrectionPlace.follow([places[0]], from: value, to: edited), in: edited)
+        XCTAssertNil(lost.plan)
+        XCTAssertFalse(lost.isComplete)
     }
 
     func testInputDuringSelectionPreventsTheWriteButAllowsACaretRestore() throws {
@@ -99,7 +101,7 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
         for moved in [false, true] {
             let other = NSRange(location: 2, length: 0)
             var selection = caret, requests = 0
-            XCTAssertFalse(plan.writeOnce(scope: scope,
+            XCTAssertEqual(plan.writeOnce(scope: scope,
                 before: caret,
                 after: caret,
                 access: (true, true),
@@ -110,7 +112,7 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
                     selection = moved ? other : range
                     return true
                 },
-                send: { _, _ in XCTFail("Key pressed during selection"); return true }))
+                send: { _, _ in XCTFail("Key pressed during selection"); return true }), .unsent)
             XCTAssertEqual(selection, moved ? other : caret)
             XCTAssertEqual(requests, moved ? 1 : 2)
         }
@@ -133,9 +135,6 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
         let plan = try XCTUnwrap(DictionaryCorrectionReplacementPlan(sourceText: source, range: range, replacement: "орбита", matchingCaseVariants: true))
         XCTAssertEqual(plan.text, "Орбита, орбита. Орбита! (Орбита) орбиды суперорбид орбид-тест орбид_а орбид.ai")
         XCTAssertEqual(plan.ranges.count, 4)
-        let undo = try XCTUnwrap(DictionaryCorrectionReplacementPlan(undoing: plan, in: plan.text))
-        XCTAssertEqual(undo.text, source)
-        XCTAssertNil(DictionaryCorrectionReplacementPlan(undoing: plan, in: plan.text + "X"))
         for (name, text) in [("C++", "C++ C++Builder C++# XC++"), ("C#", "C# C#x C##"),
                              ("R&D", "R&D R&Dx fooR&D"), ("Node.js", "Node.js Node.js.org XNode.js")] {
             let matches = DictionaryCorrectionReplacementPlan.exactTermRanges(of: name, in: text, scope: .init(location: 0, length: text.utf16.count), ignoringCase: true)

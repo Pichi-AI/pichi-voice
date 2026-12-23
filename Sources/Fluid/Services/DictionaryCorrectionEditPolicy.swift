@@ -196,41 +196,12 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
         return preceding.map { ".!?…\n\r".contains($0) } ?? true
     }
 
-    /// Reverse this one verified batch. Keep each original spelling and case.
-    init?(undoing plan: Self, in value: String) {
-        guard value.utf16.elementsEqual(plan.text.utf16) else { return nil }
-        self.sourceText = value
-        self.text = plan.sourceText
-        self.replacement = ""
-        var delta = 0
-        var ranges = [NSRange]()
-        for (range, word) in zip(plan.ranges, plan.replacements) {
-            ranges.append(NSRange(location: range.location + delta, length: word.utf16.count))
-            delta += word.utf16.count - range.length
-        }
-        self.ranges = ranges
-        self.replacements = plan.ranges.map { (plan.sourceText as NSString).substring(with: $0) }
-    }
-
     init(source: String, ranges: [NSRange], replacements: [String], text: String) {
         self.sourceText = source
         self.ranges = ranges
         self.replacement = ""
         self.replacements = replacements
         self.text = text
-    }
-
-    /// Editors differ in which AX write attribute they expose. Use the full
-    /// planned value only when selected-text writing is unavailable. A failed
-    /// attempted write may be uncertain even while AX still returns old text.
-    @MainActor
-    static func dispatchReplacement(isCurrent: () -> Bool,
-                                    writeSelectedText: (() -> Bool)?,
-                                    writeValue: (() -> Bool)?) -> Bool {
-        guard isCurrent() else { return false }
-        if let writeSelectedText { return writeSelectedText() }
-        guard isCurrent(), let writeValue else { return false }
-        return writeValue()
     }
 
     /// Swift may consider two spellings equal even though their UTF-16 offsets differ.
@@ -245,19 +216,6 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
             result = mapped
         }
         return result
-    }
-
-    /// An editor may acknowledge a selected-text write after another keystroke.
-    /// Accept only a full echo, an unchanged written occurrence outside that edit,
-    /// or an edit wholly inside the single occurrence we replaced.
-    func confirmsAppliedText(_ observed: String, differenceFromExpected: NSRange?) -> Bool {
-        if observed == self.text { return true }
-        if observed == self.sourceText { return false }
-        guard let differenceFromExpected else { return false }
-        let written = self.ranges.compactMap { self.mappedRange($0) }
-        if written.contains(where: { NSIntersectionRange($0, differenceFromExpected).length == 0 }) { return true }
-        return written.count == 1 && differenceFromExpected.location >= written[0].location &&
-            NSMaxRange(differenceFromExpected) <= NSMaxRange(written[0])
     }
 
     /// The places where the term still waits for its replacement. "Orbit" in a finished "Orbit Desk" does not:
@@ -289,15 +247,6 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
     static func isValid(_ range: NSRange, in text: String) -> Bool {
         guard let span = Range(range, in: text) else { return false }
         return String.Index(span.lowerBound, within: text) != nil && String.Index(span.upperBound, within: text) != nil
-    }
-
-    static func confirmedRange(_ range: NSRange, text: String, replacing edit: NSRange,
-                               withLength length: Int, in updatedText: String) -> NSRange? {
-        guard NSIntersectionRange(range, edit).length == 0,
-              let moved = Self.project(range, replacing: edit, withLength: length),
-              Self.exactTermRanges(of: text, in: updatedText, scope: NSRange(location: 0, length: updatedText.utf16.count)).contains(moved)
-        else { return nil }
-        return moved
     }
 
     /// A partial overlap cannot identify the same occurrence after replacement.
@@ -378,6 +327,10 @@ nonisolated struct DictionaryCorrectionRepeats {
         self.offered = nil
         if self.corrections.count > 64 { self.corrections.removeFirst() }
     }
+
+    /// The field did not take a write. Do not try others in this text.
+    mutating func stop() { self.writes = Self.maximumWrites }
+    var isStopped: Bool { self.writes >= Self.maximumWrites }
 
     mutating func cancel(_ id: UUID) {
         guard let index = self.corrections.firstIndex(where: { $0.id == id }) else { return }

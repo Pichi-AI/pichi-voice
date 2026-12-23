@@ -74,13 +74,13 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
             range: (self.edited as NSString).range(of: "Пиччи"),
             replacement: "Pichi"))
         var requests: [NSRange] = []
-        XCTAssertFalse(plan.writeOnce(scope: scope,
+        XCTAssertEqual(plan.writeOnce(scope: scope,
             before: caret,
             after: caret,
             access: (true, true),
             read: { .init(value: self.edited, selection: caret) },
             select: { requests.append($0); return true },
-            send: { _, _ in XCTFail("Unconfirmed selection"); return true }))
+            send: { _, _ in XCTFail("Unconfirmed selection"); return true }), .refused)
         XCTAssertEqual(requests, [scope, caret])
         return requests
     }

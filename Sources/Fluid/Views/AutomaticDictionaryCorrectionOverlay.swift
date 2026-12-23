@@ -91,7 +91,7 @@ final class DictionaryCorrectionOverlayController {
         for id in ids { self.remove(id: id) }
     }
 
-    func showSavedCorrection(_ receipt: DictionaryAudioLearningService.SavedCorrection, undoRepeats: (() -> Void)? = nil) {
+    func showSavedCorrection(_ receipt: DictionaryAudioLearningService.SavedCorrection, undoRepeats: ((@escaping (Bool) -> Void) -> Void)? = nil) {
         guard receipt.isCurrent, (self.audioLearning ?? .shared).dictionaryEntries.contains(receipt.entry),
               !self.state.sessions.contains(where: { $0.savedCorrection?.id == receipt.id }) else { return }
         let candidate = AutomaticDictionaryCorrectionCandidate(heardText: receipt.heardText, correctedText: receipt.correctedText)
@@ -107,8 +107,12 @@ final class DictionaryCorrectionOverlayController {
         self.state.sessions.first { $0.savedCorrection?.id == receipt.id }?.updateSavedCorrection(receipt)
     }
 
-    func setRepeatWarning(receiptID: UUID) {
-        self.state.sessions.first { $0.savedCorrection?.id == receiptID }?.repeatFailed = true
+    func setRepeatWarning(_ failed: Bool, receiptID: UUID) {
+        self.state.sessions.first { $0.savedCorrection?.id == receiptID }?.repeatFailed = failed
+    }
+
+    func setRepeated(receiptID: UUID) {
+        self.state.sessions.first { $0.savedCorrection?.id == receiptID }?.hasRepeats = true
     }
 
     func setArchiveWarning(_ warning: String?, receiptID: UUID) {
@@ -188,6 +192,8 @@ final class DictionaryCorrectionOverlayController {
             if session.screen == .success, session.archiveWarning == nil, !session.isSavedCorrection || session.didUndoSavedCorrection {
                 self?.remove(id: id)
             } else {
+                // A place that could not be put back is news of its own.
+                if session.isUndoIncomplete { self?.restartCountdown() }
                 self?.rowDidChange()
             }
         }
@@ -198,6 +204,14 @@ final class DictionaryCorrectionOverlayController {
     }
 
     private func didAdd(_ session: AutomaticDictionaryTrainingSession) {
+        self.restartCountdown()
+        self.presentGroup()
+        #if DEBUG
+        self.onPresentation?(session)
+        #endif
+    }
+
+    private func restartCountdown() {
         self.generation &+= 1
         self.deadline = self.now().advanced(by: Self.displayDuration)
         self.state.progressGeneration &+= 1
@@ -208,10 +222,6 @@ final class DictionaryCorrectionOverlayController {
             guard let self, self.generation == admittedGeneration else { return }
             self.expireIfDue()
         }
-        self.presentGroup()
-        #if DEBUG
-        self.onPresentation?(session)
-        #endif
     }
 
     /// The timer defers closing an active Undo/training operation or its error.

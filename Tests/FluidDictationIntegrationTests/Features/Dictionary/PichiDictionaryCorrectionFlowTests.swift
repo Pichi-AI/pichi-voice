@@ -26,6 +26,25 @@ final class CorrectionTestClock {
     }
 }
 
+/// Settings that never reach the disk of the Mac running the tests.
+final class CorrectionMemoryDefaults: UserDefaults, @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String: Any] = [:]
+    override func object(forKey key: String) -> Any? { self.lock.withLock { self.values[key] } }
+    override func data(forKey key: String) -> Data? { self.object(forKey: key) as? Data }
+    override func string(forKey key: String) -> String? { self.object(forKey: key) as? String }
+    override func bool(forKey key: String) -> Bool { self.object(forKey: key) as? Bool ?? false }
+    override func integer(forKey key: String) -> Int { self.object(forKey: key) as? Int ?? 0 }
+    override func double(forKey key: String) -> Double { self.object(forKey: key) as? Double ?? 0 }
+    override func array(forKey key: String) -> [Any]? { self.object(forKey: key) as? [Any] }
+    override func dictionary(forKey key: String) -> [String: Any]? { self.object(forKey: key) as? [String: Any] }
+    override func set(_ value: Any?, forKey key: String) { self.lock.withLock { self.values[key] = value } }
+    override func set(_ value: Bool, forKey key: String) { self.set(value as Any?, forKey: key) }
+    override func set(_ value: Int, forKey key: String) { self.set(value as Any?, forKey: key) }
+    override func set(_ value: Double, forKey key: String) { self.set(value as Any?, forKey: key) }
+    override func removeObject(forKey key: String) { self.set(nil as Any?, forKey: key) }
+}
+
 @MainActor
 final class CorrectionTestField: DictionaryCorrectionEditor {
     var value = ""
@@ -33,6 +52,7 @@ final class CorrectionTestField: DictionaryCorrectionEditor {
     var secondsSinceLastInput = TimeInterval.infinity
     var focused = true
     var secure = false
+    var answers = true
     enum Response: CaseIterable { case applied, rejected, falseSuccess, falseFailure, normalized, missingEvent }
     var response = Response.applied
     var nextSnapshotSelection: NSRange?
@@ -40,6 +60,7 @@ final class CorrectionTestField: DictionaryCorrectionEditor {
     var writes = 0
     func snapshot() -> DictionaryCorrectionSnapshot {
         defer { self.nextSnapshotSelection = nil }
+        guard self.answers else { return .init(value: nil, selection: nil, focused: false, isAnswered: false) }
         return .init(value: self.secure ? nil : self.value,
             selection: self.nextSnapshotSelection ?? self.selection,
             focused: self.focused,
@@ -255,9 +276,7 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
     }
 
     func testTypedPhraseEndsWithPauseOrCaretDeparture() async throws {
-        let suite = "CorrectionPhrase-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try XCTUnwrap(CorrectionMemoryDefaults(suiteName: nil))
         let writer = TranscriptionHistoryWriter(defaults: defaults, url: self.directory.appendingPathComponent("history.sqlite3"))
         let history = TranscriptionHistoryStore(writer: writer,
             audioStore: DictationAudioHistoryStore(rootDirectory: self.directory),
@@ -376,9 +395,7 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
     }
 
     func testHistoryEditorKeepsAnExtendedLabelLocalWithoutRejectingTheRule() async throws {
-        let suite = "CorrectionPage-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try XCTUnwrap(CorrectionMemoryDefaults(suiteName: nil))
         let writer = TranscriptionHistoryWriter(defaults: defaults, url: self.directory.appendingPathComponent("history.sqlite3"))
         let history = TranscriptionHistoryStore(writer: writer,
             audioStore: DictationAudioHistoryStore(rootDirectory: self.directory),
@@ -410,17 +427,12 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
     }
 
     func testCompletionSignals() async {
-        for signal in [".", ",", "!", "?", "\n", "cursor", "focus", "closed", "recording"] {
+        for signal in [".", ",", "!", "?", "\n", "cursor", "recording"] {
             let count = self.shown
-            self.field.focused = true
             self.insert("Для пиччи")
             self.edit("Для Pichi")
             switch signal {
             case "cursor": self.edit("Для Pichi", caret: 0)
-            case "focus":
-                self.field.focused = false
-                self.tracker.observe(self.field.snapshot())
-            case "closed": self.tracker.observe(.init(value: nil, selection: nil, focused: false))
             case "recording": self.tracker.finishForDictation()
             default: self.edit("Для Pichi" + signal)
             }
@@ -514,7 +526,7 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
         XCTAssertEqual(self.shown, 1)
     }
 
-    func testUndoClickWaitsForIdleAndNeverRollsBackANewerEdit() async throws {
+    func testUndoClickWaitsForIdleAndKeepsANewerEdit() async throws {
         for changed in [false, true] {
             self.tracker.cancel()
             self.panel.dismiss()
@@ -527,13 +539,14 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
             self.field.secondsSinceLastInput = 0
             row.undoSavedCorrection()
             let limit = ContinuousClock.now.advanced(by: .seconds(3))
-            while row.isUndoingSavedCorrection, ContinuousClock.now < limit { await Task.yield() }
+            while !self.entries.isEmpty, ContinuousClock.now < limit { await Task.yield() }
+            for _ in 0..<20 { await Task.yield() }
             await self.finish(.milliseconds(349))
             XCTAssertEqual(self.field.value, "Orbit and Orbit.")
             if changed { self.edit("Orbit and Orbit. New") }
             self.field.secondsSinceLastInput = 0.4
             await self.finish(.milliseconds(1))
-            XCTAssertEqual(self.field.value, changed ? "Orbit and Orbit. New" : "Orbit and Orbis.")
+            XCTAssertEqual(self.field.value, changed ? "Orbit and Orbis. New" : "Orbit and Orbis.")
         }
     }
 
@@ -775,8 +788,7 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
         let word = SettingsStore.CustomDictionaryEntry(triggers: ["пиччи", "пичии", "пиччч"], replacement: "Pichi")
         let other = SettingsStore.CustomDictionaryEntry(triggers: ["ране"], replacement: "Zynoro")
         let root = self.directory
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "Rejections-" + root.lastPathComponent))
-        defer { defaults.removePersistentDomain(forName: "Rejections-" + root.lastPathComponent) }
+        let defaults = try XCTUnwrap(CorrectionMemoryDefaults(suiteName: nil))
         let store = DictionaryTextRejectionStore(defaults: defaults)
         let service = DictionaryRejectionService(negatives: DictionaryNegativeExampleStore(url: root.appendingPathComponent("negative.plist"), collectionEnabled: { true }),
             profiles: { [] },

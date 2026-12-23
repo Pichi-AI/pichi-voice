@@ -5,6 +5,13 @@ nonisolated struct DictionaryCorrectionSnapshot: Sendable {
     var selection: NSRange?
     var focused = true
     var secure = false
+    /// False when the program did not answer in time. That says nothing about the text or the focus.
+    var isAnswered = true
+}
+
+nonisolated enum DictionaryCorrectionWrite {
+    /// `refused`: the field would not take the write. `unsent`: something changed before it, so it may be tried again.
+    case sent, refused, unsent
 }
 
 @MainActor
@@ -38,23 +45,65 @@ nonisolated final class DictionaryCorrectionLease: @unchecked Sendable {
 
 nonisolated enum DictionaryCorrectionAnchor {
     static func range(of text: String, value: String, caret: Int) -> NSRange? {
-        let value = value as NSString, length = text.utf16.count
-        guard length > 0, caret >= length, caret <= value.length else { return nil }
-        for end in [caret, caret - 1, caret - 2] where end >= length {
-            let range = NSRange(location: end - length, length: length)
-            let actual = value.substring(with: range)
-            if actual == text || self.straightQuotes(actual) == self.straightQuotes(text) { return range }
-            if end == 0 || ![10, 13].contains(value.character(at: end - 1)) { break }
+        let string = value as NSString, length = text.utf16.count
+        guard length > 0, caret >= 0, caret <= string.length else { return nil }
+        if caret >= length, string.substring(with: NSRange(location: caret - length, length: length)) == text {
+            return NSRange(location: caret - length, length: length)
         }
-        return nil
+        // A web editor may show an empty line as one line break and other quotes, dots, dashes or spaces.
+        // It reports its caret one unit short for every line above. Only a single match counts.
+        let wanted = self.fold(text.trimmingCharacters(in: .whitespacesAndNewlines)), shown = self.fold(value)
+        guard !wanted.isEmpty, shown.count >= wanted.count else { return nil }
+        var found: NSRange?
+        for first in 0...(shown.count - wanted.count) {
+            let start = shown[first].range.location, end = NSMaxRange(shown[first + wanted.count - 1].range)
+            guard end >= caret - 2, zip(wanted, shown[first...]).allSatisfy({ $0.unit == $1.unit }) else { continue }
+            let between = string.substring(with: NSRange(location: min(end, caret), length: abs(end - caret)))
+            let lines = end > caret ? string.substring(to: end).filter(\.isNewline).count : 2
+            guard abs(end - caret) <= lines, end > caret || between.allSatisfy({ $0.isNewline || (text.last?.isWhitespace == true && $0.isWhitespace) }) else { continue }
+            guard found == nil else { return nil }
+            found = NSRange(location: start, length: end - start)
+        }
+        return found
     }
 
-    private static func straightQuotes(_ text: String) -> String {
-        String(text.map { "“”«»".contains($0) ? "\"" : "‘’".contains($0) ? "'" : $0 })
+    private static func fold(_ text: String) -> [(unit: UInt16, range: NSRange)] {
+        var result: [(unit: UInt16, range: NSRange)] = [], offset = 0
+        for character in text {
+            let range = NSRange(location: offset, length: character.utf16.count)
+            offset += range.length
+            if character.isWhitespace {
+                if let last = result.last, last.unit == 32 {
+                    result[result.count - 1].range = NSUnionRange(last.range, range)
+                } else { result.append((32, range)) }
+                continue
+            }
+            let plain = "“”«»„".contains(character) ? "\"" : "‘’".contains(character) ? "'" : "‐‑–—−".contains(character) ? "-" :
+                character == "…" ? "..." : String(character)
+            if plain == String(character) {
+                for (index, unit) in plain.utf16.enumerated() { result.append((unit, NSRange(location: range.location + index, length: 1))) }
+            } else {
+                for unit in plain.utf16 { result.append((unit, range)) }
+            }
+        }
+        return result
+    }
+}
+
+nonisolated extension DictionaryCorrectionTextMap {
+    /// Keeps the offsets of the delivered text, which history and audio use, when the field shows it differently.
+    init?(delivered: String, shown: String) {
+        self.init(originalText: delivered)
+        if self.remap(to: shown) != nil, self.text.utf16.elementsEqual(shown.utf16) { return }
+        guard shown.utf16.count == delivered.utf16.count else { return nil }
+        self.init(originalText: shown)
     }
 }
 
 nonisolated enum DictionaryCorrectionTiming {
+    /// A program that answers nothing for this long has left the field for good.
+    static let silenceLimit = Duration.seconds(5)
+
     /// After a pending edit was taken back, a change outside the dictation
     /// moves its anchor without evaluating the discarded candidate.
     static func shiftedInsertion(_ insertion: NSRange, for change: AutomaticDictionaryTextChange) -> NSRange? {
@@ -89,71 +138,95 @@ nonisolated enum DictionaryCorrectionTiming {
     }
 }
 
-extension DictionaryCorrectionReplacementPlan {
-    /// A subsequent correction of the same word may have replaced a prior
-    /// automatic spelling. Undo restores the exact dictated case in each place.
-    func preservingOriginalSpellings(in map: DictionaryCorrectionTextMap, scope: NSRange) -> Self {
-        let original = map.originalText as NSString
-        let before = NSMutableString(string: self.sourceText)
-        var delta = 0, ranges: [NSRange] = []
-        for range in self.ranges {
-            let local = NSRange(location: range.location - scope.location, length: range.length)
-            guard let origin = map.originalRange(for: local) else { return self }
-            let restored = original.substring(with: origin)
-            let projected = NSRange(location: range.location + delta, length: range.length)
-            before.replaceCharacters(in: projected, with: restored)
-            ranges.append(NSRange(location: projected.location, length: origin.length))
-            delta += origin.length - range.length
-        }
-        return Self(source: before as String, ranges: ranges, replacements: self.replacements, text: self.text)
-    }
+/// One place where a correction was repeated.
+nonisolated struct DictionaryCorrectionPlace: Sendable {
+    var range: NSRange
+    let written: String
+    let dictated: String
 
-    /// Only the user-edited occurrence may have changed since this batch.
-    func reversingRepeats(afterRestoring restored: NSRange, in value: String, scope: NSRange) -> Self? {
-        guard let change = AutomaticDictionaryCorrectionDetector.textChange(before: self.text, after: value),
-              change.newRange.location >= scope.location + restored.location,
-              NSMaxRange(change.newRange) <= scope.location + NSMaxRange(restored),
-              let inverse = Self(undoing: self, in: self.text) else { return nil }
-        var edits = [NSRange]()
-        let result = NSMutableString(string: value)
-        for (range, word) in zip(inverse.ranges, inverse.replacements).reversed() {
-            guard NSIntersectionRange(range, change.oldRange).length == 0,
-                  let projected = Self.project(range, replacing: change.oldRange, withLength: change.newRange.length),
-                  Self.isValid(projected, in: value) else { return nil }
-            result.replaceCharacters(in: projected, with: word)
-            edits.append(projected)
+    static func follow(_ places: [Self], from old: String, to new: String) -> [Self] {
+        guard let change = AutomaticDictionaryCorrectionDetector.textChange(before: old, after: new) else { return places }
+        return places.map { place in
+            var place = place
+            place.range = DictionaryCorrectionReplacementPlan.project(place.range, replacing: change.oldRange, withLength: change.newRange.length) ??
+                NSRange(location: NSNotFound, length: 0)
+            return place
         }
-        return Self(source: value, ranges: edits.reversed(), replacements: inverse.replacements, text: result as String)
     }
 }
 
-extension DictionaryCorrectionReplacementPlan {
-    /// Selection can be applied or reported later than the successful AX call.
+nonisolated extension DictionaryCorrectionReplacementPlan {
+    /// Returns the dictated spelling to every place that still holds our word. Anything else there belongs to the person.
+    static func undoing(_ places: [DictionaryCorrectionPlace], in value: String) -> (plan: Self?, isComplete: Bool) {
+        func holds(_ word: String, _ place: DictionaryCorrectionPlace) -> Bool {
+            self.exactTermRanges(of: word, in: value, scope: place.range) == [place.range]
+        }
+        let ours = places.filter { holds($0.written, $0) }.sorted { $0.range.location < $1.range.location }
+        let isComplete = places.allSatisfy { holds($0.written, $0) || holds($0.dictated, $0) }
+        guard !ours.isEmpty else { return (nil, isComplete) }
+        let text = NSMutableString(string: value)
+        for place in ours.reversed() { text.replaceCharacters(in: place.range, with: place.dictated) }
+        return (Self(source: value, ranges: ours.map(\.range), replacements: ours.map(\.dictated), text: text as String), isComplete)
+    }
+
+    /// Undo in a field that is no longer watched. nil when the field cannot be read or written now.
+    static func undoLeft(_ places: [DictionaryCorrectionPlace], value: String, read: () -> DictionaryCorrectionSnapshot,
+                         write: (Self, NSRange, NSRange) -> DictionaryCorrectionWrite, pause: () -> Void = {}) -> Bool? {
+        let snapshot = read()
+        guard snapshot.focused, !snapshot.secure, let current = snapshot.value, let selection = snapshot.selection else { return nil }
+        let undo = self.undoing(DictionaryCorrectionPlace.follow(places, from: value, to: current), in: current)
+        guard let plan = undo.plan else { return undo.isComplete }
+        guard let after = plan.mappedRange(selection), write(plan, selection, after) == .sent else { return nil }
+        for _ in 0..<16 {
+            if read().value?.utf16.elementsEqual(plan.text.utf16) == true { return undo.isComplete }
+            pause()
+        }
+        return nil
+    }
+}
+
+nonisolated extension DictionaryCorrectionReplacementPlan {
+    /// Selection can be applied or reported later than the AX call returns, also when that call timed out.
     /// Pair an unconfirmed selection with a restore, but never move a different
     /// caret, write after a changed snapshot, or retry a dispatched write.
-    nonisolated func writeOnce(scope: NSRange, before: NSRange, after: NSRange,
-                               access: (canSelect: Bool, canSetValue: Bool),
-                               canWrite: () -> Bool = { true }, read: () -> DictionaryCorrectionSnapshot,
-                               select: (NSRange) -> Bool, send: (String, Bool) -> Bool) -> Bool {
-        func current() -> DictionaryCorrectionSnapshot? {
-            let snapshot = read()
-            return snapshot.focused && !snapshot.secure ? snapshot : nil
-        }
-        let (canSelect, canSetValue) = access
-        guard canSelect || canSetValue, let initial = current(),
-              self.isCurrent(in: initial.value), initial.selection == before, canWrite() else { return false }
-        let updated = NSRange(location: scope.location, length: scope.length + self.text.utf16.count - self.sourceText.utf16.count)
-        guard Self.isValid(updated, in: self.text) else { return false }
-        if canSelect {
-            guard select(scope) else { return false }
-            guard let checked = current(), self.isCurrent(in: checked.value) else { return false }
-            guard checked.selection == scope else {
-                if checked.selection == before { _ = select(before) }
-                return false
+    func writeOnce(scope: NSRange, before: NSRange, after: NSRange,
+                   access: (canSelect: Bool, canSetValue: Bool),
+                   canWrite: () -> Bool = { true }, read: () -> DictionaryCorrectionSnapshot,
+                   select: (NSRange) -> Bool, send: (String, Bool) -> Bool,
+                   pause: () -> Void = {}) -> DictionaryCorrectionWrite {
+        /// The person's next key would erase a text we left selected.
+        func putBack() {
+            for _ in 0..<30 {
+                let snapshot = read()
+                if snapshot.isAnswered {
+                    guard self.isCurrent(in: snapshot.value), snapshot.selection == scope else { return }
+                    if select(before) { return }
+                }
+                pause()
             }
         }
-        let sent = canWrite() && send(canSelect ? (self.text as NSString).substring(with: updated) : self.text, canSelect)
-        guard let echo = current(), let caret = echo.selection else { return sent }
+        let (canSelect, canSetValue) = access
+        guard canSelect || canSetValue else { return .refused }
+        let initial = read()
+        guard initial.focused, !initial.secure, self.isCurrent(in: initial.value), initial.selection == before, canWrite() else { return .unsent }
+        let updated = NSRange(location: scope.location, length: scope.length + self.text.utf16.count - self.sourceText.utf16.count)
+        guard Self.isValid(updated, in: self.text) else { return .refused }
+        if canSelect {
+            guard select(scope) else { putBack(); return .refused }
+            let checked = read()
+            guard checked.isAnswered else { putBack(); return .refused }
+            guard self.isCurrent(in: checked.value) else { return .unsent }
+            guard checked.selection == scope else {
+                if checked.selection == before { _ = select(before) }
+                return checked.selection == before ? .refused : .unsent
+            }
+            guard checked.focused, canWrite() else { putBack(); return .unsent }
+        }
+        let sent = send(canSelect ? (self.text as NSString).substring(with: updated) : self.text, canSelect)
+        var echo = read()
+        // A whole value also moves the caret, so wait until the field shows it and put the caret back.
+        for _ in 0..<10 where !echo.isAnswered || (sent && !canSelect && self.isCurrent(in: echo.value)) { pause(); echo = read() }
+        guard let caret = echo.selection else { return sent ? .sent : .refused }
         let matches = echo.value?.utf16.elementsEqual(self.text.utf16) == true
         if matches, caret == before || caret == scope || caret == NSRange(location: NSMaxRange(updated), length: 0) ||
             caret == NSRange(location: self.text.utf16.count, length: 0) {
@@ -161,6 +234,6 @@ extension DictionaryCorrectionReplacementPlan {
         } else if canSelect, self.isCurrent(in: echo.value) {
             if caret == scope { _ = select(before) } else if sent, caret == NSRange(location: NSMaxRange(updated), length: 0) { _ = select(after) }
         }
-        return sent || matches
+        return sent || matches ? .sent : .refused
     }
 }

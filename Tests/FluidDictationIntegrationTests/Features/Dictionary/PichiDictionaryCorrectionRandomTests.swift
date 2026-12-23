@@ -74,7 +74,15 @@ final class PichiDictionaryCorrectionRandomTests: XCTestCase {
             let continuation = pick(6)
             switch continuation {
             case 0: field.value = ""; tracker.observe(field.snapshot())
-            case 1: field.focused = false; tracker.observe(field.snapshot())
+            case 1:
+                // A look into another program in the middle of the word finishes nothing.
+                field.focused = false
+                tracker.observe(field.snapshot())
+                clock.advance(.seconds(4))
+                await tracker.settleCorrections()
+                XCTAssertEqual(defaults.writes, 0)
+                field.focused = true
+                tracker.observe(field.snapshot())
             case 2: tracker.finishForDictation()
             case 3: field.selection = .init(location: field.value.utf16.count, length: 0); tracker.observe(field.snapshot())
             default: clock.advance(.seconds(4))
