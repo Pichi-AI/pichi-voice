@@ -55,11 +55,11 @@ Pichi then starts an in-room recording the same way as its own Record button (sa
 - `status=denied` when the user did not allow it.
 - `status=error&reason=<reason>`. It also carries `token` when the user has just allowed the app but the recording could not start, so the next try does not ask again.
 
-Repeating the start with the same token and the same `external_id` while that recording runs returns the same `session_id`, so a client can retry safely. For [keep-alive](#keep-alive) it is a sign too. Without an `external_id` a second start is `busy`. While anything else is being recorded, or Pichi still processes the last recording, the answer is `busy`, without a question.
+Repeating the start with the same token and the same `external_id` while that recording runs returns the same `session_id`, so a client can retry safely. For [keep-alive](#keep-alive) it is a sign too. Without an `external_id` a second start is `busy`. While anything else is being recorded, or Pichi still saves the sound of the last recording, the answer is `busy`, without a question. The text of the last recording does not hold a start up: Pichi finishes it after the new recording. Only when «Сохранять аудиозаписи» is off, and the text is made from memory, is a start `busy` until that text is finished.
 
 ### `pichivoice://v1/session/stop`
 
-`token`, optional `session_id` (default: the recording in progress), `return_url`. Answers `status=stopped&session_id=...` once capture has ended (at most about 5 seconds), or `status=stopping` if it took longer. If the recording is already stopping, Pichi only waits for its end. A recording the user has just begun, which Pichi still prepares, is stopped as soon as it runs. With the `session_id` of a recording that has already ended (Pichi remembers the last eight) the answer is `stopped` too; without one, or after a relaunch, it is `not_recording`. `stopped` means that capture has ended: Pichi may still finish the text, and a start answers `busy` until it has.
+`token`, optional `session_id` (default: the recording in progress), `return_url`. Answers `status=stopped&session_id=...` once capture has ended (at most about 5 seconds), or `status=stopping` if it took longer. If the recording is already stopping, Pichi only waits for its end. A recording the user has just begun, which Pichi still prepares, is stopped as soon as it runs. With the `session_id` of a recording that has already ended (Pichi remembers the last eight) the answer is `stopped` too; without one, or after a relaunch, it is `not_recording`. `stopped` means that capture has ended: Pichi may still finish the text.
 
 ### Link errors (`reason`)
 
@@ -85,7 +85,7 @@ The server delivers the text of the current recording. It has no route that star
 - One request per connection (`Connection: close`). JSON bodies are UTF-8. Transcript times are seconds from the start of the recording, rounded to milliseconds.
 - The server listens on the loopback interface only, rejects requests whose `Host` is not `127.0.0.1:<port>` or `localhost:<port>`, and rejects any request with an `Origin` header. A web page, including one in the client's own `WKWebView`, cannot use the API; call it from native code.
 - Errors: `{"error": "<text>", "code": "<code>"}` with status 401 `unauthorized`, 404 `not_found`, 405 `method_not_allowed`, 409 `keepalive_off`, 503 `unavailable`, and before the access check 400 `bad_request` (malformed), 403 `forbidden` (`Host` or `Origin`) and 413 `request_too_large` (larger than 16 KB).
-- Pichi keeps at most 32 connections open at a time and closes further ones at once. A connection that has not sent its complete request within 10 seconds is closed too.
+- Pichi keeps at most 32 connections open at a time. For one more it closes the connection that has waited for its request the longest; while all 32 are being answered, the new one is closed at once. A connection that has not sent its complete request within 10 seconds is closed too.
 - `{id}` is the `session_id` from the start answer, or `current` (the recording in progress, otherwise the newest one). Pichi keeps a recording's text for the API in memory only while it runs and for 5 seconds after it ends. Then the server stops and there is no connection; while a newer recording runs, the old id answers 404. This is not Pichi's meeting history.
 
 ### `GET /v1/sessions/{id}/transcript?after=<seq>`
@@ -169,7 +169,7 @@ Pichi Voice for Mac serves its Local API with FluidVoice's `LocalAPIServer`, and
 
 ## Access and privacy
 
-- The token is 256 random bits. Pichi stores only its SHA-256 digest with the return scheme, profile and date, in the Keychain of this device (`AfterFirstUnlockThisDeviceOnly`, not synced, not in backups to other devices). Pichi sends a token only in the answer link that created it, never over HTTP.
+- The token is 256 random bits. Pichi stores only its SHA-256 digest with the return scheme, profile and date, in the Keychain of this device (`AfterFirstUnlockThisDeviceOnly`, not synced, not in backups to other devices). Pichi sends a token only in the answer link that created it, never over HTTP. The Keychain outlives a deleted app, so a new installation removes the access given to the one before it.
 - Access belongs to the scheme of `return_url` and to the Pichi profile that was visible when it was granted. A start or stop link with the token of one scheme and a `return_url` of another is not accepted. Another profile or workspace does not accept it either.
 - `title`, `location` and `external_id` are saved with the recording on the device, and so is the period when keep-alive has ended it. Over HTTP Pichi returns only `external_id` and `keepalive_s`, and only to the app that set them.
 - Settings > «Подключённые приложения» lists allowed apps and removes them after a confirmation. Removing restarts the server, which closes every open stream; the apps still connected reconnect, and the removed app's next start asks again. Without the last connected app the server stops too, even while a recording runs.
@@ -193,7 +193,7 @@ Pichi Voice for Mac serves its Local API with FluidVoice's `LocalAPIServer`, and
 
 `Tests/test_local_api_docs.py` compares this page and the guide with the code: parameters, reasons, JSON keys, ports and limits.
 
-`MobileLocalAPITests` covers link parsing and every reason a link can fail with, answers, tokens, the event log (phrases, revisions, words taken back, partials, end of recording), the routes with their access checks, the transcript and long poll, Server-Sent Events framing, replay and a client that stops reading, the first start with its question, later starts, stops, removed access, Restricted mode, a profile change and a forgotten recording with a fake recorder, keep-alive (its sign, countdown and end, another app, removed access, a restarting server, a suspended Pichi), and the server itself on 127.0.0.1: loopback only, busy ports, the same port after a restart, streamed answers, idle connections, request and connection limits.
+`MobileLocalAPITests` covers link parsing and every reason a link can fail with, answers, tokens, the event log (phrases, revisions, words taken back, partials, end of recording), the routes with their access checks, the transcript and long poll, Server-Sent Events framing, replay and a client that stops reading, the first start with its question, later starts, stops, removed access, Restricted mode, a profile change and a forgotten recording with a fake recorder, keep-alive (its sign, countdown and end, another app, removed access, a restarting server, a suspended Pichi), and the server itself on 127.0.0.1: loopback only, busy ports, the same port after a restart, streamed answers, idle connections, request and connection limits. `MobileLocalAPIGrantStoreTests` covers where the access is kept: the Keychain of the simulator, one access per app and profile, and a new installation.
 
 ```bash
 PICHI_MOBILE_DESTINATION="platform=iOS Simulator,id=<simulator id>" bash scripts/dev/mobile.sh test \

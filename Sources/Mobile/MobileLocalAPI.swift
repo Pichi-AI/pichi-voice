@@ -146,8 +146,9 @@ enum MobileLocalAPI {
         value.allSatisfy { $0.isASCII && $0.isNumber } ? Int(value) : nil
     }
 
+    /// `CharacterSet.controlCharacters` would also refuse the joiners inside emoji and Persian or Hindi words.
     static func isValidMetadata(_ value: String) -> Bool {
-        value.count <= 200 && value.rangeOfCharacter(from: .controlCharacters) == nil
+        value.count <= 200 && !value.unicodeScalars.contains { $0.properties.generalCategory == .control }
     }
 
     static func isWellFormedToken(_ value: String) -> Bool {

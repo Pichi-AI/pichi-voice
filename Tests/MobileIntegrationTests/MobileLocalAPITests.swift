@@ -25,6 +25,9 @@ final class MobileLocalAPITests: XCTestCase {
         XCTAssertEqual(try start("title=%20&location=&external_id=&keepalive_s=&client_id=x&client_name=X&foo=1"),
             .init(token: nil, details: .init(), keepAliveSeconds: nil, returnURL: back))
         for seconds in [10, 300, 3600] { XCTAssertEqual(try start("keepalive_s=\(seconds)")?.keepAliveSeconds, seconds) }
+        // Joiners belong to the text: an emoji of a doctor, a Persian word.
+        XCTAssertEqual(try start("title=%F0%9F%91%A9%E2%80%8D%E2%9A%95%EF%B8%8F")?.details.title, "\u{1F469}\u{200D}\u{2695}\u{FE0F}")
+        XCTAssertEqual(try start("location=%D9%85%DB%8C%E2%80%8C%D8%B4%D9%88%D8%AF")?.details.location, "\u{645}\u{6CC}\u{200C}\u{634}\u{648}\u{62F}")
     }
 
     func testLinksRefuseWebReturnURLsAndReportOtherErrorsToTheCaller() throws {
@@ -49,6 +52,9 @@ final class MobileLocalAPITests: XCTestCase {
         XCTAssertEqual(try reason("v1/session/start?title=\(long)"), "invalid_title")
         XCTAssertEqual(try reason("v1/session/start?location=\(long)"), "invalid_location")
         XCTAssertEqual(try reason("v1/session/start?location=a%0Ab"), "invalid_location")
+        for control in ["%00", "%07", "%1B", "%7F", "%C2%85"] {
+            XCTAssertEqual(try reason("v1/session/start?title=a\(control)b"), "invalid_title", control)
+        }
         for value in ["9", "3601", "0", "-60", "%2B60", "60.5", "60s", "%20", "%D9%A3%D9%A0%D9%A0", "99999999999999999999"] {
             XCTAssertEqual(try reason("v1/session/start?keepalive_s=\(value)"), "invalid_keepalive_s", value)
         }
@@ -732,6 +738,43 @@ final class MobileLocalAPITests: XCTestCase {
         await server.stop().value
     }
 
+    /// With every place taken, whoever has asked for nothing for the longest time makes room. An
+    /// answer on its way is never cut for a newcomer.
+    func testIdleConnectionsMakeRoomForARequestButARunningAnswerDoesNot() async throws {
+        let port = try await Self.unusedPort()
+        let router = StreamRouter()
+        router.holdsAnswers = true
+        let server = MobileLocalAPIServer(router: router, limits: .init(requestBytes: 1024, connections: 2, requestTime: .seconds(30)))
+        server.start(ports: [port])
+        let bound = await server.waitUntilReady()
+        XCTAssertEqual(bound, port)
+        let first = try Self.client(port)
+        defer { first.connection.cancel() }
+        try await waitUntil { server.connectionCountForTesting == 1 }
+        let second = try Self.client(port)
+        defer { second.connection.cancel() }
+        try await waitUntil { server.connectionCountForTesting == 2 }
+
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/v1/events"))
+        async let one = session.data(from: url)
+        await first.closed.value
+        try await waitUntil { router.paths.count == 1 }
+        async let two = session.data(from: url)
+        await second.closed.value
+        try await waitUntil { router.paths.count == 2 }
+        // Both places now hold an answer, so a third caller is turned away.
+        let third = try Self.client(port)
+        defer { third.connection.cancel() }
+        await third.closed.value
+        XCTAssertEqual(server.connectionCountForTesting, 2)
+        router.holdsAnswers = false
+        let bodies = try await [one.0, two.0].map { String(decoding: $0, as: UTF8.self) }
+        XCTAssertEqual(bodies, Array(repeating: "data: one\n\ndata: two\n\n", count: 2))
+        await server.stop().value
+    }
+
     /// Clients know the port only from the start answer, so a restarted server takes the same one.
     /// The system frees it a moment after the stop, and the connections that the server closed
     /// itself linger for longer.
@@ -1118,6 +1161,26 @@ final class MobileLocalAPITests: XCTestCase {
         XCTAssertFalse(fixture.bridge.isServingForTesting)
     }
 
+    /// After an ordinary launch the saved profile opens later than the bridge begins, and for a guest the
+    /// profile service reports nothing. A recording started with the Record button must be readable all the same.
+    func testConnectedAppsAreKnownOnceTheSavedProfileHasOpened() async throws {
+        let fixture = try Fixture(profile: nil)
+        let profiles = PrivateProfileService(), restored = CurrentValueSubject<Bool, Never>(false)
+        fixture.bridge.observe(profiles, restored: restored)
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(fixture.bridge.grants, [], "nothing of a profile that is still closed")
+        fixture.probe.profileID = "guest"
+        restored.send(true)
+        try await waitUntil { fixture.bridge.grants.map(\.returnScheme) == ["myapp"] }
+        let id = try await fixture.startRecording()
+        fixture.recorder.say("Запись кнопкой")
+        XCTAssertTrue(fixture.bridge.isServingForTesting)
+        let answer = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/transcript", token: fixture.token))
+        XCTAssertEqual(answer.status, 200)
+        XCTAssertTrue(String(decoding: answer.body, as: UTF8.self).contains("Запись кнопкой"))
+        try await fixture.recorder.stop()
+    }
+
     func testAProfileChangeEndsStreamsAndForgetsTheRecording() async throws {
         let fixture = try Fixture()
         let id = try await fixture.startRecording()
@@ -1460,8 +1523,9 @@ final class MobileLocalAPITests: XCTestCase {
         let router: MobileLocalAPIRouter
         let token: String
 
-        init(grant: Bool = true, ports: [UInt16] = [47_799], heartbeat: Duration = .seconds(15),
+        init(grant: Bool = true, profile: String? = "guest", ports: [UInt16] = [47_799], heartbeat: Duration = .seconds(15),
              grace: Duration = .milliseconds(50), keepAliveSecond: Duration = .seconds(1)) throws {
+            probe.profileID = profile
             token = MobileLocalAPI.makeToken()
             store = MobileLocalAPIMemoryGrantStore(grant ? [MobileLocalAPI.Grant(returnScheme: "myapp",
                 profileID: "guest", tokenSHA256: MobileLocalAPI.tokenDigest(token), createdAt: Date())] : [])
@@ -1619,6 +1683,8 @@ final class MobileLocalAPITests: XCTestCase {
     private final class StreamRouter: MobileLocalAPIRouting {
         private(set) var paths: [String] = []
         var pause: Duration = .zero
+        /// The first half of every answer is out, the second waits.
+        var holdsAnswers = false
 
         func route(_ request: MobileLocalAPI.Request) async -> MobileLocalAPI.Response {
             paths.append(request.path)
@@ -1627,6 +1693,7 @@ final class MobileLocalAPITests: XCTestCase {
                 Task {
                     continuation.yield(Data("data: one\n\n".utf8))
                     if pause > .zero { try? await Task.sleep(for: pause) }
+                    while self.holdsAnswers { try? await Task.sleep(for: .milliseconds(10)) }
                     continuation.yield(Data("data: two\n\n".utf8))
                     continuation.finish()
                 }

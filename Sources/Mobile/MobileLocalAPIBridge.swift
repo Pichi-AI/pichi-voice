@@ -159,8 +159,13 @@ final class MobileLocalAPIBridge: ObservableObject, MobileLocalAPIRouteHost, Pri
     }
 
     /// Follows profile visibility; a profile change ends every stream and forgets recordings.
-    func observe(_ profiles: PrivateProfileService) {
+    /// `restored` turns true when the saved profile has opened after launch: a guest's profile opens
+    /// without a change that the profile service would report.
+    func observe(_ profiles: PrivateProfileService, restored: some Publisher<Bool, Never>) {
         profiles.register(self)
+        restored.filter { $0 }.sink { [weak self] _ in
+            Task { @MainActor in self?.profileVisibilityChanged(true) }
+        }.store(in: &observers)
         profiles.$isPrivateDataVisible.dropFirst().sink { [weak self] visible in
             Task { @MainActor in self?.profileVisibilityChanged(visible) }
         }.store(in: &observers)

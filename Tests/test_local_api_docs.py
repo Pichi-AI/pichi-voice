@@ -177,7 +177,7 @@ class ContractTests(unittest.TestCase):
         request_time = swift_number(self.links, r"requestTime: \.seconds\((\d+)\)")
         characters = swift_number(self.links, r"value\.count <= (\d+)")
         limits = self.section("limits")
-        self.assertIn(f"<td>{connections}, лишние сразу закрываются</td>", limits)
+        self.assertIn(f"<td>{connections}. Если заняты все, место уступает то, которое дольше всех не прислало запрос</td>", limits)
         self.assertIn(f"<td>{kilobytes} КБ</td>", limits)
         self.assertIn(f"<td>{request_time} секунд, потом соединение закрывается</td>", limits)
         self.assertIn(f"<td>{poll} секунд</td>", limits)

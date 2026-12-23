@@ -249,7 +249,14 @@ final class MobileLocalAPIServer {
     }
 
     private func accept(_ connection: NWConnection, generation: UUID) {
-        guard listenerGeneration == generation, connections.count < limits.connections else { return connection.cancel() }
+        guard listenerGeneration == generation else { return connection.cancel() }
+        if connections.count >= limits.connections {
+            // The caller that has asked for nothing for the longest time makes room.
+            guard let idle = connections.values.filter(\.isWaitingForRequest).min(by: { $0.openedAt < $1.openedAt }) else {
+                return connection.cancel()
+            }
+            idle.close()
+        }
         let handler = MobileLocalAPIConnection(connection: connection, router: router, port: ports[portIndex], limits: limits)
         keep(handler)
         handler.start(on: queue)
@@ -302,6 +309,8 @@ final class MobileLocalAPIConnection {
     private let limits: MobileLocalAPI.Limits
     private var received = Data()
     private var isClosed = false
+    let openedAt = ContinuousClock.now
+    private(set) var isWaitingForRequest = true
     private var requestDeadline: Task<Void, Never>?
     private var routeTask: Task<Void, Never>?
     /// Sends a stream chunk by chunk, each after the previous one was handed to the network, so a
@@ -359,6 +368,7 @@ final class MobileLocalAPIConnection {
     }
 
     private func serve(_ request: MobileLocalAPI.Request, ended: Bool) {
+        isWaitingForRequest = false
         if let rejection = MobileLocalAPI.rejection(of: request, port: port) { return answer(rejection) }
         requestDeadline?.cancel()
         routeTask = Task { @MainActor in
@@ -386,6 +396,7 @@ final class MobileLocalAPIConnection {
     }
 
     private func answer(_ response: MobileLocalAPI.Response) {
+        isWaitingForRequest = false
         guard !isClosed else { return }
         requestDeadline?.cancel()
         guard let stream = response.stream else {

@@ -2,12 +2,21 @@ import Foundation
 import LocalAuthentication
 import Security
 
-/// Where connected apps' access is kept. Production uses the Keychain; fixtures keep it in memory.
+/// Where connected apps' access is kept. Production uses the Keychain; tests keep it in memory.
 @MainActor
 protocol MobileLocalAPIGrantStoring: AnyObject {
     func loadAll() throws -> [MobileLocalAPI.Grant]
     func save(_ grant: MobileLocalAPI.Grant) throws
     func delete(_ grant: MobileLocalAPI.Grant) throws
+}
+
+extension MobileLocalAPIGrantStoring {
+    /// The Keychain outlives a deleted app. No app can be let in before the first setup has ended, so
+    /// access that is there already was given to an earlier installation.
+    func forgetEarlierInstallation(_ settings: SettingsStore) {
+        guard !settings.mobileSetupCompleted, !settings.isReplayingMobileSetup else { return }
+        for grant in (try? loadAll()) ?? [] { try? delete(grant) }
+    }
 }
 
 enum MobileLocalAPIGrantStoreError: Error, Equatable {
@@ -75,30 +84,5 @@ final class MobileLocalAPIKeychainGrantStore: MobileLocalAPIGrantStoring {
                 kSecAttrService as String: namespace,
                 kSecAttrSynchronizable as String: false,
                 kSecUseAuthenticationContext as String: authentication]
-    }
-}
-
-/// Fixture storage with the same replace-by-app semantics.
-@MainActor
-final class MobileLocalAPIMemoryGrantStore: MobileLocalAPIGrantStoring {
-    private(set) var grants: [MobileLocalAPI.Grant] = []
-    var failure: Error?
-
-    init(_ grants: [MobileLocalAPI.Grant] = []) { self.grants = grants }
-
-    func loadAll() throws -> [MobileLocalAPI.Grant] {
-        if let failure { throw failure }
-        return grants
-    }
-
-    func save(_ grant: MobileLocalAPI.Grant) throws {
-        if let failure { throw failure }
-        grants.removeAll { $0.id == grant.id }
-        grants.append(grant)
-    }
-
-    func delete(_ grant: MobileLocalAPI.Grant) throws {
-        if let failure { throw failure }
-        grants.removeAll { $0.id == grant.id }
     }
 }

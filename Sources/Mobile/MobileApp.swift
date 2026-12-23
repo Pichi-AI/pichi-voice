@@ -275,13 +275,15 @@ final class AppServices: ObservableObject {
         meetingSessionCoordinator.transcribesAfterUnexpectedStop = true
         recordingActivity?.observe(meetingSessionCoordinator)
         if isProductionComposition && !Self.isHostedUnitTest {
+            let grantStore = MobileLocalAPIKeychainGrantStore()
+            grantStore.forgetEarlierInstallation(settings)
             let bridge = MobileLocalAPIBridge(
                 recorder: MobileLocalAPICoordinatorRecording(coordinator: meetingSessionCoordinator,
                     required: requiredResources, privacyActivation: privacyActivation, settings: settings,
                     publications: .visibleProfile(self.privateProfiles)),
-                grantStore: MobileLocalAPIKeychainGrantStore(),
+                grantStore: grantStore,
                 environment: .production(services: self, settings: settings, kiosk: .shared))
-            bridge.observe(self.privateProfiles)
+            bridge.observe(self.privateProfiles, restored: $hasRestoredAccount)
             localAPI = bridge
         }
     }
