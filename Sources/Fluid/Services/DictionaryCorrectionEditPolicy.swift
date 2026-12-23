@@ -495,6 +495,11 @@ nonisolated struct DictionaryCorrectionTextMap {
             .contains { self.typed.intersects(integersIn: $0.location..<NSMaxRange($0)) }
     }
 
+    mutating func protectSelection(_ range: NSRange) {
+        guard DictionaryCorrectionReplacementPlan.isValid(range, in: self.text) else { return }
+        self.typed.insert(integersIn: range.location..<NSMaxRange(range))
+    }
+
     mutating func replace(range: NSRange, replacement: String, isTyped: Bool = false) -> Bool {
         guard self.edits.count < 4096, DictionaryCorrectionReplacementPlan.isValid(range, in: self.text),
               let span = Range(range, in: self.text) else { return false }
@@ -513,14 +518,18 @@ nonisolated struct DictionaryCorrectionTextMap {
         if isTyped { self.typed.insert(integersIn: range.location..<range.location + length) }
         // Deletion has no inserted units to mark. Protect a surviving letter
         // on either cut edge, without claiming the next untouched word.
-        if erasedDictation {
+        let split = isTyped && range.length == 0 && range.location > 0 && range.location < self.text.utf16.count &&
+            !self.typed.contains(range.location - 1) && !self.typed.contains(range.location) &&
+            replacement.allSatisfy(\.isWhitespace) && !replacement.isEmpty
+        if erasedDictation || split {
             let left = self.text[..<span.lowerBound].last
             let right = self.text[span.upperBound...].first
             func letter(_ character: Character?) -> Bool {
                 character.map { $0.isLetter || $0.isNumber } == true
             }
-            if letter(left), letter(removed.first) || letter(right) { self.typed.insert(range.location - 1) }
-            if letter(right), letter(removed.last) || letter(left) { self.typed.insert(range.location) }
+            let joined = letter(left) && letter(right)
+            if joined || (letter(left) && (letter(removed.first) || removed.first == "'")) { self.typed.insert(range.location - 1) }
+            if joined || (letter(right) && letter(removed.last)) { self.typed.insert(range.location + length) }
         }
         self.text = updated
         return true

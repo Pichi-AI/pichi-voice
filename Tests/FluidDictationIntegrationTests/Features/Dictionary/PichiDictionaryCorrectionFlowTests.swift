@@ -35,10 +35,13 @@ final class CorrectionTestField: DictionaryCorrectionEditor {
     var secure = false
     enum Response: CaseIterable { case applied, rejected, falseSuccess, falseFailure, normalized, missingEvent }
     var response = Response.applied
+    var nextSnapshotSelection: NSRange?
     var writable = true
     var writes = 0
     func snapshot() -> DictionaryCorrectionSnapshot {
-        .init(value: self.secure ? nil : self.value, selection: self.selection, focused: self.focused, secure: self.secure)
+        defer { self.nextSnapshotSelection = nil }
+        return .init(value: self.secure ? nil : self.value, selection: self.nextSnapshotSelection ?? self.selection,
+            focused: self.focused, secure: self.secure)
     }
 
     func replace(_ plan: DictionaryCorrectionReplacementPlan, selection: NSRange) -> Bool {
@@ -325,6 +328,34 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
         self.edit("Open Orbis and the Orbit.", caret: 10)
         await self.finish()
         XCTAssertEqual(self.field.value, "Open Orbis and the Orbit.")
+        XCTAssertEqual(self.field.writes, 0)
+        self.assertSaved("Orbis")
+    }
+
+    func testPastingOverAnotherOccurrenceProtectsEvenAnUnchangedPrefix() async {
+        for (pasted, event, expected) in [("Orbit", true, "Orbis and Orbit."), ("Orbit Desk", true, "Orbis and Orbit Desk."),
+                                          ("Orbit", false, "Orbis and Orbis.")] {
+            self.tracker.cancel()
+            self.insert("Orbit and Orbit.")
+            self.field.selection = NSRange(location: 10, length: 5)
+            self.tracker.observe(self.field.snapshot())
+            self.field.value = "Orbit and " + pasted + "."
+            self.field.selection = NSRange(location: 10 + pasted.utf16.count, length: 0)
+            self.tracker.observe(self.field.snapshot(), valueChanged: event)
+            await self.finish()
+            self.edit("Orbis and " + pasted + ".", caret: 5)
+            await self.finish()
+            XCTAssertEqual(self.field.value, expected)
+        }
+    }
+
+    func testSameValuePasteWithoutSelectionNotificationsProtectsTheWord() async {
+        self.insert("Orbit and Orbit.")
+        self.field.selection = .init(location: 15, length: 0)
+        self.tracker.observe(self.field.snapshot(), valueChanged: true)
+        self.edit("Orbis and Orbit.", caret: 5)
+        await self.finish()
+        XCTAssertEqual(self.field.value, "Orbis and Orbit.")
         XCTAssertEqual(self.field.writes, 0)
         self.assertSaved("Orbis")
     }
@@ -651,6 +682,20 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
         XCTAssertFalse(reloaded.rejects(entryID: word.id, label: word.replacement, heard: "пиччи"))
         XCTAssertTrue(reloaded.rejects(entryID: word.id, label: word.replacement, heard: "пичии"))
         XCTAssertEqual(ASRService.applyCustomDictionary("пиччи пичии", rejections: reloaded), "Pichi пичии")
+    }
+
+    func testUnsentRepeatReturnsToWaitingUntilTheNextEdit() async {
+        self.insert("Orbis and Orbis.")
+        self.edit("Orbit and Orbis.", caret: 5)
+        await self.finish(.seconds(2))
+        self.field.nextSnapshotSelection = .init(location: 12, length: 0)
+        await self.finish(.seconds(1))
+        XCTAssertEqual(self.field.writes, 0)
+        self.edit("Orbit and Orbis. More")
+        await self.finish()
+        XCTAssertEqual(self.field.value, "Orbit and Orbit. More")
+        XCTAssertEqual(self.field.writes, 1)
+        self.assertSaved("Orbit")
     }
 
     func testUndoCancelsDeferredRepetition() async throws {

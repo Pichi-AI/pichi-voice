@@ -276,6 +276,7 @@ final class AutomaticDictionaryCorrectionTracker {
     private var lease = DictionaryCorrectionLease()
     private var reading = false
     private var readAgain = false
+    private var pendingValueEvent = false
     private var observer: AXObserver?
     private var session: ObservationSession?
     private var verificationTask: Task<Void, Never>?
@@ -417,7 +418,7 @@ final class AutomaticDictionaryCorrectionTracker {
         self.evaluate(pending)
     }
 
-    func observe(_ snapshot: DictionaryCorrectionSnapshot) {
+    func observe(_ snapshot: DictionaryCorrectionSnapshot, valueChanged: Bool = false) {
         guard PrivateProfileStorage.isReadable(self.profile), PrivateProfileStorage.acceptsNewWork else {
             self.cancel()
             return
@@ -437,6 +438,22 @@ final class AutomaticDictionaryCorrectionTracker {
         let selection = snapshot.selection.flatMap { DictionaryCorrectionReplacementPlan.isValid($0, in: value) ? $0 : nil }
         let moved = selection.map { $0 != self.session?.lastSelection } ?? false
         let sameText = self.session?.lastValue.utf16.elementsEqual(value.utf16) == true
+        // A paste can retain the selected prefix or even reproduce every
+        // selected letter. A minimal string diff cannot identify those units.
+        if let previous = self.session?.lastSelection, previous.length > 0, let selection, selection.length == 0,
+           let scope = self.session?.insertedRange, previous.location >= scope.location, NSMaxRange(previous) <= NSMaxRange(scope),
+           self.session?.pendingRepeat == nil, let before = self.session?.lastValue,
+           selection.location == NSMaxRange(previous) + value.utf16.count - before.utf16.count,
+           (!sameText || valueChanged), previous.length <= 320 {
+            self.session?.textMap.protectSelection(.init(location: previous.location - scope.location, length: previous.length))
+        }
+        if valueChanged, sameText, moved, let selection, selection.length == 0,
+           self.session?.pendingRepeat == nil, let scope = self.session?.insertedRange,
+           selection.location > scope.location, selection.location <= NSMaxRange(scope) {
+            // Some editors omit selection notifications even for a paste
+            // over exactly the same letters. Only protect the edge they report.
+            self.session?.textMap.protectSelection(.init(location: selection.location - scope.location - 1, length: 1))
+        }
         if let selection { self.session?.lastSelection = selection }
         // AX can expose a new caret before the text of that keystroke. Never
         // replace the whole dictation from this mixed snapshot.
@@ -614,10 +631,13 @@ final class AutomaticDictionaryCorrectionTracker {
 
     /// Keep AX reads ordered off the main thread. Coalesce bursts to one in-flight
     /// read and one follow-up without moving the original inactivity deadline.
-    func requestSnapshot() {
+    func requestSnapshot(valueChanged: Bool = false) {
         guard let session = self.session, self.editor == nil else { return }
+        self.pendingValueEvent = self.pendingValueEvent || valueChanged
         if self.reading { self.readAgain = true; return }
         self.reading = true
+        let receivedValue = self.pendingValueEvent
+        self.pendingValueEvent = false
         let generation = self.observationID
         let element = session.element, pid = session.pid
         Self.accessibilityProbeQueue.async { [weak self] in
@@ -625,7 +645,7 @@ final class AutomaticDictionaryCorrectionTracker {
             DispatchQueue.main.async {
                 guard let self, self.observationID == generation else { return }
                 self.reading = false
-                self.observe(result)
+                self.observe(result, valueChanged: receivedValue)
                 if self.readAgain { self.readAgain = false; self.requestSnapshot() }
             }
         }
@@ -926,6 +946,9 @@ final class AutomaticDictionaryCorrectionTracker {
         // Rejecting a proven substitution is negative feedback for that word,
         // never a positive pronunciation enrollment for the replacement text.
         if dictionaryRejection != nil || detected == nil {
+            if detected == nil, let current = self.session?.textMap.currentRange(forOriginal: original) {
+                self.session?.textMap.protectSelection(current)
+            }
             self.session?.repeats.accept(heard: candidate.heardText, corrected: candidate.correctedText, sourceRange: original, isRepeated: false)
             self.skipped(dictionaryRejection == nil ? "history_only" : "rejected_substitution")
             return
@@ -1339,6 +1362,7 @@ final class AutomaticDictionaryCorrectionTracker {
         self.observationID = UUID()
         self.reading = false
         self.readAgain = false
+        self.pendingValueEvent = false
         self.polling?.cancel()
         self.polling = nil
         self.undoDelay?.cancel()
@@ -1392,5 +1416,6 @@ private let automaticDictionaryAXObserverCallback: AXObserverCallback = { _, _, 
     guard let context else { return }
 
     let tracker = Unmanaged<AutomaticDictionaryCorrectionTracker>.fromOpaque(context).takeUnretainedValue()
-    Task { @MainActor in tracker.requestSnapshot() }
+    let valueChanged = notification as String == kAXValueChangedNotification
+    Task { @MainActor in tracker.requestSnapshot(valueChanged: valueChanged) }
 }
