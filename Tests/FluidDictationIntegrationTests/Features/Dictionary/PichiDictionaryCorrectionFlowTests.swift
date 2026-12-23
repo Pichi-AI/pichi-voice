@@ -439,5 +439,78 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
             XCTAssertEqual(self.field.writes, 0)
         }
     }
+
+    func testExplicitOverlaySaveRestoresOnlyTheRejectedPair() throws {
+        let prefs = PrivateProfileDefaults.shared
+        let key = "DictionaryRejectedSpellingsV1", comparison = "DictionaryNegativeComparisonEnabled"
+        let old = prefs.data(forKey: key), enabled = prefs.object(forKey: comparison)
+        defer {
+            prefs.set(old, forKey: key)
+            prefs.set(enabled, forKey: comparison)
+            ASRService.invalidateDictionaryCache()
+        }
+        prefs.set(true, forKey: comparison)
+        let word = SettingsStore.CustomDictionaryEntry(triggers: ["пиччи", "пичии"], replacement: "Pichi")
+        SettingsStore.shared.customDictionaryEntries = [word]
+        ASRService.invalidateDictionaryCache()
+        let store = DictionaryTextRejectionStore.shared
+        for heard in word.triggers {
+            XCTAssertTrue(store.remember(entryID: word.id, label: word.replacement, heard: heard))
+        }
+        XCTAssertEqual(ASRService.applyCustomDictionary("пиччи пичии"), "пиччи пичии")
+        let row = AutomaticDictionaryTrainingSession(candidate: .init(heardText: "ПИЧЧИ", correctedText: "Pichi"),
+            asr: AppServices.shared.asr,
+            audioLearning: self.learning)
+        defer { row.cancel() }
+        row.addOnlyCorrection()
+        XCTAssertFalse(row.hasError)
+        XCTAssertEqual(self.entries, [word])
+        let reloaded = DictionaryTextRejectionStore(defaults: prefs)
+        XCTAssertFalse(reloaded.rejects(entryID: word.id, label: word.replacement, heard: "пиччи"))
+        XCTAssertTrue(reloaded.rejects(entryID: word.id, label: word.replacement, heard: "пичии"))
+        XCTAssertEqual(ASRService.applyCustomDictionary("пиччи пичии", rejections: reloaded), "Pichi пичии")
+    }
+
+    func testUndoCancelsDeferredRepetition() async throws {
+        self.insert("пиччи, пиччи")
+        self.edit("Pichi, пиччи", caret: 8)
+        await self.finish()
+        self.assertSaved()
+        let row = try XCTUnwrap(self.panel.presentedSessions.first)
+        row.undoSavedCorrection()
+        let limit = ContinuousClock.now.advanced(by: .seconds(3))
+        while row.isUndoingSavedCorrection, ContinuousClock.now < limit { await Task.yield() }
+        self.edit("Pichi, пиччи")
+        await self.finish()
+        XCTAssertTrue(self.entries.isEmpty)
+        XCTAssertEqual(self.field.writes, 0)
+        XCTAssertEqual(self.field.value, "Pichi, пиччи")
+    }
+
+    func testRestoringAfterTwoAcceptedEditsKeepsOriginalSpelling() async {
+        self.insert("Orbis, ORBIS.")
+        self.edit("Orbt, ORBIS.", caret: 4)
+        await self.finish()
+        XCTAssertEqual(self.field.value, "Orbt, Orbt.")
+        self.edit("Orbit, Orbt.", caret: 5)
+        await self.finish()
+        XCTAssertEqual(self.field.value, "Orbit, Orbit.")
+        self.edit("Orbis, Orbit.", caret: 5)
+        await self.finish()
+        XCTAssertEqual(self.field.value, "Orbis, ORBIS.")
+        XCTAssertEqual(self.field.writes, 3)
+        XCTAssertTrue(self.entries.isEmpty)
+    }
+
+    func testRestoringByDeletingOneLetterAlsoRestoresRepeats() async {
+        self.insert("Pich Pich")
+        self.edit("Pichi Pich", caret: 5)
+        await self.finish()
+        XCTAssertEqual(self.field.value, "Pichi Pichi")
+        self.edit("Pich Pichi", caret: 4)
+        await self.finish()
+        XCTAssertEqual(self.field.value, "Pich Pich")
+        XCTAssertTrue(self.entries.isEmpty)
+    }
 }
 #endif
