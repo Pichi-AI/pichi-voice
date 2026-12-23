@@ -18,7 +18,13 @@ process the recording. A dictation-only selection is replaced before capture, ne
 
 ## Recordings without speaker labels
 
-Speaker separation is an optional participant of this pipeline. A new recording with labels off
+The Mac records every meeting with speaker labels. No page there turns them off, so a stored "off"
+has no effect: nobody could see it or turn it back on. iPhone and iPad clear such a value at launch.
+A recording that was saved without labels gets them when it is processed again, and its page offers
+that while the audio is kept. The session says that it has labels only once the new transcript is
+saved; a failed or cancelled run keeps the stored transcript and its state.
+
+Speaker separation is still an optional participant of this pipeline. A new recording with labels off
 streams too, when the selected model, language and source topology can stream on this Mac, iPhone
 or iPad; otherwise it keeps recognition after Stop. The same capture, transport, ASR windows,
 privacy admission and Stop sequence run. In place of the diarizer, one session accepts every
@@ -31,10 +37,11 @@ this behavior stored no mode and still decode, retry and resume as `afterRecordi
 Required-resource setup on iPhone and iPad checks and downloads speaker models only while
 speaker labels are on.
 
-The first attempt is pinned to the recording model. A later attempt, including recovery after an
-interruption, follows the current model selection when that selection can stream. Otherwise it
-keeps the recording model, as a recording with labels does. Neither choice blocks a retry in a
-language the chosen model lacks: the replacement rule above applies to these recordings too.
+The first attempt is pinned to the recording model. A later attempt that identifies speakers keeps
+that model, as a recording with labels does. One that still runs without them, including recovery
+after an interruption, follows the current model selection when that selection can stream, and
+otherwise keeps the recording model too. Neither choice blocks a retry in a language the chosen
+model lacks: the replacement rule above applies to these recordings too.
 
 ## Why continuous speaker state
 
