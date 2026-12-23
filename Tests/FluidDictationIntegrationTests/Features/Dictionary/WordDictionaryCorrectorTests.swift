@@ -239,7 +239,7 @@ final class WordDictionaryCorrectorTests: XCTestCase {
     func testAnAddressKeepsItsLatinLetters() {
         let corrector = WordDictionaryCorrector(words: [.init(text: "Лумеко"), .init(text: "Аптека.ру", heardAs: ["apteca.ru"])])
         for address in [
-            "info@lumeko.example", "lumeko.example", "(www.lumeko.example)", "https://lumeko.example/about", "github.com/lumeko", "lumeko-team.example", "lumeko.pdf",
+            "info@lumeko.example", "lumeko.example", "(www.lumeko.example)", "https://lumeko.example/about", "github.com/lumeko", "lumeko-team.example", "lumeko.m4a", "lumeko.7z",
         ] {
             XCTAssertEqual(corrector.corrected("Пишите на \(address)."), "Пишите на \(address).")
         }
