@@ -70,6 +70,7 @@ Commits on the branch, first parent order:
 | `01c5c860f`, `e69552210` | The filters beside the title of a model page stay whole; menus open in the current theme and language (section 9) |
 | `843cf0e18` | Merge of `main` at `6641d642a` (section 4) |
 | `dac778342`, `4cdd7c6a6` | Two rows of the Settings window (section 5) |
+| `c4bfa30f1`, `32d93f759` | One test and two entries of the skip registry, after the whole macOS run (section 8) |
 
 ## 3. Owner decisions
 
@@ -273,7 +274,7 @@ Kept on purpose:
 
 | Test file | Change |
 | --- | --- |
-| `ModelPickerTests.swift`, `PrivateAIProviderPromptFormatTests.swift` | Two tests of the parent's Fluid Intelligence models also skip when the registered provider is Pichi's S1 Mini. The checks are unchanged. **Waits for the owner's approval**; the row is in `upstream.md` |
+| `ModelPickerTests.swift`, `PrivateAIProviderPromptFormatTests.swift` | Two tests of the parent's Fluid Intelligence models also skip when the registered provider is Pichi's S1 Mini. The checks are unchanged. **Waits for the owner's approval**; the row is in `upstream.md`, the reason in `Tests/skip-registry.json` |
 | `AnalyticsDatabaseTests.swift` | Pichi's trusted test configuration, `summary_date` and the deletion of both reports |
 | `SettingsNavigationStateTests.swift` | The brand's name of the meetings page; the screen-context row is hidden where the provider cannot use it |
 | `ReleaseHighlightsPolicyTests.swift` | Pichi's release notes policy instead of the parent's highlights in code |
@@ -340,7 +341,10 @@ Each result belongs to its revision. Builds and tests on the shared Mac go throu
 | `5ab6a5e29` | `PichiSettingsPageTests` and `SettingsNavigationStateTests`, 41 tests | Passed |
 | `5ab6a5e29` | Pictures of the app's own windows in Russian: the ten sections of Settings once more, and the overview, models, meetings, dictionary, history and two sections of Settings with the Sber and Alfa brands, light and dark | Looked at. The brands' colors, inks and names hold on every page. The pictures found a Russian word that did not agree in Settings, Overlay, and the second line of the output menu; both corrected next |
 | `4cdd7c6a6` | Type check of the macOS app, its module and all 367 test files; localization | Passed |
-| Later | L1 XCTest from start to end, and the probes | Not run yet |
+| `2a860123e` | The macOS XCTest part of L1 through the gate, from start to end | 5388 tests, 88 skipped, one failed; the 56 tests with real models all passed. The one was Pichi's own test of hidden meetings, which nobody had run before: its invented meeting was encrypted and kept its sound in files, a pair the store refuses. The skip policy asked for a reason for the two parent tests of section 7 |
+| `32d93f759` | The skip policy on the results of that run, with the two entries added | Passed |
+| `32d93f759` | `PichiMeetingGeneratedTitleTests` with the corrected test, 9 tests | Passed |
+| `32d93f759` | The probe part of L1 through the gate, 132 probes | Passed. 130 passed at once, `update_prompt` is opt-in, `history_persistence` failed beside other work and passed alone, as the gate allows. The check that failed gives a background clean-up 100 ms to read the history of another install (section 12) |
 
 ## 9. Independent review
 
@@ -400,6 +404,7 @@ Findings 4, 6, 9 and 10 are worth reporting to the parent: its retry clears Pich
 - Deleting a Nemotron model leaves its compiled copies in the FluidAudio folder, in the parent too.
 - The bilingual notes of the release that ships this step must describe the new look, Settings and "Speech & AI".
 - Pichi's Russian release notes write "Command Mode" while the app says «Режим команд».
+- The probe `history_persistence`, the same in `main`, waits a fixed 100 ms in its scenario of an import that finishes during a clean-up. On a busy Mac that is too short. `2c8d61430` corrected the same wait in the scenario before it.
 
 ## 13. Divergence from the parent
 
@@ -407,9 +412,9 @@ Swift files that exist in the parent, compared with the parent revision of the t
 
 | | Parent files | Files that differ | Lines Pichi adds | Parent lines missing |
 | --- | --- | --- | --- | --- |
-| Sources, `main` at `5f888a39f` (0.7.0) against `39b49777b` | 452 | 313 | 39 049 | 12 641 |
-| Sources, this branch with it against `882cbcae6` | 484 | 330 | 38 510 | 12 209 |
-| Tests, `main` at `5f888a39f` against `39b49777b` | 192 | 100 | 30 213 | 1 324 |
+| Sources, `main` at `6641d642a` against `39b49777b` | 452 | 313 | 39 074 | 12 643 |
+| Sources, this branch with it against `882cbcae6` | 484 | 331 | 38 567 | 12 232 |
+| Tests, `main` at `6641d642a` against `39b49777b` | 192 | 100 | 30 213 | 1 324 |
 | Tests, this branch against `882cbcae6` | 201 | 101 | 29 920 | 1 335 |
 
-The parent changed 259 files in this step (24 thousand lines added, 10 thousand removed) and Pichi's own lines in parent files still became fewer. Of the parent's 33 new Swift source files 14 are identical in Pichi. The others differ by translation, brand or private profiles. The largest differences are in `MeetingRecordingSettings.swift` (Pichi's own groups), `ModelsScreen.swift`, `FluidModelLogo.swift` (typed provider marks), `CleanupModesCard.swift` and `SpeechModelPicker.swift`.
+The parent changed 259 files in this step (24 thousand lines added, 10 thousand removed) and Pichi's own lines in parent files still became fewer. Of the parent's 33 new Swift source files 13 are identical in Pichi. The others differ by translation, brand or private profiles. The largest differences are in `MeetingRecordingSettings.swift` (Pichi's own groups), `ModelsScreen.swift`, `FluidModelLogo.swift` (typed provider marks), `CleanupModesCard.swift` and `SpeechModelPicker.swift`.
