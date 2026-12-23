@@ -68,10 +68,10 @@ extension PichiRussianPagesTests {
         let training = self.session(.init(heardText: "Елкина", correctedText: "Ёлкина"))
         training.beginTraining()
         DictionaryMatcherExperiment.setEnabled(false)
-        XCTAssertEqual(training.variants, ["Елкина"])
+        XCTAssertEqual(training.variants, ["елкина"])
         try await self.checkPage("Correction, teaching by voice", contains: "Записано", width: 460) { self.card(training) }
         try await self.checkPage("Correction, teaching by voice again", contains: "Запишите для проверки", width: 460,
-                                 pressing: "Удалить Елкина") { self.card(training) }
+                                 pressing: "Удалить елкина") { self.card(training) }
         XCTAssertEqual(training.variants, [], "The heard spelling is taken off the list")
     }
 

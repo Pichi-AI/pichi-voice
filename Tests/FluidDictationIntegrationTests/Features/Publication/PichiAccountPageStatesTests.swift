@@ -47,16 +47,16 @@ final class PichiAccountPageStatesTests: XCTestCase {
             defer { host.close() }
 
             // The browser is open. The person thinks better of it.
-            await host.press("Войти")
+            await self.press("Войти", in: host)
             await self.expect("Выполняется вход", in: host)
-            await host.press("Отменить вход")
+            await self.press("Отменить вход", in: host)
             await self.expect("Вход необязателен. Записывать и экспортировать можно без аккаунта.", in: host)
             XCTAssertEqual(account.state, .signedOut)
 
             // The second time they finish. Nobody has given them a workspace yet.
             self.browser.answers = true
             await host.settle(timeout: 5) { account.isSignInAvailable }
-            await host.press("Войти")
+            await self.press("Войти", in: host)
             await self.expect("Мария Ёлкина", in: host)
             await self.expect("Для этого аккаунта нет доступных рабочих пространств. Вы можете продолжать запись на этом устройстве.", in: host)
 
@@ -83,15 +83,25 @@ final class PichiAccountPageStatesTests: XCTestCase {
 
             // The keychain refuses to forget the session, so the page keeps the way out open until it has.
             await self.credentials.refuse(true)
-            await host.press("Выйти")
+            await self.press("Выйти", in: host)
             await self.expect("Не удалось завершить очистку данных аккаунта. Повторите выход, прежде чем войти снова.", in: host)
             await self.expect("Вход пока недоступен. Вы можете продолжать пользоваться приложением на этом устройстве.", in: host)
             await self.credentials.refuse(false)
-            await host.press("Выйти")
+            await self.press("Выйти", in: host)
             await host.settle(timeout: 5) { account.isSignInAvailable }
             XCTAssertTrue(account.isSignInAvailable, "After the clean-up the person can sign in again")
             XCTAssertNil(account.presentationError)
         }
+    }
+
+    /// Presses a button once the page has finished what came before. Until then it is switched off.
+    private func press(_ name: String, in host: PichiMeetingUIHost, line: UInt = #line) async {
+        await host.settle(timeout: 10) {
+            AccessibilityTree.elements(labelled: name, under: host.view).first.flatMap(AccessibilityTree.isEnabled) == true
+        }
+        let button = AccessibilityTree.elements(labelled: name, under: host.view).first
+        XCTAssertEqual(button.flatMap(AccessibilityTree.isEnabled), true, "\(name) can be pressed", line: line)
+        await host.press(name, line: line)
     }
 
     private func expect(_ text: String, in host: PichiMeetingUIHost, file: StaticString = #filePath, line: UInt = #line) async {
