@@ -65,6 +65,8 @@ Commits on the branch, first parent order:
 | `596be3127`, `3cbb54821` | Layout of four places the merge touched, one of them the parent's text again; the common branch at `5e028d769` |
 | `fcac66d11` | The retry of a failed Nemotron load clears only Pichi's own compiled models (section 9) |
 | `710ccb9b7` | Merge of `main` at `5f888a39f` (section 4) |
+| `a1bc17a3e`, `6508fc6c8` | Ten rows on the pictures of the Russian pages; the size of the divergence |
+| `d0619faef` to `9fdfcb7ed` | Corrections after the first tests and pictures of the merged tree (section 5) |
 
 ## 3. Owner decisions
 
@@ -215,7 +217,7 @@ The parent sized its pages for English words, and two of Pichi's cards kept thei
 | Page | Correction |
 | --- | --- |
 | Shortcuts | A field without a shortcut uses its whole width, "Auto-send" stands uncut over its switch, the basic cleanup has a shorter Russian name |
-| Model picker | The provider filter is as wide as its text, like the sort menu beside it |
+| Model picker | The filters beside the title keep their full width once the line fits. The stack shared the room equally between title and filters and cut a Russian caption that had room |
 | Dictionary | The number of words has Russian plural forms. The counts of spoken formatting go below the title where they do not fit beside it |
 | Overlay | The five looks have Russian names |
 | Edit Mode | Shorter Russian invitations |
@@ -308,6 +310,9 @@ Each result belongs to its revision. Builds and tests on the shared Mac go throu
 | `fcac66d11` | Compiled entry names of Nemotron against the library's own code, 30 paths | Equal |
 | `710ccb9b7`, the merge of `main` | Type check of the macOS app, its module and all 366 test files; of the iPhone and iPad app, its module and its tests; setup of all 121 probes; project settings; mobile project; localization (5034 keys, 20 plural entries) | Passed |
 | `710ccb9b7` | L0 | Passed in 160 s |
+| `6508fc6c8` | The 31 test classes that the merge of `main` touches | 9 tests failed in 4 classes, all fitted since: six read or clicked `main`'s old meetings page, three compared the words of the Russian pages. The search for the causes also found the lost default title of section 5 |
+| `9fdfcb7ed` | The 14 classes that these corrections touch, 238 tests | Passed, 4 skipped |
+| `9fdfcb7ed` | Type check of the iPhone and iPad app, its module and its tests; setup of all 121 probes; project settings; mobile project; localization (5039 keys, 20 plural entries) | Passed |
 | Later | L1 XCTest from start to end, iOS and probes | Not run yet |
 
 ## 9. Independent review
@@ -356,6 +361,7 @@ Findings 4, 6 and 9 are worth reporting to the parent: its retry clears Pichi's 
 ## 12. Follow-ups
 
 - Step 3: `d0fe3cc5a` (#1646). It deletes and joins parent tests, so Pichi's adapted tests need a new home first.
+- After it `4bcb3ba29` (#1647), a "Year in Review" in Stats: about 3000 lines of English pages, an invitation by notification and new analytics events. Its words need Russian, its data and invitation the private profile, its events Pichi's upload allowlist.
 - Generated meeting titles on iPhone and iPad are not switched on.
 - Tell the parent about findings 4, 6 and 9 of section 9.
 - Deleting a Nemotron model leaves its compiled copies in the FluidAudio folder, in the parent too.
