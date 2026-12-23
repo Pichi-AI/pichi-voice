@@ -22,6 +22,7 @@ import Foundation
     @Published private(set) var isPrivateDataVisible = true
     private var installed = false
     private var isTerminating = false
+    private var endsWithProcess = false
     private var isBusy: @MainActor () -> Bool = { true }
     private var capturing: @MainActor () -> Bool = { false }
     private var yieldOptionalWork: (@MainActor () async -> Void)?
@@ -61,8 +62,10 @@ import Foundation
                    activate: @escaping @MainActor (PrivateProfileSnapshot) async throws -> Void,
                    conceal: @escaping @MainActor () async throws -> Void = {},
                    didCommit: @escaping @MainActor (PrivateProfileSnapshot) -> Void = { _ in },
-                   yieldOptionalWork: (@MainActor () async -> Void)? = nil) throws {
+                   yieldOptionalWork: (@MainActor () async -> Void)? = nil,
+                   endsWithProcess: Bool = false) throws {
         guard !installed else { throw AccountError.busy }
+        self.endsWithProcess = endsWithProcess
         self.isBusy = isBusy; self.capturing = isCapturing; self.prepareSources = prepare; self.activateSources = activate
         self.concealSources = conceal
         self.didCommitSources = didCommit
@@ -109,6 +112,7 @@ import Foundation
 
     func transition(from: AccountContext?, to: AccountContext?, generation: UUID) async throws {
         guard installed, !isTransitioning else { throw AccountError.busy }
+        if isTerminating, endsWithProcess, to == nil { return await closeForQuit(generation: generation) }
         if let yieldOptionalWork {
             // Background readiness that nobody asked for ends here instead of refusing the change.
             isTransitioning = true
@@ -170,6 +174,16 @@ import Foundation
             if !keepsGuestAccessMarker { try? PrivateProfileStorage.persistAccessMarker(PrivateProfileStorage.current) }
             throw error
         }
+    }
+
+    /// No profile follows a quit, so its readers end with the process instead of being joined one by one.
+    /// Only what writes is finished, and the profile stays readable in memory: a concealed one has no log.
+    private func closeForQuit(generation: UUID) async {
+        isTransitioning = true
+        await saveBeforeAdmissionCloses()
+        PrivateProfileStorage.closeAdmission()
+        try? persistHiddenMarker(generation: generation)
+        await joinPrivateWrites()
     }
 
     /// Edits typed just before the switch belong to the outgoing profile. A cleanup retry after a
