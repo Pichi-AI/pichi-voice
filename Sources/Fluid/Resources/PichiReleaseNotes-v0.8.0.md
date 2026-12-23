@@ -12,10 +12,7 @@ Listen to a recording from any word, correct text where you read it, and let you
 - **Your corrections are remembered.** Correct a word in dictated text, and Pichi Voice saves it to your dictionary, corrects the same word elsewhere in that text and shows what it did. One press takes it back.
 - **AI agents can read your records.** Connect Claude Code, Codex or Claude with one switch in Settings > AI Agents. You choose what they may read: meetings, file transcripts, dictations. They can change nothing.
 - **Search leads to the word.** Open what you found, and the text opens where the words were said, with the words marked.
-- **What you confirm shows at once.** A corrected word, a speaker's name and Undo are on the page the moment you confirm them, also in a meeting of several hours.
-- **Fits a small screen.** The What's new window, the first steps after installation and other windows are never larger than the screen, and their buttons stay in view.
-- **Quits right away.** Pichi Voice no longer keeps you waiting when you quit, and a slow quit no longer ends in a crash report.
-- **Processing on this Mac with a moved home folder.** The on-device model can be turned on when your home folder or the app's folder is kept on another disk.
+- Some bugs were fixed.
 
 ### Install
 
@@ -37,10 +34,7 @@ The app is signed with Developer ID and notarized by Apple. Corresponding source
 - **Исправления запоминаются.** Исправьте слово в продиктованном тексте: Pichi Voice сохранит его в словарь, поправит такие же слова в этом тексте и покажет, что сделано. Отменить можно одним нажатием.
 - **ИИ-агенты читают ваши записи.** Подключите Claude Code, Codex или Claude одним нажатием: «Настройки > ИИ-агенты». Что им читать, решаете вы: встречи, расшифровки файлов, диктовки. Изменить они ничего не могут.
 - **Поиск ведёт к слову.** Откройте найденное, и текст откроется там, где эти слова прозвучали, а сами слова будут отмечены.
-- **Подтверждённое видно сразу.** Исправленное слово, имя говорящего и отмена появляются на странице с нажатия клавиши, даже в многочасовой встрече.
-- **Помещается на небольшой экран.** Окно «Что нового», первые шаги после установки и другие окна не бывают больше экрана, а их кнопки всегда видны.
-- **Закрывается сразу.** Pichi Voice больше не заставляет ждать при выходе, а долгий выход не заканчивается сообщением о сбое.
-- **Обработка на Mac с перенесённой домашней папкой.** Модель на устройстве включается и тогда, когда домашняя папка или папка приложения лежит на другом диске.
+- Исправлены некоторые ошибки.
 
 ### Установка
 
@@ -50,6 +44,6 @@ The app is signed with Developer ID and notarized by Apple. Corresponding source
 
 ---
 
-**Changes / Изменения:** #287, #289, #290
+**Changes / Изменения:** #289, #290
 
 **Source / Исходный код:** [v0.8.0](https://github.com/Pichi-AI/pichi-voice/tree/v0.8.0)

@@ -88,16 +88,20 @@ final class PichiSmallScreenTests: XCTestCase {
                     .frame(maxHeight: .infinity, alignment: .top)
             }
         }
+        final class Mark: NSView {}
         struct Marker: NSViewRepresentable {
-            func makeNSView(context _: Context) -> NSView { NSTextField(labelWithString: "marker") }
+            func makeNSView(context _: Context) -> NSView { Mark() }
             func updateNSView(_: NSView, context _: Context) {}
         }
         let room = Room(), (window, host) = self.window(Page(room: room), size: CGSize(width: 500, height: 420))
         defer { window.close() }
         await self.settle(host)
         let scroll = try XCTUnwrap(self.scrollView(in: host)), long = FileTranscriptScrollView(frame: NSRect(x: 0, y: 0, width: 500, height: 400))
+        let (paper, sheet) = self.window(Color.clear, size: CGSize(width: 500, height: 600))
+        defer { paper.close() }
+        sheet.addSubview(long)
         for view in [scroll, long] { view.scrollerStyle = .legacy }
-        func marker(in view: NSView) -> NSView? { view is NSTextField ? view : view.subviews.lazy.compactMap { marker(in: $0) }.first }
+        func marker(in view: NSView) -> NSView? { view is Mark ? view : view.subviews.lazy.compactMap { marker(in: $0) }.first }
         long.display(entryID: UUID(), text: String(repeating: "Words of a recording that go on. ", count: 60), font: .systemFont(ofSize: 13), color: .black, inset: 16)
         let lines = try XCTUnwrap(long.transcriptView.layoutManager), container = try XCTUnwrap(long.transcriptView.textContainer)
         lines.ensureLayout(for: container)
@@ -105,9 +109,10 @@ final class PichiSmallScreenTests: XCTestCase {
         for (isLow, isBarShown) in [(false, false), (true, true), (false, false)] {
             room.height = isLow ? 360 : 400
             long.frame.size.height = height + (isLow ? -20 : 20)
+            sheet.layoutSubtreeIfNeeded()
             await self.settle(host)
             XCTAssertEqual(scroll.verticalScroller?.isHidden, !isBarShown)
-            XCTAssertEqual(long.verticalScroller?.isHidden, !isBarShown)
+            XCTAssertEqual(long.verticalScroller?.isHidden, !isBarShown, "\(long.frame.height) for \(long.transcriptView.frame.height)")
             let frame = try XCTUnwrap(marker(in: host).map { $0.convert($0.bounds, to: host) })
             XCTAssertEqual([frame.minX, frame.width], [16, 500 - 16 - 20], "low: \(isLow)")
             XCTAssertEqual(container.size.width, 500 - 32, "low: \(isLow)")

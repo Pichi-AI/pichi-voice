@@ -374,15 +374,17 @@ final class PichiHistoryPageTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(host.playerSecond, host.dump()), 5)
     }
 
-    private final class PageWidth: ObservableObject {
-        @Published var value: CGFloat = 700
+    private final class PageSize: ObservableObject {
+        @Published var width: CGFloat = 700
+        @Published var height: CGFloat = 1000
     }
 
-    private struct PageOfWidth: View {
-        @ObservedObject var width: PageWidth
+    private struct SizedPage: View {
+        @ObservedObject var size: PageSize
 
         var body: some View {
-            TranscriptionHistoryView().frame(width: self.width.value).frame(maxWidth: .infinity, alignment: .leading)
+            TranscriptionHistoryView().frame(width: self.size.width, height: self.size.height)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
@@ -403,7 +405,7 @@ final class PichiHistoryPageTests: XCTestCase {
             store.deleteEntry(id: note)
             store.selectedEntryID = previousSelection
         }
-        let width = PageWidth(), host = PichiMeetingUIHost(PageOfWidth(width: width), size: NSSize(width: 1120, height: 1000))
+        let page = PageSize(), host = PichiMeetingUIHost(SizedPage(size: page), size: NSSize(width: 1120, height: 1000))
         defer { host.close() }
         func words() -> DictionarySelectableTextView? {
             host.descendants(DictionarySelectableTextView.self).last { $0.string == spoken && !$0.isSelectable && !$0.isHiddenOrHasHiddenAncestor }
@@ -413,13 +415,18 @@ final class PichiHistoryPageTests: XCTestCase {
             return host.window.convertFromScreen(AccessibilityTree.frame(of: try XCTUnwrap(element, host.dump())))
         }
         await host.settle(timeout: 5) { words()?.sound != nil }
-        var tops = Set<CGFloat>(), shownBars = 0
-        host.showScrollBars()
+        var tops = Set<CGFloat>()
         for value in stride(from: CGFloat(610), through: 1110, by: 25) {
-            width.value = value
+            (page.width, page.height) = (value, 1000)
+            await host.settle(timeout: 0.1)
+            // As low as the note goes without a scroll bar, so that the player brings one.
+            let scroll = try XCTUnwrap(words()?.enclosingScrollView, host.dump())
+            page.height -= scroll.contentView.frame.height - (try XCTUnwrap(scroll.documentView).frame.height) - 10
+            host.showScrollBars()
             await host.settle(timeout: 0.1)
             let text = try XCTUnwrap(words(), host.dump()), place = host.frameInWindow(text)
-            let bar = try XCTUnwrap(text.enclosingScrollView?.verticalScroller), isBarShown = !bar.isHidden
+            let bar = try XCTUnwrap(text.enclosingScrollView?.verticalScroller)
+            XCTAssertTrue(bar.isHidden, "At a width of \(value)")
             tops.insert(place.maxY.rounded())
             host.click(try host.point(of: "today", in: text), throughApplication: true)
             await host.settle(timeout: 5) { host.playerSays("Recording position") }
@@ -428,11 +435,10 @@ final class PichiHistoryPageTests: XCTestCase {
             XCTAssertTrue(host.playerSays("Approximate place"), "\(value)\n\(host.dump())")
             XCTAssertGreaterThan(try frame("Recording position").width, 60, "Room to choose a place at a width of \(value)")
             XCTAssertLessThan(try frame("Close audio player").maxX, value, "At a width of \(value)")
-            if !isBarShown, !bar.isHidden { shownBars += 1 }
+            XCTAssertFalse(bar.isHidden, "The player brings a scroll bar at a width of \(value)")
             try await host.closePlayer()
         }
         XCTAssertGreaterThan(tops.count, 1, "The buttons change their order at some of these widths")
-        XCTAssertGreaterThan(shownBars, 0, "The player brings a scroll bar at some of these widths")
     }
 
     private func quietFile() throws -> URL {
