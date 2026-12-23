@@ -49,8 +49,6 @@ struct DesktopAccountView: View {
             }
 
             self.actions(generation: generation, projectionRevision: projectionRevision)
-                .font(self.theme.typography.bodySmallStrong)
-                .fluidAction()
 
             Text(AppLocalization.text("account.history.local", defaultValue: "Signing in does not upload existing recordings."))
                 .font(self.theme.typography.caption)
@@ -148,18 +146,14 @@ struct DesktopAccountView: View {
                         }
                     }
                 } label: {
-                    HStack {
-                        if let organization = snapshot.organizations.first(where: { $0.id == context.organizationID }),
-                           let workspace = organization.workspaces.first(where: { $0.id == context.workspaceID }) {
-                            Text(verbatim: organization.name + " / " + workspace.name)
-                        } else {
-                            Text(AppLocalization.text("account.workspace.choose", defaultValue: "Choose a workspace"))
-                        }
+                    if let organization = snapshot.organizations.first(where: { $0.id == context.organizationID }),
+                       let workspace = organization.workspaces.first(where: { $0.id == context.workspaceID }) {
+                        Text(verbatim: organization.name + " / " + workspace.name)
+                    } else {
+                        Text(AppLocalization.text("account.workspace.choose", defaultValue: "Choose a workspace"))
                     }
-                    .font(self.theme.typography.body)
-                    .foregroundStyle(self.theme.palette.primaryText)
-                    .fixedSize(horizontal: false, vertical: true)
                 }
+                .fluidDropdownStyle()
                 .disabled(self.isWorking || !self.account.isSignInAvailable)
                 .id(projectionRevision)
                 .accessibilityIdentifier("account.workspace")
@@ -173,6 +167,7 @@ struct DesktopAccountView: View {
             Button(AppLocalization.text("account.action.cancelSignIn", defaultValue: "Cancel sign-in")) {
                 self.cancelSignIn(generation: generation)
             }
+            .fluidAction()
             .disabled(self.isCancelling)
             .accessibilityIdentifier("account.cancel")
         } else if self.account.state == .signedIn || self.account.state == .reauthenticationRequired {
@@ -185,6 +180,7 @@ struct DesktopAccountView: View {
                 Button(AppLocalization.text("account.action.signIn", defaultValue: "Sign in")) {
                     self.perform(.signIn, generation: generation, projectionRevision: projectionRevision)
                 }
+                .fluidAction()
                 .disabled(self.isWorking || !self.account.isSignInAvailable)
                 .accessibilityIdentifier("account.sign-in")
                 if !self.account.isSignInAvailable && !self.isWorking {
@@ -196,6 +192,7 @@ struct DesktopAccountView: View {
                         Button(AppLocalization.text("account.action.signOut", defaultValue: "Sign out")) {
                             self.perform(.signOut, generation: generation, projectionRevision: projectionRevision)
                         }
+                        .fluidAction()
                         .accessibilityIdentifier("account.retry-sign-out")
                     }
                 }
@@ -209,16 +206,19 @@ struct DesktopAccountView: View {
             Button(AppLocalization.text("account.action.reauthenticate", defaultValue: "Sign in again")) {
                 self.perform(.signIn, generation: generation, projectionRevision: projectionRevision)
             }
+            .fluidAction()
             .disabled(self.isWorking || !self.account.isSignInAvailable)
         }
         Button(AppLocalization.text("account.action.switchPerson", defaultValue: "Switch account")) {
             self.perform(.switchPerson, generation: generation, projectionRevision: projectionRevision)
         }
+        .fluidAction()
         .disabled(self.isWorking || !self.account.isSignInAvailable)
         .accessibilityIdentifier("account.switch")
         Button(AppLocalization.text("account.action.signOut", defaultValue: "Sign out")) {
             self.perform(.signOut, generation: generation, projectionRevision: projectionRevision)
         }
+        .fluidAction()
         .disabled(self.isWorking)
         .accessibilityIdentifier("account.sign-out")
     }

@@ -45,7 +45,6 @@ struct BrandSettingsSection: View {
                     HStack(spacing: self.theme.metrics.spacing.sm) { self.logoActions }
                 }
             }
-            .fluidAction()
             .disabled(self.importing)
             if let errorMessage {
                 Text(AppLocalization.text(errorMessage)).fluidText(.label).foregroundStyle(self.theme.palette.warning)
@@ -55,13 +54,13 @@ struct BrandSettingsSection: View {
     }
 
     @ViewBuilder private var fileActions: some View {
-        Button(AppLocalization.text("Import brand"), action: self.importPackage)
-        Button(AppLocalization.text("Export brand"), action: self.exportPackage)
+        Button(AppLocalization.text("Import brand"), action: self.importPackage).fluidAction()
+        Button(AppLocalization.text("Export brand"), action: self.exportPackage).fluidAction()
     }
 
     @ViewBuilder private var logoActions: some View {
-        Button("Import logo", action: self.importLogo)
-        Button("Reset", action: self.reset)
+        Button("Import logo", action: self.importLogo).fluidAction()
+        Button("Reset", action: self.reset).fluidAction()
     }
 
     private func importPackage() {

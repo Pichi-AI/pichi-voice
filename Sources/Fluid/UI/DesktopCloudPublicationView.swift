@@ -50,12 +50,12 @@ private struct DesktopCloudPublicationPanel: View {
                     Button(DesktopCloudPublicationCopy.action(.reconcile)) {
                         self.state.retryProjectionObservation()
                     }
+                    .fluidAction()
                     .disabled(self.state.isWorking)
                     .accessibilityIdentifier("cloud.refresh")
                 }
             }
         }
-        .fluidAction()
         .tint(self.theme.palette.accent)
         .task { await self.state.activateAndStart(.refresh) }
         .onChange(of: self.state.isWorking) { _, value in self.onActivityChanged(value) }
@@ -95,9 +95,11 @@ private struct DesktopCloudPublicationPanel: View {
             if DesktopCloudPublicationPolicy.canUseNetwork(self.publication.snapshot, accountState: self.account.state) {
                 if self.publication.snapshot.availability == .paused {
                     Button(AppLocalization.text("cloud.action.resume", defaultValue: "Resume uploads")) { self.state.start(.resume) }
+                        .fluidAction()
                         .accessibilityIdentifier("cloud.resume")
                 } else {
                     Button(AppLocalization.text("cloud.action.pause", defaultValue: "Pause uploads")) { self.state.start(.pause) }
+                        .fluidAction()
                         .accessibilityIdentifier("cloud.pause")
                 }
             }
@@ -207,6 +209,7 @@ private struct DesktopCloudRecordingPanel: View {
                     Button(DesktopCloudPublicationCopy.action(.reconcile)) {
                         self.state.retryStatusObservation(self.sessionID)
                     }
+                    .fluidAction()
                     .disabled(self.state.isWorking)
                 }
             }
