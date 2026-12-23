@@ -197,6 +197,8 @@ final class WordDictionaryCorrectorTests: XCTestCase {
         XCTAssertEqual(list.corrected("в ai, icloud и webinar"), "в AI, iCloud и вебинар", "The other words stay in use")
         let own = WordDictionaryCorrector(words: [.init(text: "Вебинар", heardAs: ["webinar.ru"]), .init(text: "Митинг", heardAs: ["сайт mymeet.ai"])], before: list)
         XCTAssertEqual(own.corrected("Открой webinar.ru, сайт mymeet.ai и mymeet.ai"), "Открой Вебинар, Митинг и mymeet.ai", "The person decides")
+        let same = WordDictionaryCorrector(words: [.init(text: "Дом.РФ")], before: .init(words: [.init(text: "ДОМ.РФ", heardAs: ["дом рф"])]))
+        XCTAssertEqual(same.corrected("в Дом.РФ и дом.рф"), "в Дом.РФ и Дом.РФ", "Another list does not respell the person's own name")
     }
 
     /// Such a name has its signs already, so only its letters become those of the list, and small ones take no capitals away.
@@ -218,14 +220,19 @@ final class WordDictionaryCorrectorTests: XCTestCase {
         }
     }
 
-    func testAnAddressKeepsItsLetters() {
+    func testAnAddressStaysAsItIs() {
         let corrector = WordDictionaryCorrector(words: [
             .init(text: "HR"), .init(text: "Ozon"), .init(text: "Mail.ru"), .init(text: "Booking.com", heardAs: ["booking", "букинг"]),
+            .init(text: ".NET", heardAs: ["net"]), .init(text: "«Дом.РФ»", heardAs: ["дом рф"]),
         ])
-        for address in ["hr@mail.ru", "https://ozon.ru/hr", "(www.ozon.ru)", "https://booking.com/hotel", "info@booking.com", "@ozon"] {
+        let long = "https://shop.example/" + String(repeating: "catalog/", count: 20) + "ozon"
+        for address in [
+            "hr@mail.ru", "https://ozon.ru/hr", "(www.ozon.ru)", "https://booking.com/hotel", "info@booking.com", "@ozon", "hr@asp.net", "https://net.ru", "www.дом.рф", long,
+        ] {
             XCTAssertEqual(corrector.corrected("Смотри \(address), hr"), "Смотри \(address), HR")
         }
-        XCTAssertEqual(corrector.corrected("ozon, mail.ru и www.букинг"), "Ozon, Mail.ru и www.Booking.com", "Everything else is written as listed")
+        XCTAssertEqual(corrector.corrected("ozon, mail.ru и www.букинг"), "Ozon, Mail.ru и www.Booking.com", "Another word is written as listed")
+        XCTAssertEqual(corrector.corrected("net, дом.рф"), ".NET, «Дом.РФ»")
     }
 
     func testAWordThatStandsThereWithItsSignIsNoSuggestion() {

@@ -75,7 +75,7 @@ nonisolated struct WordDictionaryCorrector: Sendable {
             let range = tokens[position].range.lowerBound..<tokens[position + found.count - 1].range.upperBound
             let place = Correction(range: range, text: found.text, in: text[end...]).range
             let correction = Correction(range: place, text: Self.capitalized(found.text, like: text[place]), word: found.word)
-            if !correction.isMade(in: text), !Self.isOnlyRespelledAddress(correction, in: text) { corrections.append(correction) }
+            if !correction.isMade(in: text), !Self.isAddress(correction, in: text) { corrections.append(correction) }
             end = correction.range.upperBound
             position = tokens[position...].firstIndex { $0.range.lowerBound >= end } ?? tokens.count
         }
@@ -201,7 +201,8 @@ nonisolated struct WordDictionaryCorrector: Sendable {
         }
         let heard = tokens[position]
         for (count, phrase) in phrases.enumerated().reversed() {
-            if let word = self.word(heardAs: phrase), count > 0 || word != heard.name?.word { return (self.words[word].text, word, count + 1) }
+            // The person's own "Дом.РФ" is no mishearing of a "ДОМ.РФ" that another list holds.
+            if let word = self.word(heardAs: phrase), count > 0 || word < heard.name?.word ?? .max { return (self.words[word].text, word, count + 1) }
         }
         if let name = heard.name { return (name.text, name.word, 1) }
         // "0 паза" may be "Нольпаза", but not in "12,0 паза".
@@ -338,10 +339,11 @@ nonisolated struct WordDictionaryCorrector: Sendable {
 
     private static func isLink(_ gap: Substring, _ links: String) -> Bool { gap.count == 1 && links.contains(gap[gap.startIndex]) }
 
-    /// An address keeps its small letters: "hr@mail.ru" names no "HR" and "https://ozon.ru" no "Ozon".
-    private static func isOnlyRespelledAddress(_ correction: Correction, in text: String) -> Bool {
-        let place = correction.range, before = text[..<place.lowerBound].suffix(60), after = text[place.upperBound...].prefix(60)
-        guard WordDictionaryIndex.folded(text[place]) == WordDictionaryIndex.folded(correction.text) else { return false }
+    /// Whether only the letter case or the signs of an address would change: "hr@mail.ru" names no "HR", "https://asp.net" no ".NET".
+    private static func isAddress(_ correction: Correction, in text: String) -> Bool {
+        func letters(_ text: some StringProtocol) -> String { WordDictionaryIndex.folded(text).filter { $0.isLetter || $0.isNumber } }
+        let place = correction.range, before = text[..<place.lowerBound].suffix(500), after = text[place.upperBound...].prefix(500)
+        guard letters(text[place]) == letters(correction.text) else { return false }
         let beside = (before[(before.lastIndex(where: \.isWhitespace) ?? before.startIndex)...] + after.prefix { !$0.isWhitespace }).lowercased()
         return ["@", "://", "www."].contains(where: beside.contains)
     }

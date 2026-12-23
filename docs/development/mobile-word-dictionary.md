@@ -59,8 +59,8 @@ and signs belong to the place, a quote or a bracket only together with its pair,
 
 A listed name with signs between its parts is one word: `mymeet.ai` holds no AI, and `и Cloud.ru` no iCloud. Where it stands in
 the text, its letters become those of the list (`booking.COM`, Booking.com), but the quotes of a listed `«Дом.РФ»` are not
-added unless the list says that it is heard without them. An address keeps its letters: `hr@mail.ru` names no HR and
-`www.ozon.ru` no Ozon.
+added unless the list says that it is heard without them. An address takes neither the letter case nor the signs of a listed
+word: `hr@mail.ru` and `www.ozon.ru` stay, though HR and Ozon are listed.
 
 Recognition writes some names in digits and letters of its own choice:
 
