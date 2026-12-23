@@ -4,7 +4,7 @@
 
 The four parent commits after `882cbcae6` are merged with their history: dead code out (`d0fe3cc5a`, parent 1646), Year in Review in Stats (`4bcb3ba29`, parent 1647), one set of shared buttons and controls (`9cfed1e0c`, parent 1656) and version 1.6.16 with a safer Spoken Send (`683edfa3e`, parent 1659). They are the last commits of the parent at the time of this step. The branch stands on [step 2](upstream-sync-882cbcae6.md) and contains Pichi's `main` with 0.7.1. Nothing was carried over by hand, so the next merge starts from `683edfa3e`.
 
-The branch is local, and step 2 is on its way to `main` as its own pull request. Section 8 lists the checks and their revisions, section 10 what is not verified, section 11 what the owner has to decide.
+Steps 2 and 3 go to `main` together in pull request 294, which replaces the one of step 2 alone, and ship as 0.9.0. The branch contains `main` with 0.8.0. Section 8 lists the checks and their revisions, section 10 what is not verified, section 11 what the owner has to decide.
 
 Steps 2 and 3 belong in one release: step 2 brings the parent's new look and step 3 finishes it on every page, so the owner looks at the new look once.
 
@@ -41,11 +41,16 @@ Steps 2 and 3 belong in one release: step 2 brings the parent's new look and ste
 | `32108abfa`, `0d1d34b0b` | Tests of the account page and of the correction window |
 | `d4e7444b2` | The window that shares a slide of the year speaks the interface language |
 | `35299f367`, `e5d25a2fc`, `3cd264414`, `3f1e464a7` | Pages open with less work: a dictionary row with one spelling is drawn once, and answers that have not changed no longer redraw the pages behind the open one |
-| `aa5022270` | A finished row of the meeting list says again how long the meeting was and how many people spoke. A commit of its own, so it can be taken back alone (section 11) |
+| `aa5022270` | A finished row of the meeting list says again how long the meeting was and how many people spoke. A commit of its own; the owner accepted it (section 3) |
+| `9804f8603`, `2f8bd356d` | `main` with 0.8.0 and the last corrections of that release (section 4) |
+| the commit "Align the texts and buttons of the Home page" | The symbols of the setup steps take one column, so their texts start on one line; the quiet buttons of Home stand on the page's edge with their text |
+| the commit "Add the release text of 0.9.0" | The notes in both languages with the picture of the new look |
 
 ## 3. Owner decisions
 
 The owner asked on 2026-12-23 to prepare the newest parent commits "for merging, consolidation and harmonisation by the same rules" as the steps before: a real merge of the history, the parent's code where it now does what ours did, no Pichi feature lost, quality before the date.
+
+On the same day the owner saw pictures of every page before and after and accepted the new look, with the length and the number of speakers in the rows of the meeting list. The steps of "Finish setup" on Home had to start on one line.
 
 ## 4. Conflicts
 
@@ -68,6 +73,8 @@ Rule: the parent's look and structure, Pichi's words, privacy and behaviour.
 | Choice of a model (`683edfa3e`) | The parent's badges and its note about models left out of the list. The note is a whole sentence of the interface language, not English parts put together |
 | What's new (`683edfa3e`) | The parent's cards scroll in a low window. The text of the cards comes from Pichi's bundled notes |
 | `project.pbxproj` (`683edfa3e`) | The parent changed only its version. The automatic merge put the parent's version, bundle identifiers and product names beside Pichi's without a conflict, so the file was put back as Pichi had it |
+| 0.8.0 (`9804f8603`) | Thirty files. The page of the new look with the behaviour of the release: correction in place, sound from a word, one scroll of all transcripts, small screens. The page of AI agents is built of the shared rows, buttons and switches |
+| The last corrections of 0.8.0 (`2f8bd356d`) | Four files. A running summary no longer holds the meeting page, so the back bar is always open and every section can be read. The notice about a meeting without speakers uses the shared button; the note about extended processing names the page "Speech & AI" |
 | `main` at `b9421a762` | `docs/product/privacy.md` (both texts), and the probe of the correction timing: the parent removed it, 0.7.1 gave it a check of Pichi's own rule, so it stays as a Pichi probe |
 
 ## 5. Parent changes and Pichi behaviour
@@ -242,14 +249,11 @@ One independent reader, another model that had not worked on the merge, read the
 | Two parent test files differ (section 7) | Approve; each names a rule of Pichi: the history of one profile, Pichi's own release notes |
 | Year in Review is open from 15 December to 14 January, so it appears with the first release of this step if that comes in season. Ten counts about it join the detailed analytics report | Take it as the parent has it; the detailed report has its own switch |
 | "Save complete dictation audio with accepted corrections" is off by default, and its switch has not been on any page since PR 183. The parent has removed that page. The setting, its archive and their tests are still there | Decide apart from this step: a switch in Settings, Experimental, or the archive goes |
-| A finished row of the meeting list keeps its length and its number of speakers, which FluidVoice 1.6.14 left out | Keep them. A list exactly as in FluidVoice needs only the commit that brought these two lines taken back |
 | The open questions of [step 2](upstream-sync-882cbcae6.md) | Unchanged |
 
 ## 12. Follow-ups
 
 - The parent's rule that moves a word by spelling and pauses could help as a reading rule on top of Pichi's evidence of who was heard. It needs a measurement on the recordings whose speakers a person has marked.
-- The notes of the release that ships steps 2 and 3 describe the new look, Settings, "Speech & AI" and Year in Review once.
-- Work on corrections after a dictation goes on in another branch that changes the same correction window: it has to take the shared buttons, the options screen and the restarted countdown of this step.
 - The parent's test `testDisablingFluidMeetDuringModelPreparationDoesNotStartCapture` fails when a test with a real speech model ran before it in the same process. The gate runs those tests apart.
 - The samples of the window "What Fluid Intelligence can do" and of the practice step of the setup are English in the Russian interface, as they were before this step.
 - Interface tests of other branches that press the old meeting header, the segmented word priority or the old provider rows need the names of the new controls.

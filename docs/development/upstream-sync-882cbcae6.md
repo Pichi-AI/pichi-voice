@@ -462,7 +462,7 @@ Findings 4, 6, 9, 10 and 13 are worth reporting to the parent: its retry clears 
 
 | Question | Recommendation |
 | --- | --- |
-| The new look | See it in a test build before the release |
+| The new look | Accepted by the owner on 2026-12-23 from pictures of every page; a signed build on the owner's Mac comes before the release |
 | Analytics (#1639): a person who had turned detailed analytics off will also stop sending the daily activity, error and crash reports, because one switch became two and both take the old answer. The page about privacy promised so far that these reports stay on. A person who never answered keeps both on, as before | Accept, off then means off. The other way is to leave the daily switch on for them, one condition in `AnalyticsIdentityStore`. The charts of active profiles move from `daily_summary` to `active_user`, whose random ID is a new one (`analytics.md` describes the counting across the update) |
 | The casual style drops the final full stop in Telegram, WhatsApp, Messages and Discord when on-device cleanup is on | Accept as the parent's default, or set the built-in "Personal" style to a neutral tone for Pichi |
 | Should the default meeting summary read the meeting notes? Today only templates and the person's own prompt do | Separate product change |
