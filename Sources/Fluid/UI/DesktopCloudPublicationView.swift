@@ -315,7 +315,8 @@ private struct DesktopCloudAssessmentSheet: View {
         .font(self.theme.typography.bodySmall)
         .foregroundStyle(self.theme.palette.primaryText)
         .padding()
-        .frame(minWidth: 420, idealWidth: 560, maxWidth: 640, minHeight: 300, idealHeight: 520, maxHeight: 680)
+        .frame(minWidth: 420, idealWidth: 560, maxWidth: 640)
+        .pichiSheetHeight(min: 300, ideal: 520, max: 680)
         .onDisappear { self.state.dismissAssessment(epoch: self.session.id) }
         .accessibilityIdentifier("cloud.assessment.sheet")
     }

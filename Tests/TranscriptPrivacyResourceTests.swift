@@ -1,6 +1,11 @@
 import Foundation
 import PichiTextPrivacy
 
+// The link error of the shared model folder check speaks in the app's name; this harness has no brand.
+nonisolated enum AppBrand {
+    static func format(_ source: String, _ arguments: CVarArg...) -> String { String(format: source, arguments: arguments) }
+}
+
 @main
 struct TranscriptPrivacyResourceTests {
     static func main() async throws {

@@ -4450,6 +4450,7 @@ final class ASRService: ObservableObject {
                     channels: 1
                 )
             }
+            self.lastCompletedAudioSnapshot?.wordTimes = TranscriptWordTimes.stored(for: outputText, heard: result.heard())
 
             if !isolatedDictionaryCapture, capturedPCM.count <= 16_000 * 120,
                self.admittedTranscription.map({ PrivateProfileStorage.isReadable($0.profile) }) != false {

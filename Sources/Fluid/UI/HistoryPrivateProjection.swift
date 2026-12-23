@@ -18,7 +18,10 @@ final class HistoryPrivateProjection: ObservableObject, PrivateProfileTransition
     @Published var showClearConfirmation = false
     @Published var showReportConfirmation = false
     @Published var selectedReportEntry: TranscriptionHistoryEntry?
-    @Published var audioEntryID: UUID?
+    /// The entry whose player is open. Whatever closes the player ends its sound at once.
+    @Published var audioEntryID: UUID? {
+        didSet { if self.audioEntryID == nil { self.playback.stop() } }
+    }
     @Published var copiedEntryID: UUID?
     @Published var availableAudioFiles: Set<String> = []
     @Published var audioAvailabilityRevision = UUID()
@@ -31,6 +34,7 @@ final class HistoryPrivateProjection: ObservableObject, PrivateProfileTransition
     @Published var errorMessage: String?
 
     let audioStore: DictationAudioHistoryStore
+    let playback = HistoryInlineAudioPlayback()
     var exportPanel: NSSavePanel?
     private let profile: PrivateProfileSnapshot
     private let historyStore: TranscriptionHistoryStore
@@ -103,6 +107,12 @@ final class HistoryPrivateProjection: ObservableObject, PrivateProfileTransition
                 self.audioEntryID = nil
             }
         }
+    }
+
+    func openAudio(_ entry: TranscriptionHistoryEntry) {
+        guard self.isVisible else { return }
+        self.playback.start(entry: entry)
+        self.audioEntryID = entry.id
     }
 
     func showCopyFeedback(entryID: UUID) {

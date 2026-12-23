@@ -1368,6 +1368,8 @@ struct SettingsView: View {
                 }
                 .shownInSettingsSection(.overlay, selectedSection: self.selectedSection)
 
+                AgentAccessSettings().shownInSettingsSection(.agents, selectedSection: self.selectedSection)
+
                 // Backup & Restore Card
                 self.settingsSection {
                     self.backupUtilityRow()
@@ -1505,7 +1507,8 @@ struct SettingsView: View {
         }
         .sheet(isPresented: self.$showAnalyticsPrivacy) {
             AnalyticsPrivacyView()
-                .frame(minWidth: 520, minHeight: 520)
+                .frame(minWidth: 520)
+                .pichiSheetHeight(min: 520)
                 .appTheme(self.theme)
         }
         .sheet(isPresented: self.detailedAnalyticsConfirmationBinding) {
@@ -1914,6 +1917,8 @@ struct SettingsView: View {
                 .fluidOutlinedButton()
                 .controlSize(.regular)
             }
+            // In a narrow window the description wraps, not the words on the buttons.
+            .fixedSize()
         }
     }
 
@@ -2686,7 +2691,7 @@ private extension SettingsView {
             await self.prepareAudioSettings()
         case .dictation:
             await self.refreshAudioHistoryUsageInBackground()
-        case .fluidMeet, .dictationFormatting, .shortcuts, .notifications, .overlay, .dataAndDiagnostics, .experimental:
+        case .fluidMeet, .dictationFormatting, .shortcuts, .notifications, .overlay, .agents, .dataAndDiagnostics, .experimental:
             break
         }
     }

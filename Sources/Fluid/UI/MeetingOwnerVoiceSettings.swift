@@ -208,6 +208,9 @@ final class MeetingOwnerVoiceEnrollmentModel: ObservableObject, PrivateProfileTr
         let preferredMicrophoneUID = SettingsStore.shared.meetingRecordingDefaults.microphoneCoreAudioUID
         self.error = nil; self.draft = nil; self.seconds = 0; self.stopRequested = false; self.savesWhenChecked = true
         self.phase = .preparing
+        #if os(macOS)
+        MicrophoneUse.shared.follow(self)
+        #endif
         self.operation = Task {
             var lease: MeetingAudioActivityLease?
             var modelOperation: UUID?

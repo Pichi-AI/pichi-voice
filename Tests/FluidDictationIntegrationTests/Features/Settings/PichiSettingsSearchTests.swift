@@ -36,12 +36,14 @@ final class PichiSettingsSearchTests: XCTestCase {
             XCTAssertEqual(self.first("brand package"), .appearance)
             XCTAssertEqual(self.first("meeting overlay"), .meetingOverlay)
             XCTAssertEqual(self.first("animate overlay closing"), .overlayClosingAnimation)
+            for query in ["ai agents", "mcp", "claude", "codex"] { XCTAssertEqual(self.first(query), .agents, query) }
         }
         self.withLanguage(.russian) {
             XCTAssertEqual(self.first("язык интерфейса"), .interfaceLanguage)
             XCTAssertEqual(self.first("оформление"), .appearance)
             XCTAssertEqual(self.first("индикатор встречи"), .meetingOverlay)
             XCTAssertEqual(self.first("анимация закрытия индикатора"), .overlayClosingAnimation)
+            for query in ["ии-агенты", "агент", "mcp"] { XCTAssertEqual(self.first(query), .agents, query) }
         }
     }
 
@@ -51,6 +53,7 @@ final class PichiSettingsSearchTests: XCTestCase {
         XCTAssertEqual(SettingsSearchTarget.appearance.section, .general)
         XCTAssertEqual(SettingsSearchTarget.meetingOverlay.section, .overlay)
         XCTAssertEqual(SettingsSearchTarget.overlayClosingAnimation.section, .experimental)
+        XCTAssertEqual(SettingsSearchTarget.agents.section, .agents)
     }
 
     /// These rows appear on the Dictation page only with Accessibility access.

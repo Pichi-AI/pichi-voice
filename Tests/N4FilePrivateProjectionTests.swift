@@ -44,11 +44,17 @@ nonisolated enum AppSearchHit { enum Target: Hashable { case synthetic } }
 nonisolated struct FileTranscriptionEntry {
     let id = UUID()
     var displayTitle = "Synthetic ёж"
+    var sourceBookmark: Data?
     func toTranscriptionResult() -> SyntheticResult { SyntheticResult() }
 }
 nonisolated struct SyntheticResult {
     var textExportData: Data { Data("Synthetic ёж\n42".utf8) }
     func jsonExportData() throws -> Data { Data(#"{"text":"Synthetic ёж"}"#.utf8) }
+}
+@MainActor final class HistoryInlineAudioPlayback {
+    private(set) var file: (@Sendable () -> URL?)?
+    func start(_ file: @escaping @Sendable () -> URL?) { self.file = file }
+    func stop() { self.file = nil }
 }
 @MainActor final class DebugLogger {
     static let shared = DebugLogger()
@@ -178,6 +184,38 @@ nonisolated final class DelayedDrop: @unchecked Sendable {
         let closed = FileTranscriptionPrivateProjection(clearReveal: {})
         check(!closed.isCurrent, "Closed admission rejects new UI work")
         PrivateProfileStorage.select(active)
+
+        // The file of an open transcript is found again, also under another name, and goes silent with its page.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let recording = folder.appendingPathComponent("synthetic.wav"), moved = folder.appendingPathComponent("synthetic ёж.wav")
+        try Data("RIFF".utf8).write(to: recording)
+        let page = FileTranscriptionPrivateProjection(clearReveal: {})
+        let transcript = FileTranscriptionEntry(sourceBookmark: try recording.bookmarkData(includingResourceValuesForKeys: [.fileSizeKey]))
+        page.openSource()
+        check(page.audioEntryID == nil && page.playback.file == nil, "Without an open transcript nothing plays")
+        page.findSource(of: transcript)
+        while !page.canPlaySource { await Task.yield() }
+        try FileManager.default.moveItem(at: recording, to: moved)
+        page.openSource()
+        check(page.audioEntryID == transcript.id, "The player belongs to the open transcript")
+        check(page.playback.file?()?.lastPathComponent == moved.lastPathComponent, "A file its owner has renamed since is still played")
+        page.findSource(of: .init())
+        check(page.audioEntryID == nil && page.playback.file == nil && !page.canPlaySource, "A transcript without a file closes the player")
+        page.findSource(of: transcript)
+        while !page.canPlaySource { await Task.yield() }
+        page.openSource()
+        page.conceal()
+        check(page.audioEntryID == nil && page.playback.file == nil && !page.canPlaySource, "Concealment silences the file and forgets it")
+        try FileManager.default.removeItem(at: moved)
+        let later = FileTranscriptionPrivateProjection(clearReveal: {})
+        later.findSource(of: transcript)
+        try await later.prepareForPrivateProfileTransition()
+        let another = FileTranscriptionPrivateProjection(clearReveal: {})
+        another.findSource(of: transcript)
+        for _ in 0..<200 where !another.canPlaySource { try await Task.sleep(for: .milliseconds(1)) }
+        check(!later.canPlaySource && !another.canPlaySource, "A deleted file is not offered for playing")
 
         let delayed = DelayedDrop()
         let provider = NSItemProvider()

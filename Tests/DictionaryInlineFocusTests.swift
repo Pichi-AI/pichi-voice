@@ -47,13 +47,18 @@ private struct InlineFocusHost: View {
         let glyphs = view.layoutManager!.glyphRange(forCharacterRange: last, actualCharacterRange: nil)
         let box = view.layoutManager!.boundingRect(forGlyphRange: glyphs, in: view.textContainer!)
         let point = view.convert(NSPoint(x: box.midX, y: box.midY), to: nil)
-        let down = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 1,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-        let up = NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [], timestamp: 1.01,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0)!
-        view.mouseDown(with: down)
+        func mouse(_ type: NSEvent.EventType, _ point: NSPoint, _ number: Int, clicks: Int = 1) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 1 + Double(number) / 100,
+                windowNumber: window.windowNumber, context: nil, eventNumber: number, clickCount: clicks,
+                pressure: type == .leftMouseUp ? 0 : 1)!
+        }
+        view.mouseDown(with: mouse(.leftMouseDown, point, 1))
         precondition(!view.isSelectable && view.selectedRange().length == 0, "Source fragments do not use native text selection")
-        view.mouseUp(with: up)
+        view.mouseUp(with: mouse(.leftMouseUp, point, 2))
+        pump()
+        precondition(view.inlineEditor == nil, "One click is for listening and opens no editor")
+        view.mouseDown(with: mouse(.leftMouseDown, point, 3, clicks: 2))
+        view.mouseUp(with: mouse(.leftMouseUp, point, 4, clicks: 2))
         pump() // Includes the real SwiftUI update caused by onBeginEdit.
         guard let field = view.inlineEditor else { preconditionFailure("Editor survives SwiftUI state update") }
         precondition(window.firstResponder === field || window.firstResponder === field.currentEditor(),
@@ -82,11 +87,6 @@ private struct InlineFocusHost: View {
         let endBox = view.layoutManager!.boundingRect(forGlyphRange: lastGlyphs, in: view.textContainer!)
         let dragStart = view.convert(NSPoint(x: startBox.minX + 0.1, y: startBox.midY), to: nil)
         let dragEnd = view.convert(NSPoint(x: endBox.maxX - 0.1, y: endBox.midY), to: nil)
-        func mouse(_ type: NSEvent.EventType, _ point: NSPoint, _ number: Int) -> NSEvent {
-            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 2 + Double(number) / 100,
-                windowNumber: window.windowNumber, context: nil, eventNumber: number, clickCount: 1,
-                pressure: type == .leftMouseUp ? 0 : 1)!
-        }
         view.setSelectedRange(NSRange(location: 0, length: 0))
         view.mouseDown(with: mouse(.leftMouseDown, dragStart, 10))
         view.mouseDragged(with: mouse(.leftMouseDragged, dragEnd, 11))
@@ -116,10 +116,10 @@ private struct InlineFocusHost: View {
             forCharacterRange: groupEnd, actualCharacterRange: nil), in: view.textContainer!)
         let groupPoint = view.convert(NSPoint(x: groupBox.midX, y: groupBox.midY), to: nil)
         view.setSelectedRange(NSRange(location: 0, length: 0))
-        view.mouseDown(with: mouse(.leftMouseDown, groupPoint, 21))
-        view.mouseUp(with: mouse(.leftMouseUp, groupPoint, 22)); pump()
+        view.mouseDown(with: mouse(.leftMouseDown, groupPoint, 21, clicks: 2))
+        view.mouseUp(with: mouse(.leftMouseUp, groupPoint, 22, clicks: 2)); pump()
         precondition(view.inlineEdit?.range == phrase && view.inlineEditor?.stringValue == "Pech AI",
-            "Clicking the second word of a saved fragment edits its complete range, including the space")
+            "Double-clicking the second word of a saved fragment edits its complete range, including the space")
         view.cancelInlineEdit(); pump()
         precondition(view.beginInlineEdit(range: last)); pump()
         var confirmations: [NSRange] = []
@@ -166,13 +166,13 @@ private struct InlineFocusHost: View {
         view.mouseUp(with: mouse(.leftMouseUp, extendStart, 52)); pump()
         precondition(view.inlineEditor?.stringValue == "Pech AI и", "Reverse drag snaps to the same whole saved fragment and neighbor")
         view.cancelInlineEdit(); pump()
-        view.mouseDown(with: mouse(.leftMouseDown, extendStart, 60))
+        view.mouseDown(with: mouse(.leftMouseDown, extendStart, 60, clicks: 2))
         view.configureInlineEditing(enabled: true, identity: "different-record-same-text", accentColor: .systemPurple,
                                     backgroundColor: .white, textColor: .black)
-        view.mouseUp(with: mouse(.leftMouseUp, extendStart, 61)); pump()
+        view.mouseUp(with: mouse(.leftMouseUp, extendStart, 61, clicks: 2)); pump()
         precondition(view.inlineEditor == nil, "A record switch during dragging cancels the old gesture even when text matches")
-        view.mouseDown(with: mouse(.leftMouseDown, extendStart, 70))
-        view.mouseUp(with: mouse(.leftMouseUp, extendStart, 71))
+        view.mouseDown(with: mouse(.leftMouseDown, extendStart, 70, clicks: 2))
+        view.mouseUp(with: mouse(.leftMouseUp, extendStart, 71, clicks: 2))
         view.updateDisplayedText(NSAttributedString(string: source, attributes: [.font: NSFont.systemFont(ofSize: 16)]), fragments: [])
         pump()
         precondition(view.inlineEditor == nil, "Changed fragment boundaries invalidate the queued mouse-up edit")

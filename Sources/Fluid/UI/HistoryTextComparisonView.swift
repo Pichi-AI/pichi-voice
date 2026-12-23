@@ -5,6 +5,8 @@ struct HistoryTextComparisonView: View {
     @Environment(\.theme) private var theme
     let entry: TranscriptionHistoryEntry
     let copy: (String) -> Void
+    /// The recording behind either text, nil when there is none.
+    var sound: (String) -> TranscriptSound? = { _ in nil }
     var historyStore: TranscriptionHistoryStore? = nil
     var rejectionService: DictionaryRejectionService? = nil
     @State private var showChanges = true
@@ -206,13 +208,11 @@ struct HistoryTextComparisonView: View {
         var view = DictionarySelectableTranscript(text: self.attributedText(content, isOriginal: isOriginal)) { range in
             self.correctionSelection = DictionaryHistoryWordSelection(
                 entryID: self.entry.id, sourceText: content, range: range, isOriginal: isOriginal)
-        }
+        }.themed(self.theme)
         view.inlineEditingEnabled = isOriginal
         view.fragmentRanges = isOriginal ? self.entry.sourceFragments.map(\.range) : []
         view.interactionIdentity = "\(self.entry.id):\(self.interactionEpoch)"
-        view.accentColor = NSColor(self.theme.palette.accent)
-        view.editorBackgroundColor = NSColor(self.theme.palette.cardBackground)
-        view.editorTextColor = NSColor(self.theme.palette.primaryText)
+        view.sound = self.sound(content)
         view.onEndEdit = { self.activeInlineCorrection = nil }
         if isOriginal {
             view.onBeginEdit = { range in self.beginInlineCorrection(range: range, source: content) }
@@ -224,18 +224,9 @@ struct HistoryTextComparisonView: View {
 
     @ViewBuilder private var inlineStatus: some View {
         if let error = self.inlineError {
-            Text(AppLocalization.text(error)).font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
+            TranscriptCorrectionStatusLine(error: AppLocalization.text(error)) {}
         } else if self.savedInlineCorrection?.entryID == self.entry.id {
-            HStack(spacing: 8) {
-                Label(AppLocalization.text(self.isPreparingPronunciation ? "Preparing pronunciation sample…" : "Correction saved"), systemImage: "checkmark.circle")
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                Spacer(minLength: 8)
-                Button("Record pronunciation", action: self.openSavedInlinePronunciation)
-                    .buttonStyle(.borderless)
-                    .disabled(self.isPreparingPronunciation)
-            }
-            .font(self.theme.typography.caption)
+            TranscriptCorrectionStatusLine(error: nil, isPreparing: self.isPreparingPronunciation, record: self.openSavedInlinePronunciation)
         }
     }
 
@@ -402,22 +393,11 @@ struct HistoryTextComparisonView: View {
         let protected = history.entries.first(where: { $0.id == self.entry.id })?.currentDictionaryReplacements.map(\.range) ?? []
         guard let context = self.activeInlineCorrection,
               context.entryID == self.entry.id, context.edit.range == range,
-              let singleEditText = context.edit.replacing(with: replacement),
-              let plan = DictionaryCorrectionReplacementPlan(sourceText: context.edit.sourceText, range: range, replacement: replacement, protectedRanges: protected)
+              let correction = DictionaryInlineCorrection(edit: context.edit, replacement: replacement,
+                                                          canonicalTerms: context.canonicalTerms, protectedRanges: protected)
         else { return false }
-        // Detect only the explicit edit. Propagated repetitions are not separate
-        // user edits and must not turn one correction into an ambiguous diff.
-        let detected = AutomaticDictionaryCorrectionDetector.candidate(
-            before: context.edit.sourceText, after: singleEditText,
-            insertedRange: NSRange(location: 0, length: (context.edit.sourceText as NSString).length),
-            knownCanonicalTerms: context.canonicalTerms
-        )
-        let explicit = self.explicitInlineCandidate(context: context, replacement: replacement)
-        let selectedPhrase = DictionaryInlineTextEdit.wordRanges(in: context.edit.heardText).count > 1 ||
-            DictionaryInlineTextEdit.wordRanges(in: replacement).count > 1
-        let proposed = selectedPhrase ? explicit : (detected ?? explicit)
-        let candidate = AutomaticDictionaryCorrectionDetector.confirmedCandidate(proposed, in: plan) ??
-            AutomaticDictionaryCorrectionDetector.confirmedCandidate(explicit, in: plan)
+        let plan = correction.plan
+        let candidate = correction.candidate
         let rejected = history.entries.first(where: { $0.id == context.entryID })?.rejectedDictionaryReplacement(at: range, replacement: replacement)
         guard history.applyWordCorrection(
             entryID: context.entryID, expectedText: context.edit.sourceText,
@@ -456,16 +436,6 @@ struct HistoryTextComparisonView: View {
         return true
     }
 
-    private func explicitInlineCandidate(context: InlineCorrection, replacement: String) -> AutomaticDictionaryCorrectionCandidate? {
-        guard let heard = DictionaryCorrectionEditPolicy.acousticSpelling(context.edit.heardText),
-              DictionaryCorrectionEditPolicy.isTerm(replacement),
-              replacement != context.edit.heardText || DictionaryInlineTextEdit.wordRanges(in: replacement).count > 1 else { return nil }
-        return AutomaticDictionaryCorrectionCandidate(
-            heardText: heard, correctedText: replacement,
-            sourceUTF16Range: context.edit.range
-        )
-    }
-
     /// Confirming a previously corrected group can teach its retained audio
     /// without rewriting the history entry or inventing another text edit.
     private func confirmInlinePronunciation(range: NSRange) {
@@ -475,7 +445,7 @@ struct HistoryTextComparisonView: View {
               current.sourceTranscriptText == context.edit.sourceText,
               current.sourceFragments.contains(where: { $0.range == range }),
               let selection = DictionaryHistoryWordSelection(entryID: context.entryID, sourceText: context.edit.sourceText, range: range, isOriginal: true),
-              let candidate = self.explicitInlineCandidate(context: context, replacement: context.edit.heardText) else { return }
+              let candidate = DictionaryInlineCorrection.explicitCandidate(for: context.edit, replacement: context.edit.heardText) else { return }
         HistoryDictionaryAudioLearningService.shared.enqueueInline(candidate: candidate, selection: selection, expectedText: current.sourceTranscriptText)
     }
 

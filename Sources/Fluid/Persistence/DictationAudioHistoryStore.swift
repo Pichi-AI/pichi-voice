@@ -4,6 +4,8 @@ nonisolated struct DictationAudioSnapshot {
     let samples: [Float]
     let sampleRate: Int
     let channels: Int
+    /// `TranscriptWordTimes` of the text the model heard here.
+    var wordTimes: String? = nil
 
     var durationMilliseconds: Int {
         guard self.sampleRate > 0, self.channels > 0 else { return 0 }
@@ -19,6 +21,8 @@ nonisolated struct DictationAudioMetadata: Codable, Equatable {
     let sampleRate: Int
     let channels: Int
     let model: String?
+    /// When the words of the entry's `rawText` were said, see `TranscriptWordTimes`. Nil when the model gave no times.
+    var wordTimes: String? = nil
 }
 
 enum DictationAudioHistoryError: LocalizedError {
@@ -175,7 +179,8 @@ final nonisolated class DictationAudioHistoryStore: @unchecked Sendable {
             let data = Self.wavData(from: snapshot)
             try data.write(to: directory.appendingPathComponent(admission.fileName), options: .atomic)
             let metadata = DictationAudioMetadata(fileName: admission.fileName, durationMilliseconds: snapshot.durationMilliseconds,
-                byteCount: data.count, sampleRate: snapshot.sampleRate, channels: snapshot.channels, model: model)
+                byteCount: data.count, sampleRate: snapshot.sampleRate, channels: snapshot.channels, model: model,
+                wordTimes: snapshot.wordTimes)
             self.pendingSaveLock.withLock {
                 guard var pending = self.pendingSaves[admission.id] else { return }
                 pending.isWriting = false; pending.didWrite = true; pending.metadata = metadata
