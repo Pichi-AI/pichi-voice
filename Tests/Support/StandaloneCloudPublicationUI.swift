@@ -180,7 +180,36 @@ extension EnvironmentValues {
     }
 }
 
+struct FluidHairline: View {
+    var body: some View { Divider() }
+}
+
+struct FluidWarningLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Label(self.text, systemImage: "exclamationmark.triangle") }
+}
+
+/// The app's shared drop-down, as the system draws a choice.
+struct FluidDropdownPicker<Selection: Hashable, Options: View>: View {
+    let title: String
+    let selectedTitle: String
+    let selection: Binding<Selection>
+    let options: Options
+
+    init(_ title: String, selectedTitle: String, selection: Binding<Selection>, @ViewBuilder options: () -> Options) {
+        self.title = title
+        self.selectedTitle = selectedTitle
+        self.selection = selection
+        self.options = options()
+    }
+
+    var body: some View { Picker(self.title, selection: self.selection) { self.options } }
+}
+
 extension View {
-    /// The app's shared button look, which this probe does not draw.
+    /// The app's shared look of buttons, switches and drop-downs, which this probe does not draw.
     func fluidAction() -> some View { self.buttonStyle(.plain) }
+    func fluidSwitch() -> some View { self.toggleStyle(.switch) }
+    func fluidDropdownStyle() -> some View { self }
 }

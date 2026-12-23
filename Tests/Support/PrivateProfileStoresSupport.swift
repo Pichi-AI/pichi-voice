@@ -11,10 +11,12 @@ nonisolated final class DebugLogger: Sendable {
 }
 
 @MainActor final class SettingsStore {
-    static let shared = SettingsStore()
+    nonisolated static let shared = SettingsStore()
     var dictionaryCorrectionArchiveEnabled = false
-    var audioHistoryBudgetBytes: Int64 { 1_000_000 }
-    var weekendsDontBreakStreak: Bool { false }
+    // The store reads these two in default arguments, which are outside the main actor in this probe.
+    nonisolated var audioHistoryBudgetBytes: Int64 { 1_000_000 }
+    nonisolated var weekendsDontBreakStreak: Bool { false }
+    nonisolated init() {}
 }
 
 nonisolated struct ASRWordTiming: Sendable { let text: String; let start: Double; let end: Double }
