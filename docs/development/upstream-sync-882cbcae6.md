@@ -2,9 +2,9 @@
 
 ## 1. Status
 
-The 19 parent commits after `39b49777b` up to `882cbcae6` are merged with their history on top of the common 0.7.0 branch: v1.6.14 (`abbf49907`), v1.6.15 (`bfd81e217`) and three later commits. Nothing was carried over by hand, so the next merge starts from `882cbcae6`. No file is unmerged and no parent file is missing except its fonts (section 5). The one newer parent commit, `d0fe3cc5a` (#1646, dead code removed and test suites consolidated: 226 files, 40 thousand deleted lines), is step 3.
+The 19 parent commits after `39b49777b` up to `882cbcae6` are merged with their history: v1.6.14 (`abbf49907`), v1.6.15 (`bfd81e217`) and three later commits. The branch contains Pichi's `main` with release 0.7.0. Nothing was carried over by hand, so the next merge starts from `882cbcae6`. No file is unmerged and no parent file is missing except its fonts (section 5). The one newer parent commit, `d0fe3cc5a` (#1646, dead code removed and test suites consolidated: 226 files, 40 thousand deleted lines), is step 3.
 
-The branch is local and is not part of the 0.7.0 release. Section 8 lists the checks and their revisions, section 10 what is not verified, section 11 what the owner has to decide.
+The branch is local and goes into the release after 0.7.0. Section 8 lists the checks and their revisions, section 10 what is not verified, section 11 what the owner has to decide.
 
 This step changes how the app looks: flat cards and buttons, a new Settings window, one "Speech & AI" page instead of three, meeting settings inside Settings. The owner should see it before a release.
 
@@ -14,6 +14,7 @@ This step changes how the app looks: flat cards and buttons, a new Settings wind
 | --- | --- |
 | Downstream baseline | the common 0.7.0 branch at `f9307f9f2`, which already contains step 1 |
 | Later heads of that branch merged in | `e7533dce4`, `59a057d72`, `9e0b8630f`, `c091d1b4f`, `609f015eb`, `453e1d9b7`, `c7227b2f3`, `c5c4aab08`, `5e028d769` |
+| `main` merged in | `5f888a39f`: 0.7.0 and the two pull requests after it |
 | Common ancestor with the parent | `39b49777b` |
 | Upstream targets | `abbf49907` (v1.6.14), then `882cbcae6` |
 | Fetched `upstream/main` at the time | `d0fe3cc5a` |
@@ -63,6 +64,7 @@ Commits on the branch, first parent order:
 | `ee00bfda6` | The Russian page test opens every page and keeps a light and a dark picture of each |
 | `596be3127`, `3cbb54821` | Layout of four places the merge touched, one of them the parent's text again; the common branch at `5e028d769` |
 | `fcac66d11` | The retry of a failed Nemotron load clears only Pichi's own compiled models (section 9) |
+| The commit after `5abdc2880` | Merge of `main` at `5f888a39f` (section 4) |
 
 ## 3. Owner decisions
 
@@ -82,6 +84,7 @@ Two narrowed guards in parent tests wait for the owner's approval (section 11).
 | `e6a8051e6` (`abbf49907`) | 89 | 456 |
 | `bcfecfb0f` (`882cbcae6`) | 45 | 127 |
 | Later heads of the common branch | 1 (`MeetingHomeList.swift`) | |
+| `main` at `5f888a39f` | 12 | 21 |
 
 ### `abbf49907`
 
@@ -150,6 +153,27 @@ Five places had no conflict and still needed work:
 - In the light theme the fill of chosen buttons and of the selected sidebar row was not visible with Pichi's palettes, or its text was dark on the accent. The roles are now mixed from the palette.
 - The parent's phone sources share files with the Mac, so the drawn switch and slider compile on the phone, which keeps its system switch.
 - The parent passes the words of its shared rows, groups, banners, chips, menus and list headers as plain strings, which SwiftUI does not translate. The controls translate them, and `check-localization.py` now reports a missing one.
+
+### `main` at `5f888a39f`
+
+`main` had taken the parent's window chrome early and had simplified the rows after the owner's look at 0.7.0. The owner's principles of 2026-12-22 ([branding.md](branding.md#interface-principles)) decide where the two disagree: one panel on the left, nothing large that repeats on every row, one page color, a detail in place within 200 ms.
+
+| File | Choice |
+| --- | --- |
+| `ContentView.swift`, `SettingsView.swift`, `PichiHostedAccessibility.swift`, `NativeSidebarContrastTests.swift`, `run_ui_contrast_tests.sh` | This branch. `main`'s changes were the same chrome, a caption that the new Settings rows replaced, or a second form of one helper |
+| `FluidPageLayout.swift` | Both: the parent's page widths, `main`'s 100 ms movement and the list that stays built behind a detail |
+| `MeetingHomeList.swift` | The parent's page column with `main`'s page color |
+| `MeetingSessionCanvases.swift` | Both: one click renames, the menu of the title offers a generated one |
+| `TranscriptionHistoryView.swift` | The parent's row with `main`'s wording of the time |
+| `ChangelogView.swift` | `main`'s translated "Latest" |
+| `Localizable.xcstrings` | Joined by key, 5034 keys, no key changed on both sides |
+| `PichiMeetingCanvasUITests.swift` | Both sets of tests. The speaker menu of a paragraph is drawn by SwiftUI here and appears with the pointer, so its test moves the pointer first |
+
+Places that joined without a conflict and were wrong, fixed in the same commit:
+
+- The parent's pages paint `Look.canvas`, which was the window color. In Pichi's palette the sidebar has that color too, so the edge of the page would have disappeared. The canvas takes `contentBackground` now, and `PichiMainWindowPanelTests` checks it.
+- The home page wrote a Russian time ago as "-2 ч". Both of its rows use `AppLocalization.relativeTime`, and `PichiRussianPagesTests` refuses such a time on every page. The two helpers of the parent are its own text again.
+- The parent's answer to its Fast mode offer went around the settings of the private profile.
 
 ## 5. Parent changes and Pichi behaviour
 

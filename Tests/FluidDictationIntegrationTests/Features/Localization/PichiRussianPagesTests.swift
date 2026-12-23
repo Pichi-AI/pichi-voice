@@ -213,6 +213,9 @@ final class PichiRussianPagesTests: XCTestCase {
         }
         let english = PichiInterfaceLanguageOverride.run(.russian) { texts.filter(Self.isUntranslated).sorted() }
         XCTAssertEqual(english, [], "\(page) shows English text in the Russian interface", file: file, line: line)
+        // The abbreviated style of the system writes a Russian time ago as "-2 ч".
+        let negative = texts.filter { $0.range(of: #"(^|[\s,·])[-\u2212]\d+ (с|мин|ч|дн|нед|мес|г)"#, options: .regularExpression) != nil }
+        XCTAssertEqual(negative, [], "\(page) shows a time ago with a minus sign", file: file, line: line)
     }
 
     /// What the page says in the Russian interface once it says `expected`, or anything in Russian.

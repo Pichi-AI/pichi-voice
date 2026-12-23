@@ -44,7 +44,7 @@ struct ReleaseHighlightsPresenter: ViewModifier {
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var appServices: AppServices
     @ObservedObject private var installations = SpeechModelInstallationSnapshot.shared
-    @AppStorage("CohereFastModeOffer1615Answered") private var answered = false
+    @AppStorage("CohereFastModeOffer1615Answered", store: PrivateProfileDefaults.shared) private var answered = false
     @State private var launchModel: SettingsStore.SpeechModel?
     @State private var fastModeOffer: CohereFastModeOffer?
     @State private var owner = UUID()

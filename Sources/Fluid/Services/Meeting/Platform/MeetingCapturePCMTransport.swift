@@ -293,7 +293,9 @@ final nonisolated class MeetingCapturePCMConverter {
             self.sourceFormat = buffer.format
             self.converter = converter
         }
-        if let clockPacket { try self.appendClockPacket(clockPacket, frames: Int64(buffer.frameLength)) }
+        if let clockPacket { try self.appendClockPacket(clockPacket, frames: Int64(buffer.frameLength)) } else {
+            self.acceptedInputFrames += Int64(buffer.frameLength)
+        }
         self.clockMode = clockPacket != nil
         return try self.run(input: buffer, finishing: false)
     }
@@ -307,7 +309,10 @@ final nonisolated class MeetingCapturePCMConverter {
     private func run(input: AVAudioPCMBuffer?, finishing: Bool) throws -> CMSampleBuffer? {
         guard let converter = self.converter, let origin else { return nil }
         let ratio = self.targetSampleRate / (self.sourceFormat?.sampleRate ?? self.targetSampleRate)
-        let capacity = AVAudioFrameCount(ceil(Double(input?.frameLength ?? 0) * ratio) + 512)
+        // The converter can keep more than a packet of a 16 or 24 kHz headset. Room for all it has not returned
+        // yet brings the end of a recording out too.
+        let held = ceil(Double(self.acceptedInputFrames) * ratio) - Double(self.producedFrames)
+        let capacity = AVAudioFrameCount(max(0, held)) + 512
         guard let output = AVAudioPCMBuffer(pcmFormat: self.targetFormat, frameCapacity: capacity) else {
             throw MeetingCapturePCMError.invalidBuffer
         }

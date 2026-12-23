@@ -208,7 +208,7 @@ struct ChangelogReleaseCard: View {
                                 .lineLimit(2)
 
                             if self.isLatest {
-                                FluidChip(text: "Latest")
+                                FluidChip(text: AppLocalization.text("release.latest", defaultValue: "Latest"))
                             }
 
                             if self.release.isPrerelease {

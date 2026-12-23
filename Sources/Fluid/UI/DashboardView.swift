@@ -530,7 +530,7 @@ private struct DashboardRecentRow: View {
                     HStack(spacing: 6) {
                         Text(self.entry.appName.isEmpty ? AppLocalization.text("Unknown app") : self.entry.appName)
                         Text("·")
-                        Text(self.entry.relativeTimeString(locale: self.locale))
+                        Text(AppLocalization.relativeTime(self.entry.timestamp, locale: self.locale))
                     }
                     .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
                 }
@@ -575,7 +575,7 @@ private struct DashboardRecentMeetingRow: View {
                     HStack(spacing: 6) {
                         Text(MeetingTimeText.duration(self.session.duration))
                         Text("·")
-                        Text(MeetingTimeText.relative(self.session.startedAt, locale: self.locale))
+                        Text(AppLocalization.relativeTime(self.session.startedAt, locale: self.locale))
                     }
                     .font(self.theme.typography.caption).foregroundStyle(.secondary)
                 }

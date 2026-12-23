@@ -26,6 +26,8 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
     @Published var renameSource: MeetingSession?
     @Published var renameDraft = ""
     @Published var searchText = ""
+    /// The meeting list has been on screen, so it stays built behind an open meeting. Read by the next update, not a reason for one.
+    var hasShownHome = false
     private var epoch = UUID()
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private var panel: NSSavePanel?
@@ -49,12 +51,13 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
             PrivateProfileStorage.current == stamp.profile
     }
 
-    func run(_ operation: @escaping @MainActor (Stamp) async -> Void) {
-        guard let stamp = capture() else { return }
+    /// `refused` runs instead of the operation when the profile does not admit it.
+    func run(refused: (@MainActor () -> Void)? = nil, _ operation: @escaping @MainActor (Stamp) async -> Void) {
+        guard let stamp = capture() else { refused?(); return }
         let id = UUID()
         tasks[id] = Task { @MainActor in
             defer { self.tasks.removeValue(forKey: id) }
-            guard self.accepts(stamp) else { return }
+            guard self.accepts(stamp) else { refused?(); return }
             await operation(stamp)
         }
     }

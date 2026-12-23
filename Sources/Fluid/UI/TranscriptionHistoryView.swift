@@ -302,7 +302,7 @@ struct TranscriptionHistoryView: View {
                         HStack(spacing: self.theme.metrics.spacing.sm) {
                             HistoryAppIcon(appName: entry.appName)
                             Spacer(minLength: 4)
-                            Text(entry.relativeTimeString(locale: self.interfaceLocale))
+                            Text(AppLocalization.relativeTime(entry.timestamp, locale: self.interfaceLocale))
                                 .fluidText(.label)
                                 .foregroundStyle(look.tertiaryText)
                         }

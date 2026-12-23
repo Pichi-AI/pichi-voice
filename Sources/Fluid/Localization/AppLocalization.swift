@@ -84,6 +84,16 @@ nonisolated enum AppLocalization {
 
     static var locale: Locale { self.language.locale }
 
+    /// How long ago something happened, in the words of the interface language: "18 minutes ago", "yesterday".
+    /// The abbreviated style would put a minus sign before a Russian time.
+    static func relativeTime(_ date: Date, to reference: Date = Date(), locale: Locale = Self.locale) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.dateTimeStyle = .named
+        formatter.unitsStyle = .full
+        formatter.locale = locale
+        return formatter.localizedString(for: date, relativeTo: reference)
+    }
+
     static func text(_ source: String) -> String {
         self.text(source, language: self.language, bundle: .main)
     }

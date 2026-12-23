@@ -503,7 +503,7 @@ struct CustomDictionaryView: View {
     // MARK: - Page Header
 
     private var pageAnimation: Animation? {
-        self.reduceMotion ? nil : .timingCurve(0.22, 0.8, 0.25, 1, duration: 0.34)
+        FluidPageLayout.detailAnimation(reduceMotion: self.reduceMotion)
     }
 
     private var isTrainingBusy: Bool {
@@ -530,27 +530,18 @@ struct CustomDictionaryView: View {
         }
     }
 
-    /// Pichi: voice details and actions on the parent's rows, only while the private profile is readable.
+    /// Pichi: voice actions in the menu of the parent's rows, only while the private profile is readable.
     private var pichiRowActions: PichiDictionaryRowActions? {
         guard self.isProfileVisible else { return nil }
         return PichiDictionaryRowActions(
             audioSummary: { self.savedVoiceSummaries[$0.id] },
-            isTestDisabled: self.asr.isRunning || self.isManualEntryBlocked,
             canRecordPronunciation: !self.isManualEntryBlocked && self.activePronunciationMatching,
-            test: self.testSavedWord,
             recordPronunciation: self.recordMorePronunciations,
             openRecordings: { entry in
                 guard self.isProfileVisible else { return }
                 self.savedRecordingsEntry = entry
             }
         )
-    }
-
-    private func testSavedWord(_ entry: SettingsStore.CustomDictionaryEntry) {
-        guard self.isProfileVisible, !self.asr.isRunning, !self.isManualEntryBlocked else { return }
-        self.wizardSavedWord = entry.replacement
-        self.wizardStep = .saved
-        self.isAddingWord = true
     }
 
     private var addWordPage: some View {

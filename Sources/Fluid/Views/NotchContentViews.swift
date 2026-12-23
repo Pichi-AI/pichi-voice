@@ -1646,7 +1646,7 @@ struct NotchCommandOutputExpandedView: View {
                                     Text(chat.title)
                                         .lineLimit(1)
                                     Spacer()
-                                    Text(chat.relativeTimeString)
+                                    Text(AppLocalization.relativeTime(chat.updatedAt))
                                         .font(.fluidSystem(.caption))
                                         .foregroundStyle(.secondary)
                                 }

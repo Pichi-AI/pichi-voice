@@ -188,6 +188,19 @@ final class PichiMeetingSummaryTests: XCTestCase {
         XCTAssertTrue(historical.contains("Superseded"))
     }
 
+    func testCopiedTasksNameOnlyWhatTheMeetingStated() {
+        let evidence = [PichiMeetingSummaryEvidence(segmentID: self.id, quote: self.turns[0].text)]
+        func copied(_ status: PichiMeetingSummaryActionStatus?, _ urgency: PichiMeetingSummaryActionUrgency?) -> [String] {
+            let action = PichiMeetingSummaryItem(text: "Подготовить отчёт.", evidence: evidence, status: status, urgency: urgency)
+            return PichiMeetingSummaryDocument(summary: [], decisions: [], actions: [action], openQuestions: [])
+                .copyMarkdown(language: .english).components(separatedBy: "\n").filter { $0.hasPrefix("- ") }
+        }
+        XCTAssertEqual(copied(nil, nil), [], "A task saved before statuses existed has no lines for them")
+        XCTAssertEqual(copied(.agreed, .unspecified), ["- Status\\: Agreed"], "An urgency nobody stated is not repeated on every task")
+        XCTAssertEqual(copied(nil, .urgent), ["- Urgency\\: Urgent"])
+        XCTAssertEqual(copied(.completed, .normal), ["- Status\\: Completed", "- Urgency\\: Not urgent"])
+    }
+
     func testStructuredMarkdownEvidencePreservesLiteralHTMLURLsAndEscapes() {
         for quote in [#"<a href="https://example.org">link</a> [x](https://example.org)"#,
                       #"<https://example.org/a?q=1&b=2> &lt;tag&gt; &amp;"#,

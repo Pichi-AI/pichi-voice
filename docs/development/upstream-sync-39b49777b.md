@@ -45,9 +45,10 @@ Commits on the branch, first parent order (from `git log --first-parent 974037d5
 | `7b5d25dbf` | PR 246 head with `main` `267a86083`, version 0.5.3 (PR 266: PRs 241, 245, 259, 261, 262 and 265) | `49556f7ce` |
 | `fe8859c5f` | Pichi commit: a test of the on-device summary failure log (section 7) | not a merge |
 | `92766f1aa` | PRs 246, 256 and 257 joined with `main` `1d508fd5e` (PRs 248, 267 and 268) and two fixes: the meeting window after Stop, and the message about an old copy of the meeting skill | `7d5970185` |
-| `8769a6eb6` | Pichi commit: the parent's window material behind the sidebar (section 11) | not a merge |
+| `8769a6eb6` | Pichi commit: the parent's window material behind the sidebar, taken back by the last row (section 11) | not a merge |
 | `93c5e765d` | Pichi commit: hosted tests find SwiftUI text and buttons on macOS 26 (section 7) | not a merge |
 | `a30d1c38d` | Pichi commit: a test of notes typed while the finished meeting is saved (section 7) | not a merge |
+| "Use the window chrome of FluidVoice 1.6.14" | Pichi commit: one solid color behind the sidebar and the title bar, the panel button in the title bar (section 11) | not a merge |
 
 The branch was first fast-forwarded to `c6eea7f40` (PR 246 at that time). The sync PR 254 stacks on the refactor PR 246, which is not merged. PR 245 is in `main` since 2026-12-18.
 
@@ -204,7 +205,7 @@ Follow-up commit `8cf86aefe` registers the parent's shortcut routing harness in 
 | `Sources/Fluid/Services/Meeting/MeetingSessionCoordinator.swift` | 6 | Parent's calendar properties and start path. Pichi's pending speech and init parameters. #1420 on Pichi's sweep sites |
 | `Sources/Fluid/Services/CommandModeService.swift` | 6 | #1409 images. Pichi's operation wrapper, verified model admission, output validity check |
 | `Sources/Fluid/UI/MeetingTranscriptionView.swift` | 4 | Calendar choose and decline behind the projection check, with `expectedOwnership` |
-| `Sources/Fluid/ContentView.swift` | 4 | Parent's toolbar group and no per-column background. The window background was the palette's `sidebarBackground` until `8769a6eb6`, which takes the parent's material |
+| `Sources/Fluid/ContentView.swift` | 4 | Parent's toolbar group and no per-column background. The window background is the palette's `sidebarBackground`, as in the parent since 1.6.14 (section 11) |
 | `Sources/Fluid/Analytics/AnalyticsDatabase.swift` | 3 | Parent's `daily_summary` per-day loop. Pichi's `installation_identity` table, `live_meeting_count`, 6-column usage rows |
 | `Tests/FluidDictationIntegrationTests/SpeakerTurnMergingTests.swift` | 2 | Pichi's `makeHarness` plus the parent's five calendar parameters |
 | `Sources/Fluid/UI/SettingsView.swift` | 2 | Parent's moved Text Formatting block with palette ink. Pichi's dictation context guard |
@@ -263,7 +264,7 @@ Four places had no conflict and still needed work:
 - The parent moved the meeting list to `MeetingHomeList.swift`, so the availability of each row moved there. Otherwise a meeting being processed would lock every row again.
 - A transcript page is bounded, so it is laid out whole in a `VStack`. The parent's lazy stack only estimates its height.
 - Result canvases need a notes model, which the tests from the alignment branch now pass.
-- The `ui_contrast` probe required the palette surface behind the sidebar. It asks for the parent's window material since `8769a6eb6` (section 11).
+- The `ui_contrast` probe requires the palette surface behind the sidebar, not the translucent material of #1439 (section 11).
 
 `SECURITY.md` describes the secret-read check under Known limits, and `docs/development/upstream.md` lists it among the deliberate Pichi extensions.
 
@@ -289,7 +290,7 @@ Four places had no conflict and still needed work:
 | #1409 | Command Mode can see the screen and attached images |
 | #1459 | One `daily_summary` analytics event replaces four. `model_download_started` is dropped |
 | #1437, #1490, #1420 | CLI rename. Meeting access ignores argv (the parent's reading is kept as stricter). Date comparisons that crash on early macOS 27.2 betas |
-| #1439 | Window and sidebar refresh, with the parent's window material behind the sidebar and title bar. Settings uses the parent's `FluidScrollView` |
+| #1439 | Window and sidebar refresh, with the chrome of the parent's 1.6.14 (section 11). Settings uses the parent's `FluidScrollView` |
 | #1363 | Merged, but inert in Pichi by the owner's decision (section 3) |
 
 ### Not taken, or only partly taken
@@ -321,8 +322,8 @@ Four places had no conflict and still needed work:
 - Image support and screenshots per profile are new tests (section 7).
 - Summaries: prompt-version check in `isShown`, citation check for grounded summaries, encrypted meetings in memory only, `summaryInProgress` error, a Pichi overload `withSummary(activity:)` for the grounded summary (still holds the audio lease).
 - Analytics: anonymous events only (`$process_person_profile` false, no `$set`), model name cleaning, consent rules, `live_meeting_count` carried into `daily_summary`.
-- Window: palette stroke on the content panel, accent selected row in the sidebar. The window background is the parent's.
-- Dictionary: the drawer's per-word features restored as a row hook (`DictionaryHomeList+Pichi.swift`): recordings, auto-replace and recognized-as lines, test word, record pronunciation, saved recordings, privacy note.
+- Window: palette stroke on the content panel, accent selected row in the sidebar.
+- Dictionary: the rows are the parent's. `DictionaryHomeList+Pichi.swift` adds record pronunciation and saved recordings to a word's context menu and the privacy note below the words. A word is tested on its own page, as in the parent.
 - Meeting rows: display title, saved location line, readable speakers, localized text, profile-scoped title editor id. Helium added to the registry browsers.
 - Localization: Russian entries for every new string (148 new catalog keys, 4175 to 4323: five from the review fixes and twelve from the Command Mode capture folder and consent, `1a06f592d` and `edc727fca`; plus `NSCalendarsFullAccessUsageDescription`). Terms used: speaker = участник, segment = реплика, transcript = расшифровка, summary = итоги. "Experimental" now reads «Эксперименты» (the longer text did not fit the sidebar row).
 - Cached pages follow accent hex and brand revision (`AppPageInputs`).
@@ -517,7 +518,7 @@ One read-only reviewer that did not write the code read the Command Mode capture
 ## 10. Not verified
 
 - The whole gate for the merge with the combined alignment branch (`92766f1aa` to `93c5e765d`): the XCTest classes and probes it does not touch, changed-line coverage, the real-model tests and the `Vendor` packages. It runs once, on the release branch.
-- Native UI and visual review in light and dark, and in Russian: sidebar, file transcription menus, dictionary home, calendar chip, pill, window chrome (the translucent material on Pichi palettes included), toolbar background (which of the parent's and Pichi's toolbar settings wins), settings scroller, and the Command Mode image consent card, attachment alert and menu toggle.
+- Native UI and visual review in light and dark, and in Russian: sidebar, file transcription menus, dictionary home, calendar chip, pill, window chrome, settings scroller, and the Command Mode image consent card, attachment alert and menu toggle.
 - The signed build and a signed install.
 - Physical iPhone and iPad. The mobile build and the iOS simulator tests run in the gate and in CI (section 8); no device run is recorded for this sync.
 - Real calendar access (the Apple Calendar permission prompt and event matching).
@@ -537,7 +538,8 @@ On 2026-12-12 the owner delegated these decisions: «сделай в соотв�
 | Command Mode screen and image consent | Closed in this pull request by separate Command Mode commits; the sync is not merged or released without them. One consent per profile before the first screenshot or image goes to a provider, `imagePath` limited to this build's own capture folder, each capture deleted after it is read, leftovers deleted at launch. Native screenshots of the consent card are still due |
 | Analytics upload allowlist | Kept: the nested fields are still dropped. The sanitising patch is a separate change; PR #241 is in `main` since 2026-12-18 |
 | Settings scroller | Done: the parent's `FluidScrollView` |
-| Window material | The parent's, since `8769a6eb6`. `main` ships a native sidebar list on the system material, so this is closer to today's look than a palette surface, and [Branding](branding.md) leaves native materials out of the palette contrast rules. Under Reduce Transparency the parent uses one opaque grey per appearance. The shipped brand and both example brands keep at least 10.5:1 for row titles and 5.5:1 for row icons on it. An imported palette at the validator's limits would drop there to 3.8:1 and 2.6:1 in light and to 2.5:1 and 1.7:1 in dark. The translucent form follows the wallpaper and needs native screenshots in light and dark. The parent's `Color.primary` row tints stay out (3.74 to 4.18) |
+| Window chrome | The parent's of 1.6.14 (`abbf49907`, 2026-12-09), taken ahead of step 2: the solid palette `sidebarBackground` behind the sidebar and the title bar, the panel button in the title bar, and a page that never drags the window. `MainWindowChrome.swift` is the parent's file of `882cbcae6` plus Pichi's separator line on the content panel; the button keeps inline string literals, so its label stays localized. Until then `8769a6eb6` had put the translucent system material of #1439 under the sidebar, while the title bar kept Pichi's `toolbarBackground`. Pictures of the real window showed two tones, in the dark theme a grey-green sidebar under a violet-black title bar. All brand packages in the repository give both roles one color. The `ui_contrast` probe checks the row inks on this surface. The parent's `Color.primary` row tints stay out (3.74 to 4.18) |
+| Repeated controls and the page color | Owner's decision of 2026-12-22 ([interface principles](branding.md#interface-principles)). `MeetingSessionCanvases.swift`: the buttons of a transcript paragraph, which the parent shows on every paragraph, appear under the pointer, and a paragraph without a name has no empty line. `MeetingHomeList.swift`, `MeetingTranscriptionView.swift`, `FileTranscriptionView.swift`, `CommandModeView.swift` and the pinned speaker strip use `contentBackground` in place of `windowBackground`: the parent's two colors are almost equal, Pichi's are not |
 | #1407 and the grounded summary | A separate pull request after the sync; today's behaviour is unchanged. Findings: without the lease, a Whisper-family dictation model can fail memory admission while the summary model is resident (`WhisperProvider.swift:280`, `:324`), so the lease stays for that case. A meeting start during any on-device summary is refused, as in the parent, which is a product decision. Local-endpoint cleanup stays gated during an on-device summary |
 | #1363 follow-up | Decision recorded. The parent's stop-after-about-3.5-s behaviour is not used |
 | Hardware recommendation | This sync already takes the parent's hardware-aware speech model choice, with GigaAM featured for Russian (`WelcomeView.swift:8-11`). What differs is the setup offer of a cleanup model (the parent's 1375): Pichi offers S1-mini on every Mac; the parent offers nothing when a provider gives no per-hardware recommendation, and its setup then shows an untranslated "not available" state and a Try again that cannot succeed. A separate pull request with a product decision; S1-mini stays in Settings |

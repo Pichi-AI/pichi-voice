@@ -15592,7 +15592,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Не удалось освободить временные ресурсы саммари: %@"
+            "value": "Не удалось освободить временные ресурсы итогов: %@"
           }
         }
       }
@@ -16595,7 +16595,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Суточное количество диктовок, команд, редактирований, транскрипций файлов и начатых записей встреч."
+            "value": "Суточное количество диктовок, команд, редактирований, расшифровок файлов и начатых записей встреч."
           }
         }
       }
@@ -37566,7 +37566,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Откройте завершённую встречу, чтобы составить итоги по её транскрипту."
+            "value": "Откройте завершённую встречу, чтобы составить итоги по её расшифровке."
           }
         }
       }
@@ -37652,23 +37652,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Открыть папку моделей"
-          }
-        }
-      }
-    },
-    "Open question": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open question"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Открытый вопрос"
           }
         }
       }
@@ -46068,7 +46051,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сохраняется для всех встреч. Заменяет инструкции выбранного типа итогов; транскрипт остаётся только исходным материалом."
+            "value": "Сохраняется для всех встреч. Заменяет инструкции выбранного типа итогов; расшифровка остаётся только исходным материалом."
           }
         }
       }
@@ -46170,7 +46153,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сохранённое саммари. Локальный сервер недоступен, поэтому текущую версию модели проверить не удалось."
+            "value": "Сохранённые итоги. Локальный сервер недоступен, поэтому текущую версию модели проверить не удалось."
           }
         }
       }
@@ -48794,7 +48777,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Подсветка края"
+            "value": "Показывать подсветку края"
           }
         }
       }
@@ -51695,7 +51678,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Время на обработку саммари"
+            "value": "Время на подготовку итогов"
           }
         }
       }
@@ -52251,23 +52234,6 @@
         }
       }
     },
-    "Task status not specified": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Task status not specified"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Статус задачи не указан"
-          }
-        }
-      }
-    },
     "Teach %@ by speaking it.": {
       "extractionState": "manual",
       "localizations": {
@@ -52401,23 +52367,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Команды терминала или результаты режима команд."
-          }
-        }
-      }
-    },
-    "Test %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Test %@"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Проверить %@"
           }
         }
       }
@@ -53863,7 +53812,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Модель исчерпала лимит вывода до завершения структурированного резюме. Попробуйте отключить режим размышления или выбрать расширенный лимит обработки. Транскрипт и предыдущее резюме сохранены."
+            "value": "Модель исчерпала лимит вывода и не закончила итоги. Попробуйте отключить режим размышления или выбрать расширенный лимит обработки. Расшифровка и прежние итоги сохранены."
           }
         }
       }
@@ -53880,7 +53829,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Модель анализирует транскрипт перед составлением итогов. Более тщательно, но немного медленнее."
+            "value": "Модель анализирует расшифровку перед составлением итогов. Более тщательно, но немного медленнее."
           }
         }
       }
@@ -54823,7 +54772,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Достигнут лимит времени на саммари. Расшифровка и предыдущее саммари сохранены."
+            "value": "Время на подготовку итогов вышло. Расшифровка и прежние итоги сохранены."
           }
         }
       }
@@ -56188,7 +56137,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Этот провайдер поддерживает обработку текста и саммари. Для режима команд выберите провайдера с поддержкой инструментов."
+            "value": "Этот провайдер поддерживает обработку текста и составление итогов встреч. Для режима команд выберите провайдера с поддержкой инструментов."
           }
         }
       }
@@ -57429,7 +57378,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Транскрипт отправляется в %@ (%@) · Аудио остаётся на этом Mac"
+            "value": "Расшифровка отправляется в %@ (%@) · Аудио остаётся на этом Mac"
           }
         }
       }
@@ -58907,23 +58856,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Обновления"
-          }
-        }
-      }
-    },
-    "Urgency not specified": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Urgency not specified"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Срочность не указана"
           }
         }
       }
@@ -75052,13 +74984,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Speaker labels are automatic. Name speakers above; use Edit on a paragraph to fix its text."
+            "value": "Speaker labels are automatic. Name speakers above. Point at a paragraph to fix its text or hear the recording."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Участники определяются автоматически. Укажите их имена выше, а текст абзаца исправьте кнопкой «Изменить»."
+            "value": "Участники определяются автоматически. Укажите их имена выше. Наведите указатель на абзац, чтобы исправить текст или послушать запись."
           }
         }
       }
@@ -85910,7 +85842,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Создаётся резюме"
+            "value": "Готовятся итоги"
           }
         }
       }
@@ -88070,6 +88002,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "Обработка ИИ не настроена. Чтобы проверять промпты, выберите провайдера и модель, а для внешнего сервера укажите API-ключ."
+          }
+        }
+      }
+    },
+    "account.error.credentialsRejected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wrong email or password. Check them and try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Неверная почта или пароль. Проверьте их и повторите попытку."
+          }
+        }
+      }
+    },
+    "release.latest": {
+      "comment": "Badge beside the newest version on the Change Log page; the version is a feminine noun in Russian.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Latest"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Последняя"
           }
         }
       }

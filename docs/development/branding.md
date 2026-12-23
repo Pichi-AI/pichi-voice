@@ -27,7 +27,7 @@ PNG/JPEG logos are validated with ImageIO using their actual format and pixel di
 
 Validation runs away from the UI thread. The complete validated package is written atomically to the bundle's isolated Application Support `Brand/active.json`; large embedded images are not stored in preferences. Failed validation or persistence leaves the active package intact. Reset removes the override and restores the shipped package.
 
-Surfaces, buttons, switches, sliders and selected rows are drawn from one set of roles, the parent's `AppTheme.Look`. [BrandLook.swift](../../Sources/Fluid/Branding/BrandLook.swift) fills them from the active package, so a package needs no tokens beyond its palette. The canvas, sidebar, sheet and cards take the matching backgrounds and text takes the three text colors. The main action and a switched-on switch take the accent with its button text. Quiet fills, edges and chosen items are mixes of the palette's own ink, so they stay visible on every package. The `ui_contrast` probe draws the shared controls in three packages, light and dark, and measures their contrast.
+Surfaces, buttons, switches, sliders and selected rows are drawn from one set of roles, the parent's `AppTheme.Look`. [BrandLook.swift](../../Sources/Fluid/Branding/BrandLook.swift) fills them from the active package, so a package needs no tokens beyond its palette. Pages, sheets and popovers take the content background, the sidebar and cards take their own, and text takes the three text colors. The main action and a switched-on switch take the accent with its button text. Quiet fills, edges and chosen items are mixes of the palette's own ink, so they stay visible on every package. The `ui_contrast` probe draws the shared controls in three packages, light and dark, and measures their contrast.
 
 The active decoded package is cached. A revision counter invalidates decoded NSImage caches only after successful activation/reset. Rendering, live captions and repeated name lookups do not reread JSON or decode base64. SwiftUI content, the menu-bar menu/icon, Dock icon, application menu titles and current window titles refresh after import. Native button text uses a contrasting accent foreground. Shared palette tokens and onboarding text/surfaces honor light/dark themes; standard macOS menus, glass materials, semantic recording red and layout retain native/upstream behavior. Text typography uses the shared role resolver described below.
 
@@ -70,6 +70,17 @@ The bundle ID controls UserDefaults, Application Support, provider Keychain and 
 `bash Tests/run_brand_logo_rendering_tests.sh` compiles the actual mark and decorative view with an inert theme environment, then exercises the actual NSImage cache using synthetic packages and an isolated store. It deterministically interleaves stale snapshots, new imports and reset to cover negative and successful cache entries without opening windows or reading installed brand state. This is cache/source-selection evidence, not native visual acceptance.
 
 `style.defaultOnboardingLanguageID` is an optional BCP 47 language identifier for first-run speech-language selection. The packaged Pichi appearance sets `ru`; older brand files without the field remain supported. A configured language must have an available catalog route, otherwise the packaged available choice and existing catalog fallback apply. Existing explicit user choices survive replay and completion. The primary onboarding grid keeps its existing eleven-language capacity while promoting the configured available choice; remaining languages stay in Other.
+
+## Interface principles
+
+The product owner set these principles on December 22, 2026. Check a new or changed page against them on a picture with ten or more items in it, not with one.
+
+- **One panel, one page.** Navigation is the one panel on the left. The area beside it shows either a list or the detail of one item, not further panels around it.
+- **Nothing large repeats on every row.** A button, a label or an empty value that reads the same on each row takes the place of the content people came for. A row shows what differs between the items. An action that people rarely need goes to the item's own page or its context menu, or appears on the row under the pointer. A field that nobody filled in is not mentioned at all. A small icon may repeat, a line of text may not.
+- **The parent's page first.** When the FluidVoice page already follows this, keep its rows as they are and put Pichi's additions where they add nothing to a row.
+- **One page color.** Every page of the main window lies on its content panel and uses `contentBackground`. `windowBackground` and `sidebarBackground` belong to the window around the panel: a page painted with them loses the edge of its panel.
+
+Buttons that appear under the pointer keep their actions in the context menu, stay visible while VoiceOver or keyboard navigation is on, and do not disappear while the pointer moves to them. `PichiMeetingCanvasUITests`, `PichiDictionaryHomeRowTests` and `PichiMainWindowPanelTests` hold the transcript, the dictionary and the page color to this.
 
 ## Shared native typography
 

@@ -33,6 +33,12 @@ struct AppPageHost: NSViewRepresentable {
         context.coordinator.update(self, container: container)
     }
 
+    /// The page takes the size it is given. Without this answer AppKit reads every constraint of the page on each
+    /// layout of the window, which took about half of the time a page needed to open a detail or go back.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView _: NSView, context _: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
+    }
+
     static func dismantleNSView(_: NSView, coordinator: Coordinator) {
         coordinator.stopPrewarming()
     }

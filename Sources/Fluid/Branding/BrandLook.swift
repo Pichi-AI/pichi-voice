@@ -9,7 +9,8 @@ extension AppTheme.Look {
         // The palette's line colors are made for full-strength strokes; the look draws hairlines.
         let edge = palette.cardBorder.opacity(0.5)
         return AppTheme.Look(
-            canvas: palette.windowBackground,
+            // Every page lies on the window's one card; the window color, which the sidebar shares, would hide the card.
+            canvas: palette.contentBackground,
             sidebar: palette.sidebarBackground,
             sheet: palette.contentBackground,
             card: .flat(palette.cardBackground, edge: edge),

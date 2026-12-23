@@ -62,6 +62,38 @@ final class PichiHistoryPageTests: XCTestCase {
                                                            userInfo: ["NSFieldEditor": editor]))
     }
 
+    func testARowSaysInWordsHowLongAgoItsNoteWasMade() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let store = TranscriptionHistoryStore.shared
+        let tag = "pichi" + String(UUID().uuidString.prefix(8)).lowercased()
+        let previousSelection = store.selectedEntryID
+        let note = UUID()
+        store.addEntry(id: note, timestamp: Date().addingTimeInterval(-18 * 60 - 5), rawText: tag, processedText: tag, appName: "Notes", windowTitle: "")
+        defer {
+            store.deleteEntry(id: note)
+            store.selectedEntryID = previousSelection
+        }
+        for (language, expected) in [("ru", "18 минут назад"), ("en", "18 minutes ago")] {
+            let page = TranscriptionHistoryView().environment(\.locale, Locale(identifier: language))
+            let host = ClickHostingView(rootView: AnyView(page.frame(width: 900, height: 640).appTheme(.light)))
+            host.frame = NSRect(x: 0, y: 0, width: 900, height: 640)
+            let window = ClickWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 900, height: 640),
+                                     styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.makeKeyAndOrderFront(nil)
+            defer {
+                window.contentView = nil
+                window.close()
+            }
+            // A row may be one element or a few, depending on the system.
+            func says(_ words: String) -> Bool { AccessibilityTree.texts(under: host).contains { $0.contains(words) } }
+            try await self.settle(host, timeout: 4) { says(tag) && says(expected) }
+            XCTAssertTrue(says(tag), "\(language): the note is not in the list")
+            XCTAssertTrue(says(expected), "\(language): the row does not say \(expected)\n\(AccessibilityTree.texts(under: host).filter { $0.contains(tag) })")
+        }
+    }
+
     func testSearchKeepsTheFirstMatchSelectedAndAClickSelectsAnotherRow() async throws {
         let store = TranscriptionHistoryStore.shared
         let tag = "pichi" + String(UUID().uuidString.prefix(8)).lowercased()

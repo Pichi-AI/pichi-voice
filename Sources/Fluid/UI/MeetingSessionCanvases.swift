@@ -318,6 +318,7 @@ struct MeetingProcessingCanvas: View {
                             id: self.session.editableTitleID,
                             enabled: self.onRename != nil,
                             editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
+                            singleClickEnabled: true,
                             onRename: { self.onRename?($0) }
                         )
                         .accessibilityIdentifier("meeting-processing-title")
@@ -749,7 +750,7 @@ struct MeetingResultCanvas: View {
                             if !activeSpeakers.isEmpty {
                                 self.speakerStrip(activeSpeakers, showsCompactTitle: self.isTitleScrolledOff)
                                     .padding(.vertical, self.theme.metrics.spacing.sm)
-                                    .background(self.theme.palette.windowBackground)
+                                    .background(self.theme.palette.contentBackground)
                                     .overlay(alignment: .bottom) {
                                         Rectangle()
                                             .fill(self.theme.palette.separator)
@@ -979,6 +980,7 @@ struct MeetingResultCanvas: View {
                         id: self.session.editableTitleID,
                         enabled: self.isRenameEnabled,
                         editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
+                        singleClickEnabled: true,
                         menuAction: self.autoGenerateTitleAction,
                         onRename: self.onRenameSession
                     )
@@ -1375,6 +1377,7 @@ struct MeetingFailureCanvas: View {
                     id: self.session?.editableTitleID ?? "",
                     enabled: self.onRename != nil,
                     editorFont: .fluidSystem(.largeTitle, design: .serif).weight(.medium),
+                    singleClickEnabled: true,
                     onRename: { self.onRename?($0) }
                 )
             Divider()
@@ -1731,9 +1734,18 @@ private struct MeetingTranscriptSegmentRow: View {
     let onCancelEditText: () -> Void
 
     @Environment(\.theme) private var theme
+    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
+    @State private var isPointed = false
 
     private var segment: MeetingTranscriptSegment { self.paragraph.firstSegment }
     private var isEditingText: Bool { self.editingSegment != nil }
+    /// Pichi: without a name the text starts beside its time.
+    private var missingNameInset: CGFloat { self.showsSpeakerLabel ? 0 : -self.theme.metrics.spacing.xs }
+    /// Pichi: the buttons appear on the paragraph under the pointer, as in the history list, so a long meeting
+    /// does not repeat them on every row. Whoever moves through the window without a pointer sees them all.
+    private var showsActions: Bool {
+        self.isPointed || self.isAudioExpanded || self.isVoiceOverOn || NSApp.isFullKeyboardAccessEnabled
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: self.theme.metrics.spacing.lg) {
@@ -1760,6 +1772,7 @@ private struct MeetingTranscriptSegmentRow: View {
                             Label("Assign speaker", systemImage: "tag")
                         }
                         .fluidGlassAction()
+                        .opacity(self.showsActions ? 1 : 0)
                         .disabled(!self.isQuiescent || self.isEditingText)
                         .help("Tag this unknown paragraph with a speaker")
                         .accessibilityLabel("Assign speaker to unknown paragraph")
@@ -1767,6 +1780,7 @@ private struct MeetingTranscriptSegmentRow: View {
                     // Pichi: the verb key, since "Edit" alone is translated as a noun.
                     Button(AppLocalization.text("action.edit", defaultValue: "Edit"), systemImage: "pencil", action: self.beginEditing)
                         .fluidGlassAction()
+                        .opacity(self.showsActions ? 1 : 0)
                         .disabled(!self.isQuiescent || self.isEditingText)
                         .help("Edit this paragraph's text")
                         .accessibilityLabel(AppLocalization.format("Edit text for %@'s paragraph", self.speakerName))
@@ -1777,11 +1791,14 @@ private struct MeetingTranscriptSegmentRow: View {
                             .frame(minWidth: 54)
                     }
                     .fluidGlassAction()
+                    .opacity(self.showsActions ? 1 : 0)
                     .disabled(!self.canPlayAudio && !self.isAudioExpanded)
                     .help(self.isAudioExpanded ? AppLocalization.text("Close audio player") : (self.canPlayAudio ? AppLocalization.text("Play this speaker chunk") : AppLocalization.text("Audio unavailable")))
                     .accessibilityLabel(self.isAudioExpanded ? AppLocalization.text("Close audio player") : AppLocalization.format("Play audio chunk for %@", self.speakerName))
                 }
-                .frame(minHeight: 28)
+                // Pichi: hidden buttons take no room, however high they are. The name keeps its line of 28 points, and a
+                // paragraph without a name has no line: its buttons appear in the gap above it.
+                .frame(height: self.showsSpeakerLabel ? 28 : 0, alignment: self.showsSpeakerLabel ? .center : .bottom)
                 if let editing = self.editingSegment {
                     MeetingTranscriptTextEditor(
                         text: editing.text,
@@ -1790,8 +1807,10 @@ private struct MeetingTranscriptSegmentRow: View {
                         onCancel: self.onCancelEditText
                     )
                     .id(editing.id)
+                    .padding(.top, self.missingNameInset)
                 } else {
                     MeetingParagraphText(text: self.displayedText)
+                        .padding(.top, self.missingNameInset)
                         .contentShape(Rectangle())
                         .simultaneousGesture(TapGesture(count: 2).onEnded { self.beginEditing() })
                         .accessibilityAction(named: Text("Edit text")) { self.beginEditing() }
@@ -1806,9 +1825,12 @@ private struct MeetingTranscriptSegmentRow: View {
                 }
             }
         }
+        .pichiPointedParagraph(self.$isPointed, gap: self.theme.metrics.spacing.xxl)
         .contextMenu {
             Button("Edit text", systemImage: "pencil") { self.beginEditing() }
                 .disabled(!self.isQuiescent || self.isEditingText)
+            Button(AppLocalization.text("Audio"), systemImage: "play.fill", action: self.onPlayAudio)
+                .disabled(!self.canPlayAudio || self.isAudioExpanded)
             if let onRenameSpeakerTapped = self.onRenameSpeakerTapped {
                 Button("Rename Speaker", systemImage: "person.crop.circle", action: onRenameSpeakerTapped)
                     .disabled(!self.isQuiescent)

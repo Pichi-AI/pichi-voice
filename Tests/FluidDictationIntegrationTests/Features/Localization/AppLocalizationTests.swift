@@ -385,6 +385,26 @@ final class AppLocalizationTests: XCTestCase {
         }
     }
 
+    func testOneEnglishWordWithTwoMeaningsHasTwoRussianTexts() {
+        func russian(_ key: String) -> String { AppLocalization.text(key, language: .russian, bundle: .main) }
+        XCTAssertEqual(russian("release.latest"), "Последняя", "The badge speaks of a version")
+        XCTAssertEqual(russian("Latest"), "Последние", "The button in Command Mode leads to the newest messages")
+        XCTAssertNotEqual(russian("Show edge light"), russian("Edge light"), "The switch and the slider below it are two settings")
+    }
+
+    func testRelativeTimesAreWordsInBothInterfaceLanguages() {
+        let reference = Date(timeIntervalSince1970: 1_790_000_000)
+        let expected: [(PichiInterfaceLanguage, [(TimeInterval, String)])] = [
+            (.russian, [(0, "сейчас"), (-1080, "18 минут назад"), (-7200, "2 часа назад"), (-86400, "вчера")]),
+            (.english, [(0, "now"), (-1080, "18 minutes ago"), (-7200, "2 hours ago"), (-86400, "yesterday")]),
+        ]
+        for (language, times) in expected {
+            for (offset, text) in times {
+                XCTAssertEqual(AppLocalization.relativeTime(reference.addingTimeInterval(offset), to: reference, locale: language.locale), text)
+            }
+        }
+    }
+
     func testDirectionComesFromAppleLanguageMetadataForAnyCatalogLanguage() throws {
         for identifier in ["en", "ru", "fr-CA", "ja", "zh-Hant"] {
             XCTAssertFalse(try XCTUnwrap(PichiInterfaceLanguage(rawValue: identifier)).usesRightToLeftLayout)

@@ -219,7 +219,7 @@ struct MeetingSummaryEvidenceTests {
                 if case let .listItem(text, _, _) = $0.content { return String(text.characters) }
                 return nil
             }
-            guard metadata == ["Status: Requested", "Urgency not specified", "Owner: Иван [QA]", "Due: к пятнице"]
+            guard metadata == ["Status: Requested", "Owner: Иван [QA]", "Due: к пятнице"]
             else { throw Failure("Literal export lost its generated task metadata: \(metadata)") }
             guard blocks.contains(where: {
                 if case let .paragraph(text) = $0.content { return String(text.characters) == document.actions[0].text }

@@ -101,10 +101,9 @@ enum MeetingTimeText {
     }
 
     /// Same wording as History: "3d ago".
-    static func relative(_ date: Date, locale: Locale = AppLocalization.locale) -> String {
+    static func relative(_ date: Date) -> String {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .abbreviated
-        formatter.locale = locale
         return formatter.localizedString(for: date, relativeTo: Date())
     }
 }
