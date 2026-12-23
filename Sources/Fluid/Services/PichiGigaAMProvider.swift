@@ -825,7 +825,9 @@ final class PichiGigaAMProvider: TranscriptionProvider {
 
     func transcribe(_ samples: [Float]) async throws -> ASRTranscriptionResult {
         let result = try await self.transcribeDetailed(samples)
-        return ASRTranscriptionResult(text: result.text, confidence: result.confidence, endOfUtteranceProbability: result.endOfUtteranceProbability)
+        return ASRTranscriptionResult(text: result.text, confidence: result.confidence,
+                                      endOfUtteranceProbability: result.endOfUtteranceProbability,
+                                      wordTimings: Self.wordTimings(result.words))
     }
 
     func transcribeStreaming(_ samples: [Float]) async throws -> ASRTranscriptionResult {
@@ -1043,7 +1045,8 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         }
         succeeded = true
         return ASRTranscriptionResult(text: text, confidence: result.confidence,
-            endOfUtteranceProbability: result.endOfUtteranceProbability, dictionaryLearningAlignment: alignment)
+            endOfUtteranceProbability: result.endOfUtteranceProbability, dictionaryLearningAlignment: alignment,
+            wordTimings: alignment.words)
     }
 
     // MARK: - Dictionary references

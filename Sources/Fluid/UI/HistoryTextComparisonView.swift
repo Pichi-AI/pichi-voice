@@ -5,6 +5,8 @@ struct HistoryTextComparisonView: View {
     @Environment(\.theme) private var theme
     let entry: TranscriptionHistoryEntry
     let copy: (String) -> Void
+    /// The recording behind either text, nil when there is none.
+    var sound: (String) -> TranscriptSound? = { _ in nil }
     var historyStore: TranscriptionHistoryStore? = nil
     var rejectionService: DictionaryRejectionService? = nil
     @State private var showChanges = true
@@ -210,6 +212,7 @@ struct HistoryTextComparisonView: View {
         view.inlineEditingEnabled = isOriginal
         view.fragmentRanges = isOriginal ? self.entry.sourceFragments.map(\.range) : []
         view.interactionIdentity = "\(self.entry.id):\(self.interactionEpoch)"
+        view.sound = self.sound(content)
         view.onEndEdit = { self.activeInlineCorrection = nil }
         if isOriginal {
             view.onBeginEdit = { range in self.beginInlineCorrection(range: range, source: content) }

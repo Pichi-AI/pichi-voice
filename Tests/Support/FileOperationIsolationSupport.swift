@@ -5,7 +5,7 @@ import Foundation
 // This harness compiles the real service and provider protocol. Only unrelated app
 // infrastructure and decoding are synthetic. It never opens or creates audio files.
 nonisolated struct PronunciationEnrollmentCapture: Sendable {}
-nonisolated struct DictionaryLearningAlignment: Sendable {}
+nonisolated struct DictionaryLearningAlignment: Sendable { let words: [ASRWordTiming] }
 nonisolated final class DebugLogger: Sendable {
     static let shared = DebugLogger()
     func info(_ message: String, source: String) {}
