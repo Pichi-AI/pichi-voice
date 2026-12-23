@@ -12,8 +12,7 @@ nonisolated struct DictionaryReplacementTrace {
     init(text: String) { self.text = text; self.map = DictionaryCorrectionTextMap(originalText: text) }
 
     static func rejection(in hits: [DictionaryHistoryReplacement], originalRange: NSRange, replacement: String) -> DictionaryHistoryReplacement? {
-        hits.first { $0.range == originalRange &&
-            DictionaryCorrectionEditPolicy.feedbackIdentity($0.label) != DictionaryCorrectionEditPolicy.feedbackIdentity(replacement) }
+        hits.first { $0.range == originalRange && DictionaryCorrectionEditPolicy.rejects($0.label, replacedWith: replacement) }
     }
 
     static func acoustic(output: String, alignment: DictionaryLearningAlignment?) -> Self {
