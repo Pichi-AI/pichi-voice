@@ -146,6 +146,9 @@ final nonisolated class FileLogger: @unchecked Sendable {
         }
     }
 
+    /// Pichi: returns once every line appended so far is in the file.
+    func finishWriting() { self.queue.sync {} }
+
     func currentLogFileURL() -> URL {
         let profile = PrivateProfileStorage.current
         return self.queue.sync {

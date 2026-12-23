@@ -342,8 +342,10 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
                           admission: FileTranscriptionHistoryWriteAdmission,
                           callerCancellation: CallerCancellation) throws -> TranscriptionResult {
         // Explicit visible cancellation discards output. A provider already completing after
-        // logout may commit only through its original hidden-profile write capability.
-        if callerCancellation.isCanceled || (Task.isCancelled && PrivateProfileStorage.isReadable(profile)) { throw CancellationError() }
+        // logout may commit only through its original hidden-profile write capability. A quit leaves the
+        // profile readable and retires this service, so text that was already finished is saved then too.
+        if callerCancellation.isCanceled
+            || (Task.isCancelled && PrivateProfileStorage.isReadable(profile) && self.privateOperations.isCurrent) { throw CancellationError() }
         try self.historyStore.addEntry(result, admission: admission)
         if self.privateOperations.isCurrent, !Task.isCancelled {
             self.status = .complete; self.progress = 1

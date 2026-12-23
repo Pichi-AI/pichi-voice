@@ -5,7 +5,7 @@ nonisolated enum PichiCloudPublicationAvailability: String, Sendable {
     case unconfigured, signedOut, profileUnavailable, ready, pausing, paused, protectedDataUnavailable, transportUnavailable, storageUnavailable
 }
 
-nonisolated enum PichiCloudPublicationControlFailure: String, Error, Sendable { case cloudSyncDisabled }
+nonisolated enum PichiCloudPublicationControlFailure: String, Error, Sendable { case cloudSyncDisabled, sharingDisclosureRequired }
 
 nonisolated enum PichiCloudPublicationStatus: Equatable, Sendable {
     case localOnly
@@ -28,6 +28,8 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
     var items: [MeetingSessionID: PichiCloudPublicationStatus]
     var deleteLocalAfterAcceptance: Bool = false
     var automaticRecordingIDs: Set<MeetingSessionID> = []
+    /// Sending was turned on under an older disclosure and stays off until it is reviewed.
+    var needsSharingReview: Bool = false
 }
 
 /// The single platform-shared facade. N2 composition retains this observer/participant;
@@ -37,6 +39,8 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         cloudSyncEnabled: false, items: [:])
 
     let savesDraftsOnly: Bool
+    /// The disclosure a person must agree to before anything can be sent; nil where none applies.
+    let requiredSharingDisclosure: Int?
     var isLegacySession: Bool { account.isLegacySession }
     var legacyDestinationURL: URL? { account.legacyConfiguration?.apiBaseURL }
 
@@ -76,14 +80,14 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
 
     init(account: AccountSessionService, meetings: PrivateProfileMeetingStore = .shared,
          profiles: PrivateProfileService? = nil, http: (any PichiPublicationHTTPPerforming)? = nil,
-         savesDraftsOnly: Bool = false,
+         savesDraftsOnly: Bool = false, requiredSharingDisclosure: Int? = nil,
          recordingCipher: (@MainActor @Sendable (PrivateProfileSnapshot) async throws -> MeetingRecordingCipher)? = nil,
          localEncryptionRequested: @escaping @MainActor @Sendable (PrivateProfileSnapshot) -> Bool = { _ in false },
          deleteAcceptedRecording: (@MainActor @Sendable (MeetingSessionID, MeetingProfileOwnership, String) async throws -> Void)? = nil) {
         self.account = account; self.meetings = meetings; self.profiles = profiles ?? .shared; self.http = http
         self.recordingCipherProvider = recordingCipher; self.deleteAcceptedRecording = deleteAcceptedRecording
         self.localEncryptionRequested = localEncryptionRequested
-        self.savesDraftsOnly = savesDraftsOnly
+        self.savesDraftsOnly = savesDraftsOnly; self.requiredSharingDisclosure = requiredSharingDisclosure
     }
 
     /// Composition calls once and retains this service. No restore/login/readiness or
@@ -281,7 +285,10 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
 
     /// One coherent UI operation. OFF does not complete or publish a disabled snapshot
     /// until all owned transfers have joined and both scoped settings are durable.
-    func setCloudSyncEnabled(_ enabled: Bool) async throws {
+    func setCloudSyncEnabled(_ enabled: Bool, acceptedDisclosure: Int? = nil) async throws {
+        if enabled, let required = requiredSharingDisclosure, (acceptedDisclosure ?? 0) < required {
+            throw PichiCloudPublicationControlFailure.sharingDisclosureRequired
+        }
         if enabled && savesDraftsOnly && !account.isLegacySession { throw PichiPublicationNetworkFailure.unavailable }
         guard !self.shutDown, self.policyCommand == nil else { throw AccountError.busy }
         let (profile, context, store, consent) = try self.currentScope()
@@ -295,7 +302,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
             do {
                 if !enabled || recoveringStorage { await self.joinOwnedWork(excludingToggle: id) }
                 try self.check(profile, context: context)
-                try await consent.setCloudSyncEnabled(enabled, for: context)
+                try await consent.setCloudSyncEnabled(enabled, for: context, acceptedDisclosure: acceptedDisclosure)
                 try self.check(profile, context: context)
                 if enabled {
                     if recoveringStorage { try await store.pauseAll(reason: .profileTransition) }
@@ -366,6 +373,7 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
                 try await ensureRecordingCipher(profile: profile, context: context, store: store)
             }
         }
+        let needsSharingReview = try await consent.awaitsDisclosureReview(for: context)
         let deleteLocal = try await consent.deleteLocalAfterAcceptance(for: context)
             && deletionOffLatch != profile.id
         let records = try await store.pendingRecords()
@@ -377,7 +385,8 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
         let visibleItems = self.bounded(items)
         self.snapshot = .init(availability: availability,
             cloudSyncEnabled: enabled, items: visibleItems, deleteLocalAfterAcceptance: deleteLocal,
-            automaticRecordingIDs: self.snapshot.automaticRecordingIDs.union(records.filter { $0.automaticAccountContext == true }.map(\.sessionID)).intersection(Set(visibleItems.keys)))
+            automaticRecordingIDs: self.snapshot.automaticRecordingIDs.union(records.filter { $0.automaticAccountContext == true }.map(\.sessionID)).intersection(Set(visibleItems.keys)),
+            needsSharingReview: needsSharingReview)
     }
 
     private func statusBody(_ id: MeetingSessionID) async throws -> PichiCloudPublicationStatus {
@@ -858,7 +867,8 @@ nonisolated struct PichiCloudPublicationSnapshot: Equatable, Sendable {
             let consentDirectory = profile.directory("CloudPublication").appendingPathComponent("Consent", isDirectory: true)
             try Self.privateDirectory(consentDirectory)
             self.scope = profile; self.outbox = store
-            self.consent = PichiPublicationConsentStore(directory: consentDirectory, destination: configuration)
+            self.consent = PichiPublicationConsentStore(directory: consentDirectory, destination: configuration,
+                requiredDisclosureVersion: requiredSharingDisclosure)
         }
         return (profile, context, self.outbox!, self.consent!)
     }
