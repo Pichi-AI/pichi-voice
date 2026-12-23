@@ -84,6 +84,36 @@ final class MeetingTypedTitleTests: XCTestCase {
         XCTAssertFalse(snapshot.isRenaming)
     }
 
+    func testQuittingWaitsForAcceptedTitlesButNotWithoutEnd() async throws {
+        let first = self.session("First"), second = self.session("Second")
+        let snapshot = await self.loaded([first, second])
+        let gate = Gate()
+        var saved: [String] = []
+        let saves = try [(first, "A"), (second, "B")].map { meeting, title in
+            let typed = try XCTUnwrap(snapshot.showTitle(title, for: meeting.id))
+            return Task {
+                try await snapshot.saveTitle(typed) {
+                    if title == "A" { await gate.wait() }
+                    saved.append(title)
+                    return self.renamed(meeting, title)
+                }
+            }
+        }
+        await gate.reached()
+        await MeetingHistorySnapshot.finishSavingTitles(within: .milliseconds(60))
+        XCTAssertEqual(saved, [], "A save that does not end holds the app only for a while")
+
+        let quit = Task { await MeetingHistorySnapshot.finishSavingTitles(); return saved }
+        for _ in 0..<20 { await Task.yield() }
+        await gate.open()
+        let savedBeforeQuitting = await quit.value
+        XCTAssertEqual(savedBeforeQuitting, ["A", "B"], "The title waiting for its turn is saved too")
+        for save in saves { try await save.value }
+        let start = ContinuousClock.now
+        await MeetingHistorySnapshot.finishSavingTitles()
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(1), "Nothing to wait for")
+    }
+
     func testEveryPageOfAMeetingShowsTheTypedTitle() async throws {
         let meeting = self.session("Old")
         let snapshot = await self.loaded([meeting])

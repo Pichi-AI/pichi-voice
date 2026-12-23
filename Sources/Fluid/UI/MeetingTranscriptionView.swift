@@ -732,7 +732,8 @@ struct MeetingTranscriptionView: View {
                 MeetingPageFocus.activityText(for: $0, state: self.coordinator.state,
                                               isWaiting: self.coordinator.waitingProcessing.contains($0))
             },
-            titlesBeingGenerated: self.coordinator.titlesBeingGenerated
+            titlesBeingGenerated: self.coordinator.titlesBeingGenerated,
+            recordingsBegun: self.coordinator.recordingsBegun
         )
         // The list keeps its search and rename drafts in view state; a profile change starts them over.
         .id(self.profileService.projectionRevision)

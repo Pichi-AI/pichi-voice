@@ -871,6 +871,7 @@ struct MeetingResultCanvas: View {
                 .id(self.isRenamingSession)
             Button("Cancel", role: .cancel) {}
             Button("Rename") { self.onRenameSession(self.pendingRenameSessionText) }
+                .disabled(self.pendingRenameSessionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         } message: {
             Text("Enter a new title for this meeting.")
         }

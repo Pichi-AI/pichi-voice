@@ -294,6 +294,10 @@ struct MeetingCapturePCMTransportTests {
                     let start = CMTime(value: Int64(packet * frames), timescale: CMTimeScale(rate))
                     total += try converter.convert(pcm(frames: frames, sampleRate: rate), presentationTime: start)
                         .map(CMSampleBufferGetNumSamples) ?? 0
+                    // A mute and the end of a call lose what the converter still keeps.
+                    let kept = Double((packet + 1) * frames) / rate - Double(total) / target
+                    try require(frames != 4_800 || kept < 0.1,
+                                "\(kept) s kept after packet \(packet) of \(frames) at \(rate) Hz into \(target) Hz")
                 }
                 total += try converter.finish().map(CMSampleBufferGetNumSamples) ?? 0
                 let expected = (Double(packets * frames) * target / rate).rounded()

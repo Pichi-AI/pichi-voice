@@ -47,6 +47,8 @@ struct MeetingHomeList: View {
     /// What a meeting still being finished is doing; nil for every other meeting.
     var activityText: ((MeetingSessionID) -> String?)? = nil
     var titlesBeingGenerated: Set<MeetingSessionID> = []
+    /// Grows with every recording that starts.
+    var recordingsBegun = 0
 
     @State private var renameSessionID: MeetingSessionID?
     @State private var renameDraft = ""
@@ -55,6 +57,7 @@ struct MeetingHomeList: View {
     @ObservedObject private var calendarConnection = MeetingCalendarConnection.shared
 
     @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
 
     /// Row highlights extend past the text so it lines up with the header.
     private var rowOutset: CGFloat {
@@ -104,8 +107,15 @@ struct MeetingHomeList: View {
         }
         .fluidPageColumn()
         .background(self.theme.palette.contentBackground)
+        // Behind a page the list is disabled, its alert with it, and an alert nobody can close blocks the window.
+        // A row's menu that was open when the page came can still ask for one.
+        .onChange(of: self.renameSessionID != nil && !self.isEnabled) { _, isBlocked in
+            if isBlocked { self.renameSessionID = nil }
+        }
+        // An older search would hide the meeting just recorded.
+        .onChange(of: self.recordingsBegun) { _, _ in self.searchText = "" }
         .alert("Rename Meeting", isPresented: Binding(
-            get: { self.renameSessionID != nil },
+            get: { self.renameSessionID != nil && self.isEnabled },
             set: { if !$0 { self.renameSessionID = nil } }
         )) {
             // SwiftUI leaves the field of an alert empty from the second time on, unless the field is a new one.

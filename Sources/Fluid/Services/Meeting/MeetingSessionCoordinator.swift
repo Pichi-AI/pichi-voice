@@ -140,6 +140,8 @@ final class MeetingSessionCoordinator: ObservableObject {
     @Published private(set) var state: MeetingCoordinatorState = .idle
     @Published private(set) var activeSession: MeetingSession?
     @Published private(set) var latestCompletedSession: MeetingSession?
+    /// Grows with every recording that starts. A page out of its window misses the states in between, but not this.
+    private(set) var recordingsBegun = 0
     /// Always the newest health. It does not announce itself: a changed status, detail or loss counter arrives
     /// together with `activeSession`, and the meters observe `trackLevels`.
     private(set) var trackHealth: [MeetingAudioTrackKind: MeetingTrackHealth] = [:] {
@@ -1399,6 +1401,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             self.carryLiveNotes(into: &session)
             self.activeSession = session
             self.trackHealth = Dictionary(uniqueKeysWithValues: session.audioTracks.map { ($0.kind, $0.health) })
+            self.recordingsBegun += 1
             self.state = startedDegraded ? .recordingDegraded(session.id) : .recording(session.id)
             // A streaming recording listens from its first sample, so a quiet start is not "captions have not
             // started". The older caption route reports its own loading and readiness.
