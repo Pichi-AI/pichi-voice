@@ -14,7 +14,7 @@ This step changes how the app looks: flat cards and buttons, a new Settings wind
 | --- | --- |
 | Downstream baseline | the common 0.7.0 branch at `f9307f9f2`, which already contains step 1 |
 | Later heads of that branch merged in | `e7533dce4`, `59a057d72`, `9e0b8630f`, `c091d1b4f`, `609f015eb`, `453e1d9b7`, `c7227b2f3`, `c5c4aab08`, `5e028d769` |
-| `main` merged in | `5f888a39f`: 0.7.0 and the two pull requests after it |
+| `main` merged in | `5f888a39f`: 0.7.0 and the two pull requests after it; then `6641d642a` with the corrections of the independent 0.7.0 review |
 | Common ancestor with the parent | `39b49777b` |
 | Upstream targets | `abbf49907` (v1.6.14), then `882cbcae6` |
 | Fetched `upstream/main` at the time | `d0fe3cc5a` |
@@ -68,6 +68,7 @@ Commits on the branch, first parent order:
 | `a1bc17a3e`, `6508fc6c8` | Ten rows on the pictures of the Russian pages; the size of the divergence |
 | `d0619faef` to `9fdfcb7ed` | Corrections after the first tests and pictures of the merged tree (section 5) |
 | `01c5c860f`, `e69552210` | The filters beside the title of a model page stay whole; menus open in the current theme and language (section 9) |
+| `843cf0e18` | Merge of `main` at `6641d642a` (section 4) |
 
 ## 3. Owner decisions
 
@@ -88,6 +89,7 @@ Two narrowed guards in parent tests wait for the owner's approval (section 11).
 | `bcfecfb0f` (`882cbcae6`) | 45 | 127 |
 | Later heads of the common branch | 1 (`MeetingHomeList.swift`) | |
 | `main` at `5f888a39f` | 12 | 21 |
+| `main` at `6641d642a` | 3 | 3 |
 
 ### `abbf49907`
 
@@ -177,6 +179,15 @@ Places that joined without a conflict and were wrong, fixed in the same commit:
 - The parent's pages paint `Look.canvas`, which was the window color. In Pichi's palette the sidebar has that color too, so the edge of the page would have disappeared. The canvas takes `contentBackground` now, and `PichiMainWindowPanelTests` checks it.
 - The home page wrote a Russian time ago as "-2 ч". Both of its rows use `AppLocalization.relativeTime`, and `PichiRussianPagesTests` refuses such a time on every page. The two helpers of the parent are its own text again.
 - The parent's answer to its Fast mode offer went around the settings of the private profile.
+
+### `main` at `6641d642a`
+
+| File | Choice |
+| --- | --- |
+| `MeetingHomeList.swift`, `MeetingTranscriptionView.swift` | Both: the parent's titles being generated and `main`'s count of recordings, which clears an old search |
+| `privacy.md` | This branch's text about the two reports, with `main`'s longer list of what a meeting recording adds to the detailed one |
+
+Two of `main`'s new tests looked at the old meetings page: the row menu is searched up to the higher first row, and "More" is found by its name instead of a fixed point.
 
 ## 5. Parent changes and Pichi behaviour
 
