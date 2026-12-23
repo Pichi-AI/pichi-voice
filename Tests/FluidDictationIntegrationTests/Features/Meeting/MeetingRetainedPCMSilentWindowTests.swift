@@ -508,7 +508,7 @@ private final class StubCaptureController: MeetingCaptureControlling, @unchecked
 
     func stop(sessionID: MeetingSessionID) async throws -> MeetingCaptureStopResult {
         try await self.onStop?()
-        return MeetingCaptureStopResult(tracks: [], stoppedAt: Date())
+        return MeetingCaptureStopResult(tracks: self.startResult.tracks, stoppedAt: Date())
     }
 
     func shutdownForTermination() async {}
