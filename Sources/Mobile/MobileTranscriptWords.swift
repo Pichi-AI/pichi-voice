@@ -353,8 +353,12 @@ import Foundation
         }
     }
 
-    /// Waits until everything asked for so far is saved.
-    func settle() async { await self.queue?.value }
+    /// The recording once everything asked for so far is saved.
+    @discardableResult
+    func settle() async -> MeetingSession {
+        await self.queue?.value
+        return self.session
+    }
 
     @discardableResult
     private func commit(_ edits: [MeetingTranscriptWordEdit], step: inout Step) async throws -> MeetingSession {

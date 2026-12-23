@@ -340,6 +340,22 @@ final class MobileTranscriptWordsTests: XCTestCase {
         XCTAssertEqual(fixture.accepted.count, 3)
     }
 
+    /// Copy and export ask for the recording right after the tap, before the correction is saved.
+    func testWhatIsSentOutHasTheWordsOnTheScreen() async throws {
+        let fixture = try await MobileWordFixture("Звонил Эфремцев про ксорелто.", for: self)
+        try fixture.correct("Эфремцев", in: 0, to: "Ефремцев")
+        try fixture.correct("ксорелто", in: 0, to: "Ксарелто")
+        let sent = await MobileMeetingRoot.saved(fixture.session, with: fixture.words)
+        XCTAssertTrue(MeetingTranscriptExporter.text(for: sent).contains("Звонил Ефремцев про Ксарелто."))
+        let stored = try await fixture.savedTexts()
+        XCTAssertEqual(stored, ["Звонил Ефремцев про Ксарелто."], "An exported file is made from the stored recording")
+
+        let other = try await fixture.another("Пичи и ксорелто.").session
+        let untouched = await MobileMeetingRoot.saved(other, with: fixture.words), alone = await MobileMeetingRoot.saved(other, with: nil)
+        XCTAssertEqual(untouched, other, "The page may still hold the words of the recording before")
+        XCTAssertEqual(alone, other)
+    }
+
     /// The first correction reaches the row of the second one before that is saved.
     func testACorrectionThatWaitsNeverLeavesTheScreen() async throws {
         let fixture = try await MobileWordFixture("Откройте Пичи.", "Пичи и ксорелто.", hasLongRows: true, for: self)
