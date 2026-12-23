@@ -43,7 +43,7 @@ class RegressionConfigurationTests(unittest.TestCase):
                        "FLUIDAUDIO_PARAKEET_MODEL_DIR": "/synthetic-parakeet",
                        "FLUIDVOICE_REPLAY_MEETING_DIRS": "/synthetic-meeting",
                        "FV_EDGE_REPLAY_DIR": "/synthetic-replay", "TEST_CUSTOM_FONTS": "1",
-                       "PICHI_INTERFACE_LANGUAGE": "ru", "FLUIDVOICE_MIC_PHASE1": "1",
+                       "PICHI_INTERFACE_LANGUAGE": "ru", "FLUIDVOICE_MIC_PHASE1": "1", "REGISTRY_URL": "https://127.0.0.1:9",
                        "CI": "true", "GITHUB_ACTIONS": "true", "UNRELATED_SECRET": "never-copy"}
         self.assertEqual(RUNNER.configure_targets(value, environment), 2)
         for target in (first, second):
@@ -53,6 +53,7 @@ class RegressionConfigurationTests(unittest.TestCase):
                     self.assertEqual(variables["PICHI_S1_MINI_MODEL_PATH"], "/synthetic-model")
                     self.assertEqual(variables["PICHI_INTERFACE_LANGUAGE"], "ru")
                     self.assertEqual(variables["FLUIDVOICE_MIC_PHASE1"], "disabled")
+                    self.assertEqual(variables["REGISTRY_URL"], "https://127.0.0.1:9", "where the app gets its models from")
                     self.assertNotIn("UNRELATED_SECRET", variables)
                     self.assertNotIn("CI", variables)
                     self.assertNotIn("GITHUB_ACTIONS", variables)
@@ -195,7 +196,8 @@ else:
     owner = pathlib.Path(str(home) + ".owner")
     (root / "home-during-tests.txt").write_text("\\n".join([
         str(home), str((home / "Library/Application Support").is_dir()), str((home / "Library/Caches").is_dir()),
-        owner.read_text().strip() if owner.exists() else "no owner"]))
+        owner.read_text().strip() if owner.exists() else "no owner",
+        " ".join(sorted(str(path.relative_to(home)) for path in home.rglob("*") if path.is_file()))]))
     sys.exit(int(os.environ["SYNTHETIC_TEST_STATUS"]))
 ''',
             "xcrun": '''#!/usr/bin/env python3
@@ -280,15 +282,35 @@ print(json.dumps(dict(result="Failed" if failed else "Passed", totalTestCount=3,
     def test_the_home_of_a_run_lives_outside_the_worktree_and_is_removed_with_its_owner_file(self):
         result, run, _ = self.run_command()
         self.assertEqual(result.returncode, 0, result.stderr)
-        home, support, caches, owner = self.during_tests()
+        home, support, caches, owner, files = self.during_tests()
         self.assertEqual(Path(home).parent, self.homes)
         self.assertEqual(Path(home).name, run.name)
         self.assertEqual((support, caches), ("True", "True"))
         self.assertTrue(owner.isdigit())
+        self.assertEqual(files, "")
         self.assertFalse(Path(home).is_relative_to(self.root))
         self.assertFalse((run / "home").exists())
         self.assertEqual(list(self.homes.iterdir()), [])
         self.assertIn("Test home held", (run / "run.txt").read_text())
+
+    def test_a_given_folder_fills_the_home_and_stays_as_it_was(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            model = Path(temporary) / "seed folder/Library/Models/net/weight.bin"
+            model.parent.mkdir(parents=True)
+            model.write_text("weights")
+            seed = Path(temporary) / "seed folder"
+            result, run, _ = self.run_command(extra={"PICHI_REGRESSION_HOME_SEED": str(seed)})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.during_tests()[4], "Library/Models/net/weight.bin")
+            self.assertEqual(model.read_text(), "weights")
+            self.assertEqual(list(self.homes.iterdir()), [])
+            self.assertIn(f"Test home filled from {seed}\n", (run / "run.txt").read_text())
+
+    def test_a_missing_folder_for_the_home_is_refused_before_the_build(self):
+        result, _, calls = self.run_command(extra={"PICHI_REGRESSION_HOME_SEED": "/nowhere/models"})
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("PICHI_REGRESSION_HOME_SEED is not a folder: /nowhere/models", result.stderr)
+        self.assertEqual(calls, "")
 
     def test_a_failing_run_removes_its_home_too(self):
         result, run, _ = self.run_command(test_status=65)

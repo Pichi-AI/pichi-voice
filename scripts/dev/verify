@@ -67,83 +67,22 @@ L2_ONLY_TESTS = (
     "FluidDictationIntegrationTests/MeetingAudioChunkSinkTests/testTwoHourMicrophoneAndApplicationCaptureKeepEveryFrameAndBoundedManifests",
     "FluidDictationIntegrationTests/MeetingMicrophoneCaptureTests/testNativeMasterTapKeepsNinetyMinuteDriftOnMeasuredHostClockWithoutPeriodicDiscard",
 )
-# These tests download real models into the run's home: FluidAudio "Downloading ASR models to: <home>" (Parakeet TDT v2,
-# about 460 MB), the Nemotron3 diarizer (about 190 MB) and Silero VAD. The main run that found this held 655 MB at its
-# end. A full L1 run with those models in the home failed MeetingRecoveryTests/
-# testDisablingFluidMeetDuringModelPreparationDoesNotStartCapture ("A stale start must not revive FluidMeet"), which
-# passes with an empty home; it passes only while the background downloads have not finished. So every test that
-# starts one runs in a step of its own after the main suite: the main suite starts and stays with an empty home and
-# makes no network request for an ASR model (one Silero VAD download in the main run is a known gap, see
-# docs/development/codex.md), and L1 still exercises these tests. The list was taken from the log of a full
-# run: the tests of MeetingRecoveryTests and MeetingSessionCoordinatorTests that log "Starting model preparation for
-# Parakeet TDT v2" (the real provider, no fake) and the Silero VAD download of CustomDictionaryManualEntryTests. The
-# stale-start test above stays in the main run on purpose, because it needs a home without Parakeet.
-# Two more start the English live caption engines, which load Parakeet through the real provider: the after-recording
-# case of testCaptureTimingLossKeepsEverySavedTranscriptIncomplete and testViewCanvasAndHistoryReloadFollowCoordinatorTerminalStates
-# (both logged "Downloading ASR models to" in the main run of 2026-12-09). The coordinator has no seam for those
-# engines, so they run here too.
-# MeetingRecoveryTests/testFluidMeetSettingsSectionsRenderWithoutSideEffects starts no model and stays in the main run.
-# Its settings sheet asks MeetingDiarizationModelStore to prepare in the background; before the hosted-test guard in
-# prepareInBackground that started the real Nemotron download and held the ordinary model admission, so the exclusive
-# attempts of OllamaChatTransportTests failed with "busy" (issue 191). HostedSpeakerModelPreparationTests keeps the guard,
-# an owner-approved exception to the upstream-file rule recorded in docs/development/upstream.md.
+# The main suite starts with a home without models and stays so. FluidAudio, which runs Parakeet and Silero, downloads from
+# REGISTRY_URL, and nothing answers at this address, so a test that starts a model in passing gets an error at once. About
+# forty such tests used to ask Hugging Face for Parakeet, and on 2026-12-23, when that host was slow, an unfinished
+# download of Silero still held the model admission when HostedSpeakerModelPreparationTests looked at it. The app's own
+# downloader (speaker models) does not read the address, but no test starts it, and the same test class checks that a view
+# does not either.
+NO_MODELS = {"REGISTRY_URL": "https://127.0.0.1:9", "PICHI_REGRESSION_HOME_SEED": ""}
+# These tests wait for a real model, so they run in a step of their own. Its home gets the models from the folder
+# PICHI_SPEECH_MODELS (scripts/dev/speech-models.py), or the tests download them, about 465 MB. The main suite must not find
+# them: MeetingRecoveryTests/testDisablingFluidMeetDuringModelPreparationDoesNotStartCapture fails in a home with Parakeet,
+# and every test that starts a recording would load the model.
 REAL_MODEL_TESTS = (
     "FluidDictationIntegrationTests/CustomDictionaryManualEntryTests/testProfileFreeLongDictationPreservesTextAndWordTimings",
     "FluidDictationIntegrationTests/CustomDictionaryManualEntryTests/testTrainingTranscribesSpellingsAcrossPronunciationToggle",
     "FluidDictationIntegrationTests/CustomDictionaryManualEntryTests/testAutomaticSpeechEndWorksWithPronunciationOffAndAcrossToggles",
     "FluidDictationIntegrationTests/CustomDictionaryManualEntryTests/testCancelledSpeechMonitorCannotStopReplacementCapture",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testCaptureStartFailurePersistsStartupWriterEvent",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testConcurrentStartAndRecoveryActionsAreBlockedDuringPermissionPreflight",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testDeniedPermissionPreservesPassiveOfferAndReleasesStartReservation",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testDisabledMeetingLocationNeverStartsLookup",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testDisablingMeetingLocationCancelsAndRejectsPendingLookup",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testEchoWarningDoesNotRestartCaptureOrChangeItsSource",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testEnglishRecoveryFixtureReachesMockCaptureWithCompatibleModel",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testFluidMeetCompletedActionErrorRendersWithoutSideEffects",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testHealthStatusDetailAndSilenceRecoveryRemainDurableAcrossTracks",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testLocationLookupWaitsForCaptureAndDoesNotDelayRecordingStart",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testMeetingAudioExportHostClockSpansKeepAnInternalPause",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testOnlineCallNeverRequestsMeetingLocation",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testOrdinaryStartPreservesExpiredInterruptedAudioAndPendingAttempt",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testOrdinaryStartReplacesPassiveFailedOfferWithoutResolvingIt",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testPendingStartPreemptsRetentionSweepAndReArmsIt",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testPermissionPreflightCompletesBeforeMeetingLeaseAcquisition",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testRecordAgainFromPassiveOfferRestoresOnCaptureFailure",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testRecordAgainFromPassiveOfferSucceeds",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testRecoveredWriterDuringStartKeepsHistoryWithoutDegradingRecording",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testRenameWhileRecordingKeepsIncomingEventsAndAllowsStopDuringSave",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testRenameWhileRecordingPreservesCaptureAndFinalTitle",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testRenameWhileRecordingRejectsBlankAndRecoversAfterSaveFailure",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testRetryByIDArbiterFailureDoesNotStrandActiveSession",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testRetryByIDRefusedWhileRecordingAndWhileRetryInFlight",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testSilenceWatchdogStaysOffWhileTheMicrophoneIsMuted",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testSourceRecoveryPreservesSilenceWatchdogRecovery",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testStaleStartupHealthDoesNotClearFailureAndLaterHealthCanRecover",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testStartFailureRestoresPassiveOfferUnchanged",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testStartRecordingAwaitsRestoreBeforeCapturing",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testStartupSourceLossAndWriterFailureRequireBothRecoveries",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testStartupWriterFailureWithoutHealthyTrackRemainsDegraded",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testStartupWriterRecoveryDoesNotClearAnotherInterruption",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testStopJoinsLocationLookupAndRejectsItsCancelledResultBeforeNextSession",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testTerminationJoinsLocationLookupAndRejectsItsCancelledResult",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testUnexpectedStopPublishesQuiescenceAfterDelayedAudioHandback",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testVoiceProcessingFallbackDoesNotDegradeHealthyRecording",
-    "FluidDictationIntegrationTests/MeetingRecoveryTests/testWriterFailureDuringStartPreservesEventAndDegradedHealth",
-    "FluidDictationIntegrationTests/MeetingSavedAudioPassTests/testCaptureTimingLossKeepsEverySavedTranscriptIncomplete",
-    "FluidDictationIntegrationTests/MeetingSessionCoordinatorTests/testConcurrentStartCreatesExactlyOneSessionAndCapture",
-    "FluidDictationIntegrationTests/MeetingSessionCoordinatorTests/testConcurrentStopJoinsOneFinalizationAndPersistsLegalStateOrder",
-    "FluidDictationIntegrationTests/MeetingSessionCoordinatorTests/testConcurrentTerminationFinalizesAndReleasesExactlyOnce",
-    "FluidDictationIntegrationTests/MeetingSessionCoordinatorTests/testFailedStopPreservesRecoverableAudioAndReleasesLease",
-    "FluidDictationIntegrationTests/MeetingSessionCoordinatorTests/testHarnessPinsEnglishBackendWhenAmbientSelectionIsRussianOnly",
-    "FluidDictationIntegrationTests/MeetingSessionCoordinatorTests/testLiveTranscriptionFailureLeavesAudioActiveAndRetainedRetryWorks",
-    "FluidDictationIntegrationTests/MeetingSessionCoordinatorTests/testMockStartReleasedBeforeEntryDoesNotParkTheOwnedTask",
-    "FluidDictationIntegrationTests/MeetingSessionCoordinatorTests/testPostStartPersistenceFailureKeepsCaptureUntilUserStop",
-    "FluidDictationIntegrationTests/MeetingSessionCoordinatorTests/testStaleCaptureEventCannotMutateNewGeneration",
-    "FluidDictationIntegrationTests/MeetingSessionCoordinatorTests/testStopReceiptPreservesDeferredTranscriptionWhenNotificationHasNotArrived",
-    "FluidDictationIntegrationTests/MeetingSessionCoordinatorTests/testStoppingContinuesWhenPreStopPersistenceFails",
-    "FluidDictationIntegrationTests/MeetingSessionCoordinatorTests/testUnexpectedCaptureStopFinalizesAndReleasesLease",
-    "FluidDictationIntegrationTests/MeetingSessionCoordinatorTests/testViewCanvasAndHistoryReloadFollowCoordinatorTerminalStates",
-    "FluidDictationIntegrationTests/MeetingCoordinatorReportingTests/testStoppedRecordingReportsDurationAndItsProcessingOutcome",
 )
 HEAVY_STEPS = ("xctest", "xctest-models", "skip-policy", "probes", "ios", "vendor")
 # CI runs the parts of one gate side by side on separate machines; "all" runs every step on this one.
@@ -560,8 +499,11 @@ def run_real_model_tests(receipt, quarantine, main_row, coverage=False):
         receipt.skip("xctest-models", "the build failed, so no test ran")
         return {}
     command = ["bash", "scripts/dev/macos.sh", "regression", *[f"-only-testing:{test}" for test in selected]]
-    row = receipt.join(receipt.begin("xctest-models", command, hosts=REGRESSION_PRODUCTS,
-                                     environment={"PICHI_REGRESSION_COVERAGE": "1"} if coverage else None))[0]
+    environment = {"PICHI_REGRESSION_COVERAGE": "1"} if coverage else {}
+    models = os.environ.get("PICHI_SPEECH_MODELS", "")
+    if models and Path(models).is_dir():
+        environment["PICHI_REGRESSION_HOME_SEED"] = str(Path(models).resolve())
+    row = receipt.join(receipt.begin("xctest-models", command, hosts=REGRESSION_PRODUCTS, environment=environment))[0]
     return xctest_results(row)
 
 
@@ -732,7 +674,7 @@ def run_xctest_and_probes(receipt, quarantine, jobs, layer="L1", part="all", cov
                 skipped.append(f"-skip-testing:{test}")
                 receipt.skip(test.split("/", 1)[1], "a long soak test that runs in L2")
         xctest = receipt.begin("xctest", ["bash", "scripts/dev/macos.sh", "regression", *skipped], hosts=REGRESSION_PRODUCTS,
-                               environment={"PICHI_REGRESSION_COVERAGE": "1"} if coverage else None)
+                               environment={**NO_MODELS, **({"PICHI_REGRESSION_COVERAGE": "1"} if coverage else {})})
     if part == "all" or part in PROBE_PARTS:
         receipt.value["probesSelected"] = probe_selection(quarantine, part)
         if not receipt.value["probesSelected"]:

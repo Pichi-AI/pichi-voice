@@ -57,6 +57,7 @@ python3 -S Tests/test_asr_baseline_inputs.py
 python3 -S Tests/test_standalone_regression.py
 python3 -S Tests/test_verify.py
 python3 -B -S Tests/test_checked_before.py
+python3 -B -S Tests/test_speech_models.py
 python3 -S Tests/test_probe_timings.py
 python3 -B -S Tests/test_coverage_summary.py
 python3 -B -S Tests/test_changed_line_coverage.py

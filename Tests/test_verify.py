@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import socket
 import statistics
 import subprocess
 import sys
@@ -18,6 +19,7 @@ import unittest
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
+os.environ.pop("PICHI_SPEECH_MODELS", None)  # the gate on GitHub sets it for its own run
 ROOT = Path(__file__).resolve().parents[1]
 LOADER = importlib.machinery.SourceFileLoader("verify", str(ROOT / "scripts/dev/verify"))
 SPEC = importlib.util.spec_from_loader("verify", LOADER)
@@ -278,7 +280,7 @@ class SideBySideTests(unittest.TestCase):
 
     def test_xctest_runs_serially(self):
         receipt, _ = self.run_script([(0, {PASSING: "Passed"}), (0, None), MODELS])
-        self.assertIsNone(receipt.calls[0][2])
+        self.assertEqual(receipt.calls[0][2], VERIFY.NO_MODELS)
         self.assertFalse(any("parallel" in argument for argument in receipt.calls[0][1]))
 
     def test_a_red_xctest_stays_red(self):
@@ -336,6 +338,7 @@ class SideBySideTests(unittest.TestCase):
             self.assertIn(f"-only-testing:{test}", models[1])
             self.assertNotIn(f"-skip-testing:{test}", models[1])
         self.assertEqual(models[1][:3], ["bash", "scripts/dev/macos.sh", "regression"])
+        self.assertEqual((receipt.calls[0][2], models[2]), (VERIFY.NO_MODELS, {}), "only the main suite is kept from models")
         self.assertEqual(receipt.hosts["xctest-models"], f"{VERIFY.ROOT}/.build/XcodeRegression/")
         self.assertEqual(found, {PASSING: "Passed", MODEL: "Passed"})
         self.assertEqual([row["name"] for row in receipt.value["steps"]], ["xctest", "probes", "xctest-models"])
@@ -390,20 +393,28 @@ class SideBySideTests(unittest.TestCase):
             sources = [path.read_text() for path in (ROOT / "Tests" / bundle).rglob("*.swift")]
             self.assertTrue(any(f"class {test_class}" in source and f"func {name}(" in source for source in sources), test)
 
-    def test_the_main_suite_never_starts_a_real_model_download(self):
-        self.assertEqual(len(VERIFY.REAL_MODEL_TESTS), len(set(VERIFY.REAL_MODEL_TESTS)))
-        # The stale-start test needs a home without the Parakeet model that the real-model tests download, so it stays in the main run.
+    def test_the_real_model_step_takes_the_kept_models_when_they_are_there(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            seed = {"PICHI_REGRESSION_HOME_SEED": str(Path(temporary).resolve())}
+            # A relative folder is meant from where the gate was started; the step itself runs in the checkout.
+            for folder, expected in ((temporary, seed), (os.path.relpath(temporary), seed), (f"{temporary}/missing", {}), ("", {})):
+                with self.subTest(folder), patch.dict(os.environ, {"PICHI_SPEECH_MODELS": folder}):
+                    receipt, _ = self.run_script([(0, {PASSING: "Passed"}), (0, None), MODELS])
+                    self.assertEqual((receipt.calls[0][2], receipt.calls[-1][2]), (VERIFY.NO_MODELS, expected))
+
+    def test_nothing_answers_where_the_main_suite_looks_for_models(self):
+        address = VERIFY.NO_MODELS["REGISTRY_URL"]
+        self.assertRegex(address, r"^https://127\.0\.0\.1:\d+$")
+        with self.assertRaises(ConnectionRefusedError):
+            socket.create_connection(("127.0.0.1", int(address.rsplit(":", 1)[1])), timeout=5)
+
+    def test_the_test_that_needs_a_home_without_models_stays_in_the_main_suite(self):
         stale = "FluidDictationIntegrationTests/MeetingRecoveryTests/testDisablingFluidMeetDuringModelPreparationDoesNotStartCapture"
         self.assertNotIn(stale, VERIFY.REAL_MODEL_TESTS)
-        # These start the English live caption engines, which download Parakeet through the real provider.
-        for name in ("MeetingSavedAudioPassTests/testCaptureTimingLossKeepsEverySavedTranscriptIncomplete",
-                     "MeetingSessionCoordinatorTests/testViewCanvasAndHistoryReloadFollowCoordinatorTerminalStates"):
-            self.assertIn(f"FluidDictationIntegrationTests/{name}", VERIFY.REAL_MODEL_TESTS)
-        # Opening the settings sheet used to start the real speaker model download and leave the model admission held
-        # (issue 191). The hosted-test guard in MeetingDiarizationModelStore.prepareInBackground fixed that, so the test
-        # runs in the main suite again; HostedSpeakerModelPreparationTests fails when the guard goes.
-        settings = "FluidDictationIntegrationTests/MeetingRecoveryTests/testFluidMeetSettingsSectionsRenderWithoutSideEffects"
-        self.assertNotIn(settings, VERIFY.REAL_MODEL_TESTS)
+        self.assertEqual(len(VERIFY.REAL_MODEL_TESTS), len(set(VERIFY.REAL_MODEL_TESTS)))
+
+    def test_no_view_of_a_test_starts_the_download_of_the_speaker_models(self):
+        # The app's own downloader knows no other address, so this Swift test is what keeps it out of the main suite (issue 191).
         guard = (ROOT / "Tests/FluidDictationIntegrationTests/Features/Models/HostedSpeakerModelPreparationTests.swift").read_text()
         self.assertIn("func testViewTriggeredPreparationNeitherDownloadsNorHoldsModelAdmission(", guard)
 
@@ -1349,16 +1360,16 @@ class CoverageTests(unittest.TestCase):
 
     def test_only_the_xctest_step_gets_the_coverage_switch(self):
         receipt, found, record = self.run_xctest(True)
-        self.assertEqual(receipt.calls[0][0:1] + (receipt.calls[0][2],), ("xctest", {"PICHI_REGRESSION_COVERAGE": "1"}))
+        self.assertEqual(receipt.calls[0][0:1] + (receipt.calls[0][2],), ("xctest", {**VERIFY.NO_MODELS, "PICHI_REGRESSION_COVERAGE": "1"}))
         record.assert_called_once()
         self.assertEqual(found, {PASSING: "Passed"})
         receipt, _, record = self.run_xctest(True, part="all")
         self.assertEqual({call[0]: call[2] for call in receipt.calls if len(call) == 3 and call[0] != "wait"},
-                         {"xctest": {"PICHI_REGRESSION_COVERAGE": "1"}, "probes": None})
+                         {"xctest": {**VERIFY.NO_MODELS, "PICHI_REGRESSION_COVERAGE": "1"}, "probes": None})
 
     def test_the_real_model_step_gets_the_switch_too_so_the_build_products_are_reused(self):
         with tempfile.TemporaryDirectory() as temporary, patch.object(VERIFY, "artifact_directory", return_value=None):
-            for coverage, expected in ((True, {"PICHI_REGRESSION_COVERAGE": "1"}), (False, None)):
+            for coverage, expected in ((True, {"PICHI_REGRESSION_COVERAGE": "1"}), (False, {})):
                 receipt = FakeReceipt(Path(temporary), [MODELS])
                 VERIFY.run_real_model_tests(receipt, NOTHING, {"status": "passed"}, coverage)
                 self.assertEqual((receipt.calls[0][0], receipt.calls[0][2]), ("xctest-models", expected))
@@ -1372,7 +1383,7 @@ class CoverageTests(unittest.TestCase):
 
     def test_without_the_option_nothing_changes(self):
         receipt, _, record = self.run_xctest(False)
-        self.assertIsNone(receipt.calls[0][2])
+        self.assertEqual(receipt.calls[0][2], VERIFY.NO_MODELS)
         record.assert_not_called()
         self.assertNotIn("coverage", receipt.value)
 

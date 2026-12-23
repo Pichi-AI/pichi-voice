@@ -112,6 +112,12 @@ if [[ "$pichi_action" == "regression" ]]; then
         fi
     }
     pichi_check_homes_root
+    # PICHI_REGRESSION_HOME_SEED=<folder> puts the content of the folder into the new home, for example the models of
+    # scripts/dev/speech-models.py, which the tests would otherwise download.
+    if [[ -n "${PICHI_REGRESSION_HOME_SEED:-}" && ! -d "$PICHI_REGRESSION_HOME_SEED" ]]; then
+        printf 'PICHI_REGRESSION_HOME_SEED is not a folder: %s\n' "$PICHI_REGRESSION_HOME_SEED" >&2
+        exit 1
+    fi
     # Remove one run-owned home, and nothing else: the target must be a single folder directly under the homes
     # root, which was checked above to be an absolute path that is neither / nor the home folder.
     pichi_remove_home() {
@@ -213,6 +219,10 @@ if [[ "$pichi_action" == "regression" ]]; then
         mkdir -p "$pichi_homes_root"
         printf '%s\n' "$$" > "$pichi_test_home.owner"
         mkdir -p "$pichi_test_home/Library/Application Support" "$pichi_test_home/Library/Caches"
+        if [[ -n "${PICHI_REGRESSION_HOME_SEED:-}" ]]; then
+            cp -R "$PICHI_REGRESSION_HOME_SEED/." "$pichi_test_home/"
+            printf 'Test home filled from %s\n' "$PICHI_REGRESSION_HOME_SEED" >> "$pichi_run/run.txt"
+        fi
     fi
     printf 'Regression lock taken after %s s of waiting.\n' "$pichi_lock_waited" >> "$pichi_run/run.txt"
     pichi_test_status=0
