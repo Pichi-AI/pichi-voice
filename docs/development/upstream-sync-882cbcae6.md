@@ -208,6 +208,22 @@ Places that joined without a conflict and were wrong, fixed in the same commit:
 | The parent's names for its speech models under the app's name | The provider filter says "FluidVoice / NVIDIA": provider names are attribution, not Pichi's brand |
 | "Meeting" as the name of an in-room recording | Pichi gives it the name "In-room meeting" in the interface language. The parent's own default stays untranslated, as its tests expect |
 
+### Small corrections on the new pages
+
+The parent sized its pages for English words, and two of Pichi's cards kept their old shape. The pictures of the Russian pages showed where that hurts. Each correction is a few lines in the parent's file:
+
+| Page | Correction |
+| --- | --- |
+| Shortcuts | A field without a shortcut uses its whole width, "Auto-send" stands uncut over its switch, the basic cleanup has a shorter Russian name |
+| Model picker | The provider filter is as wide as its text, like the sort menu beside it |
+| Dictionary | The number of words has Russian plural forms. The counts of spoken formatting go below the title where they do not fit beside it |
+| Overlay | The five looks have Russian names |
+| Edit Mode | Shorter Russian invitations |
+| General | One card "Appearance" instead of two; the actions of the brand package have a line of their own |
+| Meeting settings | The location switch and the buttons of the own voice look like the other controls of the page |
+| History | The fill of the selected row surrounds its text, and a click anywhere on it selects the row |
+| Meeting that stops or is processed | Return in the untouched title keeps the default name a default one, so automatic naming still applies. The parent does the same but locks the title at that time; Pichi's own way to rename then had no such check |
+
 ## 6. The parent's code instead of Pichi's
 
 Pichi code that gave way because the parent now covers it:
@@ -253,7 +269,7 @@ Kept on purpose:
 | Area | Files |
 | --- | --- |
 | Analytics choices per profile, hidden profile, restored backup | `Features/Analytics/AnalyticsProfileChoicesTests.swift` |
-| Every models, settings, history, statistics, feedback, meetings, files and dictionary page in Russian shows no English and no time with a minus sign, with ten rows in each list; the words of shared controls, mode names and shortcut keys | `Features/Localization/PichiRussianPagesTests.swift`, `PichiSharedControlsCopyTests.swift` |
+| Every models, settings, history, statistics, feedback, meetings, files and dictionary page in Russian shows no English and no time with a minus sign, with ten rows in each list; Russian words fit the places of a fixed width; the words of shared controls, mode names and shortcut keys | `Features/Localization/PichiRussianPagesTests.swift`, `PichiSharedControlsCopyTests.swift` |
 | Generated meeting titles: owner, a title typed meanwhile, also during another transcription, cancellation, default names in both languages | `Features/Meeting/PichiMeetingGeneratedTitleTests.swift` |
 | Model advice for Russian and other languages, Cohere, makers' names in the provider filter; hardware, source and folder import in the model picker | `Features/Models/PichiModelRecommendationTests.swift`, `SpeechModelPickerPichiTests.swift` |
 | Russian abbreviations and the final full stop in the casual style | `Features/Dictation/PichiRussianDictationStyleTests.swift` |
@@ -261,6 +277,7 @@ Kept on purpose:
 | Cleanup styles of each private profile, the shortcut listener after a change of profile | `Features/Settings/CleanupModesProfileTests.swift`, `Features/Dictation/HotkeyProfileSwitchTests.swift` |
 | The end of a preview stream without a final pass, the heading of a failed connection in Command Mode | `Features/Dictation/PreviewStreamEndTests.swift`, `Features/CommandMode/CommandFailureHeadingTests.swift` |
 | The retry of a failed Nemotron load keeps the compiled models of other apps; the library's folder name | `Features/Models/NemotronCompiledCacheTests.swift` |
+| The untouched default name of a meeting that is processed | `Features/Meeting/MeetingWindowAfterStopTests.swift` |
 | The call microphone switch, Cancel in the meeting settings | `Features/Meeting/MeetingCallMicrophoneSwitchTests.swift`, `MeetingModelLanguageTests.swift` |
 
 ### Interface tests of other branches need the same changes
