@@ -27,6 +27,8 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
     @Published var renameSource: MeetingSession?
     @Published var renameDraft = ""
     @Published var searchText = ""
+    /// The meeting list has been on screen, so it stays built behind an open meeting. Read by the next update, not a reason for one.
+    var hasShownHome = false
     private var epoch = UUID()
     private var tasks: [UUID: Task<Void, Never>] = [:]
     private var panel: NSSavePanel?

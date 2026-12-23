@@ -74,9 +74,14 @@ final class PichiMeetingUIHost {
         view.convert(view.bounds, to: nil)
     }
 
+    /// On the page in view: the meeting list stays built, left of the page, while a meeting is open.
+    func isOnPage(_ view: NSView) -> Bool {
+        !view.isHiddenOrHasHiddenAncestor && view.convert(view.bounds, to: self.view).maxX > 0
+    }
+
     /// The pop-up buttons that back SwiftUI menus and pickers.
     func popUpButtons() -> [NSPopUpButton] {
-        self.descendants(NSPopUpButton.self).filter { !$0.isHiddenOrHasHiddenAncestor && $0.window != nil }
+        self.descendants(NSPopUpButton.self).filter { self.isOnPage($0) && $0.window != nil }
     }
 
     /// macOS 27 can draw menus and menu pickers in SwiftUI itself, without the AppKit pop-up buttons that
@@ -95,7 +100,7 @@ final class PichiMeetingUIHost {
     /// Their class is private, so an empty result only means this system draws focus differently.
     func focusableFrames() -> [NSRect] {
         self.descendants(NSView.self)
-            .filter { String(describing: Swift.type(of: $0)).contains("FocusRing") && !$0.isHiddenOrHasHiddenAncestor }
+            .filter { String(describing: Swift.type(of: $0)).contains("FocusRing") && self.isOnPage($0) }
             .map { self.frameInWindow($0) }
             .filter { $0.width > 4 && $0.height > 4 }
     }
@@ -117,10 +122,10 @@ final class PichiMeetingUIHost {
     /// macOS 27 a view that draws read-only text itself (see `PichiDrawnText`).
     func textView(showing value: String, editable: Bool) -> NSView? {
         let fields = self.descendants(NSTextField.self)
-            .filter { $0.isEditable == editable && $0.stringValue == value && !$0.isHiddenOrHasHiddenAncestor }
+            .filter { $0.isEditable == editable && $0.stringValue == value && self.isOnPage($0) }
         let views = self.descendants(NSTextView.self)
-            .filter { $0.isEditable == editable && $0.string == value && !$0.isHiddenOrHasHiddenAncestor }
-        return fields.first ?? views.first ?? PichiDrawnText.views(showing: value, editable: editable, in: self.view).first
+            .filter { $0.isEditable == editable && $0.string == value && self.isOnPage($0) }
+        return fields.first ?? views.first ?? PichiDrawnText.views(showing: value, editable: editable, in: self.view).first { self.isOnPage($0) }
     }
 
     /// Clicks at a point in window coordinates. Points over a pop-up button are refused: clicking one

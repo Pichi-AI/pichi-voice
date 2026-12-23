@@ -284,6 +284,25 @@ struct MeetingCapturePCMTransportTests {
 
     /// The call-mode runtime learns of a VPIO tap or AVCapture component loss once per episode. It
     /// counts the lost input on the microphone writer and publishes the live receipt.
+    /// Headset rates in packets the converter does not return at once: finish() returns the rest.
+    static func testHeadsetPacketsKeepTheirTail() throws {
+        for (rate, frames, packets) in [(16_000.0, 8_000, 3), (16_000, 4_800, 20), (24_000, 4_800, 20), (44_100, 4_800, 7)] {
+            for target in [16_000.0, 48_000] {
+                let converter = try MeetingCapturePCMConverter(targetSampleRate: target)
+                var total = 0
+                for packet in 0..<packets {
+                    let start = CMTime(value: Int64(packet * frames), timescale: CMTimeScale(rate))
+                    total += try converter.convert(pcm(frames: frames, sampleRate: rate), presentationTime: start)
+                        .map(CMSampleBufferGetNumSamples) ?? 0
+                }
+                total += try converter.finish().map(CMSampleBufferGetNumSamples) ?? 0
+                let expected = (Double(packets * frames) * target / rate).rounded()
+                try require(abs(Double(total) - expected) <= 3,
+                            "\(packets) packets of \(frames) at \(rate) Hz into \(target) Hz: \(total) of \(expected) samples")
+            }
+        }
+    }
+
     static func testCallTimingLossCountsLostInput() throws {
         let writer = MeetingMacCaptureWriterProbe(rejectCall: 0)
         let events = MeetingMacCaptureEventProbe()
@@ -447,6 +466,7 @@ struct MeetingCapturePCMTransportTests {
         if let tail = try converter.finish() { outputs.append(tail) }
         let totalFrames = outputs.reduce(0) { $0 + CMSampleBufferGetNumSamples($1) }
         try require(abs(totalFrames - 16_000) <= 1, "one second 48k audio must produce one second 16k PCM, including resampling tail")
+        try testHeadsetPacketsKeepTheirTail()
         var nextPTS = CMTime(seconds: 100, preferredTimescale: 16_000)
         for output in outputs {
             let contract = try MeetingPCMFormatContract(formatDescription: CMSampleBufferGetFormatDescription(output)!)
