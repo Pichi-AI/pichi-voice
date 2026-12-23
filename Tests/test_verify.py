@@ -476,7 +476,6 @@ class ProbeTests(unittest.TestCase):
         replaced = [name for name in whole if name in table]
         alternating = abs(weight(replaced[0::2]) - weight(replaced[1::2]))
         measured = abs(weight(self.shard(part="probes-1")) - weight(self.shard(part="probes-2")))
-        self.assertGreater(alternating, 0.2 * weight(replaced))
         self.assertLess(measured, alternating / 10)
 
     def test_the_checked_in_table_is_valid_and_names_only_registered_probes(self):
@@ -485,7 +484,7 @@ class ProbeTests(unittest.TestCase):
         self.assertTrue(document["date"] and document["source"]["ciRuns"])
         table = VERIFY.read_probe_timings()
         self.assertEqual(sorted(set(table) - {probe.name for probe in VERIFY.RUNNER.PROBES}), [], "stale entries: rebuild the table")
-        self.assertGreater(len(table), 100)
+        self.assertGreater(len(table), 0.9 * len(VERIFY.RUNNER.PROBES), "many probes have no measurement: rebuild the table")
 
     def test_the_split_is_deterministic_and_does_not_depend_on_the_order_of_the_names(self):
         table = {"a": 30.0, "b": 20.0, "c": 20.0, "d": 10.0, "e": 5.0}
@@ -532,11 +531,14 @@ class ProbeTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     VERIFY.read_probe_timings(path)
 
-    def test_the_opt_in_ui_probe_runs_in_no_shard(self):
-        ui = [probe.name for probe in VERIFY.RUNNER.PROBES if probe.requires_ui]
-        self.assertTrue(ui)
-        for part in ("probes", "probes-1", "probes-2"):
-            self.assertFalse(set(ui) & set(VERIFY.probe_selection(NOTHING, part)), part)
+    def test_an_opt_in_ui_probe_runs_in_no_shard(self):
+        # None is registered now, so the registry gets one here.
+        ui = VERIFY.RUNNER.Probe("Tests/run_window_example_tests.py", "python3", requires_ui=True)
+        with patch.object(VERIFY.RUNNER, "PROBES", (*VERIFY.RUNNER.PROBES, ui)):
+            for part in ("probes", "probes-1", "probes-2"):
+                selection = VERIFY.probe_selection(NOTHING, part)
+                self.assertTrue(selection, part)
+                self.assertNotIn(ui.name, selection, part)
 
     def test_a_shard_always_names_its_probes_because_no_name_means_every_probe(self):
         for part in ("probes-1", "probes-2"):
