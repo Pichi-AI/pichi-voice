@@ -8,7 +8,7 @@
 
 A calmer, more compact window, sound from any word of a recording, and AI agents that find what was said.
 
-- **A new look.** The side panel is shorter, the main action of a page stands out, and lists take less room. Models, providers and styles are together in Speech & AI. Settings open over the page you are on.
+- **A new look.** The side panel is shorter, the main action of a page stands out, and lists take less room. Models, providers and styles are in Speech & AI. Settings open over the page.
 - **Click a word to hear it.** One click plays the recording from that word, if its audio was saved. Double-click a word or drag across a phrase to correct the transcript in place.
 - **AI agents can read your records.** Connect Claude Code, Codex or Claude and choose what they may read: meetings, file transcripts, dictations. They can change nothing. What an agent reads is sent to its developer.
 - **Your corrections are remembered.** Correct a word in dictated text, and Pichi Voice saves it to your dictionary. Where the program allows it, the same word is corrected in the rest of the text.
@@ -33,7 +33,7 @@ The app is signed with Developer ID and notarized by Apple. Corresponding source
 
 Окно стало спокойнее и компактнее, запись звучит с любого слова, а ИИ-агенты находят, что было сказано.
 
-- **Новый вид.** Боковая панель короче, главная кнопка страницы заметна сразу, списки занимают меньше места. Модели, провайдеры и стили собраны в разделе «Речь и ИИ». Настройки открываются поверх страницы.
+- **Новый вид.** Боковая панель короче, главная кнопка страницы заметна сразу, списки компактнее. Модели, провайдеры и стили собраны в разделе «Речь и ИИ». Настройки открываются поверх страницы.
 - **Нажмите на слово, и оно прозвучит.** Один щелчок включает запись с этого слова, если её звук сохранён. Дважды нажмите на слово или выделите фразу, чтобы исправить расшифровку на месте.
 - **ИИ-агенты могут читать ваши записи.** Подключите Claude Code, Codex или Claude и выберите, что им читать: встречи, расшифровки файлов, диктовки. Изменить они ничего не могут. Прочитанное отправляется разработчику агента.
 - **Исправления запоминаются.** Исправьте слово в продиктованном тексте, и Pichi Voice сохранит его в словарь. Если программа позволяет, такие же слова в этом тексте тоже исправятся.
