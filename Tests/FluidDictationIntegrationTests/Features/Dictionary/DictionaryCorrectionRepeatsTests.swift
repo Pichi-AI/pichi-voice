@@ -54,8 +54,11 @@ final class DictionaryCorrectionRepeatsTests: XCTestCase {
 
         private mutating func repeatCorrections() {
             while self.writes < 100, let next = self.repeats.next(
-                in: self.text, scope: self.scope, selection: NSRange(location: self.caret ?? self.text.utf16.count, length: 0),
-                protectedRanges: [], writes: self.writes) {
+                in: self.text,
+                scope: self.scope,
+                selection: NSRange(location: self.caret ?? self.text.utf16.count, length: 0),
+                protectedRanges: [],
+                writes: self.writes) {
                 for range in next.plan.ranges.reversed() {
                     XCTAssertTrue(self.map.replace(range: NSRange(location: range.location - self.prefix.utf16.count, length: range.length),
                                                    replacement: next.plan.replacement))
@@ -168,6 +171,12 @@ final class DictionaryCorrectionRepeatsTests: XCTestCase {
         XCTAssertTrue(plan.isCurrent(in: composed))
         XCTAssertFalse(plan.isCurrent(in: decomposed))
         XCTAssertFalse(plan.isCurrent(in: nil))
+
+        // A word typed by hand is recognized in either spelling.
+        var repeats = DictionaryCorrectionRepeats()
+        repeats.accept(heard: "and", corrected: "Cafe\u{301}", sourceRange: NSRange(location: 0, length: 3), isRepeated: true)
+        XCTAssertFalse(repeats.canRepeat("Caf\u{e9}", correctedAt: NSRange(location: 10, length: 4)))
+        XCTAssertTrue(repeats.canRepeat("Orbis", correctedAt: NSRange(location: 10, length: 5)))
     }
 
     func testAWordAddedOrRemovedStillRejectsAWrongSubstitution() throws {

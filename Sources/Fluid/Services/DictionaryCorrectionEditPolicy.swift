@@ -345,9 +345,11 @@ nonisolated struct DictionaryCorrectionRepeats {
 
     /// False when the user has written this very word in another place by hand: the places are meant to differ.
     func canRepeat(_ heard: String, correctedAt sourceRange: NSRange) -> Bool {
-        !self.corrections.contains { correction in
-            NSIntersectionRange(correction.sourceRange, sourceRange).length == 0 && !DictionaryCorrectionReplacementPlan.exactTermRanges(
-                of: heard, in: correction.corrected, scope: NSRange(location: 0, length: correction.corrected.utf16.count), ignoringCase: true).isEmpty
+        let heard = heard.precomposedStringWithCanonicalMapping
+        return !self.corrections.contains { correction in
+            let written = correction.corrected.precomposedStringWithCanonicalMapping
+            return NSIntersectionRange(correction.sourceRange, sourceRange).length == 0 && !DictionaryCorrectionReplacementPlan.exactTermRanges(
+                of: heard, in: written, scope: NSRange(location: 0, length: written.utf16.count), ignoringCase: true).isEmpty
         }
     }
 

@@ -19,11 +19,11 @@ struct DictionaryNegativeCorrection {}
         }
         precondition(DictionaryCorrectionAnchor.range(of: "word", value: "abc word\n", caret: 9) == NSRange(location: 4, length: 4))
         let original = "claud: claud"
-        let moved = AutomaticDictionaryCorrectionDetector.textChange(before: original, after: "my " + original)!
+        guard let moved = AutomaticDictionaryCorrectionDetector.textChange(before: original, after: "my " + original) else { preconditionFailure() }
         precondition(AutomaticDictionaryCorrectionDetector.correctedTokenRange(before: original, after: original) == nil)
         let insertion = NSRange(location: 7, length: 5)
         precondition(DictionaryCorrectionTiming.shiftedInsertion(insertion, for: moved) == NSRange(location: 10, length: 5))
-        let overlap = AutomaticDictionaryCorrectionDetector.textChange(before: original, after: "c")!
+        guard let overlap = AutomaticDictionaryCorrectionDetector.textChange(before: original, after: "c") else { preconditionFailure() }
         precondition(DictionaryCorrectionTiming.shiftedInsertion(insertion, for: overlap) == nil)
         print("PASS: all four inactivity delays, caret edges, missing selection, immediate completion and newline anchoring")
     }
