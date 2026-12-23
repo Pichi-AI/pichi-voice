@@ -91,6 +91,19 @@ final class PichiRussianPagesTests: XCTestCase {
         try await self.checkPage("Edit Mode") { RewriteModeView(service: RewriteModeService(), onClose: {}) }
     }
 
+    /// Windows that open over a page. The page itself never shows their words.
+    func testWindowsOverAPageHaveNoEnglishText() async throws {
+        let providers = AIEnhancementSettingsViewModel(settings: .shared, menuBarManager: self.menuBar, promptTest: .shared)
+        providers.onAppear()
+        let ownService = "Свой провайдер, Ваш сервис или сервер"
+        for (name, expected, button) in [("new provider", "Локальное подключение", nil), ("form of a provider", "URL сервера", ownService)] {
+            try await self.checkPage("Window, \(name)", contains: expected, width: 640, pressing: button) {
+                AddProviderSheet(viewModel: providers) { _, _ in EmptyView() }
+            }
+        }
+        try await self.checkPage("Window, what we collect", contains: "Что мы собираем", width: 640) { AnalyticsPrivacyView() }
+    }
+
     func testFilesPageHasNoEnglishText() async throws {
         let store = FileTranscriptionHistoryStore.shared
         let selection = store.selectedEntryID
@@ -309,9 +322,9 @@ final class PichiRussianPagesTests: XCTestCase {
         return (finished, interrupted, earlier)
     }
 
-    private func checkPage(_ page: String, contains expected: String? = nil, width: CGFloat? = nil, @ViewBuilder _ content: () -> some View,
-                           file: StaticString = #filePath, line: UInt = #line) async throws {
-        let texts = try await self.texts(of: page, width: width, until: expected, content)
+    private func checkPage(_ page: String, contains expected: String? = nil, width: CGFloat? = nil, pressing button: String? = nil,
+                           @ViewBuilder _ content: () -> some View, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let texts = try await self.texts(of: page, width: width, until: expected, pressing: button, content)
         XCTAssertTrue(texts.contains(where: Self.isRussian), "\(page) shows no text at all", file: file, line: line)
         if let expected {
             XCTAssertTrue(texts.contains { $0.localizedCaseInsensitiveContains(expected) }, "\(page) lacks \(expected)", file: file, line: line)
@@ -328,8 +341,9 @@ final class PichiRussianPagesTests: XCTestCase {
         self.add(latin)
     }
 
-    /// What the page says in the Russian interface once it says `expected`, or anything in Russian.
-    private func texts(of page: String, width: CGFloat? = nil, until expected: String? = nil,
+    /// What the page says in the Russian interface once it says `expected`, or anything in Russian. A button named
+    /// `button` is pressed as soon as it is there.
+    private func texts(of page: String, width: CGFloat? = nil, until expected: String? = nil, pressing button: String? = nil,
                        @ViewBuilder _ content: () -> some View) async throws -> Set<String> {
         try await PichiInterfaceLanguageOverride.run(.russian) {
             let size = NSSize(width: width ?? Self.pageWidth, height: 1600)
@@ -347,11 +361,16 @@ final class PichiRussianPagesTests: XCTestCase {
                 window.close()
             }
             var texts: Set<String> = []
+            var button = button
             let deadline = Date().addingTimeInterval(5)
             repeat {
                 view.layoutSubtreeIfNeeded()
                 view.displayIfNeeded()
                 try await Task.sleep(for: .milliseconds(50))
+                if let name = button, let control = AccessibilityTree.elements(labelled: name, under: view).first {
+                    AccessibilityTree.press(control)
+                    button = nil
+                }
                 texts = AccessibilityTree.texts(under: view)
             } while Date() < deadline && !texts.contains { text in
                 expected.map { text.localizedCaseInsensitiveContains($0) } ?? Self.isRussian(text)
