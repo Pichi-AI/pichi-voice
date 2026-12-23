@@ -856,6 +856,8 @@ final nonisolated class AnalyticsDatabase {
             try self.execute("""
             DROP TABLE IF EXISTS daily_activity;
             DELETE FROM outbox WHERE NOT json_valid(CAST(payload AS TEXT)) OR event_name = 'active_user';
+            -- Pichi: errors and crashes belong to the daily report now, so the detailed one must not keep them.
+            DELETE FROM outbox WHERE event_name IN ('error_occurred', 'app_crashed');
             DELETE FROM outbox WHERE event_name = 'daily_summary' AND NOT (\(hasDetails));
             UPDATE outbox SET payload = CAST(json_remove(CAST(payload AS TEXT),
                 '$.properties.chip', '$.properties.ram_gb', '$.properties."$set"', '$.properties.activity_kind') AS BLOB);
