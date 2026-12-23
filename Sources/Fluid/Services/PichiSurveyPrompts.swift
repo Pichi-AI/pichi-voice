@@ -39,15 +39,19 @@ struct PichiSurveyAnswer: Equatable {
     /// One `survey sent` answer in PostHog's legacy index format: the NPS score (as text, "0" to "10") is the
     /// first response and its reason the second; the crash description is the only response. Each answer gets
     /// a new random ID, as a Feedback form message does, so it cannot be joined to a profile or installation.
+    /// The plain feedback fields repeat the answer: the Slack destination reads only those.
     func analyticsItem(surveyID: String, appVersion: String) throws -> AnalyticsOutboxItem {
         guard self.isValid else { throw FeedbackClient.Failure.invalid }
-        var properties: [String: Any] = [:]
+        var properties: [String: Any] = ["feedback_category": self.prompt.rawValue]
         switch self.prompt {
         case .nps:
-            properties["$survey_response"] = String(self.score ?? 0)
+            let score = String(self.score ?? 0)
+            properties["$survey_response"] = score
             if !self.trimmedText.isEmpty { properties["$survey_response_1"] = self.trimmedText }
+            properties["feedback_text"] = ["\(score)/10", self.trimmedText].filter { !$0.isEmpty }.joined(separator: "\n\n")
         case .crash:
             properties["$survey_response"] = self.trimmedText
+            properties["feedback_text"] = self.trimmedText
         }
         return try FeedbackDelivery.analyticsItem(properties, appVersion: appVersion, surveyID: surveyID)
     }
