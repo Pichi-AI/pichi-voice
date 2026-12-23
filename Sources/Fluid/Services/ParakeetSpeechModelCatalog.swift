@@ -90,13 +90,18 @@ nonisolated enum ParakeetSpeechModelCatalog {
         /// belongs to attempt preparation/snapshot work, never a model-card render.
         /// Only registered model components and vocabulary enter the digest.
         func installedArtifactFingerprint(at directory: URL) throws -> String? {
-            guard self.artifactsAreComplete(at: directory) else { return nil }
-            var files: [URL] = [directory.appendingPathComponent(self.vocabularyFile)]
+            // Only the model folder and what is in it may not be a link: a link above it or another
+            // letter case in the written path is the user's disk, so files are named relative to it.
+            guard self.artifactsAreComplete(at: directory), Self.isFolder(directory) else { return nil }
+            var files = [self.vocabularyFile]
             var count = 0
             for name in self.requiredModelNames {
                 let root = directory.appendingPathComponent(name, isDirectory: true)
                 var enumerationFailed = false
-                guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil,
+                // The enumerator of a linked folder lists nothing, which would leave it out unnoticed.
+                guard Self.isFolder(root),
+                      let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil,
+                                                                      options: [.producesRelativePathURLs],
                                                                       errorHandler: { _, _ in
                     enumerationFailed = true
                     return false
@@ -105,10 +110,10 @@ nonisolated enum ParakeetSpeechModelCatalog {
                     try Task.checkCancellation()
                     count += 1
                     guard count <= 50_000 else { return nil }
-                    let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+                    let attributes = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent(file.relativePath).path)
                     switch attributes[.type] as? FileAttributeType {
                     case .typeDirectory: break
-                    case .typeRegular: files.append(file)
+                    case .typeRegular: files.append(name + "/" + file.relativePath)
                     default: return nil
                     }
                 }
@@ -116,16 +121,14 @@ nonisolated enum ParakeetSpeechModelCatalog {
             }
             var digest = SHA256()
             var totalBytes: Int64 = 0
-            let prefix = directory.standardizedFileURL.path + "/"
-            for file in files.sorted(by: { $0.path < $1.path }) {
+            for relative in files.sorted() {
                 try Task.checkCancellation()
-                guard file.standardizedFileURL.path.hasPrefix(prefix),
-                      file.resolvingSymlinksInPath().standardizedFileURL.path == file.standardizedFileURL.path else { return nil }
+                let file = directory.appendingPathComponent(relative)
                 let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
-                guard let byteCount = (attributes[.size] as? NSNumber)?.int64Value,
+                guard attributes[.type] as? FileAttributeType == .typeRegular,
+                      let byteCount = (attributes[.size] as? NSNumber)?.int64Value,
                       byteCount >= 0, byteCount <= max(1_073_741_824, self.expectedDownloadBytes * 4) - totalBytes else { return nil }
                 totalBytes += byteCount
-                let relative = String(file.standardizedFileURL.path.dropFirst(prefix.count))
                 digest.update(data: Data("\(relative.utf8.count):\(relative)\n".utf8))
                 let input = try FileHandle(forReadingFrom: file)
                 defer { try? input.close() }
@@ -137,6 +140,11 @@ nonisolated enum ParakeetSpeechModelCatalog {
                 digest.update(data: Data(content.finalize()))
             }
             return "sha256:" + digest.finalize().map { String(format: "%02x", $0) }.joined()
+        }
+
+        /// A real folder; `attributesOfItem` reports a link as a link, not as what it points to.
+        private static func isFolder(_ url: URL) -> Bool {
+            (try? FileManager.default.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType == .typeDirectory
         }
 
         /// Compact model folders are stable across releases; their exact installed

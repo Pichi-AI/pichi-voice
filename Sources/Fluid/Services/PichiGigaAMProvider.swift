@@ -260,10 +260,10 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
                   descriptor.artifacts.allSatisfy({ ($0.byteCount ?? 0) > 0 }) else {
                 throw GigaAMError.incompatibleModel
             }
-            try Self.validateOwnedDirectory(destinationRoot)
+            try Self.validateOwned(destinationRoot, in: destinationRoot)
             let manager = FileManager.default
             try manager.createDirectory(at: destinationRoot, withIntermediateDirectories: true)
-            try Self.validateOwnedDirectory(destinationRoot)
+            try Self.validateOwned(destinationRoot, in: destinationRoot)
             PichiStagedModelDirectory.removeStale(in: destinationRoot, prefixes: Self.stagePrefixes)
             let stage = try PichiStagedModelDirectory.create(in: destinationRoot, prefix: ".download-")
             defer { try? manager.removeItem(at: stage) }
@@ -303,12 +303,8 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
         return (descriptor, target)
     }
 
-    private static func validateOwnedDirectory(_ directory: URL) throws {
-        // Foundation drops a nonexistent directory's trailing slash when resolving it.
-        // Compare filesystem paths so a new catalog target is still a valid destination.
-        guard directory.resolvingSymlinksInPath().standardizedFileURL.path == directory.standardizedFileURL.path else {
-            throw GigaAMError.incompatibleModel
-        }
+    private static func validateOwned(_ url: URL, in root: URL) throws {
+        try PichiStagedModelDirectory.refuseLinks(to: url, in: root, appFolder: AppBrand.applicationSupportDirectory)
     }
 
     /// An imported model cannot be downloaded again. An update by a build before atomic
@@ -316,7 +312,7 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
     private static func restoreLegacyBackup(_ descriptor: GigaAMModelDescriptor, in root: URL,
                                             isComplete: (GigaAMModelDescriptor, URL) -> Bool) -> URL? {
         let target = root.appendingPathComponent(descriptor.id, isDirectory: true)
-        guard (try? Self.validateOwnedDirectory(root)) != nil, (try? Self.validateOwnedDirectory(target)) != nil,
+        guard (try? Self.validateOwned(root, in: root)) != nil, (try? Self.validateOwned(target, in: root)) != nil,
               PichiStagedModelDirectory.restoreLegacyBackup(in: root, prefix: ".backup-", to: target,
                                                             isComplete: { isComplete(descriptor, $0) })
         else { return nil }
@@ -387,9 +383,9 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
     /// Shared publication for downloads and local imports. The verified complete folder
     /// replaces only its catalog ID after cancellation checks, in one atomic rename.
     private static func publish(_ stage: URL, descriptor: GigaAMModelDescriptor, destinationRoot: URL) throws -> URL {
-        try Self.validateOwnedDirectory(destinationRoot)
+        try Self.validateOwned(destinationRoot, in: destinationRoot)
         let target = destinationRoot.appendingPathComponent(descriptor.id, isDirectory: true)
-        try Self.validateOwnedDirectory(target)
+        try Self.validateOwned(target, in: destinationRoot)
         try PichiStagedModelDirectory.publish(stage, to: target)
         return target
     }
@@ -405,12 +401,12 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
         let task = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
             try descriptor.verify(in: source)
-            try Self.validateOwnedDirectory(destinationRoot)
+            try Self.validateOwned(destinationRoot, in: destinationRoot)
             let manager = FileManager.default
             try manager.createDirectory(at: destinationRoot, withIntermediateDirectories: true)
-            try Self.validateOwnedDirectory(destinationRoot)
+            try Self.validateOwned(destinationRoot, in: destinationRoot)
             let target = destinationRoot.appendingPathComponent(descriptor.id, isDirectory: true)
-            try Self.validateOwnedDirectory(target)
+            try Self.validateOwned(target, in: destinationRoot)
             if target.standardizedFileURL.path != source.standardizedFileURL.path {
                 PichiStagedModelDirectory.removeStale(in: destinationRoot, prefixes: Self.stagePrefixes)
                 let stage = try PichiStagedModelDirectory.create(in: destinationRoot, prefix: ".import-")
@@ -450,22 +446,22 @@ final nonisolated class PichiGigaAMModelStore: @unchecked Sendable {
         guard self.overriddenDirectory == nil,
               self.environment["PICHI_GIGAAM_MODEL_DIR"]?.isEmpty != false,
               directory.path == Self.defaultDirectory.standardizedFileURL.path else { return }
-        try Self.validateOwnedDirectory(directory)
+        try Self.validateOwned(directory, in: directory)
         if selection.descriptor == GigaAMModelCatalog.coreMLModel {
             let previous = Self.previousCoreMLDirectory(in: directory)
             if selection.descriptor.filesExist(in: previous) {
-                try Self.validateOwnedDirectory(previous)
+                try Self.validateOwned(previous, in: directory)
                 try FileManager.default.removeItem(at: previous)
             }
         }
         guard let installed = Self.locate(selection.descriptor, in: directory) else { return }
         if installed.path != directory.path {
-            try Self.validateOwnedDirectory(installed)
+            try Self.validateOwned(installed, in: directory)
             try FileManager.default.removeItem(at: installed)
         } else {
             for name in selection.descriptor.artifacts.map(\.path) {
                 let path = directory.appendingPathComponent(name)
-                try Self.validateOwnedDirectory(path)
+                try Self.validateOwned(path, in: directory)
                 try FileManager.default.removeItem(at: path)
             }
         }

@@ -7,6 +7,8 @@ actor PichiTranscriptPrivacyModelStore {
     typealias Download = @Sendable (URL, Int64, @escaping @Sendable (Int64, Int64) -> Void) async throws -> (URL, URLResponse)
     static let descriptor = PIIModelDescriptor.russianA1
     private let root: URL
+    /// Links below this folder are refused; above it they are the user's disk layout.
+    private let appFolder: URL
     private let download: Download
     private var installation: Task<URL, Error>?
 
@@ -15,7 +17,8 @@ actor PichiTranscriptPrivacyModelStore {
     }) {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let namespace = Bundle.main.bundleIdentifier ?? "ai.pichi.voice"
-        self.root = directory ?? support.appendingPathComponent(namespace, isDirectory: true).appendingPathComponent("Models/TextPrivacy", isDirectory: true)
+        self.appFolder = support.appendingPathComponent(namespace, isDirectory: true)
+        self.root = directory ?? self.appFolder.appendingPathComponent("Models/TextPrivacy", isDirectory: true)
         self.download = download
     }
 
@@ -36,18 +39,19 @@ actor PichiTranscriptPrivacyModelStore {
         // cancel another caller's download or share its mutable progress state.
         guard installation == nil else { throw TextPrivacyResourceError.operationInProgress }
         let root = self.root
+        let appFolder = self.appFolder
         let destination = directory
         let descriptor = Self.descriptor
         let download = self.download
         let task = Task.detached(priority: .utility) {
             let manager = FileManager.default
-            try Self.validateOwned(root)
+            try PichiStagedModelDirectory.refuseLinks(to: root, in: root, appFolder: appFolder)
             if manager.fileExists(atPath: destination.path) {
                 if (try? descriptor.verify(in: destination)) != nil { progress(1); return destination }
                 try Task.checkCancellation()
             }
             try manager.createDirectory(at: root, withIntermediateDirectories: true)
-            try Self.validateOwned(root)
+            try PichiStagedModelDirectory.refuseLinks(to: root, in: root, appFolder: appFolder)
             PichiStagedModelDirectory.removeStale(in: root, prefixes: [".download-"])
             let stage = try PichiStagedModelDirectory.create(in: root, prefix: ".download-")
             defer { try? manager.removeItem(at: stage) }
@@ -70,7 +74,7 @@ actor PichiTranscriptPrivacyModelStore {
             }
             try descriptor.verify(in: stage)
             try Task.checkCancellation()
-            try Self.validateOwned(destination)
+            try PichiStagedModelDirectory.refuseLinks(to: destination, in: root, appFolder: appFolder)
             try PichiStagedModelDirectory.publish(stage, to: destination)
             progress(1)
             return destination
@@ -84,14 +88,10 @@ actor PichiTranscriptPrivacyModelStore {
 
     func deleteInstalledModel() throws {
         guard installation == nil else { throw TextPrivacyResourceError.operationInProgress }
-        try Self.validateOwned(root)
-        try Self.validateOwned(directory)
+        try PichiStagedModelDirectory.refuseLinks(to: directory, in: root, appFolder: appFolder)
         if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
     }
 
-    private static func validateOwned(_ directory: URL) throws {
-        guard directory.standardizedFileURL.path == directory.resolvingSymlinksInPath().standardizedFileURL.path else { throw TextPrivacyError.incompatibleModel }
-    }
 }
 
 enum TextPrivacyResourceError: Error { case operationInProgress }

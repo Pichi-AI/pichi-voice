@@ -770,6 +770,23 @@
         }
       }
     },
+    "%@ is a link to another place. FluidVoice does not write or delete model files through links. Remove the link, leaving what it points to in place, and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is a link to another place. FluidVoice does not write or delete model files through links. Remove the link, leaving what it points to in place, and try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ - это ссылка на другое место. FluidVoice не записывает и не удаляет файлы моделей через ссылки. Удалите саму ссылку (то, на что она указывает, останется на месте) и повторите."
+          }
+        }
+      }
+    },
     "%@ %@": {
       "extractionState": "manual",
       "localizations": {
@@ -52960,23 +52977,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Файл S1-mini не прошёл проверку целостности. Скачайте его заново."
-          }
-        }
-      }
-    },
-    "The S1-mini model folder is not safe to modify.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The S1-mini model folder is not safe to modify."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Невозможно безопасно изменить папку модели S1-mini."
           }
         }
       }

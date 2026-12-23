@@ -1,7 +1,7 @@
 import Foundation
 
 nonisolated enum S1MiniError: LocalizedError {
-    case unknownModel, missingModel, integrity, verification, unsupportedTask, unsafeDirectory, incompleteOutput
+    case unknownModel, missingModel, integrity, verification, unsupportedTask, incompleteOutput
 
     var errorDescription: String? {
         let key: String = switch self {
@@ -10,7 +10,6 @@ nonisolated enum S1MiniError: LocalizedError {
         case .integrity: "The S1-mini file failed its integrity check. Download it again."
         case .verification: "S1-mini could not verify its native runtime."
         case .unsupportedTask: "S1-mini is available for dictation cleanup only."
-        case .unsafeDirectory: "The S1-mini model folder is not safe to modify."
         case .incompleteOutput: "S1-mini did not finish cleaning this dictation within its output limit."
         }
         return AppLocalization.text(key)
@@ -26,17 +25,21 @@ nonisolated struct S1MiniModelStore: Sendable {
     let model: PrivateAIRegisteredModel
     let download: Download
     let digest: Digest
+    /// The folder the app keeps its own data in: links below it are refused, links above it are not.
+    let appFolder: URL
 
     init(
         directoryURL: URL,
         model: PrivateAIRegisteredModel = S1MiniProviderFeature.modelDescriptor,
         download: @escaping Download = { try await PichiStagedModelDirectory.download($0, maximumBytes: $1, progress: $2) },
-        digest: @escaping Digest = { try ParakeetArchiveInstaller.sha256(of: $0) }
+        digest: @escaping Digest = { try ParakeetArchiveInstaller.sha256(of: $0) },
+        appFolder: URL = AppBrand.applicationSupportDirectory
     ) {
         self.directoryURL = directoryURL.standardizedFileURL
         self.model = model
         self.download = download
         self.digest = digest
+        self.appFolder = appFolder
     }
 
     /// Device, inode, size and both change times of a regular file. A write, rename or
@@ -86,9 +89,9 @@ nonisolated struct S1MiniModelStore: Sendable {
     }
 
     var removableURLs: [URL] {
-        // Refuse even listing symlinked installation paths for the common removal service.
-        guard self.modelURL.resolvingSymlinksInPath().standardizedFileURL == self.modelURL,
-              self.receiptURL.resolvingSymlinksInPath().standardizedFileURL == self.receiptURL
+        // Refuse even listing installation paths behind a link for the common removal service.
+        guard (try? self.refuseLinks(to: self.modelURL)) != nil,
+              (try? self.refuseLinks(to: self.receiptURL)) != nil
         else { return [] }
         return [self.modelURL, self.receiptURL].filter { FileManager.default.fileExists(atPath: $0.path) }
     }
@@ -186,9 +189,11 @@ nonisolated struct S1MiniModelStore: Sendable {
 
     private func validateOwnedDirectory() throws {
         // Parent directory and future target must retain the app's original ownership boundary.
-        guard self.directoryURL.resolvingSymlinksInPath().standardizedFileURL == self.directoryURL,
-              self.modelURL.resolvingSymlinksInPath().standardizedFileURL == self.modelURL
-        else { throw S1MiniError.unsafeDirectory }
+        try self.refuseLinks(to: self.modelURL)
+    }
+
+    private func refuseLinks(to url: URL) throws {
+        try PichiStagedModelDirectory.refuseLinks(to: url, in: self.directoryURL, appFolder: self.appFolder)
     }
 
     private func publish(_ stage: URL) throws {
