@@ -2,7 +2,7 @@
 
 ## 1. Status
 
-The 19 parent commits after `39b49777b` up to `882cbcae6` are merged with their history: v1.6.14 (`abbf49907`), v1.6.15 (`bfd81e217`) and three later commits. The branch contains Pichi's `main` with release 0.7.1. Nothing was carried over by hand, so the next merge starts from `882cbcae6`. No file is unmerged and no parent file is missing except its fonts (section 5). Four newer parent commits (23 December 2026) are step 3, on a branch of its own on top of this one: `d0fe3cc5a` (#1646), `4bcb3ba29` (#1647), `9cfed1e0c` (#1656) and `683edfa3e` (#1659, version 1.6.16).
+The 19 parent commits after `39b49777b` up to `882cbcae6` are merged with their history: v1.6.14 (`abbf49907`), v1.6.15 (`bfd81e217`) and three later commits. The branch contains Pichi's `main` with release 0.7.1 and the quicker quit after it. Nothing was carried over by hand, so the next merge starts from `882cbcae6`. No file is unmerged and no parent file is missing except its fonts (section 5). Four newer parent commits (23 December 2026) are step 3, on a branch of its own on top of this one: `d0fe3cc5a` (#1646), `4bcb3ba29` (#1647), `9cfed1e0c` (#1656) and `683edfa3e` (#1659, version 1.6.16).
 
 The branch goes into the release after 0.7.1. Section 8 lists the checks and their revisions, section 10 what is not verified, section 11 what the owner has to decide.
 
@@ -14,7 +14,7 @@ This step changes how the app looks: flat cards and buttons, a new Settings wind
 | --- | --- |
 | Downstream baseline | the common 0.7.0 branch at `f9307f9f2`, which already contains step 1 |
 | Later heads of that branch merged in | `e7533dce4`, `59a057d72`, `9e0b8630f`, `c091d1b4f`, `609f015eb`, `453e1d9b7`, `c7227b2f3`, `c5c4aab08`, `5e028d769` |
-| `main` merged in | `5f888a39f`: 0.7.0 and the two pull requests after it; then `6641d642a` with the corrections of the independent 0.7.0 review, then `b9421a762`: 0.7.1 and the phone's consent to sharing |
+| `main` merged in | `5f888a39f`: 0.7.0 and the two pull requests after it; then `6641d642a` with the corrections of the independent 0.7.0 review, then `b9421a762`: 0.7.1 and the phone's consent to sharing, then `560e6e63a`: quitting in named steps |
 | Common ancestor with the parent | `39b49777b` |
 | Upstream targets | `abbf49907` (v1.6.14), then `882cbcae6` |
 | Fetched `upstream/main` at the time | `d0fe3cc5a` |
@@ -74,6 +74,13 @@ Commits on the branch, first parent order:
 | `8f9db6dee` | Merge of `main` at `b9421a762` (section 4) |
 | `79ca99a87` | The parent's two tests of its own models are the parent's again; their skip comes from a Pichi file (section 7) |
 | `0ebaf7099` | The test of the Files page starts from an empty list (section 8) |
+| `0feabbc05`, `9430fb8fc` | Two findings on the pull request (section 9) |
+| `df8cc5f04`, `13d3c45cc`, `1975f1cd0` | Tests of what this step brings (section 7) |
+| `66df8a3f0`, `95085d691` | Words that stayed in the wrong language (section 5) |
+| `91ecd71b6` | Merge of `main` at `560e6e63a` (section 4) |
+| `4ee7b69fb`, `eccb319be`, `2a19c1444` | A page shown by a test has the language and the appearance of the app; two windows are opened in both languages (section 7) |
+| `f730e81db` | Return and Escape in pop-ups (section 9) |
+| `00b8c12ac` | Names of menus on macOS 27 (sections 5 and 7) |
 
 ## 3. Owner decisions
 
@@ -94,6 +101,7 @@ Commits on the branch, first parent order:
 | `main` at `5f888a39f` | 12 | 21 |
 | `main` at `6641d642a` | 3 | 3 |
 | `main` at `b9421a762` | 2 (`privacy.md`, `project.pbxproj`) | |
+| `main` at `560e6e63a` | 1 (`upstream.md`) | 1 |
 
 ### `abbf49907`
 
@@ -202,6 +210,10 @@ Two of `main`'s new tests looked at the old meetings page: the row menu is searc
 
 0.7.1 keeps the page toolbar from changing while SwiftUI takes a page apart, which crashed the app when the main window closed. This step had the same defect; the merged `FluidPageLayout.swift` has the correction, and `PageToolbarTeardownTests` passes the page input that this step added.
 
+### `main` at `560e6e63a`
+
+Quitting in named steps. The conflict was the table of deliberate differences in `upstream.md`, which keeps the rows of both sides.
+
 ## 5. Parent changes and Pichi behaviour
 
 ### Accepted, and they change Pichi behaviour
@@ -251,6 +263,9 @@ The parent sized its pages for English words, and two of Pichi's cards kept thei
 | General | One card "Appearance" instead of two; the actions of the brand package have a line of their own |
 | Meeting settings | The location switch and the buttons of the own voice look like the other controls of the page |
 | History | The fill of the selected row surrounds its text, and a click anywhere on it selects the row |
+| Demo window, own provider, prompt editor, shortcut keys | The ready examples, the name a new provider starts with and what assistive apps read for a key were English in the Russian interface |
+| The question about Fast mode, the list of calendars | They speak the interface language. A sheet starts in the language of the process, which is the old one until the next launch after a change of language |
+| Meetings, files, the card about a correction | On macOS 27 the round menu of a row told the symbol's own "More" and only then "Actions for ...". The name stands on the symbol now, and both systems tell it once |
 | Meeting that stops or is processed | Return in the untouched title keeps the default name a default one, so automatic naming still applies. The parent does the same but locks the title at that time; Pichi's own way to rename then had no such check |
 
 ## 6. The parent's code instead of Pichi's
@@ -310,6 +325,15 @@ Two parent tests are about the parent's own Fluid Intelligence models and skip t
 | The untouched default name of a meeting that is processed | `Features/Meeting/MeetingWindowAfterStopTests.swift` |
 | A menu first opened after a change of theme or language; the words of a button and the place of a menu in a settings row | `Features/Navigation/PichiPopoverEnvironmentTests.swift`, `Features/Settings/PichiSettingsPageTests.swift` |
 | The call microphone switch, Cancel in the meeting settings | `Features/Meeting/MeetingCallMicrophoneSwitchTests.swift`, `MeetingModelLanguageTests.swift` |
+| Every menu, drop-down, window and pop-up of these pages, opened in Russian, and the states that need a model, a provider, own styles or a month of use | `Features/Localization/PichiRussianPagesTests+Menus.swift`, `+ModelStates.swift`, `+Styles.swift`, `+Windows.swift` |
+| How a dictation ends, how Paste Last ends one, which model wakes first after it | `Features/Dictation/StoppedDictationTests.swift`, `PasteLastDictationTests.swift`, `Features/TextModels/DictationWarmUpTests.swift` |
+| What the new pages do: the player in History, the choices about reports, events of the meetings page, filler words, the style card | `Features/Dictation/HistoryRecordingTests.swift`, `Features/Analytics/AnalyticsProfileTransitionTests.swift`, `Features/Meeting/MeetingPageEventsTests.swift`, `Features/Settings/FillerWordsEditorTests.swift`, `CleanupModesCardTests.swift` |
+| The question before Fast mode, the problems of a Cohere v2 download, its folder | `Features/Models/CohereFastModeConfirmationTests.swift`, `CohereV2StorageTests.swift` |
+| A pop-up takes Return and Escape and leaves them no longer to the page below; two windows over a page speak the interface language | `Features/Navigation/PichiPopUpKeysTests.swift`, `Features/Localization/PichiWindowLanguageTests.swift` |
+
+The test program starts in the language that the run before it left in the shared settings, and in the appearance that the Mac has at that hour. A page that a test shows with `PichiMeetingUIHost` has the interface language and an appearance of its own now. The word list was a dark page in a light window, where the system's text colours are black on black, so its test passed at night and failed by day and on GitHub.
+
+The gate on GitHub runs macOS 27, this Mac macOS 26. macOS 27 tells the name of a menu that SwiftUI draws, and the example inside a text field, as text with a font instead of a plain string. The tests took that for no name and found no menu there; `AccessibilityTree` reads both now.
 
 ### Interface tests of other branches need the same changes
 
@@ -362,6 +386,12 @@ Each result belongs to its revision. Builds and tests on the shared Mac go throu
 | `0f5963fe1` | The 27 probes that compile a file which `main` changed, with the type checker; for real `brand_profile`, `admitted_history_writes`, the three of dictionary corrections, `publication_composition` and `publication_outbox` | Passed |
 | `0f5963fe1` | The 12 XCTest classes that this merge touches, 164 tests, among them the closing of the main window and the two skipped parent tests | 158 passed, 5 skipped, 1 failed. The Files page showed a file that a test of another branch had left in the settings which all runs on this Mac share; the test starts from an empty list since `0ebaf7099` |
 | `0ebaf7099` | `PichiRussianPagesTests` again, with that file still in the settings | Passed |
+| `46c4176c9`, the first head of the pull request | The whole gate on GitHub | Repository checks, SwiftLint, both probe parts, iPhone and iPad passed. macOS XCTest: 5411 tests, 10 failed, 112 skipped; 62.5 percent of the changed lines were tested, 80 are needed |
+| `df8cc5f04` | The macOS XCTest part of L1 through the gate on this Mac, with the repository checks and SwiftLint | 5387 passed, 88 skipped, none failed; the 56 tests with real models passed. 68.5 percent of the changed lines |
+| `91ecd71b6`, the merge of `main` at `560e6e63a` | Type check of the macOS app (750 files), its module and all 392 test files; of the iPhone and iPad app, its module and its tests; the probes whose sources the merge touches, with the type checker, seven of them for real | Passed |
+| `3959788b3` | The whole gate on GitHub | Repository checks, SwiftLint, both probe parts, iPhone and iPad passed. macOS XCTest: 5491 tests, 5359 passed, 112 skipped, 20 failed: 19 did not read the names of macOS 27, one was the word list of section 7. 82.7 percent of the changed lines |
+| `f730e81db` | The 14 classes that open a pop-up, a sheet or a drop-down, 151 tests | Passed |
+| `00b8c12ac` | Type check of the macOS app, its module and all test files; repository checks and SwiftLint | Passed |
 
 The whole gate (macOS XCTest with the share of tested changed lines, probes, iPhone and iPad) runs on the pull request.
 
@@ -394,7 +424,20 @@ Pictures of the real window in both appearances found another:
 | --- | --- | --- | --- |
 | 10 | A menu or other pop-up of the new design that was first opened after a change of theme or language kept the old ones, for example a dark Help menu in the light window. SwiftUI refreshes a view's copy of the whole environment only for values somebody has read from it | The parent | The pop-up takes the environment at the moment it opens (`FluidPopover.swift`, `PichiPopoverEnvironmentTests`) |
 
-Findings 4, 6, 9 and 10 are worth reporting to the parent: its retry clears Pichi's copies in the same way.
+The automatic reader of the pull request found two more, both real:
+
+| # | Finding | Came from | Fix |
+| --- | --- | --- | --- |
+| 11 | Up to 0.7.1 a person who switched detailed analytics off and on again before the clean-up ran left only a marker file that asked for it. The parent's identity store does not know that file, so reports from before the opt-out could still have been sent after the update | The merge: Pichi's own opt-out went, its unfinished job stayed on disk | The store takes the request over before it opens (`AnalyticsProfileChoicesTests`) |
+| 12 | Cohere v2 was installed into the FluidAudio library's shared folder, which also holds FluidVoice's copies. Removing a model in Pichi would have removed it there, and the models page, which looks in Pichi's folder, showed a downloaded model as not installed | The merge: for the parent it is the only app in that folder | The catalog uses Pichi's folder (`AppModelPaths.swift`, `CohereV2StorageTests`) |
+
+The tests of step 3, which opens more pop-ups than this one, found the last:
+
+| # | Finding | Came from | Fix |
+| --- | --- | --- | --- |
+| 13 | A pop-up of the new design took no Return and no Escape. In this step that is the Settings window: Escape closes it, Return saves the meeting settings, ⌘Return sends feedback. The parent makes the window during the update of the page below, and SwiftUI then registers the keyboard shortcuts inside with that page. Measured with the parent's own file in a small test program, not in the running app. The window opens right after the update now | The parent | `FluidPopupWindow.swift`, `PichiPopUpKeysTests` |
+
+Findings 4, 6, 9, 10 and 13 are worth reporting to the parent: its retry clears Pichi's copies in the same way.
 
 ## 10. Not verified
 
@@ -417,7 +460,10 @@ Findings 4, 6, 9 and 10 are worth reporting to the parent: its retry clears Pich
 
 - Step 3 (section 1) follows on its own branch. It finishes the look that this step brings, so both belong in one release.
 - Generated meeting titles on iPhone and iPad are not switched on.
-- Tell the parent about findings 4, 6, 9 and 10 of section 9.
+- Tell the parent about findings 4, 6, 9, 10 and 13 of section 9.
+- The keyboard shortcuts of a page that is not on screen still work, in `main` and in the parent too. The app keeps visited pages and builds some ahead, and ⌘N on the files page presses "New recording" of the hidden meetings page instead of opening a new transcript. Measured with `AppPageHost.swift` itself in a small test program, not in the running app.
+- Older sheets start in the language of the process as well, for example the word editor, the export of a report and the cloud settings. After a change of the interface language they follow it only from the next launch. `main` does the same; step 3 turns most of them into pop-ups, which follow it at once.
+- The gate could give the test program its language and appearance at the start, so that a run no longer depends on the one before it or on the hour.
 - Deleting a Nemotron model leaves its compiled copies in the FluidAudio folder, in the parent too.
 - The bilingual notes of the release that ships this step must describe the new look, Settings and "Speech & AI".
 - Pichi's Russian release notes write "Command Mode" while the app says «Режим команд».

@@ -254,7 +254,9 @@ struct MeetingHomeList: View {
         .contextMenu { self.contextMenu(for: session) }
         .overlay(alignment: .topTrailing) {
             Menu { self.contextMenu(for: session) } label: {
+                // Pichi: the name stands on the symbol. On the menu macOS 27 tells it only after the symbol's own "More".
                 Image(systemName: "ellipsis")
+                    .accessibilityLabel("Actions for \(session.displayTitle)")
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
@@ -262,7 +264,6 @@ struct MeetingHomeList: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .meetingHoverFeedback()
-            .accessibilityLabel("Actions for \(session.displayTitle)")
             .padding(self.theme.metrics.spacing.sm)
         }
     }
