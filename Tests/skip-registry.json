@@ -5,6 +5,10 @@
    "layer": "L1-visual",
    "reason": "Supply an external output directory for the native search sidebar proof"
   },
+  "FluidDictationIntegrationTests/CleanupModesTests/testEmailComesWithTheLatestSplashAndRippleReleases()": {
+   "layer": "disabled-downstream",
+   "reason": "Needs the parent's Fluid Intelligence models. Pichi registers S1 Mini at that boundary and has none of them."
+  },
   "FluidDictationIntegrationTests/ClockDomainProbeTests/testScreenCaptureAudioClockAgainstMachHostTime()": {
    "layer": "L4-hardware-or-manual",
    "reason": "FLUIDVOICE_CLOCK_PROBE not set"
@@ -252,6 +256,10 @@
   "FluidDictationIntegrationTests/MobileRegisteredModelInferenceTests/testWhisperTinyKnownRussianAndEnglishQuality()": {
    "layer": "L3-real-model",
    "reason": "Explicitly stage the approved Tiny groundtruth fixtures"
+  },
+  "FluidDictationIntegrationTests/ModelPickerTests/testNewCleanupModelsGoByTheirOwnNameAndCarryTheNewLabel()": {
+   "layer": "disabled-downstream",
+   "reason": "Needs the parent's Fluid Intelligence models. Pichi registers S1 Mini at that boundary and has none of them."
   },
   "FluidDictationIntegrationTests/OverlayCaptionPresentationTests/testProcessingShimmerStopsAcrossEveryBottomSize()": {
    "layer": "L1-visual",
