@@ -199,6 +199,30 @@ nonisolated enum PichiMeetingSummaryInput {
             }
     }
 
+    /// What the model reads and cites. The recognizer saves one word per segment, and every source costs the
+    /// request its number, time and speaker, so neighbouring words of one speaker travel as one excerpt.
+    /// An excerpt has the identity and time of its first segment, and no source grows past one citation. A pause
+    /// ends it, so a decision and its later change stay separate sources.
+    static func passages(_ turns: [PichiMeetingSummaryTurn], maximumCharacters: Int = 400) -> [PichiMeetingSummaryTurn] {
+        var passages: [PichiMeetingSummaryTurn] = []
+        var previousSeconds = -TimeInterval.infinity
+        for turn in turns {
+            defer { previousSeconds = turn.seconds }
+            let text = self.normalized(turn.text)
+            guard let last = passages.last, last.speaker == turn.speaker, turn.seconds - previousSeconds <= 5,
+                  last.text.count + 1 + text.count <= maximumCharacters,
+                  // Past half of the room a finished sentence closes the excerpt, so quotes read as whole thoughts.
+                  last.text.count < maximumCharacters / 2 || !(last.text.last.map { ".?!…".contains($0) } ?? false)
+            else {
+                passages.append(turn)
+                continue
+            }
+            passages[passages.count - 1] = .init(id: last.id, seconds: last.seconds, speaker: last.speaker,
+                                                 text: self.normalized(last.text) + " " + text)
+        }
+        return passages
+    }
+
     static func fingerprint(_ session: MeetingSession) -> String {
         // Language, names, corrections, gaps and meeting times invalidate the artifact. The
         // title does not: the model reads it as a heading, but renaming changes none of the words.
@@ -376,9 +400,11 @@ nonisolated struct PichiMeetingSummaryArtifact: Codable, Sendable {
         else {
             throw PichiMeetingSummaryError.invalidOutput
         }
+        let turns = PichiMeetingSummaryInput.turns(for: session)
         return Self(version: self.version, transcriptHash: self.transcriptHash,
                     configurationIdentity: self.configurationIdentity, generatedAt: self.generatedAt,
-                    document: try self.document.validated(against: PichiMeetingSummaryInput.turns(for: session)),
+                    // Older files cite single segments, newer ones cite the excerpts joined from them.
+                    document: try self.document.validated(against: turns + PichiMeetingSummaryInput.passages(turns)),
                     baseConfigurationIdentity: self.baseConfigurationIdentity, modelArtifactID: self.modelArtifactID)
     }
 

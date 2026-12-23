@@ -22421,19 +22421,19 @@
         }
       }
     },
-    "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. Local Ollama context is limited to 16K; more time does not guarantee better quality. Speech recognition is paused until processing finishes or is cancelled.": {
+    "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. Local Ollama context is limited to 16K; more time does not guarantee better quality.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. Local Ollama context is limited to 16K; more time does not guarantee better quality. Speech recognition is paused until processing finishes or is cancelled."
+            "value": "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. Local Ollama context is limited to 16K; more time does not guarantee better quality."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Расширенный режим даёт модели больше токенов и времени. Рассуждение использует настройки модели в разделе «Провайдеры ИИ». Контекст локальной Ollama ограничен 16K. Дополнительное время не гарантирует лучшее качество. Распознавание речи приостановлено до завершения или отмены обработки."
+            "value": "Расширенный режим даёт модели больше токенов и времени. Рассуждение использует настройки модели в разделе «Провайдеры ИИ». Контекст локальной Ollama ограничен 16K. Дополнительное время не гарантирует лучшее качество."
           }
         }
       }
@@ -41334,23 +41334,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Модель обработки"
-          }
-        }
-      }
-    },
-    "Processing continues while you use other screens in this app. Dictation is temporarily unavailable. Return to this meeting to cancel. Keep the app open.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Processing continues while you use other screens in this app. Dictation is temporarily unavailable. Return to this meeting to cancel. Keep the app open."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Обработка продолжается при переходе на другие экраны приложения. Диктовка временно недоступна. Чтобы отменить обработку, вернитесь к этой встрече. Не закрывайте приложение."
           }
         }
       }
@@ -76495,23 +76478,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Назад к встречам"
-          }
-        }
-      }
-    },
-    "Finish or cancel the summary before returning to your meetings": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Finish or cancel the summary before returning to your meetings"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Завершите или отмените подготовку итогов перед возвратом к встречам"
           }
         }
       }

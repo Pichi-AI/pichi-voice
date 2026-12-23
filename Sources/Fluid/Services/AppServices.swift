@@ -317,11 +317,11 @@ final class AppServices: ObservableObject {
     private var activeSummaryControllers: [UUID?: PichiMeetingSummaryController] = [:]
     @Published private(set) var activeMeetingSummarySession: MeetingSession?
 
-    func meetingSummaryController(for sessionID: UUID?) -> PichiMeetingSummaryController {
+    func meetingSummaryController(for sessionID: UUID?, generator: PichiMeetingSummaryGenerator = .init()) -> PichiMeetingSummaryController {
         self.summaryControllers = self.summaryControllers.filter { $0.value.value != nil }
         self.activeSummaryControllers = self.activeSummaryControllers.filter { $0.value.generating || $0.value.error != nil }
         if let existing = self.summaryControllers[sessionID]?.value { return existing }
-        let controller = PichiMeetingSummaryController(sessionID: sessionID)
+        let controller = PichiMeetingSummaryController(sessionID: sessionID, generator: generator)
         controller.generationStateChanged = { [weak self] controller in
             // Selection/activity admission already permits only one active attempt.
             // Release ownership only after inference and resource restoration joined.

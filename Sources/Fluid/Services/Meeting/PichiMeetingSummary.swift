@@ -25,15 +25,9 @@ nonisolated struct PichiMeetingSummaryConfiguration: Sendable {
             language: language, bundle: bundle)
     }
 
-    // Only a local server competes with speech models for memory, so only then does dictation wait.
     func generationNotice(language: PichiInterfaceLanguage = AppLocalization.language, bundle: Bundle = .main) -> String {
-        guard self.usesLoopbackEndpoint else {
-            return AppLocalization.text(
-                "Processing continues while you use other screens in this app. Dictation keeps working. Return to this meeting to cancel. Keep the app open.",
-                language: language, bundle: bundle)
-        }
-        return AppLocalization.text(
-            "Processing continues while you use other screens in this app. Dictation is temporarily unavailable. Return to this meeting to cancel. Keep the app open.",
+        AppLocalization.text(
+            "Processing continues while you use other screens in this app. Dictation keeps working. Return to this meeting to cancel. Keep the app open.",
             language: language, bundle: bundle)
     }
 
@@ -44,7 +38,7 @@ nonisolated struct PichiMeetingSummaryConfiguration: Sendable {
                 language: language, bundle: bundle)
         }
         return AppLocalization.text(
-            "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. Local Ollama context is limited to 16K; more time does not guarantee better quality. Speech recognition is paused until processing finishes or is cancelled.",
+            "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. Local Ollama context is limited to 16K; more time does not guarantee better quality.",
             language: language, bundle: bundle)
     }
 
@@ -161,7 +155,7 @@ nonisolated struct PichiMeetingSummaryGenerator: Sendable {
 
     private func generateWithinBudget(session: MeetingSession, configuration: PichiMeetingSummaryConfiguration,
                                       progress: @Sendable (Int, Int) async -> Void) async throws -> PichiMeetingSummaryDocument {
-        let turns = PichiMeetingSummaryInput.turns(for: session)
+        let turns = PichiMeetingSummaryInput.passages(PichiMeetingSummaryInput.turns(for: session))
         guard !turns.isEmpty else { throw PichiMeetingSummaryError.emptyTranscript }
         let chunks = PichiMeetingSummaryInput.chunks(turns)
         guard chunks.count <= 256 else { throw PichiMeetingSummaryError.tooManyChunks }

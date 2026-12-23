@@ -613,14 +613,10 @@ struct MeetingResultCanvas: View {
     @State private var documentSection: MeetingDocumentSection = .transcript
     @ObservedObject private var appServices = AppServices.shared
 
+    /// A meeting whose summary is being written opens on it. From there every section is free to read.
     static func visibleDocumentSection(selected: MeetingDocumentSection, sessionID: MeetingSessionID,
                                        activeSummarySessionID: MeetingSessionID?) -> MeetingDocumentSection {
         activeSummarySessionID == sessionID ? .summary : selected
-    }
-
-    private var visibleDocumentSection: MeetingDocumentSection {
-        Self.visibleDocumentSection(selected: self.documentSection, sessionID: self.session.id,
-                                    activeSummarySessionID: self.appServices.activeMeetingSummarySession?.id)
     }
 
     @State private var isTitleScrolledOff = false
@@ -678,12 +674,13 @@ struct MeetingResultCanvas: View {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                     self.documentHeader(hasText: pageCount > 0, protectsDraft: protectsDraft)
                         .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).maxY < 0 } action: { self.isTitleScrolledOff = $0 }
-                    MeetingDocumentTabs(selection: Binding(get: { self.visibleDocumentSection }, set: { self.documentSection = $0 }))
+                    MeetingDocumentTabs(selection: self.$documentSection)
                 }
 
-                switch self.visibleDocumentSection {
+                switch self.documentSection {
                 case .summary:
-                    MeetingSummaryWorkflowView(session: self.session, asrService: self.summaryASRService, isQuiescent: self.isAvailable)
+                    MeetingSummaryWorkflowView(session: self.session, asrService: self.summaryASRService,
+                                               isQuiescent: self.isQuiescent && self.isAvailable)
                         .id(self.session.id)
                 case .notes:
                     MeetingNotesPane(notes: self.notes, minHeight: 320)
@@ -763,7 +760,7 @@ struct MeetingResultCanvas: View {
         let document = VStack(spacing: 0) {
             scroller.id(pageIndex)
             if self.playback.activeSegmentID != nil || self.playback.errorMessage != nil, !self.isShowingAssignSpeakers { self.playerBar }
-            if self.visibleDocumentSection == .transcript, pageCount > 1 {
+            if self.documentSection == .transcript, pageCount > 1 {
                 Divider()
                 HStack(spacing: self.theme.metrics.spacing.lg) {
                     Button(AppLocalization.text("Back")) {
@@ -786,11 +783,7 @@ struct MeetingResultCanvas: View {
         // Separate the document and modifier chains to bound SwiftUI type checking.
         let lifecycle = document.id(self.session.id)
             .onAppear {
-                self.documentSection = self.visibleDocumentSection
                 self.refreshUndoRegistration()
-            }
-            .onChange(of: self.appServices.activeMeetingSummarySession?.id) { _, _ in
-                self.documentSection = self.visibleDocumentSection
             }
             .onDisappear {
                 self.playback.stop()
@@ -1193,7 +1186,13 @@ struct MeetingResultCanvas: View {
     var isRenameEnabled: Bool { self.canRename ?? self.isQuiescent }
     /// Nothing else is working on this meeting right now.
     private var isAvailable: Bool { self.canEdit ?? self.isQuiescent }
-    var isEditEnabled: Bool { self.isAvailable && !self.isWaiting }
+    var isEditEnabled: Bool { self.isAvailable && !self.isWaiting && !self.isBeingSummarized }
+    /// A correction would outdate the summary while it is written. Reading and listening go on.
+    private var isBeingSummarized: Bool {
+        let templates = self.appServices.meetingSummaryGeneration
+        return self.appServices.activeMeetingSummarySession?.id == self.session.id
+            || (templates.isRunning && templates.request?.sessionID == self.session.id)
+    }
 
     private var canRegisterUndo: Bool {
         self.canUndo && self.isEditEnabled && self.documentSection == .transcript

@@ -37,11 +37,12 @@ this behavior stored no mode and still decode, retry and resume as `afterRecordi
 Required-resource setup on iPhone and iPad checks and downloads speaker models only while
 speaker labels are on.
 
-The first attempt is pinned to the recording model. A later attempt that identifies speakers keeps
-that model, as a recording with labels does. One that still runs without them, including recovery
-after an interruption, follows the current model selection when that selection can stream, and
-otherwise keeps the recording model too. Neither choice blocks a retry in a language the chosen
-model lacks: the replacement rule above applies to these recordings too.
+The first attempt is pinned to the recording model. A later attempt of a recording with labels keeps
+that model. One that adds labels to a recording saved without them follows the current selection: it
+recognizes the speech anew, and the exact files of the recording may be gone. One that still runs
+without them, including recovery after an interruption, follows the current selection when that
+selection can stream, and otherwise keeps the recording model too. No choice blocks a retry in a
+language the chosen model lacks: the replacement rule above applies to these recordings too.
 
 ## Why continuous speaker state
 

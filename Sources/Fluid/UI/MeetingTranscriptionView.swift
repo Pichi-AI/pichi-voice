@@ -489,7 +489,6 @@ struct MeetingTranscriptionView: View {
                 guard self.privateState.capture() != nil else { return }
                 switch requestedRoute {
                 case .home:
-                    guard self.summaryActivity.selectionLock == nil else { return }
                     if case .completed = self.coordinator.state, !self.pageFocus.isLeft {
                         guard self.startNewMeeting() else { return }
                     }
@@ -733,8 +732,9 @@ struct MeetingTranscriptionView: View {
             canDeleteAudio: { self.coordinator.canDeleteAudio(of: $0) },
             canRetry: self.coordinator.isQuiescent || self.coordinator.canQueueProcessing,
             activityText: {
-                MeetingPageFocus.activityText(for: $0, state: self.coordinator.state,
-                                              isWaiting: self.coordinator.waitingProcessing.contains($0))
+                if self.isSummarized($0) { return AppLocalization.text("Summarizing…") }
+                return MeetingPageFocus.activityText(for: $0, state: self.coordinator.state,
+                                                     isWaiting: self.coordinator.waitingProcessing.contains($0))
             },
             recordingsBegun: self.coordinator.recordingsBegun,
             onOpenFound: { self.privateState.searchText = $0 }
@@ -819,11 +819,10 @@ struct MeetingTranscriptionView: View {
             },
             isQuiescent: self.coordinator.isQuiescent && self.summaryActivity.selectionLock == nil,
             canRenameSession: {
-                self.privateState.accepts(projection) && !self.isHeldBySummary
-                    && (self.historySnapshot.isSavingEdits || self.coordinator.canRenameSession($0))
+                self.privateState.accepts(projection) && (self.historySnapshot.isSavingEdits || self.coordinator.canRenameSession($0))
             },
             canEditSession: {
-                self.privateState.accepts(projection) && self.summaryActivity.selectionLock == nil
+                self.privateState.accepts(projection)
                     && self.coordinator.canMutateSession($0, afterOtherEdits: self.historySnapshot.isSavingEdits)
             },
             isWaitingForProcessing: { self.coordinator.waitingProcessing.contains($0) },
@@ -853,9 +852,6 @@ struct MeetingTranscriptionView: View {
 
     private var savedCanvasState: MeetingTranscriptionCanvasState {
         guard self.profileService.isPrivateDataVisible else { return .setup(isStarting: false, recentSession: nil) }
-        // A live summary owns a frozen session even when history has not loaded yet.
-        // Reopening Meet must expose its progress and cancellation despite the lock.
-        if let active = self.appServices.activeMeetingSummarySession, self.isHeldBySummary { return .result(active) }
         if let selectedMeeting, self.isCaptureIdle || self.pageFocus.isLeft {
             return .history(selectedMeeting)
         }
@@ -875,9 +871,10 @@ struct MeetingTranscriptionView: View {
 
     static func summarySessionSelection(active: MeetingSession?, selectedID: MeetingSessionID?,
                                         history: [MeetingSession], resumed: MeetingSession?) -> MeetingSession? {
-        if let active, !active.isLocalContentConcealed { return active }
         guard let selectedID else { return nil }
         return history.first(where: { $0.id == selectedID && !$0.isLocalContentConcealed })
+            // The meeting being summarized shows before history loads, and also when it is kept only in memory.
+            ?? (active?.id == selectedID && active?.isLocalContentConcealed == false ? active : nil)
             ?? (resumed?.id == selectedID && resumed?.isLocalContentConcealed == false ? resumed : nil)
     }
 
@@ -894,18 +891,27 @@ struct MeetingTranscriptionView: View {
 
     private func reattachActiveSummary() {
         guard self.privateState.capture() != nil else { return }
-        guard let session = self.appServices.activeMeetingSummarySession, !session.isLocalContentConcealed else { return }
+        guard let session = self.appServices.activeMeetingSummarySession, !session.isLocalContentConcealed,
+              self.privateState.leftSummarySessionID != session.id else { return }
         self.privateState.resumedSummarySession = session
         self.route = .meeting(session.id)
     }
 
     private var closeCanvasAction: (() -> Void)? {
-        guard self.summaryActivity.selectionLock == nil, self.isCaptureIdle || self.pageFocus.isLeft else { return nil }
+        guard self.isCaptureIdle || self.pageFocus.isLeft else { return nil }
         return self.goHome
     }
 
-    private var isHeldBySummary: Bool {
-        Self.isHeldBySummary(isSummaryRunning: self.summaryActivity.selectionLock != nil, state: self.coordinator.state)
+    /// A running summary reads this meeting, so its words and files wait. Every other meeting is free.
+    private func isSummarized(_ id: MeetingSessionID) -> Bool {
+        let templates = self.appServices.meetingSummaryGeneration
+        return self.appServices.activeMeetingSummarySession?.id == id || (templates.isRunning && templates.request?.sessionID == id)
+    }
+
+    /// A page left while its summary is written does not come back by itself.
+    private func leaveSummary(for opened: MeetingSessionID? = nil) {
+        let active = self.appServices.activeMeetingSummarySession?.id
+        self.privateState.leftSummarySessionID = active == opened ? nil : active
     }
 
     private var pageFocus: MeetingPageFocus {
@@ -1463,7 +1469,7 @@ struct MeetingTranscriptionView: View {
 
     private func renameMeetingSession(source: MeetingSession, to title: String) {
         // The title is on screen from here on, wherever this meeting is shown.
-        guard !self.isHeldBySummary, let typed = self.historySnapshot.showTitle(title, for: source.id) else { return }
+        guard let typed = self.historySnapshot.showTitle(title, for: source.id) else { return }
         self.privateState.actionErrorMessage = nil
         self.saveBehind(typed, of: source) {
             try await self.coordinator.renameSession(sessionID: source.id, to: title, expectedOwnership: $0)
@@ -1483,7 +1489,7 @@ struct MeetingTranscriptionView: View {
     }
 
     private func deleteSession(source: MeetingSession) {
-        guard self.summaryActivity.selectionLock == nil else { return }
+        guard !self.isSummarized(source.id) else { return MeetingSummaryActivityCoordinator.presentBusyError() }
         self.privateState.pendingDeleteSession = nil
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
@@ -1502,7 +1508,7 @@ struct MeetingTranscriptionView: View {
     }
 
     private func deleteAudio(source: MeetingSession) {
-        guard self.summaryActivity.selectionLock == nil else { return }
+        guard !self.isSummarized(source.id) else { return MeetingSummaryActivityCoordinator.presentBusyError() }
         self.privateState.pendingDeleteAudioSession = nil
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
@@ -1686,7 +1692,8 @@ struct MeetingTranscriptionView: View {
     }
 
     private func openMeeting(_ id: MeetingSessionID) {
-        guard self.pageFocus.canNavigate, self.summaryActivity.selectionLock == nil else { return }
+        guard self.pageFocus.canNavigate else { return }
+        self.leaveSummary(for: id)
         self.privateState.actionErrorMessage = nil
         if self.pageFocus.busySessionID == id {
             // The live page shows its progress and then its result.
@@ -1699,9 +1706,9 @@ struct MeetingTranscriptionView: View {
     }
 
     private func openRecordingView() {
+        guard self.summaryActivity.selectionLock == nil else { return }
         if self.pageFocus.busySessionID != nil {
-            guard self.coordinator.canStartNewRecording, self.summaryActivity.selectionLock == nil,
-                  self.privateState.capture() != nil else { return }
+            guard self.coordinator.canStartNewRecording, self.privateState.capture() != nil else { return }
             self.leaveBusyMeeting()
             self.prepareNewMeetingDraft()
         } else {
@@ -1738,7 +1745,7 @@ struct MeetingTranscriptionView: View {
 
     /// Leaving an open meeting must not resolve a recovery offer waiting underneath it.
     private func goHome() {
-        guard self.summaryActivity.selectionLock == nil else { return }
+        self.leaveSummary()
         if self.route.meetingID != nil || self.pageFocus.busySessionID != nil {
             self.privateState.actionErrorMessage = nil
             self.leaveBusyMeeting()
@@ -1750,7 +1757,6 @@ struct MeetingTranscriptionView: View {
 
     private func startNewMeeting() -> Bool {
         guard self.privateState.capture() != nil else { return false }
-        guard self.summaryActivity.selectionLock == nil else { return false }
         // The result is saved, only the microphone and dictation are still being returned.
         if let id = self.pageFocus.finishingSessionID, !self.coordinator.isQuiescent, self.coordinator.canStartNewRecording {
             self.privateState.leftSessionIDs.insert(id)
@@ -2475,7 +2481,6 @@ extension MeetingTranscriptionCanvas {
 
 struct MeetingHeaderActions: Equatable {
     let showsBack: Bool
-    let canGoBack: Bool
     let showsNewRecording: Bool
     let canStartRecording: Bool
     let canEditSetup: Bool
@@ -2510,7 +2515,6 @@ struct MeetingHeaderActions: Equatable {
             self.canEditSetup = false
             offersRecording = false
         }
-        self.canGoBack = !isSummaryRunning
         self.canStartRecording = offersRecording && isQuiescent && !isSummaryRunning
     }
 }
@@ -2530,9 +2534,8 @@ private struct MeetingTranscriptionHeader: View {
                         Label("Meetings", systemImage: "chevron.left")
                     }
                     .fluidGlassAction()
-                    .disabled(!self.actions.canGoBack)
                     .keyboardShortcut("[", modifiers: .command)
-                    .help(self.actions.canGoBack ? AppLocalization.text("Back to your meetings") : AppLocalization.text("Finish or cancel the summary before returning to your meetings"))
+                    .help(AppLocalization.text("Back to your meetings"))
                     .accessibilityHint("Return to the meeting list; the current meeting stays saved")
                 }
                 Spacer(minLength: 8)

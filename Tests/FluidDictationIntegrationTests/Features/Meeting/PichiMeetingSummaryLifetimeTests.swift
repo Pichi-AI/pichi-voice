@@ -21,12 +21,9 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
     func testAppOwnsAdmittedJobAcrossNavigationUntilJoinedCancellation() async throws {
         let session = self.session()
         let services = AppServices.shared
-        let owner = MeetingModelResidencyCoordinator()
-        let asr = ASRService(meetingModelResidency: owner)
-        asr.meetingModelParticipantsForTesting = []
         var controller: PichiMeetingSummaryController? = services.meetingSummaryController(for: session.id)
         weak var retained = controller
-        controller?.summarize(session: session, configuration: self.configuration(), asr: asr)
+        controller?.summarize(session: session, configuration: self.configuration())
         XCTAssertTrue(controller?.generating == true)
         controller = nil
         XCTAssertNotNil(retained, "The admitted job must survive destruction of its view")
@@ -37,14 +34,16 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
         XCTAssertNotNil(MeetingSummaryActivityCoordinator.shared.selectionLock)
         let activeSnapshot = services.activeMeetingSummarySession
         let restored = MeetingTranscriptionView.summarySessionSelection(active: activeSnapshot,
-            selectedID: nil, history: [], resumed: nil)
+            selectedID: session.id, history: [], resumed: nil)
         XCTAssertEqual(restored, session, "The active snapshot must render even before history loads or for an unsaved session")
         XCTAssertEqual(MeetingResultCanvas.visibleDocumentSection(selected: .transcript, sessionID: session.id,
-            activeSummarySessionID: activeSnapshot?.id), .summary, "A disabled tab bar must not strand Cancel behind Transcript")
+            activeSummarySessionID: activeSnapshot?.id), .summary, "The meeting opens on its running summary, next to Cancel")
         let unrelated = self.session()
         XCTAssertEqual(MeetingTranscriptionView.summarySessionSelection(active: activeSnapshot,
-            selectedID: unrelated.id, history: [unrelated], resumed: nil)?.id, session.id,
-            "The active meeting takes precedence over stale selection of another meeting")
+            selectedID: unrelated.id, history: [unrelated], resumed: nil)?.id, unrelated.id,
+            "Another meeting can be read while the summary is written")
+        XCTAssertNil(MeetingTranscriptionView.summarySessionSelection(active: activeSnapshot,
+            selectedID: nil, history: [session], resumed: nil), "The list of meetings stays reachable")
         XCTAssertEqual(MeetingResultCanvas.visibleDocumentSection(selected: .transcript, sessionID: unrelated.id,
             activeSummarySessionID: activeSnapshot?.id), .transcript)
         retained?.cancel()
@@ -56,7 +55,7 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
         }
         XCTAssertNil(retained, "The app releases its strong reference after the task drains")
         XCTAssertNil(MeetingSummaryActivityCoordinator.shared.selectionLock)
-        XCTAssertFalse(owner.isExclusive)
+        XCTAssertFalse(MeetingSummaryActivityCoordinator.shared.isSummarizing)
         XCTAssertNil(services.activeMeetingSummarySession)
         XCTAssertEqual(MeetingTranscriptionView.summarySessionSelection(active: nil, selectedID: session.id,
             history: [], resumed: activeSnapshot), session, "A restored unsaved meeting must not disappear when its job settles")
@@ -68,14 +67,12 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
     func testFailureOfABackgroundSummaryIsShownOnReturningToTheMeeting() async throws {
         let session = self.session()
         let services = AppServices.shared
-        let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
-        asr.meetingModelParticipantsForTesting = []
         // Nothing listens on the discard port, so the attempt fails without a model.
         let configuration = PichiMeetingSummaryConfiguration(providerID: "fixture", modelID: "fixture-model",
             baseURL: "http://127.0.0.1:9/v1", apiKey: "", language: "ru")
         var controller: PichiMeetingSummaryController? = services.meetingSummaryController(for: session.id)
         weak var retained = controller
-        controller?.summarize(session: session, configuration: configuration, asr: asr)
+        controller?.summarize(session: session, configuration: configuration)
         // The person opens another page before the attempt fails.
         controller = nil
         for _ in 0..<1000 where retained?.generating == true {
@@ -97,9 +94,6 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
     func testRefreshAndSettingsChangesCannotRetargetAnActiveAttempt() async throws {
         let session = self.session()
         let config = self.configuration()
-        let owner = MeetingModelResidencyCoordinator()
-        let asr = ASRService(meetingModelResidency: owner)
-        asr.meetingModelParticipantsForTesting = []
         let entered = expectation(description: "Inference entered")
         let settled = expectation(description: "Inference drained and resources restored")
         let drain = InferenceDrain()
@@ -110,12 +104,12 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
         })
         controller.generationStateChanged = { controller in
             if !controller.generating {
-                XCTAssertFalse(owner.isExclusive)
+                XCTAssertFalse(MeetingSummaryActivityCoordinator.shared.isSummarizing)
                 XCTAssertNil(MeetingSummaryActivityCoordinator.shared.selectionLock)
                 settled.fulfill()
             }
         }
-        controller.summarize(session: session, configuration: config, asr: asr)
+        controller.summarize(session: session, configuration: config)
         await fulfillment(of: [entered], timeout: 5)
         var changedSource = session
         changedSource.transcriptSegments[0].text = "Изменённая расшифровка."
@@ -124,16 +118,16 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
         XCTAssertTrue(controller.generating)
         XCTAssertEqual(controller.presentedConfiguration?.cacheIdentity, config.cacheIdentity)
         XCTAssertEqual(controller.sourceSession, session)
-        XCTAssertTrue(owner.isExclusive)
+        XCTAssertTrue(MeetingSummaryActivityCoordinator.shared.isSummarizing)
         // A second meeting cannot admit inference while background work owns resources.
         let other = self.session()
         let second = PichiMeetingSummaryController(sessionID: other.id)
-        second.summarize(session: other, configuration: config, asr: asr)
+        second.summarize(session: other, configuration: config)
         XCTAssertFalse(second.generating)
         controller.cancel()
         XCTAssertTrue(controller.generating)
         XCTAssertNotNil(MeetingSummaryActivityCoordinator.shared.selectionLock)
-        XCTAssertTrue(owner.isExclusive)
+        XCTAssertTrue(MeetingSummaryActivityCoordinator.shared.isSummarizing)
         drain.release()
         await fulfillment(of: [settled], timeout: 5)
         XCTAssertFalse(controller.generating)
@@ -144,9 +138,6 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
     @MainActor
     func testCancellationStillSurfacesJoinedCleanupFailure() async throws {
         let session = self.session()
-        let owner = MeetingModelResidencyCoordinator()
-        let asr = ASRService(meetingModelResidency: owner)
-        asr.meetingModelParticipantsForTesting = []
         let entered = expectation(description: "Inference entered")
         let releaseEntered = expectation(description: "Release entered after inference drained")
         let settled = expectation(description: "Cleanup failure visible after resources restored")
@@ -167,12 +158,12 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
         let controller = PichiMeetingSummaryController(sessionID: session.id, generator: generator)
         controller.generationStateChanged = { controller in
             if !controller.generating {
-                XCTAssertFalse(owner.isExclusive)
+                XCTAssertFalse(MeetingSummaryActivityCoordinator.shared.isSummarizing)
                 XCTAssertNil(MeetingSummaryActivityCoordinator.shared.selectionLock)
                 settled.fulfill()
             }
         }
-        controller.summarize(session: session, configuration: self.configuration(), asr: asr)
+        controller.summarize(session: session, configuration: self.configuration())
         await fulfillment(of: [entered], timeout: 5)
         controller.cancel()
         // Give the cancelled timer a chance to finish while inference stays held.
@@ -182,7 +173,7 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
         inference.release()
         await fulfillment(of: [releaseEntered], timeout: 5)
         XCTAssertTrue(controller.generating)
-        XCTAssertTrue(owner.isExclusive)
+        XCTAssertTrue(MeetingSummaryActivityCoordinator.shared.isSummarizing)
         XCTAssertNotNil(MeetingSummaryActivityCoordinator.shared.selectionLock)
         cleanup.release()
         await fulfillment(of: [settled], timeout: 5)
@@ -200,8 +191,6 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
         let document = PichiMeetingSummaryDocument(summary: [.init(text: "Обсудили отчёт.",
             evidence: [.init(segmentID: segment.id, quote: segment.text)])], decisions: [], actions: [], openQuestions: [])
         let response = String(decoding: try JSONEncoder().encode(document), as: UTF8.self)
-        let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
-        asr.meetingModelParticipantsForTesting = []
         let entered = expectation(description: "Local generation entered")
         let settled = expectation(description: "Local document published and saved")
         let drain = InferenceDrain()
@@ -213,7 +202,7 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
             if !controller.generating { settled.fulfill() }
         }
         try await MeetingSessionStore.shared.create(session)
-        controller.summarize(session: session, configuration: local, asr: asr)
+        controller.summarize(session: session, configuration: local)
         await fulfillment(of: [entered], timeout: 5)
         // Settings changed elsewhere while navigation detached this view. Refresh
         // must preserve the active attempt, but cannot hide the next destination.
@@ -247,27 +236,23 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
         await controller.refresh(session: other, configuration: self.configuration())
         XCTAssertNil(controller.sourceSession)
         XCTAssertNil(controller.document)
-        let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
-        asr.meetingModelParticipantsForTesting = []
-        controller.summarize(session: other, configuration: self.configuration(), asr: asr)
+        controller.summarize(session: other, configuration: self.configuration())
         XCTAssertFalse(controller.generating)
         XCTAssertNil(MeetingSummaryActivityCoordinator.shared.selectionLock)
     }
 
+    /// A summary of a long meeting takes minutes, also when a model on this Mac writes it.
     @MainActor
-    func testCloudSummaryLeavesDictationAndLocalModelsAvailableWhileLocalSummaryStaysExclusive() async throws {
+    func testSummariesLeaveDictationAndSpeechModelsAvailable() async throws {
         let remote = PichiMeetingSummaryConfiguration(providerID: "remote-fixture", modelID: "remote-model",
             baseURL: "https://summary.example.invalid/v1", apiKey: "synthetic-key", language: "ru")
-        let cloud = try await self.admissionDuringInference(configuration: remote)
-        XCTAssertNil(cloud.activity, "A cloud summary must not take the meeting audio lease")
-        XCTAssertFalse(cloud.exclusiveResidency, "A cloud summary must not evict local models")
-        XCTAssertTrue(cloud.dictationAdmitted, "Dictation must stay available while a cloud provider responds")
-        XCTAssertTrue(cloud.otherSummaryBusy, "Two summaries must still not overlap")
-        let local = try await self.admissionDuringInference(configuration: self.configuration())
-        XCTAssertEqual(local.activity, .meeting, "A loopback summary keeps the exclusive meeting lease")
-        XCTAssertTrue(local.exclusiveResidency, "A loopback summary keeps exclusive model residency")
-        XCTAssertFalse(local.dictationAdmitted)
-        XCTAssertTrue(local.otherSummaryBusy)
+        for configuration in [remote, self.configuration()] {
+            let seen = try await self.admissionDuringInference(configuration: configuration)
+            XCTAssertNil(seen.activity, "\(configuration.baseURL): a summary takes no audio lease")
+            XCTAssertFalse(seen.exclusiveResidency, "\(configuration.baseURL): speech models stay loaded")
+            XCTAssertTrue(seen.dictationAdmitted, "\(configuration.baseURL): dictation starts while the summary is written")
+            XCTAssertTrue(seen.otherSummaryBusy, "\(configuration.baseURL): two summaries still do not overlap")
+        }
     }
 
     private struct AdmissionObservation {
@@ -282,9 +267,7 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
     @MainActor
     private func admissionDuringInference(configuration: PichiMeetingSummaryConfiguration) async throws -> AdmissionObservation {
         let session = self.session()
-        let owner = MeetingModelResidencyCoordinator()
-        let asr = ASRService(meetingModelResidency: owner)
-        asr.meetingModelParticipantsForTesting = []
+        let asr = AppServices.shared.asr
         let entered = expectation(description: "Inference entered")
         let settled = expectation(description: "Attempt drained")
         let drain = InferenceDrain()
@@ -294,9 +277,10 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
             throw CancellationError()
         })
         controller.generationStateChanged = { if !$0.generating { settled.fulfill() } }
-        controller.summarize(session: session, configuration: configuration, asr: asr)
+        controller.summarize(session: session, configuration: configuration)
         await fulfillment(of: [entered], timeout: 5)
-        var observation = AdmissionObservation(activity: asr.activeExclusiveActivity, exclusiveResidency: owner.isExclusive)
+        var observation = AdmissionObservation(activity: asr.activeExclusiveActivity,
+                                               exclusiveResidency: MeetingModelResidencyCoordinator.shared.isExclusive)
         if let dictation = try? asr.acquireExclusiveActivity(.dictation) {
             observation.dictationAdmitted = true
             asr.releaseExclusiveActivity(dictation)
@@ -310,7 +294,7 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
         drain.release()
         await fulfillment(of: [settled], timeout: 5)
         XCTAssertNil(asr.activeExclusiveActivity)
-        XCTAssertFalse(owner.isExclusive)
+        XCTAssertFalse(MeetingSummaryActivityCoordinator.shared.isSummarizing)
         XCTAssertNil(MeetingSummaryActivityCoordinator.shared.selectionLock)
         XCTAssertNil(controller.error)
         return observation
@@ -381,14 +365,12 @@ final class PichiMeetingSummaryLifetimeTests: XCTestCase {
     private func summaryFailureLines(session: MeetingSession, configuration: PichiMeetingSummaryConfiguration,
                                      generator: PichiMeetingSummaryGenerator,
                                      reportError: @escaping @MainActor (Error) -> Void = { _ in }) async -> [String] {
-        let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
-        asr.meetingModelParticipantsForTesting = []
         var lines: [String] = []
         let settled = expectation(description: "Summary settled")
         let controller = PichiMeetingSummaryController(
             sessionID: session.id, generator: generator, logger: { lines.append($0) }, errorReporter: reportError)
         controller.generationStateChanged = { if !$0.generating { settled.fulfill() } }
-        controller.summarize(session: session, configuration: configuration, asr: asr)
+        controller.summarize(session: session, configuration: configuration)
         await fulfillment(of: [settled], timeout: 5)
         return lines
     }

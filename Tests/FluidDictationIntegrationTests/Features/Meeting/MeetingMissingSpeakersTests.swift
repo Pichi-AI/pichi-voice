@@ -19,6 +19,9 @@ final class MeetingMissingSpeakersTests: XCTestCase {
             let coordinator = try await self.coordinator(for: session, processing: processing)
             let processed = try await coordinator.retryProcessing(sessionID: session.id, languageCode: session.languageCode)
             XCTAssertEqual(processing.requests, [kept == false ? true : kept], "\(String(describing: kept))")
+            // Speakers are recognized with the current model: the files the recording used may be gone.
+            XCTAssertEqual(processing.models, [kept == false ? nil : "recorded-model"], "\(String(describing: kept))")
+            XCTAssertEqual(processed.recordingASRModel, "recorded-model", "What the recording used stays on record")
             XCTAssertEqual(processed.speakers.map(\.displayName), ["Speaker 1"])
             let stored = try await self.store.load(id: session.id)
             let saved = try XCTUnwrap(stored)
@@ -43,6 +46,50 @@ final class MeetingMissingSpeakersTests: XCTestCase {
             XCTAssertEqual(saved.transcriptSegments.map(\.text), session.transcriptSegments.map(\.text))
             XCTAssertEqual(saved.state, .completed)
             XCTAssertTrue(MeetingMissingSpeakersNotice.applies(to: saved), "\(failure): the page keeps its offer")
+        }
+    }
+
+    /// The new transcript was made and could not be saved, so the old one stays, and says what it is.
+    func testATranscriptWithSpeakersThatCouldNotBeSavedLeavesTheOldOne() async throws {
+        let session = self.savedMeeting(speakerLabels: false)
+        let processing = SpeakerRequestRecorder()
+        let refusing = ReportingSaveFailingStore(inner: self.store, rejectsSpeakerLabels: true)
+        let coordinator = try await self.coordinator(for: session, processing: processing, store: refusing)
+        do {
+            _ = try await coordinator.retryProcessing(sessionID: session.id, languageCode: session.languageCode)
+            XCTFail("The refused save must surface")
+        } catch {}
+        XCTAssertEqual(processing.requests, [true])
+        let stored = try await self.store.load(id: session.id)
+        for kept in [try XCTUnwrap(stored), try XCTUnwrap(coordinator.activeSession ?? stored)] {
+            XCTAssertEqual(kept.speakerLabelsEnabled, false)
+            XCTAssertEqual(kept.speakers, [])
+            XCTAssertEqual(kept.transcriptSegments.map(\.text), session.transcriptSegments.map(\.text))
+        }
+    }
+
+    /// The page says it once: with the button, and not a second time as the older note.
+    func testTheOfferTakesThePlaceOfTheOlderNote() async throws {
+        let offered = self.savedMeeting(speakerLabels: false)
+        var deleted = offered
+        deleted.retention.audioDeletedAt = Date()
+        for (session, offers) in [(offered, true), (deleted, false)] {
+            let page = MeetingTranscriptionCanvas(
+                setupDraft: .constant(MeetingTranscriptionSetupDraft(settings: self.settings)), state: .result(session),
+                applications: [], microphones: [], readiness: .checking, errorMessage: nil,
+                notes: MeetingNotesModel { _, _ in throw CancellationError() },
+                onStart: {}, onStop: {}, onRetrySession: { _ in }, onRevealAudio: { _ in }, onRecordAgain: { _ in },
+                onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _, _ in },
+                onNameUnknownSegment: { _, _, _ in }, onUndoCorrection: { _ in false }, onRenameSession: { _, _ in },
+                onAssignSpeakers: { _, _ in nil }, canUndoCorrection: { _ in false }, isQuiescent: true,
+                onRepairSetup: {}, isRetrying: false, onCloseSelection: nil)
+            let host = PichiMeetingUIHost(page, size: NSSize(width: 1000, height: 900))
+            defer { host.close() }
+            func shows(_ identifier: String) -> Bool { AccessibilityTree.element(identifier, under: host.view) != nil }
+            let settled = await host.settle(timeout: 3) {
+                shows("meeting-identify-speakers") == offers && shows("meeting-speaker-separation-unavailable") == !offers
+            }
+            XCTAssertTrue(settled, "\(offers)\n\(host.dump())")
         }
     }
 
@@ -98,6 +145,7 @@ final class MeetingMissingSpeakersTests: XCTestCase {
             session.transcriptSegments[index].attributionState = .unassigned
         }
         session.speakerLabelsEnabled = speakerLabels
+        session.recordingASRModel = "recorded-model"
         session.processingAttempts = [.init(id: UUID(), startedAt: session.startedAt, completedAt: session.endedAt, stage: .completed,
                                             pipelineVersion: MeetingProcessingPipeline.pipelineVersion, asrProvider: nil, asrModel: nil,
                                             diarizationModel: PichiMeetingProviderFactory.transcriptOnlyDiarizationFingerprint,
@@ -105,13 +153,16 @@ final class MeetingMissingSpeakersTests: XCTestCase {
         return session
     }
 
-    private func coordinator(for session: MeetingSession, processing: SpeakerRequestRecorder) async throws -> MeetingSessionCoordinator {
+    private func coordinator(for session: MeetingSession, processing: SpeakerRequestRecorder,
+                             store: (any MeetingSessionStoring)? = nil) async throws -> MeetingSessionCoordinator {
         try await self.store.create(session)
         let audio = try await self.store.sessionDirectory(for: session.id).appendingPathComponent("tracks/microphone/chunk_0.caf")
         try FileManager.default.createDirectory(at: audio.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(repeating: 7, count: 128).write(to: audio)
-        let coordinator = MeetingSessionCoordinator(store: self.store, capture: PichiMeetingUIStubCapture(), processing: processing,
-                                                    audioArbiter: PichiMeetingUIStubArbiter(), settings: self.settings)
+        let coordinator = MeetingSessionCoordinator(store: store ?? self.store, capture: PichiMeetingUIStubCapture(), processing: processing,
+                                                    audioArbiter: PichiMeetingUIStubArbiter(), settings: self.settings,
+                                                    calendarProvider: PichiMeetingUIFakeCalendar(access: .denied),
+                                                    isCalendarEnabled: { false })
         await coordinator.ensureRestored()
         return coordinator
     }
@@ -131,6 +182,7 @@ final class MeetingMissingSpeakersTests: XCTestCase {
 @MainActor
 private final class SpeakerRequestRecorder: MeetingProcessingControlling {
     private(set) var requests: [Bool?] = []
+    private(set) var models: [String?] = []
     private let failure: Error?
 
     init(failure: Error? = nil) { self.failure = failure }
@@ -138,6 +190,7 @@ private final class SpeakerRequestRecorder: MeetingProcessingControlling {
     func process(session: MeetingSession, sessionDirectory _: URL,
                  progress _: @escaping @MainActor (MeetingProcessingStage) -> Void) async throws -> MeetingProcessingResult {
         self.requests.append(session.speakerLabelsEnabled)
+        self.models.append(session.recordingASRModel)
         if let failure { throw failure }
         let speaker = MeetingSessionSpeaker(id: UUID(), displayName: "Speaker 1", diarizationClusterID: nil, trackKind: .microphone,
                                             isLocalUser: false, identityCandidates: [])

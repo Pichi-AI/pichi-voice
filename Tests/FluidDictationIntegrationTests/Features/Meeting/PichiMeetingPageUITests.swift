@@ -292,6 +292,62 @@ final class PichiMeetingPageUITests: XCTestCase {
         XCTAssertTrue(self.isShowingHome(host))
     }
 
+    /// A summary of a long meeting takes minutes. Meanwhile its transcript, the list and the other meetings
+    /// can be read, and dictation starts.
+    func testEverythingButTheSummarizedWordsStaysFreeWhileASummaryIsWritten() async throws {
+        let fixture = try await self.makeFixture()
+        let entered = expectation(description: "The model is writing")
+        let gate = AsyncStream<Void>.makeStream()
+        let controller = AppServices.shared.meetingSummaryController(for: fixture.planning.id, generator: .init { _ in
+            entered.fulfill()
+            for await _ in gate.stream {}
+            throw CancellationError()
+        })
+        let model = RouteModel()
+        let host = self.host(fixture, model: model)
+        defer { host.close() }
+        let home = await host.settle(timeout: 3) { fixture.history.hasLoaded && self.isShowingHome(host) }
+        XCTAssertTrue(home, host.dump())
+        func press(_ label: String) throws {
+            AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.element(labeled: AppLocalization.text(label), under: host.view), label))
+        }
+        func isShowingSummary() -> Bool {
+            AccessibilityTree.element(labeled: AppLocalization.text("Cancel"), under: host.view) != nil
+                && !self.isShowingParagraph("Hello there.", in: host)
+        }
+
+        controller.summarize(session: fixture.planning, configuration: .init(
+            providerID: "fixture", modelID: "fixture-model", baseURL: "http://127.0.0.1:11434/v1", apiKey: "", language: "ru"))
+        await self.fulfillment(of: [entered], timeout: 5)
+        let opened = await host.settle(timeout: 3) { isShowingSummary() }
+        XCTAssertTrue(opened, "The page shows the summary that began\n\(host.dump())")
+
+        try press("Transcript")
+        let transcript = await host.settle(timeout: 2) { self.isShowingParagraph("Hello there.", in: host) }
+        XCTAssertTrue(transcript, "The transcript can be read meanwhile\n\(host.dump())")
+        let dictation = try AppServices.shared.asr.acquireExclusiveActivity(.dictation)
+        AppServices.shared.asr.releaseExclusiveActivity(dictation)
+
+        XCTAssertTrue(host.keyEquivalent("[", keyCode: 33))
+        let list = await host.settle(timeout: 2) { self.isShowingHome(host) }
+        XCTAssertTrue(list, "The list opens and stays\n\(host.dump())")
+        XCTAssertTrue(AccessibilityTree.texts(under: host.view).contains { $0.contains(AppLocalization.text("Summarizing…")) },
+                      "The list says which meeting is being summarized\n\(host.dump())")
+        model.route = .meeting(fixture.failed.id)
+        let other = await host.settle(timeout: 2) { host.textView(showing: "Follow up", editable: true) != nil }
+        XCTAssertTrue(other, "Another meeting opens\n\(host.dump())")
+        XCTAssertTrue(controller.generating)
+
+        model.route = .meeting(fixture.planning.id)
+        let again = await host.settle(timeout: 2) { isShowingSummary() }
+        XCTAssertTrue(again, "The meeting opens on its running summary\n\(host.dump())")
+        try press("Cancel")
+        gate.continuation.finish()
+        let ended = await host.settle(timeout: 3) { !controller.generating }
+        XCTAssertTrue(ended)
+        XCTAssertNil(AppServices.shared.activeMeetingSummarySession)
+    }
+
     // MARK: - Search
 
     /// A meeting found by a word that was said opens on the page of that word and marks it.

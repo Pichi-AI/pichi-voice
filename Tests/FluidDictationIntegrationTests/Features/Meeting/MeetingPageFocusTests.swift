@@ -87,12 +87,11 @@ final class MeetingPageFocusTests: XCTestCase {
         for canvas in canvases {
             let actions = MeetingHeaderActions(screen: .canvas(canvas), isQuiescent: true, isSummaryRunning: false)
             XCTAssertTrue(actions.showsBack)
-            XCTAssertTrue(actions.canGoBack)
             XCTAssertTrue(actions.showsNewRecording)
             XCTAssertTrue(actions.canStartRecording)
             XCTAssertFalse(actions.canEditSetup)
             let closing = MeetingHeaderActions(screen: .canvas(canvas), isQuiescent: false, isSummaryRunning: false)
-            XCTAssertTrue(closing.canGoBack, "Leaving never waits")
+            XCTAssertTrue(closing.showsBack, "Leaving never waits")
             XCTAssertFalse(closing.canStartRecording, "Start waits while the microphone is still closing")
         }
     }
