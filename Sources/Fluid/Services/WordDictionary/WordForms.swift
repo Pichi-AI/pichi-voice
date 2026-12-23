@@ -6,11 +6,12 @@ nonisolated struct WordForms: Sendable {
     /// Only the endings speech really adds, "-" stands for none and "-и" for an "и" that was lost.
     struct Endings: Sendable {
         let texts: [String]
+        /// How the endings sound. The last ones may be missing here: nothing that is spelled differently is taken for them.
         let sounds: [[UInt8]]
 
-        fileprivate init(_ list: String) {
+        fileprivate init(_ list: String, exact: String = "") {
             let endings = list.split(separator: " ")
-            self.texts = endings.map { String($0.drop { $0 == "-" }) }
+            self.texts = (endings + exact.split(separator: " ")).map { String($0.drop { $0 == "-" }) }
             self.sounds = endings.map { $0.hasPrefix("-") ? [] : WordSounds($0)?.codes ?? [] }
         }
     }
@@ -24,16 +25,76 @@ nonisolated struct WordForms: Sendable {
         let letters = word.lowercased().replacingOccurrences(of: "ё", with: "е")
         // A letter after a hyphen, as in "Гонал-Ф", never changes.
         let last = letters.split(whereSeparator: { $0 == "-" || $0 == " " }).last?.count ?? 0
-        let kind = letters.count >= 4 && last >= 3 && letters.allSatisfy { ("а"..."я").contains($0) || $0 == "-" || $0 == " " }
-            ? Self.kinds.first { letters.count >= $0.shortest && $0.last.contains(where: letters.hasSuffix) } : nil
+        let isNoun = Self.nounsLikeVerbs.contains(where: letters.hasSuffix) || Self.shortNounsLikeVerbs.contains(String(letters.suffix(last)))
+        let kind = last >= 3 && letters.unicodeScalars.allSatisfy { ("а"..."я").contains($0) || $0 == "-" || $0 == " " }
+            ? Self.kind(of: letters, isNoun: isNoun) : nil
         self.stem = String(word.dropLast(kind?.cut ?? 0))
         self.endings = kind?.endings ?? Self.fixed
         self.listed = self.endings.texts.firstIndex(of: String(letters.suffix(kind?.cut ?? 0))) ?? 0
     }
 
-    /// The word in another case. "Пётр" is the only name that loses its "ё" there.
+    /// A word of a listed name. The last one may be short, as in "Детский мир", and so may an adjective, as in "Пятый
+    /// канал". A noun in "о" declines beside an adjective, as in "Золотое яблоко", while a brand such as "Авито" does not.
+    init(partOfName part: String, isLast: Bool) {
+        let isShort = isLast || part.count > 3 && Self.adjectiveEndings.contains(where: part.lowercased().hasSuffix)
+        let forms = isShort ? WordForms("имя " + part) : WordForms(part), length = isShort ? 4 : 0
+        let isNeuter = isLast && part.count > 4 && part.hasSuffix("о") && forms.endings.texts.count == 1
+        self.stem = isNeuter ? String(part.dropLast()) : String(forms.stem.dropFirst(length))
+        self.endings = isNeuter ? Self.neuter : forms.endings
+        self.listed = isNeuter ? 0 : forms.listed
+    }
+
+    /// A listed name of which only the last part takes endings, whatever stands before it: "Контур.Толк", "Google Календарь".
+    /// An abbreviation may be short: "в ЦОДе".
+    init(name: String) {
+        let start = name.lastIndex { !$0.isLetter || $0.isASCII }.map(name.index(after:)) ?? name.startIndex
+        let isOneWord = (start == name.startIndex || start == name.endIndex) && (name.count > 3 || name != name.uppercased())
+        let forms = isOneWord ? WordForms(name) : WordForms(partOfName: String(name[start...]), isLast: true)
+        self.stem = (isOneWord ? "" : String(name[..<start])) + forms.stem
+        self.endings = forms.endings
+        self.listed = forms.listed
+    }
+
+    /// Whether a word is written the same in every Russian case, as "Slack", "Битрикс24" and "МТС" are. A list that repeats
+    /// "СДЭК" in small letters tells that it is said as a word, so there it is "в СДЭКе".
+    static func isFixed(_ word: WordDictionaryFile.Word) -> Bool {
+        guard let last = word.text.last else { return true }
+        if last.isUppercase, Self.canTakeEnding(last) {
+            let small = WordDictionaryIndex.folded(word.text)
+            return !word.heardAs.contains { $0 != word.text && WordDictionaryIndex.folded($0) == small }
+        }
+        return !("а"..."я").contains(last) && last != "ё"
+    }
+
+    /// Whether an ending speaks of several. "Айфоны" are phones and "тиктоки" are videos, so they are no names any more,
+    /// while "гугл доки" is a name in the plural.
+    func isPlural(_ ending: String) -> Bool {
+        switch self.endings.texts[self.listed] {
+        case "", "й": ["ы", "и", "ов", "ев", "ей", "ам", "ям", "ами", "ями", "ах", "ях", "ых", "ыми"].contains(ending)
+        case "а", "я": ["", "й", "ам", "ям", "ами", "ями", "ах", "ях"].contains(ending)
+        case "ь": ["ев", "ей", "ям", "ями", "ях"].contains(ending)
+        case "о", "е": ["ам", "ям", "ами", "ями", "ах", "ях"].contains(ending)
+        case "ый", "ий", "ой", "ая", "яя", "ое", "ее": ["ые", "ие", "ых", "их", "ыми", "ими"].contains(ending)
+        default: false
+        }
+    }
+
+    /// What a name of unknown gender may end in while it is one: "фигму", but not "айфоны", which are several.
+    static let singularEndings = ["", "а", "я", "у", "ю", "ом", "ем", "ой", "ей", "ою", "е"]
+
+    var isVerb: Bool { ["ть", "ться"].contains(where: self.endings.texts[self.listed].hasSuffix) }
+
+    /// The beginning of a verb in "пофикшу" and "релижу", where its last consonant changes.
+    var changedStem: String? {
+        guard self.endings.texts[self.listed].hasPrefix("ит"), let last = self.stem.last, let changed = ["с": "ш", "з": "ж", "д": "ж", "т": "ч"][last] else { return nil }
+        return self.stem.dropLast() + changed
+    }
+
+    /// The word in another case. "Пётр" is the only name that loses its "ё" there. "ПОЧТА" stands in capitals to its end,
+    /// "ПОЧТЕ", while "СДЭК" takes a small ending, "СДЭКом".
     func text(with ending: String) -> String {
-        !ending.isEmpty && self.stem.lowercased() == "пётр" ? self.stem.prefix(1) + "етр" + ending : self.stem + ending
+        if !self.endings.texts[self.listed].isEmpty, self.stem.count > 1, self.stem == self.stem.uppercased() { return self.stem + ending.uppercased() }
+        return !ending.isEmpty && self.stem.lowercased() == "пётр" ? self.stem.prefix(1) + "етр" + ending : self.stem + ending
     }
 
     // MARK: - Kinds of words
@@ -41,7 +102,11 @@ nonisolated struct WordForms: Sendable {
     private typealias Kind = (last: [String], cut: Int, shortest: Int, endings: Endings)
 
     private static let fixed = Endings("-")
+    private static let neuter = Endings("о а у ом е")
     private static let hardAdjective = Endings("ый ой ая ое ые ого ому ым ом ую ых ыми")
+    private static let adjectiveEndings = ["ый", "ий", "ой", "ая", "яя", "ое", "ее", "ые", "ие"]
+    /// "Фотопечать" and "красная нить" are things, though they end like "читать" and "ценить".
+    private static let nounsLikeVerbs = ["печать", "кровать", "благодать"], shortNounsLikeVerbs: Set = ["нить", "мать", "рать", "гать"]
 
     /// Chosen by how the word ends, because the gender of an unknown name cannot be told from its
     /// spelling. The first match counts. A word that fits none keeps one form.
@@ -84,6 +149,45 @@ nonisolated struct WordForms: Sendable {
         ]
     }()
 
+    /// Verbs, so that "задеплоили" and "пофиксит" are forms of "задеплоить" and "пофиксить".
+    private static let verbs: [Kind] = {
+        /// Each with its reflexive twin: "коммичусь", but "коммитишься".
+        func kinds(_ last: String, _ list: String, exact: String = "") -> [Kind] {
+            let ending = String(list.prefix { $0 != " " }), begins = last.isEmpty ? [""] : last.map(String.init)
+            func reflexive(_ list: String) -> String { list.split(separator: " ").map { $0 + ("аеиоуюя".contains($0.suffix(1)) ? "сь" : "ся") }.joined(separator: " ") }
+            return [
+                (begins.map { $0 + ending }, ending.count, 6, Endings(list, exact: exact)),
+                (begins.map { $0 + ending + "ся" }, ending.count + 2, 8, Endings(reflexive(list), exact: reflexive(exact))),
+            ]
+        }
+        let mainly = "ить ишь ит им ите ил ила ило или "
+        return kinds("", "овать ую уешь ует уем уете уют овал овала овало овали ован ована овано ованы уй уйте")
+            + kinds("", "нуть ну нешь нет нем нете нут нул нула нуло нули ни ните")
+            + kinds("", "ать аю аешь ает аем аете ают ал ала ало али ан ана ано аны ай айте")
+            + kinds("аеиоу", mainly + "ю ят ен ена ено ены й йте")
+            + kinds("сзтд", mainly + "ят", exact: "ь ьте и")
+            + kinds("шжчщ", mainly + "у ат ен ена ено ены", exact: "ь ьте и")
+            + kinds("бпвмф", mainly + "лю ят лен лена лено лены", exact: "ь ьте и")
+            + kinds("нрл", mainly + "ю ят ен ена ено ены", exact: "ь ьте и")
+    }()
+
+    private static let verbsAndKinds = Self.verbs + Self.kinds
+    /// Places in that list by how a word ends. A whole dictionary is looked up at once, so this has to be quick.
+    private static let places: [Substring: [Int]] = {
+        let ends = Self.verbsAndKinds.enumerated().flatMap { place, kind in kind.last.map { (end: Substring($0), place: place) } }
+        return Dictionary(grouping: ends, by: \.end).mapValues { $0.map(\.place) }
+    }()
+
+    private static let longestEnd = Self.places.keys.map(\.count).max() ?? 0
+
+    /// The first kind that fits. A noun that ends like a verb is none.
+    private static func kind(of letters: String, isNoun: Bool) -> Kind? {
+        let count = letters.count
+        guard count >= 4 else { return nil }
+        let found = letters.indices.suffix(Self.longestEnd).flatMap { Self.places[letters[$0...]] ?? [] }
+        return found.filter { count >= Self.verbsAndKinds[$0].shortest && !(isNoun && $0 < Self.verbs.count) }.min().map { Self.verbsAndKinds[$0] }
+    }
+
     /// Every case ending, the long ones first, so that "ами" is not taken for "и". Words in "ия" keep their "и", and
     /// "ией" is what a mishearing of one ends in.
     static let caseEndings: [String] = Set(Self.kinds.flatMap(\.endings.texts) + ["ией"]).sorted { ($0.count, $0) > ($1.count, $1) }
@@ -122,6 +226,21 @@ nonisolated struct WordForms: Sendable {
         return nil
     }
 
+    /// Whether a name was heard in another case of the singular than it is listed in as well: "айфоном" beside "айфон".
+    static func isCase(_ heard: String, of other: String) -> Bool {
+        guard heard != other, heard.hasPrefix(other.dropLast()), !["е", "и", "о", "у", "ы", "ю"].contains(where: other.hasSuffix) else { return false }
+        let forms = WordForms(other)
+        return forms.endings.texts.contains { heard == forms.stem + $0 && !forms.isPlural($0) }
+    }
+
+    /// How a name is said, without its other cases: "айфон" for "айфоне" alone, and nothing more for "айфоном" beside it.
+    static func firstCases(of heard: [String]) -> [String] {
+        heard.filter { form in !heard.contains { self.isCase(form, of: $0) } }.map { form in
+            let isFirst = form.contains(" ") || form.hasSuffix("о") || WordForms(form).endings.texts.count > 1
+            return isFirst ? form : self.shared(form, form)?.heard ?? form
+        }
+    }
+
     /// Russian endings follow a consonant. After a vowel the word keeps one form or its ending is longer.
-    private static func canTakeEnding(_ letter: Character) -> Bool { "бвгджзклмнпрстфхцчшщ".contains(letter) }
+    static func canTakeEnding(_ letter: Character) -> Bool { "бвгджзклмнпрстфхцчшщ".contains(letter.lowercased()) }
 }

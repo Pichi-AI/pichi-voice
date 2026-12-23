@@ -7,10 +7,21 @@ nonisolated struct WordDictionaryIndex: Sendable {
         /// Position in the list the index was built from.
         var word: Int
         /// The dictionary spelling with the ending that was heard.
-        let text: String
+        var text: String
+        /// The form it was compared with: "джеминая" for "Gemini".
+        let said: String
+        /// Whether several things were said, which are no name any more: "айфоны".
+        let isSeveral: Bool
         let cost: Int
         /// Sounds in the unchanging part. The longer it is, the more of it may differ.
         let length: Int
+        /// The alphabet of what was compared: Cyrillic for "Kubernetes" when the list says how it is heard.
+        var script = WordSounds.Script.cyrillic
+
+        /// The same word without the ending it was heard with.
+        func asListed(_ listed: String) -> Match {
+            Match(word: self.word, text: listed, said: listed, isSeveral: false, cost: self.cost, length: self.length, script: self.script)
+        }
     }
 
     private struct Row {
@@ -20,6 +31,11 @@ nonisolated struct WordDictionaryIndex: Sendable {
         let count: Int
         /// How many first sounds repeat the previous row, so they are not compared again.
         let shared: Int
+        /// What a pronunciation is written as in every case. Nil for a listed word itself.
+        let written: String?
+
+        func said(in form: Int) -> String { self.forms.text(with: self.forms.endings.texts[form]) }
+        func isSeveral(in form: Int) -> Bool { self.written != nil && self.forms.isPlural(self.forms.endings.texts[form]) }
     }
 
     private static let longestHeard = 40
@@ -37,14 +53,16 @@ nonisolated struct WordDictionaryIndex: Sendable {
     /// "Ростове-на-Дону" changes inside.
     private var stems: [String: [(word: Int?, endings: [String], rest: String?)]] = [:]
 
-    init(_ words: [String]) {
-        var found: [(sounds: WordSounds, word: Int, forms: WordForms)] = []
-        found.reserveCapacity(words.count)
+    /// `said` tells how some of the words are pronounced, for names that stand in no Russian case.
+    init(_ words: [String], said: [(heard: String, word: Int)] = []) {
+        var found: [(sounds: WordSounds, word: Int, forms: WordForms, written: String?)] = []
+        found.reserveCapacity(words.count + said.count)
         for (position, word) in words.enumerated() {
             let forms = WordForms(word), stem = Self.folded(forms.stem)
             // The same word listed twice would compete with itself and stop every correction.
             guard !self.holds(stem, forms) else { continue }
             self.stems[stem, default: []].append((position, forms.endings.texts, nil))
+            if let changed = forms.changedStem { self.stems[Self.folded(changed), default: []].append((nil, ["у", "усь", "ен", "ена", "ено", "ены"], nil)) }
             // "Нейросетей" may be listed as it was said, and "нейросети" is right as well.
             if let root = WordForms.root(of: Self.folded(word)), root != stem { self.stems[root, default: []].append((nil, [], nil)) }
             var part = word[...]
@@ -54,14 +72,19 @@ nonisolated struct WordDictionaryIndex: Sendable {
                 self.stems[Self.folded(forms.stem), default: []].append((nil, forms.endings.texts, Self.folded(rest)))
             }
             guard let sounds = WordSounds(forms.stem), sounds.codes.count <= Self.longestStem else { continue }
-            found.append((sounds, position, forms))
+            found.append((sounds, position, forms, nil))
+        }
+        for (heard, word) in said {
+            let forms = WordForms(heard)
+            guard let sounds = WordSounds(forms.stem), sounds.script == .cyrillic, sounds.codes.count <= Self.longestStem else { continue }
+            found.append((sounds, word, forms, words[word]))
         }
         found.sort { $0.sounds.codes.lexicographicallyPrecedes($1.sounds.codes) }
         for (script, found) in Dictionary(grouping: found, by: \.sounds.script) {
             var tree = Tree(), previous: [UInt8] = []
-            for (sounds, word, forms) in found {
+            for (sounds, word, forms, written) in found {
                 let shared = zip(previous, sounds.codes).prefix { $0 == $1 }.count
-                tree.rows.append(Row(word: word, forms: forms, start: tree.sounds.count, count: sounds.codes.count, shared: shared))
+                tree.rows.append(Row(word: word, forms: forms, start: tree.sounds.count, count: sounds.codes.count, shared: shared, written: written))
                 tree.sounds += sounds.codes
                 previous = sounds.codes
             }
@@ -126,11 +149,12 @@ nonisolated struct WordDictionaryIndex: Sendable {
     func nearest(
         _ heard: WordSounds, in script: WordSounds.Script? = nil, asListed: Bool = false, count: Int, within maximum: Int, costs prices: WordSounds.Costs
     ) -> [Match] {
-        guard let tree = self.trees[script ?? heard.script] else { return [] }
+        let script = script ?? heard.script
+        guard let tree = self.trees[script] else { return [] }
         let letters = heard.codes, width = letters.count + 1
         guard !letters.isEmpty, letters.count <= Self.longestHeard else { return [] }
         let gaps = letters.indices.map { prices.gap(letters[$0], after: $0 > 0 ? letters[$0 - 1] : nil) }
-        var best: [(row: Int, text: String, cost: Int)] = [], maximum = maximum
+        var best: [(row: Int, form: Int, text: String, cost: Int)] = [], maximum = maximum
         // One line per sound of the stem: the cheapest way to turn its beginning into the heard one's.
         var lines = [Int](repeating: 0, count: width * (Self.longestStem + 1))
         for position in letters.indices { lines[position + 1] = lines[position] + gaps[position] }
@@ -178,16 +202,24 @@ nonisolated struct WordDictionaryIndex: Sendable {
                 }
                 let cost = ending[width - 1]
                 guard cost <= maximum else { continue }
-                // Other forms of a word, and the same word listed in two forms, are one match.
-                let text = row.forms.text(with: row.forms.endings.texts[form]), folded = Self.folded(text)
-                func isSame(_ match: (row: Int, text: String, cost: Int)) -> Bool { match.row == position || Self.folded(match.text) == folded }
+                // Other forms and pronunciations of a word, and the same word listed in two forms, are one match.
+                let text = row.written ?? row.said(in: form), folded = Self.folded(text)
+                func isSame(_ match: (row: Int, form: Int, text: String, cost: Int)) -> Bool {
+                    tree.rows[match.row].word == row.word || Self.folded(match.text) == folded
+                }
                 guard !best.contains(where: { isSame($0) && $0.cost <= cost }) else { continue }
                 best.removeAll(where: isSame)
-                best.insert((position, text, cost), at: best.firstIndex { $0.cost > cost } ?? best.count)
+                best.insert((position, form, text, cost), at: best.firstIndex { $0.cost > cost } ?? best.count)
                 if best.count > count { best.removeLast() }
                 if best.count == count { maximum = min(maximum, best[count - 1].cost) }
             }
         }
-        return best.map { Match(word: tree.rows[$0.row].word, text: $0.text, cost: $0.cost, length: tree.rows[$0.row].count) }
+        return best.map { match in
+            let row = tree.rows[match.row]
+            return Match(
+                word: row.word, text: match.text, said: row.said(in: match.form), isSeveral: row.isSeveral(in: match.form),
+                cost: match.cost, length: row.count, script: script
+            )
+        }
     }
 }

@@ -67,6 +67,8 @@ final class WordDictionaryFileTests: XCTestCase {
 
     func testRepeatedWordsMergeTheirVariants() throws {
         XCTAssertEqual(try self.words("word,heard_as\nПичи,печи\nпичи,пичы|печи|Пичи\n"), [.init(text: "Пичи", heardAs: ["печи", "пичы"])])
+        // In other letters it says that the word is always a name.
+        XCTAssertEqual(try self.words("word,heard_as\nГазпром,газпром|Газпром\n"), [.init(text: "Газпром", heardAs: ["газпром"])])
     }
 
     func testStressMarksAndInvisibleCharactersAreRemoved() throws {

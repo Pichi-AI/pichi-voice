@@ -98,6 +98,7 @@ final class WordDictionaryCorrectorTests: XCTestCase {
 
     func testANegationIsNeverPartOfAnotherWord() {
         XCTAssertEqual(self.corrected("Это не статин", ["Нистатин"]), "Это не статин")
+        XCTAssertEqual(self.corrected("Остался без нала", ["безнал"]), "Остался без нала")
         XCTAssertEqual(self.corrected("Кларите не нужен", ["Кларитин"]), "Кларите не нужен")
     }
 
@@ -199,6 +200,68 @@ final class WordDictionaryCorrectorTests: XCTestCase {
         XCTAssertEqual(own.corrected("Открой webinar.ru, сайт mymeet.ai и mymeet.ai"), "Открой Вебинар, Митинг и mymeet.ai", "The person decides")
         let same = WordDictionaryCorrector(words: [.init(text: "Дом.РФ")], before: .init(words: [.init(text: "ДОМ.РФ", heardAs: ["дом рф"])]))
         XCTAssertEqual(same.corrected("в Дом.РФ и дом.рф"), "в Дом.РФ и Дом.РФ", "Another list does not respell the person's own name")
+    }
+
+    /// Only the ready-made list knows how they are heard, and the person decides how they are written.
+    func testAReadyMadeNameIsSpelledAsThePersonListedIt() {
+        let ready = WordDictionaryCorrector(words: [
+            .init(text: "Slack", heardAs: ["слак"]), .init(text: "Mail.ru", heardAs: ["мейл ру"]), .init(text: "ДОМ.РФ", heardAs: ["дом рф"]), .init(text: "Zoom", heardAs: ["зум"]),
+        ])
+        let own = WordDictionaryCorrector(words: ["SLACK", "Mail.Ru", "Дом.РФ"].map { .init(text: $0) }, before: ready), right = "Слово в SLACK, Mail.Ru, Дом.РФ и Zoom"
+        XCTAssertEqual(own.corrected("Слово в слаке, мейл ру, дом рф и зуме"), right)
+        XCTAssertEqual(own.corrected(right), right)
+        XCTAssertEqual(own.corrections(in: "слак").compactMap(\.word), [0], "It counts as the person's own word")
+    }
+
+    func testAReadyMadeNameKeepsThePersonsSpellingInEveryCase() {
+        let ready = WordDictionaryCorrector(words: [
+            .init(text: "Сбербанк", heardAs: ["сбер банк"]), .init(text: "СДЭК", heardAs: ["сдэк", "сдек"]), .init(text: "Почта России"),
+            .init(text: "Перекрёсток", heardAs: ["(в) перекрёстке"]), .init(text: "Ozon Банк", heardAs: ["озон банк"]),
+        ])
+        let text = "был в сбер банке, забрал из сдека, стоял в почте россии, в перекрёстке и в озон банке"
+        XCTAssertEqual(ready.corrected(text), "был в Сбербанке, забрал из СДЭКа, стоял в Почте России, в Перекрёстке и в Ozon Банке")
+        for (own, right) in [
+            (["СберБанк", "Сдэк", "Почта россии", "ПереКрёсток", "OZON Банк"], "был в СберБанке, забрал из Сдэка, стоял в Почте россии, в ПереКрёстке и в OZON Банке"),
+            (["сбербанк", "сдэк", "почта россии", "перекрёсток", "ozon банк"], "был в сбербанке, забрал из сдэка, стоял в почте россии, в перекрёстке и в ozon банке"),
+            (["СБЕРБАНК", "СДЭК", "ПОЧТА РОССИИ", "ПЕРЕКРЁСТОК", "OZON БАНК"], "был в СБЕРБАНКе, забрал из СДЭКа, стоял в ПОЧТЕ РОССИИ, в ПЕРЕКРЁСТКЕ и в OZON БАНКе"),
+        ] {
+            let corrector = WordDictionaryCorrector(words: own.map { .init(text: $0) }, before: ready)
+            XCTAssertEqual(corrector.corrected(text), right)
+            XCTAssertEqual(corrector.corrected(right), right, "Nothing is left to correct")
+        }
+    }
+
+    /// The ready-made list knows how a foreign name sounds, so a mishearing nobody listed is still the person's word.
+    func testAReadyMadeNameIsGuessedForThePersonsSpelling() {
+        let ready = WordDictionaryCorrector(words: [.init(text: "Evolute", heardAs: ["эволют"]), .init(text: "SketchUp", heardAs: ["скетчап"])])
+        let own = WordDictionaryCorrector(words: [.init(text: "EVOLUTE"), .init(text: "Sketchup")], before: ready), text = "ездит с эволютом, чертит в скетч апе"
+        XCTAssertEqual(ready.corrected(text), "ездит с Evolute, чертит в SketchUp")
+        XCTAssertEqual(own.corrected(text), "ездит с EVOLUTE, чертит в Sketchup")
+        XCTAssertEqual(own.suggestions(for: "эволют", count: 1), ["EVOLUTE"])
+        XCTAssertEqual(own.suggestions(for: "скетчупп", count: 1), ["Sketchup"])
+    }
+
+    func testAnEndingAfterCapitalsStays() {
+        let corrector = WordDictionaryCorrector(words: [.init(text: "Т-БАНК"), .init(text: "СДЭК")])
+        XCTAssertEqual(corrector.corrected("из Т-БАНКа, из СДЭКа, т-банк"), "из Т-БАНКа, из СДЭКа, Т-БАНК")
+    }
+
+    func testAWordInCapitalsMayEndInAVowel() {
+        let corrector = WordDictionaryCorrector(words: [.init(text: "АЛРОСА"), .init(text: "ИКЕА"), .init(text: "ПАСК")])
+        XCTAssertEqual(corrector.corrected("алроса, икеа, паск и паски"), "АЛРОСА, ИКЕА, ПАСК и паски")
+    }
+
+    /// Only the ready-made list knows that these existing words are names, and that stays so when the person lists them as well.
+    func testAReadyMadeNameStaysOneInThePersonsSpelling() {
+        let ready = WordDictionaryCorrector(words: [
+            .init(text: "МегаФон", heardAs: ["мегафон", "мега фон"]), .init(text: "Перекрёсток", heardAs: ["(в) перекрёстке", "(в) перекрёсток"]),
+        ])
+        let text = "Тариф мегафона, звоню в мегафон, в мега фон, был в перекрёстке и на перекрёстке"
+        XCTAssertEqual(ready.corrected(text), "Тариф МегаФона, звоню в МегаФон, в МегаФон, был в Перекрёстке и на перекрёстке")
+        let own = WordDictionaryCorrector(words: [.init(text: "Мегафон"), .init(text: "Перекрёсток")], before: ready)
+        XCTAssertEqual(own.corrected(text), "Тариф Мегафона, звоню в Мегафон, в Мегафон, был в Перекрёстке и на перекрёстке")
+        let small = WordDictionaryCorrector(words: [.init(text: "мегафон"), .init(text: "перекрёсток")], before: ready)
+        XCTAssertEqual(small.corrected(text), text.replacingOccurrences(of: "мега фон", with: "мегафон"), "The person says that they are ordinary words")
     }
 
     /// Such a name has its signs already, so only its letters become those of the list, and small ones take no capitals away.
@@ -308,6 +371,271 @@ final class WordDictionaryCorrectorTests: XCTestCase {
         XCTAssertEqual(self.corrected("Пришёл Maxim, потом Constantine", own), "Пришёл Максим, потом Константин")
         let short = ["Сергей", "Андрей", "Дмитрий", "Николай", "Кантабиле"]
         XCTAssertEqual(self.corrected("Sergey, Andrei, Dmitrii, Nikolay и cantabile", short), "Сергей, Андрей, Дмитрий, Николай и Кантабиле")
+    }
+
+    /// "В слаке" is said more often than "слак". A name in Latin letters is written the same in every case.
+    func testANameInLatinLettersIsKnownInEveryCase() {
+        let corrector = WordDictionaryCorrector(words: [
+            .init(text: "Slack", heardAs: ["слак"]), .init(text: "GitHub", heardAs: ["гитхаб", "гит хаб"]), .init(text: "Jira", heardAs: ["джира"]),
+            .init(text: "Google Docs", heardAs: ["гугл док"]), .init(text: "Битрикс24", heardAs: ["битрикс"]), .init(text: "Miro", heardAs: ["миро"]),
+            .init(text: "Zoom", heardAs: ["зум"]),
+        ])
+        XCTAssertEqual(
+            corrector.corrected("Напиши в слаке, выложи на гитхабе или в гит хабе, заведи в джире. Слаком пользуемся, гитхаба нет"),
+            "Напиши в Slack, выложи на GitHub или в GitHub, заведи в Jira. Slack пользуемся, GitHub нет"
+        )
+        XCTAssertEqual(corrector.corrected("Открой в гугл доке, клиент в битриксе, звонок в зуме"), "Открой в Google Docs, клиент в Битрикс24, звонок в Zoom")
+        // Another case of a mishearing may be an ordinary word.
+        XCTAssertEqual(corrector.corrected("Доска в миро, а у нас нет мира"), "Доска в Miro, а у нас нет мира")
+        // Learned from a place where the name stood in another case.
+        let learned = WordDictionaryCorrector(words: [.init(text: "Slack", heardAs: ["слаке"])])
+        XCTAssertEqual(learned.corrected("Слак упал, в слаке пусто, доступ к слаку"), "Slack упал, в Slack пусто, доступ к Slack")
+    }
+
+    /// "НДС" is read letter by letter and never changes. "СДЭК" is said as a word, and a list that repeats it in small
+    /// letters tells so.
+    func testAnAbbreviationThatIsSaidAsAWordKeepsItsEnding() {
+        let corrector = WordDictionaryCorrector(words: [
+            .init(text: "СДЭК", heardAs: ["сдэк", "сдек"]), .init(text: "ЦОД", heardAs: ["цод"]), .init(text: "НДС", heardAs: ["эндээс"]),
+            .init(text: "ГОСТ", heardAs: ["гост", "(в) госте"]), .init(text: "ПАСК"), .init(text: "МГУ", heardAs: ["мгу"]),
+        ])
+        XCTAssertEqual(
+            corrector.corrected("Отправь сдэком, забери из сдека, сервер в цоде, два цода, эндээс и мгу"),
+            "Отправь СДЭКом, забери из СДЭКа, сервер в ЦОДе, два ЦОДа, НДС и МГУ"
+        )
+        XCTAssertEqual(corrector.corrected("По госту, в госте сказано, по всем гостам"), "По ГОСТу, в ГОСТе сказано, по всем ГОСТам")
+        for text in ["Речь о госте, пришли гости, жду гостя", "Съели паску", "Уже в СДЭКе"] { XCTAssertEqual(corrector.corrected(text), text) }
+    }
+
+    /// "Айфоны" are phones and "тиктоки" are videos: whoever speaks of several does not name the maker.
+    func testSeveralThingsAreNoNameAnyMore() {
+        let corrector = WordDictionaryCorrector(words: [
+            .init(text: "TikTok", heardAs: ["тикток"]), .init(text: "iPhone", heardAs: ["айфон"]), .init(text: "Figma", heardAs: ["фигма"]),
+            .init(text: "Google Docs", heardAs: ["гугл доки"]), .init(text: "Excel", heardAs: ["эксель"]), .init(text: "Zoom", heardAs: ["зум"]),
+        ])
+        let text = "Сняли тиктоки, раздали айфоны, хватает айфонов, нарисовали в двух фигмах, два зума подряд, а зумы надоели"
+        XCTAssertEqual(corrector.corrected(text), text.replacingOccurrences(of: "зума", with: "Zoom"))
+        XCTAssertEqual(
+            corrector.corrected("Нет тиктока, на айфоне, из фигмы, в гугл доках, в экселе, в эксели"),
+            "Нет TikTok, на iPhone, из Figma, в Google Docs, в Excel, в Excel"
+        )
+        // The person may still have meant the name.
+        XCTAssertEqual(corrector.suggestions(for: "тиктоки", count: 1), ["TikTok"])
+    }
+
+    /// A verb has forms of its own, and all of them are right when one is listed.
+    func testAListedVerbIsKnownInAllItsForms() {
+        let corrector = WordDictionaryCorrector(
+            words: ["задеплоить", "пофиксить", "закоммититься", "чекнуть", "эскалировать", "заапрувить", "пинговать", "перформить"].map { .init(text: $0) }
+        )
+        for text in ["Он задеплоит", "Мы пофиксим", "Я пофикшу", "Пофиксили и задеплоено", "Закоммитился, закоммичусь", "Чекни, я чекнул", "Эскалируем",
+                     "Заапрувлю, заапрувлен", "Задеплой, пофиксь", "Вопрос по фиксу", "Спингуй", "Хороший перформ"] {
+            XCTAssertEqual(corrector.corrected(text), text)
+        }
+        XCTAssertEqual(corrector.corrected("Вчера задиплоили, эскалираваны все, задиплой"), "Вчера задеплоили, эскалированы все, задеплой")
+    }
+
+    /// Recognition joins the words of a name with a hyphen, or leaves the hyphen of a name out.
+    func testHyphensAndSpacesPartTheWordsOfANameAlike() {
+        let corrector = WordDictionaryCorrector(words: [
+            .init(text: "Контур.Толк", heardAs: ["контур толк"]), .init(text: "Google Календарь", heardAs: ["гугл календарь"]),
+            .init(text: "фреймворк", heardAs: ["фрейм ворк"]), .init(text: "Но-шпа"), .init(text: "Роферон-А"), .init(text: "но-соль"),
+            .init(text: "Google", heardAs: ["гугл"]), .init(text: "Google Docs", heardAs: ["гугл док", "гугл доки"]),
+            .init(text: "Amazon", heardAs: ["амазон", "амазоне"]), .init(text: "Django", heardAs: ["джанго"]),
+        ])
+        XCTAssertEqual(corrector.corrected("Созвон в контур-толке, гугл-календарь"), "Созвон в Контур.Толке, Google Календарь")
+        XCTAssertEqual(corrector.corrected("В контур толке и в гугл календаре"), "В Контур.Толке и в Google Календаре")
+        XCTAssertEqual(corrector.corrected("Два фрейм-ворка, купил но шпу"), "Два фреймворка, купил Но-шпу")
+        XCTAssertEqual(corrector.corrected("В гугл доке, в гугл доках"), "В Google Docs, в Google Docs", "Listed in the plural as well")
+        for text in ["Принимал роферон а потом", "Всё есть, но соль кончилась", "Рассказ об амазонках и амазонах", "Два джангами"] { XCTAssertEqual(corrector.corrected(text), text) }
+        let own = WordDictionaryCorrector(words: [.init(text: "Контур-Толк")], before: corrector)
+        XCTAssertEqual(own.corrected("Созвон в контур-толк"), "Созвон в Контур-Толк")
+    }
+
+    /// Recognition writes "о зон" for Ozon, but the same words in another case are ordinary speech.
+    func testAPhraseOfOrdinaryWordsIsNoNameInEveryCase() {
+        let corrector = WordDictionaryCorrector(words: [
+            .init(text: "Ozon", heardAs: ["о зон"]), .init(text: "Slack", heardAs: ["с лак"]), .init(text: "техдолг", heardAs: ["тех долг"]),
+            .init(text: "GitHub", heardAs: ["гит хаб"]), .init(text: "Альфа-Банк", heardAs: ["альфа банк"]), .init(text: "Иван-чай"),
+            .init(text: "датасет", heardAs: ["дата сет"]), .init(text: "ивент", heardAs: ["и вент", "и венты"]), .init(text: "спринт", heardAs: ["с принты"]),
+        ])
+        XCTAssertEqual(corrector.corrected("Готовы дата сеты, нет дата сета"), "Готовы датасеты, нет датасета")
+        XCTAssertEqual(corrector.corrected("Настроили и венты на с принты"), "Настроили ивенты на спринты", "Heard in two parts")
+        XCTAssertEqual(corrector.corrected("Купил на о зон, напиши в с лак"), "Купил на Ozon, напиши в Slack")
+        XCTAssertEqual(corrector.corrected("Лежит в гит хабе, счёт в альфа банке, тех долга много"), "Лежит в GitHub, счёт в Альфа-Банке, техдолга много")
+        for text in ["Поговорим о зоне отдыха", "Ногти с лаком", "Один из тех долгов", "Иван чай не пьёт"] { XCTAssertEqual(corrector.corrected(text), text) }
+    }
+
+    /// A name says one thing. The order in which its mishearings were learned changes nothing.
+    func testSeveralThingsAreNoName() {
+        for heard in [["айфоне"], ["айфон"], ["айфон", "айфоне"], ["айфоне", "айфон"], ["айфон", "айфона", "айфоном"]] {
+            let corrector = WordDictionaryCorrector(words: [.init(text: "iPhone", heardAs: heard)])
+            XCTAssertEqual(corrector.corrected("В айфоне, с айфоном, у iPhoneа"), "В iPhone, с iPhone, у iPhone", heard.joined())
+            for text in ["Раздали айфоны", "Пять айфонов", "К айфонам", "Раздали iPhoneы"] { XCTAssertEqual(corrector.corrected(text), text, heard.joined()) }
+        }
+        let corrector = WordDictionaryCorrector(words: [
+            .init(text: "TikTok", heardAs: ["тик ток"]), .init(text: "Wildberries", heardAs: ["вайлд берис"]), .init(text: "Российская газета"),
+            .init(text: "Новый Проект"), .init(text: "Деловые Линии"),
+        ])
+        for text in ["Сняли тиктаки", "На вайлдберисах", "Российские газеты пишут", "Обсудим новые проекты"] { XCTAssertEqual(corrector.corrected(text), text) }
+        XCTAssertEqual(corrector.suggestions(for: "тиктаки", count: 1), ["TikTok"], "The person may mean the name")
+        XCTAssertEqual(
+            corrector.corrected("В новом проекте, в российской газете, из деловых линий"), "В Новом Проекте, в Российской газете, из Деловых Линий"
+        )
+    }
+
+    func testANameOfSeveralWordsKeepsItsCaseAfterTheWordTheListGives() {
+        let corrector = WordDictionaryCorrector(words: [
+            .init(text: "Четыре Лапы", heardAs: ["(магазин) четыре лапы"]), .init(text: "Яндекс Маркет", heardAs: ["(в) яндекс маркете"]),
+            .init(text: "Первый канал", heardAs: ["(на) первом канале"]), .init(text: "МойОфис", heardAs: ["(через) мой офис"]),
+        ])
+        XCTAssertEqual(
+            corrector.corrected("Магазин четыре лапы, в яндекс маркете, на первом канале, через мой офис"),
+            "Магазин Четыре Лапы, в Яндекс Маркете, на Первом канале, через МойОфис"
+        )
+        for text in ["У кошки четыре лапы", "Приезжай в мой офис", "Первый канал продаж"] { XCTAssertEqual(corrector.corrected(text), text) }
+    }
+
+    /// Letters that only look alike do not stay inside a corrected word.
+    func testNoLettersOfTheOtherAlphabetAreLeft() {
+        let corrector = WordDictionaryCorrector(words: [.init(text: "омепразол"), .init(text: "Шоколадный"), .init(text: "Шоколадный мир")])
+        for (heard, right) in [("oмепразолom", "омепразолом"), ("Omепразолa", "Омепразола"), ("В Shоколадном мире", "В Шоколадном мире")] {
+            XCTAssertEqual(corrector.corrected(heard), right)
+        }
+    }
+
+    /// "Продакшенный" is an adjective of its own, and a name in "о" has no other cases.
+    func testOtherWordsOfTheSameRootAreLeftAlone() {
+        let corrector = WordDictionaryCorrector(words: [
+            .init(text: "продакшен"), .init(text: "Pixso", heardAs: ["пиксо"]), .init(text: "Slack", heardAs: ["слаке"]), .init(text: "Медси", heardAs: ["метси"]),
+            .init(text: "LLM-ка", heardAs: ["ллмка"]),
+        ])
+        for text in ["Продакшенный сервер", "Выбери пикс, пикса", "Это мется"] { XCTAssertEqual(corrector.corrected(text), text) }
+        XCTAssertEqual(corrector.corrected("В продакшине, в пиксо, из слака, две ллмки"), "В продакшене, в Pixso, из Slack, две LLM-ки")
+    }
+
+    /// A list names the words of one language, and what another language says is left alone.
+    func testTwoNamesInLatinLettersAreNoEnglishSpeech() {
+        let corrector = WordDictionaryCorrector(words: [.init(text: "Сергей"), .init(text: "Ефремцев"), .init(text: "Mattermost")])
+        XCTAssertEqual(corrector.corrected("Пришёл Sergey Efremtsev"), "Пришёл Сергей Ефремцев")
+        let office = WordDictionaryCorrector(words: [.init(text: "планинг"), .init(text: "профит")], before: corrector)
+        for text in ["It doesn't matter most", "Завтра Sprint Planning", "Net Profit за год", "Sergey Brin"] { XCTAssertEqual(office.corrected(text), text) }
+    }
+
+    func testNounsThatEndLikeVerbsKeepTheirCases() {
+        let corrector = WordDictionaryCorrector(words: [.init(text: "фотопечать"), .init(text: "еврокровать"), .init(text: "Красная нить")])
+        XCTAssertEqual(
+            corrector.corrected("Заказал фотопичати, спит на еврокравати, сеть с красной нитью"),
+            "Заказал фотопечати, спит на еврокровати, сеть с Красной нитью"
+        )
+    }
+
+    /// How a name is said takes one place among the likeliest words, however many ways the list gives.
+    func testTwoWaysToSayANameDoNotHideAnotherWord() {
+        for heard in [["бандерол"], ["бандерол", "бондерол"]] {
+            let corrector = WordDictionaryCorrector(words: [.init(text: "Foobar", heardAs: heard), .init(text: "пандерол")])
+            XCTAssertEqual(corrector.corrected("Много бандирола тут"), "Много бандирола тут", heard.joined())
+        }
+        let corrector = WordDictionaryCorrector(words: [.init(text: "Gemini", heardAs: ["джеминай"])])
+        XCTAssertEqual(corrector.corrected("Спроси у джиминая"), "Спроси у Gemini")
+    }
+
+    func testEnglishSpeechAndExistingNamesAreLeftAlone() {
+        let corrector = WordDictionaryCorrector(words: [
+            .init(text: "дашборд", heardAs: ["дэшборд"]), .init(text: "Mattermost", heardAs: ["маттер"]), .init(text: "саммари", heardAs: ["самари"]),
+            .init(text: "GPU", heardAs: ["джипию"]), .init(text: "MAU", heardAs: ["мау"]),
+        ])
+        for text in ["Open the dashboard please", "It does not matter", "Живу в Самаре", "Едем джипом, джипем", "Твоя ма"] {
+            XCTAssertEqual(corrector.corrected(text), text)
+        }
+        XCTAssertEqual(corrector.corrected("Открой дэшборде, dashboard и самари"), "Открой дашборде, дашборд и саммари")
+    }
+
+    /// The mobile model writes a name it does not know with letters of both alphabets.
+    func testAWordOfBothAlphabetsIsLookedUpTheWayItSounds() {
+        let corrector = WordDictionaryCorrector(words: [
+            .init(text: "DNS", heardAs: ["днс"]), .init(text: "Zoom", heardAs: ["зум"]), .init(text: "WhatsApp", heardAs: ["вотсап"]),
+            .init(text: "МФЦ"), .init(text: "фича"), .init(text: "PDFка"),
+        ])
+        // Latin D and N, Latin Zoom, WhatsApp, M and F, each followed by Cyrillic letters.
+        XCTAssertEqual(
+            corrector.corrected("Был в DNС, звонок в Zoomе, пишем в WhatsAppе, справка из MФЦ, новая Fича"),
+            "Был в DNS, звонок в Zoom, пишем в WhatsApp, справка из МФЦ, новая Фича"
+        )
+        for text in ["Пришла PDFка", "Наша API-шка", "В Meetе", "Сделай Vзглядом"] { XCTAssertEqual(corrector.corrected(text), text) }
+        XCTAssertEqual(corrector.suggestions(for: "DNС", count: 1), ["DNS"])
+    }
+
+    /// The letters say little about how a foreign name sounds, so it is compared the way the list says it is heard.
+    func testAForeignNameIsComparedTheWayItIsSaid() {
+        let names: [WordDictionaryFile.Word] = [
+            .init(text: "Gemini", heardAs: ["джеминай"]), .init(text: "PowerPoint", heardAs: ["повер поинт"]), .init(text: "Perplexity", heardAs: ["перплексити"]),
+            .init(text: "Wildberries", heardAs: ["вайлдберис"]), .init(text: "МТС Линк", heardAs: ["эмтээс линк"]),
+        ]
+        let corrector = WordDictionaryCorrector(words: names)
+        XCTAssertEqual(
+            corrector.corrected("Спроси в джиминае, собери в павер поинте, найди в перплексете, закажи на вайлдберисе"),
+            "Спроси в Gemini, собери в PowerPoint, найди в Perplexity, закажи на Wildberries"
+        )
+        XCTAssertEqual(WordDictionaryCorrector(words: names.map { .init(text: $0.text) }).corrected("джиминае"), "джиминае")
+        // A different consonant is another word here as well.
+        XCTAssertEqual(corrector.corrected("Пришёл Джеминал"), "Пришёл Джеминал")
+        XCTAssertEqual(corrector.suggestions(for: "джимина", count: 1), ["Gemini"])
+    }
+
+    func testANameOfSeveralWordsStandsInItsCase() {
+        let corrector = WordDictionaryCorrector(words: [
+            .init(text: "Альфа-Банк", heardAs: ["альфа банк"]), .init(text: "Детский мир"), .init(text: "Почта России"), .init(text: "Золотое яблоко"),
+            .init(text: "Вкусно и точка"), .init(text: "Яндекс Такси"),
+        ])
+        XCTAssertEqual(
+            corrector.corrected("Счёт в альфа банке, игрушки из детского мира, посылка на почте россии, духи в золотом яблоке"),
+            "Счёт в Альфа-Банке, игрушки из Детского мира, посылка на Почте России, духи в Золотом яблоке"
+        )
+        XCTAssertEqual(corrector.corrected("Обед во вкусно и точке, едем на яндекс такси"), "Обед во Вкусно и точке, едем на Яндекс Такси")
+        for text in ["Едем в Детский мир, были в Детском мире", "Детский, мир", "Ко всему миру детский подход", "Почта пришла"] {
+            XCTAssertEqual(corrector.corrected(text), text)
+        }
+    }
+
+    /// The list of existing words has "газпром" as well. A list that repeats the word says that it is never an ordinary one.
+    func testAListMaySayThatAnExistingWordIsAlwaysAName() {
+        let corrector = WordDictionaryCorrector(words: [.init(text: "Газпром", heardAs: ["газпром"]), .init(text: "Магнит")])
+        XCTAssertEqual(corrector.corrected("Работал в газпроме, у газпрома, газпром платит"), "Работал в Газпроме, у Газпрома, Газпром платит")
+        // "Магнит" is a shop and a magnet, so the person decides.
+        XCTAssertEqual(corrector.corrected("Повесил на магните"), "Повесил на магните")
+        XCTAssertEqual(corrector.suggestions(for: "магните", count: 3).first, "Магните")
+        XCTAssertFalse(corrector.suggestions(for: "Магните", count: 3).contains("Магните"))
+    }
+
+    /// "Жир" and "магнит" are ordinary words. Only what stands before them tells that they are names, and it stays as it is.
+    func testAnOrdinaryWordIsANameAfterTheWordTheListGives() {
+        let corrector = WordDictionaryCorrector(words: [
+            .init(text: "Jira", heardAs: ["джира", "(в) жире", "(из) жиры"]), .init(text: "MAX", heardAs: ["(в) макс", "(в) максе", "(мессенджер) макс"]),
+            .init(text: "Магнит", heardAs: ["(в) магните", "(в) магнит"]), .init(text: "Красное и Белое", heardAs: ["(в) красном и белом"]),
+            .init(text: "Точка", heardAs: ["(банк) точка", "(банке) точка"]), .init(text: "Перекрёсток", heardAs: ["(в) перекрёстке", "(в) перекрёсток"]),
+        ])
+        XCTAssertEqual(
+            corrector.corrected("Заведи в жире, достань из жиры, напиши в максе, мессенджер Макс. Купи в магните"),
+            "Заведи в Jira, достань из Jira, напиши в MAX, мессенджер MAX. Купи в Магните"
+        )
+        XCTAssertEqual(corrector.corrected("Был в красном и белом, счёт в банке точка"), "Был в Красном и Белом, счёт в банке Точка")
+        XCTAssertEqual(corrector.corrected("Купил в перекрёстке на перекрёстке, иду в перекресток"), "Купил в Перекрёстке на перекрёстке, иду в Перекрёсток")
+        for text in ["Процент жира, рыба в жиру", "Макс придёт, скажи Максу", "Повесил на магните, магнит держит", "Живёт в, магните",
+                     "Вино красное и белое", "В точке кипения", "Тариф Claude Max, max два"] {
+            XCTAssertEqual(corrector.corrected(text), text)
+        }
+        XCTAssertEqual(corrector.corrected("В магните, В МАГНИТЕ"), "В Магните, В Магните")
+        XCTAssertEqual(WordDictionaryCorrector(words: [.init(text: "Макс")], before: corrector).corrected("Уверен в максе"), "Уверен в максе")
+    }
+
+    func testOtherCasesOfAReadyMadePhraseLeaveThePersonsWordsAlone() {
+        let list = WordDictionaryCorrector(words: [.init(text: "Аква Марис", heardAs: ["аква мариц"]), .init(text: "GitHub", heardAs: ["гит хаб"])])
+        XCTAssertEqual(list.corrected("Дай аква марицу, лежит в гит хабе"), "Дай Аква Марису, лежит в GitHub")
+        XCTAssertEqual(WordDictionaryCorrector(words: [.init(text: "Мариц")], before: list).corrected("Дай аква марицу"), "Дай аква Марицу")
+        let text = "Лежит в гит хабе", offer = list.suggestions(at: text.range(of: "хабе")!, in: text, count: 3)
+        XCTAssertEqual(text[offer.place], "гит хабе")
+        XCTAssertEqual(offer.words, ["GitHub"])
     }
 
     func testARightCaseFormOfANameStays() {

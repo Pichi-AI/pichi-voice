@@ -210,6 +210,10 @@ nonisolated enum WordDictionaryLearning {
                 guard !entries.contains(where: { self.isSame($0.replacement, word) }) else { return }
                 entries.insert(Entry(triggers: [], replacement: word), at: 0)
             }
+            // "Жире" alone is no Jira, but after "в" it would be again.
+            if active.isPlaced(word), !entries.contains(where: { self.isSame($0.replacement, word) }) {
+                entries.insert(Entry(triggers: [], replacement: word), at: 0)
+            }
             guard let change = active.replacingOwn(entries).corrections(in: heard).first else { return }
             (word, isChanged) = (String(heard[change.range]), true)
         }

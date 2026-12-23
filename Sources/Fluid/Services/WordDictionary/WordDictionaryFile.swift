@@ -122,7 +122,7 @@ nonisolated struct WordDictionaryFile: Equatable, Sendable {
             self.words.append(Word(text: text))
         }
         for variant in heardAs.lazy.compactMap(Self.cleaned)
-            where variant.lowercased() != key && !self.words[index].heardAs.contains(variant)
+            where variant != self.words[index].text && !self.words[index].heardAs.contains(variant)
         {
             guard self.words[index].heardAs.count < Self.maximumVariants else { break }
             self.words[index].heardAs.append(variant)

@@ -48,6 +48,16 @@ nonisolated struct WordSounds: Equatable, Sendable {
         self.script = script
     }
 
+    /// A word with letters of both alphabets, spelled the way it sounds: "днс" for "DNС" and "зуме" for "Zoomе". Nil for any other.
+    static func respelled(_ word: some StringProtocol) -> String? {
+        var scripts: Set<Script> = []
+        for letter in word.unicodeScalars {
+            if Self.cyrillic[letter] != nil { scripts.insert(.cyrillic) } else if Self.latin[letter] != nil { scripts.insert(.latin) } else { return nil }
+        }
+        guard scripts.count == 2, let sounds = WordSounds(word, isMixed: true) else { return nil }
+        return String(String.UnicodeScalarView(sounds.codes.map { Self.alphabet[Int($0)] }))
+    }
+
     /// Numbers by their Russian names. A large one is never a part of a word.
     static func spelledOut(_ text: String) -> String {
         var result = "", rest = text[...]

@@ -2,7 +2,7 @@
 
 A person taps a wrong word in a finished transcript and picks the right one. The app corrects the
 recording, remembers the word and writes it right in later recordings. Ready-made dictionaries do the
-same for a whole field, such as medicine.
+same for a whole field: medicine, companies and brands, office talk.
 
 This is not the word list of private data cleanup, which hides words. The two share no storage and no
 code.
@@ -32,7 +32,8 @@ audio samples, unlike the [acoustic dictionary of the Mac](gigaam-dictionary.md)
 
 `WordDictionaryCorrector` changes a word when one of these holds:
 
-1. The dictionary lists the heard spelling (`heard_as`), in any of its case forms.
+1. The dictionary lists the heard spelling (`heard_as`), in any of its case forms. A spelling that begins with a word
+   in parentheses holds only right after that word, see [names](#names-that-are-said-in-russian-and-written-otherwise).
 2. The speech is Russian, the heard word is not an existing Russian word
    (`PichiRussianMorphology`), and exactly one dictionary word sounds clearly closest to it. Only
    vowels, voiced and voiceless pairs, signs, doubled letters and drawled vowels (`омиепразол`) may differ. The
@@ -50,7 +51,8 @@ The case ending that was said is kept. A word listed in any form protects its ot
 says nothing about capital ones, so `МРТ` stays for a listed `мрт`. A name of two words is declined in both: `Нины
 Ефремцевой` is right for a listed Нина Ефремцева. The letter `ё` comes back from the list, also in `Соловьев` with a
 capital letter, and is never taken away. A word of the person's own
-is always right and wins over a ready-made one. Labels that cleanup leaves, such as `[ИМЯ]`, are never touched.
+is always right and wins over a ready-made one, also in its spelling: with SLACK and СберБанк among the person's words `слак`
+becomes SLACK and `в сбер банке` becomes `в СберБанке`. Labels that cleanup leaves, such as `[ИМЯ]`, are never touched.
 
 A name may hold signs that were not heard: `.NET` for `net`, `Booking.com` for `booking`. Where the signs, and the words that go
 with them, stand beside the heard word already, they belong to the place and are not written twice, so a text corrected twice
@@ -67,17 +69,48 @@ Recognition writes some names in digits and letters of its own choice:
 - Numbers come in digits, also the one a name begins with. `0 паза` is Нольпаза when both halves together sound
   just like it, and so is `0 паз`, where the end was lost. Doses, dates and decimals stay as they are. A number before
   an existing word counts it: `3 соли` are not Трисоль. A number after a word is its dose and never a part of its name.
-- A word in both alphabets at once (`Asпениti`) is compared like any other. A name written right after the word
+- A word in both alphabets at once (`Asпениti`) is compared by the way it sounds, and `Zoomе` with a Russian ending is
+  Zoom. A name written right after the word
   before it is set apart where the alphabet changes (`гарантиейAsпениti`) or a capital letter stands inside
   (`нашУрсосан`). Without such a sign only the exact word is taken for one (`иаторвастатин`).
 - In Russian speech a word in one alphabet is compared with the listed words of the other as well: `Aspenity` is
   Аспенити and `Кубернетис` is Kubernetes. There is no list of existing English words here, so one of the two has to
   sound twice as close as usual: `accused` is not Аккузид, and `Aspirin` is аспирин. A heard word in Latin letters
-  stands in no Russian case: `Sergey` is Сергей, and `Ivanov` is not Иван. For the same reason a word in small letters
-  beside another English word keeps them: `keep it simple` holds no IT, and neither does `It depends`.
+  stands in no Russian case: `Sergey` is Сергей, and `Ivanov` is not Иван. For the same reason an English word beside
+  another one is not compared and keeps its small letters: `keep it simple` holds no IT, and neither does `It depends`.
+  Only two names with capital letters that are both listed, such as `Sergey Efremtsev`, are compared all the same.
 
-A listed word in Latin letters takes no Russian endings, so `Кубернетиса` is written right only after it was corrected
-once, or when a list says how it is heard.
+### Names that are said in Russian and written otherwise
+
+A name in Latin letters, and one that ends in a digit or a capital letter, is written the same in every case: Slack,
+Битрикс24, НДС. Only an abbreviation that is said as a word takes endings, `отправь СДЭКом`, and the list tells so by
+repeating it in small letters: `СДЭК,сдэк`. `heard_as` also tells how such a name is said. From that the app knows
+
+- all its singular cases: `в слаке` and `из слака` are both Slack. Several things are no name any more, so `айфоны`
+  stays, unless the list gives the plural, such as `гугл доки` for Google Docs. A tap offers the name in both cases;
+- how it sounds: a heard word of six sounds or more is compared with the listed ways to say the name as well.
+
+Recognition also splits a word it does not know. A listed phrase takes the case of its last word, `в гит хабе`, with one
+exception: when it consists of an ordinary word after a preposition or a conjunction, other cases are ordinary speech.
+`О зон` is Ozon, and `о зоне отдыха` stays. A listed phrase that spells a form of its word gives that form:
+`ивент,и вент|и венты` writes `ивенты` for the second one.
+
+Without `heard_as`, `Кубернетиса` is written right only after it was corrected once.
+
+Many names are ordinary words too. The list decides how they are treated:
+
+| A row | What it does |
+| --- | --- |
+| `Лента` | The ordinary word stays. A tap on it offers the name first |
+| `Газпром,газпром` | The variant repeats the word in small letters: it is always the name, in every case |
+| `Магнит,(в) магните` | The name only right after that one word, so `магнит на холодильнике` stays. Such a name is not matched in any other way. Beside the small letters it guards one form: with `ГОСТ,гост\|(в) госте` the guest in `о госте` stays |
+| `Ozon,озон\|озона\|озону` | A variant that is an ordinary word is replaced in exactly this form, so its cases are listed one by one |
+| `вебинар` | Protects a right word that sounds like a listed neighbour, here Webinar.ru |
+
+Spaces and hyphens part the words of a name alike: `контур-толк` is the listed `контур толк`, and the last word takes the
+case that was said. A listed verb is known in its other forms: `задеплоить` covers `задеплоили`, and `пофиксить` covers
+`пофикшу`. An adjective is no form of a noun, so `продакшенный` stays beside `продакшен`, and an existing name such as
+`Самаре` is no case form of a mishearing.
 
 When the model chose the language itself, the first forty turns in Cyrillic letters tell whether the recording is
 Russian: at least half of their Cyrillic words exist in Russian, and fewer than a quarter have letters Russian does
@@ -147,6 +180,9 @@ A ready-made dictionary of the app is the same kind of file in `Sources/Mobile/R
 `MobileWordDictionary` and titled by `dictionary.<name>` in the String Catalog. It is off until the person
 turns it on.
 
+All dictionaries that are on work as one list, in the order of their file names, behind the person's own words. When two
+of them know a word, the first one decides, so a word has to be written the same in all of them.
+
 ## The medicine dictionary
 
 `medicine.csv` lists Russian names of medicines and clinical words. The names of medicines come from the
@@ -156,6 +192,25 @@ turn into its neighbour. The second column does the same for a misheard word tha
 `процтамал` is парацетамол, not Простамол. Do not remove a rare word or a variant without repeating the measurements.
 
 The list is a spelling aid. It is not a register of medicines and gives no medical advice.
+
+## The dictionaries of companies and of office talk
+
+`companies.csv` lists companies, brands and state services that are often mentioned in Russia. `office.csv` lists the
+programs, services and words of office talk. Both were written from general knowledge, and no other list was copied;
+`NameDictionaries-NOTICE.txt` says so.
+
+A new row follows these rules:
+
+- The name is written the way its owner writes it in running text: Т-Банк, ВкусВилл, Wildberries. Capital letters of a
+  logo alone are left out. A slang word is written the way people write it most: `мерж`, `ресерч`, `фидбэк`.
+- A variant is always replaced. An ordinary word, a town or a person's name is no variant, unless it follows a telling
+  word in parentheses. A distortion that recognition writes is one only when it is no word of its own.
+- Nothing is added that was not said: `тимс` is Teams, and Microsoft Teams is a row of its own.
+- Letters read one by one, such as `эс эм эм`, are not listed. Recognition writes them as letters.
+- A right word that a new row would change gets a row without variants.
+
+`WordDictionaryNamesTests` checks that the files agree with each other. Run a new variant over real speech and over a list
+of names before it is added: one short word can spoil more places than a hundred rows repair.
 
 ## Storage and privacy
 
@@ -196,6 +251,6 @@ A dictionary is read and indexed once, off the main thread, when a recording or 
 
 | What | Where |
 | --- | --- |
-| Rules, file format, learning, saving, privacy | `Tests/FluidDictationIntegrationTests/Features/Dictionary` |
+| Rules, file format, learning, saving, privacy, the ready-made dictionaries | `Tests/FluidDictationIntegrationTests/Features/Dictionary` |
 | Library, opened recording, text view | `Tests/MobileIntegrationTests/MobileWordDictionaryTests.swift`, `MobileTranscriptWordsTests.swift`, `MobileTranscriptTextTests.swift` |
 | The whole path on iPhone and iPad | `Tests/MobileUITests/MobileWordCorrectionUITests.swift` with the `word-correction` set of `scripts/dev/stage-mobile-ui-fixtures.py` |

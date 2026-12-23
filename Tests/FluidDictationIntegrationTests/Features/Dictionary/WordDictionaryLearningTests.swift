@@ -350,6 +350,18 @@ final class WordDictionaryLearningTests: XCTestCase {
         )
     }
 
+    /// "Жире" is Jira only after "в", which is no part of what the person put back.
+    func testAWordPutBackAfterTheWordTheListGivesIsKept() {
+        let list = WordDictionaryCorrector(words: [.init(text: "Jira", heardAs: ["(в) жире"]), .init(text: "Точка", heardAs: ["(банк) точка"])])
+        XCTAssertEqual(list.corrected("Лежит в жире"), "Лежит в Jira")
+        let learned = WordDictionaryLearning.learn(
+            .init(heard: "жире", shown: "Jira", written: "жире"), into: [], from: list, active: list, isOrdinary: Self.isOrdinary
+        )
+        XCTAssertEqual(self.lines(learned.entries), ["жире"])
+        let own = WordDictionaryCorrector(words: learned.entries.map { .init(text: $0.replacement, heardAs: $0.triggers) }, before: list)
+        XCTAssertEqual(own.corrected("Лежит в жире, банк точка"), "Лежит в жире, банк Точка")
+    }
+
     /// A list that is off changes no word, so nothing has to be kept from it.
     func testAWordPutBackIsKeptOnlyFromWhatCorrectsRecordings() {
         for (own, expected) in [([], []), (["дапаглифлозин"], ["допаглифлозин", "дапаглифлозин"])] {
