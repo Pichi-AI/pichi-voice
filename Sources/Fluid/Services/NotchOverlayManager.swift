@@ -539,7 +539,8 @@ final class NotchOverlayManager {
         // (can get out of sync during show/hide transitions)
         let normalized = self.normalizedOverlayMode(mode)
         self.currentMode = normalized
-        NotchContentState.shared.mode = normalized
+        // Pichi: every change of page sets the mode, and the same mode again would redraw Home, which follows this state.
+        if NotchContentState.shared.mode != normalized { NotchContentState.shared.mode = normalized }
         self.syncPromptPickerMode(for: normalized)
     }
 
@@ -720,14 +721,16 @@ final class NotchOverlayManager {
     }
 
     private func syncPromptPickerMode(for mode: OverlayMode) {
+        let picker: SettingsStore.PromptMode
         switch mode {
         case .dictation:
-            NotchContentState.shared.promptPickerMode = .dictate
+            picker = .dictate
         case .edit, .write, .rewrite:
-            NotchContentState.shared.promptPickerMode = .edit
+            picker = .edit
         case .command:
-            break
+            return
         }
+        if NotchContentState.shared.promptPickerMode != picker { NotchContentState.shared.promptPickerMode = picker }
     }
 
     private func normalizedOverlayMode(_ mode: OverlayMode) -> OverlayMode {

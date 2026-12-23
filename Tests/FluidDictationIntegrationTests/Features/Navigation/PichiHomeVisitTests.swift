@@ -5,8 +5,8 @@ import Combine
 import SwiftUI
 import XCTest
 
-/// Pichi: every visit to Home asks for the microphone permission and for the speech model on the disk. The pages kept
-/// behind Home follow the speech service too, so an answer that has not changed is not published again.
+/// Pichi: the main window keeps its pages, and a page behind the open one is drawn again whenever a state it follows is
+/// published. Opening a page asks and sets the same things every time, so only what has changed may be published.
 @MainActor
 final class PichiHomeVisitTests: XCTestCase {
     private var model = SettingsStore.SpeechModel.gigaam
@@ -95,5 +95,35 @@ final class PichiHomeVisitTests: XCTestCase {
         let end = Date().addingTimeInterval(1.5)
         try await visit { Date() > end }
         XCTAssertEqual(published, [], "The same answers redraw no other page")
+    }
+
+    /// Every change of page sets the mode of the recording indicator, and Home follows the indicator's state.
+    func testTheSameIndicatorModeIsNotPublishedAgain() {
+        let overlay = NotchOverlayManager.shared
+        let state = NotchContentState.shared
+        let before = (mode: state.mode, picker: state.promptPickerMode)
+        defer { (state.mode, state.promptPickerMode) = before }
+        overlay.setMode(.dictation)
+        var changes = 0
+        let observation = state.objectWillChange.sink { _ in changes += 1 }
+        defer { observation.cancel() }
+
+        overlay.setMode(.dictation)
+        XCTAssertEqual(changes, 0, "Another page keeps the mode, so Home is not drawn again")
+
+        overlay.setMode(.edit)
+        XCTAssertEqual(state.mode, .edit)
+        XCTAssertEqual(state.promptPickerMode, .edit)
+        overlay.setMode(.command)
+        XCTAssertEqual(state.mode, .command)
+        XCTAssertEqual(state.promptPickerMode, .edit, "A command keeps the prompt that was chosen")
+        overlay.setMode(.dictation)
+        XCTAssertEqual(state.mode, .dictation)
+        XCTAssertEqual(state.promptPickerMode, .dictate)
+
+        // The state can get another mode while the indicator is shown or hidden; the next call puts it right.
+        state.mode = .edit
+        overlay.setMode(.dictation)
+        XCTAssertEqual(state.mode, .dictation)
     }
 }
