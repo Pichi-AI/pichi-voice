@@ -879,7 +879,7 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
             } else {
                 Text(AppLocalization.text(self.session.candidate.trainingExample?.recording.archiveAdmission != nil
                     ? "Saves this correction and its complete dictation audio on this Mac."
-                    : "Couldn't save this correction automatically."))
+                    : "Couldn't save this correction automatically.", locale: self.interfaceLocale))
                     .font(self.theme.typography.captionSmall)
                     .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
                     .fixedSize(horizontal: false, vertical: true)
@@ -887,7 +887,7 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
             HStack {
                 Spacer()
                 if self.session.candidate.negativeCorrection == nil {
-                    Button(AppLocalization.text("Save correction"), action: self.session.addOnlyCorrection)
+                    Button(AppLocalization.text("Save correction", locale: self.interfaceLocale), action: self.session.addOnlyCorrection)
                         .buttonStyle(FluidOutlinedButtonStyle(height: 28))
                         .disabled(self.session.capturePhase != .idle)
                 }
@@ -1106,7 +1106,7 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                if !self.session.didUndoSavedCorrection {
+                if !self.session.didUndoSavedCorrection, self.session.savedCorrection?.wasAlreadyPresent != true || self.session.onUndoRepeats != nil {
                     Button(action: self.session.undoSavedCorrection) {
                         Text(AppLocalization.text(self.session.isUndoingSavedCorrection ? "Undoing..." : "Undo dictionary save", locale: self.interfaceLocale))
                     }

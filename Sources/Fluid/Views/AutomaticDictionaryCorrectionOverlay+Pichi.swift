@@ -184,11 +184,19 @@ struct DictionaryCorrectionOverlayGroupView: View {
     @State private var heights: [UUID: CGFloat] = [:]
     @State private var progress: CGFloat = 1
 
-    private var contentHeight: CGFloat {
-        let rows = self.state.sessions.reduce(CGFloat.zero) { total, session in
-            total + (self.heights[session.candidate.id] ?? (session.isSavedCorrection ? 52 : 108))
+    static func listHeight(_ rows: [CGFloat], limit: CGFloat) -> CGFloat {
+        var height: CGFloat = 0
+        for row in rows {
+            let next = height + (height > 0 ? 1 : 0) + row
+            if next > limit { return height > 0 ? height : limit }
+            height = next
         }
-        return min(self.state.maximumListHeight, rows + CGFloat(max(0, self.state.sessions.count - 1)))
+        return height
+    }
+
+    private var contentHeight: CGFloat {
+        Self.listHeight(self.state.sessions.map { self.heights[$0.candidate.id] ?? ($0.isSavedCorrection ? 52 : 108) },
+            limit: self.state.maximumListHeight)
     }
 
     var body: some View {

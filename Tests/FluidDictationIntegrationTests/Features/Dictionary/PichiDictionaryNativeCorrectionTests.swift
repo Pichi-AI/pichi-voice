@@ -147,26 +147,37 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
         XCTAssertEqual(self.worker.dictionaryEntries.first?.triggers, ["пиччи"])
     }
 
+    func testListFitsWholeRowsUntilScrollingIsNecessary() {
+        let height = DictionaryCorrectionOverlayGroupView.listHeight
+        XCTAssertEqual(height([93, 108, 93, 93, 93], 420), 390)
+        XCTAssertEqual(height([120, 90], 400), 211)
+        XCTAssertEqual(height([470], 420), 420)
+    }
+
     func testOverlayVariants() async throws {
         let output = ProcessInfo.processInfo.environment["PICHI_CORRECTION_EVIDENCE"].map { URL(fileURLWithPath: $0) }
         if let output { try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true) }
-        let entry = SettingsStore.CustomDictionaryEntry(triggers: ["пи чи"], replacement: "Pichi")
-        SettingsStore.shared.customDictionaryEntries = [entry]
+        let examples = [("пи чи", "Pichi"), ("чат джи пи ти", "ChatGPT"), ("орбид", "Орбит"), ("нод", "Node.js"),
+                        ("сишарпп", "C#"), ("сиплюсс", "C++"), ("рд", "R&D"), ("лумаа", "Luma"),
+                        ("эйпи", "API"), ("пиччи войс", "Pichi Voice"), ("зэноро", "Zynoro"), ("велорра", "Velora")]
+        let entries = examples.map { SettingsStore.CustomDictionaryEntry(triggers: [$0.0], replacement: $0.1) }
+        SettingsStore.shared.customDictionaryEntries = entries
         for language in ["ru", "en"] {
             for scheme in [ColorScheme.light, .dark] {
-                for mode in ["new", "audio", "existing", "protected", "readonly", "archive", "failed", "group"] {
+                for mode in ["new", "audio", "word", "existing", "protected", "protectedAudio", "readonly", "archive", "failed", "group"] {
                     self.panel.dismiss()
                     for index in 0..<(mode == "group" ? 12 : 1) {
+                        let entry = entries[index]
                         var receipt = DictionaryAudioLearningService.SavedCorrection(id: UUID(),
                             entry: entry,
-                            heardText: "пи чи",
+                            heardText: examples[index].0,
                             correctedText: entry.replacement,
                             profile: PrivateProfileStorage.current,
                             createdEntry: mode != "existing",
                             wasAlreadyPresent: mode == "existing",
-                            audioWasSaved: mode == "audio" || mode == "archive")
-                        receipt.protectedSpelling = mode == "protected"
-                        if mode == "new" || mode == "group" { receipt.addedTrigger = "пи чи" }
+                            audioWasSaved: ["audio", "archive", "protectedAudio"].contains(mode))
+                        receipt.protectedSpelling = mode.hasPrefix("protected")
+                        if mode == "new" || mode == "group" { receipt.addedTrigger = examples[index].0 }
                         if mode == "failed" { self.panel.show(candidate: .init(heardText: "пи чи", correctedText: "Pichi")) { _ in } } else {
                             self.panel.showSavedCorrection(receipt)
                             if mode == "readonly" || index == 1 { self.panel.setRepeatWarning(receiptID: receipt.id) }
