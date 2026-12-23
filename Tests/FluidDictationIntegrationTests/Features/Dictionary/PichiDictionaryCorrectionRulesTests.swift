@@ -1,0 +1,124 @@
+@testable import FluidVoice_Debug
+import Foundation
+import XCTest
+
+@MainActor
+final class PichiDictionaryCorrectionRulesTests: XCTestCase {
+    private func detect(_ before: String, _ after: String) -> AutomaticDictionaryCorrectionCandidate? {
+        AutomaticDictionaryCorrectionDetector.candidate(before: before, after: after,
+            insertedRange: NSRange(location: 0, length: before.utf16.count), allowsInsertionAtEnd: true)
+    }
+
+    func testNamesAndPhrases() {
+        for (heard, fixed) in [("пи чи", "Pichi"), ("Pichi", "пи чи"), ("чат джи пи ти", "ChatGPT"),
+                              ("пиччи", "Pichi Voice"), ("пиччи войс", "Pichi"), ("нод", "Node.js"),
+                              ("си", "C++"), ("си", "C#"), ("рд", "R&D"), ("пичи", "pichi.ai"),
+                              ("C++", "C#"), ("орбид деск", "Орбит Деск"), ("Клауд", "Claude"),
+                              ("Dflash", "DFlash"), ("Йозеф", "Йозефф")] {
+            let before = "😀 [\(heard)]!"
+            let found = self.detect(before, "😀 [\(fixed)]!")
+            XCTAssertEqual(found?.heardText, heard, before)
+            XCTAssertEqual(found?.correctedText, fixed, before)
+            XCTAssertEqual(found?.sourceUTF16Range, (before as NSString).range(of: heard), before)
+        }
+    }
+
+    func testNonCorrections() {
+        for (heard, fixed) in [("машина", "машины"), ("письмо", "письма"), ("книга", "книгой"),
+                              ("кот", "коты"), ("cat", "cats"), ("walk", "walked"),
+                              ("сегодня", "завтра"), ("поменять всё", "я решил уйти"),
+                              ("тест", "тест!"), ("тест", "тест."), ("тест", "тест "),
+                              ("тест", ""), ("два слова", "слова"), ("привет", "привет всем"),
+                              ("Orbit", "Orbit Desk"), ("orbit", "Orbit Desk"), ("Orbit Pro", "Orbit Desk Pro"),
+                              ("Orbit Desk", "Orbit"), ("2", "3"), ("v2", "v3"), ("2026 год", "2027 год"),
+                              ("word", "a\nparagraph"), ("hello", "http://example.com"), ("a", "b")] {
+            XCTAssertNil(self.detect(heard, fixed), "\(heard) -> \(fixed)")
+        }
+    }
+
+    func testAnchors() {
+        let anchor = DictionaryCorrectionAnchor.range
+        XCTAssertEqual(anchor("пиччи", "😀 пиччи\n", 9), .init(location: 3, length: 5))
+        XCTAssertEqual(anchor("пиччи", "пиччи\r\n", 7), .init(location: 0, length: 5))
+        XCTAssertEqual(anchor("\"пиччи\"", "«пиччи»", 7), .init(location: 0, length: 7))
+        XCTAssertNil(anchor("пиччи", "пиччи X", 7))
+        XCTAssertNil(anchor("пиччи", "пиччи", NSNotFound))
+        XCTAssertNil(anchor("пиччи", "пиччи", -1))
+        XCTAssertNil(anchor("пиччи", "пиччи", 4))
+    }
+
+    func testLiveTermBoundariesAndCapitalization() throws {
+        let source = "Орбид, орбид. Орбид! (ОРБИД) орбиды суперорбид орбид-тест орбид_а орбид.ai"
+        let range = (source as NSString).range(of: "Орбид")
+        let plan = try XCTUnwrap(DictionaryCorrectionReplacementPlan(sourceText: source, range: range, replacement: "орбита", matchingCaseVariants: true))
+        XCTAssertEqual(plan.text, "Орбита, орбита. Орбита! (Орбита) орбиды суперорбид орбид-тест орбид_а орбид.ai")
+        XCTAssertEqual(plan.ranges.count, 4)
+        let undo = try XCTUnwrap(DictionaryCorrectionReplacementPlan(undoing: plan, in: plan.text))
+        XCTAssertEqual(undo.text, source)
+        XCTAssertNil(DictionaryCorrectionReplacementPlan(undoing: plan, in: plan.text + "X"))
+        for (name, text) in [("C++", "C++ C++Builder C++# XC++"), ("C#", "C# C#x C##"),
+                             ("R&D", "R&D R&Dx fooR&D"), ("Node.js", "Node.js Node.js.org XNode.js")] {
+            let matches = DictionaryCorrectionReplacementPlan.exactTermRanges(of: name, in: text, scope: .init(location: 0, length: text.utf16.count), ignoringCase: true)
+            XCTAssertEqual(matches, [NSRange(location: 0, length: name.utf16.count)])
+        }
+    }
+
+    func testCaseInsensitiveRepeatsNeverExtendFinishedText() {
+        for (heard, fixed, source, expected) in [
+            ("orbit", "Orbit Desk", "Orbit Desk, ORBIT DESK, orbit.", "Orbit Desk, ORBIT DESK, Orbit Desk."),
+            ("orbit", "Orbit", "Orbit, ORBIT, orbit.", "Orbit, ORBIT, orbit."),
+            ("орбид", "Орбит", "ОРБИД, Орбит, орбид.", "Орбит, Орбит, Орбит.")
+        ] {
+            var repeats = DictionaryCorrectionRepeats()
+            repeats.accept(heard: heard, corrected: fixed, sourceRange: .init(location: 0, length: heard.utf16.count), isRepeated: true)
+            let end = NSRange(location: source.utf16.count, length: 0)
+            let scope = NSRange(location: 0, length: source.utf16.count)
+            let result = repeats.next(in: source, scope: scope, selection: end, protectedRanges: [])
+            XCTAssertEqual(result?.plan.text ?? source, expected)
+            XCTAssertNil(repeats.next(in: source, scope: scope, selection: end, protectedRanges: []), "No retries even on a stale echo")
+        }
+    }
+
+    func testOneCanonicalEntryWithVariants() throws {
+        typealias Worker = DictionaryAudioLearningService
+        let entry = SettingsStore.CustomDictionaryEntry(triggers: ["ежык"], replacement: "Ёжик   Про")
+        let target = try XCTUnwrap(Worker.correctionTarget(heard: "йожыык", corrected: " ежик про ", entries: [entry]))
+        XCTAssertEqual(target.entry.id, entry.id)
+        XCTAssertEqual(target.entry.replacement, entry.replacement)
+        XCTAssertEqual(target.entry.triggers, ["ежык", "йожыык"])
+        let duplicate = try XCTUnwrap(Worker.correctionTarget(heard: "  ЁЖЫК ", corrected: "Ежик про", entries: [target.entry]))
+        XCTAssertNil(duplicate.addedTrigger)
+        XCTAssertEqual(duplicate.entry, target.entry)
+        XCTAssertNil(Worker.correctionTarget(heard: "пиччи", corrected: "ежик про", entries: [entry, target.entry]))
+        let owned = SettingsStore.CustomDictionaryEntry(triggers: ["пиччи"], replacement: "Another")
+        XCTAssertNil(Worker.correctionTarget(heard: "пиччи", corrected: "Pichi", entries: [owned])?.addedTrigger)
+        let exact = SettingsStore.CustomDictionaryEntry(triggers: ["ABC"], replacement: "Pichi", caseSensitive: true)
+        XCTAssertEqual(Worker.correctionTarget(heard: "пиччи", corrected: "Pichi", entries: [exact])?.entry, exact)
+        XCTAssertNotEqual(DictionaryCorrectionEditPolicy.identity("José"), DictionaryCorrectionEditPolicy.identity("Jose"))
+    }
+
+    func testEnglishAndRussianOrdinarySpeech() async throws {
+        await DictionaryAudioLearningService.prepareSpellingLookup()
+        let ordinary = ["пить", "печи", "печь", "голос", "тест", "вода", "часы", "кофе", "завтра", "машины",
+                        "время", "сегодня", "я", "да", "нет", "книга", "чай", "письмо", "город", "дом",
+                        "word", "drink", "cloud", "time", "it", "in", "and", "this", "voice", "project"]
+        let entries = try ordinary.map { heard in
+            try XCTUnwrap(DictionaryAudioLearningService.correctionTarget(heard: heard, corrected: "Zynoro", entries: [])).entry
+        }
+        let rules = DictionaryReplacementRule.compile(for: entries)
+        var replacements = 0
+        for word in ordinary {
+            for number in 0..<100 {
+                let text = "Фраза \(number). \(word) и \(word.uppercased())!"
+                for rule in rules { replacements += rule.regex.numberOfMatches(in: text, range: NSRange(location: 0, length: text.utf16.count)) }
+            }
+        }
+        print("CORRECTION_ORDINARY sentences=3000 occurrences=6000 replacements=\(replacements)")
+        XCTAssertEqual(replacements, 0)
+        XCTAssertTrue(entries.allSatisfy { $0.triggers.isEmpty })
+        XCTAssertTrue(DictionaryAudioLearningService.safeSpelling("пиччи"))
+        XCTAssertTrue(DictionaryAudioLearningService.safeSpelling("пи чи"))
+        XCTAssertTrue(DictionaryAudioLearningService.safeSpelling("чат джи пи ти"))
+        XCTAssertTrue(DictionaryAudioLearningService.safeSpelling("Pichhii"))
+    }
+}

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(PichiRussianMorphology)
+import PichiRussianMorphology
+#endif
 
 /// Eligibility for automatic learning only. Manual dictionary entries remain unrestricted.
 /// Keep this separate from observing edits and from acoustic matching so it can be replaced.
@@ -8,37 +11,75 @@ nonisolated enum DictionaryCorrectionEditPolicy {
         text.precomposedStringWithCanonicalMapping.split(whereSeparator: \.isWhitespace).joined(separator: " ")
             .folding(options: .caseInsensitive, locale: Locale(identifier: "en_US_POSIX"))
     }
-    static func allows(heard: String, corrected: String) -> Bool {
+    static func identity(_ text: String) -> String {
+        self.feedbackIdentity(text).replacingOccurrences(of: "ё", with: "е")
+    }
+
+    static func allows(heard: String, corrected: String, inSavedCompound: Bool = false) -> Bool {
         guard self.isTerm(heard), self.isTerm(corrected) else { return false }
         let before = heard.lowercased()
         let after = corrected.lowercased()
         // Preserve deliberate brand capitalization. Negative learning separately rejects it.
         guard before != after else { return heard != corrected }
-        let beforeWords = before.split(whereSeparator: \.isWhitespace), afterWords = after.split(whereSeparator: \.isWhitespace)
-        if beforeWords.count > 1 || afterWords.count > 1 {
-            // A word written beside a name or taken away from it does not say that the name was misheard, however short the word is.
-            guard !self.containsWords(beforeWords, in: afterWords), !self.containsWords(afterWords, in: beforeWords) else { return false }
-            // An edit may repair a name split into several tokens. Do not turn a
-            // short inserted/reworded sentence into an automatic dictionary rule.
-            let compactBefore = before.filter { !$0.isWhitespace }
-            let compactAfter = after.filter { !$0.isWhitespace }
-            let longest = max(compactBefore.count, compactAfter.count)
-            guard self.editDistance(compactBefore, compactAfter) <= max(2, Int((Double(longest) * 0.4).rounded(.up))) else { return false }
+        let oldWords = before.split(whereSeparator: \.isWhitespace)
+        let newWords = after.split(whereSeparator: \.isWhitespace)
+        if before.filter(\.isNumber) != after.filter(\.isNumber) { return false }
+        if oldWords.count > 1 || newWords.count > 1 {
+            guard !self.containsWords(oldWords, in: newWords), !self.containsWords(newWords, in: oldWords) else { return false }
+            let differentScripts = self.crossesAlphabets(before, after)
+            if differentScripts {
+                // A short spoken name or a sequence of letter names, never two unrelated sentences.
+                guard min(oldWords.count, newWords.count) == 1 || inSavedCompound else { return false }
+            } else {
+                let left = before.filter { !$0.isWhitespace }
+                let right = after.filter { !$0.isWhitespace }
+                let longest = max(left.count, right.count)
+                guard self.editDistance(left, right) <= max(2, Int((Double(longest) * 0.4).rounded(.up))) else { return false }
+            }
+        } else if !inSavedCompound {
+            #if canImport(PichiRussianMorphology)
+            if let forms = try? SensitiveDictionaryMorphologySnapshot().forms(for: before) {
+                if forms.contains(after) { return false }
+                if corrected.first?.isLowercase == true, (try? SensitiveDictionaryMorphologySnapshot().forms(for: after)) != nil {
+                    return false
+                }
+            }
+            #endif
+            if after.contains("."), !before.contains("."), !self.crossesAlphabets(before, after),
+               !after.hasPrefix(before), !before.contains(after.split(separator: ".").first.map(String.init) ?? after),
+               self.editDistance(before, after) > max(2, after.count / 2) { return false }
         }
         return !self.isInflection(base: before, changed: after) &&
             !self.isInflection(base: after, changed: before)
     }
 
-    /// Explicit user selection may contain a short term, never punctuation or a paragraph.
+    private static func crossesAlphabets(_ lhs: String, _ rhs: String) -> Bool {
+        func script(_ value: String) -> Int {
+            let letters = value.unicodeScalars.filter { CharacterSet.letters.contains($0) }
+            if letters.isEmpty { return 0 }
+            if letters.allSatisfy({ (0x0400...0x04ff).contains($0.value) }) { return 1 }
+            return letters.allSatisfy { (97...122).contains($0.value) } ? 2 : 0
+        }
+        return script(lhs) + script(rhs) == 3
+    }
+
+    /// Bounded names only. Dots and ampersands join components, plus/hash end a language name.
     static func isTerm(_ text: String) -> Bool {
         guard !text.isEmpty, text.count <= 80, text.rangeOfCharacter(from: .newlines) == nil else { return false }
         let words = text.split(whereSeparator: \.isWhitespace)
-        guard (1...4).contains(words.count), words.allSatisfy({ $0.count <= 40 }) else { return false }
-        // Apostrophes and hyphens remain valid within names; punctuation cannot join phrases.
-        let connectors = CharacterSet(charactersIn: "'-’")
-        return text.unicodeScalars.allSatisfy {
-            CharacterSet.alphanumerics.contains($0) ||
-                CharacterSet.nonBaseCharacters.contains($0) || connectors.contains($0) || CharacterSet.whitespaces.contains($0)
+        guard (1...4).contains(words.count) else { return false }
+        return words.allSatisfy { word in
+            guard word.count <= 40, let first = word.first, first.isLetter || first.isNumber else { return false }
+            var body = word
+            if body.hasSuffix("++") { body = body.dropLast(2) }
+            else if body.hasSuffix("#") || body.hasSuffix("+") { body = body.dropLast() }
+            var needsLetter = true
+            for symbol in body {
+                if symbol.isLetter || symbol.isNumber { needsLetter = false }
+                else if !needsLetter, "'-’.&".contains(symbol) { needsLetter = true }
+                else { return false }
+            }
+            return !needsLetter
         }
     }
 
@@ -107,8 +148,9 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
     let ranges: [NSRange]
     let text: String
     let replacement: String
+    let replacements: [String]
 
-    init?(sourceText: String, range: NSRange, replacement: String, scope: NSRange? = nil, protectedRanges: [NSRange] = []) {
+    init?(sourceText: String, range: NSRange, replacement: String, scope: NSRange? = nil, protectedRanges: [NSRange] = [], matchingCaseVariants: Bool = false) {
         let source = sourceText as NSString
         let scope = scope ?? NSRange(location: 0, length: source.length)
         guard source.length <= 100_000, replacement.utf16.count <= 320,
@@ -118,18 +160,56 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
         let heard = source.substring(with: range)
         var matches = [range]
         if DictionaryCorrectionEditPolicy.isTerm(heard), DictionaryCorrectionEditPolicy.isTerm(replacement) {
-            matches += Self.unfinishedRanges(of: heard, replacement: replacement, in: sourceText, scope: scope, protectedRanges: protectedRanges)
+            matches += Self.unfinishedRanges(of: heard, replacement: replacement, in: sourceText, scope: scope, protectedRanges: protectedRanges, ignoringCase: matchingCaseVariants)
                 .filter { $0 != range && NSIntersectionRange($0, range).length == 0 }
         }
         self.ranges = matches.sorted { $0.location < $1.location }
         self.sourceText = sourceText
         self.replacement = replacement
-        var result = sourceText
-        for match in self.ranges.reversed() {
-            result = (result as NSString).replacingCharacters(in: match, with: replacement)
+        let ordered = self.ranges
+        self.replacements = ordered.map { match in
+            guard matchingCaseVariants, replacement.first?.isLowercase == true,
+                  source.substring(with: match).first?.isUppercase == true,
+                  Self.beginsSentence(match, in: sourceText) else { return replacement }
+            return replacement.prefix(1).uppercased() + replacement.dropFirst()
         }
-        guard result.utf16.count <= 100_000 else { return nil }
-        self.text = result
+        let size = zip(ordered, self.replacements).reduce(source.length) { $0 + $1.1.utf16.count - $1.0.length }
+        guard size <= 100_000 else { return nil }
+        let result = NSMutableString(string: sourceText)
+        for (match, word) in zip(ordered, self.replacements).reversed() {
+            result.replaceCharacters(in: match, with: word)
+        }
+        self.text = result as String
+    }
+
+    private static func beginsSentence(_ range: NSRange, in text: String) -> Bool {
+        guard let span = Range(range, in: text) else { return false }
+        let preceding = text[..<span.lowerBound].reversed().first { !" \t«“\"(’".contains($0) }
+        return preceding.map { ".!?…\n\r".contains($0) } ?? true
+    }
+
+    /// Reverse this one verified batch. Keep each original spelling and case.
+    init?(undoing plan: Self, in value: String) {
+        guard value == plan.text else { return nil }
+        self.sourceText = value
+        self.text = plan.sourceText
+        self.replacement = ""
+        var delta = 0
+        var ranges = [NSRange]()
+        for (range, word) in zip(plan.ranges, plan.replacements) {
+            ranges.append(NSRange(location: range.location + delta, length: word.utf16.count))
+            delta += word.utf16.count - range.length
+        }
+        self.ranges = ranges
+        self.replacements = plan.ranges.map { (plan.sourceText as NSString).substring(with: $0) }
+    }
+
+    init(source: String, ranges: [NSRange], replacements: [String], text: String) {
+        self.sourceText = source
+        self.ranges = ranges
+        self.replacement = ""
+        self.replacements = replacements
+        self.text = text
     }
 
     /// Editors differ in which AX write attribute they expose. Use the full
@@ -147,8 +227,12 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
 
     func mappedRange(_ range: NSRange) -> NSRange? {
         var result = range
-        for edit in self.ranges.reversed() {
-            guard let mapped = Self.project(result, replacing: edit, withLength: self.replacement.utf16.count) else { return nil }
+        for (edit, word) in zip(self.ranges, self.replacements).reversed() {
+            if result.length == 0, result.location > edit.location, result.location < NSMaxRange(edit) {
+                result.location = edit.location + min(result.location - edit.location, word.utf16.count)
+                continue
+            }
+            guard let mapped = Self.project(result, replacing: edit, withLength: word.utf16.count) else { return nil }
             result = mapped
         }
         return result
@@ -170,21 +254,21 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
     /// The places where the term still waits for its replacement. "Orbit" in a finished "Orbit Desk" does not:
     /// replacing it again would write one more "Desk" every time.
     static func unfinishedRanges(of term: String, replacement: String, in text: String, scope: NSRange,
-                                 protectedRanges: [NSRange] = []) -> [NSRange] {
-        let finished = Self.exactTermRanges(of: replacement, in: text, scope: scope)
-        return Self.exactTermRanges(of: term, in: text, scope: scope).filter { range in
+                                 protectedRanges: [NSRange] = [], ignoringCase: Bool = false) -> [NSRange] {
+        let finished = Self.exactTermRanges(of: replacement, in: text, scope: scope, ignoringCase: ignoringCase)
+        return Self.exactTermRanges(of: term, in: text, scope: scope, ignoringCase: ignoringCase).filter { range in
             protectedRanges.allSatisfy { NSIntersectionRange($0, range).length == 0 } &&
-                !finished.contains { $0.length > range.length && NSUnionRange($0, range) == $0 }
+                !finished.contains { $0.length >= range.length && NSUnionRange($0, range) == $0 }
         }
     }
 
-    static func exactTermRanges(of term: String, in text: String, scope: NSRange) -> [NSRange] {
+    static func exactTermRanges(of term: String, in text: String, scope: NSRange, ignoringCase: Bool = false) -> [NSRange] {
         guard !term.isEmpty, Self.isValid(scope, in: text) else { return [] }
         let source = text as NSString
         var search = scope
         var ranges: [NSRange] = []
         while search.length > 0 {
-            let found = source.range(of: term, options: .literal, range: search)
+            let found = source.range(of: term, options: ignoringCase ? [.literal, .caseInsensitive] : .literal, range: search)
             guard found.location != NSNotFound else { break }
             if Self.hasTermBoundaries(found, in: text) { ranges.append(found) }
             let next = NSMaxRange(found)
@@ -228,8 +312,16 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
         func isTerm(_ character: Character) -> Bool {
             character.unicodeScalars.contains {
                 CharacterSet.alphanumerics.contains($0) || CharacterSet.nonBaseCharacters.contains($0) ||
-                    CharacterSet(charactersIn: "'-’").contains($0)
+                    CharacterSet(charactersIn: "'-’_+#&").contains($0)
             }
+        }
+        if span.upperBound < text.endIndex, text[span.upperBound] == "." {
+            let next = text.index(after: span.upperBound)
+            if next < text.endIndex, isTerm(text[next]) { return false }
+        }
+        if span.lowerBound > text.startIndex {
+            let prior = text.index(before: span.lowerBound)
+            if text[prior] == ".", prior > text.startIndex, isTerm(text[text.index(before: prior)]) { return false }
         }
         return (span.lowerBound == text.startIndex || !isTerm(text[text.index(before: span.lowerBound)])) &&
             (span.upperBound == text.endIndex || !isTerm(text[span.upperBound]))
@@ -239,36 +331,42 @@ nonisolated struct DictionaryCorrectionReplacementPlan {
 /// Corrections typed into one dictated text. Each is repeated at most once in the other places of its word,
 /// so the application can never go on rewriting a field that belongs to the user.
 nonisolated struct DictionaryCorrectionRepeats {
-    private var corrections: [(heard: String, corrected: String, sourceRange: NSRange, isWaiting: Bool)] = []
+    private var corrections: [(heard: String, corrected: String, sourceRange: NSRange, isWaiting: Bool, id: UUID)] = []
+
+    private(set) var dispatchedID: UUID?
 
     /// False when the user has written this very word in another place by hand: the places are meant to differ.
     func canRepeat(_ heard: String, correctedAt sourceRange: NSRange) -> Bool {
         !self.corrections.contains { correction in
             NSIntersectionRange(correction.sourceRange, sourceRange).length == 0 && !DictionaryCorrectionReplacementPlan.exactTermRanges(
-                of: heard, in: correction.corrected, scope: NSRange(location: 0, length: correction.corrected.utf16.count)).isEmpty
+                of: heard, in: correction.corrected, scope: NSRange(location: 0, length: correction.corrected.utf16.count), ignoringCase: true).isEmpty
         }
     }
 
     /// The same spoken span has one current correction. In particular,
     /// restoring the original spelling must not reapply an earlier typo.
-    mutating func accept(heard: String, corrected: String, sourceRange: NSRange, isRepeated: Bool) {
+    mutating func accept(heard: String, corrected: String, sourceRange: NSRange, isRepeated: Bool, id: UUID = UUID()) {
         let isWaiting = isRepeated && heard != corrected && self.canRepeat(heard, correctedAt: sourceRange)
         self.corrections.removeAll { NSIntersectionRange($0.sourceRange, sourceRange).length > 0 }
-        self.corrections.append((heard, corrected, sourceRange, isWaiting))
+        self.corrections.append((heard, corrected, sourceRange, isWaiting, id))
         if self.corrections.count > 64 { self.corrections.removeFirst() }
     }
 
     /// The next repetition to write with the selection after it, or nil when nothing is left.
     mutating func next(in text: String, scope: NSRange, selection: NSRange,
                        protectedRanges: [NSRange]) -> (plan: DictionaryCorrectionReplacementPlan, selection: NSRange)? {
+        self.dispatchedID = nil
         for index in self.corrections.indices where self.corrections[index].isWaiting {
             self.corrections[index].isWaiting = false
-            let (heard, corrected, _, _) = self.corrections[index]
+            let (heard, corrected, _, _, id) = self.corrections[index]
             if let first = DictionaryCorrectionReplacementPlan.unfinishedRanges(
-                of: heard, replacement: corrected, in: text, scope: scope, protectedRanges: protectedRanges).first,
+                of: heard, replacement: corrected, in: text, scope: scope, protectedRanges: protectedRanges, ignoringCase: true).first,
                 let plan = DictionaryCorrectionReplacementPlan(sourceText: text, range: first, replacement: corrected, scope: scope,
-                                                               protectedRanges: protectedRanges),
-                let restored = plan.mappedRange(selection) { return (plan, restored) }
+                                                               protectedRanges: protectedRanges, matchingCaseVariants: true),
+                let restored = plan.mappedRange(selection), plan.text != text {
+                self.dispatchedID = id
+                return (plan, restored)
+            }
         }
         return nil
     }
