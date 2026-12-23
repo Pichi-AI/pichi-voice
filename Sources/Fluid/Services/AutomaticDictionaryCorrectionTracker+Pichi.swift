@@ -85,11 +85,29 @@ nonisolated enum DictionaryCorrectionTiming {
 }
 
 extension DictionaryCorrectionReplacementPlan {
+    /// A subsequent correction of the same word may have replaced a prior
+    /// automatic spelling. Undo restores the exact dictated case in each place.
+    func preservingOriginalSpellings(in map: DictionaryCorrectionTextMap, scope: NSRange) -> Self {
+        let original = map.originalText as NSString
+        let before = NSMutableString(string: self.sourceText)
+        var delta = 0, ranges: [NSRange] = []
+        for range in self.ranges {
+            let local = NSRange(location: range.location - scope.location, length: range.length)
+            guard let origin = map.originalRange(for: local) else { return self }
+            let restored = original.substring(with: origin)
+            let projected = NSRange(location: range.location + delta, length: range.length)
+            before.replaceCharacters(in: projected, with: restored)
+            ranges.append(NSRange(location: projected.location, length: origin.length))
+            delta += origin.length - range.length
+        }
+        return Self(source: before as String, ranges: ranges, replacements: self.replacements, text: self.text)
+    }
+
     /// Only the user-edited occurrence may have changed since this batch.
     func reversingRepeats(afterRestoring restored: NSRange, in value: String, scope: NSRange) -> Self? {
         guard let change = AutomaticDictionaryCorrectionDetector.textChange(before: self.text, after: value),
-              NSIntersectionRange(change.newRange, NSRange(location: scope.location + restored.location,
-                  length: restored.length)).length > 0,
+              change.newRange.location >= scope.location + restored.location,
+              NSMaxRange(change.newRange) <= scope.location + NSMaxRange(restored),
               let inverse = Self(undoing: self, in: self.text) else { return nil }
         var edits = [NSRange]()
         let result = NSMutableString(string: value)

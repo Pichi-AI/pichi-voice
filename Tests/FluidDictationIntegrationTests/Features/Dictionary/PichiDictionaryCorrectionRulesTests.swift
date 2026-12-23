@@ -62,6 +62,21 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
         XCTAssertFalse(map.hasTyped("Orbit", outside: "Orbis"))
     }
 
+    func testUndoKeepsTheFirstSpellingWhenTwoRepeatedWordsChangeLength() throws {
+        let before = "Orbit OrBiS ORBIS"
+        var map = DictionaryCorrectionTextMap(originalText: before)
+        for location in [12, 6] {
+            XCTAssertTrue(map.replace(range: .init(location: location, length: 5), replacement: "Orb"))
+        }
+        let plan = try XCTUnwrap(DictionaryCorrectionReplacementPlan(sourceText: map.text,
+            range: .init(location: 6, length: 3), replacement: "Orbit"))
+        let saved = plan.preservingOriginalSpellings(in: map, scope: .init(location: 0, length: map.text.utf16.count))
+        let undo = try XCTUnwrap(DictionaryCorrectionReplacementPlan(undoing: saved, in: plan.text))
+        XCTAssertEqual(undo.text, before)
+        XCTAssertEqual(undo.replacements, ["OrBiS", "ORBIS"])
+        XCTAssertEqual(undo.ranges, [.init(location: 6, length: 5), .init(location: 12, length: 5)])
+    }
+
     func testAnchors() {
         let anchor = DictionaryCorrectionAnchor.range
         XCTAssertEqual(anchor("пиччи", "😀 пиччи\n", 9), .init(location: 3, length: 5))

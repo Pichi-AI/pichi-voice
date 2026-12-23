@@ -378,6 +378,12 @@ nonisolated struct DictionaryCorrectionRepeats {
         if self.corrections.count > 64 { self.corrections.removeFirst() }
     }
 
+    mutating func cancel(_ id: UUID) {
+        guard let index = self.corrections.firstIndex(where: { $0.id == id }) else { return }
+        self.corrections[index].isWaiting = false
+        if self.offered == index { self.offered = nil }
+    }
+
     /// The next repetition to write with the selection after it, or nil when nothing is left.
     mutating func next(in text: String, scope: NSRange, selection: NSRange,
                        protectedRanges: [NSRange], map: DictionaryCorrectionTextMap) -> (plan: DictionaryCorrectionReplacementPlan, selection: NSRange)? {

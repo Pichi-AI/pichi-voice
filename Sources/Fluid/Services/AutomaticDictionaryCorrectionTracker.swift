@@ -463,7 +463,7 @@ final class AutomaticDictionaryCorrectionTracker {
             self.repeatVerificationTask = nil
             if pending.plan.text.utf16.elementsEqual(currentValue.utf16) {
                 if let approved = session.approvals.first(where: { $0.id == pending.id && $0.isValid }) {
-                    approved.undo = pending.plan
+                    approved.undo = pending.plan.preservingOriginalSpellings(in: session.textMap, scope: session.insertedRange)
                 }
                 guard self.commitRepeat(pending.plan, to: &session) else {
                     self.skipped("repeat_mapping")
@@ -976,6 +976,7 @@ final class AutomaticDictionaryCorrectionTracker {
             self.overlay.showSavedCorrection(receipt) { [weak self, weak approval] in
                 guard let self, let approval else { return }
                 approval.isValid = false
+                self.session?.repeats.cancel(approval.id)
                 self.restoreRepeats(approval, userRestored: false)
             }
             if approval.failedRepeat { self.overlay.setRepeatWarning(receiptID: approval.id) }
