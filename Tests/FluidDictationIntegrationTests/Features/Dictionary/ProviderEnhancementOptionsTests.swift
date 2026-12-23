@@ -37,7 +37,7 @@ final class ProviderEnhancementOptionsTests: XCTestCase {
         #if arch(arm64) && DEBUG
         let snapshot = provider.effectiveEnhancementOptionsForTesting
         XCTAssertTrue(snapshot.experimentalUnifiedFinalEnabled)
-        XCTAssertTrue(snapshot.pronunciationMatchingEnabled)
+        XCTAssertFalse(snapshot.pronunciationMatchingEnabled, "Matching waits for a word with a saved pronunciation")
         XCTAssertEqual(snapshot.customDictionaryEntries, [entry])
         #endif
     }

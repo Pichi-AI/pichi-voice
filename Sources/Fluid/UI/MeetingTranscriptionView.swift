@@ -486,6 +486,8 @@ struct MeetingTranscriptionView: View {
                 }
                 .disabled(!actions.canStartRecording)
                 .keyboardShortcut("n", modifiers: .command)
+                // The toolbar draws only the symbol, which has no name of its own.
+                .accessibilityLabel(AppLocalization.text("New recording"))
                 .help(AppLocalization.text(actions.canGoBack ? "New recording" : "Finish or cancel the summary before starting a new recording"))
                 .accessibilityHint(AppLocalization.text("Open the recording view to start a new meeting"))
             }
@@ -494,6 +496,7 @@ struct MeetingTranscriptionView: View {
                 Button(AppBrand.text("FluidMeet settings"), systemImage: "gearshape") {
                     if self.privateState.accepts(projection) { self.openMeetingSettings() }
                 }
+                .accessibilityLabel(AppBrand.text("FluidMeet settings"))
                 .help(AppBrand.text("FluidMeet settings"))
                 .accessibilityHint(AppLocalization.text("Change the saved recording application, microphone, and meeting defaults"))
             }
