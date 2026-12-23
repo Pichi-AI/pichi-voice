@@ -622,7 +622,7 @@ nonisolated struct WordDictionaryCorrector: Sendable {
         guard isOtherScript else { return false }
         // Only a dot inside the word is its own: "apteca.ru" is a listed way to hear "Аптека.ру".
         let word = text[place].replacingOccurrences(of: "[A-Za-z0-9](.*[A-Za-z0-9])?", with: "aa", options: .regularExpression)
-        return "\(start)\(word)\(end)".range(of: "[A-Za-z0-9][.][A-Za-z]{2}", options: .regularExpression) != nil
+        return "\(start)\(word)\(end)".range(of: "[A-Za-z0-9][.][0-9]{0,2}[A-Za-z]", options: .regularExpression) != nil
     }
 
     /// The only dictionary word that is close enough, or nil when nothing is or two are. The same
