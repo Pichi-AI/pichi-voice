@@ -10,9 +10,9 @@ domain, so a parallel run fails at random. XCTest is never retried. When a probe
 three probe failures, those probes run once more, alone: one that passes then is named as flaky and does
 not fail the gate, one that fails again stays red. A probe run that did not complete is never retried.
 
---part runs one part of the gate on a machine of its own, as CI does: xctest (with the SwiftLint step,
-the vendored packages and the policy check of its results), probes, or ios (with the repository check, because
-that part finishes well before xctest). Every part must pass. The probes can
+--part runs one part of the gate on a machine of its own, as CI does: xctest (with the SwiftLint step and the
+policy check of its results), probes, or ios (with the repository check and the vendored packages, because that
+part finishes well before xctest). Every part must pass. The probes can
 also run as two halves, probes-1 and probes-2, on machines of their own: the probes left after the quarantine
 are split by the measured duration of each probe (scripts/dev/probe-timings.json), so the halves take about
 the same time, are disjoint and together equal the probes part.
@@ -150,7 +150,7 @@ HEAVY_STEPS = ("xctest", "xctest-models", "skip-policy", "probes", "ios", "vendo
 PARTS = ("all", "xctest", "probes", "probes-1", "probes-2", "ios")
 # "probes" runs every probe; a shard runs the first (1) or the second (2) half of the probes split by measured duration.
 PROBE_PARTS = ("probes", "probes-1", "probes-2")
-PART_OF = {"check": "ios", "lint": "xctest", "xctest": "xctest", "xctest-models": "xctest", "vendor": "xctest", "probes": "probes",
+PART_OF = {"check": "ios", "lint": "xctest", "xctest": "xctest", "xctest-models": "xctest", "vendor": "ios", "probes": "probes",
            "ios": "ios"}
 MOBILE_BUNDLE = "PichiVoiceMobileIntegrationTests"
 REGRESSION_PRODUCTS = str(ROOT / ".build/XcodeRegression") + "/"
@@ -1052,9 +1052,9 @@ def main():
     parser.add_argument("--base", default="origin/main", help="The diff starts at the merge base with this ref")
     parser.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 3) * 2 // 3), help="Standalone probes at once")
     parser.add_argument("--part", choices=PARTS, default="all",
-                        help="Run one part of the gate, for CI jobs on separate machines: xctest (with the repository "
-                             "checks, Vendor packages and the policy check of its results), probes (all of them), "
-                             "probes-1 and probes-2 (half of the probes each, split by measured duration), or ios")
+                        help="Run one part of the gate, for CI jobs on separate machines: xctest (with SwiftLint and "
+                             "the policy check of its results), probes (all of them), probes-1 and probes-2 (half of the "
+                             "probes each, split by measured duration), or ios (with the repository check and Vendor packages)")
     parser.add_argument("--coverage", action="store_true",
                         help="Record code coverage in the XCTest step and write coverage.json and coverage.md beside the "
                              "receipt, and the share of the changed lines it executes (changed-line-coverage.json). The "

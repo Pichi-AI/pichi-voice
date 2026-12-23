@@ -1079,17 +1079,17 @@ class ExecuteTests(unittest.TestCase):
     def skipped(self, receipt):
         return {item["name"]: item["reason"] for item in receipt.value["skipped"]}
 
-    def test_the_ios_part_runs_the_repository_check_and_ios_and_checks_its_results(self):
+    def test_the_ios_part_runs_the_repository_check_ios_and_vendor_and_checks_its_results(self):
         receipt, outcome, ran, vendor = self.run_layer("L1", ["Sources/Mobile/App.swift"], part="ios")
         self.assertIsNone(outcome)
         self.assertEqual(ran, [NOTHING])
         self.assertEqual(self.xctest_parts, [])
-        vendor.assert_not_called()
+        vendor.assert_called_once()
         self.assertEqual([call[0] for call in receipt.calls], ["check", "skip-policy"])
         record = receipt.directory / "results.json"
         self.assertEqual(set(json.loads(record.read_text())), {f"{VERIFY.MOBILE_BUNDLE}/AClass/testOne()"})
         self.assertNotIn("check", self.skipped(receipt))
-        for name in ("lint", "xctest", "vendor"):
+        for name in ("lint", "xctest"):
             self.assertEqual(self.skipped(receipt)[name], "runs in the xctest part of the gate")
         self.assertEqual(self.skipped(receipt)["probes"], "runs in the probes-1 and probes-2 parts of the gate")
 
@@ -1098,10 +1098,10 @@ class ExecuteTests(unittest.TestCase):
         self.assertIsNone(outcome)
         self.assertEqual(ran, [])
         self.assertEqual(self.xctest_parts, ["xctest"])
-        vendor.assert_called_once()
+        vendor.assert_not_called()
         self.assertEqual([call[0] for call in receipt.calls], ["lint", "skip-policy"])
-        self.assertEqual(self.skipped(receipt)["check"], "runs in the ios part of the gate")
-        self.assertEqual(self.skipped(receipt)["ios"], "runs in the ios part of the gate")
+        for name in ("check", "ios", "vendor"):
+            self.assertEqual(self.skipped(receipt)[name], "runs in the ios part of the gate")
         self.assertEqual(self.skipped(receipt)["probes"], "runs in the probes-1 and probes-2 parts of the gate")
 
     def test_the_probes_part_runs_no_policy_step_of_its_own(self):
@@ -1124,9 +1124,9 @@ class ExecuteTests(unittest.TestCase):
                 vendor.assert_not_called()
                 self.assertEqual(receipt.calls, [])
                 self.assertIn("skip-policy", self.skipped(receipt))
-                for name in ("lint", "xctest", "xctest-models", "vendor"):
+                for name in ("lint", "xctest", "xctest-models"):
                     self.assertEqual(self.skipped(receipt)[name], "runs in the xctest part of the gate")
-                for name in ("check", "ios"):
+                for name in ("check", "ios", "vendor"):
                     self.assertEqual(self.skipped(receipt)[name], "runs in the ios part of the gate")
                 self.assertNotIn("probes", self.skipped(receipt))
 
