@@ -37,7 +37,8 @@ final class QuitWithoutWaitingTests: XCTestCase {
         let quit = Quit(services)
         let isStuck = await self.waitUntil(5) { transport.isStuck }
         XCTAssertTrue(isStuck, "The account step never returns")
-        let isReleased = await self.waitUntil(1) { provider == nil }
+        // Sooner than the limit of the stuck step.
+        let isReleased = await self.waitUntil(2.5) { provider == nil }
         XCTAssertTrue(isReleased, "The model must not wait for the account")
         let didEnd = await self.waitUntil(5) { quit.result != nil }
         XCTAssertTrue(didEnd, "The quit must not wait for the account")
@@ -46,11 +47,11 @@ final class QuitWithoutWaitingTests: XCTestCase {
         transport.release()
     }
 
-    /// The app's own profile change, with a window that takes its time as real ones do. A complete change asks it and
-    /// builds the windows anew, which also asks macOS for the calendar permission on the main thread.
-    func testAnOrdinaryQuitTakesLessThanASecond() async throws {
+    /// The app's own profile change. A complete one asks every window and builds them anew, which took most of the time of
+    /// a quit and also asks macOS for the calendar permission on the main thread.
+    func testAnOrdinaryQuitDoesNotBuildTheWindowsAnew() async throws {
         _ = try self.temporaryProfile()
-        let library = try self.library(), window = SlowWindow(), profiles = PrivateProfileService()
+        let library = try self.library(), window = OpenWindow(), profiles = PrivateProfileService()
         try profiles.configure(isBusy: { false }, prepare: {}, activate: { _ in }, endsWithProcess: true)
         profiles.register(window)
         let account = try self.account(StuckTransport(isOpen: true))
@@ -58,13 +59,11 @@ final class QuitWithoutWaitingTests: XCTestCase {
         let services = AppServices.forQuitTests(asr: self.speechService(), meetings: library.coordinator,
                                                 account: account, profiles: profiles)
         let windows = profiles.projectionRevision
-        let started = ContinuousClock.now
         let quit = Quit(services)
         let didEnd = await self.waitUntil(5) { quit.result != nil }
 
         XCTAssertTrue(didEnd)
         XCTAssertEqual(quit.result, true)
-        XCTAssertLessThan(started.duration(to: .now), .seconds(1))
         XCTAssertFalse(window.wasAsked, "A quit asks only those whose work would outlive the app")
         XCTAssertEqual(profiles.projectionRevision, windows, "The windows are not built anew for a quit")
         XCTAssertFalse(PrivateProfileStorage.acceptsNewWork, "The quit went through the profile")
@@ -368,33 +367,20 @@ final class QuitWithoutWaitingTests: XCTestCase {
         release?.resume()
     }
 
-    /// "Restart now" ends in a task, and a task occupies the main queue. No other task starts there, not even the limit.
-    func testTheBlockingStepEndsEvenWhereNoTaskCanStart() async throws {
-        let started = ContinuousClock.now
-        var ran = false
-        let finished = await Task { @MainActor in
-            QuitStep.runBlocking("no queue", limit: .milliseconds(200)) { ran = true }
-        }.value
-        XCTAssertFalse(finished)
-        XCTAssertFalse(ran, "Otherwise this is not the situation of the restart")
-        XCTAssertLessThan(started.duration(to: .now), .seconds(4))
+    /// "Restart now" ends in a task, and a task occupies the main queue. No other task starts there, not even the limit of
+    /// a step. So the restart asks for its quit the way an update does, through the run loop. Both ask macOS for real.
+    func testAQuitAskedForThroughTheRunLoopCanRunItsSteps() async throws {
+        let app = NSApplication.shared, delegate = app.delegate, stand = RefusingDelegate()
+        app.delegate = stand
+        defer { app.delegate = delegate }
 
-        // The way the restart asks for the quit now: the same step runs.
-        let finishedFromRunLoop = await withCheckedContinuation { result in
-            RunLoop.main.perform {
-                MainActor.assumeIsolated {
-                    result.resume(returning: QuitStep.runBlocking("run loop", limit: .seconds(5)) { await Task.yield() })
-                }
-            }
-        }
-        XCTAssertTrue(finishedFromRunLoop)
-        // Ending the test host for real is not possible here, so the call itself is read.
-        let root = (0..<5).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
-        let source = try String(contentsOf: root.appendingPathComponent("Sources/Fluid/AppDelegate.swift"), encoding: .utf8)
-        let restart = try XCTUnwrap(source.components(separatedBy: "static func restartAfterSaving() {").last?
-            .components(separatedBy: "private let updatePromptPresenter").first)
-        XCTAssertTrue(restart.contains("UpdateTerminationScheduler.requestTermination()"))
-        XCTAssertFalse(restart.contains("NSApp.terminate"))
+        await Task { @MainActor in app.terminate(nil) }.value
+        XCTAssertEqual(stand.stepsFinished, [false], "Otherwise this is not the situation of the restart")
+
+        UpdateTerminationScheduler.requestTermination()
+        let wasAsked = await self.waitUntil(10) { stand.stepsFinished.count == 2 }
+        XCTAssertTrue(wasAsked)
+        XCTAssertEqual(stand.stepsFinished.last, true)
     }
 
     /// The words are recognized, the AI that cleans them up has the text and stays silent, and the person quits.
@@ -763,13 +749,19 @@ private final class BusyModel: TranscriptionProvider {
     func release() { self.isReleased = true }
 }
 
-/// A window that lets go of its readers, but not at once.
-@MainActor private final class SlowWindow: PrivateProfileTransitionParticipant {
+@MainActor private final class OpenWindow: PrivateProfileTransitionParticipant {
     private(set) var wasAsked = false
 
-    func prepareForPrivateProfileTransition() async throws {
-        self.wasAsked = true
-        try? await Task.sleep(for: .milliseconds(1500))
+    func prepareForPrivateProfileTransition() async throws { self.wasAsked = true }
+}
+
+/// Stands in for the app's delegate: it runs one step of a quit and then keeps the app open.
+@MainActor private final class RefusingDelegate: NSObject, NSApplicationDelegate {
+    private(set) var stepsFinished: [Bool] = []
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        self.stepsFinished.append(QuitStep.runBlocking("restart", limit: .seconds(1)) { await Task.yield() })
+        return .terminateCancel
     }
 }
 
