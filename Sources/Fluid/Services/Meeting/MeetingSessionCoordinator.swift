@@ -4915,11 +4915,11 @@ extension MeetingSessionCoordinator {
             }
         }
         try Self.validateCorrectionOwnership(session, expected: expectedOwnership)
-        if let expected {
-            // A copy read from disk may not have the last typed name yet.
-            self.applyPipelineTitleEdit(to: &session)
-            if session.title != expected { return session }
-        }
+        // A copy read from disk may not have the last typed name yet.
+        self.applyPipelineTitleEdit(to: &session)
+        if let expected, session.title != expected { return session }
+        // As during the recording: the default name submitted as it is shown stays a default one.
+        if session.defaultTitleBase != nil, trimmed == session.displayTitle { return session }
         self.pipelineTitleEdit = (sessionID, trimmed, false)
         self.applyPipelineTitleEdit(to: &session)
         self.refreshSlots(with: session)

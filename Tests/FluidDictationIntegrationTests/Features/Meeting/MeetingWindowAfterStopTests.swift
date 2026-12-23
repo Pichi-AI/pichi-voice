@@ -24,8 +24,10 @@ final class MeetingWindowAfterStopTests: XCTestCase {
     /// The window after Stop no longer locks the title: the edit survives the pipeline's own
     /// writes and wins over automatic naming, which only replaces default titles.
     func testRenameDuringProcessingSurvivesCompletionAndAutomaticNaming() async throws {
-        // The control run proves this fixture is named automatically when nobody renames it.
-        for renames in [false, true] {
+        // The control run proves this fixture is named automatically when nobody renames it. Return in the untouched
+        // title field submits the default name as it is shown, which must change nothing either.
+        enum Edit: CaseIterable { case none, untouched, typed }
+        for edit in Edit.allCases {
             let dir = self.makeTempDirectory()
             defer { try? FileManager.default.removeItem(at: dir) }
             let store = MeetingSessionStore(rootDirectory: dir)
@@ -45,7 +47,15 @@ final class MeetingWindowAfterStopTests: XCTestCase {
             XCTAssertFalse(coordinator.isQuiescent)
             XCTAssertTrue(coordinator.canRenameSession(session.id), "Processing must not lock the title")
 
-            if renames {
+            switch edit {
+            case .none:
+                break
+            case .untouched:
+                let shown = try XCTUnwrap(coordinator.activeSession).displayTitle
+                let unchanged = try await coordinator.renameSession(sessionID: session.id, to: shown)
+                XCTAssertEqual(unchanged.defaultTitleBase, "Meeting", "The shown default name is not a typed one")
+                XCTAssertEqual(coordinator.activeSession?.defaultTitleBase, "Meeting")
+            case .typed:
                 let renamed = try await coordinator.renameSession(sessionID: session.id, to: "  Бюджет на квартал  ")
                 XCTAssertEqual(renamed.title, "Бюджет на квартал")
                 XCTAssertNil(renamed.defaultTitleBase)
@@ -60,13 +70,13 @@ final class MeetingWindowAfterStopTests: XCTestCase {
             let saved = try await store.load(id: session.id)
             XCTAssertEqual(saved?.state, .completed)
             XCTAssertEqual(saved?.transcriptSegments.map(\.text), [namedSegment.text])
-            if renames {
+            if edit == .typed {
                 XCTAssertEqual(completed.title, "Бюджет на квартал")
                 XCTAssertNil(completed.automaticTitle, "Automatic naming must keep a title the user chose")
                 XCTAssertEqual(saved?.title, "Бюджет на квартал")
                 XCTAssertNil(saved?.defaultTitleBase)
             } else {
-                XCTAssertNotNil(completed.automaticTitle, "Without a rename the fixture must be named automatically")
+                XCTAssertNotNil(completed.automaticTitle, "\(edit): without a typed name the meeting is named automatically")
                 XCTAssertNotEqual(saved?.title, session.title)
             }
         }
