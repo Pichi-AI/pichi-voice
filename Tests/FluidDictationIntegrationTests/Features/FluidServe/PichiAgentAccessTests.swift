@@ -81,7 +81,7 @@ final class PichiAgentAccessTests: XCTestCase {
         AccessibilityTree.press(try await self.toggle(.meeting, in: page))
         await self.settle(page) { false }
         XCTAssertFalse(self.settings.isOpenToAgents(.meeting))
-        XCTAssertTrue(AccessibilityTree.texts(under: page).contains { $0.contains("account profile") })
+        XCTAssertTrue(AccessibilityTree.texts(under: page).contains(AppLocalization.text("Recordings of an account profile are never open to agents.")))
     }
 
     /// The server reads the saved formats with its own small types; these are the ones the application writes.
