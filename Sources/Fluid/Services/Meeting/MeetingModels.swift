@@ -1191,6 +1191,13 @@ nonisolated struct MeetingTranscriptNativeTiming: Codable, Equatable {
     let end: TimeInterval
 }
 
+/// One row of a word correction. The expected text tells whether the row still reads as it did.
+nonisolated struct MeetingTranscriptWordEdit: Equatable, Sendable {
+    let segmentID: MeetingTranscriptSegmentID
+    let expectedText: String
+    let text: String
+}
+
 nonisolated struct MeetingTranscriptSegment: Codable, Identifiable, Equatable {
     var id: MeetingTranscriptSegmentID
     var start: MeetingMediaTime
@@ -1200,6 +1207,11 @@ nonisolated struct MeetingTranscriptSegment: Codable, Identifiable, Equatable {
     var text: String
     /// The initial ASR wording is retained when a user corrects this turn.
     var originalText: String? = nil
+    /// The recognized wording of a turn where only words were corrected, by the dictionary or by the
+    /// user. Unlike an edited turn it keeps its speaker evidence, so reading stays as it was. Empty when
+    /// cleanup removed the wording of a row that a correction had left without words.
+    /// Optional so existing archives decode.
+    var heardText: String? = nil
     /// Durable manual provenance: privacy intentionally removes originalText, while automatic
     /// speaker patches also increment revision. Neither can erase this reading boundary.
     /// Optional so existing archives decode without inventing a correction history.
@@ -1244,7 +1256,8 @@ nonisolated struct MeetingTranscriptSegment: Codable, Identifiable, Equatable {
         }
     }
 
-    var hasLexicalContent: Bool { Self.textContainsLexicalContent(self.text) }
+    /// A corrected word is the same speech, also when it became a sign or left its row empty for a longer word before.
+    var hasLexicalContent: Bool { self.heardText == "" || Self.textContainsLexicalContent(self.heardText ?? self.text) }
 
     var hasReadableContent: Bool {
         self.hasLexicalContent || (self.containsPrivacyReplacement == true && !self.text.isEmpty)
@@ -1252,6 +1265,19 @@ nonisolated struct MeetingTranscriptSegment: Codable, Identifiable, Equatable {
 
     var isEcho: Bool {
         self.isLikelyEcho == true
+    }
+
+    /// Corrects words of the row and keeps the recognized wording for as long as it differs.
+    mutating func correctWords(_ text: String) {
+        guard text != self.text else { return }
+        let heard = self.heardText ?? self.text
+        self.text = text
+        self.heardText = heard == text && !heard.isEmpty ? nil : heard
+    }
+
+    /// Cleanup keeps no recognized wording, only the fact that a row without a letter, such as "%", held words.
+    mutating func forgetHeardText() {
+        self.heardText = self.heardText != nil && !Self.textContainsLexicalContent(self.text) ? "" : nil
     }
 }
 
