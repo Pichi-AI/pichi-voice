@@ -238,6 +238,8 @@ builds/
 !CONTRIBUTING.md
 !SECURITY.md
 !CODE_OF_CONDUCT.md
+!/Integrations/AgentPlugins/**/SKILL.md
+!/Integrations/AgentPlugins/**/assets/
 !.github/pull_request_template.md
 
 # Pichi Voice shared development configuration

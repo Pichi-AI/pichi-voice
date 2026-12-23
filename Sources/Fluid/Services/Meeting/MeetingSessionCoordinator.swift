@@ -394,6 +394,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             previousPrivacyReplacement: Bool?,
             previousRevision: Int
         )
+        case editTexts(previous: [MeetingTranscriptSegment])
         case rename(speakerID: SessionSpeakerID, previousName: String, previousGeneratedNumber: Int?, previousCustomDisplayName: Bool?)
         case reassign([SpeakerAssignmentCorrection])
         case localUserRole([(speakerID: SessionSpeakerID, previousIsLocalUser: Bool,
@@ -409,6 +410,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             previousUserSpeakerAssigned: Bool?,
             previousRevision: Int
         )
+        case nameUnknowns(previous: [MeetingTranscriptSegment], createdSpeakerID: SessionSpeakerID)
         case merge(
             sourceID: SessionSpeakerID,
             targetID: SessionSpeakerID,
@@ -422,6 +424,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             switch self {
             case .editText: return true
             case .rename, .renameBatch, .reassign, .localUserRole, .nameUnknown, .merge, .speakerEdits: return false
+            case .editTexts: return true
+            case .nameUnknowns: return false
             }
         }
     }
@@ -586,17 +590,17 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// True when no capture/stop/interruption/termination/retry activity is in flight and the
     /// session isn't mid-transition — safe for the UI to offer delete/retry/record-again actions.
     var isQuiescent: Bool {
-        guard !self.hasBlockingActivityTask,
-              !self.isRecording,
-              !self.isProcessing,
-              !self.isDeleting,
-              !self.isMutatingSession
-        else { return false }
+        !self.ownsRecordingWork && !self.isDeleting && !self.isMutatingSession
+    }
+
+    /// Pichi: a recording being made, stopped or transcribed. A quit finishes it in full, however long that takes.
+    var ownsRecordingWork: Bool {
+        guard !self.hasBlockingActivityTask, !self.isRecording, !self.isProcessing else { return true }
         switch self.state {
         case .preparing, .stopping:
-            return false
-        default:
             return true
+        default:
+            return false
         }
     }
 
@@ -2151,15 +2155,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 guard let speakerID = segment.speakerID, merges[speakerID] != nil else { return nil }
                 return SpeakerAssignmentCorrection(segment)
             }
-            for source in merges.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
-                if let target = merges[source] { try session.mergeSpeakers(source, into: target) }
-            }
-            for (speakerID, name) in edits.names {
-                guard session.speakers.contains(where: { $0.id == speakerID && $0.mergedIntoSpeakerID == nil }) else { continue }
-                let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { continue }
-                try session.renameSpeaker(id: speakerID, to: trimmed)
-            }
+            try session.apply(edits)
             return .speakerEdits(previousSpeakers: previousSpeakers, assignments: assignments)
         }
     }
@@ -2184,32 +2180,11 @@ final class MeetingSessionCoordinator: ObservableObject {
         expectedOwnership: MeetingProfileOwnership? = nil
     ) async throws -> MeetingSession {
         try await self.performCorrection(sessionID: sessionID, expectedOwnership: expectedOwnership) { session in
-            guard session.activeSpeakers.contains(where: { $0.id == speakerID }) else {
-                throw MeetingDomainError.speakerNotFound
+            let presentations = segmentIDs.isEmpty ? [:] : MeetingTranscriptExporter.speakerPresentations(in: session)
+            let previous = try session.reassignSegments(ids: segmentIDs, to: speakerID) {
+                presentations[$0]?.participantID.map { $0 != speakerID } == true
             }
-            let indicesByID = Dictionary(
-                uniqueKeysWithValues:
-                session.transcriptSegments.enumerated().map { ($0.element.id, $0.offset) }
-            )
-            var selectedIDs = Set<MeetingTranscriptSegmentID>()
-            var selectedIndices: [Int] = []
-            // Validate every requested identity before touching the mutation copy. Repeated
-            // member IDs are naturally one selection rather than repeated revisions.
-            for id in segmentIDs where selectedIDs.insert(id).inserted {
-                guard let index = indicesByID[id] else { throw MeetingDomainError.segmentNotFound }
-                selectedIndices.append(index)
-            }
-            guard !selectedIndices.isEmpty else { return .reassign([]) }
-            let presentations = MeetingTranscriptExporter.speakerPresentations(in: session)
-            var inverse: [SpeakerAssignmentCorrection] = []
-            for index in selectedIndices {
-                let previous = session.transcriptSegments[index]
-                if session.reassignValidatedSegment(at: index, to: speakerID,
-                    replacingReadingSpeakerID: presentations[previous.id]?.participantID) {
-                    inverse.append(SpeakerAssignmentCorrection(previous))
-                }
-            }
-            return .reassign(inverse)
+            return .reassign(previous.map(SpeakerAssignmentCorrection.init))
         }
     }
 
@@ -2235,6 +2210,34 @@ final class MeetingSessionCoordinator: ObservableObject {
                 previousUserSpeakerAssigned: segment.isUserSpeakerAssigned,
                 previousRevision: segment.revision
             )
+        }
+    }
+
+    /// Pichi: a phrase of one paragraph can cover several stored words. They are saved and undone together.
+    @discardableResult
+    func editTranscriptTexts(
+        sessionID: MeetingSessionID,
+        edits: [MeetingTranscriptTextEdit],
+        shownUnder speakerID: SessionSpeakerID? = nil,
+        expectedOwnership: MeetingProfileOwnership? = nil
+    ) async throws -> MeetingSession {
+        try await self.performCorrection(sessionID: sessionID, expectedOwnership: expectedOwnership) { session in
+            try .editTexts(previous: session.apply(edits, shownUnder: speakerID))
+        }
+    }
+
+    /// Pichi: names the unknown speaker of a whole paragraph.
+    @discardableResult
+    func nameUnknownSegments(
+        sessionID: MeetingSessionID,
+        segmentIDs: [MeetingTranscriptSegmentID],
+        displayName: String,
+        speakerID: SessionSpeakerID = UUID(),
+        expectedOwnership: MeetingProfileOwnership? = nil
+    ) async throws -> MeetingSession {
+        try await self.performCorrection(sessionID: sessionID, expectedOwnership: expectedOwnership) { session in
+            let previous = try session.nameUnknownSegments(ids: segmentIDs, displayName: displayName, speakerID: speakerID)
+            return .nameUnknowns(previous: previous, createdSpeakerID: speakerID)
         }
     }
 
@@ -2296,6 +2299,12 @@ final class MeetingSessionCoordinator: ObservableObject {
 
         self.refreshSlots(with: target)
         return target
+    }
+
+    /// Pichi: what the next undo changes, for the page that shows it while it is being stored.
+    func correctionUndo(sessionID: MeetingSessionID) -> (inout MeetingSession) -> Void {
+        let correction = self.correctionUndoStacks[sessionID]?.last?.correction
+        return { session in if let correction { _ = Self.applyInverse(correction, to: &session) } }
     }
 
     func canUndoCorrection(sessionID: MeetingSessionID) -> Bool {
@@ -2445,6 +2454,12 @@ final class MeetingSessionCoordinator: ObservableObject {
             return
         }
         self.isReadingRetentionSessions = true
+        // Every way out of the sweep must let go of a profile change that waits for it.
+        defer {
+            let waiters = self.retentionReadWaiters
+            self.retentionReadWaiters.removeAll()
+            for waiter in waiters { waiter.resume() }
+        }
         // A queued tail save landing after this read would hide a newly eligible session.
         await self.flushQueuedPersistence()
 
@@ -2503,7 +2518,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         // A queued tail save landing after our deletes would resurrect the audio manifest.
         await self.flushQueuedPersistence()
 
-        for (id, ownership, leftover) in leftovers where self.isSafeToSweep(sessionID: id) {
+        // A quit waits for the gate. What is left is swept at the next launch.
+        for (id, ownership, leftover) in leftovers where self.terminationTask == nil && self.isSafeToSweep(sessionID: id) {
             switch leftover {
             case let .workingState(directory): try? MeetingRetainedProcessingCheckpoint.remove(in: directory)
             case .audioFiles:
@@ -2513,7 +2529,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
 
         var deletedAudio = false
-        for id in expiredIDs {
+        for id in expiredIDs where self.terminationTask == nil {
             guard self.isSafeToSweep(sessionID: id) else {
                 // Contended, not expired: retry soon.
                 nextDeadline = min(nextDeadline ?? .distantFuture, Date().addingTimeInterval(60))
@@ -2550,9 +2566,6 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// A request that arrived while manifests were being read runs once this read is finished.
     private func finishRetentionRead() {
         self.isReadingRetentionSessions = false
-        let waiters = self.retentionReadWaiters
-        self.retentionReadWaiters.removeAll()
-        for waiter in waiters { waiter.resume() }
         guard self.sweepPending, !self.isMutatingSession else { return }
         self.sweepPending = false
         guard self.terminationTask == nil else { return }
@@ -2723,6 +2736,15 @@ final class MeetingSessionCoordinator: ObservableObject {
             guard Set(session.speakers.map(\.id)) == Set(previousSpeakers.map(\.id)) else { return false }
             if !assignments.isEmpty, !Self.applyInverse(.reassign(assignments), to: &session) { return false }
             session.speakers = previousSpeakers
+            return true
+        case let .editTexts(previous):
+            let indices = Dictionary(uniqueKeysWithValues: session.transcriptSegments.enumerated().map { ($0.element.id, $0.offset) })
+            guard !previous.isEmpty, previous.allSatisfy({ indices[$0.id] != nil }) else { return false }
+            for segment in previous { if let index = indices[segment.id] { session.transcriptSegments[index] = segment } }
+            return true
+        case let .nameUnknowns(previous, createdSpeakerID):
+            guard Self.applyInverse(.editTexts(previous: previous), to: &session) else { return false }
+            session.speakers.removeAll { $0.id == createdSpeakerID }
             return true
         }
     }
@@ -2910,15 +2932,21 @@ final class MeetingSessionCoordinator: ObservableObject {
             await terminationTask.value
             return
         }
+        // Pichi: read before the task exists, which itself counts as such work.
+        let hasRecordingWork = self.ownsRecordingWork
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.performShutdownForTermination()
+            await self.performShutdownForTermination(hasRecordingWork: hasRecordingWork)
         }
         self.terminationTask = task
         await task.value
     }
 
-    private func performShutdownForTermination() async {
+    private func performShutdownForTermination(hasRecordingWork: Bool) async {
+        // Pichi: without a recording this is a quit step of 3 s, so queued edits are saved before anything that waits.
+        // A recording is stopped first: a slow save must not keep the microphone open.
+        let mutationDeadline = ContinuousClock.now + .seconds(hasRecordingWork ? 5 : 2)
+        if !hasRecordingWork { await self.flushQueuedPersistence() }
         self.locationTask?.cancel()
         await self.locationTask?.value
         self.locationTask = nil
@@ -2926,8 +2954,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         // post-await ownership checks will then release any acquired lease and abort.
         self.startReservation = nil
         // Bounded: termination must never hang on a stuck mutation save.
-        for _ in 0..<100 {
-            guard self.isMutatingSession else { break }
+        // Pichi: by the clock, because a sleep takes far longer on a busy Mac.
+        while self.isMutatingSession, ContinuousClock.now < mutationDeadline {
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
         self.resumeTask?.cancel()
@@ -4767,8 +4795,16 @@ extension MeetingSessionCoordinator {
     }
 
     /// Edits, undo and deletion of one meeting wait only for work on that meeting.
-    func canMutateSession(_ sessionID: MeetingSessionID) -> Bool {
-        !self.isMutatingSession && (try? self.assertSafeToMutate(sessionID: sessionID)) != nil
+    /// Pichi: an edit that takes its turn after the ones being saved does not wait for them here.
+    func canMutateSession(_ sessionID: MeetingSessionID, afterOtherEdits: Bool = false) -> Bool {
+        (afterOtherEdits || !self.isMutatingSession) && (try? self.assertSafeToMutate(sessionID: sessionID)) != nil
+    }
+
+    /// Pichi: what is on screen already is stored after whatever is being stored now, instead of failing.
+    func waitForOtherEdits() async {
+        while self.isMutatingSession {
+            await withCheckedContinuation { self.mutationGateWaiters.append($0) }
+        }
     }
 
     /// Transcript text and speaker names, unlike the title and notes, also wait for a queued transcription.
@@ -4907,9 +4943,7 @@ extension MeetingSessionCoordinator {
             }
             await Task.yield()
         }
-        while self.isMutatingSession {
-            await withCheckedContinuation { self.mutationGateWaiters.append($0) }
-        }
+        await self.waitForOtherEdits()
     }
 
     /// One transcription runs at a time, so a retry asked for meanwhile takes its turn after it.

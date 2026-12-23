@@ -836,7 +836,7 @@ extension AIEnhancementSettingsView {
                 FluidScrollView { self.addedExternalProvidersSection }
             }
             .padding(24)
-            .frame(width: 640, height: 520)
+            .pichiSheetFrame(width: 640, height: 520)
             .appTheme(self.theme)
         }
     }
@@ -2002,13 +2002,9 @@ extension AIEnhancementSettingsView {
             }
             .padding()
         }
-        .frame(
-            minWidth: mode.isPrivateAI ? 620 : 780,
-            idealWidth: mode.isPrivateAI ? 620 : 820,
-            minHeight: mode.isPrivateAI ? 230 : 420,
-            idealHeight: mode.isPrivateAI ? 230 : 700,
-            maxHeight: mode.isPrivateAI ? 260 : 720
-        )
+        .frame(minWidth: mode.isPrivateAI ? 620 : 780, idealWidth: mode.isPrivateAI ? 620 : 820)
+        .pichiSheetHeight(min: mode.isPrivateAI ? 230 : 420, ideal: mode.isPrivateAI ? 230 : 700,
+                          max: mode.isPrivateAI ? 260 : 720)
         .onAppear {
             self.preparePromptEditorConfigurationDraft(mode: mode)
         }

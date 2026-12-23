@@ -128,7 +128,7 @@ final class LocalAPIRequestLifetimeTests: XCTestCase {
         }
     }
 
-    private static func waitUntilAccepting(port: UInt16) async throws {
+    static func waitUntilAccepting(port: UInt16) async throws {
         for _ in 0..<100 {
             if (try? RawLoopbackConnection(port: port)) != nil { return }
             try await Task.sleep(for: .milliseconds(50))
@@ -137,7 +137,7 @@ final class LocalAPIRequestLifetimeTests: XCTestCase {
     }
 
     /// The kernel picks a free loopback port, released again before the server binds it.
-    private static func availableLoopbackPort() throws -> UInt16 {
+    static func availableLoopbackPort() throws -> UInt16 {
         let descriptor = socket(AF_INET, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw POSIXError(.EIO) }
         defer { close(descriptor) }
@@ -221,7 +221,7 @@ private final class BlockingProvider: TranscriptionProvider {
 
 /// A blocking IPv4 loopback client for one raw HTTP exchange. Reads run off the main actor,
 /// because routes hop to the main actor before they answer.
-private final class RawLoopbackConnection: @unchecked Sendable {
+final class RawLoopbackConnection: @unchecked Sendable {
     private static let readSize = 4096
     private let descriptor: Int32
 

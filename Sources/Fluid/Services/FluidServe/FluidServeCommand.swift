@@ -21,6 +21,7 @@ nonisolated enum FluidServeCommand {
       \(FluidServeMeetings.toolName) meet search [--since 7d|24h|YYYY-MM-DD] [--limit N] [--] text
       \(FluidServeMeetings.toolName) status [--json]
       \(FluidServeMeetings.toolName) skill          (prints the skill file for a coding agent)
+      \(FluidServeMeetings.toolName) mcp            (serves meetings, file transcriptions and dictations to an AI agent)
 
     An id is the first column of `meet list`; its first characters are enough.
     """

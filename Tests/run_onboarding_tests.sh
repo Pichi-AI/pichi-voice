@@ -94,7 +94,7 @@ xcrun swiftc -parse-as-library -swift-version 6 -default-isolation MainActor \
     Sources/Fluid/Services/CloudPublication/PichiPublicationRetryPolicy.swift \
     Sources/Fluid/Services/CloudPublication/PichiCloudPublicationActionPolicy.swift \
     Sources/Fluid/UI/DesktopCloudPublicationPresentation.swift Sources/Fluid/UI/DesktopCloudPublicationCopy.swift \
-    Sources/Fluid/UI/DesktopCloudPublicationView.swift Tests/DesktopCloudPublicationUITests.swift \
+    Sources/Fluid/UI/DesktopCloudPublicationView.swift Sources/Fluid/Theme/Components/PichiFittedSheet.swift Tests/DesktopCloudPublicationUITests.swift \
     -o "$task_test_dir/DesktopCloudPublicationUITests"
 "$task_test_dir/DesktopCloudPublicationUITests"
 python3 -S - "$task_test_dir/CloudCopy.bundle" <<'PY'

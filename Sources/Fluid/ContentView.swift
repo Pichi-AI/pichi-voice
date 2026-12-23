@@ -518,6 +518,15 @@ struct ContentView: View {
         self.handleCancelShortcutResult()
     }
 
+    /// Stops a recording the way the app does, from its admission to its entry in History. `target` stands for the field
+    /// that was active when the recording started.
+    func stopDictationForTesting(target: TypingService.RecordingTargetContext) async -> Bool {
+        guard self.captureRecordingContext() else { return false }
+        NotchContentState.shared.recordingTargetContext = target
+        await self.stopAndProcessTranscription()
+        return true
+    }
+
     var isCleanupCancelledForTesting: Bool { self.cleanupCancelledLifecycleID == self.overlayLifecycleID }
 
     var isAutoSendActiveForTesting: Bool { self.activeDictationAutoSend }
@@ -1803,7 +1812,7 @@ struct ContentView: View {
             self.openSettings(target.section)
             self.settingsRevealTarget = target
         }
-        self.appSearch.query = ""
+        self.appSearch.finish(with: hit)
     }
 
     private var settingsSidebarView: some View {
@@ -2687,6 +2696,8 @@ struct ContentView: View {
         ) else { return false }
         let installed = PrivateProfileService.shared.installCaptureStopHandler(id: id) {
             await self.stopAndProcessTranscription(route: self.currentDictationOutputRouteForHotkeyStop().whenEndedWithoutStop)
+        } onQuit: {
+            self.finishStoppedDictationForQuit()
         }
         guard installed else {
             Task { await output.finish() }
@@ -3689,6 +3700,11 @@ struct ContentView: View {
 
         let shouldPersistOutputs = outputRoute.savesHistory
         let shouldDeliverOutputs = outputRoute.deliversText
+        // Pichi: the saved text is without its spoken "send", and the times of its words go with it.
+        var savedAudio = audioSnapshot
+        if shouldDeliverOutputs, spokenSendParse.shouldSend, let wordTimes = audioSnapshot?.wordTimes {
+            savedAudio?.wordTimes = TranscriptWordTimes.stored(wordTimes, for: transcribedText, corrected: normalizedTranscribedText)
+        }
         if !shouldPersistOutputs {
             DebugLogger.shared.info(
                 "Sandbox route active: suppressing clipboard/history/external typing side effects",
@@ -3728,7 +3744,7 @@ struct ContentView: View {
                 dictionaryReplacements: dictionaryReplacementTrace?.replacements ?? []
             )
             privateOutput.saveAudio(
-                audioSnapshot,
+                savedAudio,
                 timestamp: historyTimestamp,
                 model: transcriptionModelInfo.model
             )
@@ -5737,6 +5753,13 @@ struct ContentView: View {
     private func cancelDictationCleanup(_ lifecycleID: UInt64) {
         self.cleanupCancelledLifecycleID = lifecycleID
         self.cancelOutputAI?()
+    }
+
+    /// Like Escape: the recognized text and the sound go to History, and nothing is typed while the app closes.
+    private func finishStoppedDictationForQuit() {
+        guard let lifecycleID = self.processingDictationLifecycleID else { return }
+        self.cancelledOutputLifecycleID = lifecycleID
+        self.cancelDictationCleanup(lifecycleID)
     }
 
     private func handleCancelShortcutResult() -> GlobalHotkeyManager.CancelHandlingResult {

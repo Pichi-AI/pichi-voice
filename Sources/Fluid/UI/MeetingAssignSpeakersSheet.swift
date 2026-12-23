@@ -157,7 +157,7 @@ struct MeetingAssignSpeakersSheet: View {
             .padding(self.theme.metrics.spacing.lg)
         }
         .frame(minWidth: 480, idealWidth: 560, maxWidth: 560)
-        .frame(minHeight: 420, idealHeight: 560)
+        .pichiSheetHeight(min: 420, ideal: 560)
         .background(self.theme.palette.windowBackground)
         .appTheme(self.theme)
         .tint(self.theme.palette.accent)

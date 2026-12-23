@@ -25,13 +25,18 @@ nonisolated struct CMTime: Sendable {
     static var loaded: [AVURLAsset] = []
     enum Failure: Error { case synthetic }
 }
+nonisolated let AVURLAssetPreferPreciseDurationAndTimingKey = "precise"
 nonisolated final class AVURLAsset: @unchecked Sendable {
     enum Property { case isPlayable, duration }
     let url: URL
     private let lock = NSLock()
     private var cancellations = 0
     var cancellationCount: Int { lock.lock(); defer { lock.unlock() }; return cancellations }
-    init(url: URL) { self.url = url }
+    let isPrecise: Bool
+    init(url: URL, options: [String: Any]? = nil) {
+        self.url = url
+        self.isPrecise = options?[AVURLAssetPreferPreciseDurationAndTimingKey] as? Bool == true
+    }
     func cancelLoading() { lock.lock(); cancellations += 1; lock.unlock() }
     @MainActor func load(_: Property, _: Property) async throws -> (Bool, CMTime) {
         HistoryInlineAssetScenario.loaded.append(self)
@@ -52,13 +57,15 @@ nonisolated final class AVURLAsset: @unchecked Sendable {
     private(set) var playCount = 0
     private(set) var pauseCount = 0
     private(set) var seekCount = 0
+    private(set) var lastSeek: Double?
     private(set) var observerRemovals = 0
     private(set) var itemRetirements = 0
     var observer: (@Sendable (CMTime) -> Void)?
     init(playerItem: AVPlayerItem) { currentItem = playerItem; Self.created.append(self) }
     func play() { playCount += 1 }
     func pause() { pauseCount += 1 }
-    func seek(to _: CMTime) { seekCount += 1 }
+    func seek(to time: CMTime) { seekCount += 1; lastSeek = time.seconds }
+    func seek(to time: CMTime, toleranceBefore _: CMTime, toleranceAfter _: CMTime) { seek(to: time) }
     func replaceCurrentItem(with item: AVPlayerItem?) {
         currentItem = item
         if item == nil { itemRetirements += 1 }
@@ -214,6 +221,8 @@ nonisolated final class AVURLAsset: @unchecked Sendable {
         expect(reopenedPlayer.currentItem == nil && reopen.errorMessage == nil, "Disappearance retires item and private error")
         try await reopen.prepareForPrivateProfileTransition()
 
+        try await Self.testPlayingFromAWord(entry)
+
         profiles.select("synthetic-same-id")
         let staleGeneration = HistoryInlineAudioPlayback()
         PrivateProfileStorage.current = .init(id: "synthetic-same-id", generation: UUID())
@@ -227,5 +236,55 @@ nonisolated final class AVURLAsset: @unchecked Sendable {
         profiles.conceal()
         try await profiles.prepareRegistered()
         print("History inline audio: \(checks) synthetic assertions passed; no actual AVFoundation playback, audio, profile, device or UI.")
+    }
+
+    /// A click on a word of the text plays from it: at once, or as soon as the recording is there.
+    @MainActor static func testPlayingFromAWord(_ entry: TranscriptionHistoryEntry) async throws {
+        PrivateProfileService.shared.select("synthetic-word")
+        let owner = HistoryInlineAudioPlayback()
+        owner.play(from: 4, isApproximate: true)
+        expect(!owner.setPaused(true) && !owner.setPaused(false) && !owner.isApproximate, "Without a recording there is nothing to play")
+        owner.start(entry: entry)
+        owner.play(from: 12, isApproximate: false)
+        owner.play(from: 30, isApproximate: true)
+        await until { owner.hasPlayer }
+        let player = AVPlayer.created.last!
+        expect(player.seekCount == 1 && player.lastSeek == 30 && owner.elapsed == 30, "The last word clicked while it loads is the place")
+        expect(owner.isPlaying && player.playCount == 1 && owner.isApproximate, "It plays, and says that the place is near the word")
+        owner.play(from: 12, isApproximate: false)
+        expect(player.lastSeek == 12 && owner.elapsed == 12 && !owner.isApproximate, "Another word needs no loading")
+        owner.play(from: .nan, isApproximate: false); owner.play(from: 600, isApproximate: true)
+        expect(player.seekCount == 3 && owner.elapsed == 60, "Places outside the recording end with it")
+        owner.setPosition(20)
+        expect(!owner.isApproximate, "A place chosen on the slider is exact")
+        expect(!owner.setPaused(false) && owner.setPaused(true) && !owner.isPlaying && !owner.setPaused(true), "Pausing says whether it did")
+        expect(owner.setPaused(false) && owner.isPlaying && owner.elapsed == 20, "It goes on where it was paused")
+        owner.didReachEnd(player.currentItem)
+        expect(!owner.setPaused(false) && !owner.isPlaying, "Nothing goes on after the end")
+        owner.play(from: 3, isApproximate: false)
+        expect(owner.isPlaying && owner.elapsed == 3, "A word plays after the end as well")
+        owner.stop()
+        expect(!owner.isApproximate && !owner.setPaused(false), "A closed player holds nothing")
+
+        // A reader begins to type while the recording still loads.
+        owner.start(entry: entry)
+        owner.play(from: 7, isApproximate: false)
+        expect(owner.setPaused(true) && !owner.setPaused(true), "It waits instead of playing into the typing")
+        await until { owner.hasPlayer }
+        let waiting = AVPlayer.created.last!
+        expect(waiting !== player && waiting.playCount == 0 && !owner.isPlaying && owner.elapsed == 7, "It stands at the word")
+        expect(owner.setPaused(false) && owner.isPlaying && waiting.playCount == 1 && waiting.seekCount == 1, "The button plays from the word")
+        owner.didFail(waiting.currentItem)
+        expect(!owner.setPaused(false) && !owner.setPaused(true), "A broken recording neither pauses nor goes on")
+        let file = URL(fileURLWithPath: "/synthetic-inline-audio/any-other.mp3")
+        owner.start { file }
+        await until { owner.hasPlayer }
+        expect(owner.isPlaying && owner.elapsed == 0 && owner.errorMessage == nil, "Another recording begins at its beginning")
+        expect(HistoryInlineAssetScenario.loaded.last?.url == file && HistoryInlineAssetScenario.loaded.last?.isPrecise == true,
+            "It is the file that was asked for, and its seconds are exact")
+        owner.start { nil }
+        await until { owner.errorMessage != nil }
+        expect(!owner.hasPlayer && !owner.isPlaying, "A file that is gone is named instead of played")
+        try await owner.prepareForPrivateProfileTransition()
     }
 }

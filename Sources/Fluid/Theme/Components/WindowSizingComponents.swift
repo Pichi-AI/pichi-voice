@@ -10,6 +10,12 @@ struct FluidWindowSizing: Equatable {
         NSSize(width: self.minWidth, height: self.minHeight)
     }
 
+    /// A screen smaller than the layout's minimum gets a window that fits it; its pages scale and scroll.
+    func minSize(fitting room: NSSize?) -> NSSize {
+        NSSize(width: min(self.minWidth, room?.width ?? self.minWidth),
+               height: min(self.minHeight, room?.height ?? self.minHeight))
+    }
+
     static func minimum(width: CGFloat, height: CGFloat) -> FluidWindowSizing {
         FluidWindowSizing(minWidth: width, minHeight: height)
     }
@@ -31,7 +37,9 @@ private struct FluidWindowSizingBridge: NSViewRepresentable {
     let sizing: FluidWindowSizing
 
     func makeNSView(context _: Context) -> NSView {
-        FluidWindowSizingNSView(sizing: self.sizing)
+        let view = FluidWindowSizingNSView(sizing: self.sizing)
+        view.visibleFrame = { $0.screen?.visibleFrame }
+        return view
     }
 
     func updateNSView(_ nsView: NSView, context _: Context) {
@@ -52,6 +60,8 @@ final class FluidWindowSizingNSView: NSView {
     private var windowObservers: [NSObjectProtocol] = []
     private var isApplyingSizing = false
     private var isSizingScheduled = false
+    /// The part of the window's screen that the menu bar and the Dock leave free. Without it every window keeps the minimum.
+    var visibleFrame: (NSWindow) -> NSRect? = { _ in nil }
 
     init(sizing: FluidWindowSizing) {
         self.sizing = sizing
@@ -80,7 +90,8 @@ final class FluidWindowSizingNSView: NSView {
         self.observedWindow = self.window
 
         guard let window else { return }
-        self.windowObservers = [NSWindow.didResizeNotification, NSWindow.didExitFullScreenNotification].map { name in
+        self.windowObservers = [NSWindow.didResizeNotification, NSWindow.didExitFullScreenNotification,
+                                NSWindow.didChangeScreenNotification].map { name in
             NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                 self?.scheduleSizing()
             }
@@ -112,21 +123,30 @@ final class FluidWindowSizingNSView: NSView {
         self.isApplyingSizing = true
         defer { self.isApplyingSizing = false }
 
-        let minSize = self.sizing.minSize
+        let visible = self.visibleFrame(window)
+        let minSize = self.sizing.minSize(fitting: visible?.size)
         if window.minSize != minSize { window.minSize = minSize }
         let maximumSize = self.sizing.maximumSize ?? NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         if window.maxSize != maximumSize { window.maxSize = maximumSize }
 
         let frame = window.frame
-        let targetWidth = min(max(frame.width, minSize.width), maximumSize.width)
-        let targetHeight = min(max(frame.height, minSize.height), maximumSize.height)
+        var targetWidth = min(max(frame.width, minSize.width), maximumSize.width)
+        var targetHeight = min(max(frame.height, minSize.height), maximumSize.height)
+        // Only a minimum the screen cannot hold shrinks a window: one stretched across displays stays.
+        if let visible, self.sizing.minWidth > visible.width { targetWidth = min(targetWidth, visible.width) }
+        if let visible, self.sizing.minHeight > visible.height { targetHeight = min(targetHeight, visible.height) }
         guard frame.width != targetWidth || frame.height != targetHeight else { return }
-        let targetFrame = NSRect(
+        var targetFrame = NSRect(
             x: frame.midX - targetWidth / 2,
             y: frame.midY - targetHeight / 2,
             width: targetWidth,
             height: targetHeight
         )
+        // Growing a window that sits at a screen edge must not push it off that screen.
+        if let visible {
+            targetFrame.origin.x = max(visible.minX, min(targetFrame.origin.x, visible.maxX - targetWidth))
+            targetFrame.origin.y = max(visible.minY, min(targetFrame.origin.y, visible.maxY - targetHeight))
+        }
         window.setFrame(targetFrame, display: true, animate: false)
     }
 }

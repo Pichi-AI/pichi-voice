@@ -25,6 +25,14 @@ final class FileTranscriptionPrivateProjection: ObservableObject, PrivateProfile
     @Published var filteredEntries: [FileTranscriptionEntry] = []
     // Only an explicit global-search reveal may move the library viewport.
     @Published var pendingRevealID: UUID?
+    let playback = HistoryInlineAudioPlayback()
+    /// The transcript whose player is open. Whatever closes the player ends its sound at once.
+    @Published var audioEntryID: UUID? {
+        didSet { if self.audioEntryID == nil { self.playback.stop() } }
+    }
+    /// True while the file of the open transcript is found, wherever its owner has moved it since.
+    @Published private(set) var canPlaySource = false
+    private var source: (entryID: UUID, bookmark: Data)?
     private let profile = PrivateProfileStorage.current
     private let revision = PrivateProfileService.shared.projectionRevision
     private let sourceRevision = PrivateProfileService.shared.sourceRevision
@@ -53,6 +61,34 @@ final class FileTranscriptionPrivateProjection: ObservableObject, PrivateProfile
             await operation()
             self.uiTasks[id] = nil
         }
+    }
+
+    /// Looks for the file of the transcript that is open now. Another one closes the player.
+    func findSource(of entry: FileTranscriptionEntry?) {
+        self.audioEntryID = nil
+        self.canPlaySource = false
+        self.source = entry.flatMap { entry in entry.sourceBookmark.map { (entry.id, $0) } }
+        guard let source = self.source else { return }
+        self.performUIWork {
+            let isFound = await Task.detached(priority: .userInitiated) { Self.file(from: source.bookmark) != nil }.value
+            if self.isCurrent, self.source?.entryID == source.entryID { self.canPlaySource = isFound }
+        }
+    }
+
+    func openSource() {
+        guard self.isCurrent, let source = self.source else { return }
+        self.playback.start { Self.file(from: source.bookmark) }
+        self.audioEntryID = source.entryID
+    }
+
+    /// Nil when the file is gone, or when another one has taken its name: the times of the words mean nothing there.
+    private nonisolated static func file(from bookmark: Data) -> URL? {
+        var isStale = false
+        guard let file = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
+                                  relativeTo: nil, bookmarkDataIsStale: &isStale),
+              let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              size == URL.resourceValues(forKeys: [.fileSizeKey], fromBookmarkData: bookmark)?.fileSize else { return nil }
+        return file
     }
 
     func performTranscription(_ operation: @escaping @MainActor () async -> Void) {
@@ -84,6 +120,7 @@ final class FileTranscriptionPrivateProjection: ObservableObject, PrivateProfile
         self.rowMetadata = [:]
         self.filteredEntries = []
         self.pendingRevealID = nil
+        self.findSource(of: nil)
         if clearsCurrentReveal { self.clearReveal() }
     }
 

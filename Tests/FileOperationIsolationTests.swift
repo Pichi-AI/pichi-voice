@@ -60,6 +60,7 @@ import Foundation
         try await admittedProviderLifetime(holdPreparation: false)
         try await frozenConfiguration(speaker: false)
         try await frozenConfiguration(speaker: true)
+        try await wordTimes()
         try await canceledBeforeInference()
         try await pendingHistory(clear: false)
         try await pendingHistory(clear: true)
@@ -137,6 +138,29 @@ import Foundation
         } else { expect(saved.isEmpty, "Incomplete, failed or foreign output never commits") }
         expect(service.result == nil && service.error == nil, "Retired service never revives when A is selected again")
         try await history.prepareForProfileTransition()
+    }
+
+    /// Whichever way a file is recognized, its words are placed from the beginning of the file, and the entry finds it again.
+    static func wordTimes() async throws {
+        PrivateProfileStorage.select(try account("times"))
+        defer { SettingsStore.shared.fileTranscriptionSpeakerLabelsEnabled = false }
+        for (path, expected) in [("native", ["25 - -"]), ("chunk", ["25 - - 120000 - -"]), ("speaker", ["25 - -", "125 - -"])] {
+            SettingsStore.shared.fileTranscriptionSpeakerLabelsEnabled = path == "speaker"
+            let history = try store(PrivateProfileStorage.current)
+            let service = FileTranscriptionService(asrService: ASRService(provider: SyntheticFileProvider("A", native: path == "native")),
+                                                   historyStore: history)
+            let url = input(path, frames: path == "chunk" ? 20 * 60 * 16_000 + 16_000 : 32_000, turns: path == "speaker" ? 2 : 1)
+            try Data().write(to: url)
+            let result = try await service.transcribeFile(url)
+            expect(result.wordTimes == expected, "\(path): \(result.wordTimes)")
+            guard let entry = history.entries.first(where: { $0.id == result.id }) else { preconditionFailure("\(path) reaches the history") }
+            expect(entry.wordTimes == expected && entry.sourceBookmark != nil, "The entry keeps the times and finds its file")
+            if path == "speaker" {
+                let place = entry.times(ofSegment: entry.speakerSegments[1].id).place(of: NSRange(location: 0, length: 1))
+                expect(place?.isExact == true && abs((place?.seconds ?? 0) - 1.05) < 0.001, "Each part has its own times: \(String(describing: place))")
+            }
+            try await history.prepareForProfileTransition()
+        }
     }
 
     static func visibleCancellation() async throws {

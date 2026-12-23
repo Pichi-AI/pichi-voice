@@ -1353,6 +1353,8 @@ final class ASRService: ObservableObject {
             await self.finishDictationModelsAfterMeetingCapture(lease)
         }
 
+        // Pichi: `exit` aborts while a GGUF model is loaded, so it goes even if somebody still holds the provider.
+        await self.whisperProvider?.releaseResidency()
         self.fluidAudioProvider = nil
         self.parakeetRealtimeProvider = nil
         self.externalCoreMLProvider = nil
@@ -4448,6 +4450,7 @@ final class ASRService: ObservableObject {
                     channels: 1
                 )
             }
+            self.lastCompletedAudioSnapshot?.wordTimes = TranscriptWordTimes.stored(for: outputText, heard: result.heard())
 
             if !isolatedDictionaryCapture, capturedPCM.count <= 16_000 * 120,
                self.admittedTranscription.map({ PrivateProfileStorage.isReadable($0.profile) }) != false {

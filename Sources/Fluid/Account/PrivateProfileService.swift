@@ -12,6 +12,12 @@ import Foundation
     func saveBeforePrivateProfileTransition() async
 }
 
+/// A participant whose work reaches outside the process: a running command, or a folder with copies of private sound.
+/// Everything else ends with the process, so a quit asks only these. They cancel that work and wait until it is gone.
+@MainActor protocol PrivateProfileOutsideWork: PrivateProfileTransitionParticipant {
+    func endOutsideWork() async
+}
+
 /// N1's single composition-owned local-data participant. This service stores no auth credentials.
 @MainActor final class PrivateProfileService: ObservableObject, AccountSessionLifecycle {
     static let shared = PrivateProfileService()
@@ -22,6 +28,7 @@ import Foundation
     @Published private(set) var isPrivateDataVisible = true
     private var installed = false
     private var isTerminating = false
+    private var endsWithProcess = false
     private var isBusy: @MainActor () -> Bool = { true }
     private var capturing: @MainActor () -> Bool = { false }
     private var yieldOptionalWork: (@MainActor () async -> Void)?
@@ -30,7 +37,7 @@ import Foundation
     private var activateSources: @MainActor (PrivateProfileSnapshot) async throws -> Void = { _ in }
     private var didCommitSources: @MainActor (PrivateProfileSnapshot) -> Void = { _ in }
     private var pendingWrites: [UUID: Task<Void, Never>] = [:]
-    private var captureStopHandler: (id: UUID, stop: @MainActor () async -> Void)?
+    private var captureStopHandler: (id: UUID, stop: @MainActor () async -> Void, onQuit: (@MainActor () -> Void)?)?
     private struct WeakParticipant { weak var value: (any PrivateProfileTransitionParticipant)? }
     private var participants: [WeakParticipant] = []
 
@@ -61,8 +68,10 @@ import Foundation
                    activate: @escaping @MainActor (PrivateProfileSnapshot) async throws -> Void,
                    conceal: @escaping @MainActor () async throws -> Void = {},
                    didCommit: @escaping @MainActor (PrivateProfileSnapshot) -> Void = { _ in },
-                   yieldOptionalWork: (@MainActor () async -> Void)? = nil) throws {
+                   yieldOptionalWork: (@MainActor () async -> Void)? = nil,
+                   endsWithProcess: Bool = false) throws {
         guard !installed else { throw AccountError.busy }
+        self.endsWithProcess = endsWithProcess
         self.isBusy = isBusy; self.capturing = isCapturing; self.prepareSources = prepare; self.activateSources = activate
         self.concealSources = conceal
         self.didCommitSources = didCommit
@@ -79,9 +88,10 @@ import Foundation
     func retainPrivateWrite(_ task: Task<Void, Never>, id: UUID) { pendingWrites[id] = task }
     func finishPrivateWrite(id: UUID) { pendingWrites.removeValue(forKey: id) }
     @discardableResult
-    func installCaptureStopHandler(id: UUID, stop: @escaping @MainActor () async -> Void) -> Bool {
+    func installCaptureStopHandler(id: UUID, stop: @escaping @MainActor () async -> Void,
+                                   onQuit: (@MainActor () -> Void)? = nil) -> Bool {
         guard captureStopHandler == nil || captureStopHandler?.id == id else { return false }
-        captureStopHandler = (id, stop)
+        captureStopHandler = (id, stop, onQuit)
         return true
     }
     func clearCaptureStopHandler(id: UUID) {
@@ -90,6 +100,8 @@ import Foundation
     var hasRetainedCaptureStopHandler: Bool { captureStopHandler != nil }
     var captureStopHandlerID: UUID? { captureStopHandler?.id }
     func requestCaptureStop() async { await captureStopHandler?.stop() }
+    /// The recording has ended and its text is on the way. The quit does not wait for an answer from the AI.
+    func finishStoppedCaptureForQuit() { captureStopHandler?.onQuit?() }
     func requestCaptureStop(id: UUID) async {
         guard let handler = captureStopHandler, handler.id == id else { return }
         await handler.stop()
@@ -109,6 +121,7 @@ import Foundation
 
     func transition(from: AccountContext?, to: AccountContext?, generation: UUID) async throws {
         guard installed, !isTransitioning else { throw AccountError.busy }
+        if isTerminating, endsWithProcess, to == nil { return await closeForQuit(generation: generation) }
         if let yieldOptionalWork {
             // Background readiness that nobody asked for ends here instead of refusing the change.
             isTransitioning = true
@@ -170,6 +183,23 @@ import Foundation
             if !keepsGuestAccessMarker { try? PrivateProfileStorage.persistAccessMarker(PrivateProfileStorage.current) }
             throw error
         }
+    }
+
+    /// No profile follows a quit, so its readers end with the process instead of being joined one by one.
+    /// Only what writes is finished, and the profile stays readable in memory: a concealed one has no log.
+    private func closeForQuit(generation: UUID) async {
+        isTransitioning = true
+        await saveBeforeAdmissionCloses()
+        PrivateProfileStorage.closeAdmission()
+        try? persistHiddenMarker(generation: generation)
+        await joinPrivateWrites()
+    }
+
+    /// Side by side, so an owner that does not answer keeps no other from cleaning up.
+    func endOutsideWorkBeforeQuit() async {
+        let owners = participants.compactMap { $0.value as? any PrivateProfileOutsideWork }
+        let ending = owners.map { owner in Task { await owner.endOutsideWork() } }
+        for task in ending { await task.value }
     }
 
     /// Edits typed just before the switch belong to the outgoing profile. A cleanup retry after a

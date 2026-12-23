@@ -22,28 +22,39 @@ enum PichiHostedAccessibility {
 /// Reached through the informal NSAccessibility methods, as assistive apps do.
 @MainActor
 enum AccessibilityTree {
-    static func element(_ identifier: String, under root: NSObject) -> NSObject? {
+    static func element(_ identifier: String, under root: NSObject) -> NSObject? { self.element("accessibilityIdentifier", identifier, under: root) }
+
+    /// A button by what a person hears of it.
+    static func element(labeled label: String, under root: NSObject) -> NSObject? { self.element("accessibilityLabel", label, under: root) }
+
+    private static func element(_ name: String, _ value: String, under root: NSObject) -> NSObject? {
         var pending: [NSObject] = [root]
         var visited = 0
         while let node = pending.popLast(), visited < 10_000 {
             visited += 1
-            if self.string(node, "accessibilityIdentifier") == identifier { return node }
+            if self.string(node, name) == value { return node }
             pending.append(contentsOf: self.children(of: node))
         }
         return nil
     }
 
-    /// The labels and values under a hosted view: what a person hears of the page.
+    /// The labels and values under a hosted view: what a person hears of the page. A slider says its value in words of its own.
     static func texts(under root: NSObject) -> [String] {
         var found: [String] = []
         var pending: [NSObject] = [root]
         var visited = 0
         while let node = pending.popLast(), visited < 10_000 {
             visited += 1
-            found += ["accessibilityLabel", "accessibilityValue"].compactMap { self.string(node, $0) }
+            found += ["accessibilityLabel", "accessibilityValue", "accessibilityValueDescription"].compactMap { self.string(node, $0) }
             pending.append(contentsOf: self.children(of: node))
         }
         return found
+    }
+
+    /// Where the element is on screen.
+    static func frame(of element: NSObject) -> NSRect {
+        guard element.responds(to: NSSelectorFromString("accessibilityFrame")) else { return .zero }
+        return (element.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue ?? .zero
     }
 
     static func press(_ element: NSObject) {

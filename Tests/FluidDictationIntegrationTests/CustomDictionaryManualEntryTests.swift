@@ -857,6 +857,7 @@ final class CustomDictionaryManualEntryTests: XCTestCase {
         XCTAssertEqual(defaultOn.words.map(\.end), baseline.words.map(\.end))
         let final = try await provider.transcribeFinal(samples)
         XCTAssertEqual(final.text, baseline.result.text)
+        XCTAssertEqual(final.wordTimings.map(\.text), baseline.words.map(\.text), "A dictation keeps the times of its words")
     }
 
     func testTrainingTranscribesSpellingsAcrossPronunciationToggle() async throws {
