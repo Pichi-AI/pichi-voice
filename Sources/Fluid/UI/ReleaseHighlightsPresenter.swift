@@ -72,7 +72,6 @@ struct ReleaseHighlightsPresenter: ViewModifier {
                 self.host.window = window
                 self.presentIfNeeded()
             })
-            .pichiMeasuresRoom(self.$room)
             .sheet(isPresented: self.$isPresented, onDismiss: self.didDismiss) {
                 if let highlights {
                     ReleaseHighlightsView(canExplore: self.canExplore, content: highlights, limit: self.room, onClose: self.close)
@@ -122,6 +121,8 @@ struct ReleaseHighlightsPresenter: ViewModifier {
         case let .notes(session):
             self.session = session
             self.pendingDestination = nil
+            // What the title bar and the toolbar leave of the window: a sheet hangs below them.
+            self.room = window.contentLayoutRect.size
             self.isPresented = true
         case .history:
             self.onExplore(.history)

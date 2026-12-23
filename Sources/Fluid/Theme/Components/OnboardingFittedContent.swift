@@ -31,6 +31,8 @@ struct OnboardingFittedContent<Content: View>: View {
                           height: max(geometry.size.height, self.measuredHeight * scale))
             }
             .scrollBounceBehavior(.basedOnSize)
+            // A page that fits keeps the glows that reach past it, as before.
+            .scrollClipDisabled(self.measuredHeight * scale <= geometry.size.height + 0.5)
             #else
             self.page(scale: scale, width: geometry.size.width, height: geometry.size.height)
             #endif

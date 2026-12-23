@@ -1,6 +1,7 @@
 import CryptoKit
 @testable import FluidVoice_Debug
 import Foundation
+import PichiTextPrivacy
 import XCTest
 
 /// Where the app keeps model files the user's disk may hold links and another letter case above the
@@ -116,6 +117,23 @@ final class PichiModelFolderLinkTests: XCTestCase {
             XCTAssertEqual(error.link.lastPathComponent, model.lastPathComponent)
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath: self.url("foreign").path))
+    }
+
+    func testPrivacyModelContentIsCheckedThroughALinkAboveItsFolderButNotThroughALinkedFolder() throws {
+        try self.makeFolder("OtherDisk/TextPrivacy/model")
+        try self.makeLink("TextPrivacy", to: "OtherDisk/TextPrivacy")
+        let descriptor = PIIModelDescriptor.russianA1
+        let artifact = descriptor.artifacts[0].filename
+        let model = self.url("TextPrivacy/model")
+        try Data("short".utf8).write(to: model.appendingPathComponent(artifact))
+        // The folder is accepted, so the check reaches the files and finds this one wrong.
+        XCTAssertThrowsError(try descriptor.verify(in: model)) {
+            XCTAssertEqual($0 as? TextPrivacyError, .checksumMismatch(artifact))
+        }
+        try self.makeLink("alias", to: "OtherDisk/TextPrivacy/model")
+        XCTAssertThrowsError(try descriptor.verify(in: self.url("alias"))) {
+            XCTAssertEqual($0 as? TextPrivacyError, .incompatibleModel)
+        }
     }
 
     private func assertInstallsAndCanBeDeleted(appFolder: String, file: StaticString = #filePath, line: UInt = #line) async throws {

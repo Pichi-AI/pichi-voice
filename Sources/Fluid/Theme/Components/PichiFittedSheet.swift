@@ -53,16 +53,6 @@ struct PichiScrollIfNeeded<Content: View>: View {
     }
 }
 
-extension View {
-    /// Keeps `room` at the size a sheet over this view can have without leaving it.
-    func pichiMeasuresRoom(_ room: Binding<CGSize?>) -> some View {
-        self.onGeometryChange(for: CGSize.self) { proxy in
-            CGSize(width: proxy.size.width - proxy.safeAreaInsets.leading - proxy.safeAreaInsets.trailing,
-                   height: proxy.size.height - proxy.safeAreaInsets.top - proxy.safeAreaInsets.bottom)
-        } action: { room.wrappedValue = $0 }
-    }
-}
-
 /// The room a sheet can have on the screen under a window's title bar: what the menu bar and the Dock
 /// leave free. A test puts a small screen here.
 private struct PichiSheetRoomKey: EnvironmentKey {
@@ -115,4 +105,3 @@ extension View {
         self.modifier(PichiSheetHeight(minimum: minimum, ideal: ideal, maximum: maximum))
     }
 }
-

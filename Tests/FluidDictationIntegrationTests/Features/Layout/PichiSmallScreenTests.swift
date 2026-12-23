@@ -31,7 +31,7 @@ final class PichiSmallScreenTests: XCTestCase {
         }
     }
 
-    /// The default window is 1000 x 700, about 672 points under its title bar.
+    /// The default window is 1000 x 700, about 648 points under its title bar and toolbar.
     func testWhatsNewKeepsItsSizeWhereThereIsRoom() throws {
         let content = try XCTUnwrap(ReleaseHighlightsContent.current)
         for language in ["en", "ru"] {
@@ -42,7 +42,7 @@ final class PichiSmallScreenTests: XCTestCase {
             let natural = size(nil)
             XCTAssertEqual(natural.width, 800)
             XCTAssertEqual(size(CGSize(width: 1440, height: 860)), natural, language)
-            XCTAssertEqual(size(CGSize(width: 1000, height: 672)), natural, language)
+            XCTAssertEqual(size(CGSize(width: 1000, height: 648)), natural, language)
         }
     }
 
