@@ -15,6 +15,54 @@ final class PichiPublicationConsentXCTests: XCTestCase {
         return root.appendingPathComponent("PichiAccountSyncV1", isDirectory: true)
     }()
 
+    /// Where a disclosure is required, only an agreement to it permits publication. The macOS
+    /// store has no such requirement and keeps reading the same record as before.
+    func testSharingDisclosureGatesTheStoredSetting() async throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent("pichi-disclosure-xctest-\(UUID().uuidString)", isDirectory: true).resolvingSymlinksInPath()
+        try manager.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        addTeardownBlock { try? manager.removeItem(at: root) }
+        let configuration = AccountConfiguration(issuer: URL(string: "https://identity.example/realms/pichi")!,
+            apiBaseURL: URL(string: "https://api.example")!, clientID: "synthetic-native", apiAudience: "synthetic-api",
+            bundleIdentifier: "ai.synthetic.voice")
+        let context = AccountContext(identity: .init(issuer: configuration.issuer.absoluteString, subject: "synthetic-A",
+            internalUserID: "user-A"), organizationID: "organization-A", workspaceID: "workspace-A", generation: UUID())
+        let ungated = PichiPublicationConsentStore(directory: root, configuration: configuration)
+        let gated = PichiPublicationConsentStore(directory: root, destination: .oidc(configuration), requiredDisclosureVersion: 2)
+        func state(_ store: PichiPublicationConsentStore) async throws -> [Bool] {
+            let enabled = try await store.automaticPublicationEnabled(for: context)
+            let review = try await store.awaitsDisclosureReview(for: context)
+            return [enabled, review]
+        }
+        var observed = try await state(gated)
+        XCTAssertEqual(observed, [false, false], "A new account has nothing to review")
+
+        try await ungated.setCloudSyncEnabled(true, for: context)
+        observed = try await state(ungated)
+        XCTAssertEqual(observed, [true, false])
+        observed = try await state(gated)
+        XCTAssertEqual(observed, [false, true], "A setting without a recorded agreement does not permit sending")
+
+        for version in [nil, 1] {
+            do {
+                try await gated.setCloudSyncEnabled(true, for: context, acceptedDisclosure: version)
+                XCTFail("An older or missing agreement must be refused")
+            } catch let error as PichiPublicationConsentFailure { XCTAssertEqual(error, .disclosureRequired) }
+        }
+        try await gated.setCloudSyncEnabled(true, for: context, acceptedDisclosure: 2)
+        try await gated.setDeliveryPaused(false, for: context)
+        try await gated.setDeleteLocalAfterAcceptance(true, for: context)
+        observed = try await state(PichiPublicationConsentStore(directory: root, destination: .oidc(configuration), requiredDisclosureVersion: 2))
+        XCTAssertEqual(observed, [true, false], "The agreement survives a restart and unrelated choices")
+        observed = try await state(PichiPublicationConsentStore(directory: root, destination: .oidc(configuration), requiredDisclosureVersion: 3))
+        XCTAssertEqual(observed, [false, true], "A newer disclosure must be reviewed again")
+
+        try await gated.setCloudSyncEnabled(false, for: context)
+        try await gated.setAutomaticPublicationEnabled(true, for: context)
+        observed = try await state(gated)
+        XCTAssertEqual(observed, [false, true], "Turning sending off withdraws the earlier agreement")
+    }
+
     func testConsentStoreAndPublicationWire() async throws {
         continueAfterFailure = false
         let manager = FileManager.default

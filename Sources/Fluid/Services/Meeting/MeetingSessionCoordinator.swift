@@ -586,17 +586,17 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// True when no capture/stop/interruption/termination/retry activity is in flight and the
     /// session isn't mid-transition — safe for the UI to offer delete/retry/record-again actions.
     var isQuiescent: Bool {
-        guard !self.hasBlockingActivityTask,
-              !self.isRecording,
-              !self.isProcessing,
-              !self.isDeleting,
-              !self.isMutatingSession
-        else { return false }
+        !self.ownsRecordingWork && !self.isDeleting && !self.isMutatingSession
+    }
+
+    /// Pichi: a recording being made, stopped or transcribed. A quit finishes it in full, however long that takes.
+    var ownsRecordingWork: Bool {
+        guard !self.hasBlockingActivityTask, !self.isRecording, !self.isProcessing else { return true }
         switch self.state {
         case .preparing, .stopping:
-            return false
-        default:
             return true
+        default:
+            return false
         }
     }
 
@@ -2443,6 +2443,12 @@ final class MeetingSessionCoordinator: ObservableObject {
             return
         }
         self.isReadingRetentionSessions = true
+        // Every way out of the sweep must let go of a profile change that waits for it.
+        defer {
+            let waiters = self.retentionReadWaiters
+            self.retentionReadWaiters.removeAll()
+            for waiter in waiters { waiter.resume() }
+        }
         // A queued tail save landing after this read would hide a newly eligible session.
         await self.flushQueuedPersistence()
 
@@ -2501,7 +2507,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         // A queued tail save landing after our deletes would resurrect the audio manifest.
         await self.flushQueuedPersistence()
 
-        for (id, ownership, leftover) in leftovers where self.isSafeToSweep(sessionID: id) {
+        // A quit waits for the gate. What is left is swept at the next launch.
+        for (id, ownership, leftover) in leftovers where self.terminationTask == nil && self.isSafeToSweep(sessionID: id) {
             switch leftover {
             case let .workingState(directory): try? MeetingRetainedProcessingCheckpoint.remove(in: directory)
             case .audioFiles:
@@ -2511,7 +2518,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
 
         var deletedAudio = false
-        for id in expiredIDs {
+        for id in expiredIDs where self.terminationTask == nil {
             guard self.isSafeToSweep(sessionID: id) else {
                 // Contended, not expired: retry soon.
                 nextDeadline = min(nextDeadline ?? .distantFuture, Date().addingTimeInterval(60))
@@ -2548,9 +2555,6 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// A request that arrived while manifests were being read runs once this read is finished.
     private func finishRetentionRead() {
         self.isReadingRetentionSessions = false
-        let waiters = self.retentionReadWaiters
-        self.retentionReadWaiters.removeAll()
-        for waiter in waiters { waiter.resume() }
         guard self.sweepPending, !self.isMutatingSession else { return }
         self.sweepPending = false
         guard self.terminationTask == nil else { return }
@@ -2908,15 +2912,21 @@ final class MeetingSessionCoordinator: ObservableObject {
             await terminationTask.value
             return
         }
+        // Pichi: read before the task exists, which itself counts as such work.
+        let hasRecordingWork = self.ownsRecordingWork
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.performShutdownForTermination()
+            await self.performShutdownForTermination(hasRecordingWork: hasRecordingWork)
         }
         self.terminationTask = task
         await task.value
     }
 
-    private func performShutdownForTermination() async {
+    private func performShutdownForTermination(hasRecordingWork: Bool) async {
+        // Pichi: without a recording this is a quit step of 3 s, so queued edits are saved before anything that waits.
+        // A recording is stopped first: a slow save must not keep the microphone open.
+        let mutationDeadline = ContinuousClock.now + .seconds(hasRecordingWork ? 5 : 2)
+        if !hasRecordingWork { await self.flushQueuedPersistence() }
         self.locationTask?.cancel()
         await self.locationTask?.value
         self.locationTask = nil
@@ -2924,8 +2934,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         // post-await ownership checks will then release any acquired lease and abort.
         self.startReservation = nil
         // Bounded: termination must never hang on a stuck mutation save.
-        for _ in 0..<100 {
-            guard self.isMutatingSession else { break }
+        // Pichi: by the clock, because a sleep takes far longer on a busy Mac.
+        while self.isMutatingSession, ContinuousClock.now < mutationDeadline {
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
         self.resumeTask?.cancel()

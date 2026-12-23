@@ -65862,6 +65862,227 @@
         }
       }
     },
+    "cloud.sharing.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send new transcripts to Pichi?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отправлять новые расшифровки в Pichi?"
+          }
+        }
+      }
+    },
+    "cloud.sharing.intro": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording and speech recognition happen on this device. Your recordings and transcripts are not sent to Pichi unless you agree."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись и распознавание речи происходят на этом устройстве. Без вашего согласия записи и расшифровки в Pichi не отправляются."
+          }
+        }
+      }
+    },
+    "cloud.sharing.sent.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What is sent"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Что отправляется"
+          }
+        }
+      }
+    },
+    "cloud.sharing.sent.body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For each new recording: the transcript after automatic removal of sensitive details, the title, participant names, date, duration and language. Automatic removal can miss something. Audio, your voice profile and location are not sent."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для каждой новой записи: расшифровка после автоматического скрытия чувствительных данных, название, имена участников, дата, длительность и язык. Автоматическое скрытие может что-то пропустить. Аудио, голосовой профиль и геопозиция не отправляются."
+          }
+        }
+      }
+    },
+    "cloud.sharing.recipient.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Who receives it"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Кто получает"
+          }
+        }
+      }
+    },
+    "cloud.sharing.recipient.body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Pichi service (%@), operated by Aspirity Inc. Members of the selected workspace who have access can open the drafts."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сервис Pichi (%@), которым управляет Aspirity Inc. Черновики могут открыть участники выбранного рабочего пространства, у которых есть доступ."
+          }
+        }
+      }
+    },
+    "cloud.sharing.ai.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Third-party AI"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сторонние сервисы ИИ"
+          }
+        }
+      }
+    },
+    "cloud.sharing.ai.body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving a draft does not start AI analysis. If you or a member of the workspace starts it on the Pichi website, Pichi sends the transcript text and participant names to one or more third-party AI providers, depending on your organization's settings: Anthropic (Claude), OpenAI (GPT), Google (Gemini), Alibaba Cloud (Qwen) or Yandex Cloud."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранение черновика не запускает анализ ИИ. Если вы или участник рабочего пространства запустите его на сайте Pichi, сервис передаст текст расшифровки и имена участников одному или нескольким сторонним поставщикам ИИ в зависимости от настроек вашей организации: Anthropic (Claude), OpenAI (GPT), Google (Gemini), Alibaba Cloud (Qwen) или Yandex Cloud."
+          }
+        }
+      }
+    },
+    "cloud.sharing.choice.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your choice"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ваш выбор"
+          }
+        }
+      }
+    },
+    "cloud.sharing.choice.body": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If you agree, you allow this sharing for new recordings. You can turn it off here at any time: recording and transcription keep working. Drafts already sent stay in Pichi."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Соглашаясь, вы разрешаете такую передачу для новых записей. Её можно выключить здесь в любой момент: запись и расшифровка продолжат работать. Уже отправленные черновики останутся в Pichi."
+          }
+        }
+      }
+    },
+    "cloud.sharing.agree": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agree and turn on"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Согласиться и включить"
+          }
+        }
+      }
+    },
+    "cloud.sharing.providers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI providers and data processing"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поставщики ИИ и обработка данных"
+          }
+        }
+      }
+    },
+    "cloud.sharing.reviewNeeded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending is off until you review what is shared. Turn it on to see the details."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отправка выключена, пока вы не посмотрите, что передаётся. Включите её, чтобы увидеть подробности."
+          }
+        }
+      }
+    },
     "cloud.history": {
       "extractionState": "manual",
       "localizations": {
