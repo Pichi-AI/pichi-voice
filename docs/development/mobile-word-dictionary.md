@@ -52,6 +52,16 @@ says nothing about capital ones, so `МРТ` stays for a listed `мрт`. A name
 capital letter, and is never taken away. A word of the person's own
 is always right and wins over a ready-made one. Labels that cleanup leaves, such as `[ИМЯ]`, are never touched.
 
+A name may hold signs that were not heard: `.NET` for `net`, `Booking.com` for `booking`. Where the signs, and the words that go
+with them, stand beside the heard word already, they belong to the place and are not written twice, so a text corrected twice
+reads like one corrected once. The same goes for what a person types: `0,25` for the `5` of `0,5` makes `0,25`. Only whole words
+and signs belong to the place, a quote or a bracket only together with its pair, and no words without a sign among them.
+
+A listed name with signs between its parts is one word: `mymeet.ai` holds no AI, and `и Cloud.ru` no iCloud. Where it stands in
+the text, its letters become those of the list (`booking.COM`, Booking.com), but the quotes of a listed `«Дом.РФ»` are not
+added unless the list says that it is heard without them. An address keeps its letters: `hr@mail.ru` names no HR and
+`www.ozon.ru` no Ozon.
+
 Recognition writes some names in digits and letters of its own choice:
 
 - Numbers come in digits, also the one a name begins with. `0 паза` is Нольпаза when both halves together sound

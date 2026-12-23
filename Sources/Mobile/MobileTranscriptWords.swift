@@ -146,8 +146,10 @@ import Foundation
         return await Task.detached(priority: .userInitiated) {
             let dictionary = WordDictionaryCorrector(words: names, before: active.value)
             if let change = words.changes.first(where: { $0.range == range }) {
-                let others = dictionary.suggestions(for: change.heard, count: 4)
-                    .filter { WordDictionaryIndex.folded($0) != WordDictionaryIndex.folded(words.text[range]) }
+                let others = dictionary.suggestions(for: change.heard, count: 4).filter {
+                    let correction = WordDictionaryCorrector.Correction(range: range, text: $0, in: words.text[...])
+                    return WordDictionaryIndex.folded(correction.text) != WordDictionaryIndex.folded(words.text[correction.range])
+                }
                 return Offer(place: place, words: Array(others.prefix(3)), heard: change.heard)
             }
             let found = dictionary.suggestions(at: range, in: words.text, count: 3)
@@ -169,12 +171,14 @@ import Foundation
         func edits(in paragraphs: [Paragraph]) -> [MeetingTranscriptWordEdit]? {
             guard let words = paragraphs.first(where: { $0.id == id }).map(TranscriptWords.init),
                   let found = Self.locate(shown, near: place, of: id, in: [words]) else { return nil }
-            return words.edits([.init(range: found.range, text: written)])
+            return words.edits([.init(range: found.range, text: written, in: words.text[...])])
         }
-        guard edits(in: self.paragraphs) != nil else {
+        guard let changes = edits(in: self.paragraphs) else {
             self.notice = Notice(kind: .failed(Self.message(for: MeetingDomainError.staleTranscriptEdit)))
             return
         }
+        // ".NET" typed for the "NET" of ".NET" changes nothing.
+        guard !changes.isEmpty else { return }
         let job = UUID()
         self.unsaved.append((job, { edits(in: $0) ?? [] }))
         self.refresh()

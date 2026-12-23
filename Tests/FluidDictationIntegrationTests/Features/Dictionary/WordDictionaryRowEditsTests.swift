@@ -38,6 +38,17 @@ final class WordDictionaryRowEditsTests: XCTestCase {
         XCTAssertEqual(self.edit(["Весит", "полкило", "сахар"], ["полкило": ".5 кг"]), ["Весит", " .5 кг", "сахар"])
     }
 
+    /// It may even have a row of its own, which the word then takes.
+    func testASignThatStandsBesideThePlaceIsNotRepeated() throws {
+        for (rows, heard, right, result) in [
+            (["на", " .net", "и"], "net", ".NET", ["на", " .NET", "и"]), (["Открой", "yahoo", "!", "Потом"], "yahoo", "Yahoo!", ["Открой", "Yahoo!", "", "Потом"]),
+            (["ООО «", "ромашка", "» ждёт"], "ромашка", "ООО «Ромашка»", ["ООО «Ромашка» ждёт", "", ""]),
+        ] {
+            let text = Self.read(rows), place = try XCTUnwrap(text.range(of: heard))
+            XCTAssertEqual(WordRowEdits.rows(rows, readAs: text, applying: [.init(range: place, text: right, in: text[...])]), result)
+        }
+    }
+
     func testRowsThatAreAlreadyEmptyStayInPlace() {
         XCTAssertEqual(self.edit(["25 ", "", "амлодепин"], ["амлодепин": "амлодипин"]), ["25 ", "", "амлодипин"])
     }

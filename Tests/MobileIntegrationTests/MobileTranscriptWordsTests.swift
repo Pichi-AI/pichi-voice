@@ -440,6 +440,28 @@ final class MobileTranscriptWordsTests: XCTestCase {
         XCTAssertEqual(fixture.accepted.count, 1)
     }
 
+    /// A dot beside the word is no part of the place, and the name would get one more with every correction.
+    func testANameWithASignIsWrittenOnceHoweverOftenItIsCorrected() async throws {
+        let fixture = try await MobileWordFixture("Пишем на .net сегодня.", "Это дотнет.", hasLongRows: true, for: self), words = fixture.words
+        try fixture.correct("дотнет", in: 1, to: ".NET")
+        await words.settle()
+        try fixture.correct("net", in: 0, to: ".NET")
+        XCTAssertEqual(fixture.texts, ["Пишем на .NET сегодня.", "Это .NET."], "Shown before anything is saved")
+        await words.settle()
+        let saved = try await fixture.savedTexts(), saves = fixture.accepted.count
+        XCTAssertEqual(saved, ["Пишем на .NET сегодня.", "Это .NET."])
+
+        try fixture.correct("NET", in: 0, to: ".NET")
+        words.correctAll()
+        await words.settle()
+        XCTAssertEqual(fixture.texts, saved)
+        XCTAssertEqual(words.notice?.kind, .nothingToCorrect)
+        XCTAssertEqual(fixture.accepted.count, saves, "Nothing was left to save")
+        let offer = try await words.offer(at: fixture.place(of: "NET", in: 0), in: words.paragraphs[0])
+        XCTAssertEqual(offer?.heard, "net")
+        XCTAssertEqual(offer?.words, [], "The word that stands there is no suggestion")
+    }
+
     func testCleanupHidesThePrivateWordAndTheLineSaysSo() async throws {
         let fixture = try await MobileWordFixture("Звонил Эфремцев вчера.", redactor: MobileWordRedactor(secret: "Ефремцев"), for: self)
         try fixture.correct("Эфремцев", in: 0, to: "Ефремцев")

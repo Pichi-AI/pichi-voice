@@ -247,7 +247,7 @@ nonisolated struct TranscriptWords: Equatable, Sendable {
         let isOtherDose = !WordDictionaryLearning.keepsNumbers(heard, word)
         for (index, words) in paragraphs.enumerated() {
             func text(at range: Range<String.Index>) -> String { WordDictionaryCorrector.capitalized(elsewhere, like: words.text[range]) }
-            var corrections = index == paragraph ? [Correction(range: place, text: everywhere ? text(at: place) : written)] : []
+            var corrections = index == paragraph ? [Correction(range: place, text: everywhere ? text(at: place) : written, in: words.text[...])] : []
             func isFree(_ range: Range<String.Index>) -> Bool { !corrections.contains { $0.range.overlaps(range) } }
             let byItself = known.isEmpty ? [] : dictionary.corrections(in: words.text, isRussian: isRussian).filter { $0.word.map(known.contains) == true }
             // Places of "да да" in "да да да" overlap, and only one of them can change.
@@ -256,15 +256,15 @@ nonisolated struct TranscriptWords: Equatable, Sendable {
                 same.append(other)
             }
             for other in same {
-                let correction = Correction(range: other.range, text: isPutBack ? other.heard : text(at: other.range))
-                guard words.text[other.range] != correction.text else { continue }
+                let correction = Correction(range: other.range, text: isPutBack ? other.heard : text(at: other.range), in: words.text[...])
+                guard !correction.isMade(in: words.text), isFree(correction.range) else { continue }
                 // The app writes "IT" for "it", but leaves "keep it simple" as it was heard.
                 let isKnownHere = isKnownNow && (words.text[other.range] != other.heard || byItself.contains { $0.range.overlaps(other.range) })
                 if isKnownHere || everywhere { corrections.append(correction) } else { fix.others += 1 }
             }
             // The same words elsewhere wait for the person as a whole.
             corrections += byItself.filter { found in isFree(found.range) && !same.contains { $0.range.overlaps(found.range) } }
-            corrections.removeAll { words.text[$0.range] == $0.text }
+            corrections.removeAll { $0.isMade(in: words.text) }
             guard !corrections.isEmpty else { continue }
             guard let edits = words.edits(corrections.sorted { $0.range.lowerBound < $1.range.lowerBound }) else { return nil }
             fix.edits += edits

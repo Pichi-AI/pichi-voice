@@ -11,6 +11,11 @@ nonisolated struct WordDictionaryCorrector: Sendable {
         let text: String
         /// Position of the dictionary word it was taken for, nil when the person wrote the text.
         var word: Int?
+
+        /// Whether the text stands there already.
+        func isMade(in source: String) -> Bool { source[self.range] == self.text }
+
+        static func hasSign(_ text: Substring) -> Bool { text.contains { !$0.isLetter && !$0.isNumber && !$0.isWhitespace } }
     }
 
     let words: [WordDictionaryFile.Word]
@@ -60,19 +65,19 @@ nonisolated struct WordDictionaryCorrector: Sendable {
 
     /// Words are compared by sound only in Russian speech: other languages have no list of existing words.
     func corrections(in text: String, isRussian: Bool = true) -> [Correction] {
-        let tokens = Self.tokens(in: text).map {
-            Token(range: $0, spelling: WordDictionaryIndex.folded(text[$0]), kind: isRussian ? self.kind(String(text[$0])) : .word)
-        }
-        var corrections: [Correction] = [], guesses: [String: WordDictionaryIndex.Match?] = [:], position = 0
+        let tokens = self.tokens(of: text, isRussian: isRussian)
+        var corrections: [Correction] = [], guesses: [String: WordDictionaryIndex.Match?] = [:], position = 0, end = text.startIndex
         while position < tokens.count {
             guard let found = self.replacement(at: position, in: tokens, of: text, guesses: &guesses) else {
                 position += 1
                 continue
             }
             let range = tokens[position].range.lowerBound..<tokens[position + found.count - 1].range.upperBound
-            let written = Self.capitalized(found.text, like: text[range])
-            if text[range] != written { corrections.append(Correction(range: range, text: written, word: found.word)) }
-            position += found.count
+            let place = Correction(range: range, text: found.text, in: text[end...]).range
+            let correction = Correction(range: place, text: Self.capitalized(found.text, like: text[place]), word: found.word)
+            if !correction.isMade(in: text), !Self.isOnlyRespelledAddress(correction, in: text) { corrections.append(correction) }
+            end = correction.range.upperBound
+            position = tokens[position...].firstIndex { $0.range.lowerBound >= end } ?? tokens.count
         }
         return corrections
     }
@@ -88,6 +93,8 @@ nonisolated struct WordDictionaryCorrector: Sendable {
         private(set) var heard: [String: Int] = [:]
         /// The unchanging parts of mishearings that are not words themselves, to know their other cases.
         private(set) var heardStems: [String: (text: String, word: Int)] = [:]
+        /// Names with signs between their parts by the first one: "mymeet.ai", "1С:Предприятие" and "Rock & Roll".
+        private(set) var signed: [String: [(spelling: String, text: String, count: Int, word: Int)]] = [:]
         private(set) var longestHeard = 1
 
         init(_ words: [WordDictionaryFile.Word], kind: (String) -> RussianLexicon.Kind?) {
@@ -105,6 +112,14 @@ nonisolated struct WordDictionaryCorrector: Sendable {
                     guard parts.count == 1, kind(spelling) != .word, let stems = WordForms.shared(spelling, word.text) else { continue }
                     if self.heardStems[stems.heard] == nil { self.heardStems[stems.heard] = (stems.word, position) }
                 }
+                guard Correction.hasSign(word.text[...]) else { continue }
+                let places = WordDictionaryCorrector.tokens(in: word.text), parts = places.map { WordDictionaryIndex.folded(word.text[$0]) }
+                let gaps = zip(places, places.dropFirst()).map { word.text[$0.upperBound..<$1.lowerBound] }
+                guard gaps.contains(where: Correction.hasSign) else { continue }
+                // The quotes of "«Дом.РФ»" are added only when the list says that the bare name is heard for it.
+                let isHeard = self.heard[parts.joined(separator: " ")] == position && gaps.allSatisfy(WordDictionaryCorrector.isLink)
+                let name = word.text[places[0].lowerBound..<places[places.count - 1].upperBound]
+                self.signed[parts[0], default: []].append((WordDictionaryIndex.folded(name), isHeard ? word.text : String(name), parts.count, position))
             }
         }
     }
@@ -146,7 +161,33 @@ nonisolated struct WordDictionaryCorrector: Sendable {
         let range: Range<String.Index>
         let spelling: String
         let kind: RussianLexicon.Kind?
+        /// The listed name with signs that stands here.
+        var name: (text: String, word: Int)?
         var isNumber: Bool { self.spelling.allSatisfy(\.isNumber) }
+    }
+
+    /// The words of a text. A listed name with signs between its parts is one of them: "mymeet.ai" holds no "AI", and "и Cloud.ru"
+    /// no "iCloud".
+    private func tokens(of text: String, isRussian: Bool) -> [Token] {
+        let tokens = Self.tokens(in: text).map {
+            Token(range: $0, spelling: WordDictionaryIndex.folded(text[$0]), kind: isRussian ? self.kind(String(text[$0])) : .word)
+        }
+        guard self.lists.contains(where: { !$0.signed.isEmpty }) else { return tokens }
+        var words: [Token] = [], position = 0
+        while position < tokens.count {
+            var word = tokens[position], count = 1
+            for list in self.lists {
+                for name in list.signed[tokens[position].spelling] ?? [] where name.count > count && position + name.count <= tokens.count {
+                    let parts = tokens[position..<position + name.count], range = parts[position].range.lowerBound..<parts[parts.endIndex - 1].range.upperBound
+                    guard WordDictionaryIndex.folded(text[range]) == name.spelling else { continue }
+                    word = Token(range: range, spelling: parts.map(\.spelling).joined(separator: " "), kind: nil, name: (name.text, list.start + name.word))
+                    count = name.count
+                }
+            }
+            words.append(word)
+            position += count
+        }
+        return words
     }
 
     private func replacement(
@@ -154,17 +195,19 @@ nonisolated struct WordDictionaryCorrector: Sendable {
     ) -> (text: String, word: Int, count: Int)? {
         // A listed mishearing is exact, so the longest one wins over any guess by sound.
         var phrases = [tokens[position].spelling], next = position + 1
-        while phrases.count < self.longestHeard, next < tokens.count, Self.isLinked(tokens[next - 1], tokens[next], by: " .-/&+'’", in: text) {
+        while phrases.count < self.longestHeard, next < tokens.count, Self.isLink(text[tokens[next - 1].range.upperBound..<tokens[next].range.lowerBound]) {
             phrases.append(phrases[phrases.count - 1] + " " + tokens[next].spelling)
             next += 1
         }
-        for (count, phrase) in phrases.enumerated().reversed() {
-            if let word = self.word(heardAs: phrase) { return (self.words[word].text, word, count + 1) }
-        }
         let heard = tokens[position]
+        for (count, phrase) in phrases.enumerated().reversed() {
+            if let word = self.word(heardAs: phrase), count > 0 || word != heard.name?.word { return (self.words[word].text, word, count + 1) }
+        }
+        if let name = heard.name { return (name.text, name.word, 1) }
         // "0 паза" may be "Нольпаза", but not in "12,0 паза".
         let isPartOfNumber = position > 0 && Self.isLinked(tokens[position - 1], heard, by: ".,:/", in: text)
-        let isFollowed = position + 1 < tokens.count && !isPartOfNumber && Self.isLinked(heard, tokens[position + 1], by: " ", in: text)
+        let isFollowed = position + 1 < tokens.count && tokens[position + 1].name == nil && !isPartOfNumber
+            && Self.isLinked(heard, tokens[position + 1], by: " ", in: text)
         let following = isFollowed ? tokens[position + 1] : nil
         // Existing words cost a few lookups. Only a word nobody knows is worth comparing by sound.
         let canJoin = following.map { heard.kind == nil || $0.kind == nil } ?? false
@@ -287,8 +330,20 @@ nonisolated struct WordDictionaryCorrector: Sendable {
 
     /// Whether one of the characters is all that stands between two words.
     private static func isLinked(_ first: Token, _ second: Token, by links: String, in text: String) -> Bool {
-        let gap = text[first.range.upperBound..<second.range.lowerBound]
-        return gap.count == 1 && links.contains(gap[gap.startIndex])
+        self.isLink(text[first.range.upperBound..<second.range.lowerBound], links)
+    }
+
+    /// The words of a phrase may be joined in several ways: "джи пи ти" and "джи-пи-ти".
+    private static func isLink(_ gap: Substring) -> Bool { self.isLink(gap, " .-/&+'’") }
+
+    private static func isLink(_ gap: Substring, _ links: String) -> Bool { gap.count == 1 && links.contains(gap[gap.startIndex]) }
+
+    /// An address keeps its small letters: "hr@mail.ru" names no "HR" and "https://ozon.ru" no "Ozon".
+    private static func isOnlyRespelledAddress(_ correction: Correction, in text: String) -> Bool {
+        let place = correction.range, before = text[..<place.lowerBound].suffix(60), after = text[place.upperBound...].prefix(60)
+        guard WordDictionaryIndex.folded(text[place]) == WordDictionaryIndex.folded(correction.text) else { return false }
+        let beside = (before[(before.lastIndex(where: \.isWhitespace) ?? before.startIndex)...] + after.prefix { !$0.isWhitespace }).lowercased()
+        return ["@", "://", "www."].contains(where: beside.contains)
     }
 
     /// The only dictionary word that is close enough, or nil when nothing is or two are. The same
@@ -362,7 +417,12 @@ nonisolated struct WordDictionaryCorrector: Sendable {
         let tokens = Self.tokens(in: text).map {
             Token(range: $0, spelling: WordDictionaryIndex.folded(text[$0]), kind: self.kind(String(text[$0])))
         }
-        guard let position = tokens.firstIndex(where: { $0.range == place }) else { return (place, self.suggestions(for: String(text[place]), count: count)) }
+        // A word that already stands there with its sign, as ".NET" does, is no suggestion.
+        func others(at place: Range<String.Index>) -> (place: Range<String.Index>, words: [String]) {
+            let words = self.suggestions(for: String(text[place]), count: count + 1).filter { !Correction(range: place, text: $0, in: text[...]).isMade(in: text) }
+            return (place, Array(words.prefix(count)))
+        }
+        guard let position = tokens.firstIndex(where: { $0.range == place }) else { return others(at: place) }
         var guesses: [String: WordDictionaryIndex.Match?] = [:]
         let pairs = [position - 1, position].filter { first in
             guard first >= 0, first + 1 < tokens.count, Self.isLinked(tokens[first], tokens[first + 1], by: " ", in: text) else { return false }
@@ -371,9 +431,8 @@ nonisolated struct WordDictionaryCorrector: Sendable {
             // Two existing words rarely are one: together they have to sound just like it.
             return self.joined(half, other, share: half.kind == nil || other.kind == nil ? 1 : 0.4, guesses: &guesses) != nil
         }
-        guard let first = pairs.first else { return (place, self.suggestions(for: String(text[place]), count: count)) }
-        let pair = tokens[first].range.lowerBound..<tokens[first + 1].range.upperBound
-        return (pair, self.suggestions(for: String(text[pair]), count: count))
+        guard let first = pairs.first else { return others(at: place) }
+        return others(at: tokens[first].range.lowerBound..<tokens[first + 1].range.upperBound)
     }
 
     // MARK: - Limits
@@ -432,5 +491,33 @@ nonisolated struct WordDictionaryCorrector: Sendable {
         guard !word.contains(where: \.isUppercase) else { return word }
         if heard.lowercased() == word { return String(heard) }
         return heard.first?.isUppercase == true ? word.prefix(1).uppercased() + word.dropFirst() : word
+    }
+}
+
+nonisolated extension WordDictionaryCorrector.Correction {
+    /// A text may hold signs and words that stand beside the place already: the dot of ".NET", the mark of "Yahoo!" or ".com" after
+    /// "Booking". The place takes them in, or they would be written twice.
+    init(range: Range<String.Index>, text: String, word: Int? = nil, in source: Substring) {
+        self.init(range: Self.whole(range, of: text, in: source), text: text, word: word)
+    }
+
+    /// Only whole words and signs are taken in, a quote or a bracket together with its pair, and nothing when no sign is among them:
+    /// "очень рад" typed for the "рад" of "очень рад" says it twice.
+    private static func whole(_ range: Range<String.Index>, of text: String, in source: Substring) -> Range<String.Index> {
+        let before = source[..<range.lowerBound], after = source[range.upperBound...]
+        func isWord(_ character: Character?) -> Bool { character.map { $0.isLetter || $0.isNumber } ?? false }
+        func isSame(_ part: Substring, _ beside: Substring) -> Bool { WordDictionaryIndex.folded(part) == WordDictionaryIndex.folded(beside) }
+        guard text.count <= WordDictionaryFile.maximumLength, self.hasSign(text[...]), !isSame(text[...], source[range]) else { return range }
+        let start = text.indices.last { index in
+            let part = text[..<index]
+            return isSame(part, before.suffix(part.count)) && !(isWord(part.first) && isWord(before.dropLast(part.count).last))
+        } ?? text.startIndex
+        let end = text[start...].indices.dropFirst().first { index in
+            let part = text[index...]
+            return isSame(part, after.prefix(part.count)) && !(isWord(part.last) && isWord(after.dropFirst(part.count).first))
+        } ?? text.endIndex
+        let first = text[..<start], last = text[end...], pairs = (text[start..<end] + source[range]).filter { "«»“”„\"()[]".contains($0) }
+        guard self.hasSign(first) || self.hasSign(last), pairs.count.isMultiple(of: 2) else { return range }
+        return source.index(range.lowerBound, offsetBy: -first.count)..<source.index(range.upperBound, offsetBy: last.count)
     }
 }

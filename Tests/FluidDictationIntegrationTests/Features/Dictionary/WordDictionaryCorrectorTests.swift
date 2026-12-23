@@ -163,6 +163,81 @@ final class WordDictionaryCorrectorTests: XCTestCase {
         XCTAssertEqual(corrector.corrected("Пишу на си шарп, звонил О’Конор"), "Пишу на C#, звонил О'Коннор")
     }
 
+    /// The dot of ".NET", the mark of "Yahoo!" or ".com" may stand beside the heard word, and it would double with every correction.
+    func testAPartOfANameThatStandsThereAlreadyIsNotRepeated() {
+        let corrector = WordDictionaryCorrector(words: [
+            .init(text: ".NET", heardAs: ["net", "дотнет"]), .init(text: "Yahoo!", heardAs: ["yahoo", "яху"]), .init(text: "R.O.C.S.", heardAs: ["рокс"]),
+            .init(text: "Booking.com", heardAs: ["booking", "букинг"]), .init(text: "Rock & Roll", heardAs: ["roll", "ролл"]),
+            .init(text: "ООО «Ромашка»", heardAs: ["ромашка"]), .init(text: "Google (Alphabet)", heardAs: ["гугл"]),
+            .init(text: "1С:Предприятие 8", heardAs: ["предприятие"]), .init(text: "А. Петров", heardAs: ["петров"]),
+        ])
+        for (heard, right) in [
+            ("на net, .net и ASP.дотнет", "на .NET, .NET и ASP.NET"), ("Открой yahoo, яху! Яху?", "Открой Yahoo!, Yahoo! Yahoo!?"),
+            ("Кончился рокс. Купи рокс", "Кончился R.O.C.S. Купи R.O.C.S."), ("на booking.com, Booking.Com и букинг", "на Booking.com, Booking.com и Booking.com"),
+            ("Rock & Roll и ролл", "Rock & Roll и Rock & Roll"), ("ООО «ромашка», ромашка", "ООО «Ромашка», ООО «Ромашка»"),
+            ("1С:Предприятие 8 и предприятие", "1С:Предприятие 8 и 1С:Предприятие 8"),
+            // The end of another word is no part of the name.
+            ("Это Анна. Петров и А. Петров", "Это Анна. А. Петров и А. Петров"), ("на booking.community", "на Booking.com.community"),
+            // A quote or a bracket goes only with its pair.
+            ("завод «ромашка» (это гугл)", "завод «ООО «Ромашка»» (это Google (Alphabet))"),
+        ] {
+            XCTAssertEqual(corrector.corrected(heard), right)
+            XCTAssertEqual(corrector.corrected(right), right, "Corrected once more")
+            XCTAssertEqual(corrector.corrections(in: right), [], right)
+        }
+    }
+
+    /// The parts of a name with signs are neither other words of the list nor halves of them.
+    func testANameWithSignsIsOneWord() {
+        let list = WordDictionaryCorrector(words: ["AI", "mymeet.ai", "iCloud", "Cloud.ru", "вебинар", "Webinar.ru", "ERP", "1С:Предприятие", "Ролл", "Rock & Roll"].map { .init(text: $0) })
+        for right in ["Были в mymeet.ai и Cloud.ru, а потом Webinar.ru", "Без 1С:Предприятие и Rock & Roll", "mymeet.ai", "«Cloud.ru»"] {
+            XCTAssertEqual(list.corrected(right), right)
+            XCTAssertEqual(list.corrected(right.lowercased()).dropFirst(), right.dropFirst(), "Written as listed")
+        }
+        XCTAssertEqual(list.corrected("в ai, icloud и webinar"), "в AI, iCloud и вебинар", "The other words stay in use")
+        let own = WordDictionaryCorrector(words: [.init(text: "Вебинар", heardAs: ["webinar.ru"]), .init(text: "Митинг", heardAs: ["сайт mymeet.ai"])], before: list)
+        XCTAssertEqual(own.corrected("Открой webinar.ru, сайт mymeet.ai и mymeet.ai"), "Открой Вебинар, Митинг и mymeet.ai", "The person decides")
+    }
+
+    /// Such a name has its signs already, so only its letters become those of the list, and small ones take no capitals away.
+    func testANameThatStandsThereGetsNoOtherSigns() {
+        let corrector = WordDictionaryCorrector(words: [
+            .init(text: "«Дом.РФ»"), .init(text: "Что? Где? Когда?"), .init(text: "Rock & Roll"), .init(text: ".NET Core 3.1"), .init(text: "и.о."),
+            .init(text: "«М.Видео»", heardAs: ["м видео"]), .init(text: "руб.", heardAs: ["руб"]),
+        ])
+        for (heard, right) in [
+            ("АО «дом.рф», \"Дом.РФ\" и ДОМ.РФ", "АО «Дом.РФ», \"Дом.РФ\" и Дом.РФ"), ("Rock & rock & roll", "Rock & Rock & Roll"),
+            ("Знают что? где? когда. Что? Где? Когда!", "Знают Что? Где? Когда. Что? Где? Когда!"),
+            ("ПРИКАЗ И.О. РЕКТОРА, И.о. декана и и.о. главы", "ПРИКАЗ И.О. РЕКТОРА, И.о. декана и и.о. главы"),
+            ("100 РУБ. или 5 руб", "100 РУБ. или 5 руб."),
+            // The list says that these are heard without their signs.
+            ("на net core 3.1 и .Net Core 3.1", "на .NET Core 3.1 и .NET Core 3.1"), ("м.видео и «м.видео»", "«М.Видео» и «М.Видео»"),
+        ] {
+            XCTAssertEqual(corrector.corrected(heard), right)
+            XCTAssertEqual(corrector.corrected(right), right, "Corrected once more")
+        }
+    }
+
+    func testAnAddressKeepsItsLetters() {
+        let corrector = WordDictionaryCorrector(words: [
+            .init(text: "HR"), .init(text: "Ozon"), .init(text: "Mail.ru"), .init(text: "Booking.com", heardAs: ["booking", "букинг"]),
+        ])
+        for address in ["hr@mail.ru", "https://ozon.ru/hr", "(www.ozon.ru)", "https://booking.com/hotel", "info@booking.com", "@ozon"] {
+            XCTAssertEqual(corrector.corrected("Смотри \(address), hr"), "Смотри \(address), HR")
+        }
+        XCTAssertEqual(corrector.corrected("ozon, mail.ru и www.букинг"), "Ozon, Mail.ru и www.Booking.com", "Everything else is written as listed")
+    }
+
+    func testAWordThatStandsThereWithItsSignIsNoSuggestion() {
+        let corrector = WordDictionaryCorrector(words: [.init(text: ".NET", heardAs: ["net"]), .init(text: "Booking.com", heardAs: ["booking"])])
+        for (word, text, offered) in [
+            ("net", "на net", [".NET"]), ("net", "на .net", [".NET"]), ("NET", "на .NET", []),
+            ("booking", "на booking.com", ["Booking.com"]), ("Booking", "на Booking.com", []),
+        ] {
+            XCTAssertEqual(corrector.suggestions(at: text.range(of: word)!, in: text, count: 1).words, offered, text)
+        }
+    }
+
     func testCleanupLabelsStay() {
         let corrector = WordDictionaryCorrector(words: [.init(text: "Имран", heardAs: ["имя"])])
         XCTAssertEqual(corrector.corrected("Звонил [ИМЯ], а имя забыл [и так"), "Звонил [ИМЯ], а Имран забыл [и так")

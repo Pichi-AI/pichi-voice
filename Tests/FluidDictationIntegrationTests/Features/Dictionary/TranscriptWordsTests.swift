@@ -229,6 +229,28 @@ final class TranscriptWordsTests: XCTestCase {
         }
     }
 
+    /// The place is one word, so a person who writes "0,25" for the 5 of "0,5" types what stands before it as well.
+    func testWhatStandsBesideThePlaceIsNotWrittenTwice() {
+        let page = String(repeating: "Да. ", count: 5000)
+        for (text, shown, written, right) in [
+            ("на .net и", "net", ".NET", "на .NET и"), ("по 0,5 мг", "5", "0,25", "по 0,25 мг"), ("по 0,5 мг", "5", "0,75 мг", "по 0,75 мг"), ("Открой yahoo!", "yahoo", "Yahoo!", "Открой Yahoo!"),
+            ("завод «ромашка».", "ромашка", "«Ромашка»", "завод «Ромашка»."), ("завод «ромашка и ко»", "ромашка", "«Ромашка»", "завод ««Ромашка» и ко»"),
+            // What stood there gets the letters that were typed.
+            ("на asp.NET и", "NET", "ASP.NET", "на ASP.NET и"), ("закажи яндекс.такси", "такси", "Яндекс.Такси", "закажи Яндекс.Такси"),
+            // Other words do not become parts of what was typed.
+            ("да, дальше", "да", "нет, да", "нет, да, дальше"), ("Пока, дом", "дом", "а, потом", "Пока, а, потом"),
+            ("очень рад", "рад", "очень рад", "очень очень рад"), ("Да. дом", "дом", page, "Да. " + page),
+        ] {
+            XCTAssertEqual(self.fix(shown, to: written, in: [[text]], own: []).texts, [[right]])
+        }
+        let own = [WordDictionaryFile.Word(text: ".NET", heardAs: ["net"])], recording = [["на net и .net"], ["Есть .NET"]]
+        for everywhere in [false, true] {
+            let fix = self.fix("net", to: ".NET", in: recording, own: own, everywhere: everywhere)
+            XCTAssertEqual(fix.texts, [["на .NET и .NET"], ["Есть .NET"]])
+            XCTAssertEqual([fix.places, fix.others], [2, 0], "The last one is right already")
+        }
+    }
+
     /// A comma, a dose or a first name typed beside the word is meant for this place alone.
     func testOnlyTheWordItselfIsCarriedToOtherPlaces() {
         let recording = [["конечно", "пойдём"], ["ну конечно"]]
