@@ -254,7 +254,7 @@ final class FluidServeSettingsModel: ObservableObject {
     }
 }
 
-/// The coding-agent rows on Pichi Meet settings > Integrations: add the `pichimeet` skill to
+/// The coding-agent rows on Settings > AI Agents: add the `pichimeet` skill to
 /// Claude Code or Codex, or copy instructions for any other agent.
 struct MeetingAgentIntegrations: View {
     @Environment(\.theme) private var theme

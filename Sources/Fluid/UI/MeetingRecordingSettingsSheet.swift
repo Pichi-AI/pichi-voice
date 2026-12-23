@@ -22,7 +22,7 @@ enum MeetingSettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .recording: AppLocalization.text("Choose your audio sources and transcript language.")
         case .automation: AppLocalization.text("Choose when to see a recording prompt and how long to keep audio.")
-        case .integrations: AppLocalization.text("Connect your calendar and the AI assistants you already use.")
+        case .integrations: AppLocalization.text("Connect the calendar you already use.")
         }
     }
 }
@@ -578,16 +578,7 @@ struct MeetingRecordingSettingsSheet: View {
     }
 
     private var integrationSettings: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
-            MeetingCalendarSettings()
-
-            MeetingAgentIntegrations()
-
-            Label("A meeting an agent reads is sent to that agent.", systemImage: "lock.fill")
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        MeetingCalendarSettings()
     }
 
     private var footer: some View {

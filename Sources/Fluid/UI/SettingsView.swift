@@ -1368,6 +1368,8 @@ struct SettingsView: View {
                 }
                 .shownInSettingsSection(.overlay, selectedSection: self.selectedSection)
 
+                AgentAccessSettings().shownInSettingsSection(.agents, selectedSection: self.selectedSection)
+
                 // Backup & Restore Card
                 self.settingsSection {
                     self.backupUtilityRow()
@@ -2689,7 +2691,7 @@ private extension SettingsView {
             await self.prepareAudioSettings()
         case .dictation:
             await self.refreshAudioHistoryUsageInBackground()
-        case .fluidMeet, .dictationFormatting, .shortcuts, .notifications, .overlay, .dataAndDiagnostics, .experimental:
+        case .fluidMeet, .dictationFormatting, .shortcuts, .notifications, .overlay, .agents, .dataAndDiagnostics, .experimental:
             break
         }
     }

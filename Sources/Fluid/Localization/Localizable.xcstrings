@@ -3708,23 +3708,6 @@
         }
       }
     },
-    "A meeting an agent reads is sent to that agent.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A meeting an agent reads is sent to that agent."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Текст встречи, который читает агент, передается этому агенту."
-          }
-        }
-      }
-    },
     "A microphone must be selected.": {
       "extractionState": "manual",
       "localizations": {
@@ -77278,23 +77261,6 @@
         }
       }
     },
-    "Connect your calendar and the AI assistants you already use.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connect your calendar and the AI assistants you already use."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Подключите календарь и ИИ-ассистентов, которыми вы уже пользуетесь."
-          }
-        }
-      }
-    },
     "Disconnect": {
       "extractionState": "manual",
       "localizations": {
@@ -79518,6 +79484,193 @@
           "stringUnit": {
             "state": "translated",
             "value": "Не удалось экспортировать расшифровку"
+          }
+        }
+      }
+    },
+    "AI Agents": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI Agents"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ИИ-агенты"
+          }
+        }
+      }
+    },
+    "What agents can read": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What agents can read"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Что могут читать агенты"
+          }
+        }
+      }
+    },
+    "File transcriptions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File transcriptions"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Расшифровки файлов"
+          }
+        }
+      }
+    },
+    "Transcript, speakers, notes and summaries": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcript, speakers, notes and summaries"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Расшифровка, участники, заметки и сводки"
+          }
+        }
+      }
+    },
+    "Text of the audio and video you transcribed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text of the audio and video you transcribed"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Текст аудио и видео, которые вы расшифровали"
+          }
+        }
+      }
+    },
+    "Final text, date and the app you dictated in": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Final text, date and the app you dictated in"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Итоговый текст, дата и программа, в которой вы диктовали"
+          }
+        }
+      }
+    },
+    "Recordings of an account profile are never open to agents.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recordings of an account profile are never open to agents."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Записи в профиле учетной записи агентам недоступны."
+          }
+        }
+      }
+    },
+    "Agents can only read. What an agent reads is sent to its developer.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents can only read. What an agent reads is sent to its developer."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агенты могут только читать. Прочитанное отправляется разработчику агента."
+          }
+        }
+      }
+    },
+    "Connect the calendar you already use.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect the calendar you already use."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключите календарь, которым вы уже пользуетесь."
+          }
+        }
+      }
+    },
+    "MCP server Claude Codex ChatGPT Cursor assistant integration skill connect share access read meetings transcriptions dictations": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP server Claude Codex ChatGPT Cursor assistant integration skill connect share access read meetings transcriptions dictations"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP сервер Claude Codex ChatGPT Cursor ассистент интеграция навык подключить доступ разрешение чтение встречи расшифровки диктовки ии агент"
+          }
+        }
+      }
+    },
+    "Nothing is open yet: agents you connect can read only what you turn on here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing is open yet: agents you connect can read only what you turn on here."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пока ничего не открыто: подключенные агенты прочитают только то, что вы здесь включите."
           }
         }
       }

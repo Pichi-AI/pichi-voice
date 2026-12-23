@@ -71,6 +71,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case notifications
     case audio
     case overlay
+    case agents
     case dataAndDiagnostics
     case experimental
 
@@ -88,6 +89,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .notifications: return AppLocalization.text("Notifications")
         case .audio: return AppLocalization.text("Audio")
         case .overlay: return AppLocalization.text("Overlay")
+        case .agents: return AppLocalization.text("AI Agents")
         case .dataAndDiagnostics: return AppLocalization.text("Data & Diagnostics")
         case .experimental: return AppLocalization.text("Experimental")
         }
@@ -103,6 +105,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .notifications: return "bell"
         case .audio: return "speaker.wave.2"
         case .overlay: return "rectangle.on.rectangle"
+        case .agents: return "point.3.connected.trianglepath.dotted"
         case .dataAndDiagnostics: return "wrench.and.screwdriver"
         case .experimental: return "flask"
         }
