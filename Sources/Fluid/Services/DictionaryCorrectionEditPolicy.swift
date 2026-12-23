@@ -102,7 +102,7 @@ nonisolated enum DictionaryCorrectionEditPolicy {
         return rest.isEmpty
     }
 
-    private static func editDistance(_ first: String, _ second: String) -> Int {
+    static func editDistance(_ first: String, _ second: String) -> Int {
         let left = Array(first), right = Array(second)
         var previous = Array(0...right.count)
         for (i, character) in left.enumerated() {

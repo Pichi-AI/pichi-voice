@@ -196,10 +196,27 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
         print("CORRECTION_ORDINARY sentences=3000 occurrences=6000 replacements=\(replacements)")
         XCTAssertEqual(replacements, 0)
         XCTAssertTrue(entries.allSatisfy { $0.triggers.isEmpty })
-        XCTAssertTrue(DictionaryAudioLearningService.safeSpelling("пиччи"))
-        XCTAssertTrue(DictionaryAudioLearningService.safeSpelling("пи чи"))
-        XCTAssertTrue(DictionaryAudioLearningService.safeSpelling("чат джи пи ти"))
-        XCTAssertTrue(DictionaryAudioLearningService.safeSpelling("Pichhii"))
+    }
+
+    func testOnlyAnUnknownWordThatSoundsAlikeBecomesARule() async {
+        await DictionaryAudioLearningService.prepareSpellingLookup()
+        typealias Worker = DictionaryAudioLearningService
+        for (heard, corrected) in [("пиччи", "Pichi"), ("пи чи", "Pichi"), ("Pichhii", "Pichi"), ("питчи", "Pichi"), ("пичьи", "pichi.ai"),
+                                   ("чат джи пи ти", "ChatGPT"), ("чятжпт", "ChatGPT"), ("нодаа", "Node.js"), ("сиплюсс", "C++"),
+                                   ("сишарпп", "C#"), ("кубернетис", "Kubernetes"), ("эйч ти эм эль", "HTML"), ("клауд", "Claude"),
+                                   ("Orbidesk", "Orbit Desk"), ("орбид деск", "Орбит Деск")] {
+            XCTAssertTrue(Worker.safeSpelling(heard, for: corrected), "\(heard) -> \(corrected)")
+        }
+        // Known words, their forms and names, also when the other word sounds alike.
+        for (heard, corrected) in [("files", "documents"), ("files", "Fyles"), ("emails", "Emayls"), ("backend", "Backent"),
+                                   ("Маше", "Пете"), ("Маше", "Маще"), ("Маша", "Даша"), ("Monday", "Mondey"), ("John", "Jon"),
+                                   ("пить", "Pichi"), ("cloud", "Claude")] {
+            XCTAssertFalse(Worker.safeSpelling(heard, for: corrected), "\(heard) -> \(corrected)")
+        }
+        // Unknown words that do not sound alike.
+        for (heard, corrected) in [("пиччи", "Zynoro"), ("Orbidesk", "Lumaro"), ("орбид деск", "Pichi")] {
+            XCTAssertFalse(Worker.safeSpelling(heard, for: corrected), "\(heard) -> \(corrected)")
+        }
     }
 
     func testKeptVoiceMatchCannotPromoteOrdinaryWords() async throws {
