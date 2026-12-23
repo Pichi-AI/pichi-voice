@@ -315,6 +315,18 @@ final class MeetingWordCorrectionTests: XCTestCase {
         XCTAssertFalse(redactor.inputs.joined().contains("Далеко"))
     }
 
+    /// Six characters a row with its space, so 171 rows on each side fill the 1,024 characters of context.
+    func testCleanupReadsNoMoreThanTheContextOnEachSide() async throws {
+        let words = (0..<1000).map { String(format: "s%04d", $0) }
+        for (row, expected) in [(500, 329...671), (0, 0...171), (999, 828...999)] {
+            let redactor = SecretRedactor(secret: "Ефремцев")
+            let (coordinator, _, session) = try await self.saved(self.rows(words), redactor: redactor)
+            _ = try await coordinator.correctTranscriptWords(sessionID: session.id, edits: self.edits(session, [row: "новое"]))
+            let read = redactor.inputs.joined(separator: " ")
+            XCTAssertEqual(words.indices.filter { read.contains(words[$0]) }, expected.filter { $0 != row }, "Row \(row)")
+        }
+    }
+
     func testCleanupKeepsNoHeardWordsAndReadsTheEmptiedRowAsBefore() async throws {
         let (coordinator, _, session) = try await self.saved(
             self.rows(["Пьёт", "при", "габалин", "утромм", "и", "вечером."]), redactor: SecretRedactor(secret: "Ефремцев")

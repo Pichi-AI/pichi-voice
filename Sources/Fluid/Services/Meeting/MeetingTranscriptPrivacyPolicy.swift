@@ -50,12 +50,13 @@ nonisolated enum MeetingTranscriptPrivacyPolicy {
         for track in Dictionary(grouping: rows.indices, by: { rows[$0].sourceTrackID }).values {
             let ordered = track.sorted { (rows[$0].start, $0) < (rows[$1].start, $1) }
             for place in ordered.indices where corrected.contains(rows[ordered[place]].id) {
-                for path in [Array(ordered[...place].reversed()), Array(ordered[place...])] {
-                    var length = 0
-                    for index in path {
-                        read.insert(index)
-                        if index != ordered[place] { length += rows[index].text.utf16.count + 1 }
-                        if length >= MeetingTranscriptPrivacyContext.maximumContextUTF16 { break }
+                read.insert(ordered[place])
+                for step in [-1, 1] {
+                    var length = 0, near = place + step
+                    while ordered.indices.contains(near), length < MeetingTranscriptPrivacyContext.maximumContextUTF16 {
+                        read.insert(ordered[near])
+                        length += rows[ordered[near]].text.utf16.count + 1
+                        near += step
                     }
                 }
             }
