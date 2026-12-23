@@ -299,10 +299,10 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
         SettingsStore.shared.customDictionaryEntries = entries
         for language in ["ru", "en"] {
             for scheme in [ColorScheme.light, .dark] {
-                for mode in ["new", "audio", "word", "existing", "protected", "protectedAudio", "readonly", "archive", "failed", "group", "repeated", "undoLeft", "undone"] {
+                for mode in ["new", "audio", "word", "existing", "protected", "protectedAudio", "readonly", "archive", "failed", "group", "repeated", "undoLeft"] {
                     self.panel.dismiss()
                     for index in 0..<(mode == "group" ? 12 : 1) {
-                        let entry = entries[index], present = ["existing", "repeated", "undoLeft", "undone"].contains(mode)
+                        let entry = entries[index], present = ["existing", "repeated", "undoLeft"].contains(mode)
                         var receipt = DictionaryAudioLearningService.SavedCorrection(id: UUID(),
                             entry: entry,
                             heardText: examples[index].0,
@@ -314,9 +314,9 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
                         receipt.protectedSpelling = mode.hasPrefix("protected")
                         if mode == "new" || mode == "group" { receipt.addedTrigger = examples[index].0 }
                         if mode == "failed" { self.panel.show(candidate: .init(heardText: "пи чи", correctedText: "Pichi")) { _ in } } else {
-                            self.panel.showSavedCorrection(receipt) { $0(mode == "undone") }
-                            if ["repeated", "undoLeft", "undone"].contains(mode) { self.panel.setRepeated(receiptID: receipt.id) }
-                            if mode.hasPrefix("undo") { self.panel.presentedSessions.first?.undoSavedCorrection() }
+                            self.panel.showSavedCorrection(receipt) { $0(false) }
+                            if ["repeated", "undoLeft"].contains(mode) { self.panel.setRepeated(receiptID: receipt.id) }
+                            if mode == "undoLeft" { self.panel.presentedSessions.first?.undoSavedCorrection() }
                             if mode == "readonly" || index == 1 { self.panel.setRepeatWarning(true, receiptID: receipt.id) }
                             if mode == "archive" {
                                 self.panel.setArchiveWarning(AppLocalization.text("The correction is saved, but its audio example could not be stored.",

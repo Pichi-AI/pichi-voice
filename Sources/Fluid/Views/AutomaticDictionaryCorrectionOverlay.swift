@@ -1196,10 +1196,13 @@ struct AutomaticDictionaryCorrectionOverlayView: View {
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: "arrow.right")
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .padding(.top, self.grouped ? 3 : 20)
+            // The columns of the window name both sides already.
+            if !self.grouped {
+                Image(systemName: "arrow.right")
+                    .font(self.theme.typography.caption)
+                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .padding(.top, 20)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 if !self.grouped {
                     Text("Your correction").font(self.theme.typography.captionSmall)
