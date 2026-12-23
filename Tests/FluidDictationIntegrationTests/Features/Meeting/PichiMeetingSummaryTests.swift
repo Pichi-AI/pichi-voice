@@ -3094,9 +3094,9 @@ final class PichiMeetingSummaryTests: XCTestCase {
         XCTAssertEqual(result.actions[0].deadline, "к пятнице")
     }
 
-    func testSupportReviewInvalidOutputOrEvidenceRejectsWholeAttemptWithoutFallbackOrRetry() async throws {
-        for reviewed in ["{}", try self.referenceResponse(999), try self.json(self.document(owner: "Неизвестный"))] {
-            let transport = SupportReviewTransport(responses: [try self.referenceResponse(0), reviewed])
+    func testASupportReviewThatStaysInvalidRejectsWithoutAnExtractionOnlyFallback() async throws {
+        for reviewed in ["{}", try self.referenceResponse(999)] {
+            let transport = SupportReviewTransport(responses: [try self.referenceResponse(0), reviewed, reviewed])
             do {
                 _ = try await PichiMeetingSummaryGenerator { try await transport.complete($0) }
                     .generate(session: self.session(), configuration: self.configuration())
@@ -3105,8 +3105,43 @@ final class PichiMeetingSummaryTests: XCTestCase {
             } catch is PichiMeetingSummaryValidationIssue {
             }
             let requests = await transport.requests
-            XCTAssertEqual(requests.count, 2, "No regeneration of a rejected review and no extraction-only fallback")
+            XCTAssertEqual(requests.count, 3, "One regeneration of a rejected review and no extraction-only fallback")
         }
+    }
+
+    /// A 93-minute meeting lost its whole summary in part 14 of 15, because the review of one part was wrong once.
+    func testOneWrongReviewDoesNotCostTheMeetingItsSummary() async throws {
+        let valid = try self.json(self.document())
+        for wrong in ["{}", try self.referenceResponse(999), try self.json(self.document(owner: "Неизвестный"))] {
+            let transport = SupportReviewTransport(responses: [try self.referenceResponse(0), wrong, valid])
+            let result = try await PichiMeetingSummaryGenerator { try await transport.complete($0) }
+                .generate(session: self.session(), configuration: self.configuration())
+            XCTAssertEqual(result, self.document())
+            let requests = await transport.requests
+            XCTAssertEqual(requests.count, 3)
+            XCTAssertEqual(requests[1].messages.last?["content"] as? String, requests[2].messages.last?["content"] as? String,
+                           "The second try reads the same input, never the rejected answer")
+        }
+    }
+
+    func testATaskKeepsNoOwnerOrDeadlineThatItsSourceDoesNotState() async throws {
+        let wrong = try self.json(self.document(owner: "Неизвестный", deadline: "к среде"))
+        var expected = self.document()
+        expected.actions[0].owner = nil
+        expected.actions[0].deadline = nil
+        let extracted = RepairTransport(responses: [wrong, wrong])
+        let fromExtraction = try await PichiMeetingSummaryGenerator { try await extracted.complete($0) }
+            .generate(session: self.session(), configuration: self.configuration())
+        XCTAssertEqual(fromExtraction, expected)
+        let reviewed = SupportReviewTransport(responses: [try self.referenceResponse(0), wrong, wrong])
+        let fromReview = try await PichiMeetingSummaryGenerator { try await reviewed.complete($0) }
+            .generate(session: self.session(), configuration: self.configuration())
+        XCTAssertEqual(fromReview, expected)
+        // A stated owner stays when only the deadline is invented.
+        var partly = self.document(deadline: "к среде")
+        partly = try PichiMeetingSummaryDocument.decode(self.json(partly), turns: self.turns, clearingUnstatedAttribution: true)
+        XCTAssertEqual(partly.actions[0].owner, self.document().actions[0].owner)
+        XCTAssertNil(partly.actions[0].deadline)
     }
 
     func testSupportReviewOutputLimitDoesNotSplitOrPublishExtractionOnlyResult() async throws {

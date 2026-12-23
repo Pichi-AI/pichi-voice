@@ -266,33 +266,36 @@ nonisolated struct PichiMeetingSummaryGenerator: Sendable {
             }
             return results
         }
-        let candidate: PichiMeetingSummaryDocument
-        do {
-            candidate = try PichiMeetingSummaryDocument.decode(self.resolvedResponse(response, sources: sources, recapOnly: reducing),
-                                                               turns: turns, recapOnly: reducing)
-        } catch {
-            let repairInstruction: String
-            switch error {
-            case let issue as PichiMeetingSummaryValidationIssue:
-                repairInstruction = issue.repairInstruction
-            case PichiMeetingSummaryError.invalidOutput:
-                repairInstruction = "The output did not satisfy the required JSON structure or item limits. Return only the required object with all six array fields and their required item fields."
-                    + (reducing ? " This is recap reduction: return 1 to 8 summary items and EMPTY decisions, actions, openQuestions, changes and answers arrays. The application preserves the existing validated ledgers separately; never create or replace their items during reduction." : "")
-            default: throw error
-            }
-            // One regeneration addresses a model copying mistake without accepting it,
-            // changing provider/model selection or doubling context with invalid output.
-            // Transport failures and cancellation are not a reason to regenerate.
-            let repaired = try await self.completion(self.config(
-                prompt: prompt + "\nThe previous result was rejected by validation. " + repairInstruction
-                    + " Regenerate the complete result from the same supplied input. Every claim still requires valid evidence.",
-                input: prepared, configuration: configuration, schema: schema
-            ), remainingRequests: &remainingRequests)
-            candidate = try PichiMeetingSummaryDocument.decode(self.resolvedResponse(repaired, sources: sources, recapOnly: reducing),
-                                                               turns: turns, recapOnly: reducing)
-        }
+        let candidate = try await self.validated(response, prompt: prompt, input: prepared, schema: schema, configuration: configuration,
+                                                 turns: turns, sources: sources, recapOnly: reducing, remainingRequests: &remainingRequests)
         return [try await self.review(candidate, context: input, configuration: configuration, turns: turns,
                                       sources: sources, reducing: reducing, remainingRequests: &remainingRequests)]
+    }
+
+    /// One regeneration addresses a model's copying mistake without accepting it, changing the provider or model,
+    /// or doubling the context with invalid output. Transport failures and cancellation are not a reason to regenerate.
+    /// A task that still names an unstated owner or deadline loses that field, not the whole meeting its summary.
+    private func validated(_ response: String, prompt: String, input: String, schema: [String: Any],
+                           configuration: PichiMeetingSummaryConfiguration, turns: [PichiMeetingSummaryTurn],
+                           sources: [PichiMeetingSummarySource], recapOnly: Bool = false,
+                           remainingRequests: inout Int) async throws -> PichiMeetingSummaryDocument {
+        let repairInstruction: String
+        do {
+            return try PichiMeetingSummaryDocument.decode(self.resolvedResponse(response, sources: sources, recapOnly: recapOnly),
+                                                          turns: turns, recapOnly: recapOnly)
+        } catch let issue as PichiMeetingSummaryValidationIssue {
+            repairInstruction = issue.repairInstruction
+        } catch PichiMeetingSummaryError.invalidOutput {
+            repairInstruction = "The output did not satisfy the required JSON structure or item limits. Return only the required object with all six array fields and their required item fields."
+                + (recapOnly ? " This is recap reduction: return 1 to 8 summary items and EMPTY decisions, actions, openQuestions, changes and answers arrays. The application preserves the existing validated ledgers separately; never create or replace their items during reduction." : "")
+        }
+        let repaired = try await self.completion(self.config(
+            prompt: prompt + "\nThe previous result was rejected by validation. " + repairInstruction
+                + " Regenerate the complete result from the same supplied input. Every claim still requires valid evidence.",
+            input: input, configuration: configuration, schema: schema
+        ), remainingRequests: &remainingRequests)
+        return try PichiMeetingSummaryDocument.decode(self.resolvedResponse(repaired, sources: sources, recapOnly: recapOnly),
+                                                      turns: turns, recapOnly: recapOnly, clearingUnstatedAttribution: true)
     }
 
     /// Literal membership alone cannot establish that an excerpt supports a claim.
@@ -325,12 +328,13 @@ nonisolated struct PichiMeetingSummaryGenerator: Sendable {
         let reviewSources = try self.sources(evidence, turns: turns)
         let fields = try JSONSerialization.jsonObject(with: Data(self.encoded(candidate).utf8))
         let input = try self.preparedInput(["context": context, "candidate": fields], sources: reviewSources)
-        // No recursive review or retry: an invalid/truncated review fails the entire
+        // No recursive review: a truncated review, or a second invalid one, fails the entire
         // attempt. The caller never publishes an extraction-only fallback or prefix.
         let schema = PichiMeetingSummaryTransport.schema(sourceIndexes: reviewSources.map(\.sourceIndex))
         let response = try await self.completion(self.config(prompt: prompt, input: input, configuration: configuration, schema: schema),
                                                  remainingRequests: &remainingRequests)
-        return try PichiMeetingSummaryDocument.decode(self.resolvedResponse(response, sources: reviewSources), turns: turns)
+        return try await self.validated(response, prompt: prompt, input: input, schema: schema, configuration: configuration,
+                                        turns: turns, sources: reviewSources, remainingRequests: &remainingRequests)
     }
 
     /// One immutable attempt owns all extraction, repair, reduction and ledger calls.
