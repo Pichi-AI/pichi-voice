@@ -161,7 +161,6 @@ struct FeedbackView: View {
 
             ZStack(alignment: .topLeading) {
                 TextEditor(text: self.$model.message)
-                    .fluidSmallScrollbars()
                     .fluidText(.body)
                     .foregroundStyle(self.theme.look.text)
                     .scrollContentBackground(.hidden)

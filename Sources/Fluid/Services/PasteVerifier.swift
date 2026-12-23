@@ -605,34 +605,3 @@ extension Notification.Name {
     /// `unverified` distinguishes a copy option from a definite failure.
     static let fluidPasteRecoveryAvailable = Notification.Name("com.FluidApp.pasteRecoveryAvailable")
 }
-
-/// Warning identity only: never controls capture, clipboard writes or retries.
-/// A new delivery/recording invalidates older checks across TypingService instances.
-@MainActor
-final class PasteRecoveryPresentationPolicy {
-    static let shared = PasteRecoveryPresentationPolicy()
-    private var generation: UInt64 = 0
-    private var presentedGeneration: UInt64?
-
-    nonisolated deinit {}
-
-    @discardableResult
-    func beginDelivery() -> UInt64 {
-        self.generation &+= 1
-        return self.generation
-    }
-
-    func isCurrent(_ id: UInt64) -> Bool { self.generation == id }
-
-    func claim(_ id: UInt64, alertsEnabled: Bool, isBusy: Bool, userActed: Bool) -> Bool {
-        guard alertsEnabled, !isBusy, !userActed, self.isCurrent(id), self.presentedGeneration != id else { return false }
-        self.presentedGeneration = id
-        return true
-    }
-}
-
-extension Notification.Name {
-    /// Posted on the main queue with `userInfo["transcript"]` when a paste
-    /// was verified to not land.
-    static let fluidPasteNotLanded = Notification.Name("com.FluidApp.pasteNotLanded")
-}

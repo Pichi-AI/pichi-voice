@@ -304,7 +304,7 @@ private struct DeliveryFailureOverlayView: View {
 
     private var transcriptPreview: String {
         let trimmed = self.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? AppLocalization.text("Nothing was captured") : "\u{201C}\(trimmed)\u{201D}"
+        return trimmed.isEmpty ? AppLocalization.text("Nothing was captured") : AppLocalization.format("“%@”", trimmed)
     }
 
     private func openAccessibilitySettings() {

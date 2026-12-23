@@ -101,6 +101,15 @@ final class PichiNoticeCardsTests: XCTestCase {
         }
     }
 
+    func testACardQuotesTheTextTheWayTheLanguageDoes() async throws {
+        for (language, quoted) in [(PichiInterfaceLanguage.russian, "«Отправьте смету»"), (.english, "“Отправьте смету”")] {
+            try await PichiInterfaceLanguageOverride.run(language) {
+                DeliveryFailureOverlayController.shared.show(kind: .noEditableTarget, transcript: " Отправьте смету ")
+                _ = try await self.card(title: AppBrand.text("No text field focused"), note: quoted, buttons: [AppBrand.text("Copy transcript")], line: #line)
+            }
+        }
+    }
+
     func testAShortNoteStaysBesideTheButton() async throws {
         try await PichiInterfaceLanguageOverride.run(.english) {
             DeliveryFailureOverlayController.shared.show(kind: .noEditableTarget, transcript: "Send the estimate by Friday")

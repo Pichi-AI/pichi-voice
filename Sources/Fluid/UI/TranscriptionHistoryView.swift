@@ -917,7 +917,6 @@ private struct TranscriptionFeedbackReportSheet: View {
                 .foregroundStyle(look.secondaryText)
 
             TextEditor(text: text)
-                .fluidSmallScrollbars()
                 .fluidText(.body)
                 .foregroundStyle(look.text)
                 .scrollContentBackground(.hidden)

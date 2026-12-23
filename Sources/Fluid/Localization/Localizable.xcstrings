@@ -42253,23 +42253,6 @@
         }
       }
     },
-    "Research preview": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Research preview"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Исследовательская версия"
-          }
-        }
-      }
-    },
     "Reset": {
       "extractionState": "manual",
       "localizations": {
