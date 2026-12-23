@@ -281,6 +281,23 @@ extension PichiRussianPagesTests {
             XCTAssertFalse(settings.automaticDictionaryLearningEnabled)
         })
     }
+
+    /// A sheet starts in the language of the process, which is the old one until the next launch after a change of language.
+    func testTheStorySharesASlideInTheInterfaceLanguage() async throws {
+        let story = PichiInterfaceLanguageOverride.run(.russian) { PichiYearReviewFixture.story() }
+        let slide = PichiYearReviewFixture.slide(story[1])
+        try await self.withPage(width: 1000, { ReviewStage(slide: slide, position: 1, total: story.count, close: {}, navigate: { _ in }) }, { host in
+            await host.press("Поделиться")
+            let window = await host.openedWindow()
+            let sheet = try XCTUnwrap(window?.contentView, "A slide can be shared")
+            await host.settle(timeout: 10) { AccessibilityTree.texts(under: sheet).contains("Сохранить PNG…") }
+            let texts = AccessibilityTree.texts(under: sheet)
+            XCTAssertTrue(texts.isSuperset(of: ["Готово", "Скопировать изображение", "Сохранить PNG…"]), "\(texts.sorted())")
+            self.checkTexts(texts, of: "Year in Review, sharing a slide")
+            AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.elements(labelled: "Готово", under: sheet).first))
+            await host.settle(timeout: 5) { host.window.attachedSheet == nil }
+        })
+    }
 }
 
 /// A model that works on something else, told in the words of the interface.

@@ -280,7 +280,8 @@ struct ReviewStage: View {
         .onChange(of: self.active) { _, _ in self.updatePlayback() }
         .onChange(of: self.export?.id) { _, _ in self.updatePlayback() }
         .sheet(item: self.$export, onDismiss: { self.focused = true }) { export in
-            YearReviewShareSheet(slide: export)
+            // Pichi: a sheet starts in the language of the process, not in that of the page.
+            YearReviewShareSheet(slide: export).environment(\.locale, AppLocalization.locale)
         }
         .onKeyPress(.leftArrow) { self.navigate(-1); return .handled }
         .onKeyPress(.rightArrow) { self.navigate(1); return .handled }
