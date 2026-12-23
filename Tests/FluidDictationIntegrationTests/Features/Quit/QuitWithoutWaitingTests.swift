@@ -397,6 +397,52 @@ final class QuitWithoutWaitingTests: XCTestCase {
         XCTAssertFalse(restart.contains("NSApp.terminate"))
     }
 
+    /// The words are recognized, the AI that cleans them up has the text and stays silent, and the person quits.
+    func testADictationWaitingForTheAIIsSavedAsRecognized() async throws {
+        _ = try self.temporaryProfile()
+        let server = try SilentServer()
+        defer { server.close() }
+        let settings = SettingsStore.shared
+        let providerID = "quit-\(UUID().uuidString)", baseURL = "http://127.0.0.1:\(server.port)/v1"
+        settings.savedProviders = [.init(id: providerID, name: "Silent", baseURL: baseURL, models: ["synthetic-model"])]
+        settings.verifiedProviderFingerprints = [
+            ModelRepository.shared.providerKey(for: providerID):
+                try XCTUnwrap(CloudTextProvider.connectionFingerprint(baseURL: baseURL, apiKey: "")),
+        ]
+        settings.selectedProviderID = providerID
+        settings.saveTranscriptionHistory = true
+        settings.saveAudioWithTranscriptionHistory = true
+        settings.returnDictationToStartingField = true
+        settings.enableTranscriptionSounds = false
+
+        let asr = try self.recordedDictation()
+        // This process itself, so that nothing is ever typed into another app.
+        let target = TypingService.RecordingTargetContext(id: UUID(), pid: ProcessInfo.processInfo.processIdentifier,
+                                                          bundleIdentifier: Bundle.main.bundleIdentifier, window: nil, element: nil)
+        let previousTarget = NotchContentState.shared.recordingTargetContext
+        defer { NotchContentState.shared.recordingTargetContext = previousTarget }
+        let services = try AppServices.forQuitTests(asr: asr, meetings: nil, account: self.account(StuckTransport(isOpen: true)))
+        try await self.withDictationContentView(asr: asr) { view in
+            let stopping = Task { await view.stopDictationForTesting(target: target) }
+            let isAsked = await self.waitUntil(10) { server.wasAsked }
+            XCTAssertTrue(isAsked, "The text must have reached the AI")
+            XCTAssertEqual(TranscriptionHistoryStore.shared.entries.count, 0)
+
+            let quit = Quit(services)
+            let didEnd = await self.waitUntil(10) { quit.result != nil }
+
+            XCTAssertTrue(didEnd)
+            XCTAssertEqual(quit.result, true, "The quit must not wait for the AI")
+            let entry = TranscriptionHistoryStore.shared.entries.first
+            XCTAssertEqual(entry?.rawText, "Synthetic text")
+            XCTAssertEqual(entry?.wasAIProcessed, false)
+            XCTAssertNotNil(entry?.audio, "The sound is saved with the text")
+            server.close()
+            let wasAdmitted = await stopping.value
+            XCTAssertTrue(wasAdmitted)
+        }
+    }
+
     /// The abort came from `exit`. With a model still in use the process ends without it, after the log is written.
     func testTheProcessSkipsTheDestructorsOnlyWhenAStepIsStillRunning() throws {
         var codes: [Int32] = []
@@ -485,6 +531,30 @@ final class QuitWithoutWaitingTests: XCTestCase {
         let isBusy = await self.waitUntil(5) { model.isBusy }
         XCTAssertTrue(isBusy, "The file must have reached the model")
         return FileWork(asr: asr, service: service, defaults: defaults, work: work)
+    }
+
+    /// A second of recorded sound that waits for its stop, without a microphone.
+    private func recordedDictation() throws -> ASRService {
+        let asr = self.speechService(), model = BusyModel(stopsWhenCancelled: false)
+        model.release()
+        asr.modelProvidersForTesting[.whisperTiny] = model
+        asr.isAsrReady = true
+        let lease = try asr.acquireExclusiveActivity(.dictation)
+        asr.configureDictationModeSwitchForTesting(ownedLease: lease)
+        _ = try asr.beginAdmittedTranscription(lease: lease)
+        let capture = DirectCoreAudioLifecycleController(
+            packetHandler: asr.recoveryPacketHandlerForTesting,
+            inputFactory: { _, _ in throw CocoaError(.fileReadUnknown) },
+            fingerprintReader: { _ in throw CocoaError(.fileReadUnknown) },
+            installsHardwareListeners: false,
+            deviceSnapshotReader: { _ in throw CocoaError(.fileReadUnknown) },
+            deviceLivenessReader: { _ in nil },
+            deviceResolver: { _ in throw CocoaError(.fileReadUnknown) },
+            onFormatInvalidated: { _ in }
+        )
+        asr.configureAudioRouteRecoveryForTesting(controller: capture, devices: [],
+                                                  initialSamples: [Float](repeating: 0.1, count: 16_000))
+        return asr
     }
 
     private func quit(during file: FileWork) throws -> Quit {
@@ -619,6 +689,44 @@ private final nonisolated class StuckTransport: AccountTransporting, @unchecked 
     func refresh(_ grant: AccountGrant) async throws -> AccountTokenResponse { throw AccountError.unconfigured }
     func account(accessToken: String) async throws -> AccountSnapshot { throw AccountError.unconfigured }
     func revoke(refreshToken: String) async throws {}
+}
+
+/// An AI on this Mac that takes a request and never answers it.
+@MainActor private final class SilentServer {
+    let port: UInt16
+    private var descriptor: Int32
+    var wasAsked: Bool {
+        var state = pollfd(fd: self.descriptor, events: Int16(POLLIN), revents: 0)
+        return self.descriptor >= 0 && poll(&state, 1, 0) == 1
+    }
+
+    init() throws {
+        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { throw POSIXError(.EIO) }
+        var address = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        address.sin_len = UInt8(length)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let isListening = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(descriptor, $0, length) == 0 && listen(descriptor, 4) == 0 && getsockname(descriptor, $0, &length) == 0
+            }
+        }
+        guard isListening else {
+            Darwin.close(descriptor)
+            throw POSIXError(.EADDRNOTAVAIL)
+        }
+        self.descriptor = descriptor
+        self.port = UInt16(bigEndian: address.sin_port)
+    }
+
+    /// Whoever still waits gets an error.
+    func close() {
+        guard self.descriptor >= 0 else { return }
+        Darwin.close(self.descriptor)
+        self.descriptor = -1
+    }
 }
 
 /// A model in the middle of a native call. Whisper ends such a call when it is cancelled, other models may not.

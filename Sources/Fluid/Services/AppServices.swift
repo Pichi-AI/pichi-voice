@@ -820,6 +820,7 @@ final class AppServices: ObservableObject {
         var finished = true
         if TranscriptionHistoryStore.shared.admittedRecordingWriteCount > 0, self._asr?.isRunning != true {
             finished = await QuitStep.run("dictation") {
+                PrivateProfileService.shared.finishStoppedCaptureForQuit()
                 while TranscriptionHistoryStore.shared.admittedRecordingWriteCount > 0 {
                     try? await Task.sleep(nanoseconds: 20_000_000)
                 }

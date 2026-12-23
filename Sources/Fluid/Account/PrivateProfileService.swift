@@ -37,7 +37,7 @@ import Foundation
     private var activateSources: @MainActor (PrivateProfileSnapshot) async throws -> Void = { _ in }
     private var didCommitSources: @MainActor (PrivateProfileSnapshot) -> Void = { _ in }
     private var pendingWrites: [UUID: Task<Void, Never>] = [:]
-    private var captureStopHandler: (id: UUID, stop: @MainActor () async -> Void)?
+    private var captureStopHandler: (id: UUID, stop: @MainActor () async -> Void, onQuit: (@MainActor () -> Void)?)?
     private struct WeakParticipant { weak var value: (any PrivateProfileTransitionParticipant)? }
     private var participants: [WeakParticipant] = []
 
@@ -88,9 +88,10 @@ import Foundation
     func retainPrivateWrite(_ task: Task<Void, Never>, id: UUID) { pendingWrites[id] = task }
     func finishPrivateWrite(id: UUID) { pendingWrites.removeValue(forKey: id) }
     @discardableResult
-    func installCaptureStopHandler(id: UUID, stop: @escaping @MainActor () async -> Void) -> Bool {
+    func installCaptureStopHandler(id: UUID, stop: @escaping @MainActor () async -> Void,
+                                   onQuit: (@MainActor () -> Void)? = nil) -> Bool {
         guard captureStopHandler == nil || captureStopHandler?.id == id else { return false }
-        captureStopHandler = (id, stop)
+        captureStopHandler = (id, stop, onQuit)
         return true
     }
     func clearCaptureStopHandler(id: UUID) {
@@ -99,6 +100,8 @@ import Foundation
     var hasRetainedCaptureStopHandler: Bool { captureStopHandler != nil }
     var captureStopHandlerID: UUID? { captureStopHandler?.id }
     func requestCaptureStop() async { await captureStopHandler?.stop() }
+    /// The recording has ended and its text is on the way. The quit does not wait for an answer from the AI.
+    func finishStoppedCaptureForQuit() { captureStopHandler?.onQuit?() }
     func requestCaptureStop(id: UUID) async {
         guard let handler = captureStopHandler, handler.id == id else { return }
         await handler.stop()
