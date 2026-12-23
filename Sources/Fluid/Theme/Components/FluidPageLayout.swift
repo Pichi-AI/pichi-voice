@@ -6,6 +6,13 @@ import SwiftUI
 enum FluidPageLayout {
     static let inset: CGFloat = 20
     static let sectionSpacing: CGFloat = 20
+    /// A page opened from a list, and the way back, is in place well within 200 ms of the click.
+    static let detailTransitionDuration = 0.14
+
+    /// The one movement between a list and what it opens: meetings, file transcripts and the dictionary.
+    static func detailAnimation(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .timingCurve(0.22, 0.8, 0.25, 1, duration: self.detailTransitionDuration)
+    }
 }
 
 private struct FluidPageToolbarVisibleKey: EnvironmentKey {

@@ -4,7 +4,14 @@ import Foundation
 /// Owned by the window, so leaving FluidMeet does not discard its last loaded history.
 @MainActor
 final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionParticipant {
-    @Published private(set) var sessions: [MeetingSession] = []
+    /// A title just typed is part of its meeting here before the save ends.
+    var sessions: [MeetingSession] {
+        self.typedTitles.isEmpty ? self.saved : self.saved.map(self.titled)
+    }
+    @Published private var saved: [MeetingSession] = []
+    @Published private var typedTitles: [MeetingSessionID: TypedTitle] = [:]
+    private var isSavingTitle = false
+    private var waitingTitleSaves: [CheckedContinuation<Void, Never>] = []
     @Published private(set) var errorMessage: String?
     @Published private(set) var hasLoaded = false
     private let load: @Sendable () async throws -> [MeetingSession]
@@ -34,22 +41,77 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
     func applyCommitted(_ session: MeetingSession) {
         guard PrivateProfileStorage.isReadable(self.profile) else { return }
         guard self.keepsConcealed || !session.isLocalContentConcealed else {
-            self.sessions.removeAll { $0.id == session.id }
+            self.saved.removeAll { $0.id == session.id }
             self.errorMessage = nil; self.hasLoaded = true
             if self.refreshTask != nil { self.refreshRequested = true }
             return
         }
-        if let index = self.sessions.firstIndex(where: { $0.id == session.id }) {
-            self.sessions[index] = session
+        if let index = self.saved.firstIndex(where: { $0.id == session.id }) {
+            self.saved[index] = session
         } else {
-            self.sessions.append(session)
-            self.sessions.sort { $0.startedAt > $1.startedAt }
+            self.saved.append(session)
+            self.saved.sort { $0.startedAt > $1.startedAt }
         }
         self.errorMessage = nil
         self.hasLoaded = true
         // An older in-flight disk read cannot overwrite the committed local value.
         // Its existing owner performs the follow-up, without blocking this action.
         if self.refreshTask != nil { self.refreshRequested = true }
+    }
+
+    // MARK: - Renaming
+
+    /// A title the person confirmed, shown in place of the saved one until its save ends.
+    struct TypedTitle {
+        fileprivate let id: MeetingSessionID
+        fileprivate let title: String
+        fileprivate let token = UUID()
+    }
+
+    /// One rename at a time holds every meeting's edits, and the next one takes its turn after it,
+    /// so a rename in progress is no reason to lock the other titles.
+    var isRenaming: Bool { !self.typedTitles.isEmpty }
+
+    /// The meeting as every list and page shows it. Saving reads and writes the whole meeting and can
+    /// take a second, so the old title must not come back meanwhile.
+    func titled(_ session: MeetingSession) -> MeetingSession {
+        guard let typed = self.typedTitles[session.id], !session.isLocalContentConcealed else { return session }
+        var session = session
+        session.title = typed.title
+        session.defaultTitleBase = nil
+        session.automaticTitle = nil
+        return session
+    }
+
+    /// Call it from the action itself, before any await. Nil for a title without text.
+    func showTitle(_ title: String, for id: MeetingSessionID) -> TypedTitle? {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, PrivateProfileStorage.isReadable(self.profile) else { return nil }
+        let typed = TypedTitle(id: id, title: trimmed)
+        self.typedTitles[id] = typed
+        return typed
+    }
+
+    /// Saves after the renames before it, then the saved meeting takes over. A failed save brings the
+    /// saved title back. A title typed over this one meanwhile stays, and only that one is saved.
+    func saveTitle(_ typed: TypedTitle, by save: @MainActor () async throws -> MeetingSession) async throws {
+        if self.isSavingTitle {
+            await withCheckedContinuation { self.waitingTitleSaves.append($0) }
+        } else {
+            self.isSavingTitle = true
+        }
+        defer {
+            self.dropTitle(typed)
+            // The turn is handed over directly, so a rename started now cannot overtake a waiting one.
+            if self.waitingTitleSaves.isEmpty { self.isSavingTitle = false } else { self.waitingTitleSaves.removeFirst().resume() }
+        }
+        guard self.typedTitles[typed.id]?.token == typed.token else { return }
+        self.applyCommitted(try await save())
+    }
+
+    /// The save never started, or it ended.
+    func dropTitle(_ typed: TypedTitle) {
+        if self.typedTitles[typed.id]?.token == typed.token { self.typedTitles[typed.id] = nil }
     }
 
     /// A load decodes every saved meeting, so visits to a page and returns to the app cause at most
@@ -92,7 +154,7 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
                     let sessions = try await self.load()
                     guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile) else { break }
                     guard !self.refreshRequested else { continue }
-                    self.sessions = self.keepsConcealed ? sessions : sessions.filter { !$0.isLocalContentConcealed }
+                    self.saved = self.keepsConcealed ? sessions : sessions.filter { !$0.isLocalContentConcealed }
                     self.loadedAt = startedAt
                     self.errorMessage = nil
                     self.hasLoaded = true
@@ -114,6 +176,6 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
         postponedRefresh?.cancel(); postponedRefresh = nil; loadedAt = nil
         let task = refreshTask; task?.cancel()
         await task?.value
-        refreshTask = nil; sessions = []; errorMessage = nil; hasLoaded = false
+        refreshTask = nil; saved = []; typedTitles = [:]; errorMessage = nil; hasLoaded = false
     }
 }
