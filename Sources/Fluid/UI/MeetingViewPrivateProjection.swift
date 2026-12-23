@@ -31,6 +31,8 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
     var hasShownHome = false
     private var epoch = UUID()
     private var tasks: [UUID: Task<Void, Never>] = [:]
+    /// The tasks among them that write into a folder the person chose.
+    private var exports: Set<UUID> = []
     private var panel: NSSavePanel?
 
     init() { PrivateProfileService.shared.register(self) }
@@ -52,12 +54,13 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
             PrivateProfileStorage.current == stamp.profile
     }
 
-    /// `refused` runs instead of the operation when the profile does not admit it.
-    func run(refused: (@MainActor () -> Void)? = nil, _ operation: @escaping @MainActor (Stamp) async -> Void) {
+    /// `refused` runs instead of the operation when the profile does not admit it. A quit stops an export and joins it.
+    func run(refused: (@MainActor () -> Void)? = nil, isExport: Bool = false, _ operation: @escaping @MainActor (Stamp) async -> Void) {
         guard let stamp = capture() else { refused?(); return }
         let id = UUID()
+        if isExport { exports.insert(id) }
         tasks[id] = Task { @MainActor in
-            defer { self.tasks.removeValue(forKey: id) }
+            defer { self.tasks.removeValue(forKey: id); self.exports.remove(id) }
             guard self.accepts(stamp) else { refused?(); return }
             await operation(stamp)
         }
@@ -103,5 +106,14 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
         for task in owned { task.cancel() }
         for task in owned { await task.value }
         clearPayloads()
+    }
+}
+
+extension MeetingViewPrivateProjection: PrivateProfileOutsideWork {
+    /// An export stages copies of private sound in a hidden folder there and removes it when it ends.
+    func endOutsideWork() async {
+        let owned = exports.compactMap { tasks[$0] }
+        for task in owned { task.cancel() }
+        for task in owned { await task.value }
     }
 }
