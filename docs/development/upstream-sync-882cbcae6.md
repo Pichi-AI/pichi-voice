@@ -73,6 +73,7 @@ Commits on the branch, first parent order:
 | `c4bfa30f1`, `32d93f759` | One test and two entries of the skip registry, after the whole macOS run (section 8) |
 | `8f9db6dee` | Merge of `main` at `b9421a762` (section 4) |
 | `79ca99a87` | The parent's two tests of its own models are the parent's again; their skip comes from a Pichi file (section 7) |
+| `0ebaf7099` | The test of the Files page starts from an empty list (section 8) |
 
 ## 3. Owner decisions
 
@@ -357,6 +358,12 @@ Each result belongs to its revision. Builds and tests on the shared Mac go throu
 | `32d93f759` | `PichiMeetingGeneratedTitleTests` with the corrected test, 9 tests | Passed |
 | `32d93f759` | The probe part of L1 through the gate, 132 probes | Passed. 130 passed at once, `update_prompt` is opt-in, `history_persistence` failed beside other work and passed alone, as the gate allows. The check that failed gives a background clean-up 100 ms to read the history of another install (section 12) |
 | `461b9cdb2` | L0, on a Mac with a load average above 800 | Lint passed. `check` stopped at the timing test `test_steps_run_side_by_side_and_keep_their_own_results` of `Tests/test_verify.py`, which `main` has too. Alone it passed three times out of three, and every check behind it passed when started on its own |
+| `0f5963fe1`, the merge of `main` at `b9421a762` | Type check of the macOS app (749 files), its module and all 370 test files; of the iPhone and iPad app (294), its module and its 43 test files; setup of all 121 probes; the scripts of `check.sh`; project settings; mobile project; localization | Passed |
+| `0f5963fe1` | The 27 probes that compile a file which `main` changed, with the type checker; for real `brand_profile`, `admitted_history_writes`, the three of dictionary corrections, `publication_composition` and `publication_outbox` | Passed |
+| `0f5963fe1` | The 12 XCTest classes that this merge touches, 164 tests, among them the closing of the main window and the two skipped parent tests | 158 passed, 5 skipped, 1 failed. The Files page showed a file that a test of another branch had left in the settings which all runs on this Mac share; the test starts from an empty list since `0ebaf7099` |
+| `0ebaf7099` | `PichiRussianPagesTests` again, with that file still in the settings | Passed |
+
+The whole gate (macOS XCTest with the share of tested changed lines, probes, iPhone and iPad) runs on the pull request.
 
 ## 9. Independent review
 
