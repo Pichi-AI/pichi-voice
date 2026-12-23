@@ -64,7 +64,7 @@ ln -s "/Applications/Pichi Voice.app/Contents/Helpers/pichivoice" "$HOME/.local/
 
 If `~/.local/bin` is missing from your `PATH`, run `export PATH="$HOME/.local/bin:$PATH"` in your current terminal and add that line to `~/.zshrc` for future zsh sessions.
 
-To enable access to saved meetings, open **Pichi Meet settings → Integrations** in Pichi Voice and add a coding agent skill or select **Other agents → Copy instructions**. Use `pichivoice status` to check whether access is on. The command reads meetings only while you use Pichi Voice without signing in to a Pichi account.
+To enable access to saved meetings, turn on **Meetings** in **Settings → AI Agents**. Use `pichivoice status` to check whether access is on. The command reads meetings only while you use Pichi Voice without signing in to a Pichi account.
 
 ```bash
 pichivoice status
@@ -73,6 +73,23 @@ pichivoice meet show latest
 pichivoice meet summary latest
 pichivoice meet search "next steps"
 pichivoice --help
+```
+
+### AI agents (MCP)
+
+`pichivoice mcp` is a local [MCP](https://modelcontextprotocol.io) server. Through it Claude, Codex, Cursor and other agents list, search and read your meetings, transcribed files and dictations. The agent starts it by itself; it opens no network port, works while Pichi Voice is closed and changes nothing in your recordings.
+
+Everything is closed until you open it. **Settings → AI Agents** has a separate switch for meetings, file transcriptions and dictations, and a change takes effect at once. An agent sends what it reads to its own AI provider.
+
+```json
+{
+  "mcpServers": {
+    "pichi-voice": {
+      "command": "/Applications/Pichi Voice.app/Contents/Helpers/pichivoice",
+      "args": ["mcp"]
+    }
+  }
+}
 ```
 
 ## Privacy and offline use
