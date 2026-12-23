@@ -293,23 +293,6 @@
         }
       }
     },
-    "Recording continues": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recording continues"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Запись продолжается"
-          }
-        }
-      }
-    },
     "Team sync": {
       "extractionState": "manual",
       "localizations": {

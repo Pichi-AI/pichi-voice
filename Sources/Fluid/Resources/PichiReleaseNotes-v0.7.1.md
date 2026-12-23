@@ -6,10 +6,11 @@
 
 ### What's new
 
-Closing the main window no longer ends the app, and correcting dictated text no longer makes a word repeat.
+Some bugs were fixed. Here are the main new features of recent versions.
 
-- **Close the window, keep the app.** Closing the main window with the red button could crash Pichi Voice. Now the app stays in the menu bar and dictation keeps working.
-- **No more repeating words.** If you added a second word to a name in dictated text, for example "Voice" after "Pichi", the app could write that word into the text field again and again. Now your correction stays the way you made it.
+- **All meetings on one page.** Open, rename, export or delete a meeting from one list. Search also finds your notes and the words that were said, not only titles, apps and names.
+- **Notes next to the transcript.** Write notes during a recording or later, with headings and lists. Summaries in the **Templates and custom prompt** format use them, and Markdown and JSON exports include them.
+- **Names from your calendar.** Connect Apple Calendar, and a recording gets the title of the meeting you joined, while the invite suggests names for the speakers. The calendar is read on your Mac and never changed.
 
 ### Install
 
@@ -25,10 +26,11 @@ The app is signed with Developer ID and notarized by Apple. Corresponding source
 
 ### Что нового
 
-Закрытие главного окна больше не завершает приложение, а правка продиктованного текста не вызывает повторную вставку слова.
+Исправлены некоторые ошибки. Вот главные новинки последних версий.
 
-- **Окно закрыто, приложение работает.** Закрытие главного окна красной кнопкой могло аварийно завершить Pichi Voice. Теперь приложение остаётся в строке меню, и диктовка продолжает работать.
-- **Слово не вставляется снова и снова.** Если дописать к названию в продиктованном тексте второе слово, например «Voice» после «Pichi», программа могла без остановки вставлять его в текстовое поле. Теперь ваша правка остаётся такой, какой вы её сделали.
+- **Все встречи на одной странице.** Открывайте, переименовывайте, экспортируйте и удаляйте встречи в одном списке. Поиск находит и сказанные слова, и ваши заметки, а не только названия, приложения и имена.
+- **Заметки рядом с расшифровкой.** Пишите заметки во время записи или позже, с заголовками и списками. Они учитываются в итогах формата **Шаблоны и свой запрос** и попадают в экспорт Markdown и JSON.
+- **Имена из календаря.** Подключите Календарь Apple, и запись получит название встречи, к которой вы подключились, а приглашение подскажет имена участников. Календарь читается на вашем Mac и никогда не изменяется.
 
 ### Установка
 
@@ -38,6 +40,6 @@ The app is signed with Developer ID and notarized by Apple. Corresponding source
 
 ---
 
-**Changes / Изменения:** #285
+**Changes / Изменения:** #276, #285, #287, #291
 
 **Source / Исходный код:** [v0.7.1](https://github.com/Pichi-AI/pichi-voice/tree/v0.7.1)
