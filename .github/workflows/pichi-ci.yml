@@ -21,7 +21,7 @@ on:
         required: false
         default: false
       coverage:
-        description: Measure code coverage in the XCTest part of the macOS gate (with run_macos; a push to main always does)
+        description: Measure code coverage in the XCTest part of the macOS gate (with run_macos; every pull request does)
         type: boolean
         required: false
         default: false
@@ -113,10 +113,10 @@ jobs:
         part: [xctest, probes-1, probes-2, ios]
     timeout-minutes: 240
     env:
-      # Only the XCTest part measures coverage, on a push to main, on every pull request and on a manual run with the
-      # coverage input. The measured cost is small (XCTest part medians of about 23 minutes with and 24 without it). The
-      # gate step, the publish step and the upload step all read this one value, so they cannot disagree about whether
-      # coverage was requested.
+      # Only the XCTest part measures coverage, on every pull request, on a push to main that runs the gate and on a
+      # manual run with the coverage input. The measured cost is small (XCTest part medians of about 23 minutes with and
+      # 24 without it). The gate step, the publish step and the upload step all read this one value, so they cannot
+      # disagree about whether coverage was requested.
       COVERAGE: ${{ matrix.part == 'xctest' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.coverage)) && '1' || '' }}
       # The gate on the changed lines: at least this percent of the executable lines a change adds or modifies under
       # Sources/ must be executed by the XCTest step (scripts/dev/changed-line-coverage.py), and a measurement that cannot

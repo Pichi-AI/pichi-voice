@@ -90,6 +90,8 @@ class CheckedBeforeTests(unittest.TestCase):
         self.merge()
         for name, checks, total in (("a part is missing", GREEN[1:], None), ("a part failed", [{**GREEN[0], "conclusion": "failure"}, *GREEN[1:]], None),
                                     ("a part still runs", [{**GREEN[0], "conclusion": None}, *GREEN[1:]], None),
+                                    ("a part was skipped", [{**GREEN[0], "conclusion": "skipped"}, *GREEN[1:]], None),
+                                    ("a part was neutral", [{**GREEN[0], "conclusion": "neutral"}, *GREEN[1:]], None),
                                     ("a part was green once and red once", [*GREEN, {**GREEN[2], "conclusion": "failure"}], None),
                                     ("the list goes on", GREEN, 101), ("nothing was checked", [], None)):
             with self.subTest(name):
@@ -130,6 +132,8 @@ class WorkflowTests(unittest.TestCase):
         for event, ref in (("push", "refs/heads/codex/x"), ("pull_request", "refs/pull/1/merge"), ("merge_group", "refs/heads/q"), ("workflow_dispatch", "refs/heads/main")):
             self.assertFalse(self.holds(expression, event, ref), (event, ref))
         self.assertIn("done: ${{ steps.look.outputs.done }}", self.checked)
+        self.assertIn("      - id: look\n", self.checked)
+        self.assertIn("          fetch-depth: 2\n", self.checked, "a shallower checkout does not know the merged commit")
         self.assertIn('run: python3 -S scripts/dev/checked-before.py >> "$GITHUB_OUTPUT"', self.checked)
         self.assertIn("      checks: read\n", self.checked)
 
