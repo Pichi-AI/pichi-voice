@@ -47,6 +47,7 @@ struct ReleaseHighlightsPresenter: ViewModifier {
     @State private var processing = false
     @State private var refining = false
     @State private var isPresented = false
+    @State private var room: CGSize?
     @State private var session: ReleaseHighlightsPolicy.Session?
     @State private var pendingDestination: ReleaseHighlightsContent.Destination?
     private let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
@@ -73,7 +74,7 @@ struct ReleaseHighlightsPresenter: ViewModifier {
             })
             .sheet(isPresented: self.$isPresented, onDismiss: self.didDismiss) {
                 if let highlights {
-                    ReleaseHighlightsView(canExplore: self.canExplore, content: highlights, onClose: self.close)
+                    ReleaseHighlightsView(canExplore: self.canExplore, content: highlights, limit: self.room, onClose: self.close)
                 }
             }
             .onAppear { self.visible = true; self.presentIfNeeded() }
@@ -120,6 +121,8 @@ struct ReleaseHighlightsPresenter: ViewModifier {
         case let .notes(session):
             self.session = session
             self.pendingDestination = nil
+            // What the title bar and the toolbar leave of the window: a sheet hangs below them.
+            self.room = window.contentLayoutRect.size
             self.isPresented = true
         case .history:
             self.onExplore(.history)
@@ -194,6 +197,8 @@ enum ReleaseHighlightsRoute: Equatable {
         case .meetings: self = meetingsEnabled ? .app(.meetingTranscription) : .settings(.fluidMeet)
         case .meetingSettings: self = .settings(.fluidMeet)
         case .privacy: self = .settings(.dataAndDiagnostics)
+        case .dictionary: self = .app(.customDictionary)
+        case .agents: self = .settings(.agents)
         }
     }
 }

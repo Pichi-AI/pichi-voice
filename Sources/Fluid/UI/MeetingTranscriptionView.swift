@@ -489,7 +489,6 @@ struct MeetingTranscriptionView: View {
                 guard self.privateState.capture() != nil else { return }
                 switch requestedRoute {
                 case .home:
-                    guard self.summaryActivity.selectionLock == nil else { return }
                     if case .completed = self.coordinator.state, !self.pageFocus.isLeft {
                         guard self.startNewMeeting() else { return }
                     }
@@ -667,6 +666,8 @@ struct MeetingTranscriptionView: View {
         nonmutating set {
             self.privateState.selectedHistorySessionID = newValue.meetingID
             self.isNewRecordingRoute = newValue == .newRecording
+            // What was searched for belongs to the meeting that opened with it.
+            if !self.privateState.searchText.isEmpty { self.privateState.searchText = "" }
         }
     }
 
@@ -709,7 +710,7 @@ struct MeetingTranscriptionView: View {
     }
 
     private var listedSessions: [MeetingSession] {
-        MeetingPageFocus.listed(self.historySnapshot.sessions, live: self.coordinator.activeSession.map(self.historySnapshot.titled),
+        MeetingPageFocus.listed(self.historySnapshot.sessions, live: self.coordinator.activeSession.map(self.historySnapshot.edited),
                                 state: self.coordinator.state)
     }
 
@@ -726,15 +727,17 @@ struct MeetingTranscriptionView: View {
                 isSummaryRunning: self.summaryActivity.selectionLock != nil
             ).canStartRecording,
             actions: self.homeActions,
-            canRenameSession: { self.historySnapshot.isRenaming || self.coordinator.canRenameSession($0) },
+            canRenameSession: { self.historySnapshot.isSavingEdits || self.coordinator.canRenameSession($0) },
             canMutateSession: { self.coordinator.canMutateSession($0) },
             canDeleteAudio: { self.coordinator.canDeleteAudio(of: $0) },
             canRetry: self.coordinator.isQuiescent || self.coordinator.canQueueProcessing,
             activityText: {
-                MeetingPageFocus.activityText(for: $0, state: self.coordinator.state,
-                                              isWaiting: self.coordinator.waitingProcessing.contains($0))
+                if self.isSummarized($0) { return AppLocalization.text("Summarizing…") }
+                return MeetingPageFocus.activityText(for: $0, state: self.coordinator.state,
+                                                     isWaiting: self.coordinator.waitingProcessing.contains($0))
             },
-            recordingsBegun: self.coordinator.recordingsBegun
+            recordingsBegun: self.coordinator.recordingsBegun,
+            onOpenFound: { self.privateState.searchText = $0 }
         )
         // The list keeps its search and rename drafts in view state; a profile change starts them over.
         .id(self.profileService.projectionRevision)
@@ -794,11 +797,13 @@ struct MeetingTranscriptionView: View {
             onCopyTranscript: { if self.privateState.accepts(projection) { self.copyTranscript($0, includeEchoes: $1) } },
             onExportTranscript: { if self.privateState.accepts(projection) { self.exportTranscript($0, format: $1, includeEchoes: $2) } },
             onReassignSegments: { if self.privateState.accepts(projection) { self.reassignSegments(source: $0, segmentIDs: $1, to: $2) } },
-            onEditTranscriptSegment: { source, segmentID, text, revision in
+            onEditTranscriptSegments: { source, edits, speakerID in
                 guard self.privateState.accepts(projection) else { return nil }
-                return await self.editTranscriptSegment(source: source, segmentID: segmentID, text: text, revision: revision)
+                return await self.editTranscriptSegments(source: source, edits: edits, speakerID: speakerID)
             },
-            onNameUnknownSegment: { if self.privateState.accepts(projection) { self.nameUnknownSegment(source: $0, segmentID: $1, displayName: $2) } },
+            // The page tells it on every tab, and the list tells it to a reader who has left the meeting.
+            onLoseDraft: { if self.privateState.accepts(projection) { self.privateState.actionErrorMessage = $0 } },
+            onNameUnknownSegment: { if self.privateState.accepts(projection) { self.nameUnknownSegment(source: $0, segmentIDs: $1, displayName: $2) } },
             onUndoCorrection: { source in
                 guard self.privateState.accepts(projection) else { return false }
                 return await self.undoTranscriptCorrection(source: source)
@@ -806,17 +811,19 @@ struct MeetingTranscriptionView: View {
             onRenameSession: { if self.privateState.accepts(projection) { self.renameMeetingSession(source: $0, to: $1) } },
             onAssignSpeakers: { source, edits in
                 guard self.privateState.accepts(projection) else { return nil }
-                return await self.assignSpeakers(source: source, edits: edits)
+                return self.assignSpeakers(source: source, edits: edits)
             },
-            canUndoCorrection: { self.privateState.accepts(projection) && self.coordinator.canUndoCorrection(sessionID: $0) },
+            canUndoCorrection: {
+                self.privateState.accepts(projection)
+                    && (self.historySnapshot.isSavingCorrections(of: $0) || self.coordinator.canUndoCorrection(sessionID: $0))
+            },
             isQuiescent: self.coordinator.isQuiescent && self.summaryActivity.selectionLock == nil,
             canRenameSession: {
-                self.privateState.accepts(projection) && !self.isHeldBySummary
-                    && (self.historySnapshot.isRenaming || self.coordinator.canRenameSession($0))
+                self.privateState.accepts(projection) && (self.historySnapshot.isSavingEdits || self.coordinator.canRenameSession($0))
             },
             canEditSession: {
-                self.privateState.accepts(projection) && self.summaryActivity.selectionLock == nil
-                    && self.coordinator.canMutateSession($0)
+                self.privateState.accepts(projection)
+                    && self.coordinator.canMutateSession($0, afterOtherEdits: self.historySnapshot.isSavingEdits)
             },
             isWaitingForProcessing: { self.coordinator.waitingProcessing.contains($0) },
             onRepairSetup: self.repairRecordingSetup,
@@ -836,17 +843,15 @@ struct MeetingTranscriptionView: View {
             onDeclineCalendarEvent: { if self.privateState.accepts(projection) { self.declineCalendarEvent(source: $0) } },
             resumingSummarySessionID: self.resumingSummarySessionID
         )
+        .searched(for: self.privateState.searchText, in: self.privateState.selectedHistorySessionID)
     }
 
     private var canvasState: MeetingTranscriptionCanvasState {
-        self.savedCanvasState.showing(self.historySnapshot.titled)
+        self.savedCanvasState.showing(self.historySnapshot.edited)
     }
 
     private var savedCanvasState: MeetingTranscriptionCanvasState {
         guard self.profileService.isPrivateDataVisible else { return .setup(isStarting: false, recentSession: nil) }
-        // A live summary owns a frozen session even when history has not loaded yet.
-        // Reopening Meet must expose its progress and cancellation despite the lock.
-        if let active = self.appServices.activeMeetingSummarySession, self.isHeldBySummary { return .result(active) }
         if let selectedMeeting, self.isCaptureIdle || self.pageFocus.isLeft {
             return .history(selectedMeeting)
         }
@@ -866,9 +871,10 @@ struct MeetingTranscriptionView: View {
 
     static func summarySessionSelection(active: MeetingSession?, selectedID: MeetingSessionID?,
                                         history: [MeetingSession], resumed: MeetingSession?) -> MeetingSession? {
-        if let active, !active.isLocalContentConcealed { return active }
         guard let selectedID else { return nil }
         return history.first(where: { $0.id == selectedID && !$0.isLocalContentConcealed })
+            // The meeting being summarized shows before history loads, and also when it is kept only in memory.
+            ?? (active?.id == selectedID && active?.isLocalContentConcealed == false ? active : nil)
             ?? (resumed?.id == selectedID && resumed?.isLocalContentConcealed == false ? resumed : nil)
     }
 
@@ -885,18 +891,27 @@ struct MeetingTranscriptionView: View {
 
     private func reattachActiveSummary() {
         guard self.privateState.capture() != nil else { return }
-        guard let session = self.appServices.activeMeetingSummarySession, !session.isLocalContentConcealed else { return }
+        guard let session = self.appServices.activeMeetingSummarySession, !session.isLocalContentConcealed,
+              self.privateState.leftSummarySessionID != session.id else { return }
         self.privateState.resumedSummarySession = session
         self.route = .meeting(session.id)
     }
 
     private var closeCanvasAction: (() -> Void)? {
-        guard self.summaryActivity.selectionLock == nil, self.isCaptureIdle || self.pageFocus.isLeft else { return nil }
+        guard self.isCaptureIdle || self.pageFocus.isLeft else { return nil }
         return self.goHome
     }
 
-    private var isHeldBySummary: Bool {
-        Self.isHeldBySummary(isSummaryRunning: self.summaryActivity.selectionLock != nil, state: self.coordinator.state)
+    /// A running summary reads this meeting, so its words and files wait. Every other meeting is free.
+    private func isSummarized(_ id: MeetingSessionID) -> Bool {
+        let templates = self.appServices.meetingSummaryGeneration
+        return self.appServices.activeMeetingSummarySession?.id == id || (templates.isRunning && templates.request?.sessionID == id)
+    }
+
+    /// A page left while its summary is written does not come back by itself.
+    private func leaveSummary(for opened: MeetingSessionID? = nil) {
+        let active = self.appServices.activeMeetingSummarySession?.id
+        self.privateState.leftSummarySessionID = active == opened ? nil : active
     }
 
     private var pageFocus: MeetingPageFocus {
@@ -1278,7 +1293,7 @@ struct MeetingTranscriptionView: View {
 
     private func retryProcessingSession(id: MeetingSessionID, restarting: Bool = false, languageCode: String? = nil) {
         guard let stamp = self.privateState.capture() else { return }
-        guard self.summaryActivity.selectionLock == nil else { return }
+        guard self.summaryActivity.selectionLock == nil else { return MeetingSummaryActivityCoordinator.presentBusyError() }
         if self.coordinator.canQueueProcessing, id != self.pageFocus.busySessionID {
             self.queueProcessing(id: id, restarting: restarting, languageCode: languageCode)
             return
@@ -1319,71 +1334,94 @@ struct MeetingTranscriptionView: View {
         self.route = .home
     }
 
-    private func reassignSegments(source: MeetingSession, segmentIDs: [MeetingTranscriptSegmentID], to speakerID: SessionSpeakerID) {
+    // MARK: - Corrections
+
+    /// Pichi: a correction is on the page from here on, wherever its meeting is shown. Saving it takes its turn after
+    /// the ones before it, and neither the page nor the next correction waits for that. Answers why the meeting cannot
+    /// be corrected so; a save that fails later brings the saved meeting back and is told by the page.
+    @discardableResult
+    private func correct(
+        _ source: MeetingSession, _ change: @escaping (inout MeetingSession) throws -> Void,
+        saving save: @escaping @MainActor (MeetingProfileOwnership) async throws -> MeetingSession
+    ) -> String? {
         self.privateState.actionErrorMessage = nil
-        self.privateState.run { stamp in
+        do {
+            if let edit = try self.historySnapshot.showEdit(of: source, change) { self.saveBehind(edit, of: source, by: save) }
+            return nil
+        } catch {
+            self.privateState.actionErrorMessage = error.localizedDescription
+            return error.localizedDescription
+        }
+    }
+
+    private func saveBehind(_ edit: MeetingHistorySnapshot.TypedEdit, of source: MeetingSession,
+                            by save: @escaping @MainActor (MeetingProfileOwnership) async throws -> MeetingSession) {
+        Task { if let error = await self.save(edit, of: source, by: save) { self.privateState.actionErrorMessage = error } }
+    }
+
+    /// Answers why the edit was not saved.
+    private func save(_ edit: MeetingHistorySnapshot.TypedEdit, of source: MeetingSession,
+                      by save: @escaping @MainActor (MeetingProfileOwnership) async throws -> MeetingSession) async -> String? {
+        defer { self.historySnapshot.dropEdit(edit) }
+        return await self.privateState.result { stamp in
             do {
-                await self.notes.flushAndWait()
-                let saved = try await self.coordinator.reassignSegments(sessionID: source.id, segmentIDs: segmentIDs, to: speakerID, expectedOwnership: source.profileOwnership ?? .guest)
-                guard self.privateState.accepts(stamp) else { return }
-                self.historySnapshot.applyCommitted(saved)
+                try await self.historySnapshot.saveEdit(edit) {
+                    await self.notes.flushAndWait()
+                    await self.coordinator.waitForOtherEdits()
+                    let saved = try await save(source.profileOwnership ?? .guest)
+                    guard self.privateState.accepts(stamp) else { throw CancellationError() }
+                    return saved
+                }
+                return nil
             } catch {
-                guard self.privateState.accepts(stamp) else { return }
-                self.privateState.actionErrorMessage = error.localizedDescription
+                guard self.privateState.accepts(stamp) else { return nil }
+                // Trying again needs the meeting that is stored now.
+                self.privateState.run { _ in await self.loadMeetingHistory() }
+                return edit.isUndone ? nil : error.localizedDescription
             }
+        }
+    }
+
+    private func reassignSegments(source: MeetingSession, segmentIDs: [MeetingTranscriptSegmentID], to speakerID: SessionSpeakerID) {
+        self.correct(source) {
+            // A paragraph offers only the participants it is not read under.
+            _ = try $0.reassignSegments(ids: segmentIDs, to: speakerID) { _ in true }
+        } saving: {
+            try await self.coordinator.reassignSegments(sessionID: source.id, segmentIDs: segmentIDs, to: speakerID, expectedOwnership: $0)
         }
     }
 
     private func setLocalUserSpeaker(source: MeetingSession, speakerID: SessionSpeakerID?) {
-        guard self.coordinator.canCorrectTranscript(source.id), self.summaryActivity.selectionLock == nil else { return }
-        self.privateState.actionErrorMessage = nil
-        self.privateState.run { stamp in
-            do {
-                await self.notes.flushAndWait()
-                _ = try await self.coordinator.setLocalUserSpeaker(sessionID: source.id, speakerID: speakerID, expectedOwnership: source.profileOwnership ?? .guest)
-            } catch {
-                guard self.privateState.accepts(stamp) else { return }
-                self.privateState.actionErrorMessage = error.localizedDescription
-            }
-            guard self.privateState.accepts(stamp) else { return }
-            await self.loadMeetingHistory()
+        self.correct(source) {
+            try $0.setLocalUserSpeaker(id: speakerID, speakerNameFormat: AppLocalization.text("Speaker %lld"))
+        } saving: {
+            try await self.coordinator.setLocalUserSpeaker(sessionID: source.id, speakerID: speakerID, expectedOwnership: $0)
         }
     }
 
-    private func nameUnknownSegment(
-        source: MeetingSession,
-        segmentID: MeetingTranscriptSegmentID,
-        displayName: String
-    ) {
-        self.privateState.actionErrorMessage = nil
-        self.privateState.run { stamp in
-            do {
-                await self.notes.flushAndWait()
-                let saved = try await self.coordinator.nameUnknownSegment(
-                    sessionID: source.id,
-                    segmentID: segmentID,
-                    displayName: displayName, expectedOwnership: source.profileOwnership ?? .guest
-                )
-                guard self.privateState.accepts(stamp) else { return }
-                self.historySnapshot.applyCommitted(saved)
-            } catch {
-                guard self.privateState.accepts(stamp) else { return }
-                self.privateState.actionErrorMessage = error.localizedDescription
-            }
+    private func nameUnknownSegment(source: MeetingSession, segmentIDs: [MeetingTranscriptSegmentID], displayName: String) {
+        let speakerID = SessionSpeakerID()
+        self.correct(source) {
+            _ = try $0.nameUnknownSegments(ids: segmentIDs, displayName: displayName, speakerID: speakerID)
+        } saving: {
+            try await self.coordinator.nameUnknownSegments(sessionID: source.id, segmentIDs: segmentIDs, displayName: displayName,
+                                                           speakerID: speakerID, expectedOwnership: $0)
         }
     }
 
-    private func editTranscriptSegment(source: MeetingSession, segmentID: MeetingTranscriptSegmentID, text: String, revision: Int) async -> String? {
-        await self.privateState.result { stamp in
-            do {
-                await self.notes.flushAndWait()
-                let saved = try await self.coordinator.editTranscriptText(sessionID: source.id, segmentID: segmentID, text: text, expectedRevision: revision, expectedOwnership: source.profileOwnership ?? .guest)
-                guard self.privateState.accepts(stamp) else { return nil }
-                self.historySnapshot.applyCommitted(saved)
-                return nil
-            } catch {
-                return self.privateState.accepts(stamp) ? error.localizedDescription : nil
+    /// The field waits for the save, so a refusal finds the draft untouched.
+    private func editTranscriptSegments(source: MeetingSession, edits: [MeetingTranscriptTextEdit], speakerID: SessionSpeakerID?) async -> String? {
+        do {
+            let shown = try self.historySnapshot.showEdit(of: source) {
+                // Where personal data is hidden, no copy or summary may get the words before the filter has seen them.
+                if $0.piiRedactionEnabled != true { _ = try $0.apply(edits, shownUnder: speakerID) }
             }
+            guard let edit = shown else { return nil }
+            return await self.save(edit, of: source) {
+                try await self.coordinator.editTranscriptTexts(sessionID: source.id, edits: edits, shownUnder: speakerID, expectedOwnership: $0)
+            }
+        } catch {
+            return error.localizedDescription
         }
     }
 
@@ -1418,58 +1456,40 @@ struct MeetingTranscriptionView: View {
         }
     }
 
-    private func assignSpeakers(source: MeetingSession, edits: MeetingSpeakerEdits) async -> String? {
-        await self.privateState.result { stamp in
-            self.privateState.actionErrorMessage = nil
-            do {
-                await self.notes.flushAndWait()
-                let saved = try await self.coordinator.editSpeakers(sessionID: source.id, edits: edits, expectedOwnership: source.profileOwnership ?? .guest)
-                guard self.privateState.accepts(stamp) else { return nil }
-                self.historySnapshot.applyCommitted(saved)
-                return nil
-            } catch {
-                return self.privateState.accepts(stamp) ? error.localizedDescription : nil
-            }
+    private func assignSpeakers(source: MeetingSession, edits: MeetingSpeakerEdits) -> String? {
+        let refusal = self.correct(source) {
+            try $0.apply(edits)
+        } saving: {
+            try await self.coordinator.editSpeakers(sessionID: source.id, edits: edits, expectedOwnership: $0)
         }
+        // The window with the names tells it.
+        self.privateState.actionErrorMessage = nil
+        return refusal
     }
 
     private func renameMeetingSession(source: MeetingSession, to title: String) {
         // The title is on screen from here on, wherever this meeting is shown.
-        guard !self.isHeldBySummary, let typed = self.historySnapshot.showTitle(title, for: source.id) else { return }
+        guard let typed = self.historySnapshot.showTitle(title, for: source.id) else { return }
         self.privateState.actionErrorMessage = nil
-        self.privateState.run(refused: { self.historySnapshot.dropTitle(typed) }) { stamp in
-            do {
-                try await self.historySnapshot.saveTitle(typed) {
-                    await self.notes.flushAndWait()
-                    let saved = try await self.coordinator.renameSession(sessionID: source.id, to: title, expectedOwnership: source.profileOwnership ?? .guest)
-                    guard self.privateState.accepts(stamp) else { throw CancellationError() }
-                    return saved
-                }
-            } catch {
-                guard self.privateState.accepts(stamp) else { return }
-                self.privateState.actionErrorMessage = error.localizedDescription
-            }
+        self.saveBehind(typed, of: source) {
+            try await self.coordinator.renameSession(sessionID: source.id, to: title, expectedOwnership: $0)
         }
     }
 
+    /// Answers whether there is more to undo.
     private func undoTranscriptCorrection(source: MeetingSession) async -> Bool {
-        await self.privateState.result { stamp in
-            self.privateState.actionErrorMessage = nil
-            do {
-                await self.notes.flushAndWait()
-                let saved = try await self.coordinator.undoTranscriptCorrection(sessionID: source.id, expectedOwnership: source.profileOwnership ?? .guest)
-                guard self.privateState.accepts(stamp) else { return nil }
-                self.historySnapshot.applyCommitted(saved)
-            } catch {
-                guard self.privateState.accepts(stamp) else { return nil }
-                self.privateState.actionErrorMessage = error.localizedDescription
-            }
-            return self.coordinator.canUndoCorrection(sessionID: source.id)
-        } ?? false
+        let stamp = self.privateState.capture()
+        self.privateState.actionErrorMessage = nil
+        if let edit = self.historySnapshot.showUndo(in: source, ofSaved: self.coordinator.correctionUndo(sessionID: source.id)),
+           let error = await self.save(edit, of: source, by: {
+               try await self.coordinator.undoTranscriptCorrection(sessionID: source.id, expectedOwnership: $0)
+           }) { self.privateState.actionErrorMessage = error }
+        return self.privateState.accepts(stamp)
+            && (self.historySnapshot.isSavingCorrections(of: source.id) || self.coordinator.canUndoCorrection(sessionID: source.id))
     }
 
     private func deleteSession(source: MeetingSession) {
-        guard self.summaryActivity.selectionLock == nil else { return }
+        guard !self.isSummarized(source.id) else { return MeetingSummaryActivityCoordinator.presentBusyError() }
         self.privateState.pendingDeleteSession = nil
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
@@ -1488,7 +1508,7 @@ struct MeetingTranscriptionView: View {
     }
 
     private func deleteAudio(source: MeetingSession) {
-        guard self.summaryActivity.selectionLock == nil else { return }
+        guard !self.isSummarized(source.id) else { return MeetingSummaryActivityCoordinator.presentBusyError() }
         self.privateState.pendingDeleteAudioSession = nil
         self.privateState.actionErrorMessage = nil
         self.privateState.run { stamp in
@@ -1507,7 +1527,7 @@ struct MeetingTranscriptionView: View {
     private func recordAgain(_ session: MeetingSession) {
         guard !session.isLocalContentConcealed else { return }
         guard let stamp = self.privateState.capture() else { return }
-        guard self.summaryActivity.selectionLock == nil else { return }
+        guard self.summaryActivity.selectionLock == nil else { return MeetingSummaryActivityCoordinator.presentBusyError() }
         guard let configuration = self.recordAgainConfiguration(from: session) else { return }
         self.privateState.actionErrorMessage = nil
         Task {
@@ -1622,8 +1642,7 @@ struct MeetingTranscriptionView: View {
         self.privateState.run(isExport: true) { stamp in
             do {
                 // Reload fresh: the passed-in session may predate a since-completed audio deletion.
-                let loaded = try await MeetingSessionStore.shared.loadExistingSource(id: session.id,
-                    expectedOwnership: session.profileOwnership ?? .guest)
+                let loaded = try await self.historySnapshot.storedSource(of: session, in: MeetingSessionStore.shared)
                 guard self.privateState.accepts(stamp) else { return }
                 guard let source = loaded else {
                     self.privateState.actionErrorMessage = AppLocalization.text("Export failed: recording no longer on disk.")
@@ -1673,7 +1692,8 @@ struct MeetingTranscriptionView: View {
     }
 
     private func openMeeting(_ id: MeetingSessionID) {
-        guard self.pageFocus.canNavigate, self.summaryActivity.selectionLock == nil else { return }
+        guard self.pageFocus.canNavigate else { return }
+        self.leaveSummary(for: id)
         self.privateState.actionErrorMessage = nil
         if self.pageFocus.busySessionID == id {
             // The live page shows its progress and then its result.
@@ -1686,9 +1706,9 @@ struct MeetingTranscriptionView: View {
     }
 
     private func openRecordingView() {
+        guard self.summaryActivity.selectionLock == nil else { return MeetingSummaryActivityCoordinator.presentBusyError() }
         if self.pageFocus.busySessionID != nil {
-            guard self.coordinator.canStartNewRecording, self.summaryActivity.selectionLock == nil,
-                  self.privateState.capture() != nil else { return }
+            guard self.coordinator.canStartNewRecording, self.privateState.capture() != nil else { return }
             self.leaveBusyMeeting()
             self.prepareNewMeetingDraft()
         } else {
@@ -1725,7 +1745,11 @@ struct MeetingTranscriptionView: View {
 
     /// Leaving an open meeting must not resolve a recovery offer waiting underneath it.
     private func goHome() {
-        guard self.summaryActivity.selectionLock == nil else { return }
+        self.leaveSummary()
+        // The page of a meeting that has just ended stays under its running summary, and is left with it.
+        if case let .completed(finished) = self.coordinator.state, finished == self.route.meetingID, !self.pageFocus.isLeft {
+            guard self.startNewMeeting() else { return }
+        }
         if self.route.meetingID != nil || self.pageFocus.busySessionID != nil {
             self.privateState.actionErrorMessage = nil
             self.leaveBusyMeeting()
@@ -1737,7 +1761,6 @@ struct MeetingTranscriptionView: View {
 
     private func startNewMeeting() -> Bool {
         guard self.privateState.capture() != nil else { return false }
-        guard self.summaryActivity.selectionLock == nil else { return false }
         // The result is saved, only the microphone and dictation are still being returned.
         if let id = self.pageFocus.finishingSessionID, !self.coordinator.isQuiescent, self.coordinator.canStartNewRecording {
             self.privateState.leftSessionIDs.insert(id)
@@ -2246,8 +2269,9 @@ struct MeetingTranscriptionCanvas: View {
     let onCopyTranscript: (MeetingSession, Bool) -> Void
     let onExportTranscript: (MeetingSession, MeetingTranscriptExportFormat, Bool) -> Void
     let onReassignSegments: (MeetingSession, [MeetingTranscriptSegmentID], SessionSpeakerID) -> Void
-    var onEditTranscriptSegment: (MeetingSession, MeetingTranscriptSegmentID, String, Int) async -> String? = { _, _, _, _ in AppLocalization.text("Transcript editing is unavailable.") }
-    let onNameUnknownSegment: (MeetingSession, MeetingTranscriptSegmentID, String) -> Void
+    var onEditTranscriptSegments: (MeetingSession, [MeetingTranscriptTextEdit], SessionSpeakerID?) async -> String? = { _, _, _ in AppLocalization.text("Transcript editing is unavailable.") }
+    var onLoseDraft: (String) -> Void = { _ in }
+    let onNameUnknownSegment: (MeetingSession, [MeetingTranscriptSegmentID], String) -> Void
     let onUndoCorrection: (MeetingSession) async -> Bool
     let onRenameSession: (MeetingSession, String) -> Void
     let onAssignSpeakers: (MeetingSession, MeetingSpeakerEdits) async -> String?
@@ -2373,7 +2397,8 @@ struct MeetingTranscriptionCanvas: View {
                                 .padding(.top, FluidPageLayout.inset)
                                 .accessibilityIdentifier("meeting-result-action-error")
                         }
-                        if PichiMeetingProviderFactory.isTranscriptOnlyDiarizationFingerprint(session.processingAttempts.last?.diarizationModel) {
+                        if PichiMeetingProviderFactory.isTranscriptOnlyDiarizationFingerprint(session.processingAttempts.last?.diarizationModel),
+                           !MeetingMissingSpeakersNotice.applies(to: session) {
                             Label("Automatic speaker separation was unavailable. Source tracks and transcript timing are preserved.", systemImage: "person.crop.circle.badge.questionmark")
                                 .font(self.theme.typography.bodySmall)
                                 .foregroundStyle(self.theme.palette.secondaryText)
@@ -2408,11 +2433,12 @@ struct MeetingTranscriptionCanvas: View {
                             onReassignSegments: { segmentIDs, speakerID in
                                 self.onReassignSegments(session, segmentIDs, speakerID)
                             },
-                            onEditTranscriptSegment: { segmentID, text, revision in
-                                await self.onEditTranscriptSegment(session, segmentID, text, revision)
+                            onEditTranscriptSegments: { edits, speakerID in
+                                await self.onEditTranscriptSegments(session, edits, speakerID)
                             },
-                            onNameUnknownSegment: { segmentID, name in
-                                self.onNameUnknownSegment(session, segmentID, name)
+                            onLoseDraft: self.onLoseDraft,
+                            onNameUnknownSegment: { segmentIDs, name in
+                                self.onNameUnknownSegment(session, segmentIDs, name)
                             },
                             onUndo: { await self.onUndoCorrection(session) },
                             onRenameSession: { title in self.onRenameSession(session, title) },
@@ -2460,7 +2486,6 @@ extension MeetingTranscriptionCanvas {
 
 struct MeetingHeaderActions: Equatable {
     let showsBack: Bool
-    let canGoBack: Bool
     let showsNewRecording: Bool
     let canStartRecording: Bool
     let canEditSetup: Bool
@@ -2495,7 +2520,6 @@ struct MeetingHeaderActions: Equatable {
             self.canEditSetup = false
             offersRecording = false
         }
-        self.canGoBack = !isSummaryRunning
         self.canStartRecording = offersRecording && isQuiescent && !isSummaryRunning
     }
 }
@@ -2515,9 +2539,8 @@ private struct MeetingTranscriptionHeader: View {
                         Label("Meetings", systemImage: "chevron.left")
                     }
                     .fluidGlassAction()
-                    .disabled(!self.actions.canGoBack)
                     .keyboardShortcut("[", modifiers: .command)
-                    .help(self.actions.canGoBack ? AppLocalization.text("Back to your meetings") : AppLocalization.text("Finish or cancel the summary before returning to your meetings"))
+                    .help(AppLocalization.text("Back to your meetings"))
                     .accessibilityHint("Return to the meeting list; the current meeting stays saved")
                 }
                 Spacer(minLength: 8)

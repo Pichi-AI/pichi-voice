@@ -55,6 +55,39 @@ final class ParakeetSpeechModelCatalogTests: XCTestCase {
         XCTAssertNil(try descriptor.installedArtifactFingerprint(at: directory))
     }
 
+    func testFrozenMeetingArtifactIdentityIgnoresLinksAboveTheModelFolderAndLetterCase() throws {
+        let descriptor = ParakeetSpeechModelCatalog.v3
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let directory = base.appendingPathComponent("Disk/Models", isDirectory: true)
+        for name in descriptor.requiredModelNames {
+            let root = directory.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: root.appendingPathComponent("weights"), withIntermediateDirectories: true)
+            for file in ["coremldata.bin", "metadata.json", "weights/weight.bin"] {
+                try Data("synthetic model structure".utf8).write(to: root.appendingPathComponent(file))
+            }
+        }
+        try Data("{}".utf8).write(to: directory.appendingPathComponent(descriptor.vocabularyFile))
+        let identity = try XCTUnwrap(descriptor.installedArtifactFingerprint(at: directory))
+
+        let linkedDisk = base.appendingPathComponent("Home")
+        try FileManager.default.createSymbolicLink(at: linkedDisk, withDestinationURL: base.appendingPathComponent("Disk"))
+        XCTAssertEqual(try descriptor.installedArtifactFingerprint(at: linkedDisk.appendingPathComponent("Models")), identity)
+        let otherCase = base.appendingPathComponent("disk/models")
+        if FileManager.default.fileExists(atPath: otherCase.path) {
+            XCTAssertEqual(try descriptor.installedArtifactFingerprint(at: otherCase), identity)
+        }
+
+        let linkedFolder = base.appendingPathComponent("LinkedModels")
+        try FileManager.default.createSymbolicLink(at: linkedFolder, withDestinationURL: directory)
+        XCTAssertNil(try descriptor.installedArtifactFingerprint(at: linkedFolder), "The model folder itself is not a link")
+        let component = directory.appendingPathComponent(try XCTUnwrap(descriptor.requiredModelNames.first))
+        let moved = base.appendingPathComponent("moved-component")
+        try FileManager.default.moveItem(at: component, to: moved)
+        try FileManager.default.createSymbolicLink(at: component, withDestinationURL: moved)
+        XCTAssertNil(try descriptor.installedArtifactFingerprint(at: directory), "A linked component is not left out unnoticed")
+    }
+
     func testManifestIdentityReadIsBoundedAndRejectsLinksWithoutChangingArchiveMarker() throws {
         let descriptor = ParakeetSpeechModelCatalog.mini
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

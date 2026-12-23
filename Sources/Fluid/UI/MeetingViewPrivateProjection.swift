@@ -21,11 +21,14 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
     /// The meetings that stop, process or finish behind the page; see `MeetingPageFocus`.
     @Published var leftSessionIDs: Set<MeetingSessionID> = []
     @Published var resumedSummarySession: MeetingSession?
+    /// The meeting whose page the person left while its summary was being written.
+    var leftSummarySessionID: MeetingSessionID?
     @Published var pendingDeleteSession: MeetingSession?
     @Published var pendingDeleteAudioSession: MeetingSession?
     @Published var renameSessionID: MeetingSessionID?
     @Published var renameSource: MeetingSession?
     @Published var renameDraft = ""
+    /// What the open meeting was found with in the list, which keeps its own search.
     @Published var searchText = ""
     /// The meeting list has been on screen, so it stays built behind an open meeting. Read by the next update, not a reason for one.
     var hasShownHome = false
@@ -54,14 +57,14 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
             PrivateProfileStorage.current == stamp.profile
     }
 
-    /// `refused` runs instead of the operation when the profile does not admit it. A quit stops an export and joins it.
-    func run(refused: (@MainActor () -> Void)? = nil, isExport: Bool = false, _ operation: @escaping @MainActor (Stamp) async -> Void) {
-        guard let stamp = capture() else { refused?(); return }
+    /// A quit stops an export and joins it.
+    func run(isExport: Bool = false, _ operation: @escaping @MainActor (Stamp) async -> Void) {
+        guard let stamp = capture() else { return }
         let id = UUID()
         if isExport { exports.insert(id) }
         tasks[id] = Task { @MainActor in
             defer { self.tasks.removeValue(forKey: id); self.exports.remove(id) }
-            guard self.accepts(stamp) else { refused?(); return }
+            guard self.accepts(stamp) else { return }
             await operation(stamp)
         }
     }
@@ -86,7 +89,7 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
     func releasePanel() { panel = nil }
 
     func clearPayloads() {
-        selectedHistorySessionID = nil; leftSessionIDs = []; resumedSummarySession = nil
+        selectedHistorySessionID = nil; leftSessionIDs = []; resumedSummarySession = nil; leftSummarySessionID = nil
         pendingDeleteSession = nil; pendingDeleteAudioSession = nil
         renameSessionID = nil; renameSource = nil; renameDraft = ""; searchText = ""; actionErrorMessage = nil
         isShowingMeetingSettings = false; pendingBackupSetupRefresh = false; pendingSourceChoiceRefresh = false

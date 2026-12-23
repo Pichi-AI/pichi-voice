@@ -2,9 +2,9 @@ import Foundation
 
 /// The sheet reads the same Markdown shipped for this exact GitHub release.
 nonisolated struct ReleaseHighlightsContent {
-    enum Destination { case history, meetings, meetingSettings, privacy }
-    enum Preview { case updates, history, meeting, privacy, liveTranscript, savedRecording, callDetection, meetingList, transcriptPages, browserCalls,
-                       meetingSearch, meetingNotes, calendarNames, closedWindow, correctedText }
+    enum Destination { case history, meetings, meetingSettings, privacy, dictionary, agents }
+    enum Preview { case updates, history, meeting, privacy, savedRecording, callDetection, meetingList, transcriptPages, browserCalls,
+                       meetingSearch, meetingNotes, calendarNames, wordPlayback, savedCorrection, agentAccess }
 
     struct Feature: Identifiable {
         let id: Int
@@ -97,17 +97,18 @@ nonisolated struct ReleaseHighlightsContent {
         case ("v0.5.0", 1): (.privacy, "Privacy", "Data & Diagnostics", .privacy)
         case ("v0.5.1", 0): (.updates, "Updates", "", nil)
         case ("v0.5.1", 1): (.history, "Languages", "Open release history", .history)
-        case ("v0.5.3", 0): (.liveTranscript, "Meetings", "Open meetings", .meetings)
         case ("v0.5.3", 1): (.savedRecording, "Recording", "", nil)
         case ("v0.5.3", 2): (.callDetection, "Call detection", "Open meeting settings", .meetingSettings)
         case ("v0.6.0", 0): (.meetingList, "Meetings", "Open meetings", .meetings)
         case ("v0.6.0", 1): (.transcriptPages, "Transcript", "", nil)
         case ("v0.6.0", 2): (.browserCalls, "Call detection", "Open meetings", .meetings)
-        case ("v0.7.0", 0): (.meetingSearch, "Meetings", "Open meetings", .meetings)
-        case ("v0.7.0", 1): (.meetingNotes, "Notes", "Open meetings", .meetings)
-        case ("v0.7.0", 2): (.calendarNames, "Calendar", "Open meetings", .meetings)
-        case ("v0.7.1", 0): (.closedWindow, "Pichi Voice", "", nil)
-        case ("v0.7.1", 1): (.correctedText, "Dictation", "", nil)
+        // 0.7.1 only fixes bugs, so it keeps the cards of the main recent features.
+        case ("v0.7.0", 0), ("v0.7.1", 0): (.meetingSearch, "Meetings", "Open meetings", .meetings)
+        case ("v0.7.0", 1), ("v0.7.1", 1): (.meetingNotes, "Notes", "Open meetings", .meetings)
+        case ("v0.7.0", 2), ("v0.7.1", 2): (.calendarNames, "Calendar", "Open meetings", .meetings)
+        case ("v0.8.0", 0): (.wordPlayback, "Transcript", "Open meetings", .meetings)
+        case ("v0.8.0", 1): (.savedCorrection, "Dictionary", "Open Dictionary", .dictionary)
+        case ("v0.8.0", 2): (.agentAccess, "AI Agents", "Open settings", .agents)
         default: nil
         }
     }

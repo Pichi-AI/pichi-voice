@@ -3,11 +3,19 @@ import SwiftUI
 struct ReleaseHighlightsView: View {
     let canExplore: Bool
     let content: ReleaseHighlightsContent
+    /// The room the window under the sheet has; nil keeps the sheet at its own size.
+    var limit: CGSize?
     let onClose: (ReleaseHighlightsContent.Destination?) -> Void
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var locale
 
     var body: some View {
+        PichiFittedSheet(limit: self.limit) { illustrated, scrolls in self.page(illustrated: illustrated, scrolls: scrolls) }
+            .background(self.theme.palette.contentBackground)
+            .onExitCommand { self.onClose(nil) }
+    }
+
+    private func page(illustrated: Bool, scrolls: Bool) -> some View {
         VStack(alignment: .leading, spacing: 28) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 10) {
@@ -33,26 +41,26 @@ struct ReleaseHighlightsView: View {
                 .accessibilityLabel(AppLocalization.text("Close what’s new"))
                 .help(AppLocalization.text("Close (Esc)"))
             }
-            HStack(alignment: .top, spacing: 18) {
-                ForEach(self.content.features(for: self.locale)) { feature in
-                    self.feature(feature)
+            PichiScrollIfNeeded(scrolls: scrolls, spacing: 28) {
+                HStack(alignment: .top, spacing: 18) {
+                    ForEach(self.content.features(for: self.locale)) { feature in
+                        self.feature(feature, illustrated: illustrated)
+                    }
                 }
+                .fixedSize(horizontal: false, vertical: true)
+                Text(AppLocalization.text("Always here in Help → What’s new."))
+                    .font(self.theme.typography.caption)
+                    .foregroundStyle(self.theme.palette.tertiaryText)
+                    .frame(maxWidth: .infinity)
             }
-            .fixedSize(horizontal: false, vertical: true)
-            Text(AppLocalization.text("Always here in Help → What’s new."))
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.tertiaryText)
-                .frame(maxWidth: .infinity)
         }
         .padding(30)
-        .frame(width: 800)
-        .background(self.theme.palette.contentBackground)
-        .onExitCommand { self.onClose(nil) }
+        .frame(width: min(800, self.limit?.width ?? 800))
     }
 
-    private func feature(_ feature: ReleaseHighlightsContent.Feature) -> some View {
+    private func feature(_ feature: ReleaseHighlightsContent.Feature, illustrated: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let preview = feature.preview {
+            if illustrated, let preview = feature.preview {
                 ReleaseFeaturePreview(kind: preview, content: self.content)
                     .frame(height: 156)
                     .clipped()

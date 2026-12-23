@@ -197,6 +197,10 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
     /// The app owns active work; views may disappear and later reattach by session ID.
     var generationStateChanged: ((PichiMeetingSummaryController) -> Void)?
     let sessionID: UUID?
+    /// An encrypted meeting writes no summary file, so its summary lives here alone.
+    var holdsTheOnlyCopy: Bool { self.document != nil && self.documentSourceSession?.requiresEncryptedPersistence == true }
+    /// Work, a failure or a summary that would be lost with this object.
+    var mustStay: Bool { self.generating || self.error != nil || self.holdsTheOnlyCopy }
     var presentedConfiguration: PichiMeetingSummaryConfiguration? { self.activeConfiguration ?? self.documentConfiguration }
     var sourceSession: MeetingSession? { self.activeSourceSession ?? self.documentSourceSession }
     private var activeConfiguration: PichiMeetingSummaryConfiguration?
@@ -245,6 +249,9 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
         guard PrivateProfileStorage.isReadable(privateProfile), !Task.isCancelled else { return }
         // Navigation and settings edits must not cancel or retarget an admitted attempt.
         guard !self.generating, self.sessionID == nil || session?.id == self.sessionID else { return }
+        if self.holdsTheOnlyCopy, let session, let configuration, let source = self.documentSourceSession, source.id == session.id,
+           PichiMeetingSummaryInput.fingerprint(source) == PichiMeetingSummaryInput.fingerprint(session),
+           self.documentConfiguration?.baseCacheIdentity == configuration.baseCacheIdentity { return }
         let generationID = UUID()
         self.generationID = generationID
         // Returning to the page keeps the failure of the last attempt; another meeting or model clears it.
@@ -291,7 +298,7 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
         self.documentIsHistorical = historical && cached != nil
     }
 
-    func summarize(session: MeetingSession, configuration: PichiMeetingSummaryConfiguration, asr: ASRService) {
+    func summarize(session: MeetingSession, configuration: PichiMeetingSummaryConfiguration) {
         guard PrivateProfileStorage.isReadable(privateProfile) else { return }
         guard !self.generating, !self.checking,
               self.sessionID == nil || session.id == self.sessionID,
@@ -320,7 +327,7 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
             }
             do {
                 try Task.checkCancellation()
-                let result = try await self.generateWithProvenance(session: session, configuration: configuration, asr: asr)
+                let result = try await self.generateWithProvenance(session: session, configuration: configuration)
                 let output = result.document
                 try Task.checkCancellation()
                 guard self.generationID == generationID else { return }
@@ -364,29 +371,21 @@ final class PichiMeetingSummaryController: ObservableObject, PrivateProfileTrans
         }
     }
 
-    func generate(session: MeetingSession, configuration: PichiMeetingSummaryConfiguration, asr: ASRService) async throws -> PichiMeetingSummaryDocument {
-        try await self.generateWithProvenance(session: session, configuration: configuration, asr: asr).document
+    func generate(session: MeetingSession, configuration: PichiMeetingSummaryConfiguration) async throws -> PichiMeetingSummaryDocument {
+        try await self.generateWithProvenance(session: session, configuration: configuration).document
     }
 
-    private func generateWithProvenance(session: MeetingSession, configuration: PichiMeetingSummaryConfiguration, asr: ASRService) async throws -> PichiMeetingSummaryGeneration {
-        // A non-loopback provider runs no model on this Mac. Like the parent's cloud
-        // summaries it takes only the summary gate, so dictation keeps working and
-        // local models stay loaded. Loopback servers keep exclusive residency.
-        guard configuration.usesLoopbackEndpoint else {
-            return try await MeetingSummaryActivityCoordinator.shared.withRemoteSummary {
-                try await self.generator.generateWithProvenance(session: session, configuration: configuration) { [weak self] index, total in
-                    await self?.updateProgress(index: index, total: total)
-                }
+    private func generateWithProvenance(session: MeetingSession, configuration: PichiMeetingSummaryConfiguration) async throws -> PichiMeetingSummaryGeneration {
+        // Like the parent's summaries this takes no audio lease and leaves speech recognition loaded, so dictation
+        // keeps working. A model on this Mac also keeps other local model work and new meetings waiting.
+        let generate = {
+            try await self.generator.generateWithProvenance(session: session, configuration: configuration) { [weak self] index, total in
+                await self?.updateProgress(index: index, total: total)
             }
         }
-        return try await MeetingSummaryActivityCoordinator.shared.withSummary(activity: asr) {
-            try await asr.withMeetingModelResidency(attemptID: UUID()) {
-                try asr.markMeetingSummaryPhase()
-                return try await self.generator.generateWithProvenance(session: session, configuration: configuration) { [weak self] index, total in
-                    await self?.updateProgress(index: index, total: total)
-                }
-            }
-        }
+        return configuration.usesLoopbackEndpoint
+            ? try await MeetingSummaryActivityCoordinator.shared.withSummary(onServer: configuration.baseURL, work: generate)
+            : try await MeetingSummaryActivityCoordinator.shared.withRemoteSummary(work: generate)
     }
 
     private func updateProgress(index: Int, total: Int) { self.progressState = .init(index: index, total: total) }
@@ -418,21 +417,20 @@ extension MeetingSummaryRoute {
 }
 
 extension MeetingSummaryActivityCoordinator {
-    /// A grounded summary on a loopback server keeps the meeting audio lease and exclusive residency
-    /// (generateWithProvenance above), inside the parent's on-device summary admission (#1407).
-    func withSummary<T>(activity: any ASRActivityLeasing, work: () async throws -> T) async throws -> T {
-        try await self.withSummary { () async throws -> T in
-            let lease = try await activity.acquireForegroundActivity(.meeting)
-            do {
-                try await activity.prepareMeetingAudioHandoff(lease)
-                try Task.checkCancellation()
-                let value = try await work()
-                await Task { await activity.completeMeetingAudioHandback(lease) }.value
-                return value
-            } catch {
-                await Task { await activity.completeMeetingAudioHandback(lease) }.value
-                throw error
-            }
+    private static var summarizingServer: URL?
+
+    /// A summary by a server on this Mac, which answers one request at a time.
+    func withSummary<T>(onServer baseURL: String, work: () async throws -> T) async throws -> T {
+        try await self.withSummary {
+            Self.summarizingServer = URL(string: baseURL)
+            defer { Self.summarizingServer = nil }
+            return try await work()
         }
+    }
+
+    /// The cleanup of a dictation would wait behind a part of the summary, so the text is inserted as it was spoken.
+    func isSummarizing(onServer baseURL: String) -> Bool {
+        guard let server = Self.summarizingServer, PichiMeetingSummaryConfiguration.isLoopback(baseURL) else { return false }
+        return URL(string: baseURL)?.port == server.port
     }
 }

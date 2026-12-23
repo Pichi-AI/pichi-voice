@@ -156,12 +156,12 @@ for mode in MeetingCaptureMode.allCases {
             for preference: MeetingSpeakerProcessingMode in [.afterRecording, .streaming] {
                 for privacy in [false, true] {
                     settings.meetingSaveAudio = saveAudio
-                    settings.meetingSpeakerLabelsEnabled = labels
+                    policyDefaults.set(labels, forKey: SettingsStore.Keys.meetingSpeakerLabelsEnabled)
                     settings.meetingSpeakerProcessingMode = preference
                     settings.meetingPIIRedactionEnabled = privacy
                     let configured = settings.applyingMeetingRecordingPreferences(to: selected)
                     check(configured.audioStorageMode == (saveAudio ? .retainedFiles : .memoryOnly), "Configured retention must reach the resolved source")
-                    check(configured.speakerLabelsEnabled == labels, "Configured speaker label policy must reach the resolved source")
+                    check(configured.speakerLabelsEnabled == true, "The Mac records with speaker labels whatever an old setting says")
                     check(configured.speakerProcessingMode == .streaming, "Neither the legacy timing preference nor disabled labels defer new recordings")
                     check(configured.piiRedactionEnabled == privacy, "Configured privacy policy must reach the resolved source")
                     var identity = configured
@@ -171,11 +171,11 @@ for mode in MeetingCaptureMode.allCases {
                     identity.piiRedactionEnabled = selected.piiRedactionEnabled
                     check(identity == selected, "Sources and trusted explicit security/backend configuration must remain exact")
                     settings.meetingSaveAudio = !saveAudio
-                    settings.meetingSpeakerLabelsEnabled = !labels
+                    policyDefaults.set(!labels, forKey: SettingsStore.Keys.meetingSpeakerLabelsEnabled)
                     settings.meetingSpeakerProcessingMode = preference == .streaming ? .afterRecording : .streaming
                     settings.meetingPIIRedactionEnabled = !privacy
                     check(configured.audioStorageMode == (saveAudio ? .retainedFiles : .memoryOnly)
-                        && configured.speakerLabelsEnabled == labels && configured.piiRedactionEnabled == privacy
+                        && configured.speakerLabelsEnabled == true && configured.piiRedactionEnabled == privacy
                         && configured.speakerProcessingMode == .streaming,
                         "A returned capture value cannot follow later preference changes")
                 }
@@ -183,7 +183,6 @@ for mode in MeetingCaptureMode.allCases {
         }
     }
     policyDefaults.removeObject(forKey: SettingsStore.Keys.meetingSpeakerProcessingMode)
-    settings.meetingSpeakerLabelsEnabled = true
     check(settings.applyingMeetingRecordingPreferences(to: selected).effectiveSpeakerProcessingMode == .streaming,
         "Supported backend metadata defaults must reach either source topology")
     check(policyDefaults.object(forKey: SettingsStore.Keys.meetingSpeakerProcessingMode) == nil,

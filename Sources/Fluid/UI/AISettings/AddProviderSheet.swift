@@ -103,7 +103,7 @@ struct AddProviderSheet<Logo: View>: View {
             }
         }
         .padding(28)
-        .frame(width: 720, height: 650)
+        .pichiSheetFrame(width: 720, height: 650)
         .background(self.theme.palette.windowBackground)
         .disabled(self.isSubmitting || self.viewModel.isSavingProviderCredentials)
         .interactiveDismissDisabled(self.isSubmitting || self.viewModel.isSavingProviderCredentials)

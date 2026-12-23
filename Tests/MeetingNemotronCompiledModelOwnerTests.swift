@@ -4,7 +4,15 @@ import Foundation
 // executable never loads CoreML, model weights or app services.
 enum AppBrand {
     static let storageNamespace = "compiled-model-owner-tests"
+    // The locator checks for links below this folder; the test folders are outside it.
+    static let applicationSupportDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("App", isDirectory: true)
     static func format(_ key: String, _ argument: String) -> String { key.replacingOccurrences(of: "%@", with: argument) }
+}
+
+/// The stage helper names the downloader. This executable downloads nothing.
+enum ProgressiveFileDownloader {
+    static func download(from source: URL, configuration: URLSessionConfiguration, maximumBytes: Int64,
+                         onProgress: @escaping @Sendable (Int64, Int64) -> Void) async throws -> (URL, URLResponse) { throw CancellationError() }
 }
 
 private enum CompileTestContext { @TaskLocal static var id: String? }

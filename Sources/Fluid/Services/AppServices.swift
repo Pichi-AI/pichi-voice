@@ -317,16 +317,17 @@ final class AppServices: ObservableObject {
     private var activeSummaryControllers: [UUID?: PichiMeetingSummaryController] = [:]
     @Published private(set) var activeMeetingSummarySession: MeetingSession?
 
-    func meetingSummaryController(for sessionID: UUID?) -> PichiMeetingSummaryController {
+    func meetingSummaryController(for sessionID: UUID?, generator: PichiMeetingSummaryGenerator = .init()) -> PichiMeetingSummaryController {
         self.summaryControllers = self.summaryControllers.filter { $0.value.value != nil }
-        self.activeSummaryControllers = self.activeSummaryControllers.filter { $0.value.generating || $0.value.error != nil }
+        self.activeSummaryControllers = self.activeSummaryControllers.filter { $0.value.mustStay }
         if let existing = self.summaryControllers[sessionID]?.value { return existing }
-        let controller = PichiMeetingSummaryController(sessionID: sessionID)
+        let controller = PichiMeetingSummaryController(sessionID: sessionID, generator: generator)
         controller.generationStateChanged = { [weak self] controller in
             // Selection/activity admission already permits only one active attempt.
             // Release ownership only after inference and resource restoration joined.
             // A failure stays until the next attempt or another model, so returning to the meeting shows it.
-            self?.activeSummaryControllers[sessionID] = controller.generating || controller.error != nil ? controller : nil
+            // So does a summary that has no file.
+            self?.activeSummaryControllers[sessionID] = controller.mustStay ? controller : nil
             self?.activeMeetingSummarySession = controller.generating ? controller.sourceSession : nil
         }
         self.summaryControllers[sessionID] = SummaryControllerReference(value: controller)
@@ -770,6 +771,7 @@ final class AppServices: ObservableObject {
     /// Forward ASRService changes to trigger UI updates
     private func setupASRForwarding() {
         guard let asr = _asr else { return }
+        MicrophoneUse.shared.follow(asr)
         asr.objectWillChange
             .sink { [weak self, weak asr] _ in
                 guard asr?.defersStopUIInvalidation == false else { return }
@@ -780,6 +782,7 @@ final class AppServices: ObservableObject {
 
     private func setupMeetingCoordinatorForwarding() {
         guard let coordinator = self._meetingSessionCoordinator else { return }
+        MicrophoneUse.shared.follow(coordinator)
         coordinator.changesOutsideLiveText
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &self.cancellables)
@@ -859,6 +862,11 @@ final class AppServices: ObservableObject {
             Task { await QuitStep.run("saves", self.finishSavesBeforeQuit) },
             // A command in the terminal, or copies of private sound in a folder, would outlive the app.
             Task { await QuitStep.run("outside work") { await self.privateProfiles.endOutsideWorkBeforeQuit() } },
+            // Between two commands of an update an AI agent has no plugin at all.
+            Task {
+                guard !self.agentPlugins.changes.isEmpty else { return true }
+                return await QuitStep.run("agent plugins") { await self.agentPlugins.finishBeforeQuit() }
+            },
             Task { await QuitStep.run("local AI") {
                 await self.privateAIStartupWarmup?.value
                 await self._localAIModelResidency?.shutdown()
@@ -875,12 +883,13 @@ final class AppServices: ObservableObject {
 
     private var finishSavesBeforeQuit: @MainActor () async -> Void = PrivateProfileSources.finishSavesBeforeQuit
     private lazy var pasteDelivery = PasteDeliveryCoordinator.shared
+    private lazy var agentPlugins = AgentPluginListModel.shared
 
     #if DEBUG
     /// Quitting ends the services for good, so a quit test closes its own set of them, never the shared one.
     static func forQuitTests(asr: ASRService, meetings: MeetingSessionCoordinator?, account: AccountSessionService,
                              files: FileTranscriptionService? = nil, pasteDelivery: PasteDeliveryCoordinator? = nil,
-                             profiles: PrivateProfileService? = nil,
+                             profiles: PrivateProfileService? = nil, agentPlugins: AgentPluginListModel? = nil,
                              finishSaves: @escaping @MainActor () async -> Void = {}) -> AppServices {
         let services = AppServices()
         services._asr = asr
@@ -888,9 +897,31 @@ final class AppServices: ObservableObject {
         services.accountSession = account
         services._fileTranscriptionService = files
         if let pasteDelivery { services.pasteDelivery = pasteDelivery }
+        if let agentPlugins { services.agentPlugins = agentPlugins }
         services.privateProfiles = profiles ?? PrivateProfileService()
         services.finishSavesBeforeQuit = finishSaves
         return services
     }
     #endif
+}
+
+extension MicrophoneUse {
+    func follow(_ asr: ASRService) {
+        self.follow(.dictation, asr.$isStarting.combineLatest(asr.$isRunning) { $0 || $1 })
+    }
+
+    /// The transcription after a meeting needs no microphone, although it keeps the activity of the meeting.
+    func follow(_ meetings: MeetingSessionCoordinator) {
+        self.follow(.meeting, meetings.$state.map { state in
+            switch state {
+            case .preparing, .recording, .recordingDegraded, .stopping: true
+            case .idle, .processing, .completed, .interrupted, .failed: false
+            }
+        })
+    }
+
+    /// The sample of the owner's own voice. An open meeting offers it in its settings, and that meeting can be playing.
+    func follow(_ sample: MeetingOwnerVoiceEnrollmentModel) {
+        self.follow(.voiceSample, sample.$phase.map { $0 == .preparing || $0 == .recording })
+    }
 }

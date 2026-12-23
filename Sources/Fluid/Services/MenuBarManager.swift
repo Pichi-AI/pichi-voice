@@ -685,7 +685,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
 
     func showRecordingOverlayImmediately() {
         guard PrivateProfileStorage.acceptsNewWork else { return }
-        AutomaticDictionaryCorrectionTracker.shared.cancel()
+        AutomaticDictionaryCorrectionTracker.shared.finishForDictation()
 
         guard let asrService else {
             self.overlayBench("instant_show_return reason=no_asr_service")

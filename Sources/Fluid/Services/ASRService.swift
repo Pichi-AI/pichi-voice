@@ -4450,6 +4450,7 @@ final class ASRService: ObservableObject {
                     channels: 1
                 )
             }
+            self.lastCompletedAudioSnapshot?.wordTimes = TranscriptWordTimes.stored(for: outputText, heard: result.heard())
 
             if !isolatedDictionaryCapture, capturedPCM.count <= 16_000 * 120,
                self.admittedTranscription.map({ PrivateProfileStorage.isReadable($0.profile) }) != false {
@@ -4908,10 +4909,6 @@ final class ASRService: ObservableObject {
             acceptsCompletedCancellation: acceptsCompletedCancellation,
             work: work
         )
-    }
-
-    func markMeetingSummaryPhase() throws {
-        try self.meetingModelResidency.markSummary()
     }
 
     var idleModelResidency: MeetingModelResidencyCoordinator? {

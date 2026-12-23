@@ -299,7 +299,10 @@ final class DictionaryTransferService {
         let normalizedDocument = self.normalizedDocument(document)
         var replacements = mode == .replace ? [] : currentReplacements
         for replacement in normalizedDocument.replacements {
-            guard let entry = self.storeReplacement(from: replacement) else { continue }
+            guard var entry = self.storeReplacement(from: replacement) else { continue }
+            if mode == .replace {
+                entry = self.retainingIdentity(entry, in: currentReplacements)
+            }
             self.upsert(entry, into: &replacements)
         }
 
@@ -376,6 +379,15 @@ final class DictionaryTransferService {
         }
 
         return result
+    }
+
+    /// The interchange format omits UUIDs. Reimporting a known word must not
+    /// leave its local rejection attached to an abandoned identity.
+    static func retainingIdentity(_ entry: SettingsStore.CustomDictionaryEntry,
+                                  in current: [SettingsStore.CustomDictionaryEntry]) -> SettingsStore.CustomDictionaryEntry {
+        let matches = current.filter { $0.replacement == entry.replacement && $0.caseSensitive == entry.caseSensitive }
+        guard matches.count == 1, let prior = matches.first else { return entry }
+        return .init(id: prior.id, triggers: entry.triggers, replacement: entry.replacement, caseSensitive: entry.caseSensitive)
     }
 
     private static func upsert(

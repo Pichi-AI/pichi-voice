@@ -24,6 +24,8 @@ final class DictionaryAudioLearningService {
         var wasAlreadyPresent = false
         /// False is an explicitly word-only save, never a claim of persisted audio.
         var audioWasSaved = true
+        var addedTrigger: String?
+        var protectedSpelling = false
 
         var isCurrent: Bool {
             PrivateProfileStorage.isReadable(self.profile) && PrivateProfileStorage.acceptsNewWork
@@ -58,6 +60,8 @@ final class DictionaryAudioLearningService {
     }
 
     private let store: PronunciationDictionaryStore
+    private let settings: SettingsStore
+    var dictionaryEntries: [SettingsStore.CustomDictionaryEntry] { self.settings.customDictionaryEntries }
     private let extract: Extractor
     private let lifetime: TimeInterval
     private let ownershipNow: @MainActor () -> Date
@@ -75,6 +79,7 @@ final class DictionaryAudioLearningService {
     private var recentCorrections: [String: (receipt: SavedCorrection, savedAt: Date)] = [:]
     private var createdEntries: [UUID: (entry: SettingsStore.CustomDictionaryEntry, savedAt: Date)] = [:]
     private var wordOnlyCorrections: [UUID: (entry: SettingsStore.CustomDictionaryEntry, savedAt: Date)] = [:]
+    private var editedEntries: [UUID: SettingsStore.CustomDictionaryEntry] = [:]
     private var undoTasks: [UUID: Task<Bool, Error>] = [:]
     private let profile = PrivateProfileStorage.current
     var pendingCount: Int {
@@ -83,6 +88,7 @@ final class DictionaryAudioLearningService {
 
     init(
         store: PronunciationDictionaryStore = .shared,
+        settings: SettingsStore? = nil,
         lifetime: TimeInterval = 120,
         ownershipNow: @escaping @MainActor () -> Date = { Date() },
         extract: @escaping Extractor = { evidence in
@@ -99,6 +105,7 @@ final class DictionaryAudioLearningService {
         }
     ) {
         self.store = store
+        self.settings = settings ?? .shared
         self.lifetime = min(120, max(0, lifetime))
         self.ownershipNow = ownershipNow
         self.extract = extract
@@ -164,41 +171,76 @@ final class DictionaryAudioLearningService {
         }
     }
 
-    /// A completed editor correction still approves its word when trustworthy source
-    /// audio cannot be obtained. Do not invent a clip or a permanent text trigger.
+    /// Explicit edits may approve a safe spelling even if their optional audio cannot be prepared.
     func saveCorrectionWithoutAudio(candidate: AutomaticDictionaryCorrectionCandidate, evidenceID: UUID,
-                                    isValid: @MainActor () -> Bool) -> SavedCorrection? {
+                                    learnSpelling: Bool = false, isValid: @MainActor () -> Bool) -> SavedCorrection? {
         guard !self.retired, SettingsStore.shared.automaticDictionaryLearningEnabled, isValid(),
-              PrivateProfileStorage.isReadable(self.profile), PrivateProfileStorage.acceptsNewWork,
-              let entry = Self.correctionTarget(label: candidate.correctedText.trimmingCharacters(in: .whitespacesAndNewlines),
-                                               entries: SettingsStore.shared.customDictionaryEntries) else { return nil }
+              PrivateProfileStorage.isReadable(self.profile), PrivateProfileStorage.acceptsNewWork else {
+            DebugLogger.shared.info("DICTIONARY_CORRECTION save_skipped reason=inactive_or_stale", source: "DictionaryLearning")
+            return nil
+        }
+        var entries = self.settings.customDictionaryEntries
+        guard let target = Self.correctionTarget(heard: learnSpelling ? candidate.heardText : "",
+            corrected: candidate.correctedText,
+            entries: entries) else {
+            DebugLogger.shared.info("DICTIONARY_CORRECTION save_skipped reason=ambiguous_or_invalid_target", source: "DictionaryLearning")
+            return nil
+        }
+        let entry = target.entry
+        if learnSpelling, let reason = target.reason {
+            DebugLogger.shared.info("DICTIONARY_CORRECTION trigger_skipped reason=\(reason)", source: "DictionaryLearning")
+        }
         let ownershipDate = self.ownershipNow()
         self.wordOnlyCorrections = self.wordOnlyCorrections.filter { ownershipDate.timeIntervalSince($0.value.savedAt) < 600 }
         self.createdEntries = self.createdEntries.filter { ownershipDate.timeIntervalSince($0.value.savedAt) < 600 }
         if let previous = self.wordOnlyCorrections[evidenceID] {
-            guard previous.entry == entry, SettingsStore.shared.customDictionaryEntries.contains(entry) else { return nil }
-            return SavedCorrection(id: evidenceID, entry: entry, heardText: candidate.heardText,
+            guard previous.entry == entry, self.settings.customDictionaryEntries.contains(entry) else { return nil }
+            return SavedCorrection(id: evidenceID,
+                entry: entry,
+                heardText: candidate.heardText,
                 correctedText: candidate.correctedText, profile: self.profile,
                 createdEntry: self.createdEntries[entry.id]?.entry == entry, audioWasSaved: false)
         }
-        guard self.wordOnlyCorrections.count < 128 else { return nil }
-        let created = !SettingsStore.shared.customDictionaryEntries.contains(entry)
-        if created {
-            guard self.createdEntries.count < 128 else { return nil }
-            SettingsStore.shared.customDictionaryEntries.append(entry)
+        let retainedIDs = Set(self.wordOnlyCorrections.values.map { $0.entry.id })
+        self.editedEntries = self.editedEntries.filter { retainedIDs.contains($0.key) }
+        let created = target.previous == nil
+        let changed = created || target.addedTrigger != nil
+        if learnSpelling, !changed {
+            return SavedCorrection(id: evidenceID,
+                entry: entry,
+                heardText: candidate.heardText,
+                correctedText: candidate.correctedText,
+                profile: self.profile,
+                createdEntry: false,
+                wasAlreadyPresent: true,
+                audioWasSaved: false,
+                protectedSpelling: target.reason != nil)
         }
-        if created || self.createdEntries[entry.id]?.entry == entry {
-            // A fresh event renews the ownership needed by its own Undo notice.
-            self.createdEntries[entry.id] = (entry, ownershipDate)
+        guard self.wordOnlyCorrections.count < 128, !created || self.createdEntries.count < 128 else {
+            DebugLogger.shared.info("DICTIONARY_CORRECTION save_skipped reason=undo_capacity", source: "DictionaryLearning")
+            return nil
         }
-        self.wordOnlyCorrections[evidenceID] = (entry, ownershipDate)
-        if created {
+        if let previous = target.previous, let index = entries.firstIndex(of: previous) { entries[index] = entry } else { entries.append(entry) }
+        if changed {
+            self.settings.customDictionaryEntries = entries
+            guard self.settings.customDictionaryEntries.contains(entry) else {
+                DebugLogger.shared.info("DICTIONARY_CORRECTION save_skipped reason=write_unconfirmed", source: "DictionaryLearning")
+                return nil
+            }
+            self.editedEntries[entry.id] = entry
             ASRService.invalidateDictionaryCache()
             DictionaryEntriesChangeNotice.post()
         }
+        if created || self.createdEntries[entry.id]?.entry == target.previous {
+            self.createdEntries[entry.id] = (entry, ownershipDate)
+        }
+        self.wordOnlyCorrections[evidenceID] = (entry, ownershipDate)
         return SavedCorrection(id: evidenceID, entry: entry, heardText: candidate.heardText,
             correctedText: candidate.correctedText, profile: self.profile,
-            createdEntry: self.createdEntries[entry.id]?.entry == entry, audioWasSaved: false)
+            createdEntry: self.createdEntries[entry.id]?.entry == entry,
+            audioWasSaved: false,
+            addedTrigger: target.addedTrigger,
+            protectedSpelling: learnSpelling && target.reason != nil)
     }
 
     /// Revert only this event. Existing words, other examples and later edits survive.
@@ -220,7 +262,7 @@ final class DictionaryAudioLearningService {
         let matches = profiles.filter { $0.dictionaryEntryID == receipt.entry.id }.flatMap { profile in
             profile.enrollments.filter { $0.originalAudioID == receipt.id }.map { (profile, $0) }
         }
-        if receipt.audioWasSaved {
+        if receipt.audioWasSaved || !matches.isEmpty {
             guard matches.count == 1, let (stored, capture) = matches.first else { return false }
             try Task.checkCancellation()
             guard receipt.isCurrent, !self.retired else { throw PronunciationDictionaryStoreError.staleEvidence }
@@ -233,15 +275,27 @@ final class DictionaryAudioLearningService {
         guard receipt.isCurrent, PrivateProfileStorage.isReadable(self.profile), !self.retired else {
             throw PronunciationDictionaryStoreError.staleEvidence
         }
-        if !receipt.audioWasSaved { self.wordOnlyCorrections.removeValue(forKey: receipt.id) }
-        if receipt.createdEntry,
-           self.createdEntries[receipt.entry.id]?.entry == receipt.entry,
-           !remaining.contains(where: { $0.dictionaryEntryID == receipt.entry.id }),
-           !self.queue.contains(where: { $0.entry.id == receipt.entry.id }),
-           !self.wordOnlyCorrections.values.contains(where: { $0.entry.id == receipt.entry.id }),
-           SettingsStore.shared.customDictionaryEntries.contains(receipt.entry) {
-            SettingsStore.shared.customDictionaryEntries.removeAll { $0 == receipt.entry }
-            self.createdEntries.removeValue(forKey: receipt.entry.id)
+        self.wordOnlyCorrections.removeValue(forKey: receipt.id)
+        let id = receipt.entry.id
+        var entries = self.settings.customDictionaryEntries
+        if let index = entries.firstIndex(where: { $0.id == id }) {
+            let current = entries[index]
+            let ownsCurrent = self.createdEntries[id]?.entry == current
+            if receipt.createdEntry, ownsCurrent,
+               !remaining.contains(where: { $0.dictionaryEntryID == id }),
+               !self.queue.contains(where: { $0.entry.id == id }),
+               !self.wordOnlyCorrections.values.contains(where: { $0.entry.id == id }) {
+                entries.remove(at: index)
+                self.createdEntries.removeValue(forKey: id)
+                self.editedEntries.removeValue(forKey: id)
+                self.settings.customDictionaryEntries = entries
+            } else if let added = receipt.addedTrigger, self.editedEntries[id] == current,
+                      let position = current.triggers.firstIndex(of: added) {
+                entries[index].triggers.remove(at: position)
+                self.editedEntries[id] = entries[index]
+                if ownsCurrent { self.createdEntries[id]?.entry = entries[index] }
+                self.settings.customDictionaryEntries = entries
+            }
         }
         ASRService.invalidateDictionaryCache()
         DictionaryEntriesChangeNotice.post()
@@ -269,6 +323,7 @@ final class DictionaryAudioLearningService {
         self.recentCorrections.removeAll()
         self.createdEntries.removeAll()
         self.wordOnlyCorrections.removeAll()
+        self.editedEntries.removeAll()
         let work = self.task, expiry = self.expiryTask
         let undos = Array(self.undoTasks.values)
         work?.cancel(); expiry?.cancel()
@@ -370,7 +425,7 @@ final class DictionaryAudioLearningService {
         guard self.queue.count < 32, retainedEvidenceBytes >= 0,
               retainedEvidenceBytes <= maximumRetainedBytes - self.queue.reduce(0, { $0 + $1.retainedEvidenceBytes }) else {
             DebugLogger.shared.warning(
-                "Audio learning queue full; text correction retained",
+                "DICTIONARY_CORRECTION audio_skipped reason=queue_or_memory_limit",
                 source: "DictionaryLearning"
             )
             return false
@@ -511,7 +566,7 @@ final class DictionaryAudioLearningService {
                 }
             } catch {
                 DebugLogger.shared.warning(
-                    "Original pronunciation evidence was not saved: \(error.localizedDescription)",
+                    "DICTIONARY_CORRECTION audio_skipped reason=preparation_failed",
                     source: "DictionaryLearning"
                 )
             }

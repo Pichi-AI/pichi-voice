@@ -197,6 +197,7 @@ nonisolated struct MeetingNemotronModelLocator: MeetingNemotronModelLocating {
     let injectedURL: URL?
     let environment: [String: String]
     let profile: MeetingNemotronModelProfile
+    let appFolder: URL
     private var ownerVoiceVerificationDisabled = false
     var supportsOwnerVoiceVerification: Bool {
         self.profile.supportsOwnerVoiceVerification && !self.ownerVoiceVerificationDisabled
@@ -213,8 +214,10 @@ nonisolated struct MeetingNemotronModelLocator: MeetingNemotronModelLocating {
     init(
         injectedURL: URL? = nil,
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        profile: MeetingNemotronModelProfile = .fast32SplitW8A8
+        profile: MeetingNemotronModelProfile = .fast32SplitW8A8,
+        appFolder: URL = AppBrand.applicationSupportDirectory
     ) {
+        self.appFolder = appFolder.standardizedFileURL
         self.injectedURL = injectedURL
         self.environment = environment
         self.profile = profile
@@ -245,7 +248,7 @@ nonisolated struct MeetingNemotronModelLocator: MeetingNemotronModelLocating {
 
     func locate() throws -> MeetingNemotronModelArtifact {
         let url = self.resolvedPackageURL().standardizedFileURL
-        return try Self.validatePackage(at: url, profile: self.profile)
+        return try Self.validatePackage(at: url, profile: self.profile, appFolder: self.appFolder)
     }
 
     func recheck(_ artifact: MeetingNemotronModelArtifact) throws -> MeetingNemotronModelArtifact {
@@ -266,7 +269,9 @@ nonisolated struct MeetingNemotronModelLocator: MeetingNemotronModelLocating {
     /// `Manifest.json` and at least one `model.mlmodel`, with no symlink anywhere inside it. A
     /// symlinked component would make the measured bytes describe a different file than CoreML
     /// later opens.
-    static func validatePackage(at url: URL, profile: MeetingNemotronModelProfile = .fast32SplitW8A8) throws -> MeetingNemotronModelArtifact {
+    static func validatePackage(at url: URL, profile: MeetingNemotronModelProfile = .fast32SplitW8A8,
+                                appFolder: URL? = nil) throws -> MeetingNemotronModelArtifact
+    {
         let manager = FileManager.default
         guard let attributes = try? manager.attributesOfItem(atPath: url.path),
               let type = attributes[.type] as? FileAttributeType
@@ -283,8 +288,11 @@ nonisolated struct MeetingNemotronModelLocator: MeetingNemotronModelLocating {
         // A home path such as /Users/Gabriel may legitimately resolve to /Users/gabriel.
         // Allow only case changes in real directory entries, not links whose targets happen
         // to differ only by case. Preserve Foundation's handling of system aliases like /var.
+        // In the app's own folder a link higher up, such as a home folder on another disk, is the Mac's layout.
+        let isOwned = appFolder.map { url.path.hasPrefix($0.path + "/") } ?? false
+        if isOwned, let appFolder { try PichiStagedModelDirectory.refuseLinks(to: url, in: url, appFolder: appFolder) }
         let resolved = url.resolvingSymlinksInPath().standardizedFileURL
-        if resolved != url {
+        if !isOwned, resolved != url {
             let components = url.pathComponents
             let resolvedComponents = resolved.pathComponents
             guard components.count == resolvedComponents.count else {

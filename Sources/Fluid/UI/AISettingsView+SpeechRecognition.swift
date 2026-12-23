@@ -148,6 +148,7 @@ extension VoiceEngineSettingsView {
                             Text(LocalizedStringKey(model.humanReadableName))
                                 .font(.fluidSystem(size: 16, weight: .bold))
                                 .foregroundStyle(self.theme.palette.primaryText)
+                                .fixedSize(horizontal: false, vertical: true)
 
                             if let badge = model.badgeText {
                                 Text(AppLocalization.text(badge))
@@ -182,7 +183,7 @@ extension VoiceEngineSettingsView {
                             .lineLimit(2)
                     }
 
-                    HStack(spacing: 8) {
+                    PichiRowOrColumn {
                         Label(AppLocalization.text(self.viewModel.speechModelDownloadSize(model)), systemImage: "internaldrive")
                             .font(self.theme.typography.bodySmall)
                             .foregroundStyle(self.voiceEngineSecondaryText)
@@ -204,8 +205,6 @@ extension VoiceEngineSettingsView {
                             .background(Capsule().fill(.quaternary))
                             .foregroundStyle(self.voiceEngineSecondaryText)
                             .help(model.supportedLanguageNames ?? model.supportedLanguageCodes ?? AppLocalization.text(model.languageSupport))
-
-                        Spacer()
                     }
 
                     if let reason = self.viewModel.speechModelExecutionStatus(model)?.fallbackReason {
@@ -899,7 +898,7 @@ extension VoiceEngineSettingsView {
             }
             .padding(.vertical, 6)
         }
-        .frame(width: 260, height: 532)
+        .pichiSheetFrame(width: 260, height: 532)
         .foregroundStyle(self.theme.palette.primaryText)
         .background(self.theme.palette.cardBackground)
     }

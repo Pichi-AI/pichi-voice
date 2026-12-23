@@ -72,6 +72,13 @@ nonisolated final class DictationAudioHistoryStore: @unchecked Sendable {
     }
 }
 enum DictationAudioHistoryError: Error { case audioMissing }
+/// The player itself has its own probe. Here only its beginning and its end count.
+@MainActor final class HistoryInlineAudioPlayback {
+    private(set) var playing: UUID?
+    private(set) var stops = 0
+    func start(entry: TranscriptionHistoryEntry) { playing = entry.id }
+    func stop() { playing = nil; stops += 1 }
+}
 @MainActor final class HistoryProjectionGate {
     private var continuation: CheckedContinuation<Void, Never>?
     private(set) var started = false
@@ -148,7 +155,11 @@ enum DictationAudioHistoryError: Error { case audioMissing }
         active.pinRevealRequest = .init(entryID: entry.id)
         active.showClearConfirmation = true
         active.showReportConfirmation = true
-        active.audioEntryID = entry.id
+        active.openAudio(entry)
+        expect(active.audioEntryID == entry.id && active.playback.playing == entry.id, "The player opens with its recording")
+        active.audioEntryID = nil
+        expect(active.playback.playing == nil && active.playback.stops == 1, "Closing the player ends its sound at once")
+        active.openAudio(entry)
         active.exportError = "synthetic private export error"
         active.showCopyFeedback(entryID: entry.id)
         let gate = HistoryProjectionGate()
@@ -175,6 +186,9 @@ enum DictationAudioHistoryError: Error { case audioMissing }
             "Retained report payload and every draft are removed before join")
         expect(active.processingModel.isEmpty && active.errorMessage == nil && !active.isSending, "Report state is cleared")
         expect(active.availableAudioFiles.isEmpty && active.audioEntryID == nil, "Audio selection/availability cleared")
+        expect(active.playback.playing == nil, "The recording falls silent with the private content")
+        active.openAudio(entry)
+        expect(active.audioEntryID == nil && active.playback.playing == nil, "Nothing plays behind concealed content")
         expect(active.copiedEntryID == nil && active.exportError == nil, "Copy and export feedback cleared")
         expect(history.selectedEntryID == nil, "Selection is cleared through the captured old history store")
         expect(active.searchQuery.isEmpty && !active.pinnedOnly && active.pinRevealRequest == nil, "Search/filter/reveal payloads cleared")

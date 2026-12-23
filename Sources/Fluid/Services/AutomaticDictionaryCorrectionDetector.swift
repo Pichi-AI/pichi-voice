@@ -10,6 +10,8 @@ struct AutomaticDictionaryCorrectionCandidate: Equatable, Identifiable {
     var negativeCorrection: DictionaryNegativeCorrection?
     /// Identity of the original edited occurrence, independent of changing text offsets.
     var observationID: String?
+    /// Small words the person added in front of the name. Only the history of this place needs them.
+    var addedStart = ""
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.id == rhs.id && lhs.heardText == rhs.heardText && lhs.correctedText == rhs.correctedText
@@ -32,27 +34,23 @@ enum AutomaticDictionaryCorrectionDetector {
     }
 
     private static let edgeCharacters = CharacterSet.whitespacesAndNewlines.union(
-        CharacterSet(charactersIn: ".,!?;:\"“”‘’()[]{}")
-    )
+        CharacterSet(charactersIn: ".,!?;:\"“”‘’()[]{}«»„‹›…\u{2013}\u{2014}*_`\u{200D}\u{FE0F}")
+    ).union(CharacterSet(charactersIn: "\u{2600}"..."\u{27BF}")).union(CharacterSet(charactersIn: "\u{1F000}"..."\u{1FAFF}"))
     private static let boundaryCharacters = CharacterSet.whitespacesAndNewlines.union(
-        CharacterSet(charactersIn: ",!?;:\"“”()[]{}<>")
+        CharacterSet(charactersIn: ",!?;:\"“”()[]{}<>«»„‹›…\u{2013}\u{2014}")
     )
     private static let maxCandidateLength = 80
     private static let maxCombinedLength = 160
 
     static func textChange(before: String, after: String) -> AutomaticDictionaryTextChange? {
-        guard before != after else { return nil }
+        guard !before.utf16.elementsEqual(after.utf16) else { return nil }
 
         let oldText = before as NSString
         let newText = after as NSString
         let sharedLength = min(oldText.length, newText.length)
-        var prefixLength = 0
-
-        while prefixLength < sharedLength,
-              oldText.character(at: prefixLength) == newText.character(at: prefixLength)
-        {
-            prefixLength += 1
-        }
+        var prefixLength = oldText.commonPrefix(with: after, options: .literal).utf16.count
+        if prefixLength > 0, prefixLength < sharedLength,
+           (0xDC00...0xDFFF).contains(oldText.character(at: prefixLength)) { prefixLength -= 1 }
 
         var suffixLength = 0
         let oldRemaining = oldText.length - prefixLength
@@ -64,6 +62,9 @@ enum AutomaticDictionaryCorrectionDetector {
             suffixLength += 1
         }
 
+        if suffixLength > 0, (0xDC00...0xDFFF).contains(oldText.character(at: oldText.length - suffixLength)) {
+            suffixLength -= 1
+        }
         return AutomaticDictionaryTextChange(
             oldRange: NSRange(
                 location: prefixLength,
@@ -74,6 +75,20 @@ enum AutomaticDictionaryCorrectionDetector {
                 length: newText.length - prefixLength - suffixLength
             )
         )
+    }
+
+    /// The same diff can lie in several places. With the first "JS" gone from "Node JS and Node JS" the text lost either
+    /// " JS" before "and" or "JS " after "Node ". `end` is where the person typed last.
+    static func textChange(before: String, after: String, endingAt end: Int?) -> AutomaticDictionaryTextChange? {
+        let change = self.textChange(before: before, after: after)
+        guard let change, let end, change.oldRange.length == 0 || change.newRange.length == 0 else { return change }
+        let isInsertion = change.oldRange.length == 0, steps = NSMaxRange(change.newRange) - end
+        let source = (isInsertion ? after : before) as NSString, moved = isInsertion ? change.newRange : change.oldRange
+        guard steps > 0, steps <= moved.location, (1...steps).allSatisfy({
+            source.character(at: moved.location - $0) == source.character(at: NSMaxRange(moved) - $0)
+        }) else { return change }
+        return .init(oldRange: .init(location: change.oldRange.location - steps, length: change.oldRange.length),
+                     newRange: .init(location: change.newRange.location - steps, length: change.newRange.length))
     }
 
     static func isChangeInsideInsertedRange(
@@ -102,9 +117,11 @@ enum AutomaticDictionaryCorrectionDetector {
         insertedRange: NSRange,
         allowsInsertionAtEnd: Bool = false,
         knownCanonicalTerms: [String] = [],
-        allowsAddedWords: Bool = false
+        allowsAddedWords: Bool = false,
+        endingAt end: Int? = nil,
+        isTypedOn: Bool = false
     ) -> AutomaticDictionaryCorrectionCandidate? {
-        guard let change = self.textChange(before: before, after: after),
+        guard let change = self.textChange(before: before, after: after, endingAt: end),
               self.isChangeInsideInsertedRange(
                   change,
                   insertedRange: insertedRange,
@@ -123,27 +140,29 @@ enum AutomaticDictionaryCorrectionDetector {
         }
 
         var sourceRange = oldTokenRange
-        var heard = self.cleanedCandidate((before as NSString).substring(with: oldTokenRange))
-        var corrected = self.cleanedCandidate((after as NSString).substring(with: newTokenRange))
-        guard self.isValidCandidate(heard),
-              self.isValidCandidate(corrected),
+        let spoken = (before as NSString).substring(with: oldTokenRange), typed = (after as NSString).substring(with: newTokenRange)
+        var heard = self.cleanedCandidate(spoken)
+        let written = self.cleanedCandidate(typed)
+        var corrected = allowsAddedWords ? written : DictionarySoundalike.name(in: written, heard: heard, isTypedOn: isTypedOn)
+        // ".env" and ".NET" begin with a dot. Without it they would be learned as other names.
+        guard !typed.contains("." + corrected) || spoken.contains("." + heard) else { return nil }
+        let knownRanges = self.canonicalTermRanges(
+            in: after, change: change, insertedRange: insertedRange, terms: knownCanonicalTerms
+        )
+        guard knownRanges.count <= 1,
+              self.isValidCandidate(heard), self.isValidCandidate(corrected),
               self.isMeaningfulCorrection(heard: heard, corrected: corrected),
-              DictionaryCorrectionEditPolicy.allows(heard: heard, corrected: corrected, addedWords: allowsAddedWords),
-              heard != corrected,
-              heard.count + corrected.count <= self.maxCombinedLength
-        else {
-            return nil
-        }
+              DictionaryCorrectionEditPolicy.allows(heard: heard,
+                  corrected: corrected,
+                  inSavedCompound: knownRanges.first.map { $0.length > corrected.utf16.count } == true,
+                  addedWords: allowsAddedWords),
+              heard != corrected, heard.count + corrected.count <= self.maxCombinedLength else { return nil }
         // The audio/approval range must describe the spelling, excluding sentence
         // punctuation trimmed from heardText. History follows this exact span.
         sourceRange = (before as NSString).range(of: heard, options: .literal, range: oldTokenRange)
 
         // A spelling repair may leave part of a saved compound term unchanged.
         // Keep that exact occurrence together, including its original audio range.
-        let knownRanges = self.canonicalTermRanges(
-            in: after, change: change, insertedRange: insertedRange, terms: knownCanonicalTerms
-        )
-        guard knownRanges.count <= 1 else { return nil }
         if let range = knownRanges.first {
             let originalRange = NSRange(
                 location: range.location,
@@ -158,7 +177,7 @@ enum AutomaticDictionaryCorrectionDetector {
             corrected = (after as NSString).substring(with: range)
             guard self.isValidCandidate(heard), self.isValidCandidate(corrected),
                   self.isMeaningfulCorrection(heard: heard, corrected: corrected),
-                  DictionaryCorrectionEditPolicy.allows(heard: heard, corrected: corrected),
+                  DictionaryCorrectionEditPolicy.allows(heard: heard, corrected: corrected, inSavedCompound: true),
                   heard.count + corrected.count <= self.maxCombinedLength
             else { return nil }
             sourceRange = originalRange
@@ -167,8 +186,36 @@ enum AutomaticDictionaryCorrectionDetector {
         return AutomaticDictionaryCorrectionCandidate(
             heardText: heard,
             correctedText: corrected,
-            sourceUTF16Range: NSRange(location: sourceRange.location - insertedRange.location, length: sourceRange.length)
+            sourceUTF16Range: NSRange(location: sourceRange.location - insertedRange.location, length: sourceRange.length),
+            addedStart: written.range(of: corrected).map { String(written[..<$0.lowerBound]) } ?? ""
         )
+    }
+
+    /// True once the person has finished the corrected name and written whole words after it.
+    static func isNameFinished(before: String, after: String, endingAt end: Int?) -> Bool {
+        guard let change = self.textChange(before: before, after: after, endingAt: end) else { return false }
+        let heard = self.cleanedCandidate((before as NSString).substring(with: self.expandedTokenRange(in: before, around: change.oldRange)))
+        let typed = (after as NSString).substring(with: self.expandedTokenRange(in: after, around: change.newRange))
+        guard let space = typed.lastIndex(where: \.isWhitespace) else { return false }
+        let words = self.cleanedCandidate(String(typed[..<space])), name = DictionarySoundalike.name(in: words, heard: heard)
+        // As long as nothing sounds like the heard text, the name can still be on its way: "von der" for "von der Leyen".
+        return name != words && DictionarySoundalike.matches(heard, name)
+    }
+
+    static func refusal(before: String, after: String, insertedRange: NSRange, knownCanonicalTerms: [String], endingAt end: Int? = nil) -> String {
+        guard let change = self.textChange(before: before, after: after, endingAt: end) else { return "unchanged" }
+        if !self.isChangeInsideInsertedRange(change, insertedRange: insertedRange, allowsInsertionAtEnd: true) { return "outside_dictation" }
+        let old = self.cleanedCandidate((before as NSString).substring(with: self.expandedTokenRange(in: before, around: change.oldRange)))
+        let new = self.cleanedCandidate((after as NSString).substring(with: self.expandedTokenRange(in: after, around: change.newRange)))
+        if old.isEmpty || new.isEmpty { return "addition_or_deletion" }
+        if old.filter(\.isNumber) != new.filter(\.isNumber) { return "number" }
+        if !self.isValidCandidate(old) || !self.isValidCandidate(new) { return "invalid_term" }
+        if !self.isMeaningfulCorrection(heard: old, corrected: new) { return "punctuation_or_short" }
+        if self.canonicalTermRanges(in: after, change: change, insertedRange: insertedRange, terms: knownCanonicalTerms).count > 1 {
+            return "ambiguous_compound"
+        }
+        if !DictionaryCorrectionEditPolicy.allows(heard: old, corrected: new) { return "rewrite_or_inflection" }
+        return "unmapped_source"
     }
 
     private static func canonicalTermRanges(
@@ -229,8 +276,8 @@ enum AutomaticDictionaryCorrectionDetector {
         }
     }
 
-    static func correctedTokenRange(before: String, after: String) -> NSRange? {
-        guard let change = self.textChange(before: before, after: after) else { return nil }
+    static func correctedTokenRange(before: String, after: String, endingAt end: Int? = nil) -> NSRange? {
+        guard let change = self.textChange(before: before, after: after, endingAt: end) else { return nil }
         return self.expandedTokenRange(in: after, around: change.newRange)
     }
 
@@ -248,8 +295,13 @@ enum AutomaticDictionaryCorrectionDetector {
         after: String,
         candidateRange: NSRange
     ) -> Bool {
+        guard !after.isEmpty else { return false }
         if change.oldRange.length > 0 {
-            return NSIntersectionRange(change.oldRange, candidateRange).length > 0
+            guard NSIntersectionRange(change.oldRange, candidateRange).length == 0 else { return true }
+            // One word of a name is deleted. The space beside it and the next word follow.
+            let isBefore = NSMaxRange(change.oldRange) == candidateRange.location
+            guard isBefore || change.oldRange.location == NSMaxRange(candidateRange) else { return false }
+            return self.isEmptied(.init(location: isBefore ? NSMaxRange(change.newRange) : candidateRange.location, length: candidateRange.length), in: after)
         }
 
         guard change.oldRange.location >= candidateRange.location,
@@ -269,6 +321,11 @@ enum AutomaticDictionaryCorrectionDetector {
         return insertedText.unicodeScalars.allSatisfy { !self.boundaryCharacters.contains($0) }
     }
 
+    /// Nothing is left of the word, or only the sign that followed it.
+    static func isEmptied(_ candidateRange: NSRange, in text: String) -> Bool {
+        (text as NSString).substring(with: candidateRange).rangeOfCharacter(from: .alphanumerics) == nil
+    }
+
     private static func expandedTokenRange(in text: String, around range: NSRange) -> NSRange {
         let nsText = text as NSString
         let safeLocation = max(0, min(range.location, nsText.length))
@@ -284,6 +341,11 @@ enum AutomaticDictionaryCorrectionDetector {
         }
 
         return NSRange(location: start, length: end - start)
+    }
+
+    /// After a space the name can go on. Any other sign beside a word ends it.
+    static func endsWord(_ character: Character) -> Bool {
+        character.isNewline || !character.isWhitespace && character.unicodeScalars.allSatisfy(self.boundaryCharacters.contains)
     }
 
     private static func isBoundary(_ character: unichar) -> Bool {
@@ -309,8 +371,10 @@ enum AutomaticDictionaryCorrectionDetector {
     private static func isMeaningfulCorrection(heard: String, corrected: String) -> Bool {
         let heardCharacters = heard.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }
         let correctedCharacters = corrected.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }
-        guard heardCharacters.count >= 2,
-              correctedCharacters.count >= 2,
+        // "C++", "R&D" and "pichi.ai" are names. A comma, a hyphen or the end of a sentence changes no spelling.
+        let symbolic = heard.contains { "+#&".contains($0) } || corrected.range(of: #"[+#&]|\w\.\w{2}"#, options: .regularExpression) != nil
+        guard heardCharacters.count >= 2 || symbolic,
+              correctedCharacters.count >= 2 || symbolic,
               heardCharacters.contains(where: { CharacterSet.letters.contains($0) }),
               correctedCharacters.contains(where: { CharacterSet.letters.contains($0) })
         else {
@@ -319,6 +383,6 @@ enum AutomaticDictionaryCorrectionDetector {
 
         let heardSemantic = String(String.UnicodeScalarView(heardCharacters))
         let correctedSemantic = String(String.UnicodeScalarView(correctedCharacters))
-        return heardSemantic != correctedSemantic
+        return heardSemantic != correctedSemantic || symbolic && heard != corrected
     }
 }

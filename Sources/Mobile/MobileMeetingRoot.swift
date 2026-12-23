@@ -1310,8 +1310,7 @@ struct MobileMeetingRoot: View {
         guard canPresent(session) else { return }
         runPrivate { admission in
             let redactor = settings.meetingPIIRedactionRequested ? try settings.transcriptPrivacyRedactor(wrapping: privacy) : nil
-            guard let source = try await store.loadExistingSource(id: session.id,
-                expectedOwnership: session.profileOwnership ?? .guest) else { throw CocoaError(.fileNoSuchFile) }
+            guard let source = try await historySnapshot.storedSource(of: session, in: store) else { throw CocoaError(.fileNoSuchFile) }
             let fresh = source.session
             guard privatePresentation.publications.canPublish(admission), canPresent(fresh) else { return }
             let output: MeetingSession
@@ -1331,8 +1330,7 @@ struct MobileMeetingRoot: View {
     private func exportAudio(_ session: MeetingSession) {
         guard canPresent(session) else { return }
         runPrivate { admission in
-            guard let source = try await store.loadExistingSource(id: session.id,
-                expectedOwnership: session.profileOwnership ?? .guest) else { throw CocoaError(.fileNoSuchFile) }
+            guard let source = try await historySnapshot.storedSource(of: session, in: store) else { throw CocoaError(.fileNoSuchFile) }
             let fresh = source.session
             guard canPresent(fresh),
                   fresh.retention.audioDeletedAt == nil, fresh.hasFinalizedAudio
@@ -1347,8 +1345,7 @@ struct MobileMeetingRoot: View {
     private func exportProtectedTranscript(_ session: MeetingSession) {
         guard canPresent(session) else { return }
         runPrivate { admission in
-            guard let source = try await store.loadExistingSource(id: session.id,
-                expectedOwnership: session.profileOwnership ?? .guest) else { throw CocoaError(.fileNoSuchFile) }
+            guard let source = try await historySnapshot.storedSource(of: session, in: store) else { throw CocoaError(.fileNoSuchFile) }
             let fresh = source.session
             guard privatePresentation.publications.canPublish(admission), canPresent(fresh) else { return }
             let data = try await MeetingTranscriptExporter.protectedTranscriptJSONForSharing(for: fresh)
