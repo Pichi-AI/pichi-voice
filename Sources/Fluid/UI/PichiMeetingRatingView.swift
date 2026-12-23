@@ -183,10 +183,10 @@ struct PichiMeetingRatingQuestion: View {
                 .foregroundStyle(self.theme.palette.warning)
         } else if self.model.sending {
             Text(AppLocalization.text("Sending…"))
-                .foregroundStyle(self.theme.palette.tertiaryText)
+                .foregroundStyle(self.theme.palette.secondaryText)
         } else {
             Text(AppLocalization.text("Anonymous, without the recording or transcript. Leave out private information."))
-                .foregroundStyle(self.theme.palette.tertiaryText)
+                .foregroundStyle(self.theme.palette.secondaryText)
                 .help(AppLocalization.text("Sends your rating, comment and the call service anonymously. The recording and transcript are not sent."))
         }
     }
