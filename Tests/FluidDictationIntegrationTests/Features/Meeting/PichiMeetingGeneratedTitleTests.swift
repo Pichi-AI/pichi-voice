@@ -97,6 +97,8 @@ final class PichiMeetingGeneratedTitleTests: XCTestCase {
         let store = MeetingSessionStore(rootDirectory: self.directory, encryptionCipher: cipher)
         var hidden = self.meeting()
         hidden.requiresEncryptedPersistence = true
+        // An encrypted meeting never keeps its sound in files, and the store refuses one that says so.
+        hidden.audioStorageMode = .memoryOnly
         hidden.profileOwnership = Self.account
         XCTAssertTrue(hidden.isLocalContentConcealed)
         XCTAssertFalse(hidden.canTakeGeneratedTitle)
