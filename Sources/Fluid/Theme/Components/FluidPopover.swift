@@ -29,7 +29,6 @@ extension EnvironmentValues {
 }
 
 private struct FluidPopoverModifier<Popover: View>: ViewModifier {
-    @Environment(\.self) private var environment
     @Binding var isPresented: Bool
     let placeAbove: Bool
     let takesFocus: Bool
@@ -41,8 +40,7 @@ private struct FluidPopoverModifier<Popover: View>: ViewModifier {
                 isPresented: self.$isPresented,
                 placeAbove: self.placeAbove,
                 takesFocus: self.takesFocus,
-                content: AnyView(FluidPopoverSurface(content: self.popover)),
-                environment: self.environment
+                content: AnyView(FluidPopoverSurface(content: self.popover))
             )
         )
     }
@@ -70,8 +68,6 @@ private struct FluidPopoverAnchor: NSViewRepresentable {
     let placeAbove: Bool
     let takesFocus: Bool
     let content: AnyView
-    /// The presenting view's environment, which the pop-up's content keeps.
-    let environment: EnvironmentValues
 
     func makeCoordinator() -> FluidPopoverController {
         FluidPopoverController()
@@ -94,7 +90,9 @@ private struct FluidPopoverAnchor: NSViewRepresentable {
             DispatchQueue.main.async { isPresented.wrappedValue = false }
         }
         if self.isPresented {
-            controller.show(self.content, environment: self.environment)
+            // Pichi: the environment as it is now. `@Environment(\.self)` stays the one the page opened with
+            // until something reads a value from it, so a menu kept the old theme and language after a change.
+            controller.show(self.content, environment: context.environment)
         } else {
             controller.close(notify: false)
             controller.isAwaitingDismiss = false
