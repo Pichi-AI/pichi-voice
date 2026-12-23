@@ -118,17 +118,17 @@ final class PichiMeetingPageUITests: XCTestCase {
         return PichiMeetingUIHost(page, size: NSSize(width: 1000, height: 900), dark: dark)
     }
 
-    /// The home list is the only screen with an editable text field: its search.
+    /// The home list is the only screen with an editable text field on the page: its search.
     private func isShowingHome(_ host: PichiMeetingUIHost) -> Bool {
-        host.descendants(NSTextField.self).contains { $0.isEditable && !$0.isHiddenOrHasHiddenAncestor }
-            && host.descendants(NSTextView.self).allSatisfy { !$0.isEditable || $0.isHiddenOrHasHiddenAncestor }
+        host.descendants(NSTextField.self).contains { $0.isEditable && host.isOnPage($0) }
+            && host.descendants(NSTextView.self).allSatisfy { !$0.isEditable || !host.isOnPage($0) }
     }
 
     /// The setup of a new recording is the only screen with nothing to type into: the list has its search, and a
     /// meeting being recorded or transcribed has its notes. The notes model still holds the meeting shown before it.
     private func isShowingSetup(_ host: PichiMeetingUIHost) -> Bool {
-        host.descendants(NSTextField.self).allSatisfy { !$0.isEditable || $0.isHiddenOrHasHiddenAncestor }
-            && host.descendants(NSTextView.self).allSatisfy { !$0.isEditable || $0.isHiddenOrHasHiddenAncestor }
+        host.descendants(NSTextField.self).allSatisfy { !$0.isEditable || !host.isOnPage($0) }
+            && host.descendants(NSTextView.self).allSatisfy { !$0.isEditable || !host.isOnPage($0) }
     }
 
     private func isShowingParagraph(_ text: String, in host: PichiMeetingUIHost) -> Bool {
@@ -196,6 +196,47 @@ final class PichiMeetingPageUITests: XCTestCase {
         await host.settle(timeout: 0.8)
         XCTAssertGreaterThanOrEqual(settledLoads, loads)
         XCTAssertEqual(fixture.loads.count, settledLoads, "A quick return skips the history reload")
+    }
+
+    /// Building the list again took most of the way back, and lost the reader's place in it.
+    func testTheListStaysBuiltBehindAnOpenMeeting() async throws {
+        let fixture = try await self.makeFixture()
+        let model = RouteModel()
+        let host = self.host(fixture, model: model)
+        defer { host.close() }
+        let home = await host.settle(timeout: 3) { fixture.history.hasLoaded && self.isShowingHome(host) }
+        XCTAssertTrue(home, host.dump())
+        let search = try XCTUnwrap(host.descendants(NSTextField.self).first { $0.isEditable && host.isOnPage($0) })
+
+        model.route = .meeting(fixture.planning.id)
+        let opened = await host.settle(timeout: 2) { self.isShowingParagraph("Hello there.", in: host) && !self.isShowingHome(host) }
+        XCTAssertTrue(opened, host.dump())
+        XCTAssertTrue(search.window === host.window, "The list waits behind the meeting")
+        XCTAssertFalse(search.isEnabled, "The list behind a meeting takes no typing")
+
+        // What changed meanwhile is on the list as soon as it is back.
+        _ = try await fixture.coordinator.renameSession(sessionID: fixture.failed.id, to: "Renamed behind the meeting")
+        await fixture.history.refresh()
+        XCTAssertTrue(host.keyEquivalent("[", keyCode: 33))
+        let back = await host.settle(timeout: 2) { self.isShowingHome(host) && !self.isShowingParagraph("Hello there.", in: host) }
+        XCTAssertTrue(back, host.dump())
+        let shown = try XCTUnwrap(host.descendants(NSTextField.self).first { $0.isEditable && host.isOnPage($0) })
+        XCTAssertTrue(shown === search, "Back shows the same list, not a new one")
+        XCTAssertTrue(shown.isEnabled)
+    }
+
+    /// A page that begins with a meeting does not wait for a list nobody has seen.
+    func testAPageThatBeginsWithAMeetingBuildsNoList() async throws {
+        let fixture = try await self.makeFixture()
+        await fixture.history.refresh()
+        let host = self.host(fixture, resuming: fixture.planning.id)
+        defer { host.close() }
+        let opened = await host.settle(timeout: 3) { AppServices.shared.meetingNotes?.sessionID == fixture.planning.id }
+        XCTAssertTrue(opened, host.dump())
+        XCTAssertFalse(host.descendants(NSTextField.self).contains { $0.isEditable }, "No search field, so no list\n\(host.dump())")
+        XCTAssertTrue(host.keyEquivalent("[", keyCode: 33))
+        let back = await host.settle(timeout: 2) { self.isShowingHome(host) }
+        XCTAssertTrue(back, "Back builds the list then\n\(host.dump())")
     }
 
     func testResumedSummaryOpensItsMeetingAndAMissingOneFallsBackHome() async throws {
@@ -362,6 +403,35 @@ final class PichiMeetingPageUITests: XCTestCase {
             if isTarget { return }
         }
         XCTFail("No row can be renamed from \(title); saw \(seen)\n\(host.dump())")
+    }
+
+    /// The owner's complaint: about a second after Enter the list still showed the old title.
+    func testRenamedRowShowsItsTitleBeforeTheMeetingIsSaved() async throws {
+        let fixture = try await self.makeFixture()
+        let host = self.host(fixture)
+        defer { host.close() }
+        let home = await host.settle(timeout: 3) { fixture.history.hasLoaded && self.isShowingHome(host) }
+        XCTAssertTrue(home, host.dump())
+        let id = fixture.planning.id
+        let before = try XCTUnwrap(fixture.history.sessions.first { $0.id == id })
+        // Each entry is what the list held until the next change. Only a save moves the modification date.
+        var shown: [(title: String, isSaved: Bool)] = []
+        let observer = fixture.history.objectWillChange.sink { _ in
+            guard let session = fixture.history.sessions.first(where: { $0.id == id }) else { return }
+            shown.append((session.displayTitle, session.updatedAt != before.updatedAt))
+        }
+        defer { observer.cancel() }
+
+        try await self.renameRow(titled: "Planning", to: "Planning, second round", in: host)
+        let saved = await host.settle(timeout: 3) {
+            !fixture.history.isRenaming && fixture.history.sessions.contains { $0.id == id && $0.updatedAt != before.updatedAt }
+        }
+        XCTAssertTrue(saved, "The title is saved\n\(host.dump())")
+        XCTAssertTrue(shown.contains { $0.title == "Planning, second round" && !$0.isSaved }, "The title waited for its save: \(shown)")
+        let first = try XCTUnwrap(shown.firstIndex { $0.title == "Planning, second round" })
+        XCTAssertTrue(shown[first...].allSatisfy { $0.title == "Planning, second round" }, "The old title came back: \(shown)")
+        let stored = try await fixture.store.load(id: id)
+        XCTAssertEqual(stored?.title, "Planning, second round")
     }
 
     /// The page of a meeting being transcribed offers a new recording a moment after it appears: once the audio is saved.
@@ -597,6 +667,69 @@ final class PichiMeetingPageUITests: XCTestCase {
 
     /// The person left the second meeting for the list and searches it. Neither its result nor the meeting
     /// that continues next may take the list away.
+    /// The menu bar, a shortcut or a detected call begins a recording while the list is in use.
+    func testARecordingBegunElsewhereClosesTheListsAlertAndSearch() async throws {
+        let fixture = try await self.makeFixture()
+        defer { fixture.processing.finish() }
+        let host = self.host(fixture)
+        defer { host.close() }
+        let home = await host.settle(timeout: 3) { fixture.history.hasLoaded && self.isShowingHome(host) }
+        XCTAssertTrue(home, host.dump())
+        let search = try XCTUnwrap(host.descendants(NSTextField.self).first { $0.isEditable && host.isOnPage($0) })
+        try host.type("Plan", into: search)
+        await host.settle(timeout: 0.5)
+        var menu: NSMenu?
+        for y in stride(from: CGFloat(20), to: host.view.bounds.height - 200, by: 12) where menu == nil {
+            menu = host.contextMenu(at: NSPoint(x: host.view.bounds.width * 0.3, y: y)).flatMap { $0.items.count > 3 ? $0 : nil }
+        }
+        let rowMenu = try XCTUnwrap(menu, "The row found by the search has its menu\n\(host.dump())")
+        rowMenu.performActionForItem(at: 0)
+        let alert = await host.presentedSheet()
+        XCTAssertNotNil(alert, "Rename opens an alert")
+
+        let (recording, stop) = try await self.recordAndStop(fixture, title: "Second call")
+        let closed = await host.settle(timeout: 3) { host.window.attachedSheet == nil }
+        XCTAssertTrue(closed, "The alert goes with its list, whose buttons no longer work")
+        rowMenu.performActionForItem(at: 0)
+        await host.settle(timeout: 0.5) { host.window.attachedSheet != nil }
+        XCTAssertNil(host.window.attachedSheet, "A menu still open when the page came asks for no alert either")
+        fixture.processing.finish()
+        _ = try await stop.value
+        let listed = await host.settle(timeout: 3) { fixture.history.sessions.contains { $0.id == recording.id } }
+        XCTAssertTrue(listed)
+
+        XCTAssertTrue(host.keyEquivalent("[", keyCode: 33))
+        let back = await host.settle(timeout: 3) { self.isShowingHome(host) && search.stringValue.isEmpty }
+        XCTAssertTrue(back, "The old search would hide the new meeting\n\(host.dump())")
+        let planning = try await fixture.store.load(id: fixture.planning.id)
+        XCTAssertEqual(planning?.title, "Planning", "Nothing was renamed")
+    }
+
+    /// Another page of the app takes this one out of the window, where SwiftUI sees nothing of the recording.
+    func testARecordingMadeBehindAnotherPageClearsTheListsSearch() async throws {
+        let fixture = try await self.makeFixture()
+        defer { fixture.processing.finish() }
+        let host = self.host(fixture)
+        defer { host.close() }
+        let home = await host.settle(timeout: 3) { fixture.history.hasLoaded && self.isShowingHome(host) }
+        XCTAssertTrue(home, host.dump())
+        func searchField() -> NSTextField? { host.descendants(NSTextField.self).first { $0.isEditable && host.isOnPage($0) } }
+        try host.type("Plan", into: XCTUnwrap(searchField()))
+        await host.settle(timeout: 0.5)
+
+        host.window.contentView = NSView()
+        let (recording, stop) = try await self.recordAndStop(fixture, title: "Second call")
+        fixture.processing.finish()
+        _ = try await stop.value
+        host.window.contentView = host.view
+
+        let listed = await host.settle(timeout: 3) { fixture.history.sessions.contains { $0.id == recording.id } }
+        XCTAssertTrue(listed)
+        if !self.isShowingHome(host) { XCTAssertTrue(host.keyEquivalent("[", keyCode: 33)) }
+        let cleared = await host.settle(timeout: 3) { self.isShowingHome(host) && searchField()?.stringValue == "" }
+        XCTAssertTrue(cleared, "The old search would hide the new meeting\n\(host.dump())")
+    }
+
     func testListKeepsItsSearchWhileMeetingsFinishBehindIt() async throws {
         let fixture = try await self.makeFixture()
         defer { fixture.processing.finish() }

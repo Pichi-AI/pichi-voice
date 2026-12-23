@@ -54,7 +54,7 @@ struct AnalyticsPrivacyView: View {
                     self.bullet("Onboarding steps viewed and completed, including skips.")
                     self.bullet("Approved public transcription and AI provider/model identifiers, counted as daily totals. Custom names are replaced with generic categories.")
                     self.bullet("Model download source, outcome, and download duration.")
-                    self.bullet("Meeting recordings: which supported call service was detected, your answer to the recording suggestion, recording length range, processing result and stage, and whether call mute was detected.")
+                    self.bullet("Meeting recordings: which supported call service was detected and whether in an app or a browser, which recording suggestion was shown and your answer to it, the recording mode, length range and how the recording ended, processing result and stage and whether the transcription was a repeated one, whether microphone sync was on and working, and whether the microphone was muted in the call or in this app.")
                     self.bullet("Daily aggregated insertion timing statistics—including toggle-stop-to-paste-dispatch—split by delivery path and outcome.")
 
                     self.sectionTitle("We do NOT collect")

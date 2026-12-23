@@ -159,19 +159,13 @@ struct FileTranscriptionView: View {
     private var privateContent: some View {
         let entry = self.selectedEntry
         let isShowingHome = entry == nil
-        GeometryReader { geometry in
-            ZStack {
-                // Retain the native library viewport while reading a document.
-                self.transcriptHome
-                    .offset(x: isShowingHome ? 0 : -geometry.size.width)
-                    .opacity(isShowingHome ? 1 : 0)
-                    .disabled(!isShowingHome)
-                    .allowsHitTesting(isShowingHome)
-                    .accessibilityHidden(!isShowingHome)
-                if let entry {
-                    self.transcriptDetail(entry: entry)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                }
+        ZStack {
+            // Retain the native library viewport while reading a document.
+            self.transcriptHome
+                .modifier(FluidKeptBehindDetail(isShown: isShowingHome))
+            if let entry {
+                self.transcriptDetail(entry: entry)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -315,7 +309,7 @@ struct FileTranscriptionView: View {
     }
 
     private var pageAnimation: Animation? {
-        self.reduceMotion ? nil : .timingCurve(0.22, 0.8, 0.25, 1, duration: 0.34)
+        FluidPageLayout.detailAnimation(reduceMotion: self.reduceMotion)
     }
 
     private func openTranscript(id: UUID) {
