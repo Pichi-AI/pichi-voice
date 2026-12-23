@@ -141,6 +141,36 @@ final class PichiMeetingHomeListUITests: XCTestCase {
         XCTAssertGreaterThan(threeHeaders, oneHeader, "Today, Yesterday and an older date each get a header")
     }
 
+    /// The row's button hides its texts from assistive apps, so the test compares what is drawn.
+    func testAFinishedRowDrawsItsLengthAndSpeakersInOneLine() async throws {
+        let short = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Planning", state: .completed, startedAt: Date()))
+        var long = short
+        long.endedAt = short.startedAt.addingTimeInterval(2 * 3600 + 5 * 60)
+        var alone = short
+        alone.speakers.removeLast()
+        // All of them stay open together, so a change of the system's appearance reaches every picture.
+        let hosts = [short, short, long, alone].map { self.host([$0]) }
+        defer { hosts.forEach { $0.close() } }
+        var pictures: [Data] = []
+        for host in hosts { _ = await self.listHeight(host) }
+        for host in hosts { pictures.append(try self.picture(of: host)) }
+        XCTAssertEqual(pictures[0], pictures[1], "The same meeting looks the same twice")
+        XCTAssertNotEqual(pictures[0], pictures[2], "Two meetings that differ only in their length")
+        XCTAssertNotEqual(pictures[0], pictures[3], "Two meetings that differ only in who spoke")
+
+        let finished = try await self.measure([long], dark: false)
+        let processing = try await self.measure([PichiMeetingUIFixtures.session("Planning", state: .processing, startedAt: Date())], dark: false)
+        XCTAssertEqual(finished, processing, "The second line stays one line")
+    }
+
+    private func picture(of host: PichiMeetingUIHost) throws -> Data {
+        let list = try XCTUnwrap(host.descendants(NSScrollView.self).first, host.dump())
+        let area = host.view.convert(list.bounds, from: list)
+        let image = try XCTUnwrap(host.view.bitmapImageRepForCachingDisplay(in: area))
+        host.view.cacheDisplay(in: area, to: image)
+        return try XCTUnwrap(image.representation(using: .png, properties: [:]))
+    }
+
     func testEmptyHistoryShowsNoList() async throws {
         for dark in [false, true] {
             let host = self.host([], dark: dark)

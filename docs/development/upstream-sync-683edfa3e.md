@@ -89,6 +89,7 @@ Rule: the parent's look and structure, Pichi's words, privacy and behaviour.
 
 - The parent's hard-coded English release notes and texts: Pichi's notes and catalog stay.
 - The forced dark appearance of the setup.
+- The rows of the meeting list in 1.6.14 (step 2) say only when a meeting began. Pichi's finished rows say again how long it was and how many people spoke, in the same line, so the rows keep their height.
 - The version, release notes and links of 1.6.16.
 - The card "Experimental cleanup" on Home and the badges of the parent's new cleanup model are merged and translated, but they do not appear: Pichi's build offers S1 Mini, not the parent's own models.
 - The rule that moves a word by spelling in tracks with evidence, see section 4. Whether it would help as a reading rule on top of the evidence needs a measurement on scored recordings (section 12).
@@ -238,6 +239,7 @@ One independent reader, another model that had not worked on the merge, read the
 | Two parent test files differ (section 7) | Approve; each names a rule of Pichi: the history of one profile, Pichi's own release notes |
 | Year in Review is open from 15 December to 14 January, so it appears with the first release of this step if that comes in season. Ten counts about it join the detailed analytics report | Take it as the parent has it; the detailed report has its own switch |
 | "Save complete dictation audio with accepted corrections" is off by default, and its switch has not been on any page since PR 183. The parent has removed that page. The setting, its archive and their tests are still there | Decide apart from this step: a switch in Settings, Experimental, or the archive goes |
+| A finished row of the meeting list keeps its length and its number of speakers, which FluidVoice 1.6.14 left out | Keep them. A list exactly as in FluidVoice needs only the commit that brought these two lines taken back |
 | The open questions of [step 2](upstream-sync-882cbcae6.md) | Unchanged |
 
 ## 12. Follow-ups

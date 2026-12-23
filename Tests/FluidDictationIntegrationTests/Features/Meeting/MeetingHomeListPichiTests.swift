@@ -213,6 +213,20 @@ final class MeetingHomeListPichiTests: XCTestCase {
         }
     }
 
+    func testAFinishedRowSaysItsLengthAndHowManyPeopleSpoke() {
+        var session = Self.session()
+        session.endedAt = session.startedAt.addingTimeInterval(34 * 60)
+        XCTAssertEqual(MeetingHomeRowText.lengthAndSpeakers(of: session, language: .english), ["34m"], "Nobody was told apart")
+
+        for (count, english, russian) in [(1, "1 speaker", "1 участник"), (3, "3 speakers", "3 участника"), (5, "5 speakers", "5 участников")] {
+            session.speakers = (0..<count).map {
+                .init(id: UUID(), displayName: "Person \($0)", diarizationClusterID: nil, trackKind: .microphone, isLocalUser: false, identityCandidates: [])
+            }
+            XCTAssertEqual(MeetingHomeRowText.lengthAndSpeakers(of: session, language: .english), ["34m", english])
+            XCTAssertEqual(MeetingHomeRowText.lengthAndSpeakers(of: session, language: .russian), ["34 мин", russian])
+        }
+    }
+
     // MARK: - Helpers
 
     private static func invokeAll(_ actions: MeetingHomeActions, session: MeetingSession) {

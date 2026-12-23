@@ -463,7 +463,7 @@ private struct MeetingHomeRow: View {
         if let activityText { return [self.timeText, activityText] }
         switch self.session.state {
         case .completed:
-            return [self.timeText]
+            return [self.timeText] + MeetingHomeRowText.lengthAndSpeakers(of: self.session)
         case .interrupted:
             return [self.timeText, AppLocalization.text("Interrupted")]
         case .failed:
@@ -532,6 +532,13 @@ struct MeetingHomeRowText: Equatable {
 
     func accessibilityLabel(status: String, source: String) -> String {
         [self.title, status, source, self.location, self.notesMarker].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// What a finished row says after its start time. FluidVoice 1.6.14 left these two out of its list.
+    static func lengthAndSpeakers(of session: MeetingSession, language: PichiInterfaceLanguage = AppLocalization.language) -> [String] {
+        let speakers = session.readableSpeakers.count
+        return [MeetingTimeText.duration(session.duration, language: language)]
+            + (speakers > 0 ? [AppLocalization.format("%lld speakers", language: language, bundle: .main, arguments: [speakers])] : [])
     }
 }
 
