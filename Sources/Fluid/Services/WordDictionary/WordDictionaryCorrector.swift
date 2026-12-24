@@ -74,31 +74,38 @@ nonisolated struct WordDictionaryCorrector: Sendable {
             }
             let range = tokens[position].range.lowerBound..<tokens[position + found.count - 1].range.upperBound
             var listed = self.decided(found.text, found.word)
-            listed.text = self.withoutRest(listed.text, of: listed.word, before: tokens[(position + found.count)...], after: range, in: text)
+            listed.text = self.withoutRest(listed.text, of: listed.word, heard: tokens[position..<position + found.count], before: tokens[(position + found.count)...], in: text)
             let place = Correction(range: range, text: listed.text, in: text[end...]).range
             let correction = Correction(range: place, text: Self.capitalized(listed.text, like: text[place]), word: listed.word)
-            if !correction.isMade(in: text), !Self.isAddress(correction, in: text), !Self.isCaseForm(correction, in: text) { corrections.append(correction) }
+            if !correction.isMade(in: text), !Self.isAddress(correction, in: text),
+               !Self.isCaseForm(correction, in: text) || self.isListedMishearing(tokens[position..<position + found.count]) { corrections.append(correction) }
             end = correction.range.upperBound
             position = tokens[position...].firstIndex { $0.range.lowerBound >= end } ?? tokens.count
         }
         return corrections
     }
 
-    /// A short way to say a name whose other words follow already is only its beginning: "юникредит" in "юникредит банках"
-    /// is "ЮниКредит" and no "ЮниКредит Банк".
-    private func withoutRest(_ text: String, of word: Int, before next: ArraySlice<Token>, after range: Range<String.Index>, in source: String) -> String {
+    /// The beginning of a name whose other words follow already is only its beginning: "юникредит" in "юникредит банках"
+    /// is "ЮниКредит" and no "ЮниКредит Банк". A name that was said whole keeps all its words before another "банкам".
+    private func withoutRest(_ text: String, of word: Int, heard: ArraySlice<Token>, before next: ArraySlice<Token>, in source: String) -> String {
         let written = text.split(separator: " "), listed = self.words[word].text.split(separator: " ").map(String.init)
         // A name with signs takes in what stands beside it already.
-        guard written.count > 1, written.count == listed.count, !Correction.hasSign(text[...]) else { return text }
-        let rest = (1..<listed.count).first { start in
-            var end = range.upperBound
-            return next.count >= listed.count - start && zip(listed[start...], next).allSatisfy { part, token in
-                defer { end = token.range.upperBound }
-                return Self.isLink(source[end..<token.range.lowerBound], " -")
-                    && (token.spelling == WordDictionaryIndex.folded(part) || WordForms.isForm(token.spelling, of: part))
-            }
+        guard heard.count < listed.count, written.count == listed.count, next.count >= listed.count - heard.count, !Correction.hasSign(text[...]) else { return text }
+        let isSaid = zip(listed, heard + next).allSatisfy { part, token in
+            token.spelling == WordDictionaryIndex.folded(part) || WordForms.isForm(token.spelling, of: part)
         }
-        return rest.map { written[..<$0].joined(separator: " ") } ?? text
+        let rest = next.prefix(listed.count - heard.count)
+        let isLinked = rest.indices.allSatisfy { index in
+            let before = index == next.startIndex ? heard[heard.endIndex - 1] : next[index - 1]
+            return Self.isLink(source[before.range.upperBound..<next[index].range.lowerBound], " -")
+        }
+        return isSaid && isLinked ? written.prefix(heard.count).joined(separator: " ") : text
+    }
+
+    /// Whether a list names these very words as a mishearing, which is always replaced.
+    private func isListedMishearing(_ heard: ArraySlice<Token>) -> Bool {
+        let phrase = Self.phrase(heard.map(\.spelling).joined(separator: " "))
+        return self.lists.contains { $0.heard[phrase] != nil }
     }
 
     // MARK: - Lists

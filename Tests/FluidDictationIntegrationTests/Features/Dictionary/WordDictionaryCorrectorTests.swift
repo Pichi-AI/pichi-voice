@@ -850,6 +850,16 @@ final class WordDictionaryCorrectorTests: XCTestCase {
             XCTAssertEqual(corrector.corrected(text), right)
             XCTAssertEqual(corrector.corrected(right), right, "Nothing is left to correct")
         }
+        // The whole name was said, in several words or in one, and the next word is another one.
+        let whole = WordDictionaryCorrector(words: [.init(text: "ЮниКредит Банк", heardAs: ["юни кредит банк"]), .init(text: "Ozon Банк", heardAs: ["озонбанк"])])
+        XCTAssertEqual(corrector.corrected("ЮниКредит Банк банкам не доверяет"), "ЮниКредит Банк банкам не доверяет")
+        XCTAssertEqual(whole.corrected("юни кредит банк банкам не доверяет"), "ЮниКредит Банк банкам не доверяет")
+        XCTAssertEqual(whole.corrected("озонбанк банкам не доверяет"), "Ozon Банк банкам не доверяет")
+    }
+
+    func testAnExactRuleTakesTheEndingOfAnAbbreviationAway() {
+        let corrector = WordDictionaryCorrector(words: [.init(text: "НДС", heardAs: ["НДСа"]), .init(text: "СДЭК")])
+        XCTAssertEqual(corrector.corrected("без НДСа из СДЭКа"), "без НДС из СДЭКа", "Without such a rule the ending is right")
     }
 
     /// There is no list of English words, so one of them has to sound just like the word of a ready-made dictionary.

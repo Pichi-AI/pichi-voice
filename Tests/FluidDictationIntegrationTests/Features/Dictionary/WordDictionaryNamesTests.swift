@@ -45,6 +45,18 @@ final class WordDictionaryNamesTests: XCTestCase {
         for (form, word) in heard where form != "ревит" { XCTAssertEqual(written[form] ?? word, word, "\(form) is a listed word itself") }
     }
 
+    /// "Телега" is a cart and "телеграмма" a telegram, unless the word before them speaks of the program.
+    func testTelegramIsNoTelegramOnPaperAndNoCart() throws {
+        let corrector = try Self.dictionary.get()
+        for text in ["Пришла телеграмма", "Отправили пять телеграмм", "Получил телеграмму", "Ехал на телеге", "Старая телега"] {
+            XCTAssertEqual(corrector.corrected(text), text)
+        }
+        for (text, right) in [
+            "напиши в телеграм": "напиши в Telegram", "написал в телеграмме": "написал в Telegram", "скинь в телегу": "скинь в Telegram",
+            "ссылка из телеги": "ссылка из Telegram", "удобно пользоваться телеграммом": "удобно пользоваться Telegram", "наш телеграмм канал": "наш Telegram-канал",
+        ] { XCTAssertEqual(corrector.corrected(text), right) }
+    }
+
     /// A short name in a list keeps the ends of longer words from being joined: with the buses ПАЗ in it "0 паз" was no Нольпаза.
     func testANameFromTheListsBreaksNoWordOfThePerson() throws {
         let corrector = try WordDictionaryCorrector(words: [.init(text: "Нольпаза")], before: Self.dictionary.get())
