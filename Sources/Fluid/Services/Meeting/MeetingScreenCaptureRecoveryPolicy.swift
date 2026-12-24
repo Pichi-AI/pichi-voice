@@ -48,13 +48,20 @@ nonisolated enum MeetingScreenCaptureRecoveryPolicy {
         startSeconds: Double?
     ) {
         var eras = track.captureEras ?? []
-        let start = startSeconds ?? eras.last?.startSeconds ?? 0
+        var start = startSeconds ?? eras.last?.startSeconds ?? 0
+        var protection = MeetingMicrophoneEchoProtection.unprotected
+        // The mute gate releases the old stream's last second after the splice, stored as unfiltered speech.
+        // It keeps its place and its label, or it would be left out of the transcript.
+        if let last = eras.last, last.startSeconds >= start, last.echoProtection == .unfiltered {
+            start = last.startSeconds
+            protection = .unfiltered
+        }
         let replacement = MeetingCaptureEra(
             method: .screenCaptureKit,
             deviceUID: microphone.coreAudioUID,
             deviceName: microphone.displayName,
             roleAtElection: .unknown,
-            echoProtection: .unprotected,
+            echoProtection: protection,
             startSeconds: start
         )
         if let last = eras.last, start > last.startSeconds {
