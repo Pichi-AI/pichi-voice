@@ -1102,6 +1102,8 @@ final class MobileLocalAPITests: XCTestCase {
         let first = try await fixture.startRecording()
         fixture.recorder.stopsAt = .processing
         try await fixture.recorder.stop()
+        // Pichi forgets it soon after its end, possibly before this test looks.
+        let ended = try XCTUnwrap(fixture.bridge.sessions.log(first))
         let link = try XCTUnwrap(URL(string: "pichivoice://v1/session/start?token=\(fixture.token)&external_id=visit-2&return_url=\(returnURL)"))
         fixture.bridge.handle(link)
         await fixture.bridge.waitForLinks()
@@ -1114,7 +1116,7 @@ final class MobileLocalAPITests: XCTestCase {
         XCTAssertEqual(answer["status"], "recording")
         XCTAssertEqual(answer["session_id"], fixture.recorder.activeSessionID?.uuidString)
         XCTAssertNotEqual(answer["session_id"], first.uuidString)
-        XCTAssertEqual(fixture.bridge.sessions.log(first)?.state.isEnded, true, "Its readers know that it is over")
+        XCTAssertTrue(ended.state.isEnded, "Its readers know that it is over")
     }
 
     /// The user has just begun a recording in Pichi when an app asks to stop it. The microphone
