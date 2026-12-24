@@ -23,25 +23,60 @@ enum MeetingCallSpeakerNamer {
         let origin = Double(timebase.startedHostTime) * Double(timebase.machTimebaseNumerator)
             / Double(timebase.machTimebaseDenominator) / 1_000_000_000
         guard let timeline = timelines.timeline(from: origin, to: origin + session.duration) else { return 0 }
-        let segments = Dictionary(grouping: session.transcriptSegments.filter { !$0.isEcho && $0.speakerID != nil }, by: \.speakerID)
+        let heard = session.transcriptSegments.filter { !$0.isEcho }
+        let segments = Dictionary(grouping: heard.filter { $0.speakerID != nil }, by: \.speakerID)
         let voices = session.speakers.indices.filter {
             let speaker = session.speakers[$0]
-            return speaker.mergedIntoSpeakerID == nil && speaker.trackKind == .applicationAudio && segments[speaker.id] != nil
+            return speaker.mergedIntoSpeakerID == nil && !speaker.isLocalUser && segments[speaker.id] != nil
         }
         var named = 0
-        for index in voices where self.isUnnamed(session.speakers[index]) {
-            let spoken = (segments[session.speakers[index].id] ?? []).map {
+        var details: [String] = []
+        for (number, index) in voices.enumerated() {
+            let speaker = session.speakers[index]
+            let spoken = (segments[speaker.id] ?? []).map {
                 (start: origin + $0.start.seconds, end: origin + $0.end.seconds)
             }
-            guard let name = self.name(for: spoken, in: timeline) else { continue }
-            self.assign(name, source: self.source, to: index, in: &session)
-            named += 1
+            let match = self.match(for: spoken, in: timeline)
+            var outcome = match.outcome
+            if !self.isUnnamed(speaker) {
+                outcome = .alreadyNamed
+            } else if speaker.trackKind == .microphone, timeline.ownNames.isEmpty {
+                outcome = .ownNameUnknown
+            }
+            if outcome == .named, let name = match.name {
+                self.assign(name, source: self.source, to: index, in: &session)
+                named += 1
+            }
+            details.append("call_voice v\(number + 1) track=\(speaker.trackKind.rawValue) outcome=\(outcome.rawValue) "
+                + "spoken=\(Int(match.spoken)) marked=\(Int(match.marked)) best=\(Int(match.best))")
         }
-        logger("call_names voices=\(voices.count) named=\(named) turns=\(timeline.turns.count) own=\(!timeline.ownNames.isEmpty)")
+        logger("call_names voices=\(voices.count) named=\(named) turns=\(timeline.turns.count) own=\(!timeline.ownNames.isEmpty) "
+            + "speakers=\(session.speakers.count) segments=\(heard.count) unassigned=\(heard.filter { $0.speakerID == nil }.count)")
+        details.prefix(12).forEach(logger)
         return named
     }
 
-    static func name(for spoken: [(start: TimeInterval, end: TimeInterval)], in timeline: MeetingCallSpeakerTimeline) -> String? {
+    enum Outcome: String {
+        case named
+        case alreadyNamed = "already_named"
+        case ownNameUnknown = "own_name_unknown"
+        case ownName = "own_name"
+        case sharedName = "shared_name"
+        case notMarked = "not_marked"
+        case tooShort = "too_short"
+        case severalPeople = "several_people"
+        case lowCoverage = "low_coverage"
+    }
+
+    struct Match {
+        var name: String?
+        var outcome: Outcome
+        var spoken: TimeInterval
+        var marked: TimeInterval = 0
+        var best: TimeInterval = 0
+    }
+
+    static func match(for spoken: [(start: TimeInterval, end: TimeInterval)], in timeline: MeetingCallSpeakerTimeline) -> Match {
         var totals: [String: TimeInterval] = [:]
         for part in spoken {
             var low = 0
@@ -56,12 +91,32 @@ enum MeetingCallSpeakerNamer {
                 low += 1
             }
         }
-        guard let best = totals.max(by: { $0.value < $1.value }), best.value >= self.minimumSeconds,
-              best.value >= self.minimumShare * totals.values.reduce(0, +),
-              best.value >= self.minimumCoverage * spoken.reduce(0, { $0 + max(0, $1.end - $1.start) }),
-              !timeline.ownNames.contains(best.key), !timeline.sharedNames.contains(best.key)
-        else { return nil }
-        return best.key
+        let duration = spoken.reduce(0) { $0 + max(0, $1.end - $1.start) }
+        guard let best = totals.max(by: { $0.value < $1.value }), best.value > 0 else {
+            return Match(outcome: .notMarked, spoken: duration)
+        }
+        let marked = totals.values.reduce(0, +)
+        let outcome: Outcome
+        if timeline.ownNames.contains(best.key) {
+            outcome = .ownName
+        } else if timeline.sharedNames.contains(best.key) {
+            outcome = .sharedName
+        } else if best.value < self.minimumSeconds {
+            outcome = .tooShort
+        } else if best.value < self.minimumShare * marked {
+            outcome = .severalPeople
+        } else if best.value < self.minimumCoverage * duration {
+            outcome = .lowCoverage
+        } else {
+            outcome = .named
+        }
+        return Match(
+            name: outcome == .named ? best.key : nil,
+            outcome: outcome,
+            spoken: duration,
+            marked: marked,
+            best: best.value
+        )
     }
 
     static func isUnnamed(_ speaker: MeetingSessionSpeaker) -> Bool {

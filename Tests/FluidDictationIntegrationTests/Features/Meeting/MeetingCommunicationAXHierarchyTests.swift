@@ -50,6 +50,25 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         XCTAssertEqual(Set(surface.controls.compactMap(\.path.last)), ["buttonLeave", "buttonMic"])
     }
 
+    func testBrowserWithManyHiddenWindowsStillGivesItsWindows() throws {
+        let application = MeetingApplicationIdentity(bundleIdentifier: "com.google.Chrome", processID: 42, displayName: "Chrome")
+        func record(_ id: Int, owner: Int = 42, layer: Int = 0) -> [String: Any] {
+            [
+                kCGWindowNumber as String: id,
+                kCGWindowOwnerPID as String: owner,
+                kCGWindowLayer as String: layer,
+                kCGWindowBounds as String: ["X": id, "Y": 0, "Width": 800, "Height": 600],
+            ]
+        }
+        let records = (1...40).map { record($0) } + [record(41, owner: 7), record(43, layer: 3)]
+        let all = try XCTUnwrap(MeetingCommunicationAXProbe.windowDescriptors(records, application: application, processID: 42, boundWindowID: nil))
+        XCTAssertEqual(all.map(\.windowID), Array(1...40))
+        let bound = MeetingCommunicationAXProbe.windowDescriptors(records, application: application, processID: 42, boundWindowID: 5)
+        XCTAssertEqual(bound?.map(\.windowID), [5])
+        let excessive = (1...513).map { record($0) }
+        XCTAssertNil(MeetingCommunicationAXProbe.windowDescriptors(excessive, application: application, processID: 42, boundWindowID: nil))
+    }
+
     func testTelemostLeaveButtonIsReachedOnlyWithItsOwnDepth() throws {
         var tree = Tree(links: ["window": ["frameCall"], "frameCall": ["group1"]], urls: ["frameCall": self.room])
         for i in 1..<21 { tree.links["group" + String(i)] = ["group" + String(i + 1)] }

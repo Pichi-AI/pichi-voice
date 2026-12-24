@@ -15,7 +15,11 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         XCTAssertEqual(session.speakers.map(\.displayName), ["Speaker 1", "Имя Б", "Имя В"])
         XCTAssertEqual(session.speakers[1].identityCandidates.first?.source, MeetingCallSpeakerNamer.source)
         XCTAssertEqual(session.speakers[1].usesCustomDisplayName, true)
-        XCTAssertEqual(self.logs, ["call_names voices=2 named=2 turns=4 own=true"])
+        XCTAssertEqual(self.logs, [
+            "call_names voices=2 named=2 turns=4 own=true speakers=3 segments=4 unassigned=0",
+            "call_voice v1 track=applicationAudio outcome=named spoken=8 marked=8 best=8",
+            "call_voice v2 track=applicationAudio outcome=named spoken=5 marked=5 best=5",
+        ])
     }
 
     func testDoubtfulMatchesStayUnnamed() {
@@ -36,6 +40,22 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         var session = self.session([(self.first, 5, 45)])
         XCTAssertEqual(self.apply(to: &session, [("Имя Б", 5, 10)], own: "Имя А"), 0)
         XCTAssertEqual(session.speakers[1].displayName, "Speaker 2")
+    }
+
+    func testOtherPersonHeardByTheMicrophoneIsNamedButTheUserIsNot() {
+        var session = self.session([(self.first, 5, 15), (self.second, 16, 26)])
+        session.speakers[1].trackKind = .microphone
+        session.speakers[2].trackKind = .microphone
+        XCTAssertEqual(self.apply(to: &session, [("Имя Б", 5, 15), ("Имя А", 16, 26)], own: "Имя А"), 1)
+        XCTAssertEqual(session.speakers.map(\.displayName), ["Speaker 1", "Имя Б", "Speaker 3"])
+        XCTAssertEqual(self.logs.last, "call_voice v2 track=microphone outcome=own_name spoken=10 marked=10 best=10")
+    }
+
+    func testMicrophoneVoiceStaysUnnamedWhenTheUsersTileIsUnknown() {
+        var session = self.session([(self.first, 5, 15), (self.second, 16, 26)])
+        session.speakers[1].trackKind = .microphone
+        XCTAssertEqual(self.apply(to: &session, [("Имя Б", 5, 15), ("Имя В", 16, 26)], own: nil), 1)
+        XCTAssertEqual(session.speakers.map(\.displayName), ["Speaker 1", "Speaker 2", "Имя В"])
     }
 
     func testNameSharedByTwoTilesIsNotUsed() {
@@ -73,7 +93,7 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
     private func apply(
         to session: inout MeetingSession,
         _ turns: [(String, Double, Double)],
-        own: String,
+        own: String?,
         shared: String? = nil
     ) -> Int {
         let store = MeetingCallSpeakerTimelineStore()
@@ -83,12 +103,12 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
 
     private func timeline(
         _ turns: [(String, Double, Double)],
-        own: String,
+        own: String?,
         shared: String? = nil,
         offset: Double = 100
     ) -> MeetingCallSpeakerTimeline {
         var timeline = MeetingCallSpeakerTimeline(startedAt: offset)
-        timeline.add([MeetingCallSpeakerTile(name: own, isOwn: true)], at: offset)
+        if let own { timeline.add([MeetingCallSpeakerTile(name: own, isOwn: true)], at: offset) }
         if let shared { timeline.add([MeetingCallSpeakerTile(name: shared), MeetingCallSpeakerTile(name: shared)], at: offset) }
         for (name, start, end) in turns {
             timeline.add([], at: offset + start)

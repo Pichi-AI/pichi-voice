@@ -56,6 +56,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
     }
     private var cache: [String: CachedWindow] = [:]
     private var lastDiscovery: [String: Double] = [:]
+    private var reportedFailures: Set<String> = []
 
     func request(application: MeetingApplicationIdentity, boundWindowID: UInt32? = nil,
                  boundDocument: String? = nil, allowFocusedBrowserWindow: Bool = false, modules: MeetingCommunicationModuleSnapshot,
@@ -83,17 +84,10 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
         let began = mach_absolute_time()
         let options: CGWindowListOption = boundWindowID == nil ? [.optionAll, .excludeDesktopElements] : .optionIncludingWindow
         guard let records = CGWindowListCopyWindowInfo(options, boundWindowID ?? kCGNullWindowID) as? [[String: Any]], records.count <= 4096 else { return nil }
-        let descriptors = records.compactMap { row -> MeetingMuteControlLocator.WindowDescriptor? in
-            guard (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
-                  (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
-                  let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
-                  boundWindowID == nil || boundWindowID == id,
-                  let value = row[kCGWindowBounds as String] as? [String: Any],
-                  let frame = CGRect(dictionaryRepresentation: value as CFDictionary) else { return nil }
-            return .init(windowID: id, processID: pid, bundleIdentifier: application.bundleIdentifier,
-                         frame: frame, title: row[kCGWindowName as String] as? String)
+        guard let descriptors = Self.windowDescriptors(records, application: application, processID: pid, boundWindowID: boundWindowID) else {
+            self.reportFailure("window_count")
+            return nil
         }
-        guard descriptors.count <= 16 else { return nil }
         if descriptors.isEmpty { return [] }
         do {
             var reader = MeetingMuteControlLocator.Reader()
@@ -107,7 +101,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                 // swiftlint:disable:next force_cast - CF type ID verified above.
                 return (value as! AXUIElement)
             }
-            guard windows.count <= 16 else { return nil }
+            guard windows.count <= 16 else { self.reportFailure("ax_window_count"); return nil }
             var results: [MeetingCommunicationObservation] = []
             for window in windows {
                 guard let frame = try reader.frame(window),
@@ -151,7 +145,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                     if registrations.contains(where: \.readsControlsNearLeaveButton), callControls.count == 1 {
                         surface = surface?.keeping(callControls + Hierarchy.closest(to: callControls[0], among: otherControls))
                     }
-                    guard let surface else { return nil }
+                    guard let surface else { self.reportFailure("controls"); return nil }
                     cached = CachedWindow(window: window, areaPath: areaPath, surface: surface)
                     if self.cache.count >= 32, let oldest = self.cache.keys.first { self.cache[oldest] = nil; self.lastDiscovery[oldest] = nil }
                     if !surface.controls.isEmpty { self.cache[key] = cached }
@@ -172,7 +166,30 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                 }
             }
             return results
-        } catch { return nil }
+        } catch {
+            self.reportFailure("read_\(error)")
+            return nil
+        }
+    }
+
+    static func windowDescriptors(_ records: [[String: Any]], application: MeetingApplicationIdentity, processID: Int32,
+                                  boundWindowID: UInt32?) -> [MeetingMuteControlLocator.WindowDescriptor]? {
+        let descriptors = records.compactMap { row -> MeetingMuteControlLocator.WindowDescriptor? in
+            guard (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == processID,
+                  (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  boundWindowID == nil || boundWindowID == id,
+                  let value = row[kCGWindowBounds as String] as? [String: Any],
+                  let frame = CGRect(dictionaryRepresentation: value as CFDictionary) else { return nil }
+            return .init(windowID: id, processID: processID, bundleIdentifier: application.bundleIdentifier,
+                         frame: frame, title: row[kCGWindowName as String] as? String)
+        }
+        return descriptors.count <= 512 ? descriptors : nil
+    }
+
+    private func reportFailure(_ code: String) {
+        guard self.reportedFailures.count < 16, self.reportedFailures.insert(code).inserted else { return }
+        DebugLogger.shared.info("Meeting mute_observation probe_failure=\(code)", source: "MeetingCommunicationAXProbe")
     }
 
     /// A full-screen browser can expose its focused window while AXWindows is empty.
