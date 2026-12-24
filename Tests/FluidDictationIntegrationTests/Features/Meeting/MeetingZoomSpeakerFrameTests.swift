@@ -40,7 +40,7 @@ final class MeetingZoomSpeakerFrameTests: XCTestCase {
     }
 
     func testImageOfAnotherShapeIsRejected() throws {
-        let image = try XCTUnwrap(MeetingZoomWindowImage(width: 10, height: 10, pixels: [UInt8](repeating: 0, count: 400)))
+        let image = try XCTUnwrap(MeetingZoomWindowImage(width: 100, height: 100, pixels: [UInt8](repeating: 0, count: 40_000)))
         XCTAssertNil(Frame.outlines(in: image, window: SyntheticZoomWindow.frame, tiles: SyntheticZoomWindow.tiles))
     }
 
