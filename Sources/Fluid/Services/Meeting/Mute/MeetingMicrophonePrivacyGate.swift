@@ -103,6 +103,10 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
     private var latestObservation: UInt64?
     private var lastNegativeProcessedAt: UInt64?
     private var lastSubmittedEnd: UInt64?
+    /// Unlike `lastSubmittedEnd` it survives a mute: late sound of a closed prefix may never repeat.
+    private var lastAcceptedEnd: UInt64?
+    /// Set once `stop()` has joined all held sound. Nothing would drain a packet that came after that.
+    private var joined = false
     private var pending: [Item] = []
     private var retainedBytes = 0
     private var retainedBuffers = 0
@@ -214,7 +218,9 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
     /// it must lie within the 20 ms bound above. PCM without that evidence keeps the strict
     /// canonical-clock admission path; its timestamps are never relaxed.
     /// `fromEchoCanceller` marks sound that was processed before admission: it counts as captured earlier
-    /// than its stamp, by the canceller's delay and by the lead of the packets it was made from.
+    /// than its stamp, by the canceller's delay and by the lead of the packets it was made from. The canceller
+    /// also holds a packet back until its speaker sound arrives, so one that lies whole inside an already
+    /// confirmed prefix is still taken after the mute or the stop that closed it.
     @discardableResult
     func submit(_ sampleBuffer: CMSampleBuffer, acquisitionHostTime: UInt64? = nil, fromEchoCanceller: Bool = false,
                 deliveryQueue: DispatchQueue, delivery: @escaping @Sendable (CMSampleBuffer) -> Void) -> Bool {
@@ -240,11 +246,14 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
                 let history = Self.ticks(Self.echoCancellerHistorySeconds) + (self.echoCancellerInputs.map(\.lead).max() ?? 0)
                 metadata.start -= min(metadata.start, history)
             }
-            guard self.intakeOpenLocked, let epochStart = self.epochStart,
-                  self.startsInEpochLocked(metadata, epochStart: epochStart),
+            let inOpenEpoch = self.intakeOpenLocked
+                && self.epochStart.map { self.startsInEpochLocked(metadata, epochStart: $0) } == true
+            let inClosedPrefix = fromEchoCanceller && !inOpenEpoch && !self.joined && self.isApprovedLocked(metadata)
+            let previousEnd = inClosedPrefix ? self.lastAcceptedEnd : self.lastSubmittedEnd
+            guard inOpenEpoch || inClosedPrefix,
                   // Independent CoreMedia scale conversions can differ by one native host tick
                   // at a contiguous 44.1 kHz boundary. This is rounding, not a reordered buffer.
-                  self.lastSubmittedEnd.map({ metadata.canonicalStart >= $0 || $0 - metadata.canonicalStart <= 1 }) ?? true else {
+                  previousEnd.map({ metadata.canonicalStart >= $0 || $0 - metadata.canonicalStart <= 1 }) ?? true else {
                 self.rejectedBuffers += 1; return nil
             }
             guard metadata.end <= now,
@@ -256,7 +265,9 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
                 return nil
             }
             let item = Item(metadata: metadata, generation: self.generation, queue: deliveryQueue, delivery: delivery)
+            item.approvedClosedPrefix = inClosedPrefix
             self.lastSubmittedEnd = metadata.canonicalEnd
+            self.lastAcceptedEnd = metadata.canonicalEnd
             self.usesAcquisitionClock = self.usesAcquisitionClock || metadata.hasAcquisitionProof
             self.retainedBytes += metadata.bytes
             self.retainedBuffers += 1
@@ -364,12 +375,20 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
     func stop() async {
         self.finishInput()
         await withCheckedContinuation { continuation in
-            self.timerQueue.async { [self] in
-                self.work.notify(queue: self.timerQueue) {
-                    self.timer?.cancel()
-                    self.timerQueue.async { continuation.resume() }
-                }
+            self.timerQueue.async { [self] in self.join { continuation.resume() } }
+        }
+    }
+
+    /// Late sound of the confirmed prefix can arrive while the rest is joined, so the end is decided under the lock.
+    private func join(_ completion: @escaping @Sendable () -> Void) {
+        self.work.notify(queue: self.timerQueue) { [self] in
+            let joined = self.lock.withLock {
+                if self.retainedBuffers == 0 { self.joined = true }
+                return self.joined
             }
+            guard joined else { return self.join(completion) }
+            self.timer?.cancel()
+            self.timerQueue.async { completion() }
         }
     }
 

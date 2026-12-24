@@ -819,6 +819,8 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
     private var microphoneCommitterOwnership: MeetingCaptureStreamOwnership?
     private var microphoneCommitterGateEpoch: UInt64?
     private var retiredAECCommitters: [MeetingAECOutputCommitter] = []
+    /// Callback-queue owned. Stores what the gate releases after the stream it came from was replaced.
+    private var replacedStreamCommitter: (generation: UInt64, committer: MeetingAECOutputCommitter)?
     private var routeDisposition: MeetingAECOutputRouteDisposition = .ambiguous
     private var captureStarted = false
     private var routeSafetyPersistenceFailed = false
@@ -1197,7 +1199,12 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
                 MeetingAECStreamToken(generation: self.streamGeneration, identity: identity)
             )
         }
-        guard let (aecState, pipeline, streamToken) = callbackState else { return }
+        guard let (aecState, pipeline, streamToken) = callbackState else {
+            if privacyPassed, let expectedGeneration {
+                self.keepReleasedMicrophone(self.microphonePCMNormalizer.normalize(sampleBuffer), generation: expectedGeneration)
+            }
+            return
+        }
         let sourceClock = outputType == .audio ? self.applicationSourceClock
             : outputType == .microphone ? self.microphoneSourceClock : nil
         if !clockPassed, let sourceClock {
@@ -1226,8 +1233,12 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
             // What it still holds is older than this packet and has to enter the gate first.
             if case .raw = aecState { pipeline?.retireForEchoChange(retainOnly: true) }
             privacyGate.submit(sampleBuffer, deliveryQueue: self.callbackQueue) { [weak self, weak stream] approved in
-                guard let stream else { return }
-                self?.consumeStreamSample(stream, sampleBuffer: approved, outputType: .microphone,
+                guard let self else { return }
+                guard let stream else {
+                    return self.keepReleasedMicrophone(self.microphonePCMNormalizer.normalize(approved),
+                        generation: streamToken.generation)
+                }
+                self.consumeStreamSample(stream, sampleBuffer: approved, outputType: .microphone,
                     privacyPassed: true, expectedGeneration: streamToken.generation,
                     clockPassed: clockPassed, drainingOwnedClock: drainingOwnedClock)
             }
@@ -1328,6 +1339,7 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
                 ) && owner.streamGeneration == producer.generation && owner.streamIdentity == producer.identity
             }
             if stillCaptured { _ = self.microphoneWriter.enqueue(sampleBuffer, producerEpoch: producer.generation) }
+            else if self.privacyGate != nil { self.keepReleasedMicrophone(sampleBuffer, generation: producer.generation) }
             return
         }
         committer.commitCaptured(sampleBuffer, protection: protection)
@@ -1620,6 +1632,23 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
         guard current == nil else { return }
         if wasCovered { self.reportLiveCoverage(of: committer) }
         self.retainRetiredCommitterIfPending(committer)
+    }
+
+    /// The stream was replaced or stopped while the gate held this packet. Its speech was admitted, so it is
+    /// kept like the canceller's output of a replaced stream: as unfiltered audio, never as live text.
+    private func keepReleasedMicrophone(_ sample: CMSampleBuffer, generation: UInt64) {
+        guard !self.stateLock.withLock({ self.stopping }) else { return }
+        if self.replacedStreamCommitter?.generation != generation {
+            let committer = MeetingAECOutputCommitter(
+                writer: self.microphoneWriter, producerEpoch: generation, transcriptGate: self.microphoneTranscriptGate,
+                liveAudioHandler: nil, terminalFailure: { [weak self] in self?.handleAECTerminalFailure($0) }
+            )
+            committer.retire()
+            self.replacedStreamCommitter = (generation, committer)
+        }
+        guard let committer = self.replacedStreamCommitter?.committer else { return }
+        // Identity 0 belongs to no stream, so the packet can never pass for one of the current stream.
+        self.deliverRetiredEchoOutput(sample, committer: committer, producer: .init(generation: generation, identity: 0))
     }
 
     /// Must be called with `stateLock` held. Pointer identity alone can repeat after a dealloc, so

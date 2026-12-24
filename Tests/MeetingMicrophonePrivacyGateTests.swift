@@ -167,6 +167,7 @@ private enum Fixture {
             try await self.onlyLostAudioIsReported(checks)
             try await self.stampsAheadOfTheirDelivery(checks)
             try await self.echoCancelledSoundIsOlderThanItsStamp(checks)
+            try await self.lateEchoCancelledSoundOfAClosedPrefix(checks)
             print("MeetingMicrophonePrivacyGate: \(checks.count) assertions passed; synthetic PCM only, no hardware or files")
         } catch { fputs("\(error.localizedDescription)\n", stderr); exit(1) }
     }
@@ -293,6 +294,49 @@ private enum Fixture {
         try checks.require(submit(5, endingAt: 1_003.035, at: 1_003.04), "an earlier lead moved later sound across an unmute")
         try checks.require(reports.value == 0, "a mute reported as lost audio")
         await gate.stop()
+    }
+
+    /// The canceller can return sound after the mute or the stop that followed it.
+    static func lateEchoCancelledSoundOfAClosedPrefix(_ checks: Checks) async throws {
+        let clock = HostClock(), sink = Sink(), reports = Counter()
+        let gate = MeetingMicrophonePrivacyGate(hostTime: { clock.now() }, automaticWatchdog: false)
+        gate.onLostAudio { reports.increment() }
+        func submit(_ marker: Float, at start: Double, late: Bool = true) throws -> Bool {
+            try gate.submit(Fixture.sample(marker, at: start), fromEchoCanceller: late, deliveryQueue: sink.queue) { sink.receive($0) }
+        }
+        clock.set(1_000); gate.setAdmitted(true, observedAtHostTime: clock.now())
+        clock.set(1_000.2); try checks.require(submit(1, at: 1_000.1), "sound of the open epoch lost")
+        gate.setAdmitted(false, observedAtHostTime: clock.now())
+        clock.set(1_000.21)
+        try checks.require(!submit(9, at: 1_000.12, late: false), "raw sound taken after the mute")
+        try checks.require(submit(2, at: 1_000.12), "held sound from before the mute lost")
+        try checks.require(!submit(9, at: 1_000.12), "the same held sound taken twice")
+        try checks.require(!submit(9, at: 1_000.17), "held sound beside the mute taken")
+        try checks.require(!submit(9, at: 1_000.2), "muted sound taken")
+        // The next unmute does not cost the sound that is still held, and a later, earlier boundary still removes it.
+        clock.set(1_000.22); gate.setAdmitted(true, observedAtHostTime: clock.now())
+        try checks.require(submit(3, at: 1_000.135), "an unmute cost held sound from before the mute")
+        clock.set(1_000.3); try checks.require(submit(4, at: 1_000.28), "sound after the unmute lost")
+        gate.setAdmitted(false, observedAtHostTime: clock.now(), unsafeStartHostTime: HostClock.ticks(1_000.19))
+        clock.set(1_001.5); gate.checkFreshnessAndDrain(); sink.joined()
+        try checks.require(sink.snapshot.0 == [1, 2], "a late key-up boundary did not narrow held sound")
+
+        clock.set(1_002); gate.setAdmitted(true, observedAtHostTime: clock.now())
+        clock.set(1_002.2); try checks.require(submit(5, at: 1_002.1), "sound before the stop lost")
+        gate.finishInput()
+        clock.set(1_002.21); try checks.require(submit(6, at: 1_002.12), "held sound from before the stop lost")
+        clock.set(1_003.5); gate.checkFreshnessAndDrain(); sink.joined()
+        await gate.stop()
+        try checks.require(!submit(9, at: 1_002.135), "sound taken after the stop was joined")
+        try checks.require(sink.snapshot.0 == [1, 2, 5, 6], "held sound of the stopped recording not delivered")
+        try checks.require(reports.value == 0, "a mute reported as lost audio")
+        try checks.require(gate.statistics.retainedBuffers == 0, "late sound stayed in the gate")
+
+        let aborted = MeetingMicrophonePrivacyGate(hostTime: { clock.now() }, automaticWatchdog: false)
+        clock.set(1_010); aborted.setAdmitted(true, observedAtHostTime: clock.now())
+        clock.set(1_010.2); aborted.close()
+        try checks.require(!aborted.submit(Fixture.sample(9, at: 1_010.1), fromEchoCanceller: true, deliveryQueue: sink.queue) { _ in },
+                           "held sound taken after an abort")
     }
 
     static func closedAndFreshDelivery(_ checks: Checks) async throws {

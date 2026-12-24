@@ -66,6 +66,31 @@ final class MeetingAECPrivacyAdmissionTests: XCTestCase {
         XCTAssertEqual(try bench.savedSamples(track).max() ?? 1, Self.speech, accuracy: 0.001)
     }
 
+    /// The canceller waits up to 100 ms for the speaker sound. The microphone sound it holds at a mute or at
+    /// Stop was admitted when it was spoken, so only the gate's own 50 ms before the boundary may be missing.
+    func testSoundHeldForTheSpeakerSoundSurvivesAMuteAndStop() async throws {
+        let bench = try Bench(renderDelay: 9)
+        defer { bench.removeDirectory() }
+        try await bench.run(frames: 320, value: Self.speech)
+        bench.setAdmitted(false)
+        try await bench.run(frames: 100, value: Self.secret)
+        bench.setAdmitted(true)
+        try await bench.run(frames: 320, value: Self.speech)
+        // As the capture engine does it: the gate stops first, and packets still arrive while it joins the held sound.
+        bench.closeIntake()
+        try await bench.run(frames: 120, value: Self.secret)
+        let track = try await bench.finish()
+
+        XCTAssertTrue(bench.fallbacks.values.isEmpty)
+        XCTAssertEqual(try bench.savedSamples(track).max() ?? 1, Self.speech, accuracy: 0.001, "Muted sound was let through")
+        XCTAssertEqual(bench.live.peak, Self.speech, accuracy: 0.001)
+        XCTAssertEqual(bench.observedInput.peak, Self.speech, accuracy: 0.001)
+        // At most 6 packets before each boundary and 3 after the unmute; without the late admission 5 more each time.
+        XCTAssertGreaterThanOrEqual(bench.savedFrames(track), (640 - 15) * 480)
+        XCTAssertLessThanOrEqual(bench.savedFrames(track), 640 * 480)
+        XCTAssertEqual(bench.lossReports.values, 0)
+    }
+
     func testMicrophoneThatStartsBeforeTheSpeakerSoundStillGetsFiltered() async throws {
         let bench = try Bench(captureHeadStart: 3)
         defer { bench.removeDirectory() }
@@ -90,6 +115,26 @@ final class MeetingAECPrivacyAdmissionTests: XCTestCase {
             XCTAssertEqual(bench.savedFrames(track), 320 * 480)
             XCTAssertEqual(bench.live.frames, replacedStream ? live : 320 * 480)
         }
+    }
+
+    /// New headphones end the filtering at once and replace the stream a second later. The microphone packets of
+    /// that second went to the gate without the canceller, and they leave it when their stream is gone.
+    func testUnfilteredSoundOfAReplacedStreamIsStoredWithoutReachingTheTranscript() async throws {
+        let bench = try Bench()
+        defer { bench.removeDirectory() }
+        try await bench.run(frames: 320, value: Self.speech)
+        bench.changeRoute(replacedStream: true)
+        let live = bench.live.frames
+        try await bench.run(frames: 95, value: Self.speech, raw: true)
+        bench.setAdmitted(false)
+        try await bench.run(frames: 20, value: Self.secret, raw: true)
+        let track = try await bench.finish()
+        XCTAssertEqual(try bench.savedSamples(track).max() ?? 1, Self.speech, accuracy: 0.001)
+        XCTAssertGreaterThanOrEqual(bench.savedFrames(track), (415 - 7) * 480, "The second before the replacement was lost")
+        XCTAssertLessThanOrEqual(bench.savedFrames(track), 415 * 480)
+        XCTAssertEqual(bench.live.frames, live)
+        XCTAssertEqual(track.captureEras?.last?.echoProtection, .unfiltered)
+        XCTAssertTrue(bench.failures.values.isEmpty)
     }
 
     func testRouteChangeKeepsTheSoundThatTheGateStillHolds() async throws {
@@ -286,10 +331,17 @@ private final class Bench {
         }
     }
 
+    func closeIntake() { self.gate.finishInput() }
+
     func setAdmitted(_ value: Bool) { self.gate.setAdmitted(value, observedAtHostTime: self.now.values) }
 
     /// Speaker sound and microphone packets of 10 ms, each delivered 1 ms after its last sample was captured.
-    func run(frames: Int, value: Float) async throws {
+    /// `raw` packets skip the canceller, and their stream is gone when the gate releases them.
+    func run(frames: Int, value: Float, raw: Bool = false) async throws {
+        let replaced = MeetingAECOutputCommitter(writer: self.writer, transcriptGate: self.transcriptGate,
+            liveAudioHandler: { [live] _, sample in live.receive(sample) },
+            terminalFailure: { [failures] failure in failures.change { $0.append(failure) } })
+        replaced.retire()
         for _ in 0..<frames {
             let captured = Self.origin + 0.2 + Double(self.index) * Self.frameSeconds
             self.now.set(Self.ticks(captured + Self.frameSeconds + 0.001))
@@ -298,6 +350,12 @@ private final class Bench {
             if self.index >= self.captureHeadStart { self.waitingRender.append(render) }
             let due = self.waitingRender.count > self.renderDelay ? self.waitingRender.removeFirst() : nil
             self.queue.sync {
+                guard !raw else {
+                    self.gate.submit(capture, deliveryQueue: self.queue) {
+                        MeetingAECPrivacyAdmission.keepAfterRouteChange($0, current: nil, retired: replaced)
+                    }
+                    return
+                }
                 if let due { self.pipeline.consumeRender(due, stream: self.token) }
                 self.pipeline.consumeCapture(capture, stream: self.token)
             }
