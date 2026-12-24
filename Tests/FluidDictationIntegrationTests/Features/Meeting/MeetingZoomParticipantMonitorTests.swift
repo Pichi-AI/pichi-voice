@@ -297,6 +297,82 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
         XCTAssertEqual(MeetingZoomMuteStatusObserver.participantMicrophone(nil), .unknown)
     }
 
+    func testGreenOutlineNamesTheSpeakerWhileEveryMicrophoneIsOn() async throws {
+        let capturer = ScriptedCapturer([1, 1, 2, nil])
+        let log = LogCapture()
+        let monitor = self.callMonitor([self.call(.on, .on, .on)], capturer: capturer, log: log)
+        for time in 10...13 { await self.pollCall(monitor, at: Double(time)) }
+        monitor.stop()
+
+        let turns = try XCTUnwrap(self.roster()?.timeline(ownNames: ["Имя А"])).turns
+        XCTAssertEqual(turns, [
+            .init(name: "Имя Б", start: 10, end: 11),
+            .init(name: "Имя В", start: 11, end: 12),
+        ])
+        XCTAssertEqual(log.lines.filter { $0.hasPrefix("zoom_speaker ") }, [
+            "zoom_speaker framed=p2 image=true open_microphones=3",
+            "zoom_speaker framed=p3 image=true open_microphones=3",
+            "zoom_speaker framed=none image=true open_microphones=3",
+        ])
+        XCTAssertEqual(log.lines.last?.hasPrefix("zoom_speaker_summary samples=4 images=4 framed=3 "), true)
+        XCTAssertFalse(log.lines.joined().contains("Имя"))
+    }
+
+    func testOnlyOpenMicrophoneNamesTheSpeakerWithoutAnImage() async throws {
+        let monitor = self.callMonitor([
+            self.call(.on, .on, .off),
+            self.call(.on, .on, .off),
+            self.call(.on, .off, .on),
+            self.call(.on, .on, .on),
+            self.call(.on, .on, .unknown),
+        ], capturer: ScriptedCapturer(nil))
+        for time in 10...14 { await self.pollCall(monitor, at: Double(time)) }
+        monitor.stop()
+
+        let turns = try XCTUnwrap(self.roster()?.timeline(ownNames: ["Имя А"])).turns
+        XCTAssertEqual(turns, [
+            .init(name: "Имя Б", start: 10, end: 11),
+            .init(name: "Имя В", start: 11, end: 12),
+        ])
+    }
+
+    func testOutlineOfTheUserOrOfAMutedPersonIsNotTheOthersTurn() async throws {
+        let monitor = self.callMonitor(
+            [self.call(.on, .on, .off)],
+            capturer: ScriptedCapturer([0, 0, 2])
+        )
+        for time in 10...12 { await self.pollCall(monitor, at: Double(time)) }
+        monitor.stop()
+        let turns = try XCTUnwrap(self.roster()?.timeline(ownNames: ["Имя А"])).turns
+        XCTAssertEqual(turns, [.init(name: "Имя Б", start: 11, end: 12)], "A muted person's outline is stale")
+    }
+
+    func testHiddenPersonAndLongPauseGiveNoTurn() async throws {
+        let two = MeetingZoomParticipantReading(
+            tiles: .read(Array(self.call(.on, .on, .on).tiles.rows.prefix(2))),
+            panel: .absent
+        )
+        let monitor = self.callMonitor([self.call(.on, .on, .on), two, two], capturer: ScriptedCapturer(nil))
+        await self.pollCall(monitor, at: 10)
+        await self.pollCall(monitor, at: 11)
+        await self.pollCall(monitor, at: 20)
+        monitor.stop()
+        XCTAssertEqual(self.roster()?.timeline(ownNames: ["Имя А"])?.turns, [])
+    }
+
+    func testCallOfTwoTakesNoImage() async {
+        let capturer = ScriptedCapturer(nil)
+        let monitor = self.callMonitor([self.tiles(.on, .on)], capturer: capturer)
+        await self.pollCall(monitor, at: 10)
+        XCTAssertEqual(capturer.count, 0)
+    }
+
+    func testTreeReportsTheFrameOfEachTile() {
+        let frame = CGRect(x: 1, y: 2, width: 300, height: 200)
+        let tile = Node("AXTabGroup", description: "Имя А, Звук компьютера включен", frame: frame)
+        XCTAssertEqual(self.read(Node("AXWindow", children: [tile])).tiles.rows.map(\.frame), [frame])
+    }
+
     func testStopErasesNamesAndRefusesFurtherReads() async {
         let source = ScriptedSource([self.reading(icon: "a")])
         let monitor = MeetingZoomParticipantMonitor(source: source, queue: self.queue, rosters: self.rosters, logger: { _ in })
@@ -312,6 +388,33 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
 
     private func monitor(_ source: ScriptedSource) -> MeetingZoomParticipantMonitor {
         MeetingZoomParticipantMonitor(source: source, queue: self.queue, rosters: self.rosters, logger: { _ in })
+    }
+
+    private func callMonitor(
+        _ readings: [MeetingZoomParticipantReading],
+        capturer: ScriptedCapturer,
+        log: LogCapture = LogCapture()
+    ) -> MeetingZoomParticipantMonitor {
+        MeetingZoomParticipantMonitor(
+            source: ScriptedSource(readings),
+            queue: self.queue,
+            rosters: self.rosters,
+            capturer: capturer,
+            logger: { log.append($0) }
+        )
+    }
+
+    private func pollCall(_ monitor: MeetingZoomParticipantMonitor, at uptime: TimeInterval) async {
+        monitor.request(window: self.window, windowID: 7, windowFrame: SyntheticZoomWindow.frame, at: uptime)
+        await self.drain()
+        await self.drain()
+    }
+
+    private func call(_ microphones: MeetingZoomParticipant.Microphone...) -> MeetingZoomParticipantReading {
+        let rows = zip(zip(["Имя А", "Имя Б", "Имя В"], microphones), SyntheticZoomWindow.tiles).map { person, frame in
+            MeetingZoomParticipantRow(participant: self.person(person.0, person.1), frame: frame)
+        }
+        return MeetingZoomParticipantReading(tiles: .read(rows), panel: .absent)
     }
 
     private func roster() -> MeetingZoomCallRoster? {
@@ -406,12 +509,14 @@ private nonisolated struct Node {
     let description: String?
     let value: String?
     let children: [Node]
+    let frame: CGRect?
 
-    init(_ role: String, description: String? = nil, value: String? = nil, children: [Node] = []) {
+    init(_ role: String, description: String? = nil, value: String? = nil, children: [Node] = [], frame: CGRect? = nil) {
         self.role = role
         self.description = description
         self.value = value
         self.children = children
+        self.frame = frame
     }
 }
 
@@ -435,6 +540,7 @@ private nonisolated struct NodeReader: MeetingZoomParticipantTreeReading {
 
     func children(_ element: Node) throws -> [Node] { element.children }
     func visibleRows(_: Node) throws -> [Node] { [] }
+    func frame(_ element: Node) throws -> CGRect? { element.frame }
 }
 
 private final nonisolated class ScriptedSource: MeetingZoomParticipantReadingSource, @unchecked Sendable {
@@ -464,6 +570,25 @@ private final nonisolated class ScriptedSource: MeetingZoomParticipantReadingSou
         handler?()
         self.gate?.wait()
         return reading
+    }
+}
+
+private final nonisolated class ScriptedCapturer: MeetingZoomWindowCapturing, @unchecked Sendable {
+    private let lock = NSLock()
+    private let framed: [Int?]?
+    private var captures = 0
+
+    init(_ framed: [Int?]?) { self.framed = framed }
+
+    var count: Int { self.lock.withLock { self.captures } }
+
+    func capture(windowID _: UInt32, frame _: CGRect, completion: @escaping @Sendable (MeetingZoomWindowImage?) -> Void) {
+        let index = self.lock.withLock { () -> Int in
+            defer { self.captures += 1 }
+            return self.captures
+        }
+        guard let framed = self.framed else { return completion(nil) }
+        completion(SyntheticZoomWindow.image(framed: framed[min(index, framed.count - 1)]))
     }
 }
 

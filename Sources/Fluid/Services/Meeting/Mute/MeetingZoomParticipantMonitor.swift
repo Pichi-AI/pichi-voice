@@ -29,6 +29,7 @@ nonisolated struct MeetingZoomParticipantRow: Equatable, Sendable {
     let participant: MeetingZoomParticipant
     var details: [Detail] = []
     var detailsComplete = true
+    var frame: CGRect?
 }
 
 nonisolated enum MeetingZoomParticipantSurface: Equatable, Sendable {
@@ -170,6 +171,7 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
     static let interval = 1.0
     static let maximumChangeLines = 200
     static let maximumSummaryLines = 300
+    static let maximumSpeakerLines = 200
 
     private struct Target: @unchecked Sendable {
         let window: AXUIElement
@@ -190,6 +192,7 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
     private let source: any MeetingZoomParticipantReadingSource
     private let logger: Logger
     private let rosters: MeetingZoomCallRosterStore
+    private let capturer: any MeetingZoomWindowCapturing
     private let now: @Sendable () -> Date
     private let queue: DispatchQueue
     private let lock = NSLock()
@@ -205,18 +208,27 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
     private var lastSummary: String?
     private var lastRequest = -Double.infinity
     private var pending = false
+    private var lastMoment: TimeInterval?
+    private var outlinePeaks: [Int: MeetingZoomSpeakerFrame.Outline] = [:]
+    private var lastSpeakerState: String?
+    private var speakerLines = 0
+    private var speakerSamples = 0
+    private var capturedSamples = 0
+    private var framedSamples = 0
     private var stopped = false
 
     init(
         source: any MeetingZoomParticipantReadingSource = MeetingZoomParticipantAXSource(),
         queue: DispatchQueue = DispatchQueue(label: "meeting.zoom.participants", qos: .utility),
         rosters: MeetingZoomCallRosterStore = .shared,
+        capturer: any MeetingZoomWindowCapturing = MeetingZoomWindowCapturer(),
         now: @escaping @Sendable () -> Date = { Date() },
         logger: @escaping Logger = { DebugLogger.shared.info($0, source: "MeetingZoomParticipantMonitor") }
     ) {
         self.source = source
         self.queue = queue
         self.rosters = rosters
+        self.capturer = capturer
         self.now = now
         self.logger = logger
     }
@@ -227,6 +239,8 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
 
     func request(
         window: AXUIElement,
+        windowID: UInt32? = nil,
+        windowFrame: CGRect? = nil,
         ownMicrophone: MeetingZoomParticipant.Microphone = .unknown,
         at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime
     ) {
@@ -243,11 +257,106 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
             for line in self.accept(reading, ownMicrophone: ownMicrophone) {
                 self.logger(line)
             }
+            self.observeSpeaker(reading, windowID: windowID, windowFrame: windowFrame, at: uptime)
         }
     }
 
+    private func observeSpeaker(
+        _ reading: MeetingZoomParticipantReading,
+        windowID: UInt32?,
+        windowFrame: CGRect?,
+        at time: TimeInterval
+    ) {
+        guard case let .read(rows) = reading.tiles, !rows.isEmpty else { return }
+        let frames = rows.compactMap(\.frame)
+        guard rows.count > 2, frames.count == rows.count, let windowID, let windowFrame else {
+            self.record(reading, outlines: nil, at: time)
+            return
+        }
+        self.capturer.capture(windowID: windowID, frame: windowFrame) { [weak self] image in
+            self?.queue.async { [weak self] in
+                let outlines = image.flatMap { MeetingZoomSpeakerFrame.outlines(in: $0, window: windowFrame, tiles: frames) }
+                self?.record(reading, outlines: outlines, at: time)
+            }
+        }
+    }
+
+    private func record(
+        _ reading: MeetingZoomParticipantReading,
+        outlines: [MeetingZoomSpeakerFrame.Outline]?,
+        at time: TimeInterval
+    ) {
+        let line = self.lock.withLock { () -> String? in
+            guard !self.stopped, var roster = self.roster, time > self.lastMoment ?? -Double.infinity else { return nil }
+            let previous = self.lastMoment
+            self.lastMoment = time
+            let people = reading.tiles.rows.map(\.participant)
+            let names = people.map(\.name)
+            let numbers = self.numbered(names)
+            let framed = (outlines ?? []).indices.filter { outlines?[$0].isFramed == true }
+            let speaker = framed.count == 1 && people[framed[0]].microphone != .off ? people[framed[0]].name : nil
+            let microphones = self.openMicrophones(people, panel: reading.panel, known: roster.names)
+            self.speakerSamples += 1
+            if let outlines {
+                self.capturedSamples += 1
+                for (number, outline) in zip(numbers, outlines) where outline.share > self.outlinePeaks[number]?.share ?? 0 {
+                    self.outlinePeaks[number] = outline
+                }
+            }
+            if speaker != nil { self.framedSamples += 1 }
+            roster.sharedNames.formUnion(Dictionary(grouping: names) { $0 }.filter { $0.value.count > 1 }.keys)
+            if let previous, time - previous <= MeetingCallSpeakerTimeline.maximumSampleGap {
+                if let last = roster.moments.indices.last, roster.moments[last].end == previous,
+                   roster.moments[last].framed == speaker, roster.moments[last].openMicrophones == microphones {
+                    roster.moments[last].end = time
+                } else if roster.moments.count < MeetingZoomSpeakingMoment.maximumCount {
+                    roster.moments.append(MeetingZoomSpeakingMoment(
+                        start: previous,
+                        end: time,
+                        framed: speaker,
+                        openMicrophones: microphones
+                    ))
+                }
+            }
+            self.roster = roster
+            let marked = framed.map { "p\(numbers[$0])" }.joined(separator: ",")
+            let state = "zoom_speaker framed=\(marked.isEmpty ? "none" : marked) image=\(outlines != nil) "
+                + "open_microphones=\(microphones.map { String($0.count) } ?? "unknown")"
+            guard people.count > 2, state != self.lastSpeakerState, self.speakerLines < Self.maximumSpeakerLines else { return nil }
+            self.lastSpeakerState = state
+            self.speakerLines += 1
+            return state
+        }
+        if let line { self.logger(line) }
+    }
+
+    private func openMicrophones(
+        _ people: [MeetingZoomParticipant],
+        panel: MeetingZoomParticipantSurface,
+        known: Set<String>
+    ) -> Set<String>? {
+        guard !people.contains(where: { $0.microphone == .unknown }) else { return nil }
+        switch panel {
+        case .unavailable: return nil
+        case .absent: guard known.isSubset(of: Set(people.map(\.name))) else { return nil }
+        case .read: guard self.merged.count == people.count else { return nil }
+        }
+        return Set(people.filter { $0.microphone == .on }.map(\.name))
+    }
+
+    private var speakerSummary: String? {
+        guard self.speakerSamples > 0 else { return nil }
+        let peaks = self.outlinePeaks.sorted { $0.key < $1.key }.prefix(12).map { number, outline in
+            "p\(number)=\(Int(outline.share * 100))@\(outline.inset)"
+        }
+        return (["zoom_speaker_summary samples=\(self.speakerSamples) images=\(self.capturedSamples) framed=\(self.framedSamples)"] + peaks)
+            .joined(separator: " ")
+    }
+
     func stop() {
-        self.lock.withLock {
+        let summary = self.lock.withLock { () -> String? in
+            guard !self.stopped else { return nil }
+            let summary = self.speakerSummary
             if var roster = self.roster, !roster.names.isEmpty {
                 roster.endedAt = self.now()
                 self.rosters.add(roster)
@@ -261,7 +370,9 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
             self.variants = [:]
             self.lastVariant = [:]
             self.lastSummary = nil
+            return summary
         }
+        if let summary { self.logger(summary) }
     }
 
     private var merged: [MeetingZoomParticipant] {
@@ -383,6 +494,7 @@ nonisolated protocol MeetingZoomParticipantTreeReading {
     mutating func text(_ element: Element, _ attribute: String) throws -> String?
     mutating func children(_ element: Element) throws -> [Element]
     mutating func visibleRows(_ element: Element) throws -> [Element]
+    mutating func frame(_ element: Element) throws -> CGRect?
 }
 
 extension MeetingMuteControlLocator.Reader: MeetingZoomParticipantTreeReading {
@@ -450,7 +562,7 @@ nonisolated struct MeetingZoomParticipantTree<Reader: MeetingZoomParticipantTree
             return MeetingZoomParticipantReading(tiles: .unavailable, panel: .unavailable)
         }
         return MeetingZoomParticipantReading(
-            tiles: .read(self.rows(tiles)),
+            tiles: .read(self.rows(tiles, frames: self.frames(tiles))),
             panel: self.panel(lists),
             unrecognizedTiles: unrecognized
         )
@@ -491,11 +603,17 @@ nonisolated struct MeetingZoomParticipantTree<Reader: MeetingZoomParticipantTree
         return hasControl ? participant : nil
     }
 
-    private func rows(_ located: [Located]) -> [MeetingZoomParticipantRow] {
+    private func frames(_ located: [Located]) -> [CGRect?] {
+        var reader = self.makeReader()
+        return located.map { try? reader.frame($0.element) }
+    }
+
+    private func rows(_ located: [Located], frames: [CGRect?] = []) -> [MeetingZoomParticipantRow] {
         var reader = self.makeReader()
         return located.enumerated().map { index, item in
             var row = MeetingZoomParticipantRow(participant: item.participant)
             row.detailsComplete = false
+            row.frame = frames.indices.contains(index) ? frames[index] : nil
             if index < self.detailedRows {
                 var details: [MeetingZoomParticipantRow.Detail] = []
                 row.detailsComplete = self.readDetails(of: item.element, into: &details, reader: &reader)

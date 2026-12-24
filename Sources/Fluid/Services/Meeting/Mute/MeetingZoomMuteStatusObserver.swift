@@ -85,7 +85,12 @@ final nonisolated class MeetingZoomMuteStatusObserver: MeetingRenderedAudioStatu
                 ?? self.renderedState(window: call.0, descriptor: call.1, reader: &reader)
             let hud = self.temporaryHUD(windows: windows, app: app, call: call.0, processID: processID,
                 descriptors: descriptors, reader: &reader)
-            self.participants?.request(window: call.0, ownMicrophone: Self.participantMicrophone(state))
+            self.participants?.request(
+                window: call.0,
+                windowID: call.1.windowID,
+                windowFrame: call.1.frame,
+                ownMicrophone: Self.participantMicrophone(state)
+            )
             return Snapshot(callWindowID: call.1.windowID, state: state, temporaryHUDVisible: hud)
         } catch { return .unavailable }
     }

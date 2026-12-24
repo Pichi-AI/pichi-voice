@@ -26,11 +26,19 @@ enum MeetingZoomSpeakerNamer {
         for name in roster.ownNames.sorted() {
             settings.addMeetingZoomOwnName(name)
         }
-        let outcome = self.apply(roster, ownNames: settings.meetingZoomOwnNames + roster.ownNames, to: &session)
+        let knownNames = settings.meetingZoomOwnNames + roster.ownNames
+        let outcome = self.apply(roster, ownNames: knownNames, to: &session)
         let tracks = MeetingCallSpeakerNamer.voiceTracks(in: session)
         let remote = tracks.values.filter { $0 == .applicationAudio }.count
         logger("zoom_names outcome=\(outcome.rawValue) people=\(roster.largestCount) own_name_detected=\(!roster.ownNames.isEmpty) "
             + "call_voices=\(remote) microphone_voices=\(tracks.count - remote)")
+        let own = Set(knownNames.map { SettingsStore.meetingZoomNameKey($0) })
+        let ownInCall = roster.names.filter { own.contains(SettingsStore.meetingZoomNameKey($0)) }
+        if outcome == .notTwoPeople, !ownInCall.isEmpty, let timeline = roster.timeline(ownNames: ownInCall) {
+            let timelines = MeetingCallSpeakerTimelineStore()
+            timelines.add(timeline)
+            MeetingCallSpeakerNamer.applyTimeline(to: &session, timelines: timelines, logger: logger)
+        }
         return outcome
     }
 

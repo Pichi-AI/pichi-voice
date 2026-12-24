@@ -16,10 +16,30 @@ nonisolated struct MeetingCallSpeakerTimeline: Equatable, Sendable {
     private(set) var turns: [Turn] = []
     private(set) var ownNames: Set<String> = []
     private(set) var sharedNames: Set<String> = []
+    private(set) var coversOnlyCallAudio = false
 
-    init(startedAt: TimeInterval) {
+    init(
+        startedAt: TimeInterval,
+        ownNames: Set<String> = [],
+        sharedNames: Set<String> = [],
+        coversOnlyCallAudio: Bool = false
+    ) {
         self.startedAt = startedAt
         self.endedAt = startedAt
+        self.ownNames = ownNames
+        self.sharedNames = sharedNames
+        self.coversOnlyCallAudio = coversOnlyCallAudio
+    }
+
+    mutating func addTurn(_ name: String?, from start: TimeInterval, to end: TimeInterval) {
+        guard start >= self.startedAt, end > start else { return }
+        self.endedAt = max(self.endedAt, end)
+        guard let name else { return }
+        if let last = self.turns.indices.last, self.turns[last].name == name, self.turns[last].end == start {
+            self.turns[last].end = end
+        } else if self.turns.count < Self.maximumTurns {
+            self.turns.append(Turn(name: name, start: start, end: end))
+        }
     }
 
     mutating func add(_ tiles: [MeetingCallSpeakerTile], at time: TimeInterval) {
@@ -31,11 +51,7 @@ nonisolated struct MeetingCallSpeakerTimeline: Equatable, Sendable {
         self.ownNames.formUnion(tiles.filter(\.isOwn).compactMap(\.name))
         let speaking = tiles.filter(\.isSpeaking)
         guard time - previous <= Self.maximumSampleGap, speaking.count == 1, let name = speaking[0].name else { return }
-        if let last = self.turns.indices.last, self.turns[last].name == name, self.turns[last].end == previous {
-            self.turns[last].end = time
-        } else if self.turns.count < Self.maximumTurns {
-            self.turns.append(Turn(name: name, start: previous, end: time))
-        }
+        self.addTurn(name, from: previous, to: time)
     }
 
     func merging(_ other: Self) -> Self {
@@ -44,6 +60,7 @@ nonisolated struct MeetingCallSpeakerTimeline: Equatable, Sendable {
         result.turns = (self.turns + other.turns).sorted { $0.start < $1.start }
         result.ownNames = self.ownNames.union(other.ownNames)
         result.sharedNames = self.sharedNames.union(other.sharedNames)
+        result.coversOnlyCallAudio = self.coversOnlyCallAudio || other.coversOnlyCallAudio
         return result
     }
 }

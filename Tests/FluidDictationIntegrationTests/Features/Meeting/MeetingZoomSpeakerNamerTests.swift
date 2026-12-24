@@ -98,6 +98,35 @@ final class MeetingZoomSpeakerNamerTests: XCTestCase {
         XCTAssertEqual(session.speakers.map(\.displayName), ["Speaker 1", "Speaker 2", "Speaker 3"])
     }
 
+    func testThreePeopleGetTheNamesOfWhoeverWasSpeaking() throws {
+        let settings = try self.settings(ownNames: ["Имя А"])
+        var session = self.callOfThree()
+        XCTAssertEqual(self.apply(to: &session, settings: settings, moments: self.moments), .notTwoPeople)
+        XCTAssertEqual(session.speakers.map(\.displayName), ["Speaker 1", "Имя Б", "Имя В"])
+        XCTAssertFalse(self.logs.joined().contains("Имя"))
+    }
+
+    func testThreePeopleStayUnnamedWithoutTheUsersNameOrWithASharedName() throws {
+        var unknown = self.callOfThree()
+        let empty = try self.settings()
+        self.apply(to: &unknown, settings: empty, moments: self.moments)
+        XCTAssertEqual(unknown.speakers.map(\.displayName), ["Speaker 1", "Speaker 2", "Speaker 3"])
+
+        var shared = self.callOfThree()
+        let settings = try self.settings(ownNames: ["Имя А"])
+        self.apply(to: &shared, settings: settings, moments: self.moments, shared: ["Имя Б"])
+        XCTAssertEqual(shared.speakers.map(\.displayName), ["Speaker 1", "Speaker 2", "Имя В"])
+    }
+
+    func testVoiceFromTheUsersMicrophoneNeverGetsAnothersName() throws {
+        let settings = try self.settings(ownNames: ["Имя А"])
+        var session = self.callOfThree()
+        session.speakers[0].isLocalUser = false
+        let everyone = [MeetingZoomSpeakingMoment(start: 100, end: 130, framed: "Имя Б", openMicrophones: nil)]
+        self.apply(to: &session, settings: settings, moments: everyone)
+        XCTAssertEqual(session.speakers[0].displayName, "Speaker 1")
+    }
+
     func testCalendarAndTypedNamesAreKept() throws {
         let settings = try self.settings(ownNames: ["Имя А"])
         var typed = self.session()
@@ -260,6 +289,61 @@ final class MeetingZoomSpeakerNamerTests: XCTestCase {
         )
     }
 
+    private let third = UUID()
+
+    private var moments: [MeetingZoomSpeakingMoment] {
+        [
+            MeetingZoomSpeakingMoment(start: 100, end: 110, framed: "Имя А", openMicrophones: nil),
+            MeetingZoomSpeakingMoment(start: 110, end: 120, framed: "Имя Б", openMicrophones: nil),
+            MeetingZoomSpeakingMoment(start: 120, end: 130, framed: "Имя В", openMicrophones: nil),
+        ]
+    }
+
+    private func callOfThree() -> MeetingSession {
+        let microphone = PichiMeetingUICoordinators.microphoneTrack()
+        var application = PichiMeetingUICoordinators.microphoneTrack()
+        application.kind = .applicationAudio
+        var session = self.session()
+        session.timebase = MeetingTimebaseMetadata(
+            startedHostTime: 100_000_000_000,
+            machTimebaseNumerator: 1,
+            machTimebaseDenominator: 1,
+            firstPresentationTime: nil
+        )
+        session.audioTracks = [microphone, application]
+        session.speakers.append(self.makeSpeaker(self.third, "Speaker 3", .applicationAudio))
+        session.transcriptSegments = [
+            self.segment(self.owner, track: microphone.id, seconds: 1..<9),
+            self.segment(self.remote, track: application.id, seconds: 11..<19),
+            self.segment(self.third, track: application.id, seconds: 21..<29),
+        ]
+        return session
+    }
+
+    @discardableResult
+    private func apply(
+        to session: inout MeetingSession,
+        settings: SettingsStore,
+        moments: [MeetingZoomSpeakingMoment],
+        shared: Set<String> = []
+    ) -> MeetingZoomSpeakerNamer.Outcome {
+        self.rosters = MeetingZoomCallRosterStore()
+        self.rosters.add(MeetingZoomCallRoster(
+            startedAt: session.startedAt,
+            endedAt: session.startedAt.addingTimeInterval(30),
+            names: ["Имя А", "Имя Б", "Имя В"],
+            largestCount: 3,
+            sharedNames: shared,
+            moments: moments
+        ))
+        return MeetingZoomSpeakerNamer.applyNames(
+            to: &session,
+            settings: settings,
+            rosters: self.rosters,
+            logger: { self.logs.append($0) }
+        )
+    }
+
     private func speaker(_ id: UUID, in session: MeetingSession) -> MeetingSessionSpeaker? {
         session.speakers.first { $0.id == id }
     }
@@ -275,11 +359,11 @@ final class MeetingZoomSpeakerNamerTests: XCTestCase {
         )
     }
 
-    private func segment(_ speaker: UUID, track: UUID) -> MeetingTranscriptSegment {
+    private func segment(_ speaker: UUID, track: UUID, seconds: Range<Int64> = 0..<1) -> MeetingTranscriptSegment {
         MeetingTranscriptSegment(
             id: UUID(),
-            start: MeetingMediaTime(value: 0, timescale: 1000),
-            end: MeetingMediaTime(value: 1000, timescale: 1000),
+            start: MeetingMediaTime(value: seconds.lowerBound * 1000, timescale: 1000),
+            end: MeetingMediaTime(value: seconds.upperBound * 1000, timescale: 1000),
             sourceTrackID: track,
             speakerID: speaker,
             text: "hello",

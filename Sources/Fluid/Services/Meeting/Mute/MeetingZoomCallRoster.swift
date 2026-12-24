@@ -7,6 +7,8 @@ nonisolated struct MeetingZoomCallRoster: Equatable, Sendable {
     var names: Set<String> = []
     var largestCount = 0
     var ownNames: Set<String> = []
+    var sharedNames: Set<String> = []
+    var moments: [MeetingZoomSpeakingMoment] = []
 
     func merging(_ other: Self) -> Self {
         Self(
@@ -14,8 +16,40 @@ nonisolated struct MeetingZoomCallRoster: Equatable, Sendable {
             endedAt: max(self.endedAt, other.endedAt),
             names: self.names.union(other.names),
             largestCount: max(self.largestCount, other.largestCount),
-            ownNames: self.ownNames.union(other.ownNames)
+            ownNames: self.ownNames.union(other.ownNames),
+            sharedNames: self.sharedNames.union(other.sharedNames),
+            moments: (self.moments + other.moments).sorted { $0.start < $1.start }
         )
+    }
+
+    func timeline(ownNames: Set<String>) -> MeetingCallSpeakerTimeline? {
+        guard let first = self.moments.first else { return nil }
+        var timeline = MeetingCallSpeakerTimeline(
+            startedAt: first.start,
+            ownNames: ownNames,
+            sharedNames: self.sharedNames,
+            coversOnlyCallAudio: true
+        )
+        for moment in self.moments {
+            timeline.addTurn(moment.speaker(ownNames: ownNames), from: moment.start, to: moment.end)
+        }
+        return timeline
+    }
+}
+
+nonisolated struct MeetingZoomSpeakingMoment: Equatable, Sendable {
+    static let maximumCount = 20_000
+
+    let start: TimeInterval
+    var end: TimeInterval
+    let framed: String?
+    /// Nil when somebody's microphone state could not be seen.
+    let openMicrophones: Set<String>?
+
+    func speaker(ownNames: Set<String>) -> String? {
+        if let framed { return ownNames.contains(framed) ? nil : framed }
+        guard let others = self.openMicrophones?.subtracting(ownNames), others.count == 1 else { return nil }
+        return others.first
     }
 }
 

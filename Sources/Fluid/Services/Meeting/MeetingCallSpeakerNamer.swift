@@ -28,11 +28,12 @@ enum MeetingCallSpeakerNamer {
         guard let timeline = timelines.timeline(from: origin, to: origin + session.duration) else { return 0 }
         let heard = session.transcriptSegments.filter { !$0.isEcho }
         let segments = Dictionary(grouping: heard.filter { $0.speakerID != nil }, by: \.speakerID)
+        let tracks = self.voiceTracks(in: session)
         let voices = session.speakers.indices.filter {
             let speaker = session.speakers[$0]
-            return speaker.mergedIntoSpeakerID == nil && !speaker.isLocalUser && segments[speaker.id] != nil
+            guard speaker.mergedIntoSpeakerID == nil, !speaker.isLocalUser, segments[speaker.id] != nil else { return false }
+            return !timeline.coversOnlyCallAudio || (tracks[speaker.id] ?? speaker.trackKind) == .applicationAudio
         }
-        let tracks = self.voiceTracks(in: session)
         var named = 0
         var details: [String] = []
         var mixedVoices: [(number: Int, index: Int)] = []
