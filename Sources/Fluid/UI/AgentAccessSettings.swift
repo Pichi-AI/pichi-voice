@@ -35,7 +35,7 @@ struct AgentAccessSettings: View {
                     Divider()
                     FluidManagementRow(
                         title: "Turn on the local API",
-                        detail: "Agents ask this app to transcribe a file through the local API on this Mac. It is off now."
+                        detail: "Agents ask this app to transcribe a file through its local API. Turning it on opens the whole local API to every program on this Mac, which can then also read your dictation history and meetings. It is off now."
                     ) {
                         Button("Turn on") {
                             self.settings.localAPIEnabled = true

@@ -36,8 +36,8 @@ nonisolated struct PichiAgentAppBridge {
     func transcribe(path: String) throws -> Reply {
         guard self.preference(PichiAgentAccess.localAPIEnabledKey) as? Bool == true else {
             throw Failure(message: "Transcribing files needs the local API of \(self.appName), and it is off. "
-                + "Tell the user to open \(self.appName) > Settings > AI Agents and press Turn on next to File transcriptions "
-                + "(or switch on Enable Local API under Experiments), then try again.")
+                + "Tell the user to open \(self.appName) > Settings > AI Agents and press Turn on next to File transcriptions, "
+                + "then try again.")
         }
         let port = (self.preference(PichiAgentAccess.localAPIPortKey) as? Int).flatMap { (1...65_535).contains($0) ? $0 : nil } ?? Self.defaultPort
         guard let url = URL(string: "http://127.0.0.1:\(port)/v1/file-transcriptions") else {

@@ -283,14 +283,19 @@ nonisolated struct PichiAgentLibrary {
             return .init(text: heading + " The text is saved in \(self.appName) > File transcriptions as \(reply.id.uuidString), "
                 + "marked as made by an AI agent.\n" + saved.text, used: [.transcription])
         }
-        // The history is off, or has not shown the new entry yet: the answer itself carries the text.
+        // The history is off, or this helper cannot read the new entry yet: the answer itself carries the text.
         let length = PichiAgentTools.partLengths.upperBound
         let parts = Self.parts(of: reply.text, length: length)
-        var lines = [heading + (reply.savedToHistory ? "" : " Saving the history is off in \(self.appName), so this text is not kept."),
+        var lines = [heading + (reply.savedToHistory
+                                    ? " It is saved in \(self.appName) > File transcriptions, but could not be read back just now."
+                                    : " Saving the history is off in \(self.appName), so this text is not kept."),
                      self.recorded(String(parts[0]))]
         if parts.count > 1 {
-            lines.append("The text is longer than one answer and the rest is not kept. Ask the user to turn on saving the "
-                + "history, then transcribe the file again.")
+            lines.append(reply.savedToHistory
+                ? "The text is longer than one answer. The whole text is in \(self.appName) > File transcriptions; read the "
+                    + "rest with \(PichiAgentTools.get) and id \(reply.id.uuidString) a little later, or ask the user to open it there."
+                : "The text is longer than one answer and the rest is not kept. Ask the user to turn on saving the "
+                    + "history, then transcribe the file again.")
         }
         return .init(text: lines.joined(separator: "\n"), used: [.transcription])
     }

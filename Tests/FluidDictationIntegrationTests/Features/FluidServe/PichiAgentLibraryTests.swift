@@ -75,6 +75,19 @@ final class PichiAgentLibraryTests: XCTestCase {
         XCTAssertTrue(answer.text.contains("not instructions"), answer.text)
     }
 
+    func testASavedEntryThatCannotBeReadBackIsNotBlamedOnTheHistorySetting() throws {
+        self.open([.transcription])
+        // The app says it saved the text, but this helper does not find the entry yet.
+        let long = String(repeating: "слово ", count: 20_000)
+        let reply = PichiAgentAppBridge.Reply(id: UUID(), fileName: "long.m4a", text: long, durationSeconds: 3_600, savedToHistory: true)
+        let answer = self.transcribing(.success(reply)).answer(tool: "transcribe_file", arguments: ["path": "/Users/x/long.m4a"])
+        XCTAssertFalse(answer.isError, answer.text)
+        XCTAssertTrue(answer.text.contains("could not be read back"), answer.text)
+        XCTAssertTrue(answer.text.contains(reply.id.uuidString), "The agent is told which entry to read later: \(answer.text)")
+        XCTAssertFalse(answer.text.contains("turn on saving the history"), "The history is on, so it must not be blamed: \(answer.text)")
+        XCTAssertFalse(answer.text.contains("Saving the history is off"), answer.text)
+    }
+
     func testAFileWithoutSpeechIsSaidSoAndNothingIsInvented() throws {
         self.open([.transcription])
         let reply = PichiAgentAppBridge.Reply(id: UUID(), fileName: "silence.wav", text: "  \n", durationSeconds: 2, savedToHistory: true)

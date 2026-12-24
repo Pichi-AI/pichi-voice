@@ -80446,19 +80446,19 @@
         }
       }
     },
-    "Agents ask this app to transcribe a file through the local API on this Mac. It is off now.": {
+    "Agents ask this app to transcribe a file through its local API. Turning it on opens the whole local API to every program on this Mac, which can then also read your dictation history and meetings. It is off now.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agents ask this app to transcribe a file through the local API on this Mac. It is off now."
+            "value": "Agents ask this app to transcribe a file through its local API. Turning it on opens the whole local API to every program on this Mac, which can then also read your dictation history and meetings. It is off now."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Агенты просят приложение расшифровать файл через локальный API на этом Mac. Сейчас он выключен."
+            "value": "Агенты просят приложение расшифровать файл через его локальный API. Если включить его, весь локальный API откроется для любых программ на этом Mac, и они смогут читать историю диктовок и встречи. Сейчас он выключен."
           }
         }
       }

@@ -4,7 +4,7 @@
   "display_name": "Pichi Voice",
   "version": "1.1.0",
   "description": "Read the meetings, file transcripts and dictations that Pichi Voice keeps on this Mac, and turn audio and video files into text.",
-  "long_description": "Pichi Voice records and transcribes meetings, transcribes audio and video files and takes dictation on your Mac. This plugin lets the agent list them, search what was said and read a transcript, your notes or a saved summary. It can also have Pichi Voice transcribe an audio or video file you point to, such as a voice message from a chat or a call recording, with the speech model already on your Mac. Nothing leaves it. The agent sees only the kinds of recordings you allow in Pichi Voice, and each file it transcribes is kept in your File transcriptions, marked as made by an AI agent.",
+  "long_description": "Pichi Voice records and transcribes meetings, transcribes audio and video files and takes dictation on your Mac. This plugin lets the agent list them, search what was said and read a transcript, your notes or a saved summary. It can also have Pichi Voice transcribe an audio or video file you point to, such as a voice message from a chat or a call recording, with the speech model already on your Mac, so the audio stays there. What the agent reads is sent to the agent's developer. The agent sees only the kinds of recordings you allow in Pichi Voice, and each file it transcribes is kept in your File transcriptions, marked as made by an AI agent.",
   "author": {
     "name": "Pichi AI",
     "url": "https://pichi.ai"

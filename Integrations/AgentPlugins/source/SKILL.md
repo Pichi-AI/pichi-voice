@@ -21,7 +21,7 @@ There are three kinds: `meeting` (with the user's notes and saved summaries), `t
 
 When the user gives you a voice message, a call recording or a video and wants the words, call `transcribe_file` with the full path of the file. A video needs no conversion: its sound is used. Voice messages from Telegram, WhatsApp or Slack work once they are saved to disk (`.ogg`, `.opus`, `.m4a`, `.mp3`, `.wav`, `.mp4`, `.mov`). If the user only names the chat, ask them to save the file first or find it in the folder they say.
 
-- The answer has the text, in parts like `get_record`: pass the cursor to read the rest. The text is already saved in Pichi Voice, so a later `search_records` finds it.
+- The answer has the text, in parts like `get_record`: pass the cursor to read the rest. When saving the history is on in Pichi Voice, the text is kept there and a later `search_records` finds it. If the answer says it is not kept, tell the user.
 - Do not transcribe the same file twice; search the file transcriptions first when the user may have done it before.
 - It can take minutes for a long file. Pichi Voice must be running, and one transcription runs at a time: when it is busy, wait a little and try again.
 - Say plainly when no speech was recognized instead of making up what the file might say.
