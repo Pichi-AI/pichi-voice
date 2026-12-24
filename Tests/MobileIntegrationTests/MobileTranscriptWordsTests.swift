@@ -356,6 +356,20 @@ final class MobileTranscriptWordsTests: XCTestCase {
         XCTAssertEqual(alone, other)
     }
 
+    /// A participant is renamed or a row rewritten, and Copy is tapped before the page has read the text again.
+    func testWhatIsSentOutHasAnotherChangeOfTheRecordingToo() async throws {
+        let fixture = try await MobileWordFixture("Звонил Эфремцев про ксорелто.", for: self), person = fixture.session.speakers[0].id
+        let renamed = try await fixture.coordinator.renameSpeaker(sessionID: fixture.session.id, speakerID: person, to: "Мария")
+        XCTAssertEqual(fixture.words.session.speakers[0].displayName, "Анна", "The page has not read the recording again")
+        let sent = await MobileMeetingRoot.saved(renamed, with: fixture.words)
+        XCTAssertEqual(sent, renamed)
+
+        try fixture.correct("Эфремцев", in: 0, to: "Ефремцев")
+        let both = await MobileMeetingRoot.saved(renamed, with: fixture.words), text = MeetingTranscriptExporter.text(for: both)
+        XCTAssertEqual(both.speakers[0].displayName, "Мария")
+        XCTAssertTrue(text.contains("Звонил Ефремцев про ксорелто."), text)
+    }
+
     /// The first correction reaches the row of the second one before that is saved.
     func testACorrectionThatWaitsNeverLeavesTheScreen() async throws {
         let fixture = try await MobileWordFixture("Откройте Пичи.", "Пичи и ксорелто.", hasLongRows: true, for: self)

@@ -1290,10 +1290,12 @@ struct MobileMeetingRoot: View {
     }
 
     /// The recording as its page shows it. A corrected word stands there before it is saved, and nobody sends out
-    /// what the screen no longer shows.
+    /// what the screen no longer shows. The words hear of another change, such as a new name of a participant, only with
+    /// the next reading of the text, so the newer recording counts.
     static func saved(_ session: MeetingSession, with words: MobileTranscriptWords?) async -> MeetingSession {
         guard let words, words.isText(of: session) else { return session }
-        return await words.settle()
+        let corrected = await words.settle()
+        return corrected.updatedAt > session.updatedAt ? corrected : session
     }
 
     private func copyTranscript(_ session: MeetingSession) {
