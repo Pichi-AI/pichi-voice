@@ -118,6 +118,36 @@ final class MeetingZoomSpeakerNamerTests: XCTestCase {
         XCTAssertEqual(shared.speakers.map(\.displayName), ["Speaker 1", "Speaker 2", "Имя В"])
     }
 
+    func testVoiceFromTheMicrophoneDuringTheUsersOutlineBecomesTheUser() throws {
+        let settings = try self.settings(ownNames: ["Имя А"])
+        var session = self.callOfThree()
+        session.speakers[0].isLocalUser = false
+        self.apply(to: &session, settings: settings, moments: self.moments)
+        XCTAssertEqual(session.speakers.map(\.isLocalUser), [true, false, false])
+        XCTAssertEqual(session.speakers.dropFirst().map(\.displayName), ["Имя Б", "Имя В"])
+        XCTAssertTrue(self.logs.contains("call_user you=true microphone_voices=1"))
+        XCTAssertFalse(self.logs.joined().contains("Имя"))
+    }
+
+    func testOnlyOpenMicrophoneOfTheUserAlsoMarksThem() throws {
+        let settings = try self.settings(ownNames: ["Имя А"])
+        var session = self.callOfThree()
+        session.speakers[0].isLocalUser = false
+        let alone = [MeetingZoomSpeakingMoment(start: 100, end: 110, framed: nil, openMicrophones: ["Имя А"])]
+        self.apply(to: &session, settings: settings, moments: alone)
+        XCTAssertEqual(session.speakers.map(\.isLocalUser), [true, false, false])
+    }
+
+    func testAnotherPersonHeardThroughTheMicrophoneIsNotTheUser() throws {
+        let settings = try self.settings(ownNames: ["Имя А"])
+        var session = self.callOfThree()
+        session.speakers[0].isLocalUser = false
+        let other = [MeetingZoomSpeakingMoment(start: 100, end: 110, framed: "Имя Б", openMicrophones: ["Имя А"])]
+        self.apply(to: &session, settings: settings, moments: other)
+        XCTAssertEqual(session.speakers.map(\.isLocalUser), [false, false, false])
+        XCTAssertTrue(self.logs.contains("call_user you=false microphone_voices=1"))
+    }
+
     func testVoiceFromTheUsersMicrophoneNeverGetsAnothersName() throws {
         let settings = try self.settings(ownNames: ["Имя А"])
         var session = self.callOfThree()

@@ -22,7 +22,7 @@ nonisolated struct MeetingZoomCallRoster: Equatable, Sendable {
         )
     }
 
-    func timeline(ownNames: Set<String>) -> MeetingCallSpeakerTimeline? {
+    func timeline(ownNames: Set<String>, includesOwnTurns: Bool = false) -> MeetingCallSpeakerTimeline? {
         guard let first = self.moments.first else { return nil }
         var timeline = MeetingCallSpeakerTimeline(
             startedAt: first.start,
@@ -31,7 +31,8 @@ nonisolated struct MeetingZoomCallRoster: Equatable, Sendable {
             coversOnlyCallAudio: true
         )
         for moment in self.moments {
-            timeline.addTurn(moment.speaker(ownNames: ownNames), from: moment.start, to: moment.end)
+            let own = includesOwnTurns ? moment.ownName(in: ownNames) : nil
+            timeline.addTurn(own ?? moment.speaker(ownNames: ownNames), from: moment.start, to: moment.end)
         }
         return timeline
     }
@@ -50,6 +51,12 @@ nonisolated struct MeetingZoomSpeakingMoment: Equatable, Sendable {
         if let framed { return ownNames.contains(framed) ? nil : framed }
         guard let others = self.openMicrophones?.subtracting(ownNames), others.count == 1 else { return nil }
         return others.first
+    }
+
+    func ownName(in ownNames: Set<String>) -> String? {
+        if let framed { return ownNames.contains(framed) ? framed : nil }
+        guard let open = self.openMicrophones, open.count == 1, let name = open.first else { return nil }
+        return ownNames.contains(name) ? name : nil
     }
 }
 

@@ -21,11 +21,7 @@ enum MeetingCallSpeakerNamer {
         timelines: MeetingCallSpeakerTimelineStore = .shared,
         logger: (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingCallSpeakerNamer") }
     ) -> Int {
-        let timebase = session.timebase
-        guard session.mode == .onlineCall, timebase.machTimebaseDenominator > 0 else { return 0 }
-        let origin = Double(timebase.startedHostTime) * Double(timebase.machTimebaseNumerator)
-            / Double(timebase.machTimebaseDenominator) / 1_000_000_000
-        guard let timeline = timelines.timeline(from: origin, to: origin + session.duration) else { return 0 }
+        guard let origin = self.origin(of: session), let timeline = timelines.timeline(from: origin, to: origin + session.duration) else { return 0 }
         let heard = session.transcriptSegments.filter { !$0.isEcho }
         let segments = Dictionary(grouping: heard.filter { $0.speakerID != nil }, by: \.speakerID)
         let tracks = self.voiceTracks(in: session)
@@ -79,6 +75,39 @@ enum MeetingCallSpeakerNamer {
             + "speakers=\(session.speakers.count) segments=\(heard.count) unassigned=\(heard.filter { $0.speakerID == nil }.count)")
         details.prefix(12).forEach(logger)
         return named
+    }
+
+    @discardableResult
+    static func markUser(
+        in session: inout MeetingSession,
+        by timeline: MeetingCallSpeakerTimeline,
+        logger: (String) -> Void
+    ) -> Bool {
+        guard let origin = self.origin(of: session), !session.activeSpeakers.contains(where: \.isLocalUser) else { return false }
+        let tracks = self.voiceTracks(in: session)
+        let matches = session.activeSpeakers.filter { tracks[$0.id] == .microphone && self.isUnnamed($0) }.map { speaker in
+            let spoken = session.transcriptSegments.filter { $0.speakerID == speaker.id && !$0.isEcho }.map {
+                (start: origin + $0.start.seconds, end: origin + $0.end.seconds)
+            }
+            return (id: speaker.id, match: self.match(for: spoken, in: timeline))
+        }
+        let own = matches.filter { $0.match.outcome == .ownName }.max { $0.match.best < $1.match.best }
+        let marked = own.map { voice in
+            (try? session.setLocalUserSpeaker(id: voice.id, speakerNameFormat: AppLocalization.text("Speaker %lld"))) != nil
+        } ?? false
+        logger("call_user you=\(marked) microphone_voices=\(matches.count)")
+        for (number, voice) in matches.prefix(4).enumerated() {
+            logger("call_user_voice v\(number + 1) outcome=\(voice.match.outcome.rawValue) spoken=\(Int(voice.match.spoken)) "
+                + "marked=\(Int(voice.match.marked)) best=\(Int(voice.match.best))")
+        }
+        return marked
+    }
+
+    private static func origin(of session: MeetingSession) -> TimeInterval? {
+        let timebase = session.timebase
+        guard session.mode == .onlineCall, timebase.machTimebaseDenominator > 0 else { return nil }
+        return Double(timebase.startedHostTime) * Double(timebase.machTimebaseNumerator)
+            / Double(timebase.machTimebaseDenominator) / 1_000_000_000
     }
 
     enum Outcome: String {

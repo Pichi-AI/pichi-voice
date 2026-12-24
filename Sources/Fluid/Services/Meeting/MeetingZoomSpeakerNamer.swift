@@ -39,6 +39,9 @@ enum MeetingZoomSpeakerNamer {
             timelines.add(timeline)
             MeetingCallSpeakerNamer.applyTimeline(to: &session, timelines: timelines, logger: logger)
         }
+        if !ownInCall.isEmpty, let timeline = roster.timeline(ownNames: ownInCall, includesOwnTurns: true) {
+            MeetingCallSpeakerNamer.markUser(in: &session, by: timeline, logger: logger)
+        }
         return outcome
     }
 
