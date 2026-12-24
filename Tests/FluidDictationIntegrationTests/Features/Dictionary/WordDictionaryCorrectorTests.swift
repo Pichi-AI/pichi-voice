@@ -290,11 +290,11 @@ final class WordDictionaryCorrectorTests: XCTestCase {
         ])
         let long = "https://shop.example/" + String(repeating: "catalog/", count: 20) + "ozon"
         for address in [
-            "hr@mail.ru", "https://ozon.ru/hr", "(www.ozon.ru)", "https://booking.com/hotel", "info@booking.com", "@ozon", "hr@asp.net", "https://net.ru", "www.дом.рф", long,
+            "hr@mail.ru", "https://ozon.ru/hr", "(www.ozon.ru)", "https://booking.com/hotel", "info@booking.com", "@ozon", "hr@asp.net", "https://net.ru", "www.дом.рф", "www.букинг", long,
         ] {
             XCTAssertEqual(corrector.corrected("Смотри \(address), hr"), "Смотри \(address), HR")
         }
-        XCTAssertEqual(corrector.corrected("ozon, mail.ru и www.букинг"), "Ozon, Mail.ru и www.Booking.com", "Another word is written as listed")
+        XCTAssertEqual(corrector.corrected("ozon, mail.ru и букинг"), "Ozon, Mail.ru и Booking.com", "A name that is said is written as listed")
         XCTAssertEqual(corrector.corrected("net, дом.рф"), ".NET, «Дом.РФ»")
     }
 
@@ -826,6 +826,18 @@ final class WordDictionaryCorrectorTests: XCTestCase {
             XCTAssertEqual(corrector.corrected(text), text)
         }
         XCTAssertEqual(corrector.corrected("Настрой \(mixed)."), "Настрой DNS.", "Outside an address the word is found as before")
+    }
+
+    /// The name of a program is no reason to send a link or a letter somewhere else.
+    func testAnAddressInRussianLettersStays() {
+        let own = WordDictionaryCorrector(words: [.init(text: "Zoom", heardAs: ["зум"]), .init(text: "Lumeko")])
+        let ready = WordDictionaryCorrector(words: [], before: own)
+        for address in [
+            "https://зуме.com", "user@зуме.com", "зум@почта.рф", "https://зум.рф/j", "https://почта.рф/зум", "www.зум.рф", "info@lumekko.example",
+        ] {
+            for corrector in [own, ready] { XCTAssertEqual(corrector.corrected("Смотри \(address), в зуме"), "Смотри \(address), в Zoom") }
+        }
+        XCTAssertEqual(own.corrected("Зайди на зум.рф"), "Зайди на Zoom.рф", "Without such a sign it may be two sentences")
     }
 
     func testAPersonsRuleForAWordAppliesInsideAReadyMadeName() {

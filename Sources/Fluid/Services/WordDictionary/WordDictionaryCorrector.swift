@@ -660,18 +660,16 @@ nonisolated struct WordDictionaryCorrector: Sendable {
         return WordForms.singularEndings.contains(String(text[correction.range].dropFirst(correction.text.count)))
     }
 
-    /// Whether an address is right as it stands: "hr@mail.ru" names no "HR", "https://asp.net" no ".NET", and Latin letters
-    /// stay there for a word that the person writes in Russian ones ("info@lumeko.example", "github.com/lumeko"). So does a
-    /// Russian letter among them: "DNС.ru" is another address than "DNS.ru".
+    /// Whether an address is right as it stands. One with "@", "://" or "www." is never changed, in either alphabet: a listed
+    /// name in "user@зум.рф" would lead elsewhere. In another one Latin letters stay for a word that the person writes in
+    /// Russian ones ("github.com/lumeko"), and so does a Russian letter among them: "DNС.ru" is no "DNS.ru".
     private static func isAddress(_ correction: Correction, in text: String) -> Bool {
-        func letters(_ text: some StringProtocol) -> String { WordDictionaryIndex.folded(text).filter { $0.isLetter || $0.isNumber } }
         let place = correction.range, before = text[..<place.lowerBound].suffix(500), after = text[place.upperBound...].prefix(500)
+        let start = before[(before.lastIndex(where: \.isWhitespace) ?? before.startIndex)...], end = after.prefix { !$0.isWhitespace }
+        if ["@", "://", "www."].contains(where: (start + end).lowercased().contains) { return true }
         func isOther(_ letter: Character) -> Bool { !letter.isASCII && letter.isLetter }
         let written = text[place], isMixed = written.split { !$0.isLetter }.contains { $0.contains(where: isOther) && !$0.allSatisfy(isOther) }
         let isRewritten = isMixed || !written.contains(where: isOther) && correction.text.contains(where: isOther)
-        guard isRewritten || letters(written) == letters(correction.text) else { return false }
-        let start = before[(before.lastIndex(where: \.isWhitespace) ?? before.startIndex)...], end = after.prefix { !$0.isWhitespace }
-        if ["@", "://", "www."].contains(where: (start + end).lowercased().contains) { return true }
         guard isRewritten else { return false }
         // Only a dot inside the word is its own: "apteca.ru" is a listed way to hear "Аптека.ру".
         let word = isMixed ? "aa" : written.replacingOccurrences(of: "[A-Za-z0-9](.*[A-Za-z0-9])?", with: "aa", options: .regularExpression)
