@@ -35,6 +35,7 @@ final nonisolated class AnalyticsIdentityStore: @unchecked Sendable {
     private let lock = NSLock()
     private var currentID: String?
     private var pendingPurge: Bool
+    private var earlierRequest: URL?
 
     private static let firstOpenKey = "AnalyticsFirstOpenAt"
 
@@ -45,8 +46,8 @@ final nonisolated class AnalyticsIdentityStore: @unchecked Sendable {
         let profile = PrivateProfileStorage.current
         let create = { (profile: PrivateProfileSnapshot) in
             let defaults = PrivateProfileDefaults.bound(to: profile)
-            if report == .detailed, profile.isReadable { self.adoptUnfinishedOptOut(of: profile, into: defaults) }
-            return AnalyticsIdentityStore(defaults: defaults, report: report) {
+            let earlierRequest = report == .detailed && profile.isReadable ? self.unfinishedOptOut(of: profile) : nil
+            return AnalyticsIdentityStore(defaults: defaults, report: report, earlierRequest: earlierRequest) {
                 PrivateProfileStorage.isReadable(profile)
             }
         }
@@ -56,26 +57,28 @@ final nonisolated class AnalyticsIdentityStore: @unchecked Sendable {
 
     /// Pichi: versions up to 0.7 kept the cleanup after an opt-out as a file beside the reports. If the choice was
     /// switched on again before that cleanup ran, only the file says that the older reports must be deleted unsent.
-    private static func adoptUnfinishedOptOut(of profile: PrivateProfileSnapshot, into defaults: UserDefaults) {
+    /// It stays until they are: settings reach the disk later than files, so a copy there could be lost in a power cut.
+    private static func unfinishedOptOut(of profile: PrivateProfileSnapshot) -> URL? {
         let request = profile.directory("Analytics").appendingPathComponent("pending-detailed-consent-revocation")
         do {
             _ = try FileManager.default.attributesOfItem(atPath: request.path)
         } catch CocoaError.fileReadNoSuchFile {
-            return
+            return nil
         } catch {
             // A file that cannot be read may still be a request.
         }
-        defaults.set(true, forKey: "AnalyticsPurgePending")
-        try? FileManager.default.removeItem(at: request)
+        return request
     }
 
     init(
         defaults: UserDefaults = .standard,
         report: AnalyticsReport = .detailed,
+        earlierRequest: URL? = nil,
         isReadable: @escaping @Sendable () -> Bool = { true }
     ) {
         self.defaults = defaults
         self.report = report
+        self.earlierRequest = earlierRequest
         self.isReadable = isReadable
         let legacyKey = "ShareAnonymousAnalytics"
         self.enabledKey = report == .daily ? "ShareDailyUsage" : legacyKey
@@ -87,7 +90,7 @@ final nonisolated class AnalyticsIdentityStore: @unchecked Sendable {
         }
         // Read the choice before asking for access, so a profile concealed meanwhile never counts as switched on.
         let enabled = (defaults.object(forKey: self.enabledKey) == nil || defaults.bool(forKey: self.enabledKey)) && isReadable()
-        self.pendingPurge = !enabled || defaults.bool(forKey: self.purgeKey)
+        self.pendingPurge = !enabled || defaults.bool(forKey: self.purgeKey) || earlierRequest != nil
         if enabled {
             if let existing = defaults.string(forKey: self.idKey), !existing.isEmpty {
                 self.currentID = existing
@@ -140,6 +143,10 @@ final nonisolated class AnalyticsIdentityStore: @unchecked Sendable {
             guard self.currentID == id else { return }
             self.pendingPurge = false
             self.defaults.removeObject(forKey: self.purgeKey)
+            if let request = self.earlierRequest {
+                try? FileManager.default.removeItem(at: request)
+                self.earlierRequest = nil
+            }
         }
     }
 

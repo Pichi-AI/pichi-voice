@@ -265,6 +265,10 @@ final class FluidPopoverController {
         closeOn(NSWindow.willCloseNotification, parent)
         closeOn(NSWindow.didMiniaturizeNotification, parent)
         closeOn(NSWindow.didResizeNotification, parent)
+        // Pichi: the private cover hides the window but not this panel, so it closes before the notification returns.
+        self.observers.append(center.addObserver(forName: PrivateProfileService.willConceal, object: nil, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated { self?.close() }
+        })
         if let clip = anchor.enclosingScrollView?.contentView {
             clip.postsBoundsChangedNotifications = true
             closeOn(NSView.boundsDidChangeNotification, clip)

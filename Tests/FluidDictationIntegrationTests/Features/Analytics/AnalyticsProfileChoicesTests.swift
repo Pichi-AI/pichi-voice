@@ -83,9 +83,10 @@ final class AnalyticsProfileChoicesTests: XCTestCase {
         let id = try XCTUnwrap(store.installID, "The report is switched on again")
         XCTAssertTrue(store.needsPurge)
         XCTAssertFalse(AnalyticsIdentityStore.daily.needsPurge, "The request was about details only")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: request.path), "The request is kept with the choice now")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: request.path), "The request stays until the reports are gone")
 
-        // The app quits here once more: the saved request outlives it.
+        // The Mac loses power here, before any setting reached the disk: the file alone still asks for the cleanup.
+        XCTAssertNil(PrivateProfileDefaults.bound(to: PrivateProfileStorage.current).object(forKey: "AnalyticsPurgePending"))
         try self.select("updated")
         let reopened = AnalyticsIdentityStore.shared
         XCTAssertTrue(reopened.needsPurge)
@@ -98,6 +99,9 @@ final class AnalyticsProfileChoicesTests: XCTestCase {
         ))
         XCTAssertTrue(try earlier.readyOutbox(limit: 10, at: .distantFuture).isEmpty, "Nothing from before the opt-out is sent")
         XCTAssertFalse(reopened.needsPurge)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: request.path))
+        try self.select("updated")
+        XCTAssertFalse(AnalyticsIdentityStore.shared.needsPurge, "The cleanup is not repeated")
     }
 
     func testRestoredBackupOnlySwitchesReportsOff() throws {

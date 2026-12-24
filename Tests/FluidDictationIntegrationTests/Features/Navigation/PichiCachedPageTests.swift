@@ -47,6 +47,17 @@ final class PichiCachedPageTests: XCTestCase {
         }
     }
 
+    /// A button with a small menu under it.
+    private struct MenuPage: View {
+        @ObservedObject var state: PopupState
+
+        var body: some View {
+            Text(verbatim: "Mode")
+                .fluidPopover(isPresented: self.$state.isPresented) { Text(verbatim: "A private name").padding() }
+                .frame(width: 400, height: 300)
+        }
+    }
+
     /// A page that asks a short question about one item, in a pop-up as big as its content.
     private struct QuestionPage: View {
         @ObservedObject var state: PopupState
@@ -308,6 +319,27 @@ final class PichiCachedPageTests: XCTestCase {
                 XCTAssertEqual(state.dismissals, 1, "Closing it is reported once")
             }
         }
+    }
+
+    /// A small menu or a name field stands in a panel of its own too. It is gone before the concealment goes on.
+    func testAMenuBesideItsButtonClosesAtOnceWhenTheProfileIsConcealed() async throws {
+        let state = PopupState()
+        let view = NSHostingView(rootView: MenuPage(state: state).appTheme(.light))
+        let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: NSSize(width: 400, height: 300)),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        defer { window.close() }
+        window.orderFrontRegardless()
+        state.isPresented = true
+        try await self.settle(view) { window.childWindows?.isEmpty == false }
+        let menu = try XCTUnwrap(window.childWindows?.first)
+
+        NotificationCenter.default.post(name: PrivateProfileService.willConceal, object: nil)
+        XCTAssertEqual(window.childWindows ?? [], [])
+        XCTAssertFalse(menu.isVisible)
+        try await self.settle(view) { !state.isPresented }
+        XCTAssertFalse(state.isPresented, "It does not come back by itself")
     }
 
     /// A question about an item, such as the name of a speaker, holds private data just like Settings does.
