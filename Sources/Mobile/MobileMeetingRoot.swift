@@ -871,6 +871,11 @@ struct MobileMeetingRoot: View {
                                     .fixedSize(horizontal: false, vertical: true)
                                     .accessibilityIdentifier("transcript.location")
                             }
+                            if let reason = session.expiredKeepAliveNotice {
+                                Text(reason)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityIdentifier("transcript.endReason")
+                            }
                         }.font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                     }
                     if let cloudPublication {
@@ -1402,18 +1407,7 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
     private var observers = Set<AnyCancellable>()
 
     init(profiles: PrivateProfileService = .shared) {
-        publications = MobilePrivatePublicationTasks(capture: {
-            let profile = PrivateProfileStorage.current
-            guard profiles.isPrivateDataVisible, !profiles.isTransitioning,
-                  PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(profile) else { return nil }
-            return .init(profile: profile, projectionRevision: profiles.projectionRevision)
-        }, validate: { context in
-            profiles.isPrivateDataVisible && !profiles.isTransitioning
-                && profiles.projectionRevision == context.projectionRevision
-                && PrivateProfileStorage.acceptsNewWork
-                && PrivateProfileStorage.current == context.profile
-                && PrivateProfileStorage.isReadable(context.profile)
-        })
+        publications = .visibleProfile(profiles)
         profiles.register(self)
         profiles.$isPrivateDataVisible.dropFirst().sink { [weak self] visible in
             if !visible { self?.invalidate() }

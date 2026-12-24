@@ -8,6 +8,7 @@ import XCTest
 /// Silent windows on the retained streaming path: they acknowledge their measured source time without
 /// saving or republishing the session, and keep their order behind a running projection. Moved from
 /// MeetingRecoveryTests.swift, a parent file; the helpers below are local copies of its private ones.
+/// The windows recognized while Stop closes capture are here too: their words reach the live text.
 @MainActor
 final class MeetingRetainedPCMSilentWindowTests: XCTestCase {
     /// A long meeting is mostly windows that add no word. On the retained streaming path such
@@ -271,6 +272,148 @@ final class MeetingRetainedPCMSilentWindowTests: XCTestCase {
         }
     }
 
+    /// Stop closes the microphone first, and the recognizer finishes the last seconds only then. Whoever reads
+    /// the live text gets those words as well: first as a growing draft, then as the rows that are saved.
+    func testWordsRecognizedWhileStopClosesCaptureReachTheLiveText() async throws {
+        let rig = try self.makeRetainedRig()
+        try await rig.start()
+        try await rig.processing.checkpoint(rig.batch([rig.word("Good", at: 0)]))
+        try await rig.processing.preview(.init(id: UUID(), text: "last wo", start: 1.2, end: 1.6))
+        try await rig.settle("The words before Stop are shown") { $0.utterances.count == 1 && $0.partials[.you]?.text == "last wo" }
+
+        var shown: [(state: MeetingCoordinatorState, text: MeetingLiveTranscriptSnapshot)] = []
+        let observation = rig.coordinator.$liveTranscript.dropFirst().sink { shown.append((rig.coordinator.state, $0)) }
+        defer { observation.cancel() }
+        rig.capture.onStop = {
+            // The microphone is off and its file is closed; recognition of what it heard goes on.
+            try await rig.processing.preview(.init(id: UUID(), text: "last words here", start: 1.2, end: 2.8))
+            try await rig.settle("The whole draft is shown while Stop closes capture") { $0.partials[.you]?.text == "last words here" }
+            try await rig.processing.checkpoint(rig.batch([rig.word("last", at: 1.2), rig.word("words", at: 1.8), rig.word("here", at: 2.4)]))
+        }
+        let completed = try await rig.coordinator.stopAndTranscribe()
+
+        XCTAssertEqual(completed.transcriptSegments.map(\.text), ["Good", "last", "words", "here"])
+        let last = try XCTUnwrap(shown.last { $0.text != .empty })
+        XCTAssertEqual(last.text.utterances.map(\.id), completed.transcriptSegments.map(\.id), "The live text ends with every saved word")
+        XCTAssertEqual(last.text.partials, [:], "No draft is left beside the words that replaced it")
+        XCTAssertEqual(last.state, .stopping(completed.id), "All of it is shown before processing begins")
+        XCTAssertEqual(shown.map(\.text.revision).filter { $0 > 0 }, shown.map(\.text.revision).filter { $0 > 0 }.sorted())
+        XCTAssertEqual(rig.coordinator.liveTranscript, .empty, "The finished recording has its own page")
+    }
+
+    /// The reading history of a long recording is built away from the main actor. Stop can arrive in the middle
+    /// of that, and the words it was being built for must not be dropped with it.
+    func testStopDuringARunningProjectionStillShowsItsWords() async throws {
+        let rig = try self.makeRetainedRig()
+        try await rig.start()
+        try await rig.processing.checkpoint(rig.batch((0..<4_000).map { rig.word("word", at: Double($0) * 0.6) }))
+        try await rig.settle("The long history is shown") { $0.utterances.count == 4_000 }
+
+        var last = MeetingLiveTranscriptSnapshot.empty
+        let observation = rig.coordinator.$liveTranscript.dropFirst().sink { if $0 != .empty { last = $0 } }
+        defer { observation.cancel() }
+        let ending = rig.word("goodbye", at: 2_400)
+        var wasStillBuilding = false
+        rig.capture.onStop = {
+            try await rig.processing.checkpoint(rig.batch([ending]))
+            while rig.coordinator.activeSession?.transcriptSegments.count != 4_001 { await Task.yield() }
+            wasStillBuilding = rig.coordinator.liveTranscript.utterances.count == 4_000
+        }
+        let completed = try await rig.coordinator.stopAndTranscribe()
+        XCTAssertTrue(wasStillBuilding, "The stop has to meet a projection that is running")
+        XCTAssertEqual(completed.transcriptSegments.count, 4_001)
+        XCTAssertEqual(last.utterances.last?.id, ending.id)
+        XCTAssertEqual(last.utterances.count, 4_001)
+    }
+
+    /// Words of a recording whose capture failed to stop belong to the interrupted recording, and nothing is
+    /// shown for one that never began.
+    func testNothingIsShownOnceCaptureHasFailedToStop() async throws {
+        let rig = try self.makeRetainedRig()
+        try await rig.start()
+        try await rig.processing.checkpoint(rig.batch([rig.word("Good", at: 0)]))
+        try await rig.settle("The words before Stop are shown") { $0.utterances.count == 1 }
+        rig.capture.onStop = { throw NSError(domain: "RetainedPCMStop", code: 1) }
+        rig.processing.onCancel = { try? await rig.processing.checkpoint(rig.batch([rig.word("late", at: 1)])) }
+        var counts: [Int] = []
+        let observation = rig.coordinator.$liveTranscript.dropFirst().sink { counts.append($0.utterances.count) }
+        defer { observation.cancel() }
+        do {
+            _ = try await rig.coordinator.stopAndTranscribe()
+            XCTFail("The fixture's capture cannot be stopped")
+        } catch {}
+        XCTAssertEqual(rig.coordinator.currentSession?.state, .interrupted)
+        XCTAssertEqual(rig.coordinator.currentSession?.transcriptSegments.map(\.text), ["Good", "late"], "Nothing recognized is lost")
+        XCTAssertEqual(counts, [0], "Only the reset that ends the live text")
+    }
+
+    /// A recording with saved audio and streaming text over synthetic capture and recognition.
+    @MainActor
+    private final class RetainedRig {
+        let capture = StubCaptureController()
+        let processing = MemoryCheckpointProcessingController()
+        let coordinator: MeetingSessionCoordinator
+        let microphone: MeetingAudioTrack
+        private let configuration: MeetingCaptureConfiguration
+
+        init(settings: SettingsStore, directory: URL, microphone: MeetingAudioTrack, configuration: MeetingCaptureConfiguration) {
+            self.microphone = microphone
+            self.configuration = configuration
+            self.capture.startResult = .init(tracks: [microphone], firstPresentationTime: nil)
+            self.coordinator = MeetingSessionCoordinator(store: MeetingSessionStore(rootDirectory: directory), capture: self.capture,
+                processing: self.processing, audioArbiter: StubArbiter(), settings: settings,
+                registeredModelsExistOnDisk: { _ in true })
+        }
+
+        func start() async throws {
+            let session = try await self.coordinator.startRecording(configuration: self.configuration)
+            XCTAssertFalse(session.events.contains { $0.kind == .liveTranscriptionDeferred })
+        }
+
+        func word(_ text: String, at start: Double) -> MeetingTranscriptSegment {
+            MeetingTranscriptSegment(id: UUID(), start: .init(value: Int64((start * 1_000).rounded()), timescale: 1_000),
+                end: .init(value: Int64(((start + 0.5) * 1_000).rounded()), timescale: 1_000),
+                sourceTrackID: self.microphone.id, speakerID: nil, text: text, revision: 1,
+                status: .final, overlap: .none, completeness: .complete)
+        }
+
+        func batch(_ segments: [MeetingTranscriptSegment]) -> MeetingPCMTranscriptBatch {
+            var batch = MeetingPCMTranscriptBatch(segments: segments)
+            batch.sourceTrack = self.microphone
+            return batch
+        }
+
+        func settle(_ detail: String, _ condition: (MeetingLiveTranscriptSnapshot) -> Bool) async throws {
+            for _ in 0..<10_000 {
+                if condition(self.coordinator.liveTranscript) { return }
+                try await Task.sleep(nanoseconds: 1_000_000)
+            }
+            throw NSError(domain: "RetainedRig", code: 1, userInfo: [NSLocalizedDescriptionKey: detail])
+        }
+    }
+
+    private func makeRetainedRig() throws -> RetainedRig {
+        let suite = "RetainedPCMStop.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let settings = SettingsStore(defaults: defaults)
+        settings.fluidMeetEnabled = true
+        settings.selectedSpeechModel = .parakeetTDTv2
+        settings.meetingTranscriptionBackendID = .productionDefault
+        let directory = self.makeTempDirectory()
+        var configuration = self.makeConfiguration()
+        configuration.audioStorageMode = .retainedFiles
+        configuration.languageCode = "en"
+        configuration.speakerProcessingMode = .streaming
+        let rig = RetainedRig(settings: settings, directory: directory,
+                              microphone: self.makeMicrophoneTrack(chunks: []), configuration: configuration)
+        self.addTeardownBlock { @MainActor in
+            await rig.coordinator.shutdownForTermination()
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        return rig
+    }
+
     /// Voiced microphone audio on the session clock, in the 20 ms packets a capture callback delivers.
     private func emitVoicedMicrophoneAudio(_ seconds: Range<Double>, of session: MeetingSession,
                                            through capture: StubCaptureController) throws {
@@ -340,9 +483,10 @@ final class MeetingRetainedPCMSilentWindowTests: XCTestCase {
 }
 
 /// A smaller copy of the StubCaptureController in MeetingRecoveryTests.swift: these tests use only its
-/// start result and its live audio handler.
+/// start result, its live audio handler and what still happens while it stops.
 private final class StubCaptureController: MeetingCaptureControlling, @unchecked Sendable {
     var startResult = MeetingCaptureStartResult(tracks: [], firstPresentationTime: nil)
+    var onStop: (@MainActor () async throws -> Void)?
     private var liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?
 
     func emitLive(kind: MeetingAudioTrackKind, sampleBuffer: CMSampleBuffer) {
@@ -363,7 +507,8 @@ private final class StubCaptureController: MeetingCaptureControlling, @unchecked
     }
 
     func stop(sessionID: MeetingSessionID) async throws -> MeetingCaptureStopResult {
-        MeetingCaptureStopResult(tracks: [], stoppedAt: Date())
+        try await self.onStop?()
+        return MeetingCaptureStopResult(tracks: self.startResult.tracks, stoppedAt: Date())
     }
 
     func shutdownForTermination() async {}
@@ -417,8 +562,16 @@ private final class MemoryCheckpointProcessingController: MeetingProcessingContr
     private(set) var cancelCount = 0
     var processError: Error?
     private(set) var processCount = 0
-    func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL, checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void) async throws { preparedSession = session; operation = checkpoint }
+    private var draft: (@MainActor @Sendable (MeetingLivePartial?) async throws -> Void)?
+    func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
+                            checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
+                            preview: @escaping @MainActor @Sendable (MeetingLivePartial?) async throws -> Void) async throws {
+        preparedSession = session
+        operation = checkpoint
+        draft = preview
+    }
     func checkpoint(_ batch: MeetingPCMTranscriptBatch) async throws { try await operation?(batch) }
+    func preview(_ partial: MeetingLivePartial?) async throws { try await draft?(partial) }
     var onCancel: (@MainActor () async -> Void)?
     func cancelMemoryAudio(sessionID: MeetingSessionID) async {
         cancelCount += 1

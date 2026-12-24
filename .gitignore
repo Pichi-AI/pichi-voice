@@ -261,6 +261,11 @@ builds/
 !/docs/product/user-guide.ru.md
 !/docs/product/privacy.md
 !/docs/product/acknowledgements.md
+!/docs/local-api/
+/docs/local-api/*
+!/docs/local-api/README.md
+!/docs/local-api/index.html
+!/docs/local-api/openapi.yaml
 !/docs/development/
 /docs/development/*
 !/docs/development/automatic-recording-titles.md
@@ -323,6 +328,7 @@ builds/
 !/scripts/dev/capture-mobile-frames.py
 !/scripts/dev/stage-mobile-ui-fixtures.py
 !/scripts/dev/mobile-screen-stream.swift
+!/scripts/dev/render-app-icons.swift
 !/docs/development/upstream-sync-1.6.11.md
 !/scripts/dev/macos-regression.py
 !/scripts/dev/speech-models.py
@@ -334,6 +340,7 @@ builds/
 !/scripts/dev/coverage-summary.py
 !/scripts/dev/changed-line-coverage.py
 !/scripts/dev/local-api-live.py
+!/scripts/dev/local-api-docs.py
 !/scripts/dev/verify-published-upstream-release.py
 !/scripts/dev/package-macos-dmg.py
 !/scripts/dev/package-macos-pkg.py

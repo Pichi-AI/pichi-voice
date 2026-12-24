@@ -151,6 +151,9 @@ swiftc -swift-version 6 -parse-as-library -default-isolation MainActor \
     Sources/Fluid/Services/Meeting/MeetingTimelineTrace.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingParakeetNemotronRuntime.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingIncrementalNemotronDiarizerSession.swift \
+    Sources/Fluid/Services/Meeting/Backend/MeetingDiarizerBesideRecognition.swift \
+    Sources/Fluid/Services/Meeting/Backend/MeetingGrowingPhrase.swift \
+    Sources/Fluid/Services/Meeting/Backend/MeetingGrowingPhrasePolicy.swift \
     Sources/Fluid/Services/Meeting/MeetingStreamingPCMController.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingPreparedStreamingRuntime.swift \
     Tests/MeetingPreparedStreamingRuntimeTests.swift -o "$pichi_build/tests"

@@ -237,6 +237,9 @@ Sources/Fluid/Services/Meeting/Backend/MeetingOwnerVoiceProfile.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingSpeakerVoiceEncoder.swift
 Sources/Fluid/Services/Meeting/MeetingOwnerVoiceEnrollmentCapture.swift
 Sources/Fluid/UI/MeetingOwnerVoiceSettings.swift
+Sources/Fluid/Services/Meeting/Backend/MeetingDiarizerBesideRecognition.swift
+Sources/Fluid/Services/Meeting/Backend/MeetingGrowingPhrase.swift
+Sources/Fluid/Services/Meeting/Backend/MeetingGrowingPhrasePolicy.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingIncrementalNemotronDiarizerSession.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingStreamingProtectedWordTail.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingPreparedStreamingRuntime.swift
