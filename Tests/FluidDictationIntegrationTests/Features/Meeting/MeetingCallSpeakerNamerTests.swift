@@ -92,6 +92,43 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         XCTAssertEqual(session.speakers.map(\.displayName), ["Speaker 1", "Speaker 2", "Имя В"])
     }
 
+    func testVoiceSharedByPeopleIsSplitByTheirTiles() {
+        var session = self.session(self.words(self.first, 5..<10) + self.words(self.first, 11..<16)
+            + self.words(self.first, 17..<18) + self.words(self.first, 20..<23))
+        let turns = [("Имя Б", 6.0, 11.0), ("Имя В", 12.0, 16.5), ("Имя Б", 17.0, 19.0), ("Имя А", 20.0, 23.0)]
+        XCTAssertEqual(self.apply(to: &session, turns, own: "Имя А"), 2)
+        XCTAssertEqual(
+            self.spokenNames(session),
+            Array(repeating: "Имя Б", count: 5) + Array(repeating: "Имя В", count: 5) + ["Имя Б"] + Array(repeating: "Speaker 1", count: 3)
+        )
+        XCTAssertEqual(session.speakers.map(\.displayName), ["Speaker 1", "Speaker 2", "Speaker 3", "Имя Б", "Имя В"])
+        XCTAssertEqual(self.logs.last, "call_split v1 people=2 moved=14 kept=0")
+        XCTAssertFalse(self.logs.contains { $0.contains("Имя") })
+    }
+
+    func testMostlyOnePersonsVoiceStillGivesTheOtherPersonTheirWords() {
+        var session = self.session(self.words(self.first, 5..<17) + self.words(self.first, 18..<22))
+        XCTAssertEqual(self.apply(to: &session, [("Имя Б", 5, 17), ("Имя В", 18, 22)], own: "Имя А"), 2)
+        XCTAssertEqual(self.spokenNames(session), Array(repeating: "Имя Б", count: 12) + Array(repeating: "Имя В", count: 4))
+        XCTAssertEqual(session.speakers[1].displayName, "Имя Б")
+    }
+
+    func testPeopleTalkingWithoutAPauseAreSplitByWord() {
+        var session = self.session(self.words(self.first, 5..<15))
+        XCTAssertEqual(self.apply(to: &session, [("Имя Б", 5, 9.5), ("Имя В", 11, 15)], own: "Имя А"), 2)
+        XCTAssertEqual(self.spokenNames(session), Array(repeating: "Имя Б", count: 5) + Array(repeating: "Имя В", count: 5))
+    }
+
+    func testSplitKeepsManualChoicesAndUnmarkedSpeech() {
+        var session = self.session(self.words(self.first, 5..<10) + self.words(self.first, 11..<16) + self.words(self.first, 30..<32))
+        session.transcriptSegments[0].isUserSpeakerAssigned = true
+        XCTAssertEqual(self.apply(to: &session, [("Имя Б", 5, 10), ("Имя В", 11, 16)], own: "Имя А"), 2)
+        XCTAssertEqual(
+            self.spokenNames(session),
+            ["Speaker 2"] + Array(repeating: "Имя Б", count: 4) + Array(repeating: "Имя В", count: 5) + ["Speaker 2", "Speaker 2"]
+        )
+    }
+
     func testNameSharedByTwoTilesIsNotUsed() {
         var session = self.session([(self.first, 5, 15)])
         XCTAssertEqual(self.apply(to: &session, [("Имя Б", 5, 15)], own: "Имя А", shared: "Имя Б"), 0)
@@ -122,6 +159,16 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         XCTAssertEqual(named, 0)
         XCTAssertEqual(session.speakers[1].displayName, "Speaker 2")
         XCTAssertEqual(self.logs, [])
+    }
+
+    private func words(_ speaker: UUID, _ seconds: Range<Int64>) -> [(UUID, Int64, Int64)] {
+        seconds.map { (speaker, $0, $0 + 1) }
+    }
+
+    private func spokenNames(_ session: MeetingSession) -> [String?] {
+        session.transcriptSegments.map { segment in
+            session.speakers.first { $0.id == segment.speakerID }?.displayName
+        }
     }
 
     private func apply(
