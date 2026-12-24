@@ -38,16 +38,22 @@ private final class ReleaseHighlightsCoordinator {
 
 struct ReleaseHighlightsPresenter: ViewModifier {
     @Binding var requested: Bool
+    let popupOpen: Bool
     let isEligible: Bool
     let onExplore: (ReleaseHighlightsContent.Destination) -> Void
     @Environment(\.scenePhase) private var scenePhase
+    @EnvironmentObject private var appServices: AppServices
+    @ObservedObject private var installations = SpeechModelInstallationSnapshot.shared
+    @AppStorage("CohereFastModeOffer1615Answered", store: PrivateProfileDefaults.shared) private var answered = false
+    @State private var launchModel: SettingsStore.SpeechModel?
+    @State private var fastModeOffer: CohereFastModeOffer?
     @State private var owner = UUID()
     @State private var host = WindowReference()
     @State private var visible = false
     @State private var processing = false
     @State private var refining = false
     @State private var isPresented = false
-    @State private var room: CGSize?
+    @State private var showsIllustrations = false
     @State private var session: ReleaseHighlightsPolicy.Session?
     @State private var pendingDestination: ReleaseHighlightsContent.Destination?
     private let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
@@ -68,18 +74,56 @@ struct ReleaseHighlightsPresenter: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .overlay(alignment: .topTrailing) {
+                ReviewInvitationBanner(
+                    ready: self.visible && self.canExplore && self.scenePhase == .active &&
+                        self.session == nil && self.fastModeOffer == nil && !self.popupOpen && self.appServices.isUIReady
+                )
+            }
             .background(ReleaseHighlightsWindowReader { window in
                 self.host.window = window
                 self.presentIfNeeded()
             })
-            .sheet(isPresented: self.$isPresented, onDismiss: self.didDismiss) {
+            .onGeometryChange(for: Bool.self) { proxy in
+                proxy.size.height - proxy.safeAreaInsets.top - proxy.safeAreaInsets.bottom >= AppTheme.Look.releaseHighlightsExpandedHeight
+            } action: { self.showsIllustrations = $0 }
+            .fluidPopup(
+                isPresented: Binding(get: { self.isPresented }, set: { if !$0 { self.close(nil) } }),
+                size: .fitted,
+                onDismiss: self.didDismiss
+            ) {
                 if let highlights {
-                    ReleaseHighlightsView(canExplore: self.canExplore, content: highlights, limit: self.room, onClose: self.close)
+                    ReleaseHighlightsView(
+                        canExplore: self.canExplore,
+                        showsIllustrations: self.showsIllustrations,
+                        content: highlights,
+                        onClose: self.close
+                    )
                 }
             }
-            .onAppear { self.visible = true; self.presentIfNeeded() }
+            .cohereFastModeConfirmation(self.$fastModeOffer, cancel: { self.answered = true }) { offer in
+                self.answered = true
+                self.speechSettings.activateFastMode(offer, fromLaunch: true)
+            }
+            .onAppear {
+                let settings = SettingsStore.shared
+                if self.version == "1.6.15", !self.answered, !settings.shouldShowOnboarding, settings.selectedSpeechModel.isCohereV2Model {
+                    self.launchModel = settings.selectedSpeechModel
+                }
+                self.visible = true
+                self.presentIfNeeded()
+            }
+            .onChange(of: self.canOfferFastMode) { _, ready in
+                if ready {
+                    self.presentIfNeeded()
+                } else if !self.canExplore || self.popupOpen || self.launchModel != SettingsStore.shared.selectedSpeechModel {
+                    self.fastModeOffer = nil
+                }
+            }
             .onDisappear {
                 self.visible = false
+                self.fastModeOffer = nil
+                self.launchModel = nil
                 self.pendingDestination = nil
                 self.session = nil
                 self.isPresented = false
@@ -107,8 +151,19 @@ struct ReleaseHighlightsPresenter: ViewModifier {
             }
     }
 
+    private var speechSettings: VoiceEngineSettingsViewModel {
+        VoiceEngineSettingsViewModel(settings: .shared, appServices: self.appServices)
+    }
+
+    private var canOfferFastMode: Bool {
+        guard let launchModel, !self.answered, !self.popupOpen, self.canExplore,
+              self.appServices.isUIReady, self.installations.canUseModelActions,
+              launchModel == SettingsStore.shared.selectedSpeechModel else { return false }
+        return !VoiceEngineSettingsViewModel.actionsBlocked(asr: self.appServices.asr, installations: self.installations, allowPreparation: true)
+    }
+
     private func presentIfNeeded() {
-        guard self.visible, self.session == nil, let window = self.host.window,
+        guard self.visible, self.session == nil, self.fastModeOffer == nil, let window = self.host.window,
               window.isKeyWindow, window.attachedSheet == nil, NSApp.isActive else { return }
         guard let presentation = self.coordinator.presentation(
             owner: self.owner,
@@ -116,13 +171,16 @@ struct ReleaseHighlightsPresenter: ViewModifier {
             build: self.build,
             eligible: self.canExplore,
             hasNotes: self.highlights != nil
-        ) else { return }
+        ) else {
+            if self.canOfferFastMode, let launchModel {
+                self.fastModeOffer = self.speechSettings.fastModeOffer(for: launchModel, onLaunch: true)
+            }
+            return
+        }
         switch presentation {
         case let .notes(session):
             self.session = session
             self.pendingDestination = nil
-            // What the title bar and the toolbar leave of the window: a sheet hangs below them.
-            self.room = window.contentLayoutRect.size
             self.isPresented = true
         case .history:
             self.onExplore(.history)
@@ -153,7 +211,7 @@ struct ReleaseHighlightsPresenter: ViewModifier {
         self.pendingDestination = nil
         if result == true, self.canExplore, self.visible, let destination {
             self.onExplore(destination)
-        } else if result == false {
+        } else if result != nil {
             self.presentIfNeeded()
         }
     }
@@ -199,6 +257,50 @@ enum ReleaseHighlightsRoute: Equatable {
         case .privacy: self = .settings(.dataAndDiagnostics)
         case .dictionary: self = .app(.customDictionary)
         case .agents: self = .settings(.agents)
+        }
+    }
+}
+
+private struct ReviewInvitationBanner: View {
+    let ready: Bool
+    @ObservedObject private var invitation = YearReviewInvitation.shared
+    @Environment(\.controlActiveState) private var state
+    @Environment(\.theme) private var theme
+    private var available: Bool {
+        self.ready && self.state == .key
+    }
+
+    var body: some View {
+        ZStack {
+            if self.available, let year = self.invitation.bannerYear {
+                Button {
+                    self.invitation.bannerYear = nil
+                    AppNavigationRouter.shared.request(.yearReview(YearReviewRequest(year: year, source: .popup)))
+                } label: {
+                    HStack(spacing: 14) {
+                        FluidVoiceBrandIcon(size: 40)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Your year out loud is ready")
+                                .fluidText(.rowTitle).foregroundStyle(self.theme.look.text)
+                            Text(AppLocalization.format("Open Stats to see your %@ highlights.", String(year)))
+                                .fluidText(.body).foregroundStyle(self.theme.look.secondaryText)
+                        }
+                    }
+                    .padding(.trailing, 40)
+                }
+                .fluidCardButton()
+                .overlay(alignment: .trailing) {
+                    Button("Dismiss", systemImage: "xmark") { self.invitation.bannerYear = nil }
+                        .labelStyle(.iconOnly).fluidAction(size: .icon, quiet: true).help("Dismiss")
+                        .padding(.trailing, 14)
+                }
+                .shadow(color: .black.opacity(0.12), radius: 10, y: 4).padding(18)
+            }
+        }
+        .task(id: self.available ? self.invitation.permissionYear : nil) {
+            guard self.available, let year = self.invitation.permissionYear else { return }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            self.invitation.requestPermissionIfNeeded(year: year)
         }
     }
 }

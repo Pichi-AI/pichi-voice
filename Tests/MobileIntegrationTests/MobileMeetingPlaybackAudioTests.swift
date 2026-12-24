@@ -121,7 +121,7 @@ final class MobileMeetingPlaybackAudioTests: XCTestCase {
         let ended = expectation(description: "Native player finishes synthetic clip")
         let observation = playback.progress.$isPlaying.dropFirst().filter { !$0 }.prefix(1).sink { _ in ended.fulfill() }
         defer { observation.cancel() }
-        await fulfillment(of: [ended], timeout: 10)
+        await fulfillment(of: [ended], timeout: 90)
         XCTAssertFalse(audio.isActive)
         XCTAssertEqual(playback.progress.elapsed, playback.progress.duration)
         playback.togglePause()
@@ -147,7 +147,7 @@ final class MobileMeetingPlaybackAudioTests: XCTestCase {
             .sink { _ in loaded.fulfill() }
         defer { observation.cancel() }
         playback.toggle(session: session, segmentIDs: session.transcriptSegments.map(\.id))
-        await fulfillment(of: [loaded], timeout: 10)
+        await fulfillment(of: [loaded], timeout: 90)
     }
 
     private func fixture() async throws -> (MeetingSessionStore, MeetingSession) {

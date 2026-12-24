@@ -60,7 +60,16 @@ final class MeetingSpeakerLabelColorTests: XCTestCase {
     }
 
     func testSystemSurfacesDoNotRememberTheAppearanceOfTheFirstRequest() throws {
-        let light = AppTheme.light(accent: .purple)
+        // Both looks of the app have colours of their own; a palette may still name colours that follow the system.
+        let base = AppTheme.light(accent: .purple), old = base.palette
+        let window = Color(nsColor: .windowBackgroundColor), content = Color(nsColor: .controlBackgroundColor)
+        let light = AppTheme(palette: .init(
+            windowBackground: window, contentBackground: content, sidebarBackground: window,
+            cardBackground: content, elevatedCardBackground: window, toolbarBackground: window,
+            cardBorder: old.cardBorder, separator: old.separator, primaryText: Color(nsColor: .labelColor),
+            secondaryText: old.secondaryText, tertiaryText: old.tertiaryText,
+            accent: old.accent, warning: old.warning, success: old.success
+        ), typography: base.typography, metrics: base.metrics, materials: base.materials)
         for (scheme, other) in [(ColorScheme.light, NSAppearance.Name.darkAqua), (.dark, .aqua)] {
             // Asked first while the opposite appearance is current, as a panel of another look does.
             try XCTUnwrap(NSAppearance(named: other)).performAsCurrentDrawingAppearance {

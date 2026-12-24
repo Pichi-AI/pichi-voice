@@ -33,13 +33,13 @@ struct TranscriptPlayerBar<Player: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Divider()
+            FluidHairline()
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: self.isNarrow ? self.theme.metrics.spacing.sm : self.theme.metrics.spacing.lg) {
                     self.player.frame(maxWidth: .infinity, alignment: .leading)
                     if self.isApproximate, !self.isNarrow { self.note }
                     Button(action: self.onClose) { Image(systemName: "xmark") }
-                        .fluidGlassAction(circular: true)
+                        .fluidAction(size: .icon, quiet: true)
                         .help(AppLocalization.text("Close audio player"))
                         .accessibilityLabel(AppLocalization.text("Close audio player"))
                         .accessibilityIdentifier("transcript.player.close")
@@ -51,15 +51,15 @@ struct TranscriptPlayerBar<Player: View>: View {
             .padding(.vertical, self.theme.metrics.spacing.xs)
         }
         .onGeometryChange(for: Bool.self) { $0.size.width < 520 } action: { self.isNarrow = $0 }
-        .background(self.theme.palette.contentBackground)
+        .background(self.theme.look.canvas)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("transcript.player")
     }
 
     private var note: some View {
         Text("Approximate place")
-            .font(self.theme.typography.caption)
-            .foregroundStyle(self.theme.palette.secondaryText)
+            .fluidText(.label)
+            .foregroundStyle(self.theme.look.secondaryText)
             .fixedSize()
     }
 }

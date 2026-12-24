@@ -21,32 +21,27 @@ def unique(source, marker):
     assert source.count(marker) == 1, f'Expected one owned copy boundary: {marker}'
     return source.index(marker)
 source = read('Sources/Fluid/UI/SettingsView.swift')
-current = Path('Sources/Fluid/UI/SettingsView.swift').read_text()
-renderer = 'Text((try? AttributedString(markdown: step)) ?? AttributedString(step))'
-unique(current, renderer)
-render_expression = renderer[len('Text('):-1]
-start = unique(source, 'steps: self.asr.micStatus == .notDetermined') + len('steps: ')
-microphone = source[start:source.index('\n                                )', start)].strip().rstrip(',')
-start = unique(source, 'title: "Follow these steps to enable Accessibility:"')
-start = source.index('steps: ', start) + len('steps: ')
-end = source.index('\n                                    ],', start) + len('\n                                    ]')
-accessibility = source[start:end].strip()
-marker = '    private static func outputDeviceDisplayName('
-if marker in source:
+def method(marker):
     start = unique(source, marker)
-    device = source[start:source.index('\n    }', start) + len('\n    }')].replace('private static', 'static', 1)
-else:
-    # Historical origin for before/fix proof, retaining its exact ternary.
-    start = unique(source, 'Text(isSystemDefault ? ') + len('Text(')
-    expression = source[start:source.index(').tag(dev.uid)', start)].replace('dev.name', 'name')
-    device = 'static func outputDeviceDisplayName(_ name: String, isSystemDefault: Bool) -> String { ' + expression + ' }'
+    return source[start:source.index('\n    }', start) + len('\n    }')].replace('private static', 'static', 1)
+# Each row draws its step with this expression, so the checks render through it too.
+renderer = 'Text(Self.markdown(AppLocalization.text(step)))'
+unique(source, renderer)
+render_expression = renderer[len('Text('):-1]
+marker = 'self.accessSteps(\n                self.asr.micStatus == .notDetermined'
+start = unique(source, marker) + len('self.accessSteps(')
+microphone = source[start:source.index('\n            )', start)].strip()
+start = unique(source, 'self.accessSteps([') + len('self.accessSteps(')
+accessibility = source[start:source.index('\n            ])', start) + len('\n            ]')].strip()
+device = method('    private static func outputDeviceDisplayName(')
+markdown = method('    private static func markdown(')
 fixture = ('import Foundation\nstruct SettingsCopyFixture {\n'
            'enum MicStatus { case notDetermined, denied }\n'
            'struct ASR { var micStatus: MicStatus }\n'
            'var asr: ASR\nvar appDisplayName: String\n'
            'func microphoneSteps() -> [String] { ' + microphone + ' }\n'
            'func accessibilitySteps() -> [String] { ' + accessibility + ' }\n'
-           + device + '\nstatic func renderInstruction(_ step: String) -> AttributedString { '
+           + device + '\n' + markdown + '\nstatic func renderInstruction(_ step: String) -> AttributedString { '
            + render_expression + ' }\n}\n')
 (output / 'SettingsCopyFixture.swift').write_text(fixture)
 

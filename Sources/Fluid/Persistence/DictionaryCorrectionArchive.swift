@@ -91,7 +91,6 @@ nonisolated struct DictionaryCorrectionExample {
 
 /// A local, portable dataset. No upload, automatic training, or age-based deletion.
 actor DictionaryCorrectionArchive {
-    #if !DICTIONARY_ARCHIVE_STANDALONE
     private static let cache = PrivateProfileStoreCache<DictionaryCorrectionArchive>()
     static var shared: DictionaryCorrectionArchive {
         scoped(to: PrivateProfileStorage.current)
@@ -106,7 +105,6 @@ actor DictionaryCorrectionArchive {
         }
     }
     private let profile: PrivateProfileSnapshot?
-    #endif
 
     struct Metadata: Codable, Equatable {
         let schemaVersion: Int
@@ -133,30 +131,19 @@ actor DictionaryCorrectionArchive {
     private let maximumBytes: Int
     private let maximumExamples: Int
 
-    init(directory: URL, maximumBytes: Int = 512 * 1024 * 1024, maximumExamples: Int = 2000) {
-        #if !DICTIONARY_ARCHIVE_STANDALONE
-        self.profile = nil
-        #endif
+    /// Without a profile the caller names a folder of its own, as tests do. The app opens the archive of a profile.
+    init(directory: URL, profile: PrivateProfileSnapshot? = nil, maximumBytes: Int = 512 * 1024 * 1024, maximumExamples: Int = 2000) {
         self.directory = directory
+        self.profile = profile
         self.maximumBytes = maximumBytes
         self.maximumExamples = maximumExamples
     }
 
-    #if !DICTIONARY_ARCHIVE_STANDALONE
-    private init(directory: URL, profile: PrivateProfileSnapshot) {
-        self.directory = directory
-        self.profile = profile
-        self.maximumBytes = 512 * 1024 * 1024
-        self.maximumExamples = 2000
-    }
-    #endif
-
     func saveAccepted(_ example: DictionaryCorrectionExample, now: Date = Date()) throws {
-        #if !DICTIONARY_ARCHIVE_STANDALONE
-        guard let admission = example.recording.archiveAdmission,
-              self.profile.map({ admission.belongs(to: $0) }) != false else { throw ArchiveError.notAuthorized }
+        if let profile = self.profile {
+            guard let admission = example.recording.archiveAdmission, admission.belongs(to: profile) else { throw ArchiveError.notAuthorized }
+        }
         try self.validateProfileDirectories()
-        #endif
         let samples = example.recording.samples
         guard !samples.isEmpty, samples.count <= DictionaryCorrectionRecording.maximumSamples,
               samples.allSatisfy(\.isFinite) else { throw ArchiveError.invalidAudio }
@@ -166,9 +153,7 @@ actor DictionaryCorrectionArchive {
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
-        #if !DICTIONARY_ARCHIVE_STANDALONE
         try self.validateProfileDirectories()
-        #endif
         guard try self.directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
             throw ArchiveError.unsafeDirectory
         }
@@ -252,9 +237,8 @@ actor DictionaryCorrectionArchive {
         try fm.moveItem(at: staging, to: final)
     }
 
-    #if !DICTIONARY_ARCHIVE_STANDALONE
     private func validateProfileDirectories() throws {
-        guard let profile = self.profile else { return } // Explicit temporary test injection.
+        guard let profile = self.profile else { return }
         let root = profile.legacyRootDirectory.standardizedFileURL
         let components = self.directory.standardizedFileURL.pathComponents
         guard components.starts(with: root.pathComponents) else { throw ArchiveError.unsafeDirectory }
@@ -269,7 +253,6 @@ actor DictionaryCorrectionArchive {
             }
         }
     }
-    #endif
 
     /// A directory's presence is not a receipt: verify both identity/text and every PCM frame.
     private func validateExisting(_ folder: URL, example: DictionaryCorrectionExample) throws {
@@ -335,7 +318,6 @@ actor DictionaryCorrectionArchive {
     }
 }
 
-#if !DICTIONARY_ARCHIVE_STANDALONE
 /// Accepted saves outlive notices. The existing profile owner cancels/joins them before selection.
 @MainActor final class DictionaryCorrectionArchiveSaveCoordinator: PrivateProfileOutsideWork {
     static var shared: DictionaryCorrectionArchiveSaveCoordinator {
@@ -429,4 +411,3 @@ actor DictionaryCorrectionArchive {
     /// An accepted example that is cut off is lost, and its `.pending-` folder keeps the sound.
     func endOutsideWork() async { await self.retireAndJoin() }
 }
-#endif

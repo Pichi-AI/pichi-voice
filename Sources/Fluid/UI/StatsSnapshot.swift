@@ -2,6 +2,7 @@ import Foundation
 
 /// A bounded, read-only summary. No transcription text is retained in the result.
 nonisolated struct StatsSnapshot {
+    var yearReview: YearReview?
     var totalWords = 0
     var totalTranscriptions = 0
     var totalCharacters = 0
@@ -47,6 +48,17 @@ nonisolated struct StatsSnapshot {
         AppLocalization.formattedTimeSaved(minutes: self.timeSavedMinutes(typingWPM: typingWPM))
     }
 
+    static let speakingWPM = 150
+
+    static func savedMinutes(words: Int, typingWPM: Int) -> Int {
+        guard typingWPM > 0 else { return 0 }
+        return Int(max(0, Double(words) / Double(typingWPM) - Double(words) / Double(self.speakingWPM)))
+    }
+
+    static func formatMinutes(_ minutes: Int) -> String {
+        AppLocalization.formattedTimeSaved(minutes: Double(minutes))
+    }
+
     func dailyWordCounts(days: Int) -> [(date: Date, words: Int)] {
         Array(self.activity.suffix(max(0, days)))
     }
@@ -88,6 +100,8 @@ nonisolated struct StatsSnapshot {
 
     static func build(entries: [TranscriptionHistoryEntry], now: Date, calendar: Calendar) throws -> Self {
         var result = Self()
+        let period = ReviewPeriod(now: now, calendar: calendar)
+        var annual = period.isAvailable ? YearReview.Builder(period: period) : nil
         var dayWords: [Date: Int] = [:]
         var dayCounts: [Date: Int] = [:]
         var appCounts: [String: Int] = [:]
@@ -100,7 +114,9 @@ nonisolated struct StatsSnapshot {
             dayWords[day, default: 0] += words
             dayCounts[day, default: 0] += 1
             appCounts[entry.appName.isEmpty ? "Unknown" : entry.appName, default: 0] += 1
-            hours[calendar.component(.hour, from: entry.timestamp)] += 1
+            let hour = calendar.component(.hour, from: entry.timestamp)
+            hours[hour] += 1
+            annual?.record(entry, words: words, day: day, hour: hour)
             result.totalWords += words
             result.totalCharacters += entry.processedText.count
             if let milliseconds = entry.audio?.durationMilliseconds, milliseconds > 0 {
@@ -115,6 +131,7 @@ nonisolated struct StatsSnapshot {
             }
         }
         try Task.checkCancellation()
+        result.yearReview = try annual?.finish(calendar: calendar)
         result.mostWordsInDay = dayWords.values.max() ?? 0
         result.mostTranscriptionsInDay = dayCounts.values.max() ?? 0
         let rankedApps = appCounts.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(5)
@@ -176,7 +193,7 @@ nonisolated struct StatsSnapshot {
         return nil
     }
 
-    private static func streaks(days: [Date], today: Date, calendar: Calendar, weekdays: Bool) throws -> (Int, Int) {
+    static func streaks(days: [Date], today: Date, calendar: Calendar, weekdays: Bool) throws -> (Int, Int) {
         let days = weekdays ? days.filter { !calendar.isDateInWeekend($0) } : days
         guard let first = days.first else { return (0, 0) }
         let latest = weekdays && calendar.isDateInWeekend(today)

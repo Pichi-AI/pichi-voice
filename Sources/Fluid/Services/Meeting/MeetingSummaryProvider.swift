@@ -93,7 +93,7 @@ final class MeetingSummaryPreferences: ObservableObject {
     }
 }
 
-/// A verified provider from AI Providers, resolved the same way Command Mode resolves its route.
+/// A verified provider from Speech & AI, resolved the same way Command Mode resolves its route.
 nonisolated struct MeetingSummaryRoute {
     let providerID: String
     let providerName: String
@@ -126,14 +126,14 @@ nonisolated struct MeetingSummaryRoute {
         let repository = ModelRepository.shared
         let key = repository.providerKey(for: providerID)
         guard !providerID.isEmpty else {
-            throw LLMError.invalidRequest(AppLocalization.text("Choose a provider to summarize with, or add one in AI Providers."))
+            throw LLMError.invalidRequest(AppLocalization.text("Choose a provider to summarize with, or add one in Speech & AI."))
         }
         let model = selection.modelsByProvider[key] ?? ""
         guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw LLMError.invalidRequest(AppLocalization.text("Choose a summary model."))
         }
         guard let verified = settings.verifiedChatModelConfiguration(providerID: providerID, modelID: model) else {
-            throw LLMError.invalidRequest(AppLocalization.text("This model is unavailable or its provider needs verification. Update it in AI Providers."))
+            throw LLMError.invalidRequest(AppLocalization.text("This model is unavailable or its provider needs verification. Update it in Speech & AI."))
         }
         let baseURL = verified.baseURL
         guard let url = URL(string: baseURL), ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else {

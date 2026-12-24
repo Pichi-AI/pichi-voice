@@ -9,7 +9,7 @@ enum MenuBarNavigationDestination: String {
     case meetingTranscription
     case preferences
     case cleanupStyles
-    case aiSettings
+    case editModeSettings
 }
 
 @MainActor
@@ -862,7 +862,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         let windowHideReturnedAt = ProcessInfo.processInfo.systemUptime
         // The status item refresh is a WindowServer fence; keep it out of the
         // transaction that removes the overlay.
-        CATransaction.setCompletionBlock { [weak self] in
+        CATransaction.appendCompletionBlock { [weak self] in
             MainActor.assumeIsolated {
                 let refreshStartedAt = ProcessInfo.processInfo.systemUptime
                 self?.flushDeferredStoppedRecordingState()
@@ -1637,7 +1637,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         return request?.isCurrent == true ? request : nil
     }
 
-    @objc private func openMeetingTranscription() {
+    @objc func openMeetingTranscription() {
         self.openNavigationDestination(.meetingTranscription)
     }
 
@@ -1736,8 +1736,8 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         self.stopMeetingRecordingHandler?()
     }
 
-    func openAISettings() {
-        self.openNavigationDestination(.aiSettings)
+    func openEditModeSettings() {
+        self.openNavigationDestination(.editModeSettings)
     }
 
     func openCleanupStyles() {

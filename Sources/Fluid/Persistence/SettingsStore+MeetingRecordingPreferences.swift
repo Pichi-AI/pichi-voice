@@ -33,10 +33,16 @@ extension SettingsStore {
         set { objectWillChange.send(); self.defaults.set(newValue, forKey: Keys.meetingLocationEnabled) }
     }
 
+    #if os(macOS)
+    /// Every recording identifies its participants, and no page offers to turn that off. A stored "off" does not count:
+    /// nobody could see it or turn it back on. The phone clears such a value in `migrateMobileSetup`.
+    var meetingSpeakerLabelsEnabled: Bool { true }
+    #else
     var meetingSpeakerLabelsEnabled: Bool {
         get { self.defaults.object(forKey: Keys.meetingSpeakerLabelsEnabled) as? Bool ?? true }
         set { objectWillChange.send(); self.defaults.set(newValue, forKey: Keys.meetingSpeakerLabelsEnabled) }
     }
+    #endif
 
     /// New recordings share one live processing policy. The setter retains the legacy
     /// preference storage contract for imports and older clients; it cannot select an offline

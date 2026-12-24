@@ -41,6 +41,8 @@ actor PrivateAIIntegrationService {
         var windowLines: [EditModeWindowLine]? = nil
         /// Signs what Edit Mode writes.
         var userDisplayName: String? = nil
+        /// The Fluid Intelligence style for this dictation, from the app's cleanup mode; nil is the normal style.
+        var dictationStyle: String? = nil
     }
 
     struct EnhancementResult: Equatable {
@@ -150,19 +152,25 @@ actor PrivateAIIntegrationService {
         // Event-driven presentation refreshes must see removals even when an
         // older, concurrent check populated the short-lived runtime cache.
         if !useCache { return self.provider.isModelInstalled(model) }
+        return self.cachedInstallCheck(model.id) { self.provider.isModelInstalled(model) }
+    }
+
+    /// One answer about the installed files per key, kept for `installedModelCacheLifetime` and cleared with
+    /// `invalidateInstalledModelCache` when a model is installed, updated or removed.
+    private nonisolated static func cachedInstallCheck(_ key: String, check: () -> Bool) -> Bool {
         let now = ProcessInfo.processInfo.systemUptime
         self.installedModelCacheLock.lock()
-        let cached = self.installedModelCache[model.id]
+        let cached = self.installedModelCache[key]
         self.installedModelCacheLock.unlock()
         if let cached, now - cached.checkedAt < self.installedModelCacheLifetime {
             return cached.installed
         }
 
-        let installed = self.provider.isModelInstalled(model)
+        let answer = check()
         self.installedModelCacheLock.lock()
-        self.installedModelCache[model.id] = (installed, now)
+        self.installedModelCache[key] = (answer, now)
         self.installedModelCacheLock.unlock()
-        return installed
+        return answer
     }
 
     nonisolated static let installedModelsDidChangeNotification = Notification.Name("PrivateAIInstalledModelsDidChange")
@@ -307,8 +315,24 @@ actor PrivateAIIntegrationService {
         return feature.modelIDs(for: .dictation).filter { self.readsDictationContext(model: $0) }
     }
 
+    nonisolated static func offersCleanupStyles(model: String) -> Bool {
+        self.provider.offersCleanupStyles(model: model)
+    }
+
     nonisolated static func readsDictationContext(model: String) -> Bool {
         self.provider.readsDictationContext(model: model)
+    }
+
+    /// Whether the selected on-device model's installed copy writes emails; Email apps follow Everything else
+    /// when it doesn't. The answer reads the model folder, so it shares the installed-model cache.
+    nonisolated static var selectedModelWritesEmail: Bool {
+        let model = self.selectedModel.id
+        return self.cachedInstallCheck("email:\(model)") { self.provider.writesEmail(model: model) }
+    }
+
+    /// Whether the selected model's current release brings email writing; an update installs it.
+    nonisolated static var selectedModelOffersEmail: Bool {
+        self.provider.offersEmail(model: self.selectedModel.id)
     }
 
     func status(for runtime: RuntimeConfiguration) async -> PrivateAIStatus {
@@ -402,8 +426,32 @@ actor PrivateAIIntegrationService {
     func prewarmDictation(localOnly: Bool = false) async {
         let provider = self.dictationProvider
         guard !Task.isCancelled, !localOnly || provider.isLocalRuntimeConfigured else { return }
-        _ = try? await Self.modelActivity(modelID: provider.configuredModelID) {
-            await provider.prewarmDictation()
+        _ = await DictationGPUCoordinator.shared.runSpeculativeIfGPUIdle {
+            _ = try? await Self.modelActivity(modelID: provider.configuredModelID) { await provider.prewarmDictation() }
+        }
+    }
+
+    func prepareDictationForStop() async {
+        let provider = self.dictationProvider
+        guard !Task.isCancelled else { return }
+        _ = await DictationGPUCoordinator.shared.runSpeculativeIfGPUIdle {
+            _ = try? await Self.modelActivity(modelID: provider.configuredModelID) { await provider.prepareDictationForStop() }
+        }
+    }
+
+    /// Pins an already-loaded local model's Metal residency set without running GPU compute,
+    /// so it is safe to run concurrently while GPU-backed ASR (e.g. Cohere Metal) finishes.
+    func holdDictationResidency() async {
+        let provider = self.dictationProvider
+        guard !Task.isCancelled else { return }
+        _ = try? await Self.modelActivity(modelID: provider.configuredModelID) { await provider.holdDictationResidency() }
+    }
+
+    func prewarmDictationPartial(_ partialText: String) async {
+        let provider = self.dictationProvider
+        guard !Task.isCancelled else { return }
+        _ = await DictationGPUCoordinator.shared.runSpeculativeIfGPUIdle {
+            _ = try? await Self.modelActivity(modelID: provider.configuredModelID) { await provider.prewarmDictationPartial(partialText) }
         }
     }
 
@@ -437,13 +485,15 @@ actor PrivateAIIntegrationService {
     ) async throws -> EnhancementResult {
         let provider = self.dictationProvider
         let outputTokenLimit = try provider.dictationOutputTokenLimit(for: inputText, contextTokenLimit: runtime.contextTokenLimit)
-        return try await Self.modelActivity(modelID: runtime.model) {
-            try await provider.enhanceDictation(
-                inputText,
-                runtime: runtime,
-                context: context,
-                maxOutputTokens: outputTokenLimit
-            )
+        return try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
+            try await Self.modelActivity(modelID: runtime.model) {
+                try await provider.enhanceDictation(
+                    inputText,
+                    runtime: runtime,
+                    context: context,
+                    maxOutputTokens: outputTokenLimit
+                )
+            }
         }
     }
 
@@ -455,14 +505,62 @@ actor PrivateAIIntegrationService {
     ) async throws -> EnhancementResult {
         let provider = self.dictationProvider
         let outputTokenLimit = try provider.dictationOutputTokenLimit(for: inputText, contextTokenLimit: runtime.contextTokenLimit)
-        return try await Self.modelActivity(modelID: runtime.model) {
-            try await provider.enhanceDictation(
-                inputText,
-                runtime: runtime,
-                context: context,
-                maxOutputTokens: outputTokenLimit,
-                streamHandler: streamHandler
-            )
+        return try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
+            try await Self.modelActivity(modelID: runtime.model) {
+                try await provider.enhanceDictation(
+                    inputText,
+                    runtime: runtime,
+                    context: context,
+                    maxOutputTokens: outputTokenLimit,
+                    streamHandler: streamHandler
+                )
+            }
+        }
+    }
+
+    /// Main-actor entry point that acquires `MeetingModelResidencyCoordinator` admission
+    /// synchronously before leaving the main actor, avoiding a main-run-loop round-trip
+    /// behind pending UI updates before local inference can start.
+    @MainActor
+    func enhanceDictationFromMainActor(
+        _ inputText: String,
+        runtime: RuntimeConfiguration,
+        context: AppContext,
+        streamHandler: PrivateAIStreamHandler?
+    ) async throws -> EnhancementResult {
+        let provider = self.dictationProvider
+        let outputTokenLimit = try provider.dictationOutputTokenLimit(for: inputText, contextTokenLimit: runtime.contextTokenLimit)
+        let token = try MeetingModelResidencyCoordinator.shared.beginOperation(owner: "fluid", modelID: runtime.model)
+        defer { MeetingModelResidencyCoordinator.shared.endOperation(token) }
+        return try await Self.runTrackedDictation(
+            provider: provider,
+            inputText: inputText,
+            runtime: runtime,
+            context: context,
+            maxOutputTokens: outputTokenLimit,
+            streamHandler: streamHandler
+        )
+    }
+
+    @concurrent
+    private static func runTrackedDictation(
+        provider: any PrivateAIIntegrationProviding,
+        inputText: String,
+        runtime: RuntimeConfiguration,
+        context: AppContext,
+        maxOutputTokens: Int,
+        streamHandler: PrivateAIStreamHandler?
+    ) async throws -> EnhancementResult {
+        try await DictationGPUCoordinator.shared.withExclusiveFinalLLM {
+            try await self.idleUnloader.tracking {
+                try await provider.enhanceDictation(
+                    inputText,
+                    runtime: runtime,
+                    context: context,
+                    maxOutputTokens: maxOutputTokens,
+                    streamHandler: streamHandler
+                )
+            }
         }
     }
 

@@ -30,10 +30,18 @@ struct MeetingLocationSettingsContent: View {
     }
 
     private var toggle: some View {
-        Toggle(AppLocalization.text("Use location for meeting addresses"), isOn: Binding(
+        Toggle(isOn: Binding(
             get: { settings.meetingLocationEnabled },
             set: { location.setEnabled($0) }
-        ))
+        )) {
+            Text(AppLocalization.text("Use location for meeting addresses"))
+                #if os(macOS)
+                // The switch stands at the row's end, like those of the settings around it.
+                .fluidText(.rowTitle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                #endif
+        }
+        .fluidSwitch()
         .accessibilityIdentifier("meetingLocation.enabled")
     }
 

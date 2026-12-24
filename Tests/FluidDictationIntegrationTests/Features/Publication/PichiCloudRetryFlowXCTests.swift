@@ -248,6 +248,17 @@ struct CloudRetryFlow {
         return flow
     }
 
+    /// The same service over an account of the test's own, which nobody has signed in to yet. It is made here because the
+    /// compiler refuses the HTTP double when another file is the first to make one.
+    static func idle(root: URL, previous: PrivateProfileSnapshot, profiles: PrivateProfileService,
+                     account: AccountSessionService) async throws -> CloudRetryFlow {
+        let meetings = PrivateProfileMeetingStore()
+        let http = CloudRetryFlowHTTP()
+        let service = PichiCloudPublicationService(account: account, meetings: meetings, profiles: profiles, http: http)
+        try await service.install()
+        return CloudRetryFlow(root: root, previous: previous, profiles: profiles, account: account, meetings: meetings, http: http, service: service)
+    }
+
     /// A completed capture admitted for cloud sync, whose upload the server answers with 503.
     func failedDelivery(retryAfter: String) async throws -> MeetingSessionID {
         await self.http.answerNext(retryAfter: retryAfter)

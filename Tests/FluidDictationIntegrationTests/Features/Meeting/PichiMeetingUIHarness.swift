@@ -31,8 +31,11 @@ final class PichiMeetingUIHost {
     private var isPointerInside = false
 
     init(_ content: some View, size: NSSize, dark: Bool = false) {
+        // A page takes the interface language from the window it is in. Without one it speaks the language this
+        // process was started in, and that is the language the last run on this Mac left in the settings.
         let view = HostingView(rootView: AnyView(content
                 .frame(width: size.width, height: size.height)
+                .environment(\.locale, AppLocalization.locale)
                 .appTheme(dark ? .dark : .light)))
         view.frame = NSRect(origin: .zero, size: size)
         let window = Window(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: size),
@@ -53,10 +56,22 @@ final class PichiMeetingUIHost {
         self.window.close()
     }
 
+    /// Lays out and draws for the whole timeout, letting tasks and animations run.
+    func settle(timeout: TimeInterval = 1) async {
+        _ = await self.settle(atMost: timeout) { false }
+    }
+
     /// Lays out and draws until `condition` holds or the timeout passes, letting tasks and animations run.
+    /// Below a second the timeout checks that something stays away, and is kept. From a second on it only ends a
+    /// hang, and the shared CI machine gets more of it: it can stand still longer than two or three seconds.
     @discardableResult
-    func settle(timeout: TimeInterval = 1, until condition: () -> Bool = { false }) async -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
+    func settle(timeout: TimeInterval = 1, until condition: () -> Bool) async -> Bool {
+        await self.settle(atMost: timeout < 1 ? timeout : max(timeout, 30), until: condition)
+    }
+
+    /// The same with exactly this limit, for a question whose answer may also be no.
+    func settle(atMost limit: TimeInterval, until condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(limit)
         repeat {
             self.view.layoutSubtreeIfNeeded()
             self.view.displayIfNeeded()
@@ -354,15 +369,25 @@ final class PichiMeetingUIHost {
         return NSPoint(x: frame.midX, y: frame.midY)
     }
 
+    /// The window centers of the controls with this name. SwiftUI draws most buttons and menus itself, so there is
+    /// no native view to find; an assistive app finds them by name. Needs `PichiHostedAccessibility.turnOn(for:)`.
+    func centers(ofControlsLabelled label: String) -> [NSPoint] {
+        AccessibilityTree.elements(labelled: label, under: self.view).map { control in
+            let frame = self.window.convertFromScreen(AccessibilityTree.frame(of: control))
+            return NSPoint(x: frame.midX, y: frame.midY)
+        }
+    }
+
     /// Clicks the control at this window point as a user does to open its menu. While the menu tracks, its
     /// items go to `choose` and the item it picks is performed; then the menu closes. SwiftUI builds the
     /// items of its pop-up buttons only while they open, and draws some menus without a pop-up button, so
     /// this is the one way to read and pick them. Returns the visible item titles, or nil if no menu opened.
     /// A menu that stays open past `timeout` is closed, and Escape is sent, so a failed test cannot hang.
-    /// A right click, or a click with Control, opens a context menu.
+    /// `sheet` is the window of the control when it is not the page's own. A right click, or a click with Control, opens a context menu.
     @discardableResult
-    func chooseFromMenu(at point: NSPoint, rightClick: Bool = false, modifiers: NSEvent.ModifierFlags = [], timeout: TimeInterval = 3,
+    func chooseFromMenu(at point: NSPoint, in sheet: NSWindow? = nil, rightClick: Bool = false, modifiers: NSEvent.ModifierFlags = [], timeout: TimeInterval = 3,
                         choose: @escaping @MainActor ([NSMenuItem]) -> Int? = { _ in nil }) -> [String]? {
+        let window = sheet ?? self.window
         final class Tracking {
             var menu: NSMenu?
             var titles: [String]?
@@ -403,18 +428,21 @@ final class PichiMeetingUIHost {
             watchdog.invalidate()
             NotificationCenter.default.removeObserver(observer)
         }
+        // A pop-up button's own tracking ends the click; a menu that SwiftUI draws still waits for the release,
+        // and without it the next menu of the window does not open.
+        let endsItsClick = (sheet == nil ? self.hitView(at: point) : window.contentView?.hitTest(point)).map(Self.isInsidePopUp) ?? false
         let timestamp = ProcessInfo.processInfo.systemUptime
         let press: [NSEvent.EventType] = rightClick ? [.rightMouseDown, .rightMouseUp] : [.leftMouseDown, .leftMouseUp]
         for (offset, type) in press.enumerated() {
             self.eventNumber += 1
             guard let event = NSEvent.mouseEvent(
                 with: type, location: point, modifierFlags: modifiers, timestamp: timestamp + Double(offset) * 0.05,
-                windowNumber: self.window.windowNumber, context: nil, eventNumber: self.eventNumber,
+                windowNumber: window.windowNumber, context: nil, eventNumber: self.eventNumber,
                 clickCount: 1, pressure: offset == 0 ? 1 : 0
             ) else { return nil }
-            self.window.sendEvent(event)
+            window.sendEvent(event)
             for _ in 0..<5 { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
-            if tracking.titles != nil { break }
+            if tracking.titles != nil, endsItsClick { break }
         }
         return tracking.titles
     }
@@ -832,6 +860,7 @@ final class PichiMeetingUIStubArbiter: MeetingAudioActivityArbitrating {
 final class PichiMeetingUIFakeCalendar: MeetingCalendarProviding, @unchecked Sendable {
     var currentAccess: MeetingCalendarAccess
     var fixedEvents: [MeetingCalendarEvent]
+    var fixedCalendars: [MeetingCalendarSource] = []
     private(set) var accessRequests = 0
 
     init(access: MeetingCalendarAccess, events: [MeetingCalendarEvent] = []) {
@@ -846,7 +875,7 @@ final class PichiMeetingUIFakeCalendar: MeetingCalendarProviding, @unchecked Sen
         return self.currentAccess == .granted
     }
 
-    func calendars() -> [MeetingCalendarSource] { [] }
+    func calendars() -> [MeetingCalendarSource] { self.fixedCalendars }
 
     func events(from start: Date, to end: Date, excludingCalendarIDs: Set<String>) -> [MeetingCalendarEvent] {
         self.fixedEvents
@@ -872,9 +901,12 @@ enum PichiMeetingEnglishSpeechSettings {
 @MainActor
 enum PichiMeetingUICoordinators {
     /// A coordinator over a temporary store whose capture, processing and calendar are doubles.
+    /// Meetings are never named by the Mac's own model here; a test that names them passes its own generator.
     static func make(store: MeetingSessionStore, capture: PichiMeetingUIStubCapture = PichiMeetingUIStubCapture(),
                      processing: PichiMeetingUIStubProcessing? = nil,
-                     calendar: PichiMeetingUIFakeCalendar? = nil) throws -> MeetingSessionCoordinator {
+                     calendar: PichiMeetingUIFakeCalendar? = nil,
+                     titleGenerator: @escaping MeetingTitleGenerator = { _ in throw MeetingTitleGeneration.Failure.unavailable }
+    ) throws -> MeetingSessionCoordinator {
         let calendarEnabled = calendar != nil
         return MeetingSessionCoordinator(
             store: store, capture: capture, processing: processing ?? PichiMeetingUIStubProcessing(), audioArbiter: PichiMeetingUIStubArbiter(),
@@ -884,7 +916,8 @@ enum PichiMeetingUICoordinators {
             calendarProvider: calendar ?? PichiMeetingUIFakeCalendar(access: .denied),
             isCalendarEnabled: { calendarEnabled },
             readCallLink: { _ in nil },
-            calendarRetryDelays: []
+            calendarRetryDelays: [],
+            titleGenerator: titleGenerator
         )
     }
 

@@ -5,9 +5,9 @@
    "layer": "L1-visual",
    "reason": "Supply an external output directory for the native search sidebar proof"
   },
-  "FluidDictationIntegrationTests/ClockDomainProbeTests/testScreenCaptureAudioClockAgainstMachHostTime()": {
-   "layer": "L4-hardware-or-manual",
-   "reason": "FLUIDVOICE_CLOCK_PROBE not set"
+  "FluidDictationIntegrationTests/CleanupModesTests/testEmailComesWithTheLatestSplashAndRippleReleases()": {
+   "layer": "disabled-downstream",
+   "reason": "Needs the parent's Fluid Intelligence models. Pichi registers S1 Mini at that boundary and has none of them."
   },
   "FluidDictationIntegrationTests/CustomDictionaryManualEntryTests/testEdgeMatchingRealAudioReplay()": {
    "layer": "diagnostic-tool",
@@ -69,10 +69,6 @@
    "layer": "manual-private-data",
    "reason": "Set FLUIDVOICE_MEETING_MANIFEST_SESSION for read-only real-recording validation."
   },
-  "FluidDictationIntegrationTests/MeetingAudioComparisonProbeTests/testOptInReplaySavedMicrophoneThroughAECAndFallback()": {
-   "layer": "diagnostic-tool",
-   "reason": "Set saved PCM input/output paths for a local diagnostic replay."
-  },
   "FluidDictationIntegrationTests/MeetingAutoDetectorTests/testLiveAudioProcessOwnershipProbe()": {
    "layer": "L4-hardware-or-manual",
    "reason": "Opt-in read-only live Core Audio ownership probe"
@@ -84,22 +80,6 @@
   "FluidDictationIntegrationTests/MeetingDesktopTranscriptParagraphTests/testNativeReadingPreviewForExplicitLongTranscript()": {
    "layer": "L1-visual",
    "reason": "Opt-in native transcript preview requires an explicit local fixture and output directory"
-  },
-  "FluidDictationIntegrationTests/MeetingExistingAudioReplayTests/testOptInRepeatedProductionMeetingsAndDictationMemory()": {
-   "layer": "diagnostic-tool",
-   "reason": "Set retained-meeting residency replay inputs to run the memory regression"
-  },
-  "FluidDictationIntegrationTests/MeetingExistingAudioReplayTests/testRetainedMeetingsReplayThroughCurrentPipeline()": {
-   "layer": "diagnostic-tool",
-   "reason": "No retained-meeting replay input was provided"
-  },
-  "FluidDictationIntegrationTests/MeetingFallbackEchoProbeTests/testNamedTurnsAgainstSignalScorer()": {
-   "layer": "L4-hardware-or-manual",
-   "reason": "probe env not set"
-  },
-  "FluidDictationIntegrationTests/MeetingFallbackEchoProbeTests/testWholeChunkFallbackVerdictOnRealSession()": {
-   "layer": "L4-hardware-or-manual",
-   "reason": "FLUIDVOICE_ECHO_PROBE not set"
   },
   "FluidDictationIntegrationTests/MeetingLiveCaptionScalingTests/testMeasureLiveCaptionViewCostForWordSizedTranscripts()": {
    "layer": "diagnostic-tool",
@@ -120,10 +100,6 @@
   "FluidDictationIntegrationTests/MeetingLiveReplayTests/testReplayRealMeetingThroughLiveCoordinator()": {
    "layer": "diagnostic-tool",
    "reason": "Set FLUIDVOICE_LIVE_REPLAY=1 to run the live-transcription replay harness."
-  },
-  "FluidDictationIntegrationTests/MeetingLiveSilenceEndpointTests/testEndpointerFiresOnSustainedDigitalSilence()": {
-   "layer": "L3-real-model",
-   "reason": "FLUIDVOICE_SILENCE_EOU not set"
   },
   "FluidDictationIntegrationTests/MeetingMicrophoneCaptureTests/testPhase1HardwareGate()": {
    "layer": "L4-hardware-or-manual",
@@ -181,10 +157,6 @@
    "layer": "L1-visual",
    "reason": "Opt-in transcript editor visual check"
   },
-  "FluidDictationIntegrationTests/MeetingSCKPairedHardwareTests/testSelectedApplicationPairedSCKMetadataOnly()": {
-   "layer": "L4-hardware-or-manual",
-   "reason": "Set FLUIDVOICE_C2_DIAGNOSTICS=1, FLUIDVOICE_C2_HARDWARE=1, and FLUIDVOICE_C2_TARGET_BUNDLE_ID to run the one-shot C2 probe."
-  },
   "FluidDictationIntegrationTests/MeetingSpeakerVoiceMatcherTests/testLocalVoiceEncoderOnOptInAudio()": {
    "layer": "L3-real-model",
    "reason": "Set FLUIDVOICE_VOICE_MATCH_AUDIO to a local 24-second 16 kHz mono WAV."
@@ -212,10 +184,6 @@
   "FluidDictationIntegrationTests/MeetingSystemAudioContinuityHardwareTests/testSystemAudioSurvivesExternalBrowserRestartWhenEnabled()": {
    "layer": "L4-hardware-or-manual",
    "reason": "Set PICHI_SYSTEM_CAPTURE_CONSENT=1 and explicit private ROOT/RUN_ID."
-  },
-  "FluidDictationIntegrationTests/MeetingTimelineDriftProbeTests/testCrossPathClockDrift()": {
-   "layer": "L4-hardware-or-manual",
-   "reason": "FLUIDVOICE_DRIFT_PROBE not set"
   },
   "FluidDictationIntegrationTests/MeetingTranscriptAssemblerTests/testOptInSavedMeetingReadingCoverage()": {
    "layer": "manual-private-data",
@@ -253,13 +221,13 @@
    "layer": "L3-real-model",
    "reason": "Explicitly stage the approved Tiny groundtruth fixtures"
   },
+  "FluidDictationIntegrationTests/ModelPickerTests/testOnlySplash12CarriesTheNewLabelInTheCleanupCatalog()": {
+   "layer": "disabled-downstream",
+   "reason": "Needs the parent's Fluid Intelligence models. Pichi registers S1 Mini at that boundary and has none of them."
+  },
   "FluidDictationIntegrationTests/OverlayCaptionPresentationTests/testProcessingShimmerStopsAcrossEveryBottomSize()": {
    "layer": "L1-visual",
    "reason": "The overlay never reached the screen, so its animation stayed unverified"
-  },
-  "FluidDictationIntegrationTests/ParakeetCompactModelDemoTests/testOptInNativeOnboardingAndSettingsReview()": {
-   "layer": "L3-real-model",
-   "reason": "Explicitly enable the native model review with an English test WAV"
   },
   "FluidDictationIntegrationTests/ParakeetCompactModelSmokeTests/testHostedCompactModelsDownloadLoadTranscribeAndExtractDictionaryFrames()": {
    "layer": "L3-real-model",
@@ -268,6 +236,10 @@
   "FluidDictationIntegrationTests/ParakeetCompactModelSmokeTests/testHostedOldWeightsStayUsableUntilExplicitValidatedUpdate()": {
    "layer": "L3-real-model",
    "reason": "Explicitly enable hosted compact model runtime checks"
+  },
+  "FluidDictationIntegrationTests/PasteReadReceiptTests/testTimeoutRetainsTextAndReleasesQueue()": {
+   "layer": "disabled-downstream",
+   "reason": "Pichi keeps an unread dictation as a temporary private pasteboard item and restores the original before the next delivery; Tests/PrivatePasteRecoveryTests.swift checks that."
   },
   "FluidDictationIntegrationTests/PichiGigaAMIntegrationTests/testRealLocalAudioThroughProviderFilesAndAPIWhenEnabled()": {
    "layer": "L3-real-model",
@@ -428,18 +400,6 @@
   "FluidDictationIntegrationTests/UpdateInstallationPipelineTests/testUnapprovedBuildCannotReplaceOriginalOrCreateBackup()": {
    "layer": "L4-signed-release",
    "reason": "A signing identity from an approved team is required for signed pipeline fixtures; a machine without the team certificate, such as a CI runner, skips it."
-  },
-  "FluidDictationIntegrationTests/VoiceProcessingAsrQualityTests/testVpioEffectOnOwnVoiceTranscription()": {
-   "layer": "L3-real-model",
-   "reason": "FLUIDVOICE_ASR_AB not set"
-  },
-  "FluidDictationIntegrationTests/VoiceProcessingDuckingProbeTests/testVoiceProcessingDuckingEffectOnScreenCaptureAudio()": {
-   "layer": "L4-hardware-or-manual",
-   "reason": "FLUIDVOICE_VPIO_PROBE not set"
-  },
-  "FluidDictationIntegrationTests/VoiceProcessingSpeechDuckingTests/testDuckingAgainstSpeechAndClockDrift()": {
-   "layer": "L4-hardware-or-manual",
-   "reason": "FLUIDVOICE_VPIO_SPEECH not set"
   },
   "FluidDictationIntegrationTests/WhisperLanguageSelectionTests/testQwenTranscribesFixtureFromExistingModelAndPreservesWhisperCache()": {
    "layer": "L3-real-model",

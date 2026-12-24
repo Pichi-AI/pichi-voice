@@ -520,6 +520,7 @@ final class ASRService: ObservableObject {
 
     @Published var isRunning: Bool = false {
         didSet {
+            SecureInputMonitor.shared.setRecording(self.isRunning)
             if !self.isRunning {
                 self.dictationMuteGeneration &+= 1
                 self.clearDictationMuteIndicator()
@@ -551,6 +552,9 @@ final class ASRService: ObservableObject {
 
     @Published var finalText: String = ""
     @Published var partialTranscription: String = ""
+    /// When the audio behind the latest live preview was taken (system uptime). A preview is
+    /// published after decoding, so it can arrive later than speech it doesn't contain yet.
+    private(set) var partialTranscriptionCapturedAt: TimeInterval = 0
     @Published var wordBoostStatusText: String = "Word boost: off"
     @Published var micStatus: AVAuthorizationStatus = .notDetermined
     @Published var isAsrReady: Bool = false
@@ -562,7 +566,14 @@ final class ASRService: ObservableObject {
     @Published private(set) var isCancellingModelPreparation: Bool = false
     @Published var modelsExistOnDisk: Bool = false
     @Published var downloadProgress: Double? = nil
-    @Published var modelPreparationPhase: ModelPreparationPhase? = nil
+    @Published var modelPreparationPhase: ModelPreparationPhase? = nil {
+        // A percent belongs to the step it was reported in; a new step starts without one.
+        didSet { if self.modelPreparationPhase != oldValue { self.setupProgress = nil } }
+    }
+
+    /// How far the set-up after a download has got, from 0 to 1, when the provider reports it. Only meaningful while
+    /// `modelPreparationPhase` is `.optimizing` or `.loading`.
+    @Published private(set) var setupProgress: Double? = nil
     @Published var downloadingModelId: String? = nil // Tracks which model is currently being downloaded
     @Published private(set) var isCancellingModelDownload: Bool = false
     @Published private(set) var isDictionaryTrainingCaptureActive: Bool = false
@@ -970,6 +981,7 @@ final class ASRService: ObservableObject {
     /// Call before releasing the matching exclusive activity lease.
     func endAdmittedTranscription(lease: ASRActivityLease) async {
         guard let admission = self.admittedTranscription, admission.lease == lease else { return }
+        await admission.provider.cancelStreamingSession()
         await admission.provider.endAdmittedTranscription(leaseID: lease.id)
         guard self.admittedTranscription?.lease == lease else { return }
         self.admittedTranscription = nil
@@ -1244,6 +1256,7 @@ final class ASRService: ObservableObject {
     private var fluidAudioProvider: FluidAudioProvider?
     private var parakeetRealtimeProvider: ParakeetRealtimeProvider?
     private var externalCoreMLProvider: ExternalCoreMLTranscriptionProvider?
+    private var cohereV2Providers: [SettingsStore.SpeechModel: CohereV2Provider] = [:]
     private var nemotronProviders: [NemotronProvider.Mode: NemotronProvider] = [:]
     private var gigaamProvider: PichiGigaAMProvider?
     private var whisperProvider: WhisperProvider?
@@ -1279,6 +1292,12 @@ final class ASRService: ObservableObject {
 
     var hasActiveModelDownload: Bool {
         self.modelDownloadTask != nil
+    }
+
+    /// A launch-time engine switch must not compete with the current provider's initial load.
+    func waitForCurrentModelPreparation() async throws {
+        try await self.ensureReadyTask?.value
+        try Task.checkCancellation()
     }
 
     func cancelModelPreparation() {
@@ -1358,6 +1377,7 @@ final class ASRService: ObservableObject {
         self.fluidAudioProvider = nil
         self.parakeetRealtimeProvider = nil
         self.externalCoreMLProvider = nil
+        self.cohereV2Providers.removeAll()
         self.nemotronProviders.removeAll()
         self.gigaamProvider = nil
         self.whisperProvider = nil
@@ -1399,6 +1419,8 @@ final class ASRService: ObservableObject {
             return self.getParakeetRealtimeProvider()
         case .cohereTranscribeSixBit:
             return self.getExternalCoreMLProvider()
+        case .cohereV2, .cohereV2Nano:
+            return self.getCohereV2Provider(for: model)
         case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
             return self.getNemotronProvider(mode: model.nemotronProviderMode)
         case .qwen3Asr:
@@ -1448,6 +1470,16 @@ final class ASRService: ObservableObject {
         let provider = ExternalCoreMLTranscriptionProvider(modelOverride: SettingsStore.shared.selectedSpeechModel)
         self.externalCoreMLProvider = provider
         DebugLogger.shared.info("ASRService: Created external CoreML provider", source: "ASRService")
+        return provider
+    }
+
+    private func getCohereV2Provider(for model: SettingsStore.SpeechModel) -> CohereV2Provider {
+        if let existing = self.cohereV2Providers[model] {
+            return existing
+        }
+        let provider = CohereV2Provider(model: model)
+        self.cohereV2Providers[model] = provider
+        DebugLogger.shared.info("ASRService: Created \(provider.name) provider", source: "ASRService")
         return provider
     }
 
@@ -1555,6 +1587,8 @@ final class ASRService: ObservableObject {
             return ParakeetRealtimeProvider()
         case .cohereTranscribeSixBit:
             return ExternalCoreMLTranscriptionProvider(modelOverride: model)
+        case .cohereV2, .cohereV2Nano:
+            return CohereV2Provider(model: model)
         case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
             return NemotronProvider(mode: model.nemotronProviderMode)
         case .qwen3Asr:
@@ -1574,6 +1608,7 @@ final class ASRService: ObservableObject {
         _ model: SettingsStore.SpeechModel,
         source: AnalyticsModelDownloadSource = .settings,
         updateWeights: Bool = false,
+        fastModeSetup: CohereV2SpeechModelCatalog.FastModeSetup? = nil,
         progressHandler: ((Double) -> Void)?
     ) async throws {
         try Task.checkCancellation()
@@ -1613,7 +1648,15 @@ final class ASRService: ObservableObject {
         }
 
         let operationID = UUID()
-        let provider = self.getProvider(for: model, updateWeights: updateWeights)
+        let provider: TranscriptionProvider
+        if let fastModeSetup {
+            guard model.isCohereV2Model, !self.isRunningOrStarting, self.activeExclusiveActivity == nil else {
+                throw ASRActivityError.activityInProgress(self.activeExclusiveActivity ?? .modelMaintenance)
+            }
+            provider = CohereV2Provider(model: model, fastModeSetup: fastModeSetup)
+        } else {
+            provider = self.getProvider(for: model, updateWeights: updateWeights)
+        }
         self.modelDownloadOperationID = operationID
         self.downloadingModelId = model.id
         self.downloadProgress = nil
@@ -1850,6 +1893,8 @@ final class ASRService: ObservableObject {
         self.parakeetRealtimeProvider = nil
         self.externalCoreMLProvider = nil
         self.gigaamProvider = nil
+        self.cohereV2Providers.removeAll()
+        self.nemotronProviders.removeAll()
         self.whisperProvider = nil
         self.appleSpeechProvider = nil
         self._appleSpeechAnalyzerProvider = nil
@@ -2400,6 +2445,11 @@ final class ASRService: ObservableObject {
     }
     #endif
 
+    /// Whether the active ASR provider runs heavy GPU/Metal work during transcription.
+    var usesGPUDuringTranscription: Bool {
+        self.transcriptionProvider.usesGPUDuringTranscription
+    }
+
     /// Thread-safe buffer to prevent "Array mutation while enumerating" and memory corruption crashes
     /// during long sessions where reallocation occurs frequently.
     private let audioBuffer = ThreadSafeAudioBuffer()
@@ -2428,6 +2478,7 @@ final class ASRService: ObservableObject {
     private var resetProviderAfterStreamingRecovery = false
     private var streamingHealthCheckCount: Int = 0
     private var streamingHealthLastBufferCount: Int = 0
+    private var streamingLastObservedBufferCount: Int = 0
     private var lastProcessedSampleCount: Int = 0
     private var isProcessingChunk: Bool = false
     private var skipNextChunk: Bool = false
@@ -2631,12 +2682,22 @@ final class ASRService: ObservableObject {
     }
 
     private var streamingChunkDurationSeconds: Double {
+        #if arch(arm64)
+        if let cohere = self.transcriptionProvider as? CohereV2Provider {
+            return cohere.streamingPreviewIntervalSeconds
+        }
+        #endif
         let selectedModel = self.selectedTranscriptionModel
         return selectedModel.streamingPreviewIntervalSeconds
     }
 
     private var minimumStreamingPreviewSamples: Int {
-        Int(self.selectedTranscriptionModel.minimumStreamingPreviewSeconds * 16_000)
+        #if arch(arm64)
+        if let cohere = self.transcriptionProvider as? CohereV2Provider {
+            return Int(cohere.minimumStreamingPreviewSeconds * 16_000)
+        }
+        #endif
+        return Int(self.selectedTranscriptionModel.minimumStreamingPreviewSeconds * 16_000)
     }
 
     /// Handles AVAudioEngine tap processing off the @MainActor to avoid touching main-actor state
@@ -3035,7 +3096,8 @@ final class ASRService: ObservableObject {
         else {
             return
         }
-        self.modelsExistOnDisk = exists
+        // Pichi: Home asks on every visit, and the same answer again would redraw every page that follows this service.
+        if self.modelsExistOnDisk != exists { self.modelsExistOnDisk = exists }
         DebugLogger.shared.debug("Models exist on disk: \(self.modelsExistOnDisk)", source: "ASRService")
     }
 
@@ -3437,6 +3499,7 @@ final class ASRService: ObservableObject {
         self.streamingWorkState.beginSession(self.benchmarkSessionID)
         self.streamingHealthCheckCount = 0
         self.streamingHealthLastBufferCount = 0
+        self.streamingLastObservedBufferCount = 0
         self.silentPCMRecoveryWatchdog = AudioCaptureIdlePolicy.SilentPCMRecoveryWatchdog()
         let captureSessionID = self.benchmarkSessionID
         // Start media work alongside microphone startup; never await it on the
@@ -4911,10 +4974,6 @@ final class ASRService: ObservableObject {
         )
     }
 
-    func markMeetingSummaryPhase() throws {
-        try self.meetingModelResidency.markSummary()
-    }
-
     var idleModelResidency: MeetingModelResidencyCoordinator? {
         self.meetingModelResidency
     }
@@ -5020,6 +5079,7 @@ final class ASRService: ObservableObject {
         self.fluidAudioProvider = nil
         self.parakeetRealtimeProvider = nil
         self.externalCoreMLProvider = nil
+        self.cohereV2Providers.removeAll()
         self.nemotronProviders.removeAll()
         self.gigaamProvider = nil
         self.whisperProvider = nil
@@ -5244,6 +5304,9 @@ final class ASRService: ObservableObject {
         }
 
         // NOW it's safe to clear the buffer
+        if #available(macOS 15.0, *), let cohereV2 = self.transcriptionProvider as? CohereV2Provider {
+            await cohereV2.cancelStreamingSession()
+        }
         self.audioBuffer.clear()
         self.streamingWorkState.endSession(stoppingSessionID)
         self.recordingBufferHandoffGate.complete(bufferHandoffToken)
@@ -7616,6 +7679,9 @@ final class ASRService: ObservableObject {
         }
 
         self.modelPreparationPhase = progress.phase
+        if progress.phase == .optimizing || progress.phase == .loading {
+            self.setupProgress = progress.fractionCompleted
+        }
     }
 
     private struct ModelDownloadAnalyticsState {
@@ -7682,6 +7748,9 @@ final class ASRService: ObservableObject {
             if let compact = provider as? FluidAudioProvider, compact.preservesInstalledCompactWeights {
                 // Repairing by deletion could silently upgrade an installed older
                 // checkpoint. Explicit Update/Delete owns that choice instead.
+                throw error
+            }
+            if #available(macOS 15.0, *), let cohereV2 = provider as? CohereV2Provider, cohereV2.preservesInstalledWeights {
                 throw error
             }
             firstError = error
@@ -7791,7 +7860,7 @@ final class ASRService: ObservableObject {
                 NSLocalizedDescriptionKey: "Another model operation is already in progress. Try deleting again when it finishes.",
             ])
         }
-        guard !model.usesAppleLogo, model != .qwen3Asr else {
+        guard model.canRemoveDownloadedFiles else {
             throw NSError(domain: "ASRService", code: -2003, userInfo: [
                 NSLocalizedDescriptionKey: AppBrand.text("This model cannot be deleted from FluidVoice."),
             ])
@@ -7829,6 +7898,9 @@ final class ASRService: ObservableObject {
         if model == .nemotronOffline || model == .nemotronStreaming || model == .nemotronStreaming320,
            let cached = self.nemotronProviders[model.nemotronProviderMode]
         {
+            return cached
+        }
+        if model.isCohereV2Model, let cached = self.cohereV2Providers[model] {
             return cached
         }
         return self.getProvider(for: model)
@@ -7908,13 +7980,35 @@ final class ASRService: ObservableObject {
             self.streamingHealthCheckCount = 0
         }
 
-        let interval = UInt64(self.streamingChunkDurationSeconds * 1_000_000_000)
-        let delay = StreamingTaskLifecycle.nextPreviewDelay(
-            interval: interval,
-            origin: self.transcriptionProvider.usesFixedPreviewCadence ? self.streamingClockOrigin : nil,
-            now: DispatchTime.now().uptimeNanoseconds
+        let observedBufferCount = self.audioBuffer.count
+        let bufferAdvanced = observedBufferCount > self.streamingLastObservedBufferCount
+        self.streamingLastObservedBufferCount = observedBufferCount
+
+        let delay: UInt64
+        if !self.isDictationMuted,
+           bufferAdvanced,
+           self.lastProcessedSampleCount == 0,
+           observedBufferCount < self.minimumStreamingPreviewSamples
+        {
+            // While waiting for the very first minimum preview prefix, wake right after
+            // the remaining samples arrive instead of sleeping a full extra interval.
+            let missingSamples = max(0, self.minimumStreamingPreviewSamples - observedBufferCount)
+            let remainingSeconds = Double(missingSamples) / 16_000.0 + 0.02
+            let delaySeconds = min(self.streamingChunkDurationSeconds, max(0.05, remainingSeconds))
+            delay = UInt64(delaySeconds * 1_000_000_000)
+        } else {
+            // Pichi: a provider with a fixed cadence keeps its previews on the clock of the recording.
+            delay = StreamingTaskLifecycle.nextPreviewDelay(
+                interval: UInt64(self.streamingChunkDurationSeconds * 1_000_000_000),
+                origin: self.transcriptionProvider.usesFixedPreviewCadence ? self.streamingClockOrigin : nil,
+                now: DispatchTime.now().uptimeNanoseconds
+            )
+        }
+
+        self.scheduleNextStreamingChunk(
+            sessionID: sessionID,
+            delayNanoseconds: delay
         )
-        self.scheduleNextStreamingChunk(sessionID: sessionID, delayNanoseconds: delay)
     }
 
     private func processStreamingChunk(sessionID: Int, operationID: UUID) async {
@@ -7960,6 +8054,7 @@ final class ASRService: ObservableObject {
 
         // Thread-safe count check
         let currentSampleCount = self.audioBuffer.count
+        let capturedAt = ProcessInfo.processInfo.systemUptime
         // Most ASR models require at least 1 second of 16kHz audio (16,000 samples) to transcribe
         let minSamples = self.minimumStreamingPreviewSamples
         guard currentSampleCount >= minSamples else {
@@ -7974,16 +8069,12 @@ final class ASRService: ObservableObject {
             return
         }
 
-        // An admitted incremental session can consume only newly captured PCM.
-        // Other providers and the first incremental preview still receive the full prefix.
-        #if arch(arm64)
-        let incrementalProvider = self.transcriptionProvider as? any IncrementalDictationPreviewProviding
+        // Once an incremental provider has an active session, copy only newly captured PCM.
+        // Other providers and the first preview still receive the full prefix.
+        let incrementalProvider = self.transcriptionProvider as? IncrementalStreamingPreviewProvider
         let incrementalDeltaStart = incrementalProvider?.incrementalPreviewDeltaStart(
             totalSampleCount: currentSampleCount
         )
-        #else
-        let incrementalDeltaStart: Int? = nil
-        #endif
         let chunk: [Float]
         if let incrementalDeltaStart {
             chunk = self.audioBuffer.getRange(
@@ -8017,7 +8108,6 @@ final class ASRService: ObservableObject {
         do {
             DebugLogger.shared.debug("Streaming chunk starting transcription (samples: \(currentSampleCount), input: \(chunk.count)) using \(self.transcriptionProvider.name)", source: "ASRService")
             let result: ASRTranscriptionResult
-            #if arch(arm64)
             if incrementalDeltaStart != nil, let incrementalProvider {
                 do {
                     result = try await self.transcriptionExecutor.run {
@@ -8068,17 +8158,6 @@ final class ASRService: ObservableObject {
                     return result
                 }
             }
-            #else
-            result = try await self.transcriptionExecutor.run { [provider = self.transcriptionProvider] in
-                let result = try await provider.transcribeStreaming(chunk)
-                logStreamingProviderOperationReturn(
-                    sessionID: sessionID,
-                    operationID: operationID,
-                    route: "full_prefix"
-                )
-                return result
-            }
-            #endif
 
             let canPublishPreview = self.streamingWorkState.canPublishPreview(
                 sessionID: sessionID,
@@ -8121,6 +8200,7 @@ final class ASRService: ObservableObject {
             if !newText.isEmpty {
                 // Smart diff: only show truly new words
                 let updatedText = self.smartDiffUpdate(previous: self.previousFullTranscription, current: newText)
+                self.partialTranscriptionCapturedAt = capturedAt
                 self.partialTranscription = updatedText
                 self.previousFullTranscription = newText
 
@@ -8227,6 +8307,7 @@ final class ASRService: ObservableObject {
         tracksDictionaryCorrections: Bool = false,
         preserveTranscriptOnClipboard: Bool = false,
         requiredFocusTarget: TypingService.CapturedFocusTarget? = nil,
+        onBeforeDispatch: (@MainActor () -> Void)? = nil,
         isOutputValid: @escaping @MainActor () -> Bool = { true }
     ) async -> TextDeliveryResult {
         let requestedAt = ProcessInfo.processInfo.systemUptime
@@ -8245,6 +8326,7 @@ final class ASRService: ObservableObject {
             tracksDictionaryCorrections: tracksDictionaryCorrections,
             preserveTranscriptOnClipboard: preserveTranscriptOnClipboard,
             requiredFocusTarget: requiredFocusTarget,
+            onBeforeDispatch: onBeforeDispatch,
             isOutputValid: isOutputValid
         )
         let dispatchedAt = ProcessInfo.processInfo.systemUptime
@@ -8282,6 +8364,7 @@ final class ASRService: ObservableObject {
         postInsertionKey: SettingsStore.SpokenSendKey? = nil,
         beforePostInsertionAction: (@MainActor () async -> Void)? = nil,
         requiredFocusTarget: TypingService.CapturedFocusTarget? = nil,
+        rejectsSendAfterInputSince: TimeInterval? = nil,
         preserveTranscriptOnClipboard: Bool = false,
         isOutputValid: @escaping @MainActor () -> Bool = { true }
     ) async -> TypingService.DeliveryOutcome {
@@ -8303,6 +8386,7 @@ final class ASRService: ObservableObject {
                 postInsertionKey: postInsertionKey,
                 beforePostInsertionAction: beforePostInsertionAction,
                 requiredFocusTarget: requiredFocusTarget,
+                rejectsSendAfterInputSince: rejectsSendAfterInputSince,
                 preserveTranscriptOnClipboard: preserveTranscriptOnClipboard,
                 isOutputValid: isOutputValid
             ) { outcome in

@@ -24,8 +24,10 @@ final class MeetingWindowAfterStopTests: XCTestCase {
     /// The window after Stop no longer locks the title: the edit survives the pipeline's own
     /// writes and wins over automatic naming, which only replaces default titles.
     func testRenameDuringProcessingSurvivesCompletionAndAutomaticNaming() async throws {
-        // The control run proves this fixture is named automatically when nobody renames it.
-        for renames in [false, true] {
+        // The control run proves this fixture is named automatically when nobody renames it. Return in the untouched
+        // title field submits the default name as it is shown, which must change nothing either.
+        enum Edit: CaseIterable { case none, untouched, typed }
+        for edit in Edit.allCases {
             let dir = self.makeTempDirectory()
             defer { try? FileManager.default.removeItem(at: dir) }
             let store = MeetingSessionStore(rootDirectory: dir)
@@ -45,7 +47,15 @@ final class MeetingWindowAfterStopTests: XCTestCase {
             XCTAssertFalse(coordinator.isQuiescent)
             XCTAssertTrue(coordinator.canRenameSession(session.id), "Processing must not lock the title")
 
-            if renames {
+            switch edit {
+            case .none:
+                break
+            case .untouched:
+                let shown = try XCTUnwrap(coordinator.activeSession).displayTitle
+                let unchanged = try await coordinator.renameSession(sessionID: session.id, to: shown)
+                XCTAssertEqual(unchanged.defaultTitleBase, "Meeting", "The shown default name is not a typed one")
+                XCTAssertEqual(coordinator.activeSession?.defaultTitleBase, "Meeting")
+            case .typed:
                 let renamed = try await coordinator.renameSession(sessionID: session.id, to: "  Бюджет на квартал  ")
                 XCTAssertEqual(renamed.title, "Бюджет на квартал")
                 XCTAssertNil(renamed.defaultTitleBase)
@@ -60,13 +70,13 @@ final class MeetingWindowAfterStopTests: XCTestCase {
             let saved = try await store.load(id: session.id)
             XCTAssertEqual(saved?.state, .completed)
             XCTAssertEqual(saved?.transcriptSegments.map(\.text), [namedSegment.text])
-            if renames {
+            if edit == .typed {
                 XCTAssertEqual(completed.title, "Бюджет на квартал")
                 XCTAssertNil(completed.automaticTitle, "Automatic naming must keep a title the user chose")
                 XCTAssertEqual(saved?.title, "Бюджет на квартал")
                 XCTAssertNil(saved?.defaultTitleBase)
             } else {
-                XCTAssertNotNil(completed.automaticTitle, "Without a rename the fixture must be named automatically")
+                XCTAssertNotNil(completed.automaticTitle, "\(edit): without a typed name the meeting is named automatically")
                 XCTAssertNotEqual(saved?.title, session.title)
             }
         }
@@ -550,83 +560,6 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         })
         XCTAssertEqual(reports, Array(repeating: MeetingFailureOperation.save, count: refusals))
         XCTAssertFalse(lines.contains { $0.contains("Typed title") }, "Logs must not carry the title")
-    }
-
-    func testSummaryHoldsThePageOnlyWhileNoMeetingIsRecordedOrProcessed() {
-        let id = UUID()
-        let failure = MeetingSessionFailure(id: UUID(), occurredAt: Date(), domain: .processing, code: "MeetingProbe.1",
-                                            message: "Synthetic failure", recoverable: true)
-        let settled: [MeetingCoordinatorState] = [.idle, .completed(id), .interrupted(id), .failed(id, failure)]
-        let busy: [MeetingCoordinatorState] = [
-            .preparing(id), .recording(id), .recordingDegraded(id), .stopping(id), .processing(id, .transcribing),
-        ]
-        for state in settled {
-            XCTAssertTrue(MeetingTranscriptionView.isHeldBySummary(isSummaryRunning: true, state: state), "\(state)")
-        }
-        for state in busy {
-            XCTAssertFalse(MeetingTranscriptionView.isHeldBySummary(isSummaryRunning: true, state: state), "\(state)")
-        }
-        for state in settled + busy {
-            XCTAssertFalse(MeetingTranscriptionView.isHeldBySummary(isSummaryRunning: false, state: state), "\(state)")
-        }
-    }
-
-    /// A recording started during a summary takes the page through Stop and processing. Then the page
-    /// returns to the summarized meeting, whose title stays locked until the summary ends.
-    func testRecordingTakesThePageFromARunningSummaryAndGivesItBack() async throws {
-        let dir = self.makeTempDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = MeetingSessionStore(rootDirectory: dir)
-        let summarized = self.makeCorrectionSession(state: .completed).session
-        try await store.create(summarized)
-        let capture = StubCaptureController()
-        let microphone = self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])
-        capture.startResult = MeetingCaptureStartResult(tracks: [microphone], firstPresentationTime: nil)
-        let processing = GatedProcessingController()
-        processing.stageBeforeGate = .transcribing
-        let coordinator = self.makeCoordinator(store: store, capture: capture, processing: processing)
-        let summaries = MeetingSummaryActivityCoordinator()
-        let summary = try XCTUnwrap(summaries.lockSelection())
-
-        // Hosting the page would prepare speaker models, so these combine the same parts as its
-        // private isHeldBySummary, canvasState and rename check.
-        @MainActor func isHeld() -> Bool {
-            MeetingTranscriptionView.isHeldBySummary(isSummaryRunning: summaries.selectionLock != nil, state: coordinator.state)
-        }
-        @MainActor func page() -> String {
-            guard !isHeld() else { return "result of \(summarized.id)" }
-            let canvas = MeetingTranscriptionCanvasState.coordinatorCanvas(
-                state: coordinator.state, activeSession: coordinator.activeSession,
-                latestCompletedSession: coordinator.latestCompletedSession, trackHealth: coordinator.trackHealth,
-                liveTranscript: coordinator.liveTranscript, isStarting: false, isStopping: false
-            )
-            switch canvas {
-            case let .recording(session, _, _): return "recording of \(session.id)"
-            case let .processing(session, stage): return "processing of \(session.id), \(stage)"
-            case let .result(session): return "result of \(session.id)"
-            default: return "\(canvas)"
-            }
-        }
-        @MainActor func canRename(_ id: MeetingSessionID) -> Bool { !isHeld() && coordinator.canRenameSession(id) }
-
-        XCTAssertEqual(page(), "result of \(summarized.id)")
-        let recorded = try await coordinator.startRecording(configuration: self.makeRecordingConfiguration())
-        XCTAssertEqual(page(), "recording of \(recorded.id)")
-        try await self.waitUntil("The recorded meeting must keep its title editor") { canRename(recorded.id) }
-
-        capture.stopResult = MeetingCaptureStopResult(tracks: [microphone], stoppedAt: Date())
-        let stop = Task { try await coordinator.stopAndTranscribe() }
-        try await self.waitUntil("The page must show the transcription") { page() == "processing of \(recorded.id), transcribing" }
-        XCTAssertTrue(canRename(recorded.id))
-
-        processing.openGate()
-        _ = try await stop.value
-        XCTAssertEqual(page(), "result of \(summarized.id)")
-        try await self.waitUntil("Only the summary may still hold the title") { coordinator.canRenameSession(summarized.id) }
-        XCTAssertFalse(canRename(summarized.id), "The summary was given this title")
-        summaries.unlockSelection(summary)
-        XCTAssertTrue(canRename(summarized.id))
-        XCTAssertEqual(page(), "result of \(recorded.id)")
     }
 
     // MARK: - Background processing

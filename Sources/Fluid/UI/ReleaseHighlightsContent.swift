@@ -1,10 +1,15 @@
 import Foundation
 
+/// How much faster Cohere's Fast mode can be, for every text that names it.
+enum CohereFastModeCopy {
+    static let speedup = "5×"
+}
+
 /// The sheet reads the same Markdown shipped for this exact GitHub release.
 nonisolated struct ReleaseHighlightsContent {
     enum Destination { case history, meetings, meetingSettings, privacy, dictionary, agents }
     enum Preview { case updates, history, meeting, privacy, savedRecording, callDetection, meetingList, transcriptPages, browserCalls,
-                       meetingSearch, meetingNotes, calendarNames, wordPlayback, savedCorrection, agentAccess }
+                       meetingSearch, meetingNotes, calendarNames, wordPlayback, savedCorrection, agentAccess, newLook }
 
     struct Feature: Identifiable {
         let id: Int
@@ -109,6 +114,9 @@ nonisolated struct ReleaseHighlightsContent {
         case ("v0.8.0", 0): (.wordPlayback, "Transcript", "Open meetings", .meetings)
         case ("v0.8.0", 1): (.savedCorrection, "Dictionary", "Open Dictionary", .dictionary)
         case ("v0.8.0", 2): (.agentAccess, "AI Agents", "Open settings", .agents)
+        case ("v0.9.0", 0): (.newLook, "Appearance", "", nil)
+        case ("v0.9.0", 1): (.wordPlayback, "Transcript", "Open meetings", .meetings)
+        case ("v0.9.0", 2): (.agentAccess, "AI Agents", "Open settings", .agents)
         default: nil
         }
     }

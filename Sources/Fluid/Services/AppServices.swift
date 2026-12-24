@@ -67,10 +67,13 @@ final class AppServices: ObservableObject {
             }, didCommit: { [weak self] profile in
                 AnalyticsService.shared.recordInstallationMode(isGuest: profile.isGuest)
                 AnalyticsCrashReportSubscriber.shared.recordDeliveredAgain()
+                self?.openedHotkeyManager?.adoptProfile(SettingsStore.shared)
                 // prepare retired the previous profile's residency with its settings observation.
                 // The committed profile gets its own controller, as signalUIReady gives one at startup.
                 guard PrivateProfileStorage.acceptsNewWork else { return }
                 self?.refreshLocalAIResidency()
+                SettingsStore.placeDefaultCleanupTargets(in: profile)
+                YearReviewInvitation.shared.prepare(fresh: false)
             }, yieldOptionalWork: { [weak self] in
                 await self?._asr?.cancelLaunchModelLoadAndWait()
             }, endsWithProcess: true)
@@ -125,6 +128,7 @@ final class AppServices: ObservableObject {
                 }
                 guard !Task.isCancelled, !self.isTerminating else { return }
                 self.hasRestoredAccount = true
+                YearReviewInvitation.shared.prepare(fresh: YearReviewInvitation.isFirstLaunch)
                 self.accountValidationTask = Task { @MainActor in
                     if session.isAwaitingLegacyServerValidation { await session.restoreAfterConnectivity() }
                     guard !Task.isCancelled, !self.isTerminating else { return }
@@ -183,6 +187,28 @@ final class AppServices: ObservableObject {
         }
         await self.accountSession.logout()
     }
+
+    /// Every main window, including the menu bar's reopened window, uses this listener.
+    lazy var hotkeyManager: GlobalHotkeyManager = {
+        let settings = SettingsStore.shared
+        let manager = GlobalHotkeyManager(
+            asrService: self.asr,
+            primaryShortcuts: settings.primaryDictationShortcuts,
+            promptModeShortcut: settings.promptModeHotkeyShortcut,
+            commandModeShortcut: settings.commandModeHotkeyShortcut,
+            rewriteModeShortcut: settings.rewriteModeHotkeyShortcut,
+            promptShortcutAssignments: settings.dictationPromptShortcutAssignments(),
+            promptModeShortcutEnabled: settings.promptModeShortcutEnabled,
+            commandModeShortcutEnabled: settings.commandModeShortcutEnabled,
+            rewriteModeShortcutEnabled: settings.rewriteModeShortcutEnabled
+        )
+        manager.setHotkeyMode(settings.hotkeyMode)
+        manager.registerDebugToggleTriggerIfEnabled()
+        self.openedHotkeyManager = manager
+        return manager
+    }()
+    /// Pichi: nil until a window asks for the listener, which then reads the open profile by itself.
+    private weak var openedHotkeyManager: GlobalHotkeyManager?
 
     // MARK: - Startup Gate
 
@@ -317,16 +343,17 @@ final class AppServices: ObservableObject {
     private var activeSummaryControllers: [UUID?: PichiMeetingSummaryController] = [:]
     @Published private(set) var activeMeetingSummarySession: MeetingSession?
 
-    func meetingSummaryController(for sessionID: UUID?) -> PichiMeetingSummaryController {
+    func meetingSummaryController(for sessionID: UUID?, generator: PichiMeetingSummaryGenerator = .init()) -> PichiMeetingSummaryController {
         self.summaryControllers = self.summaryControllers.filter { $0.value.value != nil }
-        self.activeSummaryControllers = self.activeSummaryControllers.filter { $0.value.generating || $0.value.error != nil }
+        self.activeSummaryControllers = self.activeSummaryControllers.filter { $0.value.mustStay }
         if let existing = self.summaryControllers[sessionID]?.value { return existing }
-        let controller = PichiMeetingSummaryController(sessionID: sessionID)
+        let controller = PichiMeetingSummaryController(sessionID: sessionID, generator: generator)
         controller.generationStateChanged = { [weak self] controller in
             // Selection/activity admission already permits only one active attempt.
             // Release ownership only after inference and resource restoration joined.
             // A failure stays until the next attempt or another model, so returning to the meeting shows it.
-            self?.activeSummaryControllers[sessionID] = controller.generating || controller.error != nil ? controller : nil
+            // So does a summary that has no file.
+            self?.activeSummaryControllers[sessionID] = controller.mustStay ? controller : nil
             self?.activeMeetingSummarySession = controller.generating ? controller.sourceSession : nil
         }
         self.summaryControllers[sessionID] = SummaryControllerReference(value: controller)
@@ -419,6 +446,7 @@ final class AppServices: ObservableObject {
             }
         )
         self._meetingSessionCoordinator = coordinator
+        PichiMeetingRatingPromptController.shared.observe(coordinator)
         self.setupMeetingCoordinatorForwarding()
         // Attach end monitoring to every captured call, including manual and menu-bar starts.
         // Start-prompt episodes remain consumed until the meeting's own evidence ends.
@@ -450,6 +478,7 @@ final class AppServices: ObservableObject {
                   PrivateProfileStorage.acceptsNewWork,
                   PrivateProfileStorage.isReadable(profile) else { return }
             await coordinator.sweepExpiredAudio()
+            coordinator.nameSavedMeetings { AppleIntelligenceMeetingTitler.supports(languageCode: $0.languageCode) }
         }
         return coordinator
     }

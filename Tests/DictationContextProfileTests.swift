@@ -54,9 +54,11 @@ import Foundation
             check(false, "Joined cleanup reopens actual reader admission")
             return
         }
+        staleView.dictationContextCapture = lateCapture
+        staleView.dictationContextProfile = a
         var staleSnapshot: DictationStopSnapshot? = .init(target: target)
         let attach = Task { @MainActor in
-            await staleView.attachDictationContext(lateCapture, profile: a, to: &staleSnapshot)
+            await staleView.attachDictationContext(lateCapture, to: &staleSnapshot)
         }
         await lateReader.waitUntilStarted()
         for _ in 0..<10 { await Task.yield() }
@@ -73,8 +75,10 @@ import Foundation
         let sameIdentity = try PrivateProfileStorage.proposed(context: a.context, generation: UUID(), legacyRootDirectory: root)
         PrivateProfileStorage.select(sameIdentity)
         let ready = DictationContextCapture(target: target, task: Task { .init(textBeforeCursor: "Old generation", screenText: nil) })
+        oldGenerationView.dictationContextCapture = ready
+        oldGenerationView.dictationContextProfile = a
         var oldSnapshot: DictationStopSnapshot? = .init(target: target)
-        await oldGenerationView.attachDictationContext(ready, profile: a, to: &oldSnapshot)
+        await oldGenerationView.attachDictationContext(ready, to: &oldSnapshot)
         check(oldSnapshot?.typingContext == nil, "Actual attachment rejects an old generation for the same profile ID")
         await ready.cancelAndWait()
 
@@ -82,9 +86,15 @@ import Foundation
         let expected = DictationTypingContext(textBeforeCursor: "Current generation", screenText: ["Current line"])
         let fresh = DictationContextCapture(target: target, task: Task { expected })
         var freshSnapshot: DictationStopSnapshot? = .init(target: target)
-        await freshView.attachDictationContext(fresh, profile: sameIdentity, to: &freshSnapshot)
+        await freshView.attachDictationContext(fresh, to: &freshSnapshot)
+        check(freshSnapshot?.typingContext == nil && freshView.benchmarkCount == 0, "A capture the view no longer owns attaches nothing")
+        let owned = DictationContextCapture(target: target, task: Task { expected })
+        freshView.dictationContextCapture = owned
+        freshView.dictationContextProfile = sameIdentity
+        await freshView.attachDictationContext(owned, to: &freshSnapshot)
         check(freshSnapshot?.typingContext == expected, "Current profile and exact target may attach actual context")
         check(freshView.benchmarkCount == 1, "Accepted context follows the existing completion path")
+        await owned.cancelAndWait()
         await fresh.cancelAndWait()
         await freshView.privateOutputOperations.retireAndJoin()
         await oldGenerationView.privateOutputOperations.retireAndJoin()

@@ -17,34 +17,26 @@ output, reference = Path(sys.argv[1]), sys.argv[2]
 path = 'Sources/Fluid/Services/GlobalHotkeyManager.swift'
 source = subprocess.check_output(['git', 'show', f'{reference}:{path}'], text=True) if reference else Path(path).read_text()
 def method(name):
-    matches = list(re.finditer(r'(?m)^    (?:private )?func '+re.escape(name)+r'\(', source))
+    matches = list(re.finditer(r'(?m)^    (?:private |static )?func '+re.escape(name)+r'\(', source))
     assert len(matches) == 1, f'Expected one lifecycle method {name}'
     start = matches[0].start()
     # These bounded lifecycle methods have no multiline string literals or
     # nested declarations at the enclosing class indentation. Reject either.
     end = source.index('\n    }', start) + len('\n    }')
     body = source[start:end]
-    assert '"""' not in body and not re.search(r'\n    (?:private )?func ', body), name
+    assert '"""' not in body and not re.search(r'\n    (?:private |static )?func ', body), name
     return body.replace('private func', 'func', 1)
-names = ['initializeWithDelay', 'setupGlobalHotkeyWithRetry', 'reinitialize', 'startHealthCheckTimer']
-if reference:
-    if re.search(r'^    private func startHotkeyInitialization\(', source, re.M):
-        names += ['startHotkeyInitialization']
-else:
-    names += ['startHotkeyInitialization']
-methods = '\n'.join(method(name) for name in names)
-assert methods.count('Task.sleep(nanoseconds:') == 3, 'The three existing lifecycle waits changed'
-methods = methods.replace('Task.sleep(nanoseconds:', 'HotkeyInitializationTestClock.sleep(nanoseconds:')
-properties = []
-for name in ['isInitialized', 'initializationTask', 'initializationGeneration', 'healthCheckTask', 'maxRetryAttempts', 'retryDelay', 'healthCheckInterval']:
-    matches = re.findall(r'^    private var '+name+r'\b[^\n]*', source, re.M)
-    if reference and name == 'initializationGeneration' and not matches:
-        # Old source has no generation. This inert field only lets the same
-        # reentrancy test compile; old production bodies never consult it.
-        properties.append('    var initializationGeneration = UUID()')
-    else:
-        assert len(matches) == 1, f'Expected one owner property {name}'
-        properties.append(matches[0].replace('private var', 'var', 1))
+methods = '\n'.join(method(name) for name in ['initializeWithDelay', 'retryListener', 'reinitialize', 'startHealthCheckTimer'])
+assert methods.count('Task.sleep(') == 3, 'The three existing lifecycle waits changed'
+methods = methods.replace('Task.sleep(', 'HotkeyInitializationTestClock.sleep(')
+def line(pattern):
+    matches = re.findall(pattern, source, re.M)
+    assert len(matches) == 1, f'Expected one owner declaration {pattern}'
+    return matches[0]
+properties = [line(r'^    enum ListenerStatus \{[^\n]*\}$'),
+              line(r'^    @Published private\(set\) var listenerStatus\b[^\n]*').replace('@Published private(set) var', 'var', 1)]
+for name in ['initializationTask', 'healthCheckTask', 'healthCheckInterval']:
+    properties.append(line(r'^    private var '+name+r'\b[^\n]*').replace('private var', 'var', 1))
 marker = '    deinit {'
 assert source.count(marker) == 1
 start = source.index(marker)
@@ -58,12 +50,16 @@ fixture = ('import Foundation\n@MainActor final class GlobalHotkeyManager: NSObj
     var recoverMouseCount = 0
     var resetCount = 0
     var setupResult = false
-    var tapHealthy = true
+    var tapEnabled = false
     var onSetup: ((GlobalHotkeyManager) -> Bool)?
-    var onValidate: ((GlobalHotkeyManager) -> Bool)?
     enum ResetReason { case reinitialize }
-    func setupGlobalHotkey() -> Bool { setupCount += 1; return onSetup?(self) ?? setupResult }
-    func validateEventTapHealth() -> Bool { onValidate?(self) ?? tapHealthy }
+    func setupGlobalHotkey() -> Bool {
+        setupCount += 1
+        tapEnabled = onSetup?(self) ?? setupResult
+        return tapEnabled
+    }
+    func isEventTapEnabled() -> Bool { tapEnabled }
+    func validateEventTapHealth() -> Bool { isEventTapEnabled() }
     func recoverMouseTapsIfNeeded() { recoverMouseCount += 1 }
     func resetModifierOnlyShortcutTracking(reason: ResetReason) { resetCount += 1 }
     nonisolated func cleanupEventTap() {}

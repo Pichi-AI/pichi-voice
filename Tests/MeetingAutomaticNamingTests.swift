@@ -77,7 +77,7 @@ extension MeetingSessionStoreCheckpointTests {
         check(locatedNamed.displayTitle(language: .english, bundle: bundle) == "Обсуждение вопросов"
               && locatedNamed.savedLocationLabel(language: .english) == "1 Example Street, Example City",
               "The Russian semantic title and separately localized saved place coexist under English UI")
-        check(located.displayTitle(language: .english, bundle: bundle) == "In-room meeting"
+        check(located.displayTitle(language: .english, bundle: bundle) == "Meeting"
               && located.savedLocationLabel(language: .russian) == "ул. Примерная, 1, Примерск",
               "A generic default title does not repeat the separate place label")
         check(original.savedLocationLabel(language: .english) == nil,
