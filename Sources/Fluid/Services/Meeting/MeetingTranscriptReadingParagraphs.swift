@@ -27,9 +27,13 @@ nonisolated extension MeetingTranscriptExporter {
             self.segments = segments
             self.containsLegacySpeakerBridge = containsLegacySpeakerBridge
             self.projectedSpeakerID = projectedSpeakerID
-            self.text = segments.enumerated().map { index, segment in
-                Self.separator(after: index > 0 ? segments[index - 1].text : nil, before: segment.text) + segment.text
-            }.joined()
+            var previous: String?
+            self.text = segments.reduce(into: "") { text, segment in
+                // The words of this row were moved into an earlier one, which now ends right before the next.
+                if segment.text.isEmpty, segment.heardText != nil { previous = text; return }
+                text += Self.separator(after: previous, before: segment.text) + segment.text
+                previous = segment.text
+            }
         }
 
         static let closingPunctuation = ".,;:!?…)]}»"
@@ -429,7 +433,8 @@ nonisolated extension MeetingTranscriptExporter {
               let (positions, blocked) = self.timeline(of: session, usesNativeTiming: true) else { return [:] }
         let active = Set(session.activeSpeakers.map(\.id))
         func safe(_ word: MeetingTranscriptSegment, allowsRevisedCompactTiming: Bool = false) -> Bool {
-            guard word.revision >= 0, !word.text.isEmpty, word.status == .final, word.completeness == .complete, !word.isEcho,
+            guard word.revision >= 0, !word.text.isEmpty || word.hasLexicalContent,
+                  word.status == .final, word.completeness == .complete, !word.isEcho,
                   word.originalText == nil, word.isUserTextEdited != true, word.isUserSpeakerAssigned != true,
                   word.attributionState != .timingUncertain, word.overlap == .none,
                   word.nativePrecision == .word, word.nativeUnitID?.isEmpty == false,
@@ -690,7 +695,7 @@ nonisolated extension MeetingTranscriptExporter {
             paragraphs.append(DisplayParagraph(segments: members, containsLegacySpeakerBridge: containsLegacyBridge,
                                                projectedSpeakerID: projectedSpeakerID))
         }
-        paragraphs.removeAll { !$0.segments.contains(where: \.hasReadableContent) }
+        paragraphs.removeAll { $0.text.isEmpty || !$0.segments.contains(where: \.hasReadableContent) }
         for index in paragraphs.indices {
             let paragraph = paragraphs[index], first = paragraph.captionSegment
             if let id = paragraph.projectedSpeakerID, let speakerIndex = readingSpeakerIndices[id],

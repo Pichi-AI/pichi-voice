@@ -96,6 +96,17 @@ final class MobileKioskRecordingTests: XCTestCase {
         XCTAssertFalse(fixture.coordinator.isQuiescent)
         XCTAssertTrue(fixture.coordinator.canRenameSession(first.id))
         XCTAssertTrue(fixture.coordinator.canStartNewRecording)
+        // Words wait for the final text, and in a protected recording for the cleanup that nothing may run beside.
+        let dictionary = MobileWordDictionary(folder: fixture.root.appendingPathComponent("dictionaries"), settings: fixture.settings)
+        func canCorrectWords(of session: MeetingSession) -> Bool {
+            MobileTranscriptWords([], of: session, coordinator: fixture.coordinator, dictionary: dictionary) { _ in }.isReady()
+        }
+        var earlier = first
+        earlier.id = UUID()
+        XCTAssertFalse(canCorrectWords(of: first))
+        XCTAssertTrue(canCorrectWords(of: earlier))
+        earlier.piiRedactionEnabled = true
+        XCTAssertFalse(canCorrectWords(of: earlier))
         _ = try await fixture.coordinator.renameSession(sessionID: first.id, to: "Первая встреча")
 
         try await MobileMeetingRecordingActions.start(coordinator: fixture.coordinator,

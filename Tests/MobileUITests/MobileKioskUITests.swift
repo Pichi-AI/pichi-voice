@@ -242,7 +242,7 @@ final class MobileKioskUITests: XCTestCase {
         XCTAssertEqual(app.tabBars.count, 0, file: file, line: line)
         for identifier in ["navigation.settings", "navigation.history", "navigation.meetings",
                            "settings.root", "settings.kiosk", "settings.general", "settings.recording",
-                           "settings.participants", "settings.models", "settings.privacy", "settings.replaySetup",
+                           "settings.participants", "settings.models", "settings.dictionary", "settings.privacy", "settings.replaySetup",
                            "settings.interfaceLanguage", "settings.appearance", "privacy.saveAudio",
                            "meeting.start", "transcript.more", "meeting.presentation", "meeting.share"] {
             XCTAssertFalse(element(identifier).exists, "Restricted UI exposed \(identifier)", file: file, line: line)
@@ -369,6 +369,10 @@ final class MobileKioskUITests: XCTestCase {
                 capture("\(step)-scroll-\(attempt)")
                 if target.isHittable { break }
             }
+        }
+        // The row stands below the first screen of a phone.
+        if target.identifier == "settings.kiosk" {
+            for _ in 0..<3 where !target.isHittable { element("settings.root").swipeUp() }
         }
         XCTAssertTrue(target.isEnabled)
         XCTAssertTrue(target.isHittable)

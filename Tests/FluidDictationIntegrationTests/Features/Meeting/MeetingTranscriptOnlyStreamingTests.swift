@@ -244,13 +244,28 @@ final class MeetingTranscriptOnlyStreamingTests: XCTestCase {
         try await self.assertStreamsWithoutSpeakerLabels(mode: .inRoom, gapHalfSeconds: 10)
     }
 
+    /// Text that became final while recording gets the dictionary words when the recording stops.
+    func testStoppingAStreamedRecordingRestoresDictionaryWords() async throws {
+        let corrector = WordDictionaryCorrector(words: [.init(text: "Nearest", heardAs: ["near0"])])
+        let completed = try await self.assertStreamsWithoutSpeakerLabels(mode: .inRoom) { turns, _ in
+            turns.map { WordRowEdits.rows($0.rows, readAs: $0.text, applying: corrector.corrections(in: $0.text, isRussian: false)) }
+        }
+        let restored = completed.transcriptSegments.filter { $0.text == "Nearest" }
+        XCTAssertFalse(restored.isEmpty)
+        XCTAssertTrue(restored.allSatisfy { $0.heardText == "near0" })
+        XCTAssertFalse(completed.transcriptSegments.contains { $0.text == "near0" })
+        XCTAssertTrue(completed.transcriptSegments.allSatisfy { $0.text == "Nearest" || $0.heardText == nil })
+    }
+
     // MARK: - Production path
 
     /// The coordinator, the pipeline, the meeting runtime, the capture tee and the transcript
     /// state are real. Only the devices, the speech model and the store location are synthetic.
+    @discardableResult
     private func assertStreamsWithoutSpeakerLabels(mode: MeetingCaptureMode,
                                                    selected: SettingsStore.SpeechModel = .parakeetTDT,
-                                                   gapHalfSeconds: Int = 0) async throws {
+                                                   gapHalfSeconds: Int = 0,
+                                                   correctingWords: MeetingProcessingPipeline.WordCorrection? = nil) async throws -> MeetingSession {
         let suite = "TranscriptOnlyStreaming.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let settings = SettingsStore(defaults: defaults)
@@ -263,7 +278,7 @@ final class MeetingTranscriptOnlyStreamingTests: XCTestCase {
             serializationGate: MeetingProcessingSerializationGate(), meetingRuntimeFactory: { _ in
                 MeetingParakeetNemotronRuntime(asrServiceProvider: { service }, modelLocator: locator,
                                                ownerVoiceProfileSnapshot: nil)
-            })
+            }, wordCorrectionProvider: { correctingWords })
         let capture = SyntheticTeeCapture(consumerFactory: { session, _, track, event in
             try await pipeline.memoryConsumer(for: session.id, track: track, eventHandler: event)
         })
@@ -341,6 +356,7 @@ final class MeetingTranscriptOnlyStreamingTests: XCTestCase {
         XCTAssertLessThan(afterStop.reduce(0, +), kinds.count * total / 2,
                           "Stop recognizes only the unfinished tail, got \(Array(afterStop))")
         XCTAssertEqual(locator.locateCalls, 0, "No speaker model is located, validated or loaded")
+        return completed
     }
 
     private func settle(_ detail: String, _ condition: () -> Bool) async throws {

@@ -183,6 +183,8 @@ SETS = {
                    "DDD86147-... : Reselecting, ColdGuestHistory, FloatingRecordingAction, deletion survivor"),
     "location": (set_simple("LocationMeeting.json"), [], [], "A02B2152-... : MeetingLocationTitles"),
     "word-timing": (set_simple("WordTimingMeeting.json"), [], [], "C2A6906B-... : WordTimedHistory"),
+    "word-correction": (set_simple("WordCorrectionMeeting.json"), [], ["PICHI_WORD_CORRECTION_FIXTURE_STAGED=1"],
+                        "F0000000-...0301 : MobileWordCorrectionUITests (each test puts its corrections back)"),
     "speaker-color": (set_simple("SpeakerColorMeeting.json"), [], ["PICHI_SPEAKER_COLOR_SMOKE=1"],
                       "C010C010-... : SpeakerColorsNativeSmoke"),
     "manual-owner": (set_simple("ManualOwnerDesignationMeeting.json"), [], ["PICHI_PARTICIPANT_INLINE_SMOKE=1"],

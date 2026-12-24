@@ -57,3 +57,20 @@ extern "C" int pichi_russian_word_forms(const char *word, size_t word_length,
         return -3;
     }
 }
+
+extern "C" int pichi_russian_word_known(const char *word, size_t word_length) {
+    if (word == nullptr || word_length == 0 || word_length > 128 ||
+        std::memchr(word, '\0', word_length) != nullptr) return -1;
+    try {
+        IMlmaMb *api = nullptr;
+        if (mlmaruGetAPI(LIBMORPH_API_4_MAGIC ":utf-8", reinterpret_cast<void **>(&api)) != 0 ||
+            api == nullptr) return -3;
+        // The dictionary knows which words are written with capital letters only.
+        int count = api->CheckWord(word, word_length, sfHardForms);
+        if (count != 0) return count < 0 ? -3 : 1;
+        count = api->CheckWord(word, word_length, sfIgnoreCapitals | sfHardForms);
+        return count < 0 ? -3 : count > 0 ? 2 : 0;
+    } catch (...) {
+        return -3;
+    }
+}

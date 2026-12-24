@@ -389,11 +389,27 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
     }
 
+    /// How a row read before its words changed.
+    private struct RowWords {
+        let segmentID: MeetingTranscriptSegmentID
+        let previousText: String
+        let previousHeardText: String?
+        let previousPrivacyReplacement: Bool?
+
+        init(_ segment: MeetingTranscriptSegment) {
+            self.segmentID = segment.id
+            self.previousText = segment.text
+            self.previousHeardText = segment.heardText
+            self.previousPrivacyReplacement = segment.containsPrivacyReplacement
+        }
+    }
+
     private enum TranscriptCorrection {
         case editText(
             segmentID: MeetingTranscriptSegmentID,
             previousText: String,
             previousOriginalText: String?,
+            previousHeardText: String?,
             previousUserTextEdited: Bool?,
             previousPrivacyReplacement: Bool?,
             previousRevision: Int
@@ -423,10 +439,25 @@ final class MeetingSessionCoordinator: ObservableObject {
         case renameBatch([(speakerID: SessionSpeakerID, previousName: String, previousGeneratedNumber: Int?, previousCustomDisplayName: Bool?)])
 
         case speakerEdits(previousSpeakers: [MeetingSessionSpeaker], assignments: [SpeakerAssignmentCorrection])
+        case words([RowWords])
+
+        /// The rows a word correction changed. Nil means the whole transcript is checked again.
+        var correctedWordRows: Set<MeetingTranscriptSegmentID>? {
+            guard case let .words(rows) = self else { return nil }
+            return Set(rows.map(\.segmentID))
+        }
+
+        /// Cleanup may hide more than the corrected rows. The same undo returns those as well.
+        func including(rowsHiddenBetween before: MeetingSession, and after: MeetingSession) -> Self {
+            guard case let .words(rows) = self, let corrected = self.correctedWordRows else { return self }
+            return .words(rows + zip(before.transcriptSegments, after.transcriptSegments).compactMap { row, checked in
+                row.text == checked.text || corrected.contains(row.id) ? nil : RowWords(row)
+            })
+        }
 
         var requiresTranscriptPrivacyPublication: Bool {
             switch self {
-            case .editText: return true
+            case .editText, .words: return true
             case .rename, .renameBatch, .reassign, .localUserRole, .nameUnknown, .merge, .speakerEdits: return false
             case .editTexts: return true
             case .nameUnknowns: return false
@@ -435,6 +466,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     private struct OwnedTranscriptCorrection {
+        let id = UUID()
         let ownership: MeetingProfileOwnership?
         let correction: TranscriptCorrection
     }
@@ -464,7 +496,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// One naming run per meeting. A newer transcript replaces the run for the older one.
     private var titleTasks: [MeetingSessionID: (id: UUID, task: Task<MeetingTitleGeneration.Outcome?, Never>)] = [:]
     private var savedMeetingNaming: Task<Void, Never>?
-    private static let correctionUndoStackCap = 50
+    static let correctionUndoStackCap = 50
 
     init(
         store: any MeetingSessionStoring,
@@ -2015,12 +2047,13 @@ final class MeetingSessionCoordinator: ObservableObject {
 
         let before = target
         let sourceOwnership = Self.correctionOwnership(before)
-        let inverse = try mutate(&target)
+        var inverse = try mutate(&target)
         guard target != before else { return target }
         // Speaker identity/attribution changes preserve recognized text. Only actual text
         // changes own privacy preparation and publication, including edits after a cold launch.
         if target.piiRedactionEnabled == true, inverse.requiresTranscriptPrivacyPublication {
-            target = try await self.redactedTranscriptCorrection(target)
+            target = try await self.redactedTranscriptCorrection(target, rows: inverse.correctedWordRows)
+            inverse = inverse.including(rowsHiddenBetween: before, and: target)
         }
         try Task.checkCancellation()
         try self.assertSafeToCorrect(sessionID: sessionID)
@@ -2040,7 +2073,9 @@ final class MeetingSessionCoordinator: ObservableObject {
 
     /// The mutation gate keeps corrections serial while the exact chosen privacy capability
     /// prepares and admits text. Termination can still invalidate this owner during an await.
-    private func redactedTranscriptCorrection(_ session: MeetingSession) async throws -> MeetingSession {
+    private func redactedTranscriptCorrection(
+        _ session: MeetingSession, rows: Set<MeetingTranscriptSegmentID>? = nil
+    ) async throws -> MeetingSession {
         guard !self.isPrivacyModelHeldBack else { throw MeetingCoordinatorError.activityInProgress }
         guard let redactor = try self.redactorProvider() else { throw MeetingPrivacyPublicationError.redactorUnavailable }
         let identity = redactor.checkpointIdentity
@@ -2051,8 +2086,12 @@ final class MeetingSessionCoordinator: ObservableObject {
             throw MeetingRetainedProcessingCheckpoint.Failure.changedConfiguration
         }
         try self.assertSafeToMutate(sessionID: session.id)
-        let safe = try await MeetingTranscriptPrivacyPolicy.redactedCopy(
-            session: session, using: redactor, preservingPublicationArtifacts: true)
+        let safe = if let rows {
+            try await MeetingTranscriptPrivacyPolicy.redactedRows(rows, of: session, using: redactor)
+        } else {
+            try await MeetingTranscriptPrivacyPolicy.redactedCopy(
+                session: session, using: redactor, preservingPublicationArtifacts: true)
+        }
         try Task.checkCancellation()
         guard redactor.checkpointIdentity == identity else {
             throw MeetingRetainedProcessingCheckpoint.Failure.changedConfiguration
@@ -2083,31 +2122,63 @@ final class MeetingSessionCoordinator: ObservableObject {
         guard expected == nil || self.correctionOwnership(session) == expected else { throw AccountError.staleOperation }
     }
 
+    /// Words corrected in place leave the revision alone, so a screen where they can change passes the text it was opened with.
     @discardableResult
-    func editTranscriptText(sessionID: MeetingSessionID, segmentID: MeetingTranscriptSegmentID, text: String, expectedRevision: Int, expectedOwnership: MeetingProfileOwnership? = nil) async throws -> MeetingSession {
+    func editTranscriptText(sessionID: MeetingSessionID, segmentID: MeetingTranscriptSegmentID, text: String, expectedRevision: Int, expectedText: String? = nil, expectedOwnership: MeetingProfileOwnership? = nil) async throws -> MeetingSession {
         try await self.performCorrection(sessionID: sessionID, expectedOwnership: expectedOwnership) { session in
             guard let index = session.transcriptSegments.firstIndex(where: { $0.id == segmentID }) else {
                 throw MeetingDomainError.segmentNotFound
             }
             let previous = session.transcriptSegments[index]
-            guard previous.revision == expectedRevision else { throw MeetingDomainError.staleTranscriptEdit }
+            guard previous.revision == expectedRevision, expectedText == nil || previous.text == expectedText
+            else { throw MeetingDomainError.staleTranscriptEdit }
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { throw MeetingDomainError.emptyTranscriptText }
             let inverse = TranscriptCorrection.editText(
                 segmentID: segmentID,
                 previousText: previous.text,
                 previousOriginalText: previous.originalText,
+                previousHeardText: previous.heardText,
                 previousUserTextEdited: previous.isUserTextEdited,
                 previousPrivacyReplacement: previous.containsPrivacyReplacement,
                 previousRevision: previous.revision
             )
             guard trimmed != previous.text else { return inverse }
-            session.transcriptSegments[index].originalText = previous.originalText ?? previous.text
+            session.transcriptSegments[index].originalText = previous.originalText ?? previous.heardText ?? previous.text
+            session.transcriptSegments[index].heardText = nil
             session.transcriptSegments[index].isUserTextEdited = true
             session.transcriptSegments[index].text = trimmed
             session.transcriptSegments[index].revision += 1
             session.updatedAt = Date()
             return inverse
+        }
+    }
+
+    /// Corrects words in several rows as one step: all of them or none, one save and one undo. Only
+    /// the spelling of what was said changes, so the rows keep their speaker evidence and revision,
+    /// and the recognized wording stays beside them.
+    @discardableResult
+    func correctTranscriptWords(
+        sessionID: MeetingSessionID, edits: [MeetingTranscriptWordEdit], expectedOwnership: MeetingProfileOwnership? = nil
+    ) async throws -> MeetingSession {
+        try await self.performCorrection(sessionID: sessionID, expectedOwnership: expectedOwnership) { session in
+            let indices = Dictionary(uniqueKeysWithValues: session.transcriptSegments.enumerated().map { ($0.element.id, $0.offset) })
+            var previous: [RowWords] = []
+            for edit in edits {
+                guard let index = indices[edit.segmentID] else { throw MeetingDomainError.segmentNotFound }
+                let row = session.transcriptSegments[index]
+                // Speaker changes leave the wording alone, so the text itself tells whether the edit is still current.
+                guard row.text == edit.expectedText else { throw MeetingDomainError.staleTranscriptEdit }
+                guard row.text != edit.text else { continue }
+                previous.append(RowWords(row))
+                session.transcriptSegments[index].correctWords(edit.text)
+            }
+            // A word may move to the row where it begins, but a correction never erases speech.
+            guard previous.isEmpty || edits.contains(where: { !$0.text.allSatisfy(\.isWhitespace) }) else {
+                throw MeetingDomainError.emptyTranscriptText
+            }
+            if !previous.isEmpty { session.updatedAt = Date() }
+            return .words(previous)
         }
     }
 
@@ -2267,8 +2338,10 @@ final class MeetingSessionCoordinator: ObservableObject {
         }
     }
 
+    /// `expectedCorrection` protects an undo offered for one correction from taking back a later one.
     @discardableResult
-    func undoTranscriptCorrection(sessionID: MeetingSessionID, expectedOwnership: MeetingProfileOwnership? = nil) async throws -> MeetingSession {
+    func undoTranscriptCorrection(sessionID: MeetingSessionID, expectedCorrection: UUID? = nil,
+                                  expectedOwnership: MeetingProfileOwnership? = nil) async throws -> MeetingSession {
         guard !self.isMutatingSession else { throw MeetingCoordinatorError.activityInProgress }
         self.isMutatingSession = true
         defer { self.releaseMutationGate() }
@@ -2276,7 +2349,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         await self.ensureRestored()
         await self.flushQueuedPersistence()
 
-        guard var stack = self.correctionUndoStacks[sessionID], let entry = stack.last else {
+        guard var stack = self.correctionUndoStacks[sessionID], let entry = stack.last,
+              expectedCorrection == nil || entry.id == expectedCorrection else {
             throw MeetingCoordinatorError.noCorrectionToUndo
         }
 
@@ -2299,7 +2373,7 @@ final class MeetingSessionCoordinator: ObservableObject {
 
         do {
             if target.piiRedactionEnabled == true, correction.requiresTranscriptPrivacyPublication {
-                target = try await self.redactedTranscriptCorrection(target)
+                target = try await self.redactedTranscriptCorrection(target, rows: correction.correctedWordRows)
             }
             try Task.checkCancellation()
             try self.assertSafeToCorrect(sessionID: sessionID)
@@ -2324,6 +2398,11 @@ final class MeetingSessionCoordinator: ObservableObject {
 
     func canUndoCorrection(sessionID: MeetingSessionID) -> Bool {
         !(self.correctionUndoStacks[sessionID]?.isEmpty ?? true)
+    }
+
+    /// The correction the next undo takes back.
+    func latestCorrectionID(sessionID: MeetingSessionID) -> UUID? {
+        self.correctionUndoStacks[sessionID]?.last?.id
     }
 
     /// Not a transcript correction: does not push onto `correctionUndoStacks`.
@@ -2821,13 +2900,24 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// False when the inverse's target no longer exists; caller must not save or re-push.
     private static func applyInverse(_ correction: TranscriptCorrection, to session: inout MeetingSession) -> Bool {
         switch correction {
-        case let .editText(segmentID, previousText, previousOriginalText, previousUserTextEdited, previousPrivacyReplacement, previousRevision):
+        case let .editText(segmentID, previousText, previousOriginalText, previousHeardText, previousUserTextEdited, previousPrivacyReplacement, previousRevision):
             guard let index = session.transcriptSegments.firstIndex(where: { $0.id == segmentID }) else { return false }
             session.transcriptSegments[index].text = previousText
             session.transcriptSegments[index].originalText = previousOriginalText
+            session.transcriptSegments[index].heardText = previousHeardText
             session.transcriptSegments[index].isUserTextEdited = previousUserTextEdited
             session.transcriptSegments[index].containsPrivacyReplacement = previousPrivacyReplacement
             session.transcriptSegments[index].revision = previousRevision
+            return true
+        case let .words(rows):
+            let indices = Dictionary(uniqueKeysWithValues: session.transcriptSegments.enumerated().map { ($0.element.id, $0.offset) })
+            guard !rows.isEmpty, rows.allSatisfy({ indices[$0.segmentID] != nil }) else { return false }
+            for row in rows {
+                guard let index = indices[row.segmentID] else { return false }
+                session.transcriptSegments[index].text = row.previousText
+                session.transcriptSegments[index].heardText = row.previousHeardText
+                session.transcriptSegments[index].containsPrivacyReplacement = row.previousPrivacyReplacement
+            }
             return true
         case let .rename(speakerID, previousName, previousGeneratedNumber, previousCustomDisplayName):
             guard let index = session.speakers.firstIndex(where: { $0.id == speakerID }) else { return false }

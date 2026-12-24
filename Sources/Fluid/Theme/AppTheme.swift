@@ -144,6 +144,13 @@ struct AppTheme {
         #if canImport(AppKit)
         var nativeBodyFont: NSFont { .fluidSystemFont(ofSize: 14, style: self.brandStyle) }
         var nativeBodySmallFont: NSFont { .fluidSystemFont(ofSize: 13, style: self.brandStyle) }
+        #else
+        /// UIKit counterpart of the shared body role. Follows the Dynamic Type size of its surroundings,
+        /// including previews and per-window overrides, rather than global traits.
+        func nativeBodyFont(at size: DynamicTypeSize) -> UIFont {
+            let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+            return .fluidFont(ofSize: UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).pointSize, style: self.brandStyle)
+        }
         #endif
 
         static var standard: Typography { self.standard(style: AppBrand.package.style) }
