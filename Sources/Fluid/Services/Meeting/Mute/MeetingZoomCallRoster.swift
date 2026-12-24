@@ -44,7 +44,6 @@ nonisolated struct MeetingZoomSpeakingMoment: Equatable, Sendable {
     let start: TimeInterval
     var end: TimeInterval
     let framed: String?
-    /// Nil when somebody's microphone state could not be seen.
     let openMicrophones: Set<String>?
 
     func speaker(ownNames: Set<String>) -> String? {

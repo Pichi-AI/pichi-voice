@@ -16,7 +16,7 @@ nonisolated enum TelemostCommunicationModule {
     static let speakerPage = MeetingCallSpeakerPageProfile(
         nameClass: "TextName_",
         markerClass: "rootTeleMessenger_",
-        speakingClass: "rootStroke_",
+        speakingClasses: ["rootStroke_"],
         ownTileClass: "selfView_",
         ownTileControls: ["Turn on microphone", "Включить микрофон", "Turn off microphone", "Выключить микрофон"]
     )

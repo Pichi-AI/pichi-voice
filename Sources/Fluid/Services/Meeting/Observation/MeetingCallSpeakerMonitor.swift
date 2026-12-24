@@ -91,6 +91,7 @@ final nonisolated class MeetingCallSpeakerMonitor: MeetingCallSpeakerObserving, 
             if let timeline { self.timelines.add(timeline) }
             return "call_page_summary module=\(moduleID) reads=\(self.reads) incomplete=\(self.incompleteReads) "
                 + "speaking=\(self.speakingReads) turns=\(timeline?.turns.count ?? 0) own=\(timeline?.ownNames.isEmpty == false)"
+                + (timeline?.pairTurns.isEmpty == false ? " call_of_two=true" : "")
         }
         if let summary { self.logger(summary) }
     }
@@ -108,7 +109,7 @@ final nonisolated class MeetingCallSpeakerMonitor: MeetingCallSpeakerObserving, 
             self.moduleID = result.moduleID
             self.reads += 1
             if reading.status == .complete {
-                var timeline = self.timeline ?? MeetingCallSpeakerTimeline(startedAt: began)
+                var timeline = self.timeline ?? MeetingCallSpeakerTimeline(startedAt: began, showsUser: reading.showsUser)
                 timeline.add(reading.tiles, at: began)
                 self.timeline = timeline
                 if reading.tiles.contains(where: \.isSpeaking) { self.speakingReads += 1 }

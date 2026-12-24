@@ -5,15 +5,18 @@ import Foundation
 nonisolated struct MeetingCallSpeakerPageProfile: Equatable, Sendable {
     let nameClass: String
     var markerClass: String? = nil
-    var speakingClass: String? = nil
+    var speakingClasses: [String] = []
+    var marksSpeakerInsideTile = false
     var ownTileClass: String? = nil
     var ownTileControls: Set<String> = []
+    var otherTileClass: String? = nil
 }
 
 nonisolated struct MeetingCallSpeakerTile: Equatable, Sendable {
     var name: String?
     var isOwn = false
     var isSpeaking = false
+    var isOnlyOther = false
     var classes: Set<String> = []
 }
 
@@ -31,6 +34,7 @@ nonisolated struct MeetingCallSpeakerReading: Equatable, Sendable {
     var styledNodes = 0
     var outline: [String] = []
     var styles: [String: Int] = [:]
+    var showsUser = true
 }
 
 nonisolated enum MeetingCallPageStyle {
@@ -121,6 +125,7 @@ nonisolated struct MeetingCallSpeakerPage<Reader: MeetingCallSpeakerTreeReading>
                 tiles = try self.namedTiles(reader: &reader)
             }
             var reading = MeetingCallSpeakerReading(status: .complete, tiles: tiles, nodes: self.nodes.count, depth: depth)
+            reading.showsUser = self.profile.otherTileClass == nil
             reading.styledNodes = self.nodes.filter { !$0.classes.isEmpty }.count
             if self.profile.markerClass == nil {
                 reading.outline = self.nodes.map { MeetingCallPageStyle.outline(role: $0.role, depth: $0.depth, classes: $0.classes) }
@@ -138,10 +143,15 @@ nonisolated struct MeetingCallSpeakerPage<Reader: MeetingCallSpeakerTreeReading>
         let owned = self.owners(of: markers)
         var tiles: [MeetingCallSpeakerTile] = []
         var controlled: [Int] = []
+        var others: [Int] = []
         for marker in markers {
             var tile = MeetingCallSpeakerTile()
-            tile.isSpeaking = self.profile.speakingClass.map { self.has($0, at: marker) } ?? false
+            let marked = self.profile.marksSpeakerInsideTile ? self.subtree(marker) : [marker]
+            tile.isSpeaking = marked.contains { node in self.profile.speakingClasses.contains { self.has($0, at: node) } }
             let areas = self.areas(from: marker, limit: Self.maximumMarkerClimb, owned: owned)
+            if let otherTileClass = self.profile.otherTileClass, areas.contains(where: { self.has(otherTileClass, at: $0) }) {
+                others.append(tiles.count)
+            }
             if let ownTileClass = self.profile.ownTileClass {
                 tile.isOwn = areas.contains { self.has(ownTileClass, at: $0) }
             }
@@ -157,6 +167,13 @@ nonisolated struct MeetingCallSpeakerPage<Reader: MeetingCallSpeakerTreeReading>
         if !tiles.contains(where: \.isOwn), controlled.count == 1 { tiles[controlled[0]].isOwn = true }
         if tiles.filter(\.isOwn).count > 1 {
             for index in tiles.indices { tiles[index].isOwn = false }
+        }
+        if self.profile.otherTileClass != nil, tiles.count == 2, others.count == 1 {
+            for index in tiles.indices {
+                tiles[index].isSpeaking = false
+                tiles[index].isOnlyOther = index == others[0]
+                tiles[index].isOwn = index != others[0]
+            }
         }
         return tiles
     }

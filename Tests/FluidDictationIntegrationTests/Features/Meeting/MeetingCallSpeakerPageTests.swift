@@ -77,8 +77,42 @@ final class MeetingCallSpeakerPageTests: XCTestCase {
         XCTAssertEqual(reading.nodes, 4)
     }
 
-    func testMeetTilesCarryOnlyNamesAndStyleCodes() throws {
-        let profile = try XCTUnwrap(MeetingCommunicationModuleHost.snapshot.registration(id: "google-meet")?.speakerPage)
+    func testMeetTilesGiveNamesAndTheSpeaker() throws {
+        let tiles = [self.meetTile("Имя А"), self.meetTile("Имя Б", speaking: true), self.meetTile("Имя В")]
+        let reading = try self.readMeet(tiles)
+        XCTAssertEqual(reading.tiles, [
+            MeetingCallSpeakerTile(name: "Имя А"),
+            MeetingCallSpeakerTile(name: "Имя Б", isSpeaking: true),
+            MeetingCallSpeakerTile(name: "Имя В"),
+        ])
+        XCTAssertFalse(reading.showsUser)
+        XCTAssertEqual(reading.outline, [])
+    }
+
+    func testMeetCallOfTwoTellsTheOtherPersonFromTheUsersOwnTile() throws {
+        let reading = try self.readMeet([self.meetTile("Имя А"), self.meetTile("Имя Б", speaking: true, floating: true)])
+        XCTAssertEqual(reading.tiles, [
+            MeetingCallSpeakerTile(name: "Имя А", isOnlyOther: true),
+            MeetingCallSpeakerTile(name: "Имя Б", isOwn: true),
+        ])
+        let alike = try self.readMeet([self.meetTile("Имя А"), self.meetTile("Имя Б")])
+        XCTAssertFalse(alike.tiles.contains { $0.isOwn || $0.isOnlyOther })
+    }
+
+    func testTimelineKeepsTimeWithTheOnlyOtherPerson() {
+        var timeline = MeetingCallSpeakerTimeline(startedAt: 10, showsUser: false)
+        let pair = [MeetingCallSpeakerTile(name: "Имя А", isOnlyOther: true), MeetingCallSpeakerTile(name: "Имя Б", isOwn: true)]
+        timeline.add(pair, at: 11)
+        timeline.add(pair, at: 12)
+        timeline.add([MeetingCallSpeakerTile(name: "Имя В", isSpeaking: true), MeetingCallSpeakerTile(name: "Имя А")], at: 13)
+        timeline.add(pair, at: 20)
+        XCTAssertEqual(timeline.pairTurns, [.init(name: "Имя А", start: 10, end: 12)])
+        XCTAssertEqual(timeline.turns, [.init(name: "Имя В", start: 12, end: 13)])
+        XCTAssertEqual(timeline.forCallAudio(without: "Имя В").turns, [.init(name: "Имя А", start: 10, end: 12)])
+    }
+
+    func testUnmarkedPageCarriesOnlyNamesAndStyleCodes() throws {
+        let profile = MeetingCallSpeakerPageProfile(nameClass: "notranslate")
         let tiles = ["Имя А", "Имя Б"].map { value in
             PageNode("AXGroup", ["tile"], children: [
                 PageNode("AXGroup", ["wave"]),
@@ -146,7 +180,7 @@ final class MeetingCallSpeakerPageTests: XCTestCase {
     }
 
     func testUnknownPageLogsItsLayoutAndStyleChangesWithoutText() async throws {
-        let profile = try XCTUnwrap(MeetingCommunicationModuleHost.snapshot.registration(id: "google-meet")?.speakerPage)
+        let profile = MeetingCallSpeakerPageProfile(nameClass: "notranslate")
         let readings = ["quiet", "loud"].map { style -> MeetingCallSpeakerReading in
             let person = PageNode("AXGroup", ["tile", style, "Имя А"], children: [PageNode("AXStaticText", value: "Имя А")])
             var reader = PageReader()
@@ -230,6 +264,28 @@ final class MeetingCallSpeakerPageTests: XCTestCase {
         var reader = PageReader(visits: visits)
         var page = MeetingCallSpeakerPage<PageReader>(profile: profile)
         return page.read(root: root, reader: &reader)
+    }
+
+    private func readMeet(_ tiles: [PageNode]) throws -> MeetingCallSpeakerReading {
+        let profile = try XCTUnwrap(MeetingCommunicationModuleHost.snapshot.registration(id: "google-meet")?.speakerPage)
+        var reader = PageReader()
+        var page = MeetingCallSpeakerPage<PageReader>(profile: profile)
+        return page.read(root: self.page(tiles), reader: &reader)
+    }
+
+    private func meetTile(_ value: String, speaking: Bool = false, floating: Bool = false) -> PageNode {
+        let marks = speaking ? ["kssMZb", "v5h6Xc"] : []
+        let tile = PageNode("AXGroup", ["oZRSLe"], children: [
+            PageNode("AXGroup", children: [
+                PageNode("AXGroup", ["OFfHfd"], children: [
+                    PageNode("AXGroup", ["XEazBc", "adnwBd"], children: [
+                        PageNode("AXGroup", children: [PageNode("AXStaticText", value: value)]),
+                    ]),
+                ]),
+                PageNode("AXGroup", ["tC2Wod", "ACcyyc"] + marks),
+            ]),
+        ])
+        return floating ? PageNode("AXGroup", children: [tile]) : PageNode("AXGroup", ["dkjMxf"] + marks.prefix(1), children: [tile])
     }
 
     private func page(_ tiles: [PageNode], extra: [PageNode] = []) -> PageNode {
