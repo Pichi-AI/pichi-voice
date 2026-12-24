@@ -1322,5 +1322,5 @@ final class PichiGigaAMProvider: TranscriptionProvider {
 }
 
 #if os(macOS) && arch(arm64)
-extension PichiGigaAMProvider: IncrementalDictationPreviewProviding {}
+extension PichiGigaAMProvider: IncrementalStreamingPreviewProvider {}
 #endif

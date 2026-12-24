@@ -237,26 +237,21 @@ final class PichiMeetingSummaryUITests: XCTestCase {
     }
 
     func testFormatPickerSavesTheChosenWorkflow() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
         PrivateProfileDefaults.shared.removeObject(forKey: "MeetingSummaryWorkflow")
         for dark in [false, true] {
             let host = PichiMeetingUIHost(MeetingSummaryWorkflowView(session: nil), size: NSSize(width: 900, height: 700), dark: dark)
             defer { host.close() }
-            // The format picker is the topmost pop-up; the templates view below it has its own.
-            var picker: NSPopUpButton?
-            await host.settle(timeout: 2) {
-                picker = host.popUpButtons().filter { !$0.pullsDown && $0.numberOfItems == MeetingSummaryWorkflow.allCases.count }
-                    .max { host.frameInWindow($0).maxY < host.frameInWindow($1).maxY }
-                return picker?.isEnabled == true
-            }
-            guard let picker else {
-                if PichiMeetingUIHost.menusMayBeDrawnInSwiftUI { continue }
-                return XCTFail("dark \(dark): the summary format is a menu picker\n\(host.dump())")
-            }
+            // The format is the topmost drop-down; the templates below it have one of their own.
+            let title = AppLocalization.text("Summary format")
+            func format() -> NSObject? { AccessibilityTree.menus(under: host.view).first { $0.name == title }?.menu }
+            await host.settle(timeout: 5) { format().flatMap(AccessibilityTree.isEnabled) == true }
+            let picker = try XCTUnwrap(format(), "dark \(dark): the summary format is a drop-down\n\(host.dump())")
+            let place = host.window.convertFromScreen(AccessibilityTree.frame(of: picker))
             let target = dark ? MeetingSummaryWorkflow.grounded : .templates
-            let index = try XCTUnwrap(MeetingSummaryWorkflow.allCases.firstIndex(of: target))
-            // Choose it as a user does, from the open menu; its items follow the workflow order.
-            let titles = host.chooseFromMenu(at: host.center(of: picker)) { items in items.indices.contains(index) ? index : nil }
-            XCTAssertEqual(titles?.count, MeetingSummaryWorkflow.allCases.count, "dark \(dark): one item per workflow")
+            // Choose it as a user does, from the open menu; under the name of the choice its items follow the workflow order.
+            let titles = host.chooseFromMenu(at: NSPoint(x: place.midX, y: place.midY)) { items in items.firstIndex { $0.title == target.title } }
+            XCTAssertEqual(titles, [title] + MeetingSummaryWorkflow.allCases.map(\.title), "dark \(dark): one item per workflow")
             let saved = await host.settle(timeout: 1) {
                 PrivateProfileDefaults.shared.string(forKey: "MeetingSummaryWorkflow") == target.rawValue
             }

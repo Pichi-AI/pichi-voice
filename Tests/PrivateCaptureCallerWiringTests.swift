@@ -120,6 +120,7 @@ extension MeetingSessionStoreCheckpointTests {
     var overlayLifecycleID: UInt64 = 1
     var processCalls = 0
     var refuseProcessing = false
+    func stopSpokenSendVoiceActivityMonitoring() {}
     func processStoppedTranscription(route: DictationOutputRoute, pipelineID: String,
         toggleStopRequestedAt: TimeInterval?, privateOutput: PrivateDictationCaptureOutput?) async {
         processCalls += 1

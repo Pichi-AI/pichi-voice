@@ -8,6 +8,12 @@ import UIKit
 /// Shared product accents. Onboarding and feature surfaces use the same source of truth.
 enum FluidBrandColors {
     static var blue: Color { Color(hex: AppBrand.profile.accentLight) ?? .purple }
+    /// Colors of the apps Cleanup Styles' examples imitate, used only inside those examples: a Messages bubble,
+    /// a Gmail Send button, a Slack message.
+    static let messagesBubble = Color(red: 0.0, green: 0.48, blue: 1.0)
+    static let mailSend = Color(red: 0.04, green: 0.34, blue: 0.82)
+    static let mailHeader = Color(red: 0.25, green: 0.25, blue: 0.27)
+    static let slackGreen = Color(red: 0.0, green: 0.48, blue: 0.35)
 }
 
 /// Central theme definition for the Fluid app. All colors, spacings and materials
@@ -218,12 +224,18 @@ struct AppTheme {
         struct CornerRadius {
             let sm: CGFloat
             let md: CGFloat
+            /// Grouped settings rows and the panels that match them.
+            let group: CGFloat
+            /// Surface cards.
+            let card: CGFloat
             let lg: CGFloat
             let pill: CGFloat
 
             static let standard = CornerRadius(
                 sm: 6,
                 md: 10,
+                group: 12,
+                card: 14,
                 lg: 16,
                 pill: 999
             )
@@ -236,10 +248,7 @@ struct AppTheme {
             let y: CGFloat
             let opacity: Double
 
-            static func subtle(color: Color, opacity: Double = 0.45) -> Shadow {
-                // Wide and low: reads as ambient depth rather than a hard drop.
-                Shadow(color: color, radius: 18, x: 0, y: 4, opacity: opacity)
-            }
+            static let flat = Shadow(color: .clear, radius: 0, x: 0, y: 0, opacity: 0)
         }
 
         struct FormRow {
@@ -405,6 +414,7 @@ struct AppTheme {
     /// Retained across AppKit rehosting and export rendering so native control
     /// appearance cannot switch the selected portable palette or logo variant.
     var variant: ColorScheme? = nil
+    var look: Look = .dark
 
     static func adaptive(accent: Color, colorScheme: ColorScheme, package: BrandPackage = AppBrand.package) -> AppTheme {
         let base = colorScheme == .light ? Self.light(accent: accent) : Self.dark(accent: accent)
@@ -443,12 +453,14 @@ struct AppTheme {
                 md: self.metrics.spacing.md * scale, lg: self.metrics.spacing.lg * scale,
                 xl: self.metrics.spacing.xl * scale, xxl: self.metrics.spacing.xxl * scale),
             corners: Metrics.CornerRadius(sm: self.metrics.corners.sm * radius, md: self.metrics.corners.md * radius,
+                group: self.metrics.corners.group * radius, card: self.metrics.corners.card * radius,
                 lg: self.metrics.corners.lg * radius, pill: self.metrics.corners.pill),
             formRow: self.metrics.formRow, pickerControl: self.metrics.pickerControl,
             cardSurface: self.metrics.cardSurface, onboardingSurface: self.metrics.onboardingSurface,
             window: self.metrics.window, cardShadow: self.metrics.cardShadow, elevatedCardShadow: self.metrics.elevatedCardShadow
         )
-        return AppTheme(palette: palette, typography: .standard(style: style), metrics: metrics, materials: self.materials)
+        return AppTheme(palette: palette, typography: .standard(style: style), metrics: metrics, materials: self.materials,
+                        look: branded == nil ? self.look : self.look.branded(by: palette))
     }
 
     private enum NativeColor {
@@ -488,14 +500,14 @@ struct AppTheme {
     static func light(accent: Color) -> AppTheme {
         AppTheme(
             palette: Palette(
-                windowBackground: Self.nativeColor(.windowBackgroundColor),
-                contentBackground: Self.nativeColor(.controlBackgroundColor),
-                sidebarBackground: Self.nativeColor(.windowBackgroundColor),
-                cardBackground: Self.nativeColor(.controlBackgroundColor),
-                elevatedCardBackground: Self.nativeColor(.windowBackgroundColor),
-                toolbarBackground: Self.nativeColor(.windowBackgroundColor),
+                windowBackground: Look.light.canvas,
+                contentBackground: Look.light.sheet,
+                sidebarBackground: Look.light.sidebar,
+                cardBackground: Look.light.sheet,
+                elevatedCardBackground: Look.light.sheet,
+                toolbarBackground: Look.light.canvas,
 
-                cardBorder: Color.black.opacity(0.12),
+                cardBorder: Look.light.edge,
                 separator: Self.nativeColor(.separatorColor),
                 primaryText: Self.nativeColor(.labelColor),
                 secondaryText: Self.nativeColor(.secondaryLabelColor),
@@ -513,8 +525,8 @@ struct AppTheme {
                 cardSurface: .defaults,
                 onboardingSurface: .standard,
                 window: .standard,
-                cardShadow: .subtle(color: .black, opacity: 0.12),
-                elevatedCardShadow: .subtle(color: .black, opacity: 0.16)
+                cardShadow: .flat,
+                elevatedCardShadow: .flat
             ),
             materials: Materials(
                 window: .thinMaterial,
@@ -523,7 +535,8 @@ struct AppTheme {
                 elevatedCard: .regularMaterial,
                 formRow: .ultraThinMaterial,
                 toolbar: .ultraThinMaterial
-            )
+            ),
+            look: .light
         )
     }
 
@@ -531,14 +544,14 @@ struct AppTheme {
     static func dark(accent: Color) -> AppTheme {
         AppTheme(
             palette: Palette(
-                windowBackground: Color(red: 0.055, green: 0.047, blue: 0.039),
-                contentBackground: Color(red: 0.102, green: 0.090, blue: 0.082),
-                sidebarBackground: Color(red: 0.055, green: 0.047, blue: 0.039),
-                cardBackground: Color(red: 0.118, green: 0.102, blue: 0.090),
-                elevatedCardBackground: Color(red: 0.180, green: 0.157, blue: 0.141),
-                toolbarBackground: Color(red: 0.055, green: 0.047, blue: 0.039),
+                windowBackground: Look.dark.canvas,
+                contentBackground: Look.dark.sheet,
+                sidebarBackground: Look.dark.sidebar,
+                cardBackground: Look.dark.sheet,
+                elevatedCardBackground: Look.dark.sheet,
+                toolbarBackground: Look.dark.canvas,
 
-                cardBorder: Color.white.opacity(0.10),
+                cardBorder: Look.dark.edge,
                 separator: Color.white.opacity(0.16),
                 primaryText: Self.nativeColor(.labelColor),
                 secondaryText: Self.nativeColor(.secondaryLabelColor),
@@ -556,8 +569,8 @@ struct AppTheme {
                 cardSurface: .defaults,
                 onboardingSurface: .standard,
                 window: .standard,
-                cardShadow: .subtle(color: .black, opacity: 0.45),
-                elevatedCardShadow: .subtle(color: .black, opacity: 0.55)
+                cardShadow: .flat,
+                elevatedCardShadow: .flat
             ),
             materials: Materials(
                 window: .thinMaterial,
@@ -566,7 +579,8 @@ struct AppTheme {
                 elevatedCard: .regularMaterial,
                 formRow: .ultraThinMaterial,
                 toolbar: .ultraThinMaterial
-            )
+            ),
+            look: .dark
         )
     }
 

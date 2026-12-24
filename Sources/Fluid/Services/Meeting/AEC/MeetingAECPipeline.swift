@@ -8,6 +8,8 @@ final nonisolated class MeetingAECPipeline: @unchecked Sendable {
     private var joiner = MeetingAECStreamJoiner()
     private let processor: any MeetingAECProcessing
     let committer: MeetingAECOutputCommitter
+    /// Set for a recording with a mute gate: every output passes that gate before the committer.
+    private let privacyAdmission: MeetingAECPrivacyAdmission?
     private let diagnosticObserver: (@Sendable (MeetingAECJoinedFrame, [Float], MeetingAECBridgeStatistics) -> Void)?
     private let fallbackObserver: @Sendable (MeetingAECFailure) -> Void
     private(set) var stopped = false
@@ -17,6 +19,7 @@ final nonisolated class MeetingAECPipeline: @unchecked Sendable {
     init(
         processor: any MeetingAECProcessing,
         committer: MeetingAECOutputCommitter,
+        privacyAdmission: MeetingAECPrivacyAdmission? = nil,
         diagnosticObserver: (@Sendable (MeetingAECJoinedFrame, [Float], MeetingAECBridgeStatistics) -> Void)? = nil,
         fallbackObserver: @escaping @Sendable (MeetingAECFailure) -> Void = { failure in
             DebugLogger.shared.warning(
@@ -27,6 +30,7 @@ final nonisolated class MeetingAECPipeline: @unchecked Sendable {
     ) {
         self.processor = processor
         self.committer = committer
+        self.privacyAdmission = privacyAdmission
         self.diagnosticObserver = diagnosticObserver
         self.fallbackObserver = fallbackObserver
     }
@@ -53,8 +57,9 @@ final nonisolated class MeetingAECPipeline: @unchecked Sendable {
 
     func consumeCapture(_ sampleBuffer: CMSampleBuffer, stream: MeetingAECStreamToken) {
         guard !self.stopped else { return }
+        self.privacyAdmission?.noteInput(sampleBuffer)
         if self.fallbackFailure != nil {
-            self.committer.commitUnfiltered(sampleBuffer)
+            self.admit(sampleBuffer) { $0.commitUnfiltered($1) }
             return
         }
         switch MeetingAECPCMAdapter.extract(sampleBuffer, kind: .capture, stream: stream) {
@@ -63,6 +68,16 @@ final nonisolated class MeetingAECPipeline: @unchecked Sendable {
         case let .failure(failure):
             self.handleInputFailure(failure, currentRawCapture: sampleBuffer)
         }
+    }
+
+    private func admit(
+        _ sampleBuffer: CMSampleBuffer,
+        originalCapture: CMSampleBuffer? = nil,
+        commit: @escaping @Sendable (MeetingAECOutputCommitter, CMSampleBuffer) -> Void
+    ) {
+        let committer = self.committer
+        guard let privacyAdmission = self.privacyAdmission else { return commit(committer, sampleBuffer) }
+        privacyAdmission.submit(sampleBuffer, originalCapture: originalCapture) { commit(committer, $0) }
     }
 
     /// Validates an armed callback without feeding it to a future epoch. The callback remains on
@@ -135,9 +150,9 @@ final nonisolated class MeetingAECPipeline: @unchecked Sendable {
                 self.committer.failTerminal(.outputSynthesis)
                 continue
             }
-            if retainOnly { self.committer.retainPendingCapture(raw, unfiltered: true) }
-            else if admit { self.committer.commitUnfiltered(raw) }
-            else { self.committer.commitRaw(raw, failure: reason) }
+            if retainOnly { self.admit(raw) { $0.retainPendingCapture($1, unfiltered: true) } }
+            else if admit { self.admit(raw) { $0.commitUnfiltered($1) } }
+            else { self.admit(raw) { $0.commitRaw($1, failure: reason) } }
         }
     }
 
@@ -148,12 +163,13 @@ final nonisolated class MeetingAECPipeline: @unchecked Sendable {
         self.handle(self.joiner.flush(reason: failure))
         self.recordFallback(failure)
         if let currentRawCapture {
-            self.committer.commitUnfiltered(currentRawCapture)
+            self.admit(currentRawCapture) { $0.commitUnfiltered($1) }
         }
     }
 
     private func handle(_ emissions: [MeetingAECJoinerEmission], allowFallback: Bool = true) {
         var flushRemainingCapture = false
+        let endsPairing = emissions.contains { if case .reset = $0 { return true } else { return false } }
         for emission in emissions {
             switch emission {
             case let .paired(joined):
@@ -170,11 +186,15 @@ final nonisolated class MeetingAECPipeline: @unchecked Sendable {
                     self.committer.invalidateForExternalBoundary(nil)
                     continue
                 }
-                if allowFallback {
+                if allowFallback, failure == .renderLate, !endsPairing, self.fallbackFailure == nil {
+                    // The microphone started a little before the speaker sound. That is no failure:
+                    // ending the filtering here would leave the whole route with echo.
+                    self.admit(raw) { $0.commitWarmup($1) }
+                } else if allowFallback {
                     self.recordFallback(failure)
-                    self.committer.commitUnfiltered(raw)
+                    self.admit(raw) { $0.commitUnfiltered($1) }
                 } else {
-                    self.committer.commitRaw(raw, failure: failure)
+                    self.admit(raw) { $0.commitRaw($1, failure: failure) }
                 }
             case let .reset(failure):
                 if allowFallback, failure != .stopped { self.recordFallback(failure) }
@@ -192,7 +212,7 @@ final nonisolated class MeetingAECPipeline: @unchecked Sendable {
                 render: joined.render.samples,
                 capture: joined.capture.samples
             )
-            self.diagnosticObserver?(joined, result.samples, result.statistics)
+            let diagnosticObserver = self.diagnosticObserver
             let mayPromote = joined.clockAttested
                 && joined.pairedFrameCount > MeetingAECConstants.attestationFrames
             guard let output = MeetingAECPCMAdapter.synthesize(
@@ -207,11 +227,15 @@ final nonisolated class MeetingAECPipeline: @unchecked Sendable {
                     samples: joined.capture.samples, presentationTime: joined.capture.presentationTime,
                     clockPacket: joined.capture.clockPacket
                 )
-                self.committer.commitProcessed(output, mayPromote: true, originalCapture: original)
-            } else if allowFallback {
-                self.committer.commitWarmup(output)
+                self.admit(output, originalCapture: original) {
+                    diagnosticObserver?(joined, result.samples, result.statistics)
+                    $0.commitProcessed($1, mayPromote: true, originalCapture: original)
+                }
             } else {
-                self.committer.retainPendingCapture(output, unfiltered: true)
+                self.admit(output) {
+                    diagnosticObserver?(joined, result.samples, result.statistics)
+                    if allowFallback { $0.commitWarmup($1) } else { $0.retainPendingCapture($1, unfiltered: true) }
+                }
             }
             return true
         } catch let failure as MeetingAECFailure {
@@ -243,9 +267,9 @@ final nonisolated class MeetingAECPipeline: @unchecked Sendable {
             presentationTime: capture.presentationTime, clockPacket: capture.clockPacket
         ) {
             if allowFallback {
-                self.committer.commitUnfiltered(raw)
+                self.admit(raw) { $0.commitUnfiltered($1) }
             } else {
-                self.committer.commitRaw(raw, failure: failure)
+                self.admit(raw) { $0.commitRaw($1, failure: failure) }
             }
         } else {
             self.committer.invalidateForExternalBoundary(nil)

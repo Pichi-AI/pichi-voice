@@ -197,6 +197,8 @@ private struct InlineBoundsDocument: View {
         }
         .appTheme(theme)
         .environment(\.dynamicTypeSize, model.textSize)
+        // A window made by a test has no scene of the app, which SwiftUI reads as being in the background.
+        .environment(\.scenePhase, .active)
     }
 }
 

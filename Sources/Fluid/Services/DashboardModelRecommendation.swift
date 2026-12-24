@@ -11,6 +11,14 @@ struct DashboardModelRecommendation: Identifiable, Equatable {
     let downloadSize: String
     let installed: Bool
     var languageID: String? = nil
+    var isCleanupPreview: Bool {
+        self.kind == .cleanup && self.modelID == PrivateAIModelRegistry.featuredCleanupID
+    }
+
+    var isFeaturedSpeech: Bool {
+        self.kind == .speech && self.modelID == SettingsStore.SpeechModel.cohereV2.id
+    }
+
     var id: String {
         "\(self.kind.rawValue):\(self.modelID)"
     }
@@ -21,6 +29,7 @@ enum DashboardModelRecommendationPolicy {
     /// Mac FLEURS comparison showed Whisper clearly ahead or Qwen lacks the language. Below 8 GB nothing is recommended.
     static func speechModel(memoryBytes: UInt64, language: String?, available: [SettingsStore.SpeechModel]) -> SettingsStore.SpeechModel? {
         guard let language else { return nil }
+        if let packaged = self.packagedModel(for: language, available: available) { return packaged }
         let candidates: [SettingsStore.SpeechModel]
         if VoiceEngineLanguageCatalog.parakeetV3LanguageIDs.contains(language) {
             candidates = [.fluidParakeetPro, .fluidParakeetMini]
@@ -35,6 +44,21 @@ enum DashboardModelRecommendationPolicy {
             guard let minimum = self.minimumMemoryGB(for: model), available.contains(model) else { return false }
             return memoryBytes >= UInt64(minimum) * 1024 * 1024 * 1024
         }
+    }
+
+    /// Pichi: the language a distribution ships with keeps the engine it starts with (GigaAM for Russian).
+    private static func packagedModel(for language: String, available: [SettingsStore.SpeechModel]) -> SettingsStore.SpeechModel? {
+        guard language == AppBrand.packagedPackage.style?.defaultOnboardingLanguageID else { return nil }
+        let model = VoiceEngineLanguageCatalog.routes(forLanguageID: language, availableModels: available).first?.model
+        return model == SettingsStore.SpeechModel.defaultModel ? model : nil
+    }
+
+    static func canFeatureCohere(memoryBytes: UInt64, language: String?, available: [SettingsStore.SpeechModel]) -> Bool {
+        let model = SettingsStore.SpeechModel.cohereV2
+        return available.contains(model)
+            && memoryBytes >= UInt64(model.requiredMemoryGB * 1_073_741_824)
+            && model.cohereV2Descriptor?.hasPinnedArchive == true
+            && (language.map { SettingsStore.CohereV2Language(rawValue: $0) != nil } ?? true)
     }
 
     /// Smallest Mac memory each recommendable speech model is suggested for; nil means never suggested.
@@ -59,15 +83,39 @@ enum DashboardModelRecommendationPolicy {
     static func speechLanguage(settings: SettingsStore) -> String? {
         let model = settings.selectedSpeechModel
         if model.parakeetDescriptor != nil || model == .parakeetRealtime { return "en" } // Same 25-language family (or English).
+        // Pichi: an engine for one language (GigaAM) says which language the user speaks.
+        let languages = VoiceEngineLanguageCatalog.languages(supportedBy: model)
+        if languages.count == 1 { return languages.first?.id }
         // Qwen detects the language itself, so a saved Whisper language says nothing about what the user speaks.
         // Automatic 30/99-language routes return nil so they never silently lose language coverage.
         return VoiceEngineLanguageCatalog.boundLanguageID(settings: settings)
     }
 
-    /// Either current cleanup model is a valid choice. A saved ID alone is not activation.
+    /// This only opens the picker. The hardware recommendation and active model stay unchanged.
+    static func cleanupPreview(
+        model: PrivateAIRegisteredModel?, memoryBytes: UInt64, language: String, selectedID: String, dismissedID: String?
+    ) -> DashboardModelRecommendation? {
+        guard let model, model.id == PrivateAIModelRegistry.featuredCleanupID,
+              model.isEnabled, model.canDownload, model.supportedLanguageIDs.contains(language),
+              let presentation = model.presentation,
+              memoryBytes >= UInt64(max(0, model.recommendedMemoryGB ?? 8)) * 1_073_741_824,
+              self.shouldShow(targetID: model.id, selectedID: selectedID, dismissedID: dismissedID)
+        else { return nil }
+        return DashboardModelRecommendation(
+            kind: .cleanup,
+            modelID: model.id,
+            name: model.displayName,
+            detail: presentation.useCase,
+            downloadSize: "",
+            installed: false,
+            languageID: language
+        )
+    }
+
+    /// A saved ID alone is not activation.
     static func shouldSuggestCleanup(targetID: String, selectedID: String, enabled: Bool, ready: Bool, dismissedID: String?) -> Bool {
         guard targetID != dismissedID else { return false }
-        let currentModels: Set = ["fluid-1.1-ripple", "fluid-1.1-splash"]
+        let currentModels: Set = ["fluid-1.1-ripple", "fluid-1.1-splash", PrivateAIModelRegistry.featuredCleanupID]
         let currentChoice = selectedID == targetID || (currentModels.contains(targetID) && currentModels.contains(selectedID))
         return !enabled || !ready || !currentChoice
     }
@@ -82,15 +130,16 @@ enum DashboardModelRecommendationPolicy {
     }
 }
 
-/// One dismissal per category: it survives relaunch, but a genuinely new model can be suggested.
+/// Remember each dismissal separately, including the single model saved by older versions.
 struct DashboardRecommendationDismissals {
     let defaults: UserDefaults
-    func modelID(for kind: DashboardModelRecommendation.Kind) -> String? {
-        self.defaults.string(forKey: "DashboardRecommendationDismissed.\(kind.rawValue)")
+    func dismissedID(for kind: DashboardModelRecommendation.Kind, targetID: String) -> String? {
+        let key = "DashboardRecommendationDismissed.\(kind.rawValue)"
+        return self.defaults.bool(forKey: "\(key).\(targetID)") || self.defaults.string(forKey: key) == targetID ? targetID : nil
     }
 
     func dismiss(_ recommendation: DashboardModelRecommendation) {
-        self.defaults.set(recommendation.modelID, forKey: "DashboardRecommendationDismissed.\(recommendation.kind.rawValue)")
+        self.defaults.set(true, forKey: "DashboardRecommendationDismissed.\(recommendation.kind.rawValue).\(recommendation.modelID)")
     }
 }
 

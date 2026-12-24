@@ -223,7 +223,7 @@ import FluidAudio
 
 /// TranscriptionProvider implementation using FluidAudio (optimized for Apple Silicon)
 /// This wraps the existing FluidAudio-based ASR for use on Apple Silicon Macs.
-final class FluidAudioProvider: TranscriptionProvider {
+final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPreviewProvider {
     /// Mobile capture and strict text-only inference keep the same model resident when
     /// the app backgrounds. Select the documented CPU route at load time, never Metal.
     static var platformModelConfiguration: MLModelConfiguration? {
@@ -1501,9 +1501,52 @@ final class FluidAudioProvider: TranscriptionProvider {
     }
 
     static func makeWordTimings(from tokenTimings: [TokenTiming]) -> [ASRWordTiming] {
-        WordAudioChunkExtractor.words(from: tokenTimings).map {
-            ASRWordTiming(text: $0.text, start: $0.startTime, end: $0.endTime)
+        var words: [ASRWordTiming] = []
+        var text = ""
+        var startTime: TimeInterval?
+        var endTime: TimeInterval = 0
+
+        func appendCurrentWord() {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, let startTime else { return }
+            words.append(ASRWordTiming(text: trimmed, start: startTime, end: endTime))
         }
+
+        for timing in tokenTimings {
+            let token = timing.token.replacingOccurrences(of: "\u{2581}", with: " ")
+            guard !token.isEmpty, token != "<blank>", token != "<pad>" else { continue }
+
+            let startsNewWord = token.first?.isWhitespace == true
+            let cleaned = token.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty else {
+                if startsNewWord, !text.isEmpty {
+                    appendCurrentWord()
+                    text = ""
+                    startTime = nil
+                    endTime = 0
+                }
+                continue
+            }
+
+            let isStandalonePunctuation = cleaned.allSatisfy { !$0.isLetter && !$0.isNumber }
+            if startsNewWord, !isStandalonePunctuation, !text.isEmpty {
+                appendCurrentWord()
+                text = ""
+                startTime = nil
+                endTime = 0
+            }
+
+            if startTime == nil {
+                startTime = timing.startTime
+                endTime = max(timing.endTime, timing.startTime)
+            } else if !isStandalonePunctuation {
+                endTime = max(endTime, max(timing.endTime, timing.startTime))
+            }
+            text += startsNewWord ? cleaned : token
+        }
+
+        appendCurrentWord()
+        return words
     }
 
     /// Pronunciation matching reads encoder frames against the recording itself, and a full window has no room left.
@@ -2310,8 +2353,4 @@ final class FluidAudioProvider: TranscriptionProvider {
 
     func resetStreamingPreviewCache() {}
 }
-#endif
-
-#if arch(arm64)
-extension FluidAudioProvider: IncrementalDictationPreviewProviding {}
 #endif

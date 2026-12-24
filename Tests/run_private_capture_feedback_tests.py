@@ -39,7 +39,8 @@ def main():
     asr = (ROOT / "Sources/Fluid/Services/ASRService.swift").read_text()
     # Bodies are compiled unchanged. Expose only access control for deterministic observation
     # of whether the real buffer's MainActor publication is still queued before scope changes.
-    buffer = declaration(content, "final nonisolated class DictationAIStreamPreviewBuffer:").replace("    private ", "    ")
+    preview_source = (ROOT / "Sources/Fluid/Services/DictationAIStreamPreviewBuffer.swift").read_text()
+    buffer = declaration(preview_source, "final nonisolated class DictationAIStreamPreviewBuffer:").replace("    private ", "    ")
     schedule_start = asr.index("func scheduleDeferredMainActorOperation(")
     schedule = asr[schedule_start:asr.index("/// Identifies the recording", schedule_start)].strip()
     callbacks = "\n".join(declaration(content, marker).replace("private func", "func", 1) for marker in [

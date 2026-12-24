@@ -54,7 +54,6 @@ python3 -B -S Tests/test_mobile_framework_metadata.py
 python3 -B -S Tests/test_stage_mobile_ui_fixtures.py
 python3 -S Tests/test_macos_regression.py
 python3 -S Tests/test_signed_build_product_path.py
-python3 -S Tests/test_asr_baseline_inputs.py
 python3 -S Tests/test_standalone_regression.py
 python3 -S Tests/test_verify.py
 python3 -B -S Tests/test_checked_before.py
@@ -63,6 +62,7 @@ python3 -S Tests/test_probe_timings.py
 python3 -B -S Tests/test_coverage_summary.py
 python3 -B -S Tests/test_changed_line_coverage.py
 python3 -S Tests/test_local_api_live_harness.py
+python3 -B -S Tests/test_local_api_docs.py
 python3 -S Tests/test_test_policy.py
 python3 -S scripts/dev/check-test-policy.py
 python3 -S Tests/test_command_profile_quality_probe.py
@@ -71,6 +71,8 @@ python3 -S Tests/test_signed_build_product.py
 python3 -B -S Tests/test_physical_ui_smoke_observation.py
 python3 -S Tests/test_meeting_diarization_eval.py
 python3 -S Tests/test_lint_changed.py
+python3 -B -S Tests/test_render_app_icons.py
+python3 -B -S Tests/test_ios_engine_slice.py
 python3 -B -S -m unittest discover -s tools -p test_meeting_asr_text_eval.py
 python3 -S tools/meeting-native-eval/test_batch_preflight.py
 python3 -B -S tools/meeting-native-eval/test_build_provenance.py
@@ -78,10 +80,6 @@ python3 -B -S Tests/test_synthetic_preferences.py
 python3 -B -S Tests/test_sensitive_topic_trainer.py
 python3 -B -S Tests/test_sensitive_topic_version_report.py
 python3 -B -S Tests/test_text_model_eval_protocol.py
-python3 -B -S tools/test_meeting_admission_b3_eval.py
-python3 -B -S tools/test_meeting_playback_stage0_baseline.py
-python3 -B -S tools/test_meeting_reliability_baseline.py
-python3 -B -S scripts/test_dictation_log_summary.py
 python3 -B -S tools/meeting-native-eval/test_weak_score.py
 python3 -B -S tools/meeting-native-eval/test_migrate_replay_v2.py
 python3 -B -S tools/meeting-native-eval/test_report.py

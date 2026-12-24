@@ -12,17 +12,18 @@ struct AgentPluginList: View {
     }
 
     var body: some View {
-        FluidManagementGroup(title: "Agents on this Mac") {
+        let absence = self.model.absent.isEmpty ? nil : Self.absence(self.model.absent, nothingElse: self.model.present.isEmpty)
+        FluidSettingsGroup(title: "Agents on this Mac", footnote: self.model.present.isEmpty ? nil : absence) {
             ForEach(self.model.present) { host in
-                if host != self.model.present.first { Divider() }
                 self.row(host)
             }
-            if !self.model.absent.isEmpty {
-                if !self.model.present.isEmpty { Divider() }
-                Text(Self.absence(self.model.absent, nothingElse: self.model.present.isEmpty))
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
+            if self.model.present.isEmpty, let absence {
+                FluidSettingsBlock {
+                    Text(absence)
+                        .fluidText(.body)
+                        .foregroundStyle(self.theme.look.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .task { await self.model.refresh() }
@@ -34,27 +35,26 @@ struct AgentPluginList: View {
     private func row(_ host: AgentPluginHost) -> some View {
         let status = self.model.statuses[host]
         let line = Self.line(for: host, status: status, change: self.model.changes[host], note: self.model.notes[host], answer: self.model.answer)
-        return HStack(spacing: self.theme.metrics.spacing.md) {
-            Image(host == .codex ? "Provider_OpenAI" : "Provider_Anthropic")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 18, height: 18)
-                .padding(5)
-                // The logos are drawn for a white ground in both appearances.
-                .background(Color(nsColor: .white), in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(Self.title(host))
-                    .font(self.theme.typography.bodyStrong)
-                    .foregroundStyle(self.theme.palette.primaryText)
-                Text(line.text)
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.color(line.tone))
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+        return FluidSettingsBlock {
+            HStack(spacing: self.theme.metrics.spacing.md) {
+                Image(host == .codex ? "Provider_OpenAI" : "Provider_Anthropic")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 18, height: 18)
+                    .padding(5)
+                    // The logos are drawn for a white ground in both appearances.
+                    .background(Color(nsColor: .white), in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Self.title(host))
+                        .fluidText(.rowTitle)
+                        .foregroundStyle(self.theme.look.text)
+                    self.state(line)
+                        .textSelection(.enabled)
+                }
+                Spacer(minLength: self.theme.metrics.spacing.md)
+                self.control(host, status)
             }
-            Spacer(minLength: self.theme.metrics.spacing.md)
-            self.control(host, status)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("agentPlugin.\(host.rawValue)")
@@ -65,33 +65,37 @@ struct AgentPluginList: View {
         if let change = self.model.changes[host] {
             ProgressView().controlSize(.small)
             if change != .disconnecting {
-                Button("Cancel") { self.model.cancel(host) }.controlSize(.small)
+                Button("Cancel") { self.model.cancel(host) }.fluidAction()
             }
         } else {
             switch status {
             case .notConnected, .connected, .needsUpdate:
                 if status == .needsUpdate {
-                    Button("Update") { self.model.connect(host) }.controlSize(.small)
+                    Button("Update") { self.model.connect(host) }.fluidAction()
                 }
                 Toggle(Self.title(host), isOn: Binding(
                     get: { status?.isInstalled == true },
                     set: { $0 ? self.model.connect(host) : self.model.disconnect(host) }
                 ))
-                .labelsHidden()
-                .toggleStyle(.switch)
+                .fluidSettingsSwitch()
+                .accessibilityLabel(Self.title(host))
             case .unreadable:
-                Button("Check again") { Task { await self.model.refresh([host]) } }.controlSize(.small)
+                Button("Check again") { Task { await self.model.refresh([host]) } }.fluidAction()
             case .absent, .foreign, nil:
                 EmptyView()
             }
         }
     }
 
-    private func color(_ tone: Tone) -> Color {
-        switch tone {
-        case .good: self.theme.palette.success
-        case .attention: self.theme.palette.warning
-        case .neutral: self.theme.palette.secondaryText
+    @ViewBuilder
+    private func state(_ line: (text: String, tone: Tone)) -> some View {
+        if line.tone == .attention {
+            FluidWarningLabel(line.text)
+        } else {
+            Text(line.text)
+                .fluidText(.body)
+                .foregroundStyle(line.tone == .good ? self.theme.palette.accentText : self.theme.look.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

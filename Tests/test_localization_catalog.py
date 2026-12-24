@@ -256,6 +256,22 @@ Image(systemName: "xmark").help("Dismiss").accessibilityLabel("Close")
             translated.update({key: {} for key in missing})
             self.assertEqual(check.missing_literal_keys(translated, source_root=root), {})
 
+    def testMissingCopyOfTheSharedControlsIsCaughtInAnyFile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / 'ModelsPage.swift').write_text(
+                'FluidSettingsGroup(title: "Backup", hint: "Kept on this Mac.") { }\n'
+                'FluidNoticeBanner(title: "No match", message: "You can still try one.") { }\n'
+                'FluidMenuItem(title: "Rename", action: { log.info(message: "menu_rename") })\n'
+                'FluidListHeader(searchText: $query, total: 2, itemName: "file", itemsName: "files", searchLeads: true) { }\n')
+            (root / 'Service.swift').write_text('Descriptor(title: "Private model", text: "Private text", itemName: name)\n')
+            translated = {key: {} for key in ['Backup', 'No match', 'Search files', 'Search %@ file']}
+            missing = check.missing_literal_keys(translated, source_root=root)
+            self.assertEqual(missing, {'Kept on this Mac.': ['ModelsPage.swift:1'], 'You can still try one.': ['ModelsPage.swift:2'],
+                                       'Rename': ['ModelsPage.swift:3'], 'Search %@ files': ['ModelsPage.swift:4']})
+            translated.update({key: {} for key in missing})
+            self.assertEqual(check.missing_literal_keys(translated, source_root=root), {})
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -65,13 +65,13 @@ struct PichiMeetingSummaryView: View {
                 }
                 Spacer(minLength: self.theme.metrics.spacing.md)
                 if self.controller.generating {
-                    Button("Cancel") { self.controller.cancel() }.meetingGlassAction()
+                    Button("Cancel") { self.controller.cancel() }.fluidAction()
                 } else {
                     Button(AppLocalization.text(self.controller.document == nil ? "Generate summary" : "Regenerate")) {
                         guard let session = self.session, let config = self.requestConfiguration else { return }
                         self.controller.summarize(session: session, configuration: config)
                     }
-                    .meetingGlassAction(prominent: true)
+                    .fluidAction(.primary)
                     .disabled(!self.canGenerate)
                 }
             }
@@ -90,7 +90,7 @@ struct PichiMeetingSummaryView: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                self.note(Text(self.configurationIssue), color: self.theme.palette.warning)
+                FluidWarningLabel(self.configurationIssue)
             }
 
             if self.controller.generating || self.controller.checking {
@@ -104,19 +104,14 @@ struct PichiMeetingSummaryView: View {
                 self.note(Text(verbatim: config.generationNotice(language: self.interfaceLanguage)))
             }
             if let error = self.controller.error {
-                Label(error, systemImage: "exclamationmark.circle")
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.warning)
-                    .fixedSize(horizontal: false, vertical: true)
+                FluidWarningLabel(error)
             }
             if let document = self.controller.document {
                 if self.controller.documentIsHistorical {
                     self.note(Label("Saved summary. The local server is unavailable, so the current model version could not be checked.", systemImage: "clock.arrow.circlepath"))
                 }
                 if !(self.session?.transcriptCoverageGaps ?? []).isEmpty {
-                    Label("The transcript has gaps. Conclusions cover only the captured speech.", systemImage: "exclamationmark.circle")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.warning)
+                    FluidWarningLabel("The transcript has gaps. Conclusions cover only the captured speech.")
                 }
                 self.summarySection(AppLocalization.text("Recap"), items: document.summary)
                 self.summarySection(AppLocalization.text("Decisions"), items: document.decisions)
@@ -130,7 +125,7 @@ struct PichiMeetingSummaryView: View {
                 }
                 HStack(spacing: self.theme.metrics.spacing.md) {
                     Button("Copy summary", systemImage: "doc.on.doc") { self.copy(document) }
-                        .meetingGlassAction()
+                        .fluidAction()
                     Text("AI output should be checked against the linked sources.")
                         .font(self.theme.typography.caption)
                         .foregroundStyle(self.theme.palette.secondaryText)
@@ -159,17 +154,14 @@ struct PichiMeetingSummaryView: View {
 
     private var configurationControls: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
-            Picker("Summary provider", selection: self.$preferences.mode) {
+            MeetingSummaryChoice(title: "Summary provider", selected: self.preferences.mode.title, selection: self.$preferences.mode) {
                 ForEach(PichiMeetingSummarySettings.Mode.allCases) { mode in Text(mode.title).tag(mode) }
             }
-            .pickerStyle(.menu)
             if self.preferences.mode == .local {
-                TextField("Local API endpoint", text: self.$preferences.baseURL)
-                    .textFieldStyle(.roundedBorder)
+                FluidTextField("Local API endpoint", text: self.$preferences.baseURL)
                     .accessibilityLabel("Local summary API endpoint")
                 HStack(spacing: self.theme.metrics.spacing.sm) {
-                    TextField("Installed model ID", text: self.$preferences.modelID)
-                        .textFieldStyle(.roundedBorder)
+                    FluidTextField("Installed model ID", text: self.$preferences.modelID)
                         .accessibilityLabel("Local summary model")
                     if !self.preferences.models.isEmpty {
                         Menu("Installed models") {
@@ -182,7 +174,7 @@ struct PichiMeetingSummaryView: View {
                     Button(AppLocalization.text(self.preferences.discovering ? "Refreshing…" : "Refresh models")) {
                         Task { await self.preferences.discoverModels() }
                     }
-                    .meetingGlassAction()
+                    .fluidAction()
                     .disabled(self.preferences.discovering)
                 }
                 if let providerID = ModelRepository.shared.localTextModelProvider(for: self.preferences.baseURL) {
@@ -191,7 +183,7 @@ struct PichiMeetingSummaryView: View {
                 }
                 self.note(Text("Start an OpenAI-compatible local server in Ollama or LM Studio. Install models separately, refresh the list, and choose the model to use. Model availability does not confirm summary quality."))
                 if let issue = self.preferences.discoveryIssue {
-                    Text(issue.text(language: self.interfaceLanguage)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.warning)
+                    FluidWarningLabel(issue.text(language: self.interfaceLanguage))
                 }
             } else {
                 self.note(Text("Uses the provider and model selected in AI Enhancement settings. Choose an OpenAI-compatible API. Review the destination above before generating."))
@@ -199,33 +191,43 @@ struct PichiMeetingSummaryView: View {
             if self.preferences.mode == .local, let config = self.configuration,
                PichiMeetingSummaryTransport.usesNativeOllama(LLMClient.Config(messages: [], model: config.modelID,
                    baseURL: config.baseURL, apiKey: "", streaming: false)) {
-                Picker("Local model thinking", selection: Binding(
+                let thinking = self.preferences.localReasoningSelection(settings: self.settings)
+                MeetingSummaryChoice(title: "Local model thinking", selected: Self.thinkingTitle(thinking), selection: Binding(
                     get: { self.preferences.localReasoningSelection(settings: self.settings) },
                     set: { self.preferences.setLocalReasoningSelection($0, settings: self.settings) }
                 )) {
-                    Text("Application default").tag("default")
-                    Text("Enabled").tag("enabled")
-                    Text("Disabled").tag("disabled")
-                    if self.preferences.localReasoningSelection(settings: self.settings) == "configured" {
-                        Text("Configured model reasoning").tag("configured")
+                    ForEach(["default", "enabled", "disabled"] + (thinking == "configured" ? [thinking] : []), id: \.self) { choice in
+                        Text(Self.thinkingTitle(choice)).tag(choice)
                     }
                 }
-                .pickerStyle(.menu)
                 self.note(Text("Enable only if the installed model supports thinking. This updates the model's shared reasoning setting; unsupported models may reject the request."))
             }
-            Picker("Summary time budget", selection: self.$preferences.timeBudget) {
+            MeetingSummaryChoice(title: "Summary time budget", selected: self.preferences.timeBudget.title, selection: self.$preferences.timeBudget) {
                 ForEach(PichiMeetingSummarySettings.TimeBudget.allCases) { budget in Text(budget.title).tag(budget) }
             }
-            .pickerStyle(.menu)
             if let config = self.requestConfiguration {
                 self.note(Text(verbatim: config.timeBudgetNotice(language: self.interfaceLanguage)))
             }
-            Picker("Summary language", selection: self.$preferences.language) {
-                Text("Русский").tag("ru")
-                Text("English").tag("en")
-                Text("Transcript language").tag("transcript")
+            MeetingSummaryChoice(title: "Summary language", selected: Self.languageTitle(self.preferences.language), selection: self.$preferences.language) {
+                ForEach(["ru", "en", "transcript"], id: \.self) { language in Text(Self.languageTitle(language)).tag(language) }
             }
-            .pickerStyle(.menu)
+        }
+    }
+
+    private static func thinkingTitle(_ choice: String) -> String {
+        switch choice {
+        case "enabled": AppLocalization.text("Enabled")
+        case "disabled": AppLocalization.text("Disabled")
+        case "configured": AppLocalization.text("Configured model reasoning")
+        default: AppLocalization.text("Application default")
+        }
+    }
+
+    private static func languageTitle(_ language: String) -> String {
+        switch language {
+        case "ru": "Русский"
+        case "en": "English"
+        default: AppLocalization.text("Transcript language")
         }
     }
 
@@ -245,10 +247,10 @@ struct PichiMeetingSummaryView: View {
         }
     }
 
-    private func note(_ content: some View, color: Color? = nil) -> some View {
+    private func note(_ content: some View) -> some View {
         content
             .font(self.theme.typography.caption)
-            .foregroundStyle(color ?? self.theme.palette.secondaryText)
+            .foregroundStyle(self.theme.palette.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -297,9 +299,9 @@ struct PichiMeetingSummaryItemRow<Source: View>: View {
                         .strikethrough(self.item.superseded == true || self.item.status == .cancelled)
                 }
                 Button { self.showsSources.toggle() } label: {
-                    Image(systemName: "text.quote").font(self.theme.typography.caption)
+                    Image(systemName: "text.quote")
                 }
-                .buttonStyle(FluidHoverIconButtonStyle())
+                .fluidAction(size: .icon, quiet: true)
                 .help(AppLocalization.text("Sources", language: self.language, bundle: .main))
                 .accessibilityLabel(AppLocalization.text("Sources", language: self.language, bundle: .main))
                 .accessibilityAddTraits(self.showsSources ? .isSelected : [])

@@ -15,6 +15,8 @@ Native components have their own provenance and build documentation:
 - [WebRTC audio processing](../../Vendor/WebRTCAudioProcessing/README.md)
 - [Call observation module](../../Vendor/PichiCallObservation/README.md)
 
+Fast mode for the Cohere speech models on Mac uses code adapted from [cohere-metal](https://github.com/BradleyFarquharson/cohere-metal) by Bradley Farquharson, under the [MIT license](../../Sources/Fluid/Resources/cohere-metal-LICENSE.txt).
+
 Model weights are obtained separately. Their publisher names, licenses and source attribution remain attached to each selected model. The application's GPL license does not replace a model's license. Check the selected artifact's license before redistribution.
 
 ## Corresponding source

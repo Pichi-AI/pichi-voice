@@ -11,7 +11,7 @@ The current Mac package targets Apple Silicon and macOS 15 or later. Mobile buil
 ## Voice typing on Mac
 
 1. Grant microphone and Accessibility access.
-2. Select a speech model and global dictation shortcut in Settings.
+2. Select a speech model in **Speech & AI** and a dictation shortcut in **Settings > Shortcuts**.
 3. Focus the destination field, start dictation and speak.
 4. Finish with the configured shortcut and review the text.
 
@@ -27,7 +27,7 @@ Rejecting a substitution provides negative feedback without deleting the diction
 
 Start a recording from Recordings. Grant screen/system-audio access for computer-audio recording and check your selected sources.
 
-In recording settings, open **Automation & storage** to choose whether Pichi follows the microphone in a supported call. The setting is on by default and takes effect at the start of each recording. When Pichi detects that you muted yourself in the call, it pauses recording your voice and continues recording computer audio. When you unmute in the call, recording your voice resumes. If you also muted the microphone in Pichi, turn it back on there. Call detection needs Accessibility permission and depends on the conferencing client.
+In **Settings > Pichi Meet**, open **Automation & storage** to choose whether Pichi follows the microphone in a supported call. The setting is on by default and takes effect at the start of each recording. When Pichi detects that you muted yourself in the call, it pauses recording your voice and continues recording computer audio. When you unmute in the call, recording your voice resumes. If you also muted the microphone in Pichi, turn it back on there. Call detection needs Accessibility permission and depends on the conferencing client.
 
 After Stop, review the saved transcript and speaker labels. Processing may refine results after capture stops. Correct participant labels and check generated summaries before sharing.
 

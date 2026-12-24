@@ -261,6 +261,11 @@ builds/
 !/docs/product/user-guide.ru.md
 !/docs/product/privacy.md
 !/docs/product/acknowledgements.md
+!/docs/local-api/
+/docs/local-api/*
+!/docs/local-api/README.md
+!/docs/local-api/index.html
+!/docs/local-api/openapi.yaml
 !/docs/development/
 /docs/development/*
 !/docs/development/automatic-recording-titles.md
@@ -273,6 +278,8 @@ builds/
 !/docs/development/upstream.md
 !/docs/development/upstream-sync-1.6.13.md
 !/docs/development/upstream-sync-39b49777b.md
+!/docs/development/upstream-sync-882cbcae6.md
+!/docs/development/upstream-sync-683edfa3e.md
 !/docs/development/least-change-refactoring.md
 !/docs/development/pichi-sso-delivery-plan.md
 !/docs/development/pichi-account-sync-contract-v1.md
@@ -320,10 +327,10 @@ builds/
 !/scripts/dev/capture-mobile-frames.py
 !/scripts/dev/stage-mobile-ui-fixtures.py
 !/scripts/dev/mobile-screen-stream.swift
+!/scripts/dev/render-app-icons.swift
 !/docs/development/upstream-sync-1.6.11.md
 !/scripts/dev/macos-regression.py
 !/scripts/dev/speech-models.py
-!/scripts/dev/asr-baseline-inputs.py
 !/scripts/dev/standalone-regression.py
 !/scripts/dev/clean-synthetic-preferences.py
 !/scripts/dev/probe-timings.py
@@ -332,6 +339,7 @@ builds/
 !/scripts/dev/coverage-summary.py
 !/scripts/dev/changed-line-coverage.py
 !/scripts/dev/local-api-live.py
+!/scripts/dev/local-api-docs.py
 !/scripts/dev/verify-published-upstream-release.py
 !/scripts/dev/package-macos-dmg.py
 !/scripts/dev/package-macos-pkg.py

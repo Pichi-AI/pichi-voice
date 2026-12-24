@@ -52,6 +52,10 @@ nonisolated struct MeetingSerializedParakeetASRSession: MeetingParakeetASRSessio
         await session.allowsIntermediatePCMObservations()
     }
 
+    func growingPhrasePolicy() async -> MeetingGrowingPhrasePolicy {
+        await session.growingPhrasePolicy()
+    }
+
     func transcribeWithTimings(_ samples: [Float]) async throws -> (result: ASRTranscriptionResult, words: [ASRWordTiming]) {
         try await gate.withOperation { try await session.transcribeWithTimings(samples) }
     }
@@ -79,7 +83,7 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
     private var busy = false
     private var closed = false
     private var finished = false
-    private var pacing = MeetingPCMPreviewPacing()
+    var pacing = MeetingPCMPreviewPacing()
     private var pendingWindowTiming: (start: Int, frames: Int, timing: MeetingPCMWindowComputeTiming)?
     private var update = MeetingIncrementalDiarizationUpdate(activity: [], acceptedThroughSample: 0,
         processedThroughSample: 0, retainedFromSample: 0, isFinal: false)
@@ -512,7 +516,12 @@ nonisolated struct MeetingStreamingOwnerVoiceSamples: Sendable {
     static let maximumVoiceFrames = 8 * 2 * clipFrames
     static let adaptiveClipFrames = 5 * sampleRate
     static let qualityBlockFrames = sampleRate / 2
+    #if os(iOS)
+    /// The speaker model runs beside the recognizer here and may finish a step late.
+    static let maximumAdaptivePCMFrames = 24 * sampleRate
+    #else
     static let maximumAdaptivePCMFrames = 16 * sampleRate
+    #endif
     static let maximumAdaptiveVoiceFrames = 8 * (2 * adaptiveClipFrames + qualityBlockFrames)
     private let useAdaptiveOwnerEvidence: Bool
     private let epoch: MeetingAnalysisEpochID

@@ -27,6 +27,8 @@ PNG/JPEG logos are validated with ImageIO using their actual format and pixel di
 
 Validation runs away from the UI thread. The complete validated package is written atomically to the bundle's isolated Application Support `Brand/active.json`; large embedded images are not stored in preferences. Failed validation or persistence leaves the active package intact. Reset removes the override and restores the shipped package.
 
+Surfaces, buttons, switches, sliders and selected rows are drawn from one set of roles, the parent's `AppTheme.Look`. [BrandLook.swift](../../Sources/Fluid/Branding/BrandLook.swift) fills them from the active package, so a package needs no tokens beyond its palette. Pages, sheets and popovers take the content background, the sidebar and cards take their own, and text takes the three text colors. The main action and a switched-on switch take the accent with its button text. Quiet fills, edges and chosen items are mixes of the palette's own ink, so they stay visible on every package. The `ui_contrast` probe draws the shared controls in three packages, light and dark, and measures their contrast.
+
 The active decoded package is cached. A revision counter invalidates decoded NSImage caches only after successful activation/reset. Rendering, live captions and repeated name lookups do not reread JSON or decode base64. SwiftUI content, the menu-bar menu/icon, Dock icon, application menu titles and current window titles refresh after import. Native button text uses a contrasting accent foreground. Shared palette tokens and onboarding text/surfaces honor light/dark themes; standard macOS menus, glass materials, semantic recording red and layout retain native/upstream behavior. Text typography uses the shared role resolver described below.
 
 Explicit Light and Dark preferences also set the application-wide AppKit appearance, keeping About, open/save panels and native alerts consistent with SwiftUI. System clears that override so native panels follow later macOS appearance changes. About receives the active name and a copy of the active logo with a matching accessibility description; its version and legal credits remain bundle-owned.
@@ -36,6 +38,10 @@ Owned About, Hide and Quit commands follow the imported product name. The app al
 Imported names and taglines are user data. They are not translated or recursively substituted. Interface language is an independent preference; adding languages uses the String Catalog, without editing brand files.
 
 Suggested dictionary, backup and audio archive filenames use a sanitized current-brand prefix, bounded by UTF-8 bytes for filesystem compatibility. Transfer schema identifiers stay unchanged. The factory Parakeet vocabulary resolves its product placeholder only when creating a missing dictionary or requesting factory defaults. Existing dictionaries, explicit user words, transcripts and genuine model-author attribution are never rewritten on brand import.
+
+## iPhone and iPad app icons
+
+The app keeps vector sources for the default, dark and tinted appearances in `Sources/Mobile/AppIconSource/`. Edit the SVG, then run `swift scripts/dev/render-app-icons.swift` from the repository root on a Mac to rebuild the catalog PNGs. The default appearance is written without an alpha channel; dark and tinted keep a transparent background. The sources hold the approved mark: change its color treatment or ground only with the owner's agreement, and do not redraw it. `python3 -B -S Tests/test_render_app_icons.py` checks the catalogs and the renderer.
 
 ## Separate installation identity
 
@@ -82,6 +88,15 @@ The product owner set these principles on December 22, 2026. Check a new or chan
 - **One page color.** Every page of the main window lies on its content panel and uses `contentBackground`. `windowBackground` and `sidebarBackground` belong to the window around the panel: a page painted with them loses the edge of its panel.
 
 Buttons that appear under the pointer keep their actions in the context menu, stay visible while VoiceOver or keyboard navigation is on, and do not disappear while the pointer moves to them. `PichiMeetingCanvasUITests`, `PichiDictionaryHomeRowTests` and `PichiMainWindowPanelTests` hold the transcript, the dictionary and the page color to this.
+
+## Shared controls
+
+Buttons, switches, fields, cards and pop-ups are the parent's shared controls in `Sources/Fluid/Theme/Components`. Pages take them as they are; Pichi adds these rules inside the controls, not on the pages:
+
+- A control that draws a title draws it with `BrandCopyText`, and its help and accessibility texts with `AppBrand.text`, so a page passes the English key. A name that the user typed is marked as user data and stays as it is.
+- On the iPhone and iPad a regular button is 44 points high and a switch is the system switch.
+- `fluidPopup` opens a window of its own. It brings the interface language and the brand tint along, and closes for as long as a private profile is concealed.
+- Standard segmented selections use `AppSegmentedPicker` with caller-resolved display labels and the existing selection binding. Its native cell owns opaque label surfaces and paired palette ink, because AppKit flattens SwiftUI segment label colors. Native bezels, tracking, keyboard focus and accessibility remain.
 
 ## Shared native typography
 

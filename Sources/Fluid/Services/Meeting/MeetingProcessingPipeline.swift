@@ -657,6 +657,7 @@ private final class MeetingProviderLanguagePin {
         case none
         case apple(String)
         case cohere(SettingsStore.CohereLanguage)
+        case cohereV2(SettingsStore.CohereV2Language)
         case nemotron(SettingsStore.NemotronLanguage)
     }
 
@@ -664,6 +665,7 @@ private final class MeetingProviderLanguagePin {
         case none
         case apple(String)
         case cohere(SettingsStore.CohereLanguage)
+        case cohereV2(SettingsStore.CohereV2Language)
         case nemotron(SettingsStore.NemotronLanguage)
     }
 
@@ -689,6 +691,9 @@ private final class MeetingProviderLanguagePin {
         case let .cohere(language):
             self.desired = .cohere(language)
             self.restoration = .cohere(settings.selectedCohereLanguage)
+        case let .cohereV2(language):
+            self.desired = .cohereV2(language)
+            self.restoration = .cohereV2(settings.selectedCohereV2Language)
         case let .nemotron(language):
             self.desired = .nemotron(language)
             self.restoration = .nemotron(settings.selectedNemotronLanguage)
@@ -701,6 +706,7 @@ private final class MeetingProviderLanguagePin {
         case .none: break
         case let .apple(identifier): self.settings.selectedAppleSpeechLocaleIdentifier = identifier
         case let .cohere(language): self.settings.selectedCohereLanguage = language
+        case let .cohereV2(language): self.settings.selectedCohereV2Language = language
         case let .nemotron(language): self.settings.selectedNemotronLanguage = language
         }
     }
@@ -713,6 +719,8 @@ private final class MeetingProviderLanguagePin {
             self.settings.selectedAppleSpeechLocaleIdentifier = identifier
         case let .cohere(language):
             self.settings.selectedCohereLanguage = language
+        case let .cohereV2(language):
+            self.settings.selectedCohereV2Language = language
         case let .nemotron(language):
             self.settings.selectedNemotronLanguage = language
         }
@@ -2327,10 +2335,10 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         maximumGapSeconds: TimeInterval = MeetingProcessingPipeline.canonicalTurnMergeGapSeconds,
         maximumDurationSeconds: TimeInterval = MeetingProcessingPipeline.canonicalTurnMaximumDurationSeconds
     ) -> [MeetingTranscriptSegment] {
-        let ordered = segments.enumerated().sorted {
+        let ordered = Self.smoothSameTrackTurnBoundaries(segments.enumerated().sorted {
             ($0.element.start, $0.element.end, $0.element.sourceTrackID.uuidString, $0.offset)
                 < ($1.element.start, $1.element.end, $1.element.sourceTrackID.uuidString, $1.offset)
-        }.map(\.element)
+        }.map(\.element))
         let completedSpeech = ordered.filter { !$0.isEcho }.sorted { $0.end < $1.end }
         var completedIndex = 0
         // Keep the latest completed starts from two distinct tracks. Two suffice to answer
@@ -2369,16 +2377,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
                 let interrupted = !isEcho && latestCompleted.contains {
                     $0.sourceTrackID != next.sourceTrackID && $0.start >= current.end
                 }
-                if current.nativePrecision != .word, next.nativePrecision != .word,
-                   current.speakerAttribution == nil, next.speakerAttribution == nil,
-                   current.nativeTiming == nil, next.nativeTiming == nil,
-                   current.nativeWordTimingProvenance == nil, next.nativeWordTimingProvenance == nil,
-                   current.nativeUnitID == nil, next.nativeUnitID == nil,
-                   current.nativeSpeakerAssignment == nil, next.nativeSpeakerAssignment == nil,
-                   current.speakerAttributionInference == nil, next.speakerAttributionInference == nil,
-                   current.originalText == nil, next.originalText == nil,
-                   current.isUserTextEdited != true, next.isUserTextEdited != true,
-                   current.isUserSpeakerAssigned != true, next.isUserSpeakerAssigned != true,
+                if Self.hasNoAttributionEvidence(current), Self.hasNoAttributionEvidence(next),
                    nextKey == currentKey, !interrupted, gap <= maximumGapSeconds, combinedDuration <= maximumDurationSeconds {
                     current.end = Self.mediaTime(max(current.end.seconds, next.end.seconds))
                     current.text = Self.joinTranscriptText(current.text, next.text)
@@ -2398,6 +2397,129 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             ($0.element.start, $0.element.end, $0.element.sourceTrackID.uuidString, $0.offset)
                 < ($1.element.start, $1.element.end, $1.element.sourceTrackID.uuidString, $1.offset)
         }.map(\.element)
+    }
+
+    /// A legacy row: no native word, no evidence for its speaker and no edit by the user.
+    private nonisolated static func hasNoAttributionEvidence(_ segment: MeetingTranscriptSegment) -> Bool {
+        segment.nativePrecision != .word
+            && segment.speakerAttribution == nil
+            && segment.nativeTiming == nil
+            && segment.nativeWordTimingProvenance == nil
+            && segment.nativeUnitID == nil
+            && segment.nativeSpeakerAssignment == nil
+            && segment.speakerAttributionInference == nil
+            && segment.originalText == nil
+            && segment.isUserTextEdited != true
+            && segment.isUserSpeakerAssigned != true
+    }
+
+    private nonisolated static let boundaryTightAttachGapSeconds: TimeInterval = 0.35
+    private nonisolated static let boundaryGapToleranceSeconds: TimeInterval = 0.12
+
+    /// Pichi: spelling and gaps decide only where nothing heard the speakers. Rows with native evidence or an edit of
+    /// the user keep their speaker, and so does the rest of their track.
+    private nonisolated static func smoothSameTrackTurnBoundaries(
+        _ segments: [MeetingTranscriptSegment]
+    ) -> [MeetingTranscriptSegment] {
+        var result = segments
+        var indicesByTrack: [MeetingAudioTrackID: [Int]] = [:]
+        for index in result.indices where !result[index].isEcho {
+            indicesByTrack[result[index].sourceTrackID, default: []].append(index)
+        }
+
+        for trackIndices in indicesByTrack.values
+            where trackIndices.count >= 3 && trackIndices.allSatisfy({ Self.hasNoAttributionEvidence(result[$0]) })
+        {
+            for pos in 1..<(trackIndices.count - 1) {
+                let prevIdx = trackIndices[pos - 1]
+                let currIdx = trackIndices[pos]
+                let nextIdx = trackIndices[pos + 1]
+                guard let prevSpeaker = result[prevIdx].speakerID,
+                      let currSpeaker = result[currIdx].speakerID,
+                      let nextSpeaker = result[nextIdx].speakerID,
+                      prevSpeaker == nextSpeaker,
+                      currSpeaker != prevSpeaker,
+                      Self.isSingleWordText(result[currIdx].text),
+                      result[currIdx].text.trimmingCharacters(in: .whitespacesAndNewlines).first?.isLowercase == true,
+                      !Self.endsSentenceText(result[prevIdx].text)
+                else { continue }
+                let gapBefore = max(0, result[currIdx].start.seconds - result[prevIdx].end.seconds)
+                let gapAfter = max(0, result[nextIdx].start.seconds - result[currIdx].end.seconds)
+                if gapBefore <= Self.boundaryTightAttachGapSeconds,
+                   gapAfter <= Self.boundaryTightAttachGapSeconds
+                {
+                    result[currIdx].speakerID = prevSpeaker
+                    result[currIdx].attributionState = .assigned
+                }
+            }
+
+            for pos in 1..<trackIndices.count {
+                let prevIdx = trackIndices[pos - 1]
+                let currIdx = trackIndices[pos]
+                guard let prevSpeaker = result[prevIdx].speakerID,
+                      let currSpeaker = result[currIdx].speakerID,
+                      prevSpeaker != currSpeaker
+                else { continue }
+
+                let prevText = result[prevIdx].text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let currText = result[currIdx].text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let gapBefore = max(0, result[currIdx].start.seconds - result[prevIdx].end.seconds)
+
+                if Self.isSingleWordText(currText),
+                   !Self.endsSentenceText(prevText),
+                   Self.endsSentenceText(currText),
+                   gapBefore <= Self.boundaryTightAttachGapSeconds
+                {
+                    let nextSpeaker = pos + 1 < trackIndices.count ? result[trackIndices[pos + 1]].speakerID : nil
+                    let nextContinuesCurrent = nextSpeaker == nil || nextSpeaker == currSpeaker
+                    let gapAfter = pos + 1 < trackIndices.count
+                        ? max(0, result[trackIndices[pos + 1]].start.seconds - result[currIdx].end.seconds)
+                        : TimeInterval.infinity
+                    let startsLowercase = currText.first?.isLowercase == true
+                    let clearlyAttachedToPrev = gapBefore < 0.18 && gapAfter > gapBefore + 0.15
+                    if nextContinuesCurrent,
+                       gapBefore <= gapAfter + Self.boundaryGapToleranceSeconds,
+                       startsLowercase || clearlyAttachedToPrev
+                    {
+                        result[currIdx].speakerID = prevSpeaker
+                        result[currIdx].attributionState = .assigned
+                        continue
+                    }
+                }
+
+                if pos >= 2 {
+                    let beforePrevIdx = trackIndices[pos - 2]
+                    if result[beforePrevIdx].speakerID == prevSpeaker,
+                       Self.isSingleWordText(prevText),
+                       Self.endsSentenceText(result[beforePrevIdx].text),
+                       !Self.endsSentenceText(prevText),
+                       gapBefore <= Self.boundaryTightAttachGapSeconds
+                    {
+                        let gapBeforeStart = max(0, result[prevIdx].start.seconds - result[beforePrevIdx].end.seconds)
+                        let nextContinuesCurrent = pos + 1 >= trackIndices.count
+                            || result[trackIndices[pos + 1]].speakerID == currSpeaker
+                        if nextContinuesCurrent,
+                           gapBefore <= gapBeforeStart + Self.boundaryGapToleranceSeconds
+                        {
+                            result[prevIdx].speakerID = currSpeaker
+                            result[prevIdx].attributionState = .assigned
+                        }
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private nonisolated static func isSingleWordText(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && !trimmed.contains(where: \.isWhitespace)
+    }
+
+    private nonisolated static func endsSentenceText(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let last = trimmed.last else { return false }
+        return ".!?".contains(last)
     }
 
     private nonisolated static func joinTranscriptText(_ left: String, _ right: String) -> String {

@@ -86,13 +86,8 @@ final class KeychainService: @unchecked Sendable {
         self.account = account
         self.migratesLegacyEntries = migratesLegacyEntries
         self.profile = profile
-        // The ASR baseline host must never touch credentials; any transitive
-        // `SettingsStore.shared` initialization reaches this stored-property singleton.
         #if PICHI_CREDENTIAL_TEST_BACKEND_ONLY
         fatalError("Credential regression must use an injected backend")
-        #endif
-        #if FLUID_ASR_BASELINE
-        fatalError("KeychainService is unavailable in the ASR baseline host")
         #endif
         self.testingBackend = nil
     }

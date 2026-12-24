@@ -129,4 +129,23 @@ final class MobileScreenAwakeRegistry {
         previousValue = nil
     }
 }
+
+extension MobilePrivatePublicationTasks {
+    /// Admission bound to the visible private profile and its concealment revision: work admitted
+    /// for one profile can never publish into another, nor while private data is hidden.
+    static func visibleProfile(_ profiles: PrivateProfileService) -> MobilePrivatePublicationTasks {
+        MobilePrivatePublicationTasks(capture: {
+            let profile = PrivateProfileStorage.current
+            guard profiles.isPrivateDataVisible, !profiles.isTransitioning,
+                  PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(profile) else { return nil }
+            return .init(profile: profile, projectionRevision: profiles.projectionRevision)
+        }, validate: { context in
+            profiles.isPrivateDataVisible && !profiles.isTransitioning
+                && profiles.projectionRevision == context.projectionRevision
+                && PrivateProfileStorage.acceptsNewWork
+                && PrivateProfileStorage.current == context.profile
+                && PrivateProfileStorage.isReadable(context.profile)
+        })
+    }
+}
 #endif

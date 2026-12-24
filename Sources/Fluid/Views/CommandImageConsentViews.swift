@@ -47,22 +47,22 @@ struct CommandImageConsentCard: View {
                         guard self.isCurrent else { return }
                         self.service.cancelPendingCommand()
                     }
-                    .fluidGlassAction(quiet: true)
+                    .fluidAction(quiet: true)
                     .commandImageConsentLayout(.cancel, self.onLayout)
                     Button("Run without images") { self.run(sendingImages: false) }
-                        .fluidGlassAction(quiet: true)
+                        .fluidAction(quiet: true)
                         .commandImageConsentLayout(.runWithoutImages, self.onLayout)
                     Button { self.run(sendingImages: true) } label: {
                         Label("Allow and run", systemImage: "play.fill")
                     }
-                    .fluidGlassAction(prominent: true)
+                    .fluidAction(.primary)
                     .commandImageConsentLayout(.allow, self.onLayout)
                 }
             }
         }
         .padding(16)
         .background(self.theme.palette.elevatedCardBackground, in: RoundedRectangle(cornerRadius: 16))
-        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(self.theme.palette.warning.opacity(0.45)) }
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(self.theme.palette.separator) }
     }
 
     private var isCurrent: Bool {

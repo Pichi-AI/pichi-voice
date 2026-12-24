@@ -18,14 +18,14 @@ struct ReleaseFeaturePreview: View {
                         Image(systemName: "chevron.up.chevron.down")
                     }
                     .font(self.theme.typography.bodySmallStrong)
-                    Divider()
+                    FluidHairline()
                     Label(AppLocalization.text("Documentation", locale: self.locale), systemImage: "book")
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .foregroundStyle(self.theme.look.secondaryText)
                     Label(AppLocalization.text("What’s new", locale: self.locale), systemImage: "gift")
                         .padding(.vertical, 5)
                         .padding(.horizontal, 8)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 6))
+                        .background(self.theme.look.quietFill, in: RoundedRectangle(cornerRadius: 6))
                 }
                 .font(self.theme.typography.captionStrong)
             case .history:
@@ -35,7 +35,7 @@ struct ReleaseFeaturePreview: View {
                     Text(verbatim: "English · Русский")
                         .font(self.theme.typography.captionStrong)
                         .foregroundStyle(self.theme.palette.accentText)
-                    Divider()
+                    FluidHairline()
                     ForEach(self.content.features(for: self.locale).prefix(2)) { feature in
                         Text(verbatim: "•  " + String(feature.title.characters))
                             .font(self.theme.typography.caption)
@@ -43,30 +43,30 @@ struct ReleaseFeaturePreview: View {
                 }
             case .meeting:
                 VStack(alignment: .leading, spacing: 10) {
-                    self.model("Microphone", symbol: "mic.slash")
-                    self.model("System audio", symbol: "speaker.wave.2")
+                    self.row("Microphone", symbol: "mic.slash")
+                    self.row("System audio", symbol: "speaker.wave.2")
                 }
             case .privacy:
                 VStack(alignment: .leading, spacing: 10) {
-                    self.model("Application", symbol: "app")
+                    self.row("Application", symbol: "app")
                     Label(String(format: AppLocalization.text("Version %@", locale: self.locale), self.content.displayVersion), systemImage: "info.circle")
                         .font(self.theme.typography.captionStrong)
                 }
             case .savedRecording: self.savedRecording
             case .callDetection: self.callDetection
             case .meetingList, .transcriptPages, .browserCalls, .meetingSearch, .meetingNotes, .calendarNames,
-                 .wordPlayback, .savedCorrection, .agentAccess:
+                 .wordPlayback, .savedCorrection, .agentAccess, .newLook:
                 PichiReleaseFeaturePreview(kind: self.kind)
             }
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(self.theme.palette.elevatedCardBackground)
+        .background(self.theme.look.surface)
         .overlay {
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(self.theme.palette.cardBorder, lineWidth: 1)
+            RoundedRectangle(cornerRadius: self.theme.metrics.corners.md)
+                .strokeBorder(self.theme.look.edge, lineWidth: 1)
         }
-        .foregroundStyle(self.theme.palette.primaryText)
+        .foregroundStyle(self.theme.look.text)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -79,12 +79,12 @@ struct ReleaseFeaturePreview: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(self.text("Team sync")).font(.fluidSystem(size: 11, weight: .semibold))
                     Text(self.text("Recording saved")).font(.fluidSystem(size: 9))
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .foregroundStyle(self.theme.look.secondaryText)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(self.theme.palette.success)
             }
-            Divider()
+            FluidHairline()
             Label(self.text("Transcribed from saved audio"), systemImage: "text.badge.checkmark")
                 .font(.fluidSystem(size: 10, weight: .medium))
                 .foregroundStyle(self.theme.palette.accentText)
@@ -99,7 +99,7 @@ struct ReleaseFeaturePreview: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: "Google Meet").font(.fluidSystem(size: 11, weight: .semibold))
                     Text(self.text("Record this call?")).font(.fluidSystem(size: 10))
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .foregroundStyle(self.theme.look.secondaryText)
                 }
                 Spacer(minLength: 0)
             }
@@ -110,7 +110,7 @@ struct ReleaseFeaturePreview: View {
                     .background(self.theme.palette.accent, in: Capsule())
                 Text(self.text("Not now"))
                     .padding(.vertical, 4).padding(.horizontal, 10)
-                    .background(self.theme.palette.cardBackground, in: Capsule())
+                    .background(self.theme.look.quietFill, in: Capsule())
             }
             .font(.fluidSystem(size: 9, weight: .semibold))
         }
@@ -124,16 +124,15 @@ struct ReleaseFeaturePreview: View {
         Image(systemName: name)
             .font(.fluidSystem(size: 11)).foregroundStyle(self.theme.palette.accentText)
             .frame(width: 23, height: 23)
-            .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 6))
+            .background(self.theme.look.quietFill, in: RoundedRectangle(cornerRadius: 6))
     }
 
-    private func model(_ name: String, symbol: String) -> some View {
+    private func row(_ name: String, symbol: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: symbol)
-                .font(.fluidSystem(size: 11)).foregroundStyle(self.theme.palette.accentText)
+                .font(.fluidSystem(size: 11)).foregroundStyle(self.theme.look.tileGlyph)
                 .frame(width: 23, height: 23)
-                .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(self.theme.palette.accent.opacity(0.1), lineWidth: 1))
+                .background(self.theme.look.quietFill, in: RoundedRectangle(cornerRadius: 6))
             Text(AppLocalization.text(name)).font(.fluidSystem(size: 10, weight: .medium))
             Spacer(minLength: 0)
         }

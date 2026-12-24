@@ -16,10 +16,14 @@ enum NativeInputPresentationContrastTests {
                 switch self.kind {
                 case 0: ProductionWPMEditor()
                 case 1: MeetingTranscriptTextEditor(text: "Ёжик ёлка synthetic paragraph", onSave: { _ in nil }, onCancel: {})
-                default: EditDictionaryEntrySheet(entry: .init(id: UUID(uuidString: "22222222-2222-2222-2222-222222222222")!, triggers: ["синтетика"], replacement: "Ёжик ёлка"), existingTriggers: DictionaryTriggerIndex(entries: []), isCaptureBusy: false, onSave: { _ in })
+                default:
+                    EditDictionaryEntrySheet(entry: .init(id: UUID(uuidString: "22222222-2222-2222-2222-222222222222")!, triggers: ["синтетика"], replacement: "Ёжик ёлка"), existingTriggers: DictionaryTriggerIndex(entries: []), isCaptureBusy: false, onSave: { _ in })
+                        // The word editor lives in the shared pop-up, whose frame owns its appearance.
+                        .background(self.state.theme.look.sheet)
+                        .appTheme(self.state.theme)
                 }
             }
-            // Deliberately no appTheme or colorScheme on the outside adapter.
+            // Deliberately no appTheme or colorScheme on the outside adapter of the other two.
             .environment(\.theme, self.state.theme)
             .tint(self.state.theme.palette.accent)
         }
@@ -89,15 +93,12 @@ enum NativeInputPresentationContrastTests {
                         input.effectiveAppearance.performAsCurrentDrawingAppearance {
                             if let field = input as? NSTextField {
                                 precondition(!field.stringValue.isEmpty)
-                                let fill = kind == 0 ? self.components(.textBackgroundColor)
-                                    : UIContrastTests.components(kind == 1 ? state.theme.palette.cardBackground : state.theme.palette.windowBackground)
-                                contrast = UIContrastTests.contrast(self.components(field.textColor ?? .textColor), fill)
+                                contrast = UIContrastTests.contrast(self.components(field.textColor ?? .textColor),
+                                                                    UIContrastTests.components(state.theme.look.field))
                             } else if let editor = input as? NSTextView {
                                 precondition(!editor.string.isEmpty)
-                                // Transcript has an explicit card. Dictionary has an
-                                // explicit window surface; do not invent a native fill
-                                // for its translucent input chrome.
-                                let fill = kind == 1 ? state.theme.palette.cardBackground : state.theme.palette.windowBackground
+                                // Transcript has an explicit card. The fields of the other two share one surface.
+                                let fill = kind == 1 ? state.theme.palette.cardBackground : state.theme.look.field
                                 contrast = UIContrastTests.contrast(self.components(editor.textColor ?? .textColor), UIContrastTests.components(fill))
                             }
                         }

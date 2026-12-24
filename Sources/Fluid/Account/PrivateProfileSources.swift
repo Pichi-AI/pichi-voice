@@ -9,6 +9,7 @@ import Foundation
         await DictionaryAudioLearningService.shared.prepareForPrivateProfileTransition()
         await DictionaryRejectionService.shared.prepareForPrivateProfileTransition()
         await StatsSnapshotStore.shared.prepareForPrivateProfileTransition()
+        YearReviewInvitation.shared.prepareForPrivateProfileTransition()
         #endif
         await SettingsStore.prepareForPrivateProfileTransition()
         await PrivateProfileAuxiliaryServices.prepareForTransition()

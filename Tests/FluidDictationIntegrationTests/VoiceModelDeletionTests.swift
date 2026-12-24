@@ -148,7 +148,7 @@ final class NemotronProviderResidencyTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: cache.directory.path))
     }
 
-    func testOrdinaryModelSwitchRetiresManagerInRetainedNemotronProvider() async throws {
+    func testOrdinaryModelSwitchRetiresNemotronManagerAndDropsItsProvider() async throws {
         let settings = SettingsStore.shared
         let selected = settings.selectedSpeechModel
         defer { settings.selectedSpeechModel = selected }
@@ -179,8 +179,9 @@ final class NemotronProviderResidencyTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: cache.marker.path))
         XCTAssertEqual(successor.prepareCalls + successor.clearCalls, 0)
         settings.selectedSpeechModel = .nemotronOffline
-        XCTAssertTrue((asr.fileTranscriptionProvider as? NemotronProvider) === provider,
-                      "ASR retains the lightweight provider, so retirement must release its manager")
+        let next = try XCTUnwrap(asr.fileTranscriptionProvider as? NemotronProvider)
+        XCTAssertFalse(next === provider, "The switch drops the emptied provider; choosing the model again makes a new one")
+        XCTAssertFalse(next.isReady)
     }
 }
 #endif

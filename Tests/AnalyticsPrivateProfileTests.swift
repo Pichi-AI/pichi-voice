@@ -1,33 +1,64 @@
-// Appended to the actual AnalyticsService source so its private actor remains production code.
+import Foundation
 import SQLite3
+
+/// The real report cores, identity stores, databases and private profile storage, joined the way
+/// `AnalyticsService` joins them. Only the transport, the failure log and the unrelated settings are doubles.
+nonisolated enum AppBrand {
+    static let storageNamespace = SyntheticPreferences.namespace
+    static let keychainService = SyntheticPreferences.suiteName("keychain")
+    static let applicationSupportDirectory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("SyntheticAnalyticsProfiles-" + UUID().uuidString)
+    static let temporaryDirectory = applicationSupportDirectory.appendingPathComponent("Temporary")
+    static func logsDirectory(in base: URL, storageNamespace: String) -> URL {
+        applicationSupportDirectory.appendingPathComponent("GuestLogs")
+    }
+}
 
 @MainActor final class SettingsStore {
     static let shared = SettingsStore()
-    var shareDetailedAnalytics = false
     var analyticsOnboardingOrigin: AnalyticsOnboardingOrigin { .firstRun }
 }
+
+/// Uploads fail as they do offline until a check holds one. A held upload ignores cancellation until it is released.
 actor SyntheticUploadGate {
     static let shared = SyntheticUploadGate()
-    var started = false
-    var status = 200
-    func respond(with status: Int) { self.status = status }
-    private var continuation: CheckedContinuation<Void, Never>?
-    func wait() async {
-        started = true
-        await withCheckedContinuation { continuation = $0 }
+    private var answer: Int?
+    private(set) var started = false
+    private var waiting: CheckedContinuation<Void, Never>?
+
+    func hold(answering status: Int) {
+        self.answer = status
+        self.started = false
     }
+
+    func send() async throws -> Int {
+        guard let answer else { throw URLError(.notConnectedToInternet) }
+        self.started = true
+        await withCheckedContinuation { self.waiting = $0 }
+        return answer
+    }
+
     func release() {
-        continuation?.resume()
-        continuation = nil
-        started = false
+        self.answer = nil
+        self.started = false
+        self.waiting?.resume()
+        self.waiting = nil
     }
 }
+
 nonisolated enum AnalyticsUploadTransport {
-    static func send(items: [AnalyticsOutboxItem], config: AnalyticsConfig) async throws -> Int {
-        await SyntheticUploadGate.shared.wait() // Deliberately ignores cancellation, with no network.
-        return await SyntheticUploadGate.shared.status
+    static let session = AnalyticsUploadTransport.makeSession()
+    static func makeSession() -> URLSession { URLSession(configuration: .ephemeral) }
+    static func send(
+        items: [AnalyticsOutboxItem],
+        config: AnalyticsConfig,
+        session: URLSession = AnalyticsUploadTransport.session,
+        isStillAllowed: @Sendable () -> Bool = { true }
+    ) async throws -> Int {
+        try await SyntheticUploadGate.shared.send()
     }
 }
+
 nonisolated enum AnalyticsFailureLog {
     enum Queue: String { case profile, installation }
     static let write: @Sendable (String) -> Void = { _ in }
@@ -41,236 +72,242 @@ nonisolated enum AnalyticsFailureLog {
         }
     }
 }
+
 nonisolated final class SyntheticFailureLines: @unchecked Sendable {
     private let lock = NSLock()
     private var lines: [String] = []
     var all: [String] { self.lock.withLock { self.lines } }
     func append(_ line: String) { self.lock.withLock { self.lines.append(line) } }
 }
-@MainActor final class Completion { var finished = false }
-private extension AnalyticsCore {
-    func flushBeforeConsentTransitionCompletes() async { await self.flushIfNeeded() }
-}
-@main struct AnalyticsPrivateProfileTests {
-    static func main() async throws {
-        let manager = FileManager.default
-        let root = AppBrand.applicationSupportDirectory
-        try manager.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? manager.removeItem(at: root) }
-        var checks = 0
-        func require(_ value: @autoclosure () throws -> Bool, _ code: String) throws {
-            checks += 1
-            if try !value() { throw NSError(domain: code, code: 1) }
-        }
-        // A day's activity waits in daily_activity until the day ends, then moves to the outbox
-        // as that day's summary. Both tables are counted, so the day's activity counts once.
-        func rows(_ url: URL) throws -> Int {
-            var db: OpaquePointer?
-            guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else { throw NSError(domain: "read-db", code: 1) }
-            defer { sqlite3_close(db) }
-            var statement: OpaquePointer?
-            let count = "SELECT (SELECT COUNT(*) FROM outbox) + (SELECT COUNT(*) FROM daily_activity)"
-            guard sqlite3_prepare_v2(db, count, -1, &statement, nil) == SQLITE_OK else { throw NSError(domain: "read-count", code: 1) }
-            defer { sqlite3_finalize(statement) }
-            guard sqlite3_step(statement) == SQLITE_ROW else { throw NSError(domain: "read-row", code: 1) }
-            return Int(sqlite3_column_int(statement, 0))
-        }
-        let guest = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root)
-        PrivateProfileStorage.select(guest)
-        let gate = DetailedAnalyticsConsentGate()
-        let core = AnalyticsCore(detailedConsentGate: gate)
-        func context(_ profile: PrivateProfileSnapshot, id: String, detailed: Bool = true) -> AnalyticsContext {
-            .init(profile: profile, detailedAnalyticsEnabled: detailed, detailedConsentGeneration: gate.currentGeneration,
-                config: .init(postHogApiKey: "phc_synthetic_test", postHogHost: "https://synthetic.invalid"),
-                distinctID: id, appVersion: "1.0", collectsBetaPerformance: false)
-        }
-        let old = context(guest, id: "synthetic-guest")
-        await core.recordActivity(.app, context: old)
-        let oldURL = guest.directory("Analytics").appendingPathComponent("analytics-v2.sqlite3")
-        try require(try rows(oldURL) == 1, "guest-queue-created")
-        await core.recordOnboardingStarted(origin: .firstRun, context: old)
-        let expectedRows = try rows(oldURL)
-        let upload = Task { await core.bootstrap(context: old) }
-        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
-        while !(await SyntheticUploadGate.shared.started), ContinuousClock.now < deadline { await Task.yield() }
-        let didStart = await SyntheticUploadGate.shared.started
-        try require(didStart, "synthetic-upload-started")
-        PrivateProfileStorage.conceal(generation: UUID())
-        _ = gate.advance()
-        await core.recordActivity(.coreAction, context: old)
-        await core.recordUsage(mode: .command, transcriptionModel: nil, aiModel: nil, context: old)
-        try require(try rows(oldURL) == expectedRows, "stale-activity-and-detailed-fallback-denied")
-        let completion = Completion()
-        let join = Task { await core.suspendForProfileTransition(); completion.finished = true }
-        try await Task.sleep(for: .milliseconds(20))
-        try require(!completion.finished, "transition-waits-for-cancellation-ignoring-upload")
-        await SyntheticUploadGate.shared.release()
-        await join.value
-        await upload.value
-        try require(completion.finished && (try rows(oldURL)) == expectedRows, "stale-upload-not-acknowledged")
-        let identity = AccountContext(identity: .init(issuer: "https://issuer.invalid", subject: "synthetic-a", internalUserID: "a"),
-            organizationID: "org", workspaceID: "workspace", generation: UUID())
-        let account = try PrivateProfileStorage.proposed(context: identity, generation: UUID(), legacyRootDirectory: root)
-        PrivateProfileStorage.select(account)
-        let accountContext = context(account, id: "synthetic-account")
-        await core.recordActivity(.app, context: accountContext)
-        let newURL = account.directory("Analytics").appendingPathComponent("analytics-v2.sqlite3")
-        try require(try rows(newURL) == 1 && rows(oldURL) == expectedRows, "queues-are-not-copied-or-retargeted")
-        await core.recordActivity(.coreAction, context: old)
-        try require(try rows(newURL) == 1 && rows(oldURL) == expectedRows, "retired-owner-cannot-reopen-database")
 
-        await core.recordOnboardingStarted(origin: .firstRun, context: accountContext)
-        try require(try rows(newURL) == 2, "details-queued-before-opt-out")
-        _ = gate.advance(revoking: account)
-        let optedOut = context(account, id: "synthetic-account", detailed: false)
-        await core.recordActivity(.app, context: optedOut)
-        let earlyFlush = Task { await core.flushBeforeConsentTransitionCompletes() }
-        // Keep this regression bounded even when the stale batch starts an upload.
-        let earlyDeadline = ContinuousClock.now.advanced(by: .seconds(3))
-        let earlyCompleted = Completion()
-        let earlyJoin = Task { await earlyFlush.value; earlyCompleted.finished = true }
-        while !earlyCompleted.finished, !(await SyntheticUploadGate.shared.started), ContinuousClock.now < earlyDeadline {
+@MainActor final class Completion { var finished = false }
+
+/// The daily and the detailed report of the selected profile. Opening the same account again is a restart.
+@MainActor struct ProfileReports {
+    let profile: PrivateProfileSnapshot
+    let stores: [AnalyticsReport: AnalyticsIdentityStore]
+    let cores: [AnalyticsReport: AnalyticsCore]
+
+    init(_ profile: PrivateProfileSnapshot, log: @escaping @Sendable (String) -> Void = { _ in }) {
+        PrivateProfileStorage.select(profile)
+        self.profile = profile
+        let stores: [AnalyticsReport: AnalyticsIdentityStore] = [.daily: .daily, .detailed: .shared]
+        self.stores = stores
+        self.cores = stores.mapValues { store in
+            AnalyticsCore(identity: store, storageURL: Self.url(store.report, of: profile), log: log)
+        }
+    }
+
+    static func url(_ report: AnalyticsReport, of profile: PrivateProfileSnapshot) -> URL {
+        profile.directory("Analytics").appendingPathComponent(report.databaseName)
+    }
+
+    /// Nil while the report is switched off or the profile is hidden.
+    func context(_ report: AnalyticsReport) -> AnalyticsContext? {
+        self.stores[report]?.installID.map {
+            AnalyticsContext(config: .init(postHogApiKey: "phc_synthetic_test", postHogHost: "https://synthetic.invalid"),
+                             distinctID: $0, appVersion: "1.0", collectsBetaPerformance: false)
+        }
+    }
+
+    /// The outbox of one report, as IDs of the installations its rows were written for.
+    func rows(_ report: AnalyticsReport) throws -> [String] {
+        let url = Self.url(report, of: self.profile)
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else { throw NSError(domain: "read-db", code: 1) }
+        defer { sqlite3_close(db) }
+        var statement: OpaquePointer?
+        let query = "SELECT json_extract(CAST(payload AS TEXT), '$.properties.distinct_id') FROM outbox ORDER BY created_at, rowid"
+        guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK else { throw NSError(domain: "read-outbox", code: 1) }
+        defer { sqlite3_finalize(statement) }
+        var ids: [String] = []
+        while sqlite3_step(statement) == SQLITE_ROW { ids.append(sqlite3_column_text(statement, 0).map { String(cString: $0) } ?? "") }
+        return ids
+    }
+
+    func suspend() async { for core in self.cores.values { await core.suspendForProfileTransition() } }
+}
+
+@main @MainActor struct AnalyticsPrivateProfileTests {
+    static var checks = 0
+    static func require(_ value: @autoclosure () throws -> Bool, _ name: String) throws {
+        self.checks += 1
+        if try !value() { throw NSError(domain: name, code: 1) }
+    }
+
+    static func uploadStarted() async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while ContinuousClock.now < deadline {
+            if await SyntheticUploadGate.shared.started { return true }
             await Task.yield()
         }
-        let earlyUploadStarted = await SyntheticUploadGate.shared.started
-        await SyntheticUploadGate.shared.release()
-        try require(earlyCompleted.finished && !earlyUploadStarted, "pending-opt-out-blocked-queued-details")
-        await earlyJoin.value
-        try require(try rows(newURL) == 1, "pending-opt-out-purged-queued-details-and-kept-activity")
+        return false
+    }
 
-        _ = gate.advance()
-        let optedBackIn = context(account, id: "synthetic-account")
-        await core.recordOnboardingStarted(origin: .manualRestart, context: optedBackIn)
-        let consentUpload = Task { await core.bootstrap(context: optedBackIn) }
-        let consentDeadline = ContinuousClock.now.advanced(by: .seconds(3))
-        while !(await SyntheticUploadGate.shared.started), ContinuousClock.now < consentDeadline { await Task.yield() }
-        let consentUploadStarted = await SyntheticUploadGate.shared.started
-        try require(consentUploadStarted, "detailed-upload-in-flight-before-opt-out")
-        _ = gate.advance(revoking: account)
-        let revoked = context(account, id: "synthetic-account", detailed: false)
-        await core.setDetailedAnalyticsEnabled(context: revoked)
-        await core.recordOnboardingStarted(origin: .firstRun, context: optedBackIn)
-        await SyntheticUploadGate.shared.release()
-        await consentUpload.value
-        try require(try rows(newURL) == 1, "opt-out-cleared-queued-details-and-rejected-stale-write")
+    static func account(_ subject: String) throws -> PrivateProfileSnapshot {
+        let context = AccountContext(identity: .init(issuer: "https://issuer.invalid", subject: "synthetic-" + subject, internalUserID: subject),
+                                     organizationID: "org", workspaceID: "workspace", generation: UUID())
+        return try PrivateProfileStorage.proposed(context: context, generation: UUID(),
+                                                  legacyRootDirectory: AppBrand.applicationSupportDirectory)
+    }
 
-        _ = gate.advance()
-        let enabledAgain = context(account, id: "synthetic-account")
-        await core.recordOnboardingStarted(origin: .firstRun, context: enabledAgain)
-        try require(try rows(newURL) == 2, "details-queued-before-quick-opt-out")
-        _ = gate.advance(revoking: account)
-        _ = gate.advance()
-        let quicklyReenabled = context(account, id: "synthetic-account")
-        await core.recordOnboardingStarted(origin: .manualRestart, context: quicklyReenabled)
-        try require(try rows(newURL) == 2, "quick-opt-in-purged-old-details-before-recording-new-ones")
+    static func crash(_ identity: String) -> AnalyticsCrashReport {
+        .init(identity: identity, exceptionType: "EXC_BAD_ACCESS", signal: "SIGSEGV", objcException: "none", appVersion: "1.0", appBuild: "1")
+    }
 
-        _ = gate.advance(revoking: account)
-        _ = gate.advance()
+    static func main() async throws {
+        try FileManager.default.createDirectory(at: AppBrand.applicationSupportDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: AppBrand.applicationSupportDirectory) }
+        let first = try await self.hiddenProfileStopsReporting()
+        try await self.reportsStayWithTheirProfile(first)
+        try await self.optOutDeletesDetailsAndKeepsTheDailyReport()
+        try await self.quickOptInAndRestartStillDeleteTheOldDetails(leaving: first)
+        try await self.rejectedUploadIsLogged()
+        try await self.errorsAndCrashesGoWithTheDailyReport()
+        print("Analytics private profiles: \(self.checks) checks of hidden profiles, opt-outs and queues passed; transport is inert")
+    }
+
+    private static func hiddenProfileStopsReporting() async throws -> ProfileReports {
+        let reports = ProfileReports(try self.account("first"))
+        guard let daily = reports.cores[.daily], let detailed = reports.cores[.detailed],
+              let dailyContext = reports.context(.daily), let detailedContext = reports.context(.detailed)
+        else { throw NSError(domain: "new-profile-shares-both-reports", code: 1) }
+        await daily.recordActivity(context: dailyContext)
+        try self.require(try reports.rows(.daily) == [dailyContext.distinctID] && reports.rows(.detailed).isEmpty, "daily-ping-stays-in-its-own-file")
+        await detailed.recordOnboardingStarted(origin: .firstRun, context: detailedContext)
+        try self.require(try reports.rows(.detailed) == [detailedContext.distinctID], "details-stay-in-their-own-file")
+        try self.require(dailyContext.distinctID != detailedContext.distinctID, "reports-have-unrelated-ids")
+
+        await SyntheticUploadGate.shared.hold(answering: 200)
+        let upload = Task { await detailed.bootstrap(context: detailedContext) }
+        let started = await self.uploadStarted()
+        try self.require(started, "synthetic-upload-started")
         PrivateProfileStorage.conceal(generation: UUID())
-        _ = gate.advance()
-        await core.suspendForProfileTransition()
-        try require(try rows(newURL) == 2, "restart-fixture-still-has-old-details")
+        await daily.recordActivity(context: dailyContext)
+        let lateError = await daily.recordError(area: .meetingStart, code: .init(domain: "MeetingCaptureError", code: "late"), context: dailyContext)
+        await detailed.recordUsage(mode: .command, transcriptionModel: nil, aiModel: nil, context: detailedContext)
+        await detailed.recordOnboardingStarted(origin: .manualRestart, context: detailedContext)
+        try self.require(!lateError && (try reports.rows(.daily)).count == 1 && (try reports.rows(.detailed)).count == 1, "hidden-profile-records-nothing")
 
-        let reopenedAccount = try PrivateProfileStorage.proposed(context: identity, generation: UUID(), legacyRootDirectory: root)
-        PrivateProfileStorage.select(reopenedAccount)
-        let restartedGate = DetailedAnalyticsConsentGate()
-        let restartedCore = AnalyticsCore(detailedConsentGate: restartedGate)
-        let restarted = AnalyticsContext(profile: reopenedAccount, detailedAnalyticsEnabled: true,
-            detailedConsentGeneration: restartedGate.currentGeneration,
-            config: .init(postHogApiKey: "", postHogHost: ""),
-            distinctID: "synthetic-account", appVersion: "1.0", collectsBetaPerformance: false)
-        try require(try restartedGate.pendingRevocation(for: reopenedAccount) != nil, "pending-revocation-survived-restart")
-        await restartedCore.bootstrap(context: restarted)
-        try require(try rows(newURL) == 1 && rows(oldURL) == expectedRows, "restart-purged-only-recorded-profile-details")
-        try require(try restartedGate.pendingRevocation(for: reopenedAccount) == nil, "restart-cleared-marker-after-purge")
-
-        let marker = reopenedAccount.directory("Analytics").appendingPathComponent("pending-detailed-consent-revocation")
-        try manager.createDirectory(at: marker, withIntermediateDirectories: false)
-        _ = restartedGate.advance(revoking: reopenedAccount)
-        try require(!restartedGate.canEnableDetails(for: reopenedAccount), "failed-marker-write-blocks-quick-opt-in")
-        try manager.removeItem(at: marker)
-        let disabledAfterFailure = AnalyticsContext(profile: reopenedAccount, detailedAnalyticsEnabled: false,
-            detailedConsentGeneration: restartedGate.currentGeneration, config: restarted.config,
-            distinctID: restarted.distinctID, appVersion: restarted.appVersion, collectsBetaPerformance: false)
-        await restartedCore.bootstrap(context: disabledAfterFailure)
-        try require(restartedGate.canEnableDetails(for: reopenedAccount), "successful-purge-unblocks-opt-in")
-
-        let failingIdentity = AccountContext(identity: .init(issuer: "https://issuer.invalid", subject: "synthetic-failing", internalUserID: "f"),
-            organizationID: "org", workspaceID: "workspace", generation: UUID())
-        let failingProfile = try PrivateProfileStorage.proposed(context: failingIdentity, generation: UUID(), legacyRootDirectory: root)
-        PrivateProfileStorage.select(failingProfile)
-        let failingGate = DetailedAnalyticsConsentGate()
-        let failureLines = SyntheticFailureLines()
-        let failingCore = AnalyticsCore(detailedConsentGate: failingGate, log: { failureLines.append($0) })
-        let failingContext = AnalyticsContext(profile: failingProfile, detailedAnalyticsEnabled: true,
-            detailedConsentGeneration: failingGate.currentGeneration,
-            config: .init(postHogApiKey: "phc_synthetic_test", postHogHost: "https://synthetic.invalid"),
-            distinctID: "synthetic-account", appVersion: "1.0", collectsBetaPerformance: false)
-        await SyntheticUploadGate.shared.respond(with: 503)
-        await failingCore.recordOnboardingStarted(origin: .firstRun, context: failingContext)
-        let failingURL = failingProfile.directory("Analytics").appendingPathComponent("analytics-v2.sqlite3")
-        try require(try rows(failingURL) == 2, "failing-profile-queued-onboarding-and-activity")
-        let failedUpload = Task { await failingCore.flushBeforeConsentTransitionCompletes() }
-        let failedDeadline = ContinuousClock.now.advanced(by: .seconds(3))
-        while !(await SyntheticUploadGate.shared.started), ContinuousClock.now < failedDeadline { await Task.yield() }
-        let failedUploadStarted = await SyntheticUploadGate.shared.started
+        let completion = Completion()
+        let transition = Task { await reports.suspend(); completion.finished = true }
+        try await Task.sleep(for: .milliseconds(20))
+        try self.require(!completion.finished, "transition-waits-for-an-upload-that-ignores-cancellation")
         await SyntheticUploadGate.shared.release()
-        await failedUpload.value
-        try require(failedUploadStarted && failureLines.all == ["upload:profile:503"],
-                    "rejected-upload-is-logged started=\(failedUploadStarted) lines=\(failureLines.all)")
+        await transition.value
+        await upload.value
+        try self.require(completion.finished && (try reports.rows(.detailed)).count == 1, "late-upload-is-not-acknowledged")
+        return reports
+    }
 
-        let errorIdentity = AccountContext(
-            identity: .init(issuer: "https://issuer.invalid", subject: "synthetic-errors", internalUserID: "e"),
-            organizationID: "org",
-            workspaceID: "workspace",
-            generation: UUID()
-        )
-        let errorProfile = try PrivateProfileStorage.proposed(context: errorIdentity, generation: UUID(), legacyRootDirectory: root)
-        PrivateProfileStorage.select(errorProfile)
-        let errorGate = DetailedAnalyticsConsentGate()
-        let errorCore = AnalyticsCore(detailedConsentGate: errorGate)
-        let withoutDetails = AnalyticsContext(
-            profile: errorProfile,
-            detailedAnalyticsEnabled: false,
-            detailedConsentGeneration: errorGate.currentGeneration,
-            config: .init(postHogApiKey: "phc_synthetic_test", postHogHost: "https://synthetic.invalid"),
-            distinctID: "synthetic-errors",
-            appVersion: "1.0",
-            collectsBetaPerformance: false
-        )
-        await errorCore.recordOnboardingStarted(origin: .firstRun, context: withoutDetails)
-        await errorCore.recordError(
-            area: .meetingStart,
-            code: .init(domain: "MeetingCaptureError", code: "microphoneUnavailable"),
-            context: withoutDetails
-        )
-        let errorURL = errorProfile.directory("Analytics").appendingPathComponent("analytics-v2.sqlite3")
-        try require(try rows(errorURL) == 2, "error-is-queued-without-detailed-consent")
+    private static func reportsStayWithTheirProfile(_ first: ProfileReports) async throws {
+        let second = ProfileReports(try self.account("second"))
+        guard let context = second.context(.daily), let core = second.cores[.daily], let retired = first.cores[.daily] else {
+            throw NSError(domain: "second-profile-reports", code: 1)
+        }
+        await core.recordActivity(context: context)
+        try self.require(try second.rows(.daily) == [context.distinctID] && first.rows(.daily).count == 1, "queues-are-not-copied-or-retargeted")
+        let before = try first.rows(.daily)
+        await retired.recordActivity(context: context)
+        let retiredCrash = await retired.recordCrash(self.crash("retired"), context: context)
+        try self.require(!retiredCrash && (try first.rows(.daily)) == before && (try second.rows(.daily)).count == 1, "retired-core-cannot-reopen-its-file")
+        await second.suspend()
+    }
 
-        let crash = AnalyticsCrashReport(
-            identity: "synthetic-crash",
-            exceptionType: "EXC_BAD_ACCESS",
-            signal: "SIGSEGV",
-            objcException: "none",
-            appVersion: "1.0",
-            appBuild: "1"
-        )
-        let crashStored = await errorCore.recordCrash(crash, context: withoutDetails)
-        try require(crashStored && (try rows(errorURL)) == 3, "crash-is-stored-without-detailed-consent")
-        let repeatedCrashStored = await errorCore.recordCrash(crash, context: withoutDetails)
-        try require(repeatedCrashStored && (try rows(errorURL)) == 3, "repeated-crash-is-stored-once")
-        _ = errorGate.advance()
-        let suspendedCrash = AnalyticsCrashReport(
-            identity: "synthetic-suspended-crash",
-            exceptionType: "EXC_CRASH",
-            signal: "SIGABRT",
-            objcException: "none",
-            appVersion: "1.0",
-            appBuild: "1"
-        )
-        let suspendedCrashStored = await errorCore.recordCrash(suspendedCrash, context: withoutDetails)
-        try require(!suspendedCrashStored && (try rows(errorURL)) == 3, "crash-is-not-stored-after-suspension")
+    private static func optOutDeletesDetailsAndKeepsTheDailyReport() async throws {
+        let reports = ProfileReports(try self.account("opt-out"))
+        guard let daily = reports.cores[.daily], let detailed = reports.cores[.detailed], let store = reports.stores[.detailed],
+              let dailyContext = reports.context(.daily), let old = reports.context(.detailed)
+        else { throw NSError(domain: "opt-out-profile-reports", code: 1) }
+        await daily.recordActivity(context: dailyContext)
+        await detailed.recordOnboardingStarted(origin: .firstRun, context: old)
+        await SyntheticUploadGate.shared.hold(answering: 200)
+        let upload = Task { await detailed.bootstrap(context: old) }
+        let started = await self.uploadStarted()
+        try self.require(started, "details-upload-in-flight-before-opt-out")
+        store.setEnabled(false)
+        await detailed.recordOnboardingStarted(origin: .manualRestart, context: old)
+        try self.require(try reports.rows(.detailed).count == 1, "no-details-are-added-after-opt-out")
+        await detailed.bootstrap(context: nil)
+        try self.require(try reports.rows(.detailed).isEmpty && !store.needsPurge, "opt-out-deletes-details-while-an-upload-is-in-flight")
+        await SyntheticUploadGate.shared.release()
+        await upload.value
+        await detailed.recordOnboardingStarted(origin: .manualRestart, context: old)
+        try self.require(try reports.rows(.detailed).isEmpty, "late-work-does-not-bring-details-back")
+        try self.require(try reports.rows(.daily) == [dailyContext.distinctID], "opt-out-of-details-keeps-the-daily-report")
+        await reports.suspend()
+    }
 
-        print("Analytics private profiles: \(checks) synthetic stale-admission, consent and queue checks passed; transport is inert")
+    private static func quickOptInAndRestartStillDeleteTheOldDetails(leaving untouched: ProfileReports) async throws {
+        let untouchedRows = try untouched.rows(.detailed)
+        let reports = ProfileReports(try self.account("restart"))
+        guard let detailed = reports.cores[.detailed], let store = reports.stores[.detailed], let old = reports.context(.detailed) else {
+            throw NSError(domain: "restart-profile-reports", code: 1)
+        }
+        await detailed.recordOnboardingStarted(origin: .firstRun, context: old)
+        store.setEnabled(false)
+        store.setEnabled(true)
+        guard let renewed = reports.context(.detailed) else { throw NSError(domain: "report-is-on-again", code: 1) }
+        try self.require(renewed.distinctID != old.distinctID, "opting-in-again-starts-a-new-id")
+        await detailed.recordOnboardingStarted(origin: .manualRestart, context: renewed)
+        try self.require(try reports.rows(.detailed) == [renewed.distinctID], "old-details-are-deleted-before-new-ones-are-recorded")
+
+        store.setEnabled(false)
+        PrivateProfileStorage.conceal(generation: UUID())
+        await reports.suspend()
+        try self.require(try reports.rows(.detailed).count == 1, "app-quits-before-the-cleanup")
+        let reopened = ProfileReports(try self.account("restart"))
+        try self.require(reopened.stores[.detailed]?.needsPurge == true && reopened.context(.detailed) == nil, "cleanup-is-still-owed-after-a-restart")
+        await reopened.cores[.detailed]?.bootstrap(context: nil)
+        try self.require(try reopened.rows(.detailed).isEmpty && reopened.stores[.detailed]?.needsPurge == false, "restart-finishes-the-cleanup")
+        try self.require(try untouched.rows(.detailed) == untouchedRows && !untouchedRows.isEmpty, "cleanup-touches-only-its-own-profile")
+        await reopened.suspend()
+    }
+
+    private static func rejectedUploadIsLogged() async throws {
+        let lines = SyntheticFailureLines()
+        let reports = ProfileReports(try self.account("rejected")) { lines.append($0) }
+        guard let detailed = reports.cores[.detailed], let context = reports.context(.detailed) else {
+            throw NSError(domain: "rejected-profile-reports", code: 1)
+        }
+        await detailed.recordOnboardingStarted(origin: .firstRun, context: context)
+        await SyntheticUploadGate.shared.hold(answering: 503)
+        let upload = Task { await detailed.flushIfNeeded() }
+        let started = await self.uploadStarted()
+        await SyntheticUploadGate.shared.release()
+        await upload.value
+        try self.require(started && lines.all == ["upload:profile:503"], "rejected-upload-is-logged started=\(started) lines=\(lines.all)")
+        try self.require(try reports.rows(.detailed).count == 1, "rejected-upload-is-kept-for-a-retry")
+        await reports.suspend()
+    }
+
+    private static func errorsAndCrashesGoWithTheDailyReport() async throws {
+        let reports = ProfileReports(try self.account("errors"))
+        guard let daily = reports.cores[.daily], let store = reports.stores[.daily], let context = reports.context(.daily) else {
+            throw NSError(domain: "error-profile-reports", code: 1)
+        }
+        reports.stores[.detailed]?.setEnabled(false)
+        await reports.cores[.detailed]?.bootstrap(context: nil)
+        let errorStored = await daily.recordError(area: .meetingStart, code: .init(domain: "MeetingCaptureError", code: "microphoneUnavailable"), context: context)
+        let crashStored = await daily.recordCrash(self.crash("synthetic-crash"), context: context)
+        try self.require(errorStored && crashStored && (try reports.rows(.daily)).count == 2, "errors-and-crashes-do-not-need-detailed-analytics")
+        let repeated = await daily.recordCrash(self.crash("synthetic-crash"), context: context)
+        try self.require(repeated && (try reports.rows(.daily)).count == 2, "repeated-crash-is-stored-once")
+        let misdirected = await reports.cores[.detailed]?.recordCrash(self.crash("misdirected"), context: context)
+        try self.require(misdirected == false && (try reports.rows(.detailed)).isEmpty, "crashes-never-enter-the-detailed-report")
+
+        store.setEnabled(false)
+        let refused = await daily.recordCrash(self.crash("after-opt-out"), context: context)
+        try self.require(!refused && (try reports.rows(.daily)).count == 2, "daily-opt-out-stops-errors-and-crashes")
+        await daily.bootstrap(context: nil)
+        try self.require(try reports.rows(.daily).isEmpty, "daily-opt-out-deletes-what-was-waiting")
+
+        store.setEnabled(true)
+        guard let renewed = reports.context(.daily) else { throw NSError(domain: "daily-report-is-on-again", code: 1) }
+        PrivateProfileStorage.conceal(generation: UUID())
+        let suspended = await daily.recordCrash(self.crash("suspended"), context: renewed)
+        try self.require(!suspended && (try reports.rows(.daily)).isEmpty, "hidden-profile-stores-no-crash")
+        await reports.suspend()
     }
 }

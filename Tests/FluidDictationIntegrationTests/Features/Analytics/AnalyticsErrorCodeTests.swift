@@ -1,5 +1,6 @@
 @testable import FluidVoice_Debug
 import Foundation
+import SQLite3
 import XCTest
 
 final class AnalyticsErrorCodeTests: XCTestCase {
@@ -90,19 +91,63 @@ final class AnalyticsErrorCodeTests: XCTestCase {
         XCTAssertEqual(properties["error_code"] as? String, "3")
     }
 
-    func testDetailedOptOutKeepsQueuedErrorsAndTheirDailyLimit() throws {
-        let outbox = try AnalyticsTestOutbox()
-        let database = outbox.database
-        let firstDay = Date(timeIntervalSince1970: 1_735_689_600)
+    func testDetailedOptOutKeepsQueuedErrorsAndTheirDailyLimit() async throws {
+        let reports = try AnalyticsTestReports()
         let microphone = AnalyticsErrorCode(domain: "MeetingCaptureError", code: "microphoneUnavailable")
+        let daily = try reports.context(.daily)
 
-        try database.recordError(area: .meetingStart, code: microphone, at: firstDay)
-        try database.recordOnboardingStarted(origin: .firstRun, at: firstDay)
-        try database.purgeDetailedAnalytics()
-        try database.recordError(area: .meetingStart, code: microphone, at: firstDay.addingTimeInterval(60))
+        let accepted = try await reports.core(.daily).recordError(area: .meetingStart, code: microphone, context: daily)
+        try await reports.core(.detailed).recordOnboardingStarted(origin: .firstRun, context: reports.context(.detailed))
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(try reports.queued(.detailed), [AnalyticsEvent.onboardingStarted.rawValue])
 
-        let names = try outbox.events().map(\.name)
-        XCTAssertEqual(names.filter { $0 == AnalyticsEvent.errorOccurred.rawValue }.count, 1)
-        XCTAssertFalse(names.contains(AnalyticsEvent.onboardingStarted.rawValue))
+        try await reports.setEnabled(false, for: .detailed)
+        _ = try await reports.core(.daily).recordError(area: .meetingStart, code: microphone, context: daily)
+
+        XCTAssertEqual(try reports.queued(.detailed), [])
+        XCTAssertEqual(try reports.queued(.daily), [AnalyticsEvent.errorOccurred.rawValue])
+    }
+
+    func testDailyOptOutRemovesQueuedErrorsAndStopsNewOnes() async throws {
+        let reports = try AnalyticsTestReports()
+        let daily = try reports.context(.daily)
+        let first = AnalyticsErrorCode(domain: "MeetingCaptureError", code: "microphoneUnavailable")
+        let second = AnalyticsErrorCode(domain: "LLMClient", code: "3")
+        _ = try await reports.core(.daily).recordError(area: .meetingStart, code: first, context: daily)
+        try await reports.core(.detailed).recordOnboardingStarted(origin: .firstRun, context: reports.context(.detailed))
+
+        try await reports.setEnabled(false, for: .daily)
+        let accepted = try await reports.core(.daily).recordError(area: .summary, code: second, context: daily)
+
+        XCTAssertFalse(accepted)
+        XCTAssertEqual(try reports.queued(.daily), [])
+        XCTAssertEqual(try reports.queued(.detailed), [AnalyticsEvent.onboardingStarted.rawValue],
+                       "The detailed report keeps its own choice")
+    }
+
+    /// Up to 0.7 one queue held every report. What still waited there after the update went out with the detailed report,
+    /// also when the person had switched the daily one off, which is the one that carries errors and crashes.
+    func testErrorsAndCrashesAnEarlierVersionQueuedLeaveTheDetailedReport() async throws {
+        let reports = try AnalyticsTestReports()
+        let queue = reports.url(.detailed)
+        do {
+            let earlier = try AnalyticsDatabase(url: queue, distinctID: "earlier-version", appVersion: "0.7.1")
+            try earlier.recordError(area: .meetingStart, code: AnalyticsErrorCode(domain: "LLMClient", code: "3"), at: Date())
+            try earlier.recordCrash(AnalyticsCrashReport(identity: "fixture", exceptionType: "1", signal: "11", objcException: "",
+                                                         appVersion: "0.7.1", appBuild: "1"), at: Date())
+            try earlier.recordOnboardingStarted(origin: .firstRun, at: Date())
+            XCTAssertEqual(try earlier.readyOutbox(limit: 10, at: .distantFuture).count, 3)
+        }
+        // The queue of an earlier version has no layout number.
+        var connection: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(queue.path, &connection), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(connection, "PRAGMA user_version = 0", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_close(connection), SQLITE_OK)
+
+        try await reports.setEnabled(true, for: .detailed)
+        try await reports.setEnabled(false, for: .daily)
+
+        XCTAssertEqual(try reports.queued(.detailed), [AnalyticsEvent.onboardingStarted.rawValue])
+        XCTAssertEqual(try reports.queued(.daily), [])
     }
 }

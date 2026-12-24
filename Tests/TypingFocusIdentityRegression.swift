@@ -20,6 +20,7 @@ nonisolated final class SyntheticAXBackend: @unchecked Sendable {
     var restoreCount = 0
     var activateCount = 0
     var sendCount = 0
+    var typedSinceDestination = false
     var onSetFocus: (() -> Void)?
     var allowCGEvents = true
     var onEventConstruct: (() -> Void)?
@@ -48,6 +49,16 @@ nonisolated let kAXInsertionPointLineNumberAttribute = "AXInsertionPointLineNumb
 nonisolated func AXIsProcessTrusted() -> Bool { syntheticAX.trusted }
 nonisolated func AXUIElementCreateSystemWide() -> AXUIElement { syntheticAX.system }
 nonisolated func AXUIElementCreateApplication(_ pid: pid_t) -> AXUIElement { .init("app", pid: pid, role: "AXApplication") }
+/// As on macOS, a limit set on the system-wide element is the limit of the whole process.
+nonisolated(unsafe) var syntheticProcessLimit = AccessibilityMessagingTimeout.seconds
+nonisolated(unsafe) var shortenedProcessLimits = 0
+@discardableResult nonisolated func AXUIElementSetMessagingTimeout(_ element: AXUIElement, _ seconds: Float) -> AXError {
+    if element === syntheticAX.system {
+        syntheticProcessLimit = seconds
+        if seconds < AccessibilityMessagingTimeout.seconds { shortenedProcessLimits += 1 }
+    }
+    return .success
+}
 nonisolated func AXUIElementGetTypeID() -> CFTypeID { 123 }
 nonisolated func CFGetTypeID(_ value: CFTypeRef) -> CFTypeID { value is SyntheticAXElement ? 123 : (value is AXValue ? 125 : 124) }
 nonisolated func CFEqual(_ left: CFTypeRef?, _ right: CFTypeRef?) -> Bool {
@@ -112,7 +123,7 @@ nonisolated enum PasteVerifier {
         var logDescription: String { "synthetic" }
     }
     static let totalDecisionDelay: TimeInterval = 0
-    static func capture() -> Snapshot? { nil }
+    static func captureForDelivery(focusedElement: AXUIElement?, role: String?, pid: pid_t, frontmostPID: pid_t?) async -> Snapshot? { nil }
     static func verify(before: Snapshot, pastedText: String) async -> Verdict { .unknown(reason: "synthetic") }
     static func userActedAfterPaste(secondsSinceLastInput: Double, secondsSincePaste: Double) -> Bool { false }
     static func secondsSinceLastUserInput() -> Double { 0 }
@@ -181,7 +192,7 @@ nonisolated final class UserDefaults: @unchecked Sendable {
     static func context(_ element:SyntheticAXElement, window:String="window-A", pid:pid_t?=nil) -> TypingService.RecordingTargetContext {
         .init(id:UUID(),pid:pid ?? element.pid,bundleIdentifier:"synthetic.external",window:.init(window,pid:element.pid,role:"AXWindow"),element:element)
     }
-    static func deliver(_ selected:TypingService.RecordingTargetContext?, text:String="synthetic marker", key:SettingsStore.SpokenSendKey?=nil, valid:@escaping @MainActor ()->Bool={true}) async -> TypingService.DeliveryOutcome {
+    static func deliver(_ selected:TypingService.RecordingTargetContext?, text:String="synthetic marker", key:SettingsStore.SpokenSendKey?=nil, since:TimeInterval?=nil, valid:@escaping @MainActor ()->Bool={true}) async -> TypingService.DeliveryOutcome {
         let snapshot=DictationStopSnapshot(target:selected)
         guard await snapshot.prepareDelivery(text,keepBackup:true,isOutputValid:valid), let selected else { return .rejected }
         let exact=selected.element.map { TypingService.CapturedFocusTarget(pid:selected.pid,window:selected.window,element:$0) }
@@ -190,7 +201,7 @@ nonisolated final class UserDefaults: @unchecked Sendable {
             return result.wasDispatched ? .inserted : .insertionFailed
         }
         return await withCheckedContinuation { continuation in
-            TypingService().typeOutputPlanInstantly(.plain(text),preferredTargetPID:selected.pid,textReadyAt:nil,postInsertionKey:key,requiredFocusTarget:exact,isOutputValid:valid) { continuation.resume(returning:$0) }
+            TypingService().typeOutputPlanInstantly(.plain(text),preferredTargetPID:selected.pid,textReadyAt:nil,postInsertionKey:key,requiredFocusTarget:exact,rejectsSendAfterInputSince:since,isOutputValid:valid) { continuation.resume(returning:$0) }
         }
     }
     static func reset(_ focus:SyntheticAXElement?) {
@@ -705,6 +716,11 @@ nonisolated final class UserDefaults: @unchecked Sendable {
             reset(field)
             check(await deliver(context(field)) == .inserted,"Normal secure-field typing keeps its separate existing eligibility contract")
         }
+        for typed in [false,true] {
+            reset(a); syntheticAX.typedSinceDestination=typed
+            let result=await deliver(same,key:.enter,since:1)
+            check(result == (typed ? .insertedActionSuppressed : .insertedAndActionDispatched) && syntheticAX.values["A"]=="synthetic marker" && syntheticAX.sendCount==(typed ? 0 : 1),"Keys pressed after the destination was chosen keep the text and withhold Send")
+        }
         reset(b)
         var valid=true
         syntheticAX.onSetFocus={valid=false}
@@ -734,6 +750,8 @@ nonisolated final class UserDefaults: @unchecked Sendable {
         await viewCancellation()
         #endif
         PasteDeliveryCoordinator.shared.runPendingSettlementForTesting()
+        check(shortenedProcessLimits > 0 && syntheticProcessLimit == AccessibilityMessagingTimeout.seconds,
+              "A short limit for one question about the focus must not stay for every other app; now \(syntheticProcessLimit) s")
         print("Typing focus identity: \(checks) checks PASS; actual helper/prepare/stop selection/typing/Rewrite intents; synthetic AX and paste backend only, no UI, TCC, CGEvent or clipboard")
     }
 }

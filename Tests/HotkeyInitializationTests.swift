@@ -23,6 +23,11 @@ nonisolated final class DebugLogger: @unchecked Sendable {
     static var durations: [UInt64] = []
     static var cooperatesWithCancellation = false
 
+    static func sleep(for duration: Duration) async throws {
+        let (seconds, attoseconds) = duration.components
+        try await self.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000 + UInt64(attoseconds / 1_000_000_000))
+    }
+
     static func sleep(nanoseconds: UInt64) async throws {
         let id = UUID()
         try await withTaskCancellationHandler {
@@ -85,24 +90,34 @@ nonisolated final class DebugLogger: @unchecked Sendable {
         self.check(HotkeyInitializationTestClock.waits.isEmpty, "No retry or health wait survives cancellation")
     }
 
-    static func testMaximumAttemptsAndImmediateTapRecovery() async {
+    static func releaseNext() async {
+        await self.waitUntil { HotkeyInitializationTestClock.waits.count == 1 }
+        HotkeyInitializationTestClock.release(HotkeyInitializationTestClock.waits[0].id)
+        await self.settle()
+    }
+
+    static func testFiveAttemptsThenUnavailable() async {
         HotkeyInitializationTestClock.reset()
         let manager = GlobalHotkeyManager()
-        manager.setupGlobalHotkeyWithRetry() // actual tap-disabled recovery entry point
-        await self.waitUntil { !HotkeyInitializationTestClock.waits.isEmpty }
-        for _ in 0..<5 {
-            guard let wait = HotkeyInitializationTestClock.waits.first else { break }
-            HotkeyInitializationTestClock.release(wait.id)
-            await self.settle()
-        }
-        self.check(manager.setupCount == 5, "Retries must stop at five setup calls; actual \(manager.setupCount); attempts: \(DebugLogger.shared.entries.filter { $0.hasPrefix("Setup attempt") })")
-        self.check(DebugLogger.shared.entries.filter { $0.hasPrefix("Setup attempt") } == (1...5).map { "Setup attempt \($0)/5" },
-                   "One attempt sequence must advance 1..5 without recursion/reset")
-        self.check(HotkeyInitializationTestClock.durations == [UInt64](repeating: 500_000_000, count: 4),
-                   "Tap recovery starts immediately and waits only between its five attempts")
-        self.check(!manager.isInitialized && manager.healthCheckTask == nil, "Exhaustion must not claim ready or start health work")
-        self.check(DebugLogger.shared.entries.filter { $0 == "Failed to initialize after 5 attempts" }.count == 1,
-                   "Terminal exhaustion must be emitted exactly once")
+        manager.initializeWithDelay()
+        self.check(manager.listenerStatus == .starting, "Settings says the listener is starting while attempts run")
+        for _ in 0..<5 { await self.releaseNext() }
+        self.check(manager.setupCount == 5, "Retries must stop at five setup calls; actual \(manager.setupCount)")
+        self.check(HotkeyInitializationTestClock.durations == [1_500_000_000] + [UInt64](repeating: 500_000_000, count: 4),
+                   "Launch waits once before the first attempt and then only between its five attempts")
+        self.check(manager.listenerStatus == .unavailable && manager.healthCheckTask == nil && HotkeyInitializationTestClock.waits.isEmpty,
+                   "Exhaustion must not claim ready or start health work")
+        self.check(DebugLogger.shared.entries.filter { $0.contains("unavailable after five attempts") }.count == 1,
+                   "Terminal exhaustion must be logged exactly once")
+
+        // The Try again button in Settings asks for one more round.
+        manager.setupResult = true
+        manager.reinitialize()
+        self.check(manager.listenerStatus == .starting && manager.resetCount == 1, "Another round starts from a clean modifier state")
+        await self.releaseNext()
+        self.check(manager.setupCount == 6 && manager.listenerStatus == .ready, "The listener can recover after every attempt failed")
+        self.check(HotkeyInitializationTestClock.durations.suffix(2) == [0, 30_000_000_000],
+                   "A requested round starts at once and success starts the health schedule")
         await self.finish(manager)
     }
 
@@ -110,27 +125,45 @@ nonisolated final class DebugLogger: @unchecked Sendable {
         HotkeyInitializationTestClock.reset()
         let manager = GlobalHotkeyManager()
         manager.onSetup = { $0.setupCount == 3 }
-        manager.setupGlobalHotkeyWithRetry()
-        await self.waitUntil { HotkeyInitializationTestClock.waits.count == 1 }
-        for _ in 0..<2 {
-            HotkeyInitializationTestClock.release(HotkeyInitializationTestClock.waits[0].id)
-            await self.waitUntil { HotkeyInitializationTestClock.waits.count == 1 }
-        }
-        self.check(manager.setupCount == 3 && manager.isInitialized, "The successful third attempt commits readiness")
-        self.check(HotkeyInitializationTestClock.durations == [500_000_000, 500_000_000, 30_000_000_000],
+        manager.initializeWithDelay(initialDelay: .zero)
+        for _ in 0..<3 { await self.releaseNext() }
+        self.check(manager.setupCount == 3 && manager.listenerStatus == .ready, "The successful third attempt commits readiness")
+        self.check(HotkeyInitializationTestClock.durations == [0, 500_000_000, 500_000_000, 30_000_000_000],
                    "Success stops retries and starts the existing 30-second health schedule")
-        self.check(DebugLogger.shared.entries.filter { $0.contains("Successfully initialized") }.count == 1,
-                   "Only one successful attempt starts the health owner")
+        await self.releaseNext()
+        self.check(manager.recoverMouseCount == 1 && manager.setupCount == 3, "A healthy tap check only recovers mouse taps")
+
         manager.onSetup = nil
-        manager.tapHealthy = false
         manager.setupResult = true
-        HotkeyInitializationTestClock.release(HotkeyInitializationTestClock.waits[0].id)
+        manager.tapEnabled = false
+        let staleHealth = manager.healthCheckTask!
+        await self.releaseNext()
+        self.check(staleHealth.isCancelled && manager.listenerStatus == .starting, "A disabled tap hands over to a new round")
+        await self.releaseNext()
+        self.check(manager.setupCount == 4 && manager.listenerStatus == .ready, "The health check recovers a disabled tap")
         await self.waitUntil { HotkeyInitializationTestClock.waits.count == 1 }
-        self.check(manager.setupCount == 4 && manager.isInitialized, "Current health check still recovers a disabled tap")
-        manager.tapHealthy = true
-        HotkeyInitializationTestClock.release(HotkeyInitializationTestClock.waits[0].id)
+        self.check(HotkeyInitializationTestClock.waits[0].nanoseconds == 30_000_000_000, "Exactly one health schedule remains")
+        await self.finish(manager)
+    }
+
+    static func testRequestsDuringARoundOrWithAWorkingTapAreIgnored() async {
+        HotkeyInitializationTestClock.reset()
+        let manager = GlobalHotkeyManager()
+        manager.initializeWithDelay(initialDelay: .zero)
         await self.waitUntil { HotkeyInitializationTestClock.waits.count == 1 }
-        self.check(manager.recoverMouseCount == 1, "Healthy tap checks preserve mouse-tap recovery")
+        manager.reinitialize()
+        manager.initializeWithDelay()
+        await self.settle()
+        self.check(HotkeyInitializationTestClock.waits.count == 1 && manager.resetCount == 0, "A round in progress is never doubled or restarted")
+
+        manager.setupResult = true
+        await self.releaseNext()
+        await self.waitUntil { HotkeyInitializationTestClock.waits.count == 1 }
+        let health = manager.healthCheckTask!
+        manager.reinitialize()
+        await self.settle()
+        self.check(manager.setupCount == 1 && manager.listenerStatus == .ready && !health.isCancelled && manager.resetCount == 0,
+                   "A working tap is left alone, with its health schedule")
         await self.finish(manager)
     }
 
@@ -140,7 +173,8 @@ nonisolated final class DebugLogger: @unchecked Sendable {
             HotkeyInitializationTestClock.reset()
             HotkeyInitializationTestClock.cooperatesWithCancellation = cooperative
             let manager = GlobalHotkeyManager()
-            if initialWait { manager.initializeWithDelay() } else { manager.setupGlobalHotkeyWithRetry() }
+            manager.initializeWithDelay()
+            if !initialWait { await self.releaseNext() }
             await self.waitUntil { HotkeyInitializationTestClock.waits.count == 1 }
             let setupBefore = manager.setupCount
             let task = manager.initializationTask!
@@ -149,95 +183,10 @@ nonisolated final class DebugLogger: @unchecked Sendable {
             else { HotkeyInitializationTestClock.release(HotkeyInitializationTestClock.waits[0].id) }
             await task.value
             self.check(manager.setupCount == setupBefore, "Cancellation stops setup even if the scheduler resumes normally")
-            self.check(!manager.isInitialized && manager.healthCheckTask == nil, "A canceled wait cannot commit ready or health state")
+            self.check(manager.listenerStatus == .starting && manager.healthCheckTask == nil, "A canceled wait cannot commit a result or health state")
             self.check(HotkeyInitializationTestClock.waits.isEmpty, "The same owned task includes the retry wait")
             await self.finish(manager)
         }
-        }
-    }
-
-    static func testFailedTapRecoveryPreservesHealthMonitoring() async {
-        HotkeyInitializationTestClock.reset()
-        let manager = GlobalHotkeyManager()
-        manager.setupResult = true
-        manager.setupGlobalHotkeyWithRetry()
-        await self.waitUntil { HotkeyInitializationTestClock.waits.count == 1 }
-        let staleHealth = manager.healthCheckTask!
-        let staleWait = HotkeyInitializationTestClock.waits[0].id
-        manager.setupResult = false
-        manager.setupGlobalHotkeyWithRetry()
-        await self.waitUntil { HotkeyInitializationTestClock.waits.contains { $0.nanoseconds == 500_000_000 } }
-        for _ in 0..<4 {
-            let retry = HotkeyInitializationTestClock.waits.first { $0.nanoseconds == 500_000_000 }!
-            HotkeyInitializationTestClock.release(retry.id)
-            await self.settle()
-        }
-        self.check(manager.setupCount == 6 && !manager.isInitialized, "An established tap recovery still stops after five failed attempts")
-        self.check(staleHealth.isCancelled, "The stale health owner is replaced with the current generation")
-        HotkeyInitializationTestClock.release(staleWait)
-        await staleHealth.value
-        self.check(HotkeyInitializationTestClock.waits.count == 1 && HotkeyInitializationTestClock.waits[0].nanoseconds == 30_000_000_000,
-                   "Exhaustion retains the established health recovery schedule")
-        manager.setupResult = true
-        manager.tapHealthy = false
-        HotkeyInitializationTestClock.release(HotkeyInitializationTestClock.waits[0].id)
-        await self.waitUntil { HotkeyInitializationTestClock.waits.count == 1 }
-        self.check(manager.setupCount == 7 && manager.isInitialized, "The current health owner can recover after the retry budget is exhausted")
-        await self.finish(manager)
-    }
-
-    static func testReinitializeWhileOldRetrySleeps() async {
-        HotkeyInitializationTestClock.reset()
-        let manager = GlobalHotkeyManager()
-        manager.setupGlobalHotkeyWithRetry()
-        await self.waitUntil { HotkeyInitializationTestClock.waits.count == 1 }
-        let staleWait = HotkeyInitializationTestClock.waits[0].id
-        let staleTask = manager.initializationTask!
-        let staleGeneration = manager.initializationGeneration
-        manager.setupResult = true
-        manager.reinitialize()
-        await self.waitUntil { HotkeyInitializationTestClock.waits.count == 2 }
-        self.check(staleTask.isCancelled && manager.initializationGeneration != staleGeneration, "Restart invalidates the whole prior retry owner")
-        self.check(manager.resetCount == 1 && !manager.isInitialized, "Existing modifier reset and ready reset are preserved")
-        let currentWait = HotkeyInitializationTestClock.waits.first { $0.id != staleWait }!.id
-        HotkeyInitializationTestClock.release(currentWait)
-        await self.waitUntil { manager.isInitialized }
-        let calls = manager.setupCount
-        HotkeyInitializationTestClock.release(staleWait)
-        await staleTask.value
-        self.check(manager.setupCount == calls && manager.isInitialized, "Stale retry cannot reinstall a tap or overwrite current readiness")
-        self.check(HotkeyInitializationTestClock.waits.count == 1 && HotkeyInitializationTestClock.waits[0].nanoseconds == 30_000_000_000,
-                   "Only the current generation's health timer remains")
-        await self.finish(manager)
-    }
-
-    static func testReentrancyDuringSetupAndHealth() async {
-        for health in [false, true] {
-            HotkeyInitializationTestClock.reset()
-            let manager = GlobalHotkeyManager()
-            manager.setupResult = true
-            manager.setupGlobalHotkeyWithRetry()
-            await self.waitUntil { manager.isInitialized }
-            await self.waitUntil { HotkeyInitializationTestClock.waits.contains { $0.nanoseconds == 30_000_000_000 } }
-            let originalGeneration = manager.initializationGeneration
-            if health {
-                manager.onValidate = { current in current.onValidate = nil; current.reinitialize(); return false }
-                let calls = manager.setupCount
-                HotkeyInitializationTestClock.release(HotkeyInitializationTestClock.waits[0].id)
-                await self.waitUntil { manager.initializationGeneration != originalGeneration }
-                await self.settle()
-                self.check(manager.setupCount == calls, "Reentrant health restart must not call stale setup after validation")
-            } else {
-                manager.onSetup = { current in current.onSetup = nil; current.reinitialize(); return true }
-                manager.setupGlobalHotkeyWithRetry()
-                await self.waitUntil { manager.initializationGeneration != originalGeneration && !manager.isInitialized }
-                await self.settle()
-            }
-            self.check(!manager.isInitialized, "Reentrant setup success cannot commit readiness for its stale generation")
-            self.check(HotkeyInitializationTestClock.waits.contains { $0.nanoseconds == 1_500_000_000 }, "Reentrant manual restart preserves delayed admission")
-            self.check(DebugLogger.shared.entries.filter { $0.contains("Successfully initialized") }.count == 1,
-                       "Stale setup must not start another health owner")
-            await self.finish(manager)
         }
     }
 
@@ -247,7 +196,8 @@ nonisolated final class DebugLogger: @unchecked Sendable {
             HotkeyInitializationTestClock.cooperatesWithCancellation = cooperative
             var manager: GlobalHotkeyManager? = GlobalHotkeyManager()
             weak let weakManager = manager
-            manager?.setupGlobalHotkeyWithRetry()
+            manager?.initializeWithDelay(initialDelay: .zero)
+            await self.releaseNext()
             await self.waitUntil { HotkeyInitializationTestClock.waits.count == 1 }
             let task = manager!.initializationTask!
             manager = nil
@@ -260,52 +210,12 @@ nonisolated final class DebugLogger: @unchecked Sendable {
         }
     }
 
-    static func testGenerationInvalidationIndependentlyOfCancellation() async {
-        for phase in 0...2 {
-            HotkeyInitializationTestClock.reset()
-            let manager = GlobalHotkeyManager()
-            manager.setupResult = true
-            if phase == 0 {
-                manager.initializeWithDelay()
-                await self.waitUntil { HotkeyInitializationTestClock.waits.count == 1 }
-                let old = manager.initializationTask!
-                manager.initializationGeneration = UUID()
-                self.check(!old.isCancelled, "Generation ownership is tested independently of Task cancellation")
-                HotkeyInitializationTestClock.release(HotkeyInitializationTestClock.waits[0].id)
-                await old.value
-                self.check(manager.setupCount == 0 && !manager.isInitialized && manager.healthCheckTask == nil,
-                           "Invalidated initial admission cannot install a tap or publish readiness")
-            } else if phase == 1 {
-                manager.onSetup = { current in current.initializationGeneration = UUID(); return true }
-                manager.setupGlobalHotkeyWithRetry()
-                await manager.initializationTask?.value
-                self.check(manager.setupCount == 1 && !manager.isInitialized && manager.healthCheckTask == nil,
-                           "A setup result can only commit under the generation that admitted it")
-            } else {
-                manager.setupGlobalHotkeyWithRetry()
-                await self.waitUntil { HotkeyInitializationTestClock.waits.count == 1 }
-                let old = manager.healthCheckTask!
-                manager.initializationGeneration = UUID()
-                manager.tapHealthy = false
-                self.check(!old.isCancelled, "Stale health ownership is also tested without cancel flags")
-                HotkeyInitializationTestClock.release(HotkeyInitializationTestClock.waits[0].id)
-                await old.value
-                self.check(manager.setupCount == 1 && manager.isInitialized && HotkeyInitializationTestClock.waits.isEmpty,
-                           "An invalidated health callback cannot reinstall taps, rewrite state or reschedule itself")
-            }
-            await self.finish(manager)
-        }
-    }
-
     static func main() async {
-        await self.testMaximumAttemptsAndImmediateTapRecovery()
+        await self.testFiveAttemptsThenUnavailable()
         await self.testEventualSuccessAndHealthRecovery()
+        await self.testRequestsDuringARoundOrWithAWorkingTapAreIgnored()
         await self.testCancellationDuringInitialOrRetryWait()
-        await self.testFailedTapRecoveryPreservesHealthMonitoring()
-        await self.testReinitializeWhileOldRetrySleeps()
-        await self.testReentrancyDuringSetupAndHealth()
         await self.testTeardownDoesNotRetainRetryOwner()
-        await self.testGenerationInvalidationIndependentlyOfCancellation()
-        print("Hotkey initialization: \(self.checks) checks passed; production lifecycle/real Task cancellation, maximum 5/eventual success/restart/reentrancy/deinit; no event taps, permissions, UI or hardware")
+        print("Hotkey initialization: \(self.checks) checks passed; production lifecycle/real Task cancellation, five attempts/eventual success/another round/teardown; no event taps, permissions, UI or hardware")
     }
 }

@@ -23,8 +23,10 @@ checks. SwiftPM extracts it without extra credentials or runtime environment
 overrides.
 
 The enhanced macOS arm64 slice supplies encoder snapshots with both CPU and
-Metal. The original Intel and iOS implementations remain in the archive; the
-optional API is unavailable there and the existing fallback remains supported.
+Metal. The original Intel and simulator implementations remain in the archive,
+and the iPhone and iPad slice is rebuilt with
+[quicker CPU kernels](../../Vendor/TranscribeCpp/UPSTREAM.md#iphone-and-ipad-slice);
+the optional API is unavailable there and the existing fallback remains supported.
 This does not enable voice enrollment on mobile. The native ABI and reproducible
 package build are documented in
 [ENCODER_FEATURES.md](../../Vendor/TranscribeCpp/ENCODER_FEATURES.md).

@@ -230,16 +230,6 @@ final class OverlayCaptionPresentationTests: XCTestCase {
         try XCTSkipIf(sizesOffScreen.count == 4, "The overlay never reached the screen, so its animation stayed unverified")
     }
 
-    /// xcodebuild test hosts may never reach the active Space, so WindowServer
-    /// occlusion is not a test input. Ordering, alpha and hiding remain real.
-    private final class AssumedVisibleWindow: NSWindow {
-        var isOccluded = false {
-            didSet { NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: self) }
-        }
-
-        override var occlusionState: NSWindow.OcclusionState { self.isVisible && !self.isOccluded ? .visible : [] }
-    }
-
     func testCompactPromptMenuDismissalDoesNotChangeTheRecordingOrSelection() async throws {
         let settings = SettingsStore.shared
         let state = NotchContentState.shared
@@ -322,7 +312,8 @@ final class OverlayCaptionPresentationTests: XCTestCase {
 
     func testWaitingShimmerStopsWhenItsViewOrWindowIsHidden() async throws {
         let view = CompositorShimmerSweepView(frame: CGRect(x: 0, y: 0, width: 100, height: 20))
-        let window = AssumedVisibleWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        view.isWindowOnScreen = { _ in true }
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.animationBehavior = .none
         window.contentView = view
@@ -334,10 +325,6 @@ final class OverlayCaptionPresentationTests: XCTestCase {
         window.alphaValue = 0
         XCTAssertNil(gradient.animation(forKey: "fluid.shimmer.locations"), "A cached alpha-zero panel must stop immediately")
         window.alphaValue = 1
-        XCTAssertNotNil(gradient.animation(forKey: "fluid.shimmer.locations"))
-        window.isOccluded = true
-        XCTAssertNil(gradient.animation(forKey: "fluid.shimmer.locations"), "A fully occluded window must stop the shimmer")
-        window.isOccluded = false
         XCTAssertNotNil(gradient.animation(forKey: "fluid.shimmer.locations"))
         view.isHidden = true
         XCTAssertNil(gradient.animation(forKey: "fluid.shimmer.locations"), "A retained hidden view must stop its infinite shimmer")

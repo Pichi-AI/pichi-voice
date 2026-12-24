@@ -35,6 +35,18 @@ final class MeetingOverlayGeometryTests: XCTestCase {
     private let captions = MeetingOverlayPresentation.captions.visibleSize
     private let screen = CGRect(x: 100, y: 50, width: 1440, height: 900)
 
+    @MainActor
+    func testCalendarExampleFitsTheRealPanelWithoutPresentingAMeeting() {
+        let controller = MeetingDetectionPromptController.shared
+        let episode = controller.request?.episodeID
+        let starting = controller.isStarting
+        let view = NSHostingView(rootView: MeetingDetectionPromptExample())
+
+        XCTAssertEqual(view.fittingSize, MeetingDetectionPromptController.panelSize)
+        XCTAssertEqual(controller.request?.episodeID, episode)
+        XCTAssertEqual(controller.isStarting, starting)
+    }
+
     func testNewMeetingPillStartsAtScreenCenterAndDictationOffset() {
         let full = CGRect(x: -1920, y: 200, width: 1920, height: 1080)
         let visible = CGRect(x: -1860, y: 250, width: 1860, height: 1000)
@@ -1132,7 +1144,7 @@ final class MeetingHeaderActionsTests: XCTestCase {
         XCTAssertFalse(actions.showsBack)
         XCTAssertFalse(actions.showsNewRecording)
         XCTAssertTrue(actions.canStartRecording)
-        XCTAssertTrue(actions.canEditSetup)
+        XCTAssertTrue(actions.showsSettings)
         XCTAssertFalse(self.actions(.home, isQuiescent: false).canStartRecording)
         XCTAssertFalse(self.actions(.home, isSummaryRunning: true).canStartRecording)
     }
@@ -1144,7 +1156,7 @@ final class MeetingHeaderActionsTests: XCTestCase {
                 XCTAssertTrue(actions.showsBack)
                 XCTAssertTrue(actions.showsNewRecording)
                 XCTAssertEqual(actions.canStartRecording, !summaryRunning)
-                XCTAssertTrue(actions.canEditSetup)
+                XCTAssertTrue(actions.showsSettings)
             }
         }
     }
@@ -1153,11 +1165,11 @@ final class MeetingHeaderActionsTests: XCTestCase {
         let idle = self.actions(.canvas(.setup(isStarting: false, recentSession: nil)))
         XCTAssertTrue(idle.showsBack)
         XCTAssertFalse(idle.showsNewRecording)
-        XCTAssertTrue(idle.canEditSetup)
+        XCTAssertTrue(idle.showsSettings)
 
         let starting = self.actions(.canvas(.setup(isStarting: true, recentSession: nil)))
         XCTAssertFalse(starting.showsBack)
-        XCTAssertFalse(starting.canEditSetup)
+        XCTAssertFalse(starting.showsSettings)
     }
 
     func testActiveCaptureHidesNavigation() {
@@ -1170,7 +1182,7 @@ final class MeetingHeaderActionsTests: XCTestCase {
             XCTAssertFalse(actions.showsBack)
             XCTAssertFalse(actions.showsNewRecording)
             XCTAssertFalse(actions.canStartRecording)
-            XCTAssertFalse(actions.canEditSetup)
+            XCTAssertFalse(actions.showsSettings)
         }
     }
 

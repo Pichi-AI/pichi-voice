@@ -168,18 +168,18 @@ final class AgentPluginListTests: XCTestCase {
         try await self.wait("the agent has answered") { model.statuses.count == AgentPluginHost.allCases.count }
         view.layoutSubtreeIfNeeded()
 
-        func texts() -> [String] { AccessibilityTree.texts(under: view) }
+        func texts() -> Set<String> { AccessibilityTree.texts(under: view) }
         func shows(_ text: String) async throws { try await self.wait("\(text) in \(texts())") { texts().contains { $0.contains(text) } } }
         try await shows(AgentPluginList.absence([.claudeCode, .claudeApp], nothingElse: false))
         XCTAssertNil(AccessibilityTree.element("agentPlugin.claudeCode", under: view), "An agent that is not here takes no row")
 
-        try XCTUnwrap(self.control(in: view)).performClick(nil)
+        AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.switches(under: view).first))
         try await self.wait("connected") { model.statuses[.codex] == .connected && model.changes.isEmpty }
         try await shows(AgentPluginList.line(for: .codex, status: .connected, change: nil, note: .startNewChat, answer: .answers).text)
         XCTAssertTrue(fixture.exists("home/codex/market"))
 
         view.layoutSubtreeIfNeeded()
-        try XCTUnwrap(self.control(in: view)).performClick(nil)
+        AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.switches(under: view).first))
         try await self.wait("disconnected") { model.statuses[.codex] == .notConnected && model.changes.isEmpty }
         XCTAssertFalse(fixture.exists("home/codex/market"))
     }

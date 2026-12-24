@@ -29,7 +29,7 @@ struct MeetingMissingSpeakersNotice: View {
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             Button("Identify speakers") { self.identify?() }
-                .meetingGlassAction()
+                .fluidAction()
                 .disabled(self.identify == nil)
                 .accessibilityIdentifier("meeting-identify-speakers")
         }

@@ -18,6 +18,7 @@ struct PichiReleaseFeaturePreview: View {
         case .wordPlayback: self.wordPlayback
         case .savedCorrection: self.savedCorrection
         case .agentAccess: self.agentAccess
+        case .newLook: self.newLook
         default: EmptyView()
         }
     }
@@ -31,15 +32,15 @@ struct PichiReleaseFeaturePreview: View {
                     Text(self.text("Team sync")).font(.fluidSystem(size: 11, weight: .semibold))
                     HStack(spacing: 6) {
                         Text(self.text("Processing…")).font(.fluidSystem(size: 9))
-                            .foregroundStyle(self.theme.palette.secondaryText)
-                        Capsule().fill(self.theme.palette.cardBackground).frame(height: 4)
+                            .foregroundStyle(self.theme.look.secondaryText)
+                        Capsule().fill(self.theme.look.quietFill).frame(height: 4)
                             .overlay(alignment: .leading) {
                                 Capsule().fill(self.theme.palette.accent).frame(width: 34, height: 4)
                             }
                     }
                 }
             }
-            Divider()
+            FluidHairline()
             HStack(spacing: 8) {
                 self.symbol("person.2")
                 Text(self.text("Lecture")).font(.fluidSystem(size: 11, weight: .semibold)).lineLimit(1)
@@ -51,7 +52,7 @@ struct PichiReleaseFeaturePreview: View {
                 .font(.fluidSystem(size: 9, weight: .semibold))
                 .foregroundStyle(self.theme.palette.accentText)
                 .padding(.vertical, 4).padding(.horizontal, 8)
-                .background(self.theme.palette.cardBackground, in: Capsule())
+                .background(self.theme.look.quietFill, in: Capsule())
             }
         }
     }
@@ -61,12 +62,12 @@ struct PichiReleaseFeaturePreview: View {
         VStack(alignment: .leading, spacing: 10) {
             self.line("A", "Let’s go over the plan for the week.")
             self.line("M", "I’ll share the numbers first.")
-            Divider()
+            FluidHairline()
             HStack(spacing: 8) {
                 Label(self.text("Back"), systemImage: "chevron.left")
                 Spacer(minLength: 0)
                 Text(verbatim: "2 / 14").font(.fluidSystem(size: 9, design: .monospaced))
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .foregroundStyle(self.theme.look.secondaryText)
                 Spacer(minLength: 0)
                 HStack(spacing: 4) {
                     Text(self.text("Next"))
@@ -87,12 +88,12 @@ struct PichiReleaseFeaturePreview: View {
                 }
                 Label { Text(verbatim: "meet.google.com") } icon: { Image(systemName: "video.fill") }
                     .font(.fluidSystem(size: 9))
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .foregroundStyle(self.theme.look.secondaryText)
                     .padding(.vertical, 4).padding(.horizontal, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(self.theme.palette.cardBackground, in: Capsule())
+                    .background(self.theme.look.quietFill, in: Capsule())
             }
-            Divider()
+            FluidHairline()
             HStack(spacing: 8) {
                 Text(self.text("Include browser meetings")).font(.fluidSystem(size: 10, weight: .medium))
                 Spacer(minLength: 0)
@@ -108,9 +109,9 @@ struct PichiReleaseFeaturePreview: View {
                 .font(.fluidSystem(size: 10))
                 .padding(.vertical, 5).padding(.horizontal, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 6))
+                .background(self.theme.look.quietFill, in: RoundedRectangle(cornerRadius: 6))
             self.found("Team sync", at: "10:00", symbol: "waveform")
-            Divider()
+            FluidHairline()
             self.found("Interview", at: "14:30", symbol: "person.2")
         }
     }
@@ -119,11 +120,11 @@ struct PichiReleaseFeaturePreview: View {
     private var meetingNotes: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
-                Text(self.text("Transcript")).foregroundStyle(self.theme.palette.secondaryText)
+                Text(self.text("Transcript")).foregroundStyle(self.theme.look.secondaryText)
                     .padding(.vertical, 4).padding(.horizontal, 8)
                 Label(self.text("Notes"), systemImage: "note.text").foregroundStyle(self.theme.palette.accentText)
                     .padding(.vertical, 4).padding(.horizontal, 8)
-                    .background(self.theme.palette.cardBackground, in: Capsule())
+                    .background(self.theme.look.quietFill, in: Capsule())
             }
             .font(.fluidSystem(size: 9, weight: .semibold))
             Text(self.text("Plan for the week")).font(.fluidSystem(size: 12, weight: .semibold))
@@ -144,10 +145,10 @@ struct PichiReleaseFeaturePreview: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(self.text("Team sync")).font(.fluidSystem(size: 11, weight: .semibold))
                     Text(verbatim: "10:00 - 10:30").font(.fluidSystem(size: 9, design: .monospaced))
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .foregroundStyle(self.theme.look.secondaryText)
                 }
             }
-            Divider()
+            FluidHairline()
             HStack(spacing: 6) {
                 self.initial("A")
                 self.initial("M")
@@ -218,6 +219,38 @@ struct PichiReleaseFeaturePreview: View {
         }
     }
 
+    /// The window with its short side panel, a search field with the main button beside it, and quiet rows.
+    private var newLook: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 9) {
+                ForEach(["Meetings", "Speech & AI", "Dictionary"], id: \.self) { page in
+                    Text(self.text(page)).font(.fluidSystem(size: 9, weight: .medium)).lineLimit(1)
+                        .foregroundStyle(page == "Meetings" ? self.theme.palette.accentForeground : self.theme.look.text)
+                        .padding(.vertical, 4).padding(.horizontal, 7)
+                        .frame(width: 74, alignment: .leading)
+                        .background(page == "Meetings" ? self.theme.palette.accent : .clear, in: RoundedRectangle(cornerRadius: 5))
+                }
+            }
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").font(.fluidSystem(size: 9))
+                        .foregroundStyle(self.theme.look.secondaryText)
+                        .padding(.vertical, 5).padding(.horizontal, 7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(self.theme.look.quietFill, in: Capsule())
+                    Image(systemName: "record.circle").font(.fluidSystem(size: 9, weight: .semibold))
+                        .foregroundStyle(self.theme.palette.accentForeground)
+                        .padding(.vertical, 5).padding(.horizontal, 10)
+                        .background(self.theme.palette.accent, in: Capsule())
+                }
+                ForEach(["Team sync", "Interview"], id: \.self) { title in
+                    FluidHairline()
+                    Text(self.text(title)).font(.fluidSystem(size: 10, weight: .medium)).lineLimit(1)
+                }
+            }
+        }
+    }
+
     private func toggle(isOn: Bool) -> some View {
         Capsule().fill(isOn ? self.theme.palette.accent : self.theme.palette.cardBorder).frame(width: 26, height: 15)
             .overlay(alignment: isOn ? .trailing : .leading) {
@@ -242,7 +275,7 @@ struct PichiReleaseFeaturePreview: View {
         Image(systemName: name)
             .font(.fluidSystem(size: 11)).foregroundStyle(self.theme.palette.accentText)
             .frame(width: 23, height: 23)
-            .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 6))
+            .background(self.theme.look.quietFill, in: RoundedRectangle(cornerRadius: 6))
     }
 
     private func initial(_ letter: String) -> some View {
@@ -265,7 +298,7 @@ struct PichiReleaseFeaturePreview: View {
             Text(self.text(title)).font(.fluidSystem(size: 11, weight: .semibold))
             Spacer(minLength: 0)
             Text(verbatim: time).font(.fluidSystem(size: 9, design: .monospaced))
-                .foregroundStyle(self.theme.palette.secondaryText)
+                .foregroundStyle(self.theme.look.secondaryText)
         }
     }
 }

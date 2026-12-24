@@ -53,7 +53,8 @@ final nonisolated class ModelPreparationProgressRelay: @unchecked Sendable {
                 return (true, nil)
             }
 
-            guard progress.phase == .downloading else { return (false, nil) }
+            // Within a step, only a changed percent goes out: downloads always count, other steps when they report one.
+            guard progress.phase == .downloading || progress.fractionCompleted != nil else { return (false, nil) }
 
             let percentage = Int((progress.fractionCompleted ?? 0) * 100)
             guard percentage != self.lastDeliveredPercentage else { return (false, nil) }
@@ -194,6 +195,9 @@ protocol TranscriptionProvider {
     /// Release only the matching operation's immutable private options after its work joins.
     @MainActor func endAdmittedTranscription(leaseID: UUID) async
 
+    /// End a preview stream that no final pass followed, as after a silent recording. The next one starts its own.
+    func cancelStreamingSession() async
+
     /// Transcribe audio samples
     /// - Parameter samples: 16kHz mono PCM float samples
     /// - Returns: Transcription result with text and confidence
@@ -253,6 +257,17 @@ protocol TranscriptionProvider {
 
     /// Whether cancellation should discard an incomplete app-managed model cache.
     var shouldClearCacheAfterCancellation: Bool { get }
+
+    /// Whether live and final transcription execute heavy GPU/Metal compute that would contend
+    /// with concurrent local LLM Metal work (prewarm, live partial prefill, stop wake).
+    var usesGPUDuringTranscription: Bool { get }
+}
+
+/// Optional capability for providers that maintain an incremental streaming session
+/// and can accept newly captured PCM deltas instead of full recording prefixes.
+protocol IncrementalStreamingPreviewProvider: TranscriptionProvider {
+    func incrementalPreviewDeltaStart(totalSampleCount: Int) -> Int?
+    func transcribeStreamingDelta(_ newSamples: [Float], totalSampleCount: Int) async throws -> ASRTranscriptionResult
 }
 
 /// Default implementation for optional methods
@@ -264,6 +279,10 @@ extension TranscriptionProvider {
     func clearCache() async throws {}
     var shouldClearCacheAfterCancellation: Bool {
         true
+    }
+
+    var usesGPUDuringTranscription: Bool {
+        false
     }
 
     var prefersNativeFileTranscription: Bool {

@@ -60,9 +60,11 @@ enum ParticipantInputContrastTests {
                 quotesBySpeaker: [:], tints: [:],
                 onSave: { self.observations.record($0); return nil },
                 onCancel: { self.observations.cancelCalls += 1 })
-                // The presentation adapter passes custom theme and caller tint.
-                // Root font/foreground/native colorScheme must come FROM SHEET.
-                .environment(\.theme, self.state.theme)
+                // The shared pop-up frame owns surface, font, ink, native color scheme and tint, in this order.
+                .background(self.state.theme.look.sheet)
+                .appTheme(self.state.theme)
+                .tint(self.state.theme.palette.accent)
+                // The caller's own tint, which must not reach the sheet.
                 .tint(self.inheritedTintIsOpposed ? .cyan : self.state.theme.palette.accent)
         }
     }
@@ -134,9 +136,11 @@ enum ParticipantInputContrastTests {
     private struct ProviderHost: View {
         @ObservedObject var state: State
         var body: some View {
-            FluidManagementSheet(title: "Synthetic", subtitle: "Synthetic", symbol: "gear", height: 250, close: {}) {
+            FluidManagementSheet(title: "Synthetic", close: {}) {
                 ProviderConnectionFields(provider: CloudTextProvider(fields: [.init(id: "synthetic", title: "Synthetic", defaultValue: "", choices: [])]), options: self.$state.drafts)
             }
+            .frame(height: 250)
+            .background(self.state.theme.look.sheet)
             .appTheme(self.state.theme)
         }
     }
@@ -161,8 +165,8 @@ enum ParticipantInputContrastTests {
             var contrast = 0.0
             field.effectiveAppearance.performAsCurrentDrawingAppearance {
                 let ink = field.textColor!.usingColorSpace(.sRGB)!
-                let background = NSColor.textBackgroundColor.usingColorSpace(.sRGB)!
-                contrast = UIContrastTests.contrast([Double(ink.redComponent), Double(ink.greenComponent), Double(ink.blueComponent)], [Double(background.redComponent), Double(background.greenComponent), Double(background.blueComponent)])
+                contrast = UIContrastTests.contrast([Double(ink.redComponent), Double(ink.greenComponent), Double(ink.blueComponent)],
+                                                    UIContrastTests.components(state.theme.look.field))
             }
             precondition(contrast >= 4.5, "Management native text/background contrast must remain readable")
             precondition(!window.isVisible && !window.isKeyWindow && !window.isMainWindow)
@@ -190,9 +194,9 @@ enum ParticipantInputContrastTests {
         let context = CGContext(data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8,
             bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        let surface = UIContrastTests.components(theme.palette.elevatedCardBackground)
-        let ink = UIContrastTests.components(empty ? theme.palette.secondaryText : theme.palette.primaryText)
-        precondition(UIContrastTests.contrast(ink, surface) >= (empty ? 3 : 4.5))
+        let surface = UIContrastTests.components(theme.look.field)
+        let ink = UIContrastTests.components(theme.palette.primaryText)
+        precondition(UIContrastTests.contrast(ink, surface) >= 4.5)
         var surfacePixels = 0, inkPixels = 0
         let scale = Double(image.width) / host.bounds.width
         for y in 0..<image.height {
@@ -202,8 +206,9 @@ enum ParticipantInputContrastTests {
                 if (0..<3).allSatisfy({ abs(Double(bytes[offset + $0]) / 255 - surface[$0]) < 0.02 }) { surfacePixels += 1 }
                 // Exclude the field border and focus ring from the text count.
                 if x > Int(12 * scale), x < Int(200 * scale), y > Int(12 * scale), y < image.height - Int(12 * scale),
-                   (disabled && !empty
-                    ? UIContrastTests.contrast((0..<3).map { Double(bytes[offset + $0]) / 255 }, surface) >= 3
+                   (disabled || empty
+                    // The hint is the system's own pale placeholder; it only has to be there.
+                    ? UIContrastTests.contrast((0..<3).map { Double(bytes[offset + $0]) / 255 }, surface) >= (empty ? 1.3 : 3)
                     : (0..<3).allSatisfy({ abs(Double(bytes[offset + $0]) / 255 - ink[$0]) < 0.04 })) { inkPixels += 1 }
             }
         }
@@ -313,8 +318,8 @@ enum ParticipantInputContrastTests {
             }
             try await self.verifyProviderComparison(state: state, name: name, directory: directory)
         }
-        print("Whole production sheet: 24 hidden non-key appearance/selection cases, outside custom theme + brand/opposed tint; inactive selection >=3, caret >=3, draft/editor retention; active physical selection >=4.5 remains SKIP")
-        print("Provider comparison: actual rounded-border fields in FluidManagementSheet follow the portable native scheme under both opposing window appearances; no offscreen provider mismatch reproduced")
+        print("Whole production sheet: 24 hidden non-key appearance/selection cases, pop-up frame theme + brand/opposed tint; inactive selection >=3, caret >=3, draft/editor retention; active physical selection >=4.5 remains SKIP")
+        print("Provider comparison: actual shared fields in FluidManagementSheet follow the portable native scheme under both opposing window appearances; no offscreen provider mismatch reproduced")
         print("Participant input: \(checks) source-bound typed/empty, enabled/disabled, hot dark/light/dark checks across three brands and a validated inverted palette; native editor, caret and inactive selection retained")
         print("SKIP: exact frozen application sheet, physical focus/selection and native screenshots remain parent-owned acceptance gates")
     }

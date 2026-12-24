@@ -74,7 +74,9 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
 
     /// A titled window, so alerts and sheets attach to it as sheets, ordered in off screen.
     private func host(_ view: some View, size: NSSize = NSSize(width: 900, height: 700), theme: AppTheme = .light) -> (NSWindow, NSView) {
-        let host = ClickHostingView(rootView: AnyView(view.frame(width: size.width, height: size.height).appTheme(theme)))
+        let page = view.frame(width: size.width, height: size.height).appTheme(theme)
+        // Without it the page speaks the language that an earlier run left for this test program.
+        let host = ClickHostingView(rootView: AnyView(page.environment(\.locale, AppLocalization.locale)))
         host.frame = NSRect(origin: .zero, size: size)
         let window = ClickWindow(contentRect: NSRect(origin: NSPoint(x: -10_000, y: -10_000), size: size),
                                  styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -192,6 +194,11 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
                                                            userInfo: ["NSFieldEditor": editor]))
     }
 
+    /// What the page opened over itself: an alert, which is a sheet, or a pop-up of the app, which is a window of its own.
+    private func opened(over window: NSWindow) -> NSWindow? {
+        window.attachedSheet ?? window.childWindows?.last
+    }
+
     private func waitForSheet(on window: NSWindow, host: NSView, present: Bool = true) async throws -> NSWindow? {
         try await self.settle(host) { (window.attachedSheet != nil) == present }
         return window.attachedSheet
@@ -210,20 +217,20 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
         return count
     }
 
-    /// A sheet focuses a field when it appears; typing before that lets the focus change land mid-edit.
+    /// A form focuses a field when it appears; typing before that lets the focus change land mid-edit.
     private func awaitInitialFocus(in sheet: NSWindow) async throws {
         guard let content = sheet.contentView else { return }
         try await self.settle(content, timeout: 3) { sheet.firstResponder is NSTextView }
     }
 
-    /// Presses a key on the sheet until it closes. SwiftUI enables the default button only once it has rendered
+    /// Presses a key on the sheet or pop-up until it closes. SwiftUI enables the default button only once it has rendered
     /// the edit, which a busy machine can delay past the first press.
     private func dismiss(_ sheet: NSWindow, on window: NSWindow, host: NSView, keyCode: UInt16, characters: String) async throws {
         let deadline = Date().addingTimeInterval(10)
-        while window.attachedSheet === sheet, Date() < deadline {
+        while self.opened(over: window) === sheet, Date() < deadline {
             if let content = sheet.contentView { try await self.settle(content, timeout: 0.1) }
             try self.press(keyCode, characters, in: sheet)
-            try await self.settle(host, timeout: 0.5) { window.attachedSheet !== sheet }
+            try await self.settle(host, timeout: 0.5) { self.opened(over: window) !== sheet }
         }
     }
 
@@ -267,6 +274,7 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
     // MARK: - Library page
 
     func testSearchRenameAndDeleteAllConfirmationOnTheLibraryPage() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
         let previousSelection = self.store.selectedEntryID
         let interview = self.addEntry("interview", text: "Alpha words in the interview.")
         let lecture = self.addEntry("lecture", text: "Beta words in the lecture.")
@@ -328,18 +336,10 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
         XCTAssertEqual(self.visibleMenus(in: host).count, total, "Clearing the search lists every transcript")
         XCTAssertEqual(search.stringValue, "", "The clear button empties the search")
 
-        // Delete all asks first; cancelling keeps every transcript. Clicks stay above the drop zone,
-        // which would open a file panel.
-        let dropZone = try XCTUnwrap(self.dropZones(in: host).first, "The library offers a drop zone")
-        let safeBottom = self.frame(of: dropZone, in: host).minY - 4
-        var confirmation: NSWindow?
-        for y in [38.0, 32, 44, 26, 50] where confirmation == nil && y < safeBottom {
-            for x in stride(from: host.bounds.width - 30, through: host.bounds.width - 160, by: -10) where confirmation == nil {
-                try self.click(NSPoint(x: x, y: y), in: window, host: host)
-                try await self.settle(host, timeout: 0.3) { window.attachedSheet != nil }
-                confirmation = window.attachedSheet
-            }
-        }
+        // Delete all asks first; cancelling keeps every transcript.
+        AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.elements(labelled: AppLocalization.text("Delete all"), under: host).first,
+                                              "The library offers to delete every transcript"))
+        let confirmation = try await self.waitForSheet(on: window, host: host)
         let deleteAll = try XCTUnwrap(confirmation, "Delete all asks for confirmation")
         let cancel = try XCTUnwrap(self.all(NSButton.self, in: try XCTUnwrap(deleteAll.contentView)).first { $0.keyEquivalent == "\u{1b}" },
                                    "The confirmation can be cancelled: \(self.buttonDump(deleteAll))")
@@ -382,6 +382,7 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
     // MARK: - Transcript page
 
     func testRevealOpensTheTranscriptWithItsSpeakersExportFormatsAndNameEditor() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
         let previousSelection = self.store.selectedEntryID
         let meeting = self.addEntry("meeting", text: "Hello there. Hi.", speakers: [
             SpeakerTranscriptSegment(speaker: "Speaker 1", startSeconds: 0, endSeconds: 2, text: "Hello there."),
@@ -402,41 +403,38 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
                                        theme: .dark)
         defer { self.close(window) }
 
-        // A search hit opens its transcript once and clears the request. The library slides away, so the only
-        // menu left on screen is the transcript's actions menu. macOS 27 can draw that menu in SwiftUI without a
-        // pop-up button, as it does others (see NativePaletteAppearanceTests); CI run 48990880602 counted none.
+        // A search hit opens its transcript once and clears the request. The library slides away and its rows take
+        // their menus with them. SwiftUI draws the transcript's own menus, so those are found by name instead.
         let firstSegment = "Hello there."
-        func showsOnlyTheTranscriptMenu() -> Bool {
-            let menus = self.visibleMenus(in: host).count
-            return PichiMeetingUIHost.menusMayBeDrawnInSwiftUI ? menus <= 1 : menus == 1
-        }
         try await self.settle(host) {
-            reveal.value == nil && showsOnlyTheTranscriptMenu() && self.shownText(firstSegment, in: host) != nil
+            reveal.value == nil && self.visibleMenus(in: host).isEmpty && self.shownText(firstSegment, in: host) != nil
         }
         XCTAssertNil(reveal.value, "The reveal request is consumed")
         XCTAssertEqual(self.store.selectedEntryID, meeting.id, "The revealed transcript is the selected one")
         XCTAssertNotNil(service.error, "Opening a transcript keeps the failed upload's error for its header action")
-        XCTAssertTrue(showsOnlyTheTranscriptMenu(), "The transcript page replaces the library rows: \(self.menuDump(host))")
+        XCTAssertTrue(self.visibleMenus(in: host).isEmpty, "The transcript page replaces the library rows: \(self.menuDump(host))")
+        XCTAssertEqual(AccessibilityTree.elements(labelled: AppLocalization.text("Transcript actions"), under: host).count, 1,
+                       "The transcript has its own actions menu")
         XCTAssertNotNil(self.shownText(firstSegment, in: host),
                         "The transcript shows its first segment\n\(PichiMeetingUIHost.viewTree(host))")
 
         // A speaker name opens the editor; saving renames that speaker in every segment. The name sits on the
         // line above its segment's text. The transcript can still be laying out when the scan starts on a busy
-        // machine, so find the text again before each scan and scan until a sheet opens.
+        // machine, so find the text again before each scan and scan until the editor opens.
         func openSpeakerEditor() async throws -> NSWindow {
             let deadline = Date().addingTimeInterval(20)
-            while window.attachedSheet == nil, Date() < deadline {
+            while self.opened(over: window) == nil, Date() < deadline {
                 try await self.settle(host, timeout: 0.2)
                 if let text = self.shownText(firstSegment, in: host).map({ self.frame(of: $0, in: host) }) {
-                    for y in stride(from: text.minY - 2, through: text.minY - 40, by: -3) where window.attachedSheet == nil {
-                        for x in [text.minX + 8, text.minX + 26] where window.attachedSheet == nil {
+                    for y in stride(from: text.minY - 2, through: text.minY - 40, by: -3) where self.opened(over: window) == nil {
+                        for x in [text.minX + 8, text.minX + 26] where self.opened(over: window) == nil {
                             try self.click(NSPoint(x: x, y: y), in: window, host: host)
                         }
                     }
                 }
-                try await self.settle(host, timeout: 2) { window.attachedSheet != nil }
+                try await self.settle(host, timeout: 2) { self.opened(over: window) != nil }
             }
-            let presented = try XCTUnwrap(window.attachedSheet, "A speaker name opens the speakers sheet")
+            let presented = try XCTUnwrap(self.opened(over: window), "A speaker name opens the editor of the names")
             try await self.awaitInitialFocus(in: presented)
             return presented
         }
@@ -447,7 +445,7 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
         let nameField = try XCTUnwrap(fields.first)
         try self.enter(name, into: nameField, in: sheet)
         try await self.dismiss(sheet, on: window, host: host, keyCode: 36, characters: "\r")
-        XCTAssertNil(window.attachedSheet, "Saving closes the sheet (the field holds \(nameField.stringValue.debugDescription))")
+        XCTAssertNil(self.opened(over: window), "Saving closes the editor (the field holds \(nameField.stringValue.debugDescription))")
         XCTAssertEqual(self.entry(meeting.id)?.speakerDisplayName(for: "Speaker 1"), name)
         XCTAssertEqual(self.entry(meeting.id)?.speakerDisplayName(for: "Speaker 2"), "Speaker 2")
 
@@ -455,7 +453,7 @@ final class PichiFileTranscriptionPageTests: XCTestCase {
         let again = try await openSpeakerEditor()
         try self.enter("Discarded", into: try XCTUnwrap(self.editableFields(in: again).first), in: again)
         try await self.dismiss(again, on: window, host: host, keyCode: 53, characters: "\u{1b}")
-        XCTAssertNil(window.attachedSheet, "Escape closes the sheet")
+        XCTAssertNil(self.opened(over: window), "Escape closes the editor")
         XCTAssertEqual(self.entry(meeting.id)?.speakerDisplayName(for: "Speaker 1"), name)
     }
 

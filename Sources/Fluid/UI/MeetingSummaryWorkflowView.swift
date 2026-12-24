@@ -62,13 +62,11 @@ struct MeetingSummaryWorkflowView: View {
                 MeetingLocalContentConcealmentView()
             } else {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-                    Picker("Summary format", selection: self.workflowSelection) {
+                    MeetingSummaryChoice(title: "Summary format", selected: self.presentedWorkflow.title, selection: self.workflowSelection, fillsWidth: false) {
                         ForEach(MeetingSummaryWorkflow.allCases) { workflow in
                             Text(workflow.title).tag(workflow)
                         }
                     }
-                    .pickerStyle(.menu)
-                    .font(self.theme.typography.bodySmall)
                     .disabled(self.templatesBusy || self.groundedController.generating || self.groundedController.checking)
                     .accessibilityIdentifier("meeting-summary-workflow")
                     switch self.presentedWorkflow {
@@ -81,6 +79,24 @@ struct MeetingSummaryWorkflowView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+        }
+    }
+}
+
+/// One choice of the summary, laid out like the "Summary type" of the templates.
+struct MeetingSummaryChoice<Value: Hashable, Options: View>: View {
+    @Environment(\.theme) private var theme
+    let title: String
+    let selected: String
+    @Binding var selection: Value
+    var fillsWidth = true
+    @ViewBuilder let options: () -> Options
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(LocalizedStringKey(self.title)).font(self.theme.typography.caption)
+            FluidDropdownPicker(self.title, selectedTitle: self.selected, selection: self.$selection, content: self.options)
+                .fluidDropdownStyle(fillsWidth: self.fillsWidth)
         }
     }
 }

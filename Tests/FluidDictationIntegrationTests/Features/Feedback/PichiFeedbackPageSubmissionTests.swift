@@ -52,6 +52,38 @@ final class PichiFeedbackPageSubmissionTests: XCTestCase {
         XCTAssertEqual(model.email, "")
     }
 
+    /// Another page can hand over a prepared note. The page takes it once, so a later visit does not put it back over
+    /// the user's own words, and the hint that the app wrote it goes away with the sending.
+    func testAPreparedNoteIsTakenOnce() async {
+        final class Inbox { var draft: FeedbackDraft? = FeedbackDraft(category: .idea, message: "Better cleanup, please.", includeDetails: true) }
+        let inbox = Inbox()
+        let pending = Binding(get: { inbox.draft }, set: { inbox.draft = $0 })
+        let session = self.session()
+        defer { session.invalidateAndCancel() }
+        let model = FeedbackFormModel(delivery: .endpoint(Self.endpoint), session: session) { _, _, _ in true }
+        let size = NSSize(width: 700, height: 1000)
+
+        let first = PichiMeetingUIHost(FeedbackView(pendingDraft: pending, model: model), size: size)
+        let taken = await first.settle(timeout: 3) { inbox.draft == nil }
+        first.close()
+        XCTAssertTrue(taken)
+        XCTAssertEqual(model.category, .idea)
+        XCTAssertEqual(model.message, "Better cleanup, please.")
+        XCTAssertTrue(model.includeDetails)
+        XCTAssertTrue(model.showsFilledInNote)
+
+        model.message = "My own words"
+        model.email = "user@example.com"
+        let second = PichiMeetingUIHost(FeedbackView(pendingDraft: pending, model: model), size: size)
+        defer { second.close() }
+        await second.settle(timeout: 0.5)
+        XCTAssertEqual(model.message, "My own words")
+        second.keyEquivalent("\r", keyCode: 36)
+        let sent = await second.settle(timeout: 5) { model.sent }
+        XCTAssertTrue(sent)
+        XCTAssertFalse(model.showsFilledInNote)
+    }
+
     func testSupportOnlyPageOffersNoForm() async {
         let model = FeedbackFormModel(delivery: .support, session: self.session()) { _, _, _ in true }
         let host = PichiMeetingUIHost(FeedbackView(model: model), size: NSSize(width: 700, height: 600))

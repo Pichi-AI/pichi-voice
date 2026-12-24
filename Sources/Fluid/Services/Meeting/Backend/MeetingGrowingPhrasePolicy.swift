@@ -1,0 +1,56 @@
+import Foundation
+
+/// How a phrase is recognized while it is still being spoken.
+nonisolated struct MeetingGrowingPhrasePolicy: Sendable, Equatable {
+    /// Seconds of new speech before the next pass. A slow device waits `rest` times the
+    /// duration of its last pass, within these bounds.
+    let wait: ClosedRange<TimeInterval>
+    let rest: Double
+    /// On a slow device a pass hears only the end of the phrase.
+    let hearsOnlyTheEnd: Bool
+
+    /// Every three seconds the whole phrase again.
+    static let wholePhrase = Self(wait: 3...3, rest: 0, hearsOnlyTheEnd: false)
+    /// Text for the screen of an iPhone or iPad.
+    static let screen = Self(wait: 3...3, rest: 0, hearsOnlyTheEnd: true)
+    /// Another app acts on single words, so each word is needed soon after it was spoken.
+    static let reader = Self(wait: 0.75...3, rest: 2, hearsOnlyTheEnd: true)
+
+    /// A hot device recognizes less often: the recording is worth more than quick text.
+    static func forDevice(isRead: Bool, thermalState: ProcessInfo.ThermalState) -> Self {
+        isRead && thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue ? .reader : .screen
+    }
+
+    /// Whether an early pass over the whole phrase may stand in when the last one hears nothing.
+    /// The first second of a noise can sound like a letter, so of the quick passes for a reader
+    /// only one in three seconds counts, as without a reader.
+    func mayBeSaved(draftOf samples: Int, after saved: Int) -> Bool {
+        self.rest == 0 || samples - saved >= 48_000
+    }
+}
+
+/// Another app on this device that reads the live text. While it does, the text is recognized
+/// as soon as it is spoken, even when nobody looks at this app.
+final nonisolated class MeetingLiveTextAudience: @unchecked Sendable {
+    static let shared = MeetingLiveTextAudience()
+    /// An event stream counts as long as it is open, with a sign every 15 seconds; a long poll
+    /// shows itself at least every 25.
+    static let patience: TimeInterval = 30
+
+    private let lock = NSLock()
+    private var lastSign: TimeInterval?
+
+    func isReading(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        self.lock.withLock { self.lastSign = now }
+    }
+
+    func isPresent(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        self.lock.withLock { self.lastSign.map { now - $0 < Self.patience } ?? false }
+    }
+
+    /// Drafts are recognized for somebody who gets them: the reader, or this app on the screen.
+    func wantsDrafts(now: TimeInterval = ProcessInfo.processInfo.systemUptime, isOnScreen: () async -> Bool) async -> Bool {
+        if self.isPresent(now: now) { return true }
+        return await isOnScreen()
+    }
+}

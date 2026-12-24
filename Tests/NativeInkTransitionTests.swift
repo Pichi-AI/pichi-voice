@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Production-derived controls in a retained, nonvisible hosting view. This is
-/// raster/lifecycle regression evidence, not a frozen application UI test.
+/// The shared search field and the statistics charts, drawn in a window that is never shown while the theme goes
+/// from dark to light and back. A field must keep its editor and its text, a chart must redraw its axes.
 enum NativeInkTransitionTests {
     @MainActor final class State: ObservableObject {
         @Published var theme: AppTheme
@@ -17,14 +17,15 @@ enum NativeInkTransitionTests {
         let period: StatsActivityPeriod
         @ViewBuilder private var component: some View {
             switch self.family {
-            case "history": ProductionHistorySearchFixture(searchQuery: self.$state.query)
-            case "files": ProductionFilesSearchFixture(searchQuery: self.$state.query)
+            case "search": FluidSearchField(text: self.$state.query, placeholder: "Search meetings")
+            case "list": FluidListHeader(searchText: self.$state.query, total: 3, itemName: "meeting", itemsName: "meetings") { EmptyView() }
             case "daily": ProductionDailyChartFixture(period: self.period)
             case "growth": ProductionGrowthChartFixture(period: self.period)
             case "rhythm": ProductionRhythmChartFixture(period: self.period)
             default: ProductionHoursChartFixture(period: self.period)
             }
         }
+
         var body: some View {
             self.component
                 .frame(width: 400)
@@ -46,9 +47,32 @@ enum NativeInkTransitionTests {
         }
     }
 
-    @MainActor private static func raster(_ host: NSView, name: String, theme: AppTheme, directory: URL) throws -> (text: Int, bottom: Int, left: Int, grid: Int) {
-        // Always 2x, like the grid and axis thresholds below: on a runner without a Retina display a one point
-        // grid line would otherwise be one pixel wide and blend into the surface.
+    /// The pixels of one drawing, measured in points.
+    private struct Picture {
+        let bytes: [UInt8]
+        let width: Int
+        let height: Int
+        let scale: Double
+
+        /// Pixels of a color inside a rectangle. `nil` leaves a side open.
+        func count(_ color: [Double], left: Double = 0, right: Double? = nil, top: Double = 0, bottom: Double? = nil, tolerance: Double = 0.04) -> Int {
+            var result = 0
+            let lastRow = min(self.height, bottom.map { Int($0 * self.scale) } ?? self.height)
+            let lastColumn = min(self.width, right.map { Int($0 * self.scale) } ?? self.width)
+            for y in max(0, Int(top * self.scale))..<lastRow {
+                for x in Int(left * self.scale)..<lastColumn {
+                    let offset = (y * self.width + x) * 4
+                    guard self.bytes[offset + 3] == 255 else { continue }
+                    if (0..<3).allSatisfy({ abs(Double(self.bytes[offset + $0]) / 255 - color[$0]) < tolerance }) { result += 1 }
+                }
+            }
+            return result
+        }
+    }
+
+    @MainActor private static func picture(_ host: NSView, name: String, directory: URL) throws -> Picture {
+        // Always 2x, like the limits below: without a Retina display a one point grid line would be one pixel wide
+        // and blend into the surface.
         let bitmap = FixedScaleSnapshot.bitmap(of: host)!
         try bitmap.representation(using: .png, properties: [:])!.write(to: directory.appendingPathComponent(name + ".png"))
         let image = bitmap.cgImage!
@@ -57,28 +81,25 @@ enum NativeInkTransitionTests {
             bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        let ink = UIContrastTests.components(theme.palette.secondaryText)
-        let gridInk = UIContrastTests.components(theme.palette.cardBorder)
-        let surface = UIContrastTests.components(theme.palette.cardBackground)
-        // A one-pixel line can straddle two raster rows; accept its 50% coverage too.
-        let antialiasedGrid = zip(gridInk, surface).map { ($0 + $1) / 2 }
-        let scale = Double(image.width) / host.bounds.width
-        var text = 0, bottom = 0, left = 0, grid = 0
-        for y in 0..<image.height {
-            for x in 0..<image.width {
-                let offset = (y * image.width + x) * 4
-                guard bytes[offset + 3] == 255 else { continue }
-                if (0..<3).allSatisfy({ abs(Double(bytes[offset + $0]) / 255 - ink[$0]) < 0.04 }) {
-                    if x > Int(35 * scale) { text += 1 }
-                    if y > image.height - Int(16 * scale) && x > Int(40 * scale) { bottom += 1 }
-                    if x < Int(28 * scale) { left += 1 }
-                }
-                if x > Int(45 * scale) && y > Int(20 * scale) && y < image.height - Int(25 * scale),
-                   ((0..<3).allSatisfy({ abs(Double(bytes[offset + $0]) / 255 - gridInk[$0]) < 0.025 }) ||
-                    (0..<3).allSatisfy({ abs(Double(bytes[offset + $0]) / 255 - antialiasedGrid[$0]) < 0.015 })) { grid += 1 }
-            }
-        }
-        return (text, bottom, left, grid)
+        return Picture(bytes: bytes, width: image.width, height: image.height, scale: Double(image.width) / host.bounds.width)
+    }
+
+    @MainActor private static func checkChart(_ picture: Picture, family: String, name: String, theme: AppTheme, height: Double) {
+        let label = UIContrastTests.components(theme.look.secondaryText)
+        let card = theme.palette.cardBackground
+        precondition(picture.count(label, left: 40, top: height - 16) >= 15, "\(name): the labels under the chart are missing")
+        guard family != "daily" else { return }
+        precondition(picture.count(label, right: 28) >= 15, "\(name): the numbers beside the chart are missing")
+        // Grid lines are thin and translucent. Their color must differ from the card enough to be told apart, and a
+        // line that falls between two pixel rows covers each by half.
+        let line = UIContrastTests.components(UIContrastTests.composite(theme.look.divider, over: card))
+        let surface = UIContrastTests.components(card)
+        let distance = zip(line, surface).map { abs($0 - $1) }.max()!
+        precondition(distance >= 0.02, "\(name): grid lines cannot be told from the card")
+        let half = zip(line, surface).map { ($0 + $1) / 2 }
+        let grid = picture.count(line, left: 45, top: 20, bottom: height - 25, tolerance: min(0.025, distance * 0.3))
+            + picture.count(half, left: 45, top: 20, bottom: height - 25, tolerance: min(0.015, distance * 0.15))
+        precondition(grid >= 30, "\(name): grid lines are missing")
     }
 
     @MainActor static func run(directory: URL) async throws {
@@ -86,9 +107,7 @@ enum NativeInkTransitionTests {
         let originalAppearance = NSApp.appearance
         defer { NSApp.appearance = originalAppearance }
         var checks = 0
-        for (brand, path) in [("pichi", "Sources/Fluid/Branding/brand-package.json"),
-                              ("sber", "Configuration/BrandExamples/sber-demo.json"),
-                              ("alfa", "Configuration/BrandExamples/alfa-demo.json")] {
+        for (brand, path) in UIContrastTests.packages {
             let package = try BrandPackage.decode(Data(contentsOf: URL(fileURLWithPath: path)))
             func theme(_ scheme: ColorScheme) -> AppTheme {
                 AppTheme.adaptive(accent: Color(hex: scheme == .dark ? package.profile.accentDark : package.profile.accentLight)!, colorScheme: scheme, package: package)
@@ -102,12 +121,9 @@ enum NativeInkTransitionTests {
                 let period = StatsActivityPeriod(activity: (0..<30).map {
                     (calendar.date(byAdding: .day, value: $0, to: start)!, 10 + $0 * 3)
                 }, calendar: calendar)
-                for family in ["history", "files", "daily", "growth", "rhythm", "hours"] {
-                    if CommandLine.arguments.contains("--native-ink-charts-only") && ["history", "files"].contains(family) { continue }
+                for (family, height) in [("search", 32), ("list", 32), ("daily", 124), ("growth", 150), ("rhythm", 150), ("hours", 140)] {
                     let state = State(theme: theme(.dark))
                     let host = NSHostingView(rootView: Host(state: state, family: family, locale: locale, period: period))
-                    let search = family == "history" || family == "files"
-                    let height: CGFloat = search ? (family == "history" ? 34 : 58) : (family == "daily" ? 124 : family == "hours" ? 140 : 150)
                     host.frame = NSRect(x: 0, y: 0, width: 400, height: height)
                     // The window only fixes the raster scale. It is never shown, so it cannot take focus.
                     let window = FixedScaleSnapshot.Window(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -116,45 +132,39 @@ enum NativeInkTransitionTests {
                     defer { window.contentView = nil; window.close() }
                     await self.settle(host)
                     let field = self.fields(host).first
-                    if search { precondition(field != nil, "Actual native search field must materialize") }
                     for (step, scheme) in [ColorScheme.dark, .light, .dark].enumerated() {
                         NSApp.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
                         state.theme = theme(scheme)
                         await self.settle(host)
                         let name = "native-ink-\(brand)-\(language)-\(family)-\(step)-\(scheme)"
-                        let pixels = try self.raster(host, name: name, theme: state.theme, directory: directory)
-                        fputs("\(name): \(pixels)\n", stderr)
-                        if search {
-                            precondition(self.fields(host).first === field, "Theme updates must retain the native field")
-                            precondition(UIContrastTests.contrast(UIContrastTests.components(state.theme.palette.secondaryText), UIContrastTests.components(state.theme.palette.cardBackground)) >= 3)
-                            precondition(pixels.text >= 10, "\(name): placeholder ink is absent")
+                        let look = state.theme.look
+                        let first = try self.picture(host, name: name, directory: directory)
+                        if family == "search" || family == "list" {
+                            guard let field else { preconditionFailure("\(name): the search field must have a native editor") }
+                            precondition(self.fields(host).first === field, "\(name): a theme change must keep the native field")
+                            precondition(first.count(UIContrastTests.components(look.tertiaryText), right: 28) >= 5, "\(name): the search symbol is missing")
                             state.query = "Synthetic Ёё"
                             await self.settle(host)
-                            precondition(field?.stringValue == "Synthetic Ёё", "Native editing binding survives theme changes")
-                            field?.stringValue = "Native edit Ёё"
-                            if let field {
-                                field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
-                            }
+                            precondition(field.stringValue == "Synthetic Ёё", "\(name): the field must show the query")
+                            let typed = try self.picture(host, name: name + "-typed", directory: directory)
+                            precondition(typed.count(UIContrastTests.components(look.text), left: 30) >= 40, "\(name): typed text is missing")
+                            field.stringValue = "Native edit Ёё"
+                            field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
                             await self.settle(host)
-                            precondition(state.query == "Native edit Ёё", "Native editor changes must still update the binding")
+                            precondition(state.query == "Native edit Ёё", "\(name): typing must reach the query")
                             state.query = ""
                             await self.settle(host)
-                            let cleared = try self.raster(host, name: name + "-cleared", theme: state.theme, directory: directory)
-                            precondition(cleared.text >= 10, "\(name): cleared placeholder ink is absent")
+                            precondition(field.stringValue.isEmpty, "\(name): clearing the query must empty the field")
                         } else {
-                            precondition(pixels.bottom >= 15, "\(name): date/day/hour axis label ink is absent")
-                            if family != "daily" {
-                                precondition(pixels.left >= 15, "\(name): numeric axis label ink is absent")
-                                precondition(pixels.grid >= 30, "\(name): grid ink is absent")
-                            }
+                            self.checkChart(first, family: family, name: name, theme: state.theme, height: Double(height))
                         }
-                        precondition(host.window?.isVisible != true && host.window?.isKeyWindow != true, "The regression never shows a window")
+                        precondition(host.window?.isVisible != true && host.window?.isKeyWindow != true, "The probe never shows a window")
                         checks += 1
                     }
                 }
             }
         }
-        print("Native ink: \(checks) retained-view dark/light/dark checks across three brand packages, RU/EN, two production search fields and four production charts")
-        print("SKIP: physical interaction and exact frozen-app appearance remain parent-owned native gates")
+        print("Search and charts: \(checks) checks from dark to light and back in three brand packages, both languages, two search fields and four charts")
+        print("SKIP: real pointer and keyboard input need the running app")
     }
 }

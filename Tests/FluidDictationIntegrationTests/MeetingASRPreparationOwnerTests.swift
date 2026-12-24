@@ -1,8 +1,4 @@
-#if FLUID_ASR_BASELINE_TESTS
-@testable import FluidASRBaselineHost
-#else
 @testable import FluidVoice_Debug
-#endif
 import Foundation
 import XCTest
 
@@ -1798,7 +1794,6 @@ final class ASRServiceMeetingASRScopeTests: XCTestCase {
     // These two tests intentionally initialize the application's persisted dictation
     // preferences. Keep them in the full integration host; the isolated baseline host
     // prohibits SettingsStore's credential migrations and login-item initialization.
-    #if !FLUID_ASR_BASELINE_TESTS
     func testRetireDictationResourcesRequiresExactLeaseAndDropsCachedProviders() async throws {
         let service = ASRService()
         let settings = SettingsStore.shared
@@ -1841,6 +1836,7 @@ final class ASRServiceMeetingASRScopeTests: XCTestCase {
         settings.vocabularyBoostingEnabled = true
 
         let provider = try FluidAudioProvider(meetingConfiguration: MeetingFinalProcessingConfiguration())
+        #if arch(arm64)
         XCTAssertEqual(provider.modelOverride, .fluidParakeetPro)
         #if DEBUG
         let options = provider.effectiveEnhancementOptionsForTesting
@@ -1848,10 +1844,12 @@ final class ASRServiceMeetingASRScopeTests: XCTestCase {
         XCTAssertFalse(options.pronunciationMatchingEnabled)
         XCTAssertTrue(options.customDictionaryEntries.isEmpty)
         #endif
+        #else
+        XCTAssertFalse(provider.isAvailable)
+        #endif
         // Dictation selection is untouched by meeting provider construction.
         XCTAssertEqual(settings.selectedSpeechModel, .parakeetTDT)
     }
-    #endif
 
     func testDictationReadinessAndDownloadsRejectedWhileScopeClaimed() async throws {
         let harness = self.makeHarness()

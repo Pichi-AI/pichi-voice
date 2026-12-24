@@ -15,6 +15,10 @@ extension SettingsStore {
     var privateAIPrefixKVCacheEnabled: Bool { false }
     var privateAIBoostEnabled: Bool { false }
     var privateAIContextTokenLimit: Int { 512 }
+    func cleanupMode(forApp _: String?) -> CleanupMode { .init(fluidIntelligenceStyle: nil) }
+    func dictationFollowsCleanupStyles(for _: DictationShortcutSlot, appBundleID _: String?, privateAIAvailable _: Bool?) -> Bool { false }
+    func dictationOverlayLabel(for _: DictationShortcutSlot, appBundleID _: String?, route: DictationProviderRoute? = nil,
+                               privateAIAvailable _: Bool? = nil) -> String { route?.model ?? "" }
     var privateCapabilityReady: Bool {
         get { UserDefaults.standard.bool(forKey: "synthetic-private-capability") }
         set { UserDefaults.standard.values["synthetic-private-capability"] = newValue }
@@ -23,7 +27,7 @@ extension SettingsStore {
         get { UserDefaults.standard.bool(forKey: "synthetic-private-selection") }
         set { UserDefaults.standard.values["synthetic-private-selection"] = newValue }
     }
-    func dictationPromptSelection(for _: DictationShortcutSlot) -> DictationPromptSelection {
+    func dictationPromptSelection(for _: DictationShortcutSlot, privateAIAvailable _: Bool? = nil) -> DictationPromptSelection {
         self.selectsPrivateCapability ? .privateAI : .default
     }
     func resolvedDictationPromptSelection(for slot: DictationShortcutSlot, appBundleID: String?, privateAIAvailable: Bool? = nil) -> DictationPromptSelection {
@@ -39,17 +43,21 @@ extension SettingsStore {
     }
     func promptRoutingScope(for _: Mode) -> PromptRoutingScope { .selectedAppsOnly }
     func appPromptBinding(for _: Mode, appBundleID _: String?) -> String? { nil }
-    func effectiveDictationSystemPrompt(for _: DictationShortcutSlot, appBundleID _: String?) -> String { "Correct the synthetic text." }
+    func effectiveDictationSystemPrompt(for _: DictationShortcutSlot, appBundleID _: String?, privateAIAvailable _: Bool? = nil) -> String {
+        "Correct the synthetic text."
+    }
     func recordFluidIntelligenceUse(output _: String) {}
     struct SpeechModel { let displayName: String }
     var selectedSpeechModel: SpeechModel { fatalError("Postprocess tests must never access an ASR model") }
 }
+struct CleanupMode { let fluidIntelligenceStyle: String? }
 enum PrivateAIProviderPromptFormat {
     // Metadata-only warmup input. Any attempted model verification is outside this
     // intercepted credential-admission probe and must fail rather than touch weights.
     struct VerificationInput {
         init(settings _: SettingsStore) {}
     }
+    static func isAvailable(settings: SettingsStore = .shared) -> Bool { self.verifiedModelID(settings: settings) != nil }
     static func verifiedModelID(settings: SettingsStore) -> String? {
         settings.privateCapabilityReady ? PrivateAIProviderFeature.shared.modelIDs().first : nil
     }
@@ -69,6 +77,10 @@ extension PrivateAIIntegrationService {
     struct Response { let outputText: String; let tokensPerSecond: Double? = nil }
     @MainActor final class InertAdapter {
         private(set) var calls = 0
+        func enhanceDictationFromMainActor(_ text: String, runtime: RuntimeConfiguration, context: AppContext,
+                                           streamHandler: PrivateAIStreamHandler? = nil) async throws -> Response {
+            try await self.enhanceDictation(text, runtime: runtime, context: context, streamHandler: streamHandler)
+        }
         func enhanceDictation(_: String, runtime: RuntimeConfiguration, context _: AppContext, streamHandler _: PrivateAIStreamHandler? = nil) async throws -> Response {
             precondition(runtime.model == PrivateAIProviderFeature.shared.modelIDs().first && runtime.apiKey.isEmpty)
             self.calls += 1

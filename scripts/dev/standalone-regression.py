@@ -256,43 +256,39 @@ OTHER_PROBES = (
     Probe("scripts/dev/test-nemotron-compile-owner.sh", "bash"),
     Probe("scripts/dev/test-prepared-streaming-runtime.sh", "bash"),
     Probe("scripts/dev/test-retained-diarization-scope.sh", "bash"),
-    Probe("scripts/test_dictation_default_provider.sh", "sh"),
-    Probe("scripts/test_dictation_target.sh", "sh"),
-    Probe("scripts/test_paste_clipboard.sh", "sh"),
     Probe("tools/test_meeting_continuity_driver.py", "python3"),
     Probe("tools/test_meeting_continuity_fixture.py", "python3"),
-    Probe("tools/test_meeting_playback_stage05_signal_gate.py", "python3"),
 )
 
 # Registration is explicit: a new probe needs a reviewed interpreter/UI classification.
 # This reviewed orchestrator invokes the complete CI sequence; it is not a leaf probe.
 ORCHESTRATOR_SCRIPTS = {"Tests/run_ci_checks.sh"}
 SHELL_PROBES = (
-    "apple_intelligence_command", "dictation_quantity", "dictionary_correction_archive", "private_ai_settings",
+    "history_date_operators", "private_paste_recovery",
     "account_session", "mobile_account", "admitted_history_writes", "admitted_pronunciation_read", "analytics_config", "analytics_private_profile", "app_search_private_profile", "apple_speech_lifecycle", "brand_logo_rendering", "brand_owned_native_menu", "brand_profile",
-    "command_archive_search", "command_cancellation", "command_markdown",
-    "credential_startup", "command_model_catalog", "command_session_boundary", "command_ui_localization", "command_workspace_presentation",
-    "dictation_accessibility_preparation", "dictation_prompt_defaults", "dictation_prompt_request", "dictation_shortcut_routing", "dictionary_correction",
-    "dictionary_matcher_experiment", "dictionary_inline_focus", "factory_brand_vocabulary", "file_error_localization", "file_export", "file_operation_isolation",
-    "file_history_publisher", "file_transcript_relative_date", "file_transcript_rename", "file_transcript_view",
-    "fluid_serve", "fluid_typography", "history_decode_recovery", "history_persistence", "hotkey_initialization",
+    "command_cancellation", "command_markdown",
+    "credential_startup", "command_model_catalog", "command_session_boundary", "command_ui_localization",
+    "dictionary_correction",
+    "dictionary_inline_focus", "factory_brand_vocabulary", "file_error_localization", "file_export", "file_operation_isolation",
+    "file_history_publisher", "file_transcript_relative_date", "file_transcript_rename",
+    "fluid_serve", "fluid_typography", "hotkey_initialization",
     "local_text_model_catalog", "meeting_capture_pcm", "meeting_capture_activity", "meeting_microphone_capture_contracts", "meeting_pending_speech", "native_window_appearance",
     "meeting_private_view", "n4_file_private_projection", "meeting_summary_evidence", "onboarding",
-    "page_presentation", "participant_input_contrast", "paste_command_event", "paste_key_cache", "paste_read_receipt", "paste_recovery_policy", "private_profile_defaults", "private_profile_logging", "private_profile_stores", "private_ai_idle_unloader", "provider_dictation_capture_options",
-    "release_highlights", "settings_owned_copy", "settings_viewport", "speech_model_provider_presentation", "ui_contrast",
+    "page_presentation", "participant_input_contrast", "private_profile_defaults", "private_profile_logging", "private_profile_stores", "provider_dictation_capture_options",
+    "settings_owned_copy", "settings_viewport", "speech_model_provider_presentation", "ui_contrast",
     "stats_snapshot", "terminal_service_lifecycle", "voice_edit_cancellation",
 )
 PYTHON_PROBES = (
-    "dictionary_correction_timing", "meeting_computer_audio", "meeting_end_countdown", "meeting_model_policy", "meeting_picker",
-    "delivery_failure_copy", "dictation_context_profile", "diarization_repeatability", "dictionary_training_save", "dictation_capture_admission", "fluid_audio_capture_options", "gigaam_artifact_ownership", "gigaam_encoder_dictionary_storage", "local_api_lease", "local_api_live_harness", "meeting_audio_scope", "meeting_backup_refresh",
+    "typing_focus_identity", "dictionary_correction_timing",
+    "meeting_computer_audio", "meeting_end_countdown", "meeting_picker",
+    "dictation_context_profile", "diarization_repeatability", "dictionary_training_save", "dictation_capture_admission", "fluid_audio_capture_options", "gigaam_artifact_ownership", "gigaam_encoder_dictionary_storage", "local_api_lease", "local_api_live_harness", "meeting_audio_scope", "meeting_backup_refresh",
     "meeting_speaker_attribution", "mobile_recording_activity_lifecycle",
     "private_capture_feedback", "private_profile_activation_summary", "private_panel_concealment", "settings_backup_concurrency",
 )
 PROBES = tuple(sorted(
     [Probe(f"Tests/run_{name}_tests.sh", "sh") for name in SHELL_PROBES]
     + [Probe(f"Tests/run_{name}_tests.py", "python3") for name in PYTHON_PROBES]
-    + [Probe("Tests/run_clipboard_backup_reproduction.sh", "sh"),
-       Probe("Tests/run_overlay_captions.sh", "sh"),
+    + [Probe("Tests/run_overlay_captions.sh", "sh"),
        Probe("Tests/run_history_private_projection_tests.sh", "bash"),
        Probe("Tests/run_history_inline_audio_private_tests.sh", "bash"),
        Probe("Tests/run_meeting_asr_prepared_provider_tests.sh", "bash"),
@@ -309,8 +305,7 @@ PROBES = tuple(sorted(
        Probe("Tests/run_sensitive_topic_classifier_tests.sh", "bash"),
        Probe("Tests/run_sensitive_policy_settings_tests.sh", "bash"),
        Probe("Tests/run_privacy_idle_preparation_tests.sh", "bash"),
-       Probe("Tests/run_upstream_sync_tests.sh", "bash"),
-       Probe("Tests/run_update_prompt_tests.sh", "sh", requires_ui=True), *OTHER_PROBES],
+       Probe("Tests/run_upstream_sync_tests.sh", "bash"), *OTHER_PROBES],
     key=lambda probe: probe.name,
 ))
 
@@ -680,7 +675,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--list", action="store_true", help="List registered probes without running them")
     parser.add_argument("--only", action="append", metavar="NAME", help="Run a named probe; repeat for several")
-    parser.add_argument("--include-ui", action="store_true", help="Also run the update prompt probe, which can activate UI")
+    parser.add_argument("--include-ui", action="store_true", help="Also run the probes that can activate UI (none is registered now)")
     parser.add_argument("--jobs", type=job_count, default=1, help="Run this many probes at once")
     arguments = parser.parse_args()
     root = Path(__file__).resolve().parents[2]

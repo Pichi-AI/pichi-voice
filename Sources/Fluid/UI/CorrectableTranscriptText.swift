@@ -152,8 +152,7 @@ struct TranscriptCorrectionStatusLine: View {
 
     var body: some View {
         if let error = self.error {
-            Text(verbatim: error).font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
+            FluidWarningLabel(error)
         } else {
             HStack(spacing: 8) {
                 if self.showsLabel {
@@ -162,7 +161,7 @@ struct TranscriptCorrectionStatusLine: View {
                     Spacer(minLength: 8)
                 }
                 Button("Record pronunciation", action: self.record)
-                    .buttonStyle(.borderless)
+                    .fluidAction(quiet: true)
                     .disabled(self.isPreparing)
             }
             .font(self.theme.typography.caption)

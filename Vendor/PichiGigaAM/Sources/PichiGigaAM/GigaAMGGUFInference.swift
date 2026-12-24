@@ -58,6 +58,14 @@ final class GigaAMGGUFInference {
 
     struct Output { let words: [GigaAMWordTiming]; let encoderFeatures: EncoderFeatureSnapshot? }
 
+    private func compute<Result>(_ pass: () throws -> Result) throws -> Result {
+        #if os(iOS)
+        return self.usesGPU ? try pass() : try GigaAMPassThread.run(pass)
+        #else
+        return try pass()
+        #endif
+    }
+
     func predict(_ samples: [Float], cancellationToken: CancellationToken? = nil) throws -> [GigaAMWordTiming] {
         try self.predictDetailed(samples, cancellationToken: cancellationToken).words
     }
@@ -81,12 +89,12 @@ final class GigaAMGGUFInference {
             var encoderFeatures: EncoderFeatureSnapshot?
             do {
                 if captureEncoderFeatures {
-                    let snapshot = try session.runWithOptionalEncoderFeatures(pcm,
-                        options: .init(timestamps: .token, language: "ru"))
+                    let snapshot = try self.compute { try session.runWithOptionalEncoderFeatures(pcm,
+                        options: .init(timestamps: .token, language: "ru")) }
                     result = snapshot.transcript
                     encoderFeatures = snapshot.encoderFeatures
                 } else {
-                    result = try session.run(pcm, options: .init(timestamps: .token, language: "ru"))
+                    result = try self.compute { try session.run(pcm, options: .init(timestamps: .token, language: "ru")) }
                 }
             } catch TranscribeError.aborted {
                 // Native partial output must not escape cancellation as a result.

@@ -34,11 +34,11 @@ nonisolated struct PichiMeetingSummaryConfiguration: Sendable {
     func timeBudgetNotice(language: PichiInterfaceLanguage = AppLocalization.language, bundle: Bundle = .main) -> String {
         guard self.usesLoopbackEndpoint else {
             return AppLocalization.text(
-                "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. More time does not guarantee better quality.",
+                "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in Speech & AI. More time does not guarantee better quality.",
                 language: language, bundle: bundle)
         }
         return AppLocalization.text(
-            "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in AI Providers. Local Ollama context is limited to 16K; more time does not guarantee better quality.",
+            "Extended processing allows more generation tokens and time. Reasoning follows this model's settings in Speech & AI. Local Ollama context is limited to 16K; more time does not guarantee better quality.",
             language: language, bundle: bundle)
     }
 

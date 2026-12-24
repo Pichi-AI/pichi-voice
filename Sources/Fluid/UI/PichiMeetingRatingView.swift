@@ -40,10 +40,9 @@ private struct PichiMeetingRatingRow: View {
         let shape = RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
         return content()
             .padding(self.theme.metrics.spacing.lg)
-            .frame(maxWidth: 760, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(self.theme.palette.cardBackground, in: shape)
             .overlay(shape.strokeBorder(self.theme.palette.separator, lineWidth: 1))
-            .frame(maxWidth: .infinity, alignment: .center)
             .padding([.horizontal, .top], FluidPageLayout.inset)
     }
 }
@@ -100,33 +99,19 @@ struct PichiMeetingRatingQuestion: View {
 
     private func ratingButton(_ rating: PichiMeetingRating, title: String, symbol: String) -> some View {
         let selected = self.model.rating == rating
-        let stacked = self.layout == .stacked
         return Button { self.model.choose(rating) } label: {
             Label(title, systemImage: selected ? "\(symbol).fill" : symbol)
         }
-        .buttonStyle(FluidOutlinedButtonStyle(
-            height: stacked ? 40 : 34,
-            fillsWidth: stacked,
-            foreground: selected ? self.theme.palette.accent : nil,
-            borderColor: selected ? self.theme.palette.accent : nil
-        ))
+        .fluidAction(fillsWidth: self.layout == .stacked)
+        .overlay { if selected { Capsule().strokeBorder(self.theme.palette.accent, lineWidth: 1).allowsHitTesting(false) } }
         .accessibilityLabel(title)
         .accessibilityIdentifier(rating == .good ? "pichi-meeting-rating-good" : "pichi-meeting-rating-bad")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var closeButton: some View {
-        Button { self.onNotNow() } label: {
-            Image(systemName: "xmark")
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.secondaryText)
-                .frame(width: 24, height: 24)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(AppLocalization.text("Not now"))
-        .accessibilityLabel(AppLocalization.text("Not now"))
-        .accessibilityIdentifier("pichi-meeting-rating-dismiss")
+        FluidCloseButton(title: "Not now", action: self.onNotNow)
+            .accessibilityIdentifier("pichi-meeting-rating-dismiss")
     }
 
     private func commentField(for rating: PichiMeetingRating) -> some View {
@@ -164,7 +149,7 @@ struct PichiMeetingRatingQuestion: View {
             Button(self.model.error == nil ? AppLocalization.text("Send") : AppLocalization.text("Try again")) {
                 Task { await self.model.submit() }
             }
-            .fluidGlassAction(prominent: true)
+            .fluidAction(.primary)
             .disabled(!self.model.canSend)
             .accessibilityIdentifier("pichi-meeting-rating-send")
             .frame(maxWidth: .infinity, alignment: .trailing)

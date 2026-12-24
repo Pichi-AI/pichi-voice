@@ -161,10 +161,7 @@ struct PichiSurveyPromptView: View {
     private var actions: some View {
         HStack(alignment: .center, spacing: self.theme.metrics.spacing.lg) {
             if let error = self.model.error {
-                Label(error, systemImage: "exclamationmark.circle")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.warning)
-                    .fixedSize(horizontal: false, vertical: true)
+                FluidWarningLabel(error)
             } else {
                 Text(self.model.sending ? AppLocalization.text("Sending…") : AppLocalization.text("Sent anonymously, only when you press Send."))
                     .font(self.theme.typography.caption)
@@ -172,7 +169,7 @@ struct PichiSurveyPromptView: View {
             }
             Spacer(minLength: 0)
             Button(AppLocalization.text("Not now")) { self.model.close() }
-                .fluidGlassAction(quiet: true)
+                .fluidAction(quiet: true)
                 .accessibilityIdentifier("pichi-survey-dismiss")
             Button {
                 Task { await self.model.submit() }
@@ -182,7 +179,7 @@ struct PichiSurveyPromptView: View {
                     Text(self.model.error == nil ? AppLocalization.text("Send") : AppLocalization.text("Try again"))
                 }
             }
-            .fluidGlassAction(prominent: true)
+            .fluidAction(.primary)
             .disabled(!self.model.canSend)
             .keyboardShortcut(.return, modifiers: .command)
             .accessibilityIdentifier("pichi-survey-send")

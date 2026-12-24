@@ -96,7 +96,7 @@ final class MeetingMissingSpeakersTests: XCTestCase {
         }
     }
 
-    func testTheMeetingPageOffersToIdentifyTheSpeakersAndOpensTheRedoSheet() async throws {
+    func testTheMeetingPageOffersToIdentifyTheSpeakersAndOpensTheRedoPopup() async throws {
         let session = self.savedMeeting(speakerLabels: false)
         XCTAssertTrue(MeetingMissingSpeakersNotice.applies(to: session))
         for available in [true, false] {
@@ -106,12 +106,12 @@ final class MeetingMissingSpeakersTests: XCTestCase {
             XCTAssertTrue(shown, host.dump())
             let button = try XCTUnwrap(AccessibilityTree.element("meeting-identify-speakers", under: host.view))
             AccessibilityTree.press(button)
-            let opened = await host.settle(timeout: available ? 3 : 0.5) { host.window.attachedSheet != nil }
+            let opened = await host.settle(timeout: available ? 3 : 0.5) { host.window.childWindows?.isEmpty == false }
             XCTAssertEqual(opened, available, "While the audio cannot be processed the button does nothing")
-            if let sheet = host.window.attachedSheet {
-                XCTAssertNotNil(AccessibilityTree.element("meeting.redo.losses", under: try XCTUnwrap(sheet.contentView)),
-                                "The sheet says what a new transcript replaces")
-                host.window.endSheet(sheet)
+            if let popup = host.window.childWindows?.first {
+                let content = try XCTUnwrap(popup.contentView)
+                let warned = await host.settle(timeout: 3) { AccessibilityTree.element("meeting.redo.losses", under: content) != nil }
+                XCTAssertTrue(warned, "The pop-up says what a new transcript replaces")
             }
         }
     }

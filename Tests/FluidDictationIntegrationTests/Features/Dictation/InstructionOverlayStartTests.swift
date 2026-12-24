@@ -33,6 +33,9 @@ final class InstructionOverlayStartTests: XCTestCase {
                 let start = Task { await view.beginCommandModeSwitchForTesting() }
                 start.cancel()
                 await start.value
+                // The panel leaves the screen at once. Its state follows when that frame is committed.
+                let deadline = Date().addingTimeInterval(2)
+                while shown != expected, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
                 XCTAssertEqual(shown, expected, "Microphone access: \(status.rawValue)")
                 XCTAssertEqual(view.dictationModeSwitchStateForTesting.mode, "none")
                 XCTAssertFalse(asr.isRunningOrStarting)

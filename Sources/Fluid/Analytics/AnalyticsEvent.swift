@@ -2,7 +2,7 @@ import Foundation
 
 /// Allowed analytics event names.
 nonisolated enum AnalyticsEvent: String {
-    /// Only queued by older versions; still read so their buffered rows keep the weekly hold.
+    /// Sent once per active day with a dedicated installation ID.
     case activeUser = "active_user"
     case installationFirstLaunch = "installation_first_launch"
     case installationGuestStatusChanged = "installation_guest_status_changed"
@@ -204,17 +204,48 @@ enum DictationPerformanceLogSummary {
     }
 }
 
-enum AnalyticsActivityKind: String {
-    case app
-    case coreAction = "core_action"
-}
-
 enum AnalyticsUsageMode: String {
     case dictation
     case command
     case edit
     case meeting
     case liveMeeting = "live_meeting"
+}
+
+enum AnalyticsReviewSource: String {
+    case home, stats, notification, popup
+}
+
+/// Year in Review activity. Carries which slide, never what the slide says.
+enum AnalyticsReviewEvent {
+    case available
+    case played(AnalyticsReviewSource)
+    case finished
+    case closed(ReviewScene.Kind)
+    case shareOpened(ReviewScene.Kind)
+
+    enum Metric: String {
+        case available, played, finished, closed
+        case shareOpened = "share_opened"
+    }
+
+    var metric: Metric {
+        switch self {
+        case .available: .available
+        case .played: .played
+        case .finished: .finished
+        case .closed: .closed
+        case .shareOpened: .shareOpened
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .available, .finished: ""
+        case let .played(source): source.rawValue
+        case let .closed(slide), let .shareOpened(slide): slide.rawValue
+        }
+    }
 }
 
 enum AnalyticsModelRole: String {

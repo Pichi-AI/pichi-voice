@@ -2,7 +2,6 @@ import SwiftUI
 
 /// Settings > AI Agents: what agents may read, and the agents themselves.
 struct AgentAccessSettings: View {
-    @Environment(\.theme) private var theme
     @ObservedObject private var settings: SettingsStore
     private let agents: AgentPluginListModel?
     private let isPrivateProfile: Bool
@@ -18,36 +17,31 @@ struct AgentAccessSettings: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
-            FluidManagementGroup(title: "What agents can read") {
+        VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+            FluidSettingsGroup(title: "What agents can read", footnote: self.notice) {
                 ForEach(PichiAgentRecordKind.allCases, id: \.self) { kind in
                     let text = Self.text(for: kind)
-                    if kind != PichiAgentRecordKind.allCases.first { Divider() }
-                    FluidManagementRow(title: text.title, detail: text.detail) {
+                    FluidSettingsRow(title: text.title, description: text.detail) {
                         Toggle(AppLocalization.text(text.title), isOn: self.isOpen(kind))
-                            .labelsHidden()
-                            .toggleStyle(.switch)
+                            .fluidSettingsSwitch()
+                            .accessibilityLabel(AppLocalization.text(text.title))
                             .accessibilityIdentifier("agent-access-\(kind.rawValue)")
                     }
                 }
                 .disabled(self.isPrivateProfile)
                 if self.needsLocalAPI {
-                    Divider()
-                    FluidManagementRow(
+                    FluidSettingsRow(
                         title: "Turn on the local API",
-                        detail: "Agents ask this app to transcribe a file through its local API. Turning it on opens the whole local API to every program on this Mac, which can then also read your dictation history and meetings. It is off now."
+                        description: "Agents ask this app to transcribe a file through its local API. Turning it on opens the whole local API to every program on this Mac, which can then also read your dictation history and meetings. It is off now."
                     ) {
                         Button("Turn on") {
                             self.settings.localAPIEnabled = true
                             LocalAPIServer.shared.start()
                         }
+                        .fluidAction()
                         .accessibilityIdentifier("agent-access-local-api")
                     }
                 }
-                Label(AppLocalization.text(self.notice), systemImage: "lock.fill")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             AgentPluginList(model: self.agents)
         }

@@ -12,19 +12,29 @@ final class PichiMeetingPageUITests: XCTestCase {
         @Published var route: MeetingRoute?
     }
 
+    /// The page below the window's toolbar, which holds the page's own actions.
     private struct Page: View {
+        static let toolbarHeight: CGFloat = 44
+
         @ObservedObject var model: RouteModel
         let coordinator: MeetingSessionCoordinator
         let asrService: ASRService
         let history: MeetingHistorySnapshot
         let resuming: MeetingSessionID?
+        let toolbar = FluidPageToolbarStore()
 
         var body: some View {
-            MeetingTranscriptionView(coordinator: self.coordinator, asrService: self.asrService, historySnapshot: self.history,
-                                     requestedRoute: self.$model.route, resumingSummarySessionID: self.resuming,
-                                     onOpenVoiceEngine: {})
-                // Page changes swap screens at once; an off-screen window may never finish a transition.
-                .transaction { $0.disablesAnimations = true; $0.animation = nil }
+            VStack(spacing: 0) {
+                HStack { FluidPageToolbarActions(store: self.toolbar, page: .meetingTranscription) }
+                    .frame(maxWidth: .infinity, minHeight: Self.toolbarHeight, maxHeight: Self.toolbarHeight, alignment: .trailing)
+                MeetingTranscriptionView(coordinator: self.coordinator, asrService: self.asrService, historySnapshot: self.history,
+                                         requestedRoute: self.$model.route, resumingSummarySessionID: self.resuming,
+                                         onOpenVoiceEngine: {}, onOpenSettings: { _ in })
+                    .environment(\.fluidPageToolbarStore, self.toolbar)
+                    .environment(\.fluidPageToolbarPage, .meetingTranscription)
+            }
+            // Page changes swap screens at once; an off-screen window may never finish a transition.
+            .transaction { $0.disablesAnimations = true; $0.animation = nil }
         }
     }
 
@@ -39,7 +49,7 @@ final class PichiMeetingPageUITests: XCTestCase {
 
         var body: some View {
             AppPageHost(page: self.sections.section,
-                        inputs: AppPageInputs(colorScheme: .light, accentColor: .brand, accessibilityEnabled: true, isSettingsPresented: false),
+                        inputs: AppPageInputs(colorScheme: .light, accentColor: .brand, customAccentColorHex: nil, accessibilityEnabled: true, isSettingsPresented: false),
                         prewarmPages: [], canPrewarm: { false }) { section, _ in
                 section == .meetingTranscription ? AnyView(self.page) : AnyView(Text(verbatim: "Another section"))
             }
@@ -178,8 +188,8 @@ final class PichiMeetingPageUITests: XCTestCase {
         await card.settle(timeout: 0.2)
         XCTAssertEqual(try host.rgb(at: NSPoint(x: 6, y: 6)), try card.rgb(at: NSPoint(x: 6, y: 6)), "The meeting has its page's color")
 
-        // Command-[ is the header's Back.
-        XCTAssertTrue(host.keyEquivalent("[", keyCode: 33), "The header handles Command-[")
+        // Command-[ is the page's Back.
+        XCTAssertTrue(host.keyEquivalent("[", keyCode: 33), "The bar above the meeting handles Command-[")
         let back = await host.settle(timeout: 2) { self.isShowingHome(host) && !self.isShowingParagraph("Hello there.", in: host) }
         XCTAssertTrue(back, "Back returns to the list\n\(host.dump())")
 
@@ -191,7 +201,7 @@ final class PichiMeetingPageUITests: XCTestCase {
         XCTAssertTrue(failedNotes, "The failed meeting shows its notes\n\(host.dump())")
         XCTAssertEqual(notes.sessionID, fixture.failed.id)
 
-        // Command-N in a meeting's header opens a new recording's setup, which Back leaves for the list.
+        // Command-N in the toolbar opens a new recording's setup, which Back leaves for the list.
         host.keyEquivalent("n", keyCode: 45)
         let setup = await host.settle(timeout: 2) {
             host.textView(showing: "Follow up", editable: true) == nil && !self.isShowingHome(host)
@@ -214,6 +224,46 @@ final class PichiMeetingPageUITests: XCTestCase {
         await host.settle(timeout: 0.8)
         XCTAssertGreaterThanOrEqual(settledLoads, loads)
         XCTAssertEqual(fixture.loads.count, settledLoads, "A quick return skips the history reload")
+    }
+
+    /// The toolbar holds what the open screen allows. A meeting being finished offers the next recording and keeps
+    /// its settings to itself; a live one offers neither.
+    func testToolbarOffersWhatTheOpenScreenAllows() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let newRecording = AppLocalization.text("New recording"), settings = AppBrand.text("FluidMeet settings")
+        let fixture = try await self.makeFixture()
+        defer { fixture.processing.finish() }
+        let model = RouteModel()
+        let host = self.host(fixture, model: model)
+        defer { host.close() }
+        func toolbar() -> [String] {
+            [newRecording, settings].filter { name in
+                host.centers(ofControlsLabelled: name).contains { $0.y > host.view.bounds.height - Page.toolbarHeight }
+            }
+        }
+
+        let home = await host.settle(timeout: 3) { fixture.history.hasLoaded && toolbar() == [settings] }
+        XCTAssertTrue(home, "The list has its own Start recording: \(toolbar())")
+        model.route = .meeting(fixture.planning.id)
+        let opened = await host.settle(timeout: 2) { toolbar() == [newRecording, settings] }
+        XCTAssertTrue(opened, "A finished meeting offers both: \(toolbar())")
+
+        fixture.processing.isHeld = true
+        let started = try await fixture.coordinator.startRecording(configuration: MeetingCaptureConfiguration(
+            mode: .inRoom, title: "Budget call", microphone: MeetingMicrophoneIdentity(captureDeviceID: "mic-1", displayName: "Mic")))
+        let live = await host.settle(timeout: 3) { AppServices.shared.meetingNotes?.sessionID == started.id && toolbar().isEmpty }
+        XCTAssertTrue(live, "A live recording offers neither: \(toolbar())")
+
+        let stop = Task { try await fixture.coordinator.stopAndTranscribe() }
+        let offered = await self.offersNewRecording(whileProcessing: started, fixture, in: host)
+        XCTAssertTrue(offered, host.dump())
+        let finishing = await host.settle(timeout: 2) { toolbar() == [newRecording] }
+        XCTAssertTrue(finishing, "A meeting being finished offers the next recording: \(toolbar())")
+
+        fixture.processing.finish()
+        _ = try await stop.value
+        let result = await host.settle(timeout: 3) { toolbar() == [newRecording, settings] }
+        XCTAssertTrue(result, "The result offers both again: \(toolbar())")
     }
 
     /// Building the list again took most of the way back, and lost the reader's place in it.
@@ -433,8 +483,10 @@ final class PichiMeetingPageUITests: XCTestCase {
         await host.settle(timeout: 3) { host.correctionField == nil && host.transcript(showing: "Vera asked for the new plan.") != nil }
         XCTAssertEqual(host.transcript(showing: "Vera asked for the new plan.")?.searchedRanges, [], host.dump())
 
-        // Nobody has searched the next recording for these words.
-        XCTAssertTrue(host.keyEquivalent("n", keyCode: 45))
+        // Nobody has searched the next recording for these words. The correction is shown before it is saved, and a new
+        // recording waits for the save.
+        let isOffered = await host.settle(timeout: 3) { host.keyEquivalent("n", keyCode: 45) }
+        XCTAssertTrue(isOffered, host.dump())
         await host.settle(timeout: 2) { self.isShowingSetup(host) }
         fixture.processing.spoken = ["This is the budget."]
         let (_, stop) = try await self.recordAndStop(fixture, title: "Next call")
@@ -619,14 +671,14 @@ final class PichiMeetingPageUITests: XCTestCase {
         XCTAssertEqual(names(), ["Ada", "Grace"])
         let line = host.frameInWindow(second)
         host.click(NSPoint(x: line.minX + 14, y: line.maxY + 20))
-        let presented = await host.presentedSheet()
+        let presented = await host.openedWindow()
         let sheet = try XCTUnwrap(presented, "A click on the name opens the speakers\n\(host.dump())")
         let name = try XCTUnwrap(PichiMeetingUIHost.allDescendants(NSTextField.self, in: sheet.contentView).first { $0.isEditable && $0.stringValue == "Grace" })
         try host.type("Grace Hopper", into: name)
         await host.settle(timeout: 0.2)
         XCTAssertTrue(host.keyEquivalent("\r", keyCode: 36, modifiers: [], in: sheet))
-        await host.settle(timeout: 2) { host.window.attachedSheet == nil && names().contains("Grace Hopper") }
-        XCTAssertNil(host.window.attachedSheet, "The window does not wait for the disk either")
+        await host.settle(timeout: 2) { host.popUp == nil && names().contains("Grace Hopper") }
+        XCTAssertNil(host.popUp, "The window does not wait for the disk either")
         XCTAssertTrue(names().contains("Grace Hopper"), host.dump())
 
         // Ada is the reader. The menu of her name says so.
@@ -1137,7 +1189,8 @@ final class PichiMeetingPageUITests: XCTestCase {
     private func renameRow(titled title: String, to newTitle: String, in host: PichiMeetingUIHost) async throws {
         let width = host.view.bounds.width
         var seen: [String] = []
-        for y in stride(from: CGFloat(20), to: host.view.bounds.height - 200, by: 12) {
+        // Up to the heading of the first day, which stands under the search field.
+        for y in stride(from: CGFloat(20), to: host.view.bounds.height - 100, by: 12) {
             guard let menu = host.contextMenu(at: NSPoint(x: width * 0.3, y: y)), menu.items.count > 3,
                   menu.items[0].isEnabled else { continue }
             menu.performActionForItem(at: 0)
@@ -1431,7 +1484,7 @@ final class PichiMeetingPageUITests: XCTestCase {
         try host.type("Plan", into: search)
         await host.settle(timeout: 0.5)
         var menu: NSMenu?
-        for y in stride(from: CGFloat(20), to: host.view.bounds.height - 200, by: 12) where menu == nil {
+        for y in stride(from: CGFloat(20), to: host.view.bounds.height - 100, by: 12) where menu == nil {
             menu = host.contextMenu(at: NSPoint(x: host.view.bounds.width * 0.3, y: y)).flatMap { $0.items.count > 3 ? $0 : nil }
         }
         let rowMenu = try XCTUnwrap(menu, "The row found by the search has its menu\n\(host.dump())")
