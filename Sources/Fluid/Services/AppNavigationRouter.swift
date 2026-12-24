@@ -1,8 +1,13 @@
 import Foundation
 
 enum AppNavigationDestination {
-    case aiEnhancements
+    case speechModel
+    case cleanupModel
+    case previewCleanupModel(String)
+    case cloudProviders
+    case cleanupStyles
     case history
+    case yearReview(YearReviewRequest)
     case dictationShortcuts
     case meetingTranscription
     /// The meeting list, or the meeting the coordinator holds, instead of one opened from the list earlier.

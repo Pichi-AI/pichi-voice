@@ -234,18 +234,32 @@ final class AnalyticsCrashReportTests: XCTestCase {
         XCTAssertNil(try XCTUnwrap(request.httpBody).range(of: Data("secret-identity".utf8)))
     }
 
-    func testDetailedOptOutKeepsQueuedCrashesAndTheirIdentity() throws {
-        let database = try self.makeDatabase()
-        let date = Date(timeIntervalSince1970: 1_735_689_600)
+    func testDetailedOptOutKeepsQueuedCrashesAndTheirIdentity() async throws {
+        let reports = try AnalyticsTestReports()
+        let daily = try reports.context(.daily)
+        let crash = self.report(identity: "first")
 
-        try database.recordCrash(self.report(identity: "first"), at: date)
-        try database.recordOnboardingStarted(origin: .firstRun, at: date)
-        try database.purgeDetailedAnalytics()
-        try database.recordCrash(self.report(identity: "first"), at: date.addingTimeInterval(60))
+        let stored = try await reports.core(.daily).recordCrash(crash, context: daily)
+        try await reports.core(.detailed).recordOnboardingStarted(origin: .firstRun, context: reports.context(.detailed))
+        try await reports.setEnabled(false, for: .detailed)
+        let storedAgain = try await reports.core(.daily).recordCrash(crash, context: daily)
 
-        let names = try self.events(in: database).map(\.name)
-        XCTAssertEqual(names.filter { $0 == AnalyticsEvent.appCrashed.rawValue }.count, 1)
-        XCTAssertFalse(names.contains(AnalyticsEvent.onboardingStarted.rawValue))
+        XCTAssertTrue(stored)
+        XCTAssertTrue(storedAgain, "A crash that is already queued counts as stored")
+        XCTAssertEqual(try reports.queued(.daily), [AnalyticsEvent.appCrashed.rawValue])
+        XCTAssertEqual(try reports.queued(.detailed), [])
+    }
+
+    func testDailyOptOutRemovesQueuedCrashesAndStopsNewOnes() async throws {
+        let reports = try AnalyticsTestReports()
+        let daily = try reports.context(.daily)
+        _ = try await reports.core(.daily).recordCrash(self.report(identity: "first"), context: daily)
+
+        try await reports.setEnabled(false, for: .daily)
+        let stored = try await reports.core(.daily).recordCrash(self.report(identity: "second"), context: daily)
+
+        XCTAssertFalse(stored)
+        XCTAssertEqual(try reports.queued(.daily), [])
     }
 
     private func identity(_ json: String) -> String {
@@ -270,7 +284,7 @@ final class AnalyticsCrashReportTests: XCTestCase {
             url: self.temporaryDirectory.appendingPathComponent("analytics.sqlite3"),
             distinctID: "test-install-id",
             appVersion: "test",
-            systemConfiguration: AnalyticsSystemConfiguration(ramGB: 24, chip: "Apple M3 Pro", osVersion: "macOS 15.6.1"),
+            osVersion: "macOS 15.6.1",
             calendar: calendar
         )
     }

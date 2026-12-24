@@ -4,8 +4,8 @@ import CoreMedia
 import Foundation
 import XCTest
 
-/// Rejected, implausible and drifting packets on a capture source clock. Moved from
-/// MeetingTimelineDriftProbeTests.swift, a parent file; the helpers below are local copies of its private ones.
+/// Rejected, implausible and drifting packets on a capture source clock. The helpers below are local copies of the
+/// private ones of MeetingRecordingClockCoreTests.
 final class MeetingCaptureSourceClockRejectionTests: XCTestCase {
     func testThreePercentIntervalDeviationStartsADiscontinuityInsteadOfFailing() throws {
         let clock = try MeetingRecordingClock(timebase: .init(startedHostTime: 0,

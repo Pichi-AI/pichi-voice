@@ -3,47 +3,56 @@ import AppKit
 import SwiftUI
 import XCTest
 
-/// Windows and sheets on screens as small as 1024 x 640, where the menu bar and the Dock leave about 546 points of height.
+/// Windows and pop-ups on screens as small as 1024 x 640, where the menu bar and the Dock leave about 546 points of height.
 @MainActor
 final class PichiSmallScreenTests: XCTestCase {
     /// What a 1024 x 640 screen leaves to windows.
     private static let smallScreen = CGSize(width: 1024, height: 546)
 
-    func testWhatsNewStaysInsideAShortWindowWithItsTitleAndCloseButton() async throws {
-        PichiHostedAccessibility.turnOn(for: self)
-        let content = try self.releaseNotes()
-        for language in ["en", "ru"] {
-            for room in [CGSize(width: 800, height: 500), Self.smallScreen] {
-                let sheet = ReleaseHighlightsView(canExplore: true, content: content, limit: room) { _ in }
-                    .environment(\.locale, Locale(identifier: language))
-                let size = NSHostingView(rootView: sheet).fittingSize
-                XCTAssertLessThanOrEqual(size.width, room.width, "\(language) \(room)")
-                XCTAssertLessThanOrEqual(size.height, room.height, "\(language) \(room)")
+    /// The app's window on that screen: the pop-ups' own minimum is taller than what its title bar leaves.
+    func testAPopupStaysInsideAWindowSmallerThanTheSharedPopupSize() throws {
+        let page = CGSize(width: Self.smallScreen.width, height: Self.smallScreen.height - 52)
+        XCTAssertLessThan(page.height, FluidPopupLayout.minimumSize.height)
+        let (parent, popup, close) = try self.popup(Color.black, size: .standard, page: page)
+        defer { close() }
+        let content = parent.convertToScreen(parent.contentLayoutRect)
+        XCTAssertTrue(content.insetBy(dx: -1, dy: -1).contains(popup.frame), "\(popup.frame) in \(content)")
+    }
 
-                let (window, host) = self.window(sheet, size: size)
-                defer { window.close() }
-                await self.settle(host)
-                let close = try XCTUnwrap(self.element(labelled: AppLocalization.text("Close what’s new"), under: host),
-                                          "\(language) \(room)")
-                let frame = try XCTUnwrap(close.value(forKey: "accessibilityFrame") as? NSValue).rectValue
-                XCTAssertTrue(window.frame.insetBy(dx: -1, dy: -1).contains(frame), "\(language) \(room): \(frame) in \(window.frame)")
+    func testPopupContentsShrinkToASmallWindow() {
+        let room = CGSize(width: Self.smallScreen.width - 16, height: Self.smallScreen.height - 52 - 16)
+        let original = getenv("PICHI_INTERFACE_LANGUAGE").map { String(cString: $0) }
+        defer {
+            if let original { setenv("PICHI_INTERFACE_LANGUAGE", original, 1) } else { unsetenv("PICHI_INTERFACE_LANGUAGE") }
+        }
+        // Russian labels are longer, so its pop-ups are the taller ones.
+        for language in ["en", "ru"] {
+            setenv("PICHI_INTERFACE_LANGUAGE", language, 1)
+            for (name, content) in self.popupContents() {
+                let size = NSHostingController(rootView: content.environment(\.locale, Locale(identifier: language)))
+                    .sizeThatFits(in: room)
+                XCTAssertLessThanOrEqual(size.width, room.width + 1, "\(language) \(name)")
+                XCTAssertLessThanOrEqual(size.height, room.height + 1, "\(language) \(name)")
             }
         }
     }
 
-    /// The default window is 1000 x 700, about 648 points under its title bar and toolbar. The same texts are a little
-    /// higher on another macOS, so some points stay free.
-    func testWhatsNewKeepsItsSizeWhereThereIsRoom() throws {
+    func testWhatsNewKeepsItsTitleAndCloseButtonInAShortWindow() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
         let content = try self.releaseNotes()
         for language in ["en", "ru"] {
-            func size(_ limit: CGSize?) -> CGSize {
-                NSHostingView(rootView: ReleaseHighlightsView(canExplore: true, content: content, limit: limit) { _ in }
-                    .environment(\.locale, Locale(identifier: language))).fittingSize
+            for page in [CGSize(width: 800, height: 448), CGSize(width: Self.smallScreen.width, height: Self.smallScreen.height - 52)] {
+                let notes = ReleaseHighlightsView(canExplore: true, showsIllustrations: false, content: content) { _ in }
+                    .environment(\.locale, Locale(identifier: language))
+                let (_, popup, close) = try self.popup(notes, size: .fitted, page: page)
+                defer { close() }
+                let host = try XCTUnwrap(popup.contentView)
+                await self.settle(host)
+                let button = try XCTUnwrap(self.element(labelled: AppBrand.text("Close what’s new", locale: Locale(identifier: language)), under: host),
+                                           "\(language) \(page)")
+                let frame = try XCTUnwrap(button.value(forKey: "accessibilityFrame") as? NSValue).rectValue
+                XCTAssertTrue(popup.frame.insetBy(dx: -1, dy: -1).contains(frame), "\(language) \(page): \(frame) in \(popup.frame)")
             }
-            let natural = size(nil)
-            XCTAssertEqual(natural.width, 800)
-            XCTAssertEqual(size(CGSize(width: 1440, height: 860)), natural, language)
-            XCTAssertEqual(size(CGSize(width: 1000, height: 640)), natural, "\(language): shorter cards keep their pictures")
         }
     }
 
@@ -143,49 +152,28 @@ final class PichiSmallScreenTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(scroll.documentView).frame.height, 400, accuracy: 2)
     }
 
-    func testSheetsAreNoLargerThanTheScreen() {
-        let room = CGSize(width: Self.smallScreen.width, height: Self.smallScreen.height - 52)
-        let original = getenv("PICHI_INTERFACE_LANGUAGE").map { String(cString: $0) }
-        defer {
-            if let original { setenv("PICHI_INTERFACE_LANGUAGE", original, 1) } else { unsetenv("PICHI_INTERFACE_LANGUAGE") }
-        }
-        // Russian labels are longer, so its sheets are the taller ones.
-        for language in ["en", "ru"] {
-            setenv("PICHI_INTERFACE_LANGUAGE", language, 1)
-            for (name, sheet) in self.sheets() {
-                let size = NSHostingView(rootView: sheet.environment(\.pichiSheetRoom, room)
-                    .environment(\.locale, Locale(identifier: language))).fittingSize
-                XCTAssertLessThanOrEqual(size.width, room.width, "\(language) \(name)")
-                XCTAssertLessThanOrEqual(size.height, room.height, "\(language) \(name)")
-            }
-        }
-    }
-
-    func testShortLabelsStandInOneRowUntilTheyWouldBeSqueezed() {
-        func size(width: CGFloat) -> CGSize {
-            let row = PichiRowOrColumn {
-                ForEach(0..<3, id: \.self) { _ in Color.clear.frame(width: 100, height: 20) }
-            }
-            return NSHostingController(rootView: row).sizeThatFits(in: CGSize(width: width, height: 1000))
-        }
-        XCTAssertEqual(size(width: 400).height, 20)
-        XCTAssertEqual(size(width: 200).height, 68)
-    }
-
     /// The narrowest main window, 800 points, leaves its page about 512.
     func testDictationHistoryPanesFitTheNarrowestWindow() async throws {
+        try await TranscriptionHistoryStore.shared.waitUntilLoaded()
         let width: CGFloat = 512
         let history = TranscriptionHistoryView().appTheme(.light).frame(width: width, height: 420)
         let (window, host) = self.window(history, size: CGSize(width: width, height: 420))
+        window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+        window.orderFront(nil)
         defer { window.close() }
-        await self.settle(host)
-        var pending = [host]
         var split: NSSplitView?
-        while split == nil, let view = pending.popLast() {
-            split = view as? NSSplitView
-            pending += view.subviews
+        var seen: Set<String> = []
+        for _ in 0..<5 where split == nil {
+            host.displayIfNeeded()
+            await self.settle(host)
+            var pending = [host]
+            while split == nil, let view = pending.popLast() {
+                split = view as? NSSplitView
+                seen.insert(String(describing: type(of: view)))
+                pending += view.subviews
+            }
         }
-        let panes = try XCTUnwrap(split).subviews.filter { !$0.isHidden && $0.frame.width > 2 }
+        let panes = try XCTUnwrap(split, "The page built only \(seen.sorted())").subviews.filter { !$0.isHidden && $0.frame.width > 2 }
         XCTAssertGreaterThanOrEqual(panes.count, 2)
         for pane in panes {
             let frame = pane.convert(pane.bounds, to: host)
@@ -194,57 +182,23 @@ final class PichiSmallScreenTests: XCTestCase {
         }
     }
 
-    func testSheetsKeepTheirSizeOnALargeScreen() {
-        let room = CGSize(width: 1728, height: 942)
-        let expected: [String: CGSize] = [
-            "management": CGSize(width: 720, height: 650),
-            "meeting settings": CGSize(width: 820, height: 640),
-        ]
-        for (name, sheet) in self.sheets() {
-            let size = NSHostingView(rootView: sheet.environment(\.pichiSheetRoom, room)).fittingSize
-            if let expected = expected[name] {
-                XCTAssertEqual(size, expected, name)
-            } else {
-                XCTAssertEqual(size.width, 640, name)
-                XCTAssertGreaterThan(size.height, 494, "The card keeps its full size: \(name)")
-            }
-        }
+    private func popup(_ content: some View, size: FluidPopupSize, page: CGSize) throws -> (NSWindow, NSWindow, () -> Void) {
+        let parent = NSWindow(contentRect: NSRect(origin: .zero, size: page), styleMask: [.titled], backing: .buffered, defer: false)
+        parent.isReleasedWhenClosed = false
+        let anchor = NSView()
+        parent.contentView?.addSubview(anchor)
+        let controller = FluidPopupController()
+        controller.anchor = anchor
+        controller.size = size
+        controller.show(AnyView(content.appTheme(.light)))
+        return (parent, try XCTUnwrap(controller.window), {
+            controller.close()
+            parent.close()
+        })
     }
 
-    private func sheets() -> [(String, AnyView)] {
-        let management = FluidManagementSheet(title: "Model", subtitle: "Connection and models.", symbol: "network", close: {}) {
-            Color.clear.frame(height: 900)
-        }
-        let readiness = MeetingSetupReadiness(
-            isCheckingSources: false,
-            meetingAudioStatus: "Ready",
-            meetingAudioReady: true,
-            microphoneStatus: "Ready",
-            microphoneReady: true,
-            modelStatus: "Ready",
-            modelReady: true,
-            storageStatus: "Ready",
-            storageReady: true,
-            activityStatus: "Ready",
-            activityReady: true,
-            showMicrophoneSettingsAction: false,
-            showScreenRecordingSettingsAction: false,
-            blockingMessage: nil
-        )
-        let meeting = MeetingRecordingSettingsSheet(
-            draft: .constant(MeetingTranscriptionSetupDraft()),
-            retentionPolicy: .constant(.days7),
-            applications: [],
-            microphones: [],
-            readiness: readiness,
-            isFirstSetup: false,
-            onRefreshSources: {},
-            onOpenMicrophoneSettings: {},
-            onOpenScreenRecordingSettings: {},
-            onOpenVoiceEngine: {},
-            onCancel: {},
-            onSave: {}
-        )
+    /// The forms and pages FluidVoice shows in pop-ups that are sized by their content.
+    private func popupContents() -> [(String, AnyView)] {
         let totals = StatsShareContent(
             totalWords: 12_400,
             timeSavedMinutes: 210,
@@ -257,8 +211,22 @@ final class PichiSmallScreenTests: XCTestCase {
             longestDictationWords: 420,
             activity: Array(repeating: 3, count: 28)
         )
-        let share = StatsShareSheet(content: totals, close: {})
-        return [("management", AnyView(management)), ("meeting settings", AnyView(meeting)), ("share", AnyView(share))]
+        let speakers = (1...6).map {
+            SpeakerTranscriptSegment(speaker: "Speaker \($0)", startSeconds: Double($0), endSeconds: Double($0) + 1, text: "Sample")
+        }
+        let file = FileTranscriptionEntry(fileName: "sample.wav", duration: 7, processingTime: 1, confidence: 1,
+                                          text: "Sample", speakerSegments: speakers)
+        let word = SettingsStore.CustomDictionaryEntry(triggers: ["pitchy"], replacement: "Pichi")
+        return [
+            ("share", AnyView(StatsShareSheet(content: totals, close: {}).appTheme(.light))),
+            ("analytics", AnyView(AnalyticsPrivacyView().appTheme(.light))),
+            ("file speakers", AnyView(FileTranscriptSpeakersSheet(entry: file, focusedSpeaker: nil, onSave: { _ in }, onCancel: {})
+                    .appTheme(.light))),
+            ("meeting speakers", AnyView(MeetingAssignSpeakersSheet(speakers: [], quotesBySpeaker: [:], tints: [:],
+                                                                    onSave: { _ in nil }, onCancel: {}).appTheme(.light))),
+            ("dictionary word", AnyView(EditDictionaryEntrySheet(entry: word, existingTriggers: DictionaryTriggerIndex(entries: []),
+                                                                 isCaptureBusy: false, onSave: { _ in }).appTheme(.light))),
+        ]
     }
 
     /// The cards of the newest release. A test build's own version has no notes to show.

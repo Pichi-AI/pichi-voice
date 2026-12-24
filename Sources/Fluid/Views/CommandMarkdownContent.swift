@@ -292,7 +292,7 @@ struct CommandMarkdownContent: View {
         case let .table(headers, rows):
             self.table(headers: headers, rows: rows)
         case .divider:
-            Divider().padding(.vertical, 4)
+            FluidHairline().padding(.vertical, 4)
         }
     }
 
@@ -340,11 +340,11 @@ struct CommandCodeBlock: View {
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
                 Spacer()
-                CommandCopyButton(text: self.code, label: "Copy code")
+                FluidCopyButton(help: "Copy code") { ClipboardService.copyToClipboard(self.code) }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 5)
-            Divider()
+            FluidHairline()
             FluidScrollView([.horizontal, .vertical]) {
                 Text(verbatim: self.code)
                     .font(.fluidSystem(size: 12, design: .monospaced))
@@ -360,33 +360,5 @@ struct CommandCodeBlock: View {
         .background(self.theme.palette.cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay { RoundedRectangle(cornerRadius: 10).stroke(self.theme.palette.cardBorder.opacity(0.6), lineWidth: 1) }
-    }
-}
-
-struct CommandCopyButton: View {
-    let text: String
-    /// A trusted interface key. The copied payload remains verbatim user content.
-    let label: String
-    @Environment(\.theme) private var theme
-    @Environment(\.locale) private var interfaceLocale
-    @State private var copied = false
-
-    var body: some View {
-        let localizedLabel = AppLocalization.text(self.copied ? "Copied" : self.label, locale: self.interfaceLocale)
-        Button {
-            self.copied = ClipboardService.copyToClipboard(self.text)
-        } label: {
-            Image(systemName: self.copied ? "checkmark" : "doc.on.doc")
-                .font(.fluidSystem(size: 11))
-                .foregroundStyle(self.theme.palette.secondaryText)
-        }
-        .fluidGlassAction(circular: true)
-        .help(localizedLabel)
-        .accessibilityLabel(localizedLabel)
-        .task(id: self.copied) {
-            guard self.copied else { return }
-            do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
-            self.copied = false
-        }
     }
 }

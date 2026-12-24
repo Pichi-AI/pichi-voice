@@ -90,7 +90,7 @@ private struct SingleCopyFixture: View {
     @ObservedObject var state: FixtureState
     let scheme: ColorScheme
     var body: some View {
-        CommandCopyButton(text: "Copy response Ёжик", label: "Copy message")
+        FluidCopyButton(help: "Copy message") { ClipboardService.copyToClipboard("Copy response Ёжик") }
             .environment(\.locale, self.state.locale)
             .environment(\.theme, self.scheme == .light ? AppTheme.light : AppTheme.dark)
             .frame(width: 120, height: 80)

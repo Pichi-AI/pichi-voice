@@ -27,6 +27,8 @@ struct DictionaryWordTrainingRequest: Identifiable {
 
 extension Notification.Name {
     static let openDictionaryWordTraining = Notification.Name("OpenDictionaryWordTraining")
+    /// Opens the dictionary at one entry; the object is the entry's id.
+    static let openCustomDictionaryFromVoiceEngine = Notification.Name("OpenCustomDictionaryFromVoiceEngine")
 }
 
 /// Selection is tied to the complete displayed snapshot and exact UTF-16 range.

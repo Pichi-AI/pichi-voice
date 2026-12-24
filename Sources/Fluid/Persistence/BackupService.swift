@@ -19,6 +19,11 @@ struct SettingsBackupPayload: Codable, Equatable {
     let selectedSpeechModel: SettingsStore.SpeechModel
     let selectedWhisperLanguageCode: String?
     let selectedCohereLanguage: SettingsStore.CohereLanguage
+    var selectedCohereV2Language: SettingsStore.CohereV2Language? = nil
+    /// A missing list means automatic only when marked. Older backups omitted both fields.
+    var cohereV2FastModeAutomatic: Bool? = nil
+    // swiftlint:disable:next discouraged_optional_collection
+    var cohereV2FastModeModelIDs: [String]? = nil
     let selectedNemotronLanguage: SettingsStore.NemotronLanguage?
     let selectedAppleSpeechLocaleIdentifier: String?
     /// Stable final-meeting backend ID. Optional so backups from before backend selection decode.
@@ -66,6 +71,7 @@ struct SettingsBackupPayload: Codable, Equatable {
     let betaReleasesEnabled: Bool
     let enableDebugLogs: Bool
     let shareAnonymousAnalytics: Bool
+    var shareDailyUsage: Bool? = nil
     let pressAndHoldMode: Bool
     let hotkeyMode: HotkeyActivationMode?
     var holdSpaceToMute: Bool? = nil
@@ -184,6 +190,9 @@ struct AppBackupDocument: Codable, Equatable {
     // Absent in older backups; restoring one of those keeps the current file transcripts.
     // swiftlint:disable:next discouraged_optional_collection
     var fileTranscriptionHistory: [FileTranscriptionEntry]? = nil
+    // Absent in backups from before cleanup modes; restoring one of those keeps the current modes.
+    // swiftlint:disable:next discouraged_optional_collection
+    var cleanupModes: [CleanupMode]? = nil
 
     /// A copy, so every other field, including ones added later, passes through unchanged.
     nonisolated func redactingProviderCredentials() -> Self {
@@ -249,7 +258,8 @@ final class BackupService {
             appPromptBindings: settingsStore.appPromptBindings,
             transcriptionHistory: historyStore.makeBackupPayload(),
             pronunciationProfiles: pronunciationProfiles,
-            fileTranscriptionHistory: fileHistoryStore.makeBackupPayload()
+            fileTranscriptionHistory: fileHistoryStore.makeBackupPayload(),
+            cleanupModes: SettingsStore.shared.cleanupModes
         )
     }
 
@@ -307,6 +317,7 @@ final class BackupService {
         if let enabled = document.settings.dictionaryCorrectionArchiveEnabled {
             settings.dictionaryCorrectionArchiveEnabled = enabled
         }
+        if let cleanupModes = document.cleanupModes { SettingsStore.shared.cleanupModes = cleanupModes }
         // Commit settings, History and synchronous observers together before
         // yielding to another actor, keeping the settings/History snapshot consistent.
         TranscriptionHistoryStore.shared.restore(from: document.transcriptionHistory)

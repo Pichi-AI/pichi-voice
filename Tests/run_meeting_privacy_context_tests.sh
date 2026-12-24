@@ -89,6 +89,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor \
     -module-cache-path "$task_test_dir/module-cache" "${task_link_args[@]}" \
     Sources/Fluid/Localization/AppLocalization.swift \
     Sources/Fluid/Services/Meeting/MeetingModels.swift \
+    Sources/Fluid/Services/Meeting/MeetingTitleGeneration.swift \
     Sources/Fluid/Services/Meeting/Calendar/MeetingCalendarModels.swift \
     Sources/Fluid/Services/Meeting/Calendar/MeetingCallLink.swift \
     Sources/Fluid/Services/Meeting/MeetingSpeakerPresentation.swift \

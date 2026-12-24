@@ -36,7 +36,7 @@ struct MeetingSegmentAudioPlayer: View {
                             }
                             .frame(width: 16, height: 16)
                         }
-                        .fluidGlassAction(circular: true)
+                        .fluidAction(size: .icon, quiet: true)
                         .disabled(self.isLoading)
                         .accessibilityLabel(self.progress.isPlaying ? AppLocalization.text("Pause audio chunk") : AppLocalization.text("Play audio chunk"))
                         self.action("Forward 5 seconds", symbol: "goforward.5") { self.playback.skip(by: 5) }
@@ -45,8 +45,8 @@ struct MeetingSegmentAudioPlayer: View {
                 Spacer(minLength: self.theme.metrics.spacing.sm)
                 Text(self.isLoading ? AppLocalization.text("Loading…") : "\(Self.time(self.isScrubbing ? self.scrubPosition : self.progress.elapsed)) / \(Self.time(self.progress.duration))")
                     .font(self.theme.typography.codeCaption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .monospacedDigit()
+                    .foregroundStyle(self.theme.look.secondaryText)
+                    .fluidMonospacedDigit()
                     .fixedSize()
                     .accessibilityLabel(AppLocalization.text("Playback time"))
             }
@@ -71,7 +71,7 @@ struct MeetingSegmentAudioPlayer: View {
                     }
                 }
             )
-            .tint(self.theme.palette.accent)
+            .fluidSlider()
             .disabled(self.isLoading || self.progress.duration <= 0)
             .accessibilityLabel("Audio chunk position")
             .accessibilityValue(Self.time(self.isScrubbing ? self.scrubPosition : self.progress.elapsed))
@@ -82,7 +82,7 @@ struct MeetingSegmentAudioPlayer: View {
 
     private func action(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol) }
-            .fluidGlassAction(circular: true)
+            .fluidAction(size: .icon, quiet: true)
             .disabled(self.isLoading)
             .help(AppLocalization.text(title))
             .accessibilityLabel(AppLocalization.text(title))

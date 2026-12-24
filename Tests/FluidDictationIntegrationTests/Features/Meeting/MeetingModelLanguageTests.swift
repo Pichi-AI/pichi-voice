@@ -46,25 +46,25 @@ final class MeetingModelLanguageTests: XCTestCase {
     func testSettingsListTheModelsOwnLanguagesWithAutomaticDetectionFirst() {
         let locale = Locale(identifier: "en")
         for (model, _) in self.registered {
-            let options = MeetingRecordingSettingsSheet.languageOptions(modelID: model.rawValue, locale: locale)
+            let options = MeetingRecordingSettings.languageOptions(modelID: model.rawValue, locale: locale)
             XCTAssertEqual(Set(options.map(\.code)), Factory.registeredLanguageCodes(for: model.rawValue), "\(model)")
             XCTAssertEqual(options.count, Set(options.map(\.code)).count, "\(model)")
             XCTAssertFalse(options.contains { $0.name.isEmpty }, "\(model)")
             if options.contains(where: { $0.code == "auto" }) { XCTAssertEqual(options.first?.code, "auto", "\(model)") }
         }
-        XCTAssertEqual(MeetingRecordingSettingsSheet.languageOptions(modelID: Model.gigaam.rawValue, locale: locale).map(\.name), ["Russian"])
-        XCTAssertEqual(MeetingRecordingSettingsSheet.languageName("ru", locale: Locale(identifier: "ru")), "Русский")
+        XCTAssertEqual(MeetingRecordingSettings.languageOptions(modelID: Model.gigaam.rawValue, locale: locale).map(\.name), ["Russian"])
+        XCTAssertEqual(MeetingRecordingSettings.languageName("ru", locale: Locale(identifier: "ru")), "Русский")
     }
 
     func testSettingsNameTheModelMeetingsUse() {
         let locale = Locale(identifier: "en")
-        let same = MeetingRecordingSettingsSheet.languageDetail(selected: .gigaam, meeting: .gigaam, locale: locale)
+        let same = MeetingRecordingSettings.languageDetail(selected: .gigaam, meeting: .gigaam, locale: locale)
         XCTAssertTrue(same.contains(Model.gigaam.displayName))
         XCTAssertFalse(same.contains("no meeting mode"))
-        let substituted = MeetingRecordingSettingsSheet.languageDetail(selected: .whisperBase, meeting: .parakeetTDT, locale: locale)
+        let substituted = MeetingRecordingSettings.languageDetail(selected: .whisperBase, meeting: .parakeetTDT, locale: locale)
         XCTAssertTrue(substituted.contains(Model.whisperBase.displayName))
         XCTAssertTrue(substituted.contains(Model.parakeetTDT.displayName))
-        XCTAssertTrue(MeetingRecordingSettingsSheet.languageDetail(selected: .whisperBase, meeting: .whisperBase, locale: locale)
+        XCTAssertTrue(MeetingRecordingSettings.languageDetail(selected: .whisperBase, meeting: .whisperBase, locale: locale)
             .contains("Intel"))
     }
 
@@ -303,13 +303,23 @@ final class MeetingModelLanguageTests: XCTestCase {
 
     // MARK: - The settings sheet
 
-    private final class SheetProbe {
-        var draft = MeetingTranscriptionSetupDraft()
+    private final class SheetProbe: ObservableObject {
+        @Published var draft = MeetingTranscriptionSetupDraft()
         var saves = 0
     }
 
-    /// Hosts the sheet in a window that is never shown and presses Return, its Save shortcut.
-    private func openSheetAndPressSave(model: Model, language: String) async throws -> SheetProbe {
+    /// Draws the settings again when the draft changes, as the page that owns the draft does.
+    private struct SettingsOwner: View {
+        @ObservedObject var probe: SheetProbe
+        let settings: (Binding<MeetingTranscriptionSetupDraft>) -> MeetingRecordingSettings
+
+        var body: some View { self.settings(self.$probe.draft) }
+    }
+
+    /// Hosts the settings in a window. `onCancel` is the page's own part of Cancel: it puts the saved draft back.
+    private func openSettings(model: Model, language: String, isFirstSetup: Bool,
+                              onCancel: @escaping (SheetProbe) -> Void = { _ in }) async throws -> (probe: SheetProbe, window: NSWindow)
+    {
         let settings = SettingsStore.shared
         let defaults = UserDefaults.standard
         let key = SettingsStore.Keys.selectedSpeechModel
@@ -323,21 +333,23 @@ final class MeetingModelLanguageTests: XCTestCase {
         probe.draft.mode = .inRoom
         let microphone = MeetingMicrophoneOption(identity: .init(captureDeviceID: "mic-1", displayName: "Mic"))
         probe.draft.selectedMicrophoneID = microphone.id
-        let view = MeetingRecordingSettingsSheet(
-            draft: Binding(get: { probe.draft }, set: { probe.draft = $0 }),
-            retentionPolicy: .constant(settings.meetingAudioRetentionPolicy),
-            applications: [],
-            microphones: [microphone],
-            readiness: .checking,
-            isFirstSetup: false,
-            onRefreshSources: {},
-            onOpenMicrophoneSettings: {},
-            onOpenScreenRecordingSettings: {},
-            onOpenVoiceEngine: {},
-            onCancel: {},
-            onSave: { probe.saves += 1 }
-        )
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 720), styleMask: [.titled],
+        let view = SettingsOwner(probe: probe) { draft in
+            MeetingRecordingSettings(
+                draft: draft,
+                retentionPolicy: .constant(settings.meetingAudioRetentionPolicy),
+                applications: [],
+                microphones: [microphone],
+                readiness: .checking,
+                isFirstSetup: isFirstSetup,
+                onRefreshSources: {},
+                onOpenMicrophoneSettings: {},
+                onOpenScreenRecordingSettings: {},
+                onOpenVoiceEngine: {},
+                onCancel: { onCancel(probe) },
+                onSave: { probe.saves += 1; return true }
+            )
+        }
+        let window = NSWindow(contentRect: NSRect(x: -10_000, y: -10_000, width: 820, height: 2400), styleMask: [.titled],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: view.appTheme(.adaptive(accent: FluidBrandColors.blue, colorScheme: .light)))
@@ -349,6 +361,12 @@ final class MeetingModelLanguageTests: XCTestCase {
             window.contentView?.layoutSubtreeIfNeeded()
             try await Task.sleep(nanoseconds: 10_000_000)
         }
+        return (probe, window)
+    }
+
+    /// Presses Return, the shortcut of Save. The page offers Save only for edits or a first setup.
+    private func openSheetAndPressSave(model: Model, language: String) async throws -> SheetProbe {
+        let (probe, window) = try await self.openSettings(model: model, language: language, isFirstSetup: true)
         let returnKey = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
             windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
             isARepeat: false, keyCode: 36))
@@ -371,6 +389,39 @@ final class MeetingModelLanguageTests: XCTestCase {
         let probe = try await self.openSheetAndPressSave(model: .gigaam, language: "de")
         XCTAssertEqual(probe.draft.languageCode, "ru")
         XCTAssertEqual(probe.saves, 1)
+    }
+
+    /// The draft that Cancel puts back can come from another model, so its language is checked like any other.
+    func testCancelReturnsToALanguageTheModelKnows() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let (probe, window) = try await self.openSettings(model: .gigaam, language: "ru", isFirstSetup: false) { probe in
+            probe.draft.languageCode = "de"
+        }
+        window.orderFrontRegardless()
+        let root = try XCTUnwrap(window.contentView)
+        func cancelButton(isShown: Bool) async throws -> NSObject? {
+            let deadline = Date().addingTimeInterval(3)
+            var button: NSObject?
+            repeat {
+                root.layoutSubtreeIfNeeded()
+                button = AccessibilityTree.elements(labelled: AppLocalization.text("Cancel"), under: root).first
+                if (button != nil) == isShown { break }
+                try await Task.sleep(for: .milliseconds(20))
+            } while Date() < deadline
+            return button
+        }
+
+        let toggle = try XCTUnwrap(AccessibilityTree.element("meeting.settings.follow-call-microphone", under: root))
+        let untouched = try await cancelButton(isShown: false)
+        XCTAssertNil(untouched, "Nothing is edited yet")
+        AccessibilityTree.press(toggle)
+        let button = try await cancelButton(isShown: true)
+        AccessibilityTree.press(try XCTUnwrap(button, "An edit brings Cancel"))
+
+        XCTAssertEqual(probe.draft.languageCode, "ru")
+        let afterCancel = try await cancelButton(isShown: false)
+        XCTAssertNil(afterCancel, "The corrected language is not an edit of the user's")
+        XCTAssertEqual(probe.saves, 0)
     }
 
     // MARK: - Fixtures

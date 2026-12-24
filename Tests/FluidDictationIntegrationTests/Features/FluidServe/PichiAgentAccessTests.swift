@@ -91,6 +91,43 @@ final class PichiAgentAccessTests: XCTestCase {
         XCTAssertTrue(AccessibilityTree.texts(under: page).contains(AppLocalization.text("Recordings of an account profile are never open to agents.")))
     }
 
+    /// Every switch says its own name: the three kinds first, then the agents that are on this Mac.
+    func testEachSwitchOnThePageHasAName() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let fixture = try AgentPluginFixture(self, agents: [.claudeCode, .codex])
+        let agents = AgentPluginListModel(installer: { fixture.installer }, probe: { _ in .answers })
+        let names = PichiAgentRecordKind.allCases.map { AppLocalization.text(AgentAccessSettings.text(for: $0).title) }
+            + [AgentPluginHost.claudeCode, .codex].map(AgentPluginList.title)
+        self.settings.setOpenToAgents(.meeting, true)
+        for (theme, look) in [(AppTheme.light, "light"), (.dark, "dark")] {
+            let page = self.host(AgentAccessSettings(settings: self.settings, agents: agents, isPrivateProfile: false)
+                .environment(\.locale, AppLocalization.locale).environment(\.colorScheme, look == "dark" ? .dark : .light), theme: theme)
+            await self.settle(page) { AccessibilityTree.switches(under: page).count == names.count }
+            if look == "light" {
+                agents.connect(.claudeCode)
+                try fixture.refuse("codex", "plugin add")
+                agents.connect(.codex)
+                await agents.settle()
+            }
+            await self.settle(page) { AccessibilityTree.switches(under: page).count == names.count }
+            XCTAssertEqual(AccessibilityTree.switches(under: page).map { ($0 as AnyObject).accessibilityLabel?() ?? "" }, names)
+            XCTAssertEqual(AccessibilityTree.switches(under: page).map(AccessibilityTree.isOn), [true, false, false, true, false])
+            try self.keepPicture(of: page, named: "agents-\(look)")
+        }
+    }
+
+    private func keepPicture(of view: NSView, named name: String) throws {
+        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let picture = XCTAttachment(
+            data: try XCTUnwrap(bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.8])),
+            uniformTypeIdentifier: "public.jpeg"
+        )
+        picture.name = name
+        picture.lifetime = .keepAlways
+        self.add(picture)
+    }
+
     /// The server reads the saved formats with its own small types; these are the ones the application writes.
     func testHistoriesWrittenByTheAppAreReadAsItShowsThem() throws {
         let dictation = TranscriptionHistoryEntry(
@@ -132,8 +169,8 @@ final class PichiAgentAccessTests: XCTestCase {
         return AgentPluginListModel(installer: { fixture.installer }, probe: { _ in .answers })
     }
 
-    private func host(_ page: some View) -> NSView {
-        let host = NSHostingView(rootView: page.frame(width: 640, height: 720).appTheme(.dark))
+    private func host(_ page: some View, theme: AppTheme = .dark) -> NSView {
+        let host = NSHostingView(rootView: page.padding(20).frame(width: 640, height: 720, alignment: .top).background(theme.look.canvas).appTheme(theme))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 720), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host

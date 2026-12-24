@@ -17,7 +17,8 @@ extension SettingsStore {
         set { UserDefaults.standard.values["synthetic-profiles"] = newValue }
     }
     var onboardingCurrentStep: Int { 0 }
-    func resolvedDictationPromptProfile(for _: DictationShortcutSlot, appBundleID: String?) -> SyntheticPromptProfile? {
+    func resolvedDictationPromptProfile(for _: DictationShortcutSlot, appBundleID: String?,
+                                        privateAIAvailable _: Bool? = nil) -> SyntheticPromptProfile? {
         appBundleID.flatMap { self.syntheticProfiles[$0] }
     }
     func shortcutOverrideSystemPrompt(for profile: SyntheticPromptProfile) -> String? { profile.prompt }
@@ -37,13 +38,15 @@ final class DictationAppSession {
     }
 }
 
+// The probe has no Accessibility: a window and a field are plain names here.
+typealias AXUIElement = String
 enum TypingService {
     struct RecordingTargetContext {
         let id: UUID
         let pid: Int32
         let bundleIdentifier: String
-        let window: String?
-        let element: String?
+        let window: AXUIElement?
+        let element: AXUIElement?
     }
     struct CapturedFocusTarget { let pid: Int32; let window: String?; let element: String }
     struct Preparation { let isReady: Bool }
@@ -85,7 +88,7 @@ nonisolated enum NormalDictationHTTPConfiguration {
     final class Preview {
         var text = ""
         func append(_ chunk: String) { self.text += chunk }
-        func flush() {}
+        func flushIfStreamed() {}
     }
     let llmClient: LLMClient
     init(client: LLMClient) { self.llmClient = client }

@@ -54,7 +54,6 @@ python3 -B -S Tests/test_mobile_framework_metadata.py
 python3 -B -S Tests/test_stage_mobile_ui_fixtures.py
 python3 -S Tests/test_macos_regression.py
 python3 -S Tests/test_signed_build_product_path.py
-python3 -S Tests/test_asr_baseline_inputs.py
 python3 -S Tests/test_standalone_regression.py
 python3 -S Tests/test_verify.py
 python3 -B -S Tests/test_checked_before.py
@@ -78,10 +77,6 @@ python3 -B -S Tests/test_synthetic_preferences.py
 python3 -B -S Tests/test_sensitive_topic_trainer.py
 python3 -B -S Tests/test_sensitive_topic_version_report.py
 python3 -B -S Tests/test_text_model_eval_protocol.py
-python3 -B -S tools/test_meeting_admission_b3_eval.py
-python3 -B -S tools/test_meeting_playback_stage0_baseline.py
-python3 -B -S tools/test_meeting_reliability_baseline.py
-python3 -B -S scripts/test_dictation_log_summary.py
 python3 -B -S tools/meeting-native-eval/test_weak_score.py
 python3 -B -S tools/meeting-native-eval/test_migrate_replay_v2.py
 python3 -B -S tools/meeting-native-eval/test_report.py

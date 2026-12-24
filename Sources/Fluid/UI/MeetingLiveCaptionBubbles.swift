@@ -109,12 +109,13 @@ struct MeetingLiveBubbleScrollList: View {
     func latestButton(action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: "chevron.down")
-                .font(.fluidSystem(size: 12, weight: .semibold))
-                .foregroundStyle(self.theme.palette.primaryText)
+                #if os(iOS)
                 .frame(width: 44, height: 44)
-                .background(self.theme.palette.contentBackground, in: Circle())
+                #endif
         }
-        .buttonStyle(.plain)
+        .fluidAction(size: .icon)
+        // Captions scroll behind the button, and its own fill is translucent.
+        .background(self.theme.palette.contentBackground, in: Circle())
         .help(AppLocalization.text("Jump to latest captions"))
         .accessibilityLabel(AppLocalization.text("Jump to latest captions"))
         .accessibilityIdentifier("meeting.liveTranscript.latest")

@@ -289,7 +289,7 @@ final class PichiMeetingRatingPromptTests: XCTestCase {
         let id = MeetingSessionID()
         XCTAssertEqual(AppNavigationDestination.meeting(id).meetingRoute, .meeting(id))
         XCTAssertEqual(AppNavigationDestination.meetingHome.meetingRoute, .home)
-        for destination in [AppNavigationDestination.aiEnhancements, .history, .dictationShortcuts, .meetingTranscription, .feedback] {
+        for destination in [AppNavigationDestination.cloudProviders, .history, .dictationShortcuts, .meetingTranscription, .feedback] {
             XCTAssertNil(destination.meetingRoute, "\(destination)")
         }
     }

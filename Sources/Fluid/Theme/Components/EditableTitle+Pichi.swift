@@ -58,6 +58,13 @@ struct EditableTitleDraftKeeper: ViewModifier {
                 }
             }
             .onAppear(perform: self.resume)
+            .onChange(of: self.title) { old, title in
+                // The title changed on the open page, as when the one written from the transcript arrives. What was
+                // typed stays. A field nobody typed into goes on with the new title, selected for the first key.
+                guard self.kept != nil, self.editing, self.draft == old else { return }
+                self.draft = title
+                Task { Self.fieldEditor(showing: title)?.selectAll(nil) }
+            }
             .onChange(of: self.enabled) { _, enabled in
                 if enabled { self.resume() }
             }

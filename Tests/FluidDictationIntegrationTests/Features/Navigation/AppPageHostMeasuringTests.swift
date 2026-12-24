@@ -91,7 +91,8 @@ final class AppPageHostMeasuringTests: XCTestCase {
         XCTAssertGreaterThan(measured.reads, 0, "The count notices a container that is measured")
 
         let reads = Reads()
-        let inputs = AppPageInputs(colorScheme: .light, accentColor: .brand, accessibilityEnabled: true, isSettingsPresented: false)
+        let inputs = AppPageInputs(colorScheme: .light, accentColor: .brand, customAccentColorHex: nil, accessibilityEnabled: true,
+                                   isSettingsPresented: false)
         let page = AppPageHost(page: .welcome, inputs: inputs, prewarmPages: [], canPrewarm: { false }) { _, _ in
             AnyView(Content(reads: reads).frame(maxWidth: .infinity, maxHeight: .infinity))
         }

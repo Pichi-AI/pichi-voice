@@ -1441,6 +1441,13 @@ nonisolated struct MeetingAutomaticTitle: Codable, Equatable {
 nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     static let currentSchemaVersion = 1
 
+    /// Computer audio and microphone-only sessions both have no captured application.
+    /// Ready to show: the app keeps its own name, the other sources are interface words.
+    var captureSourceName: String {
+        if let name = self.capturedApplication?.displayName { return name }
+        return AppLocalization.text(self.mode == .systemAudio ? "Computer audio" : self.audioSourceDisplayName)
+    }
+
     var schemaVersion: Int
     var id: MeetingSessionID
     /// Nil only for legacy unowned guest history. Cloud consent is a separate N5 policy.
@@ -1518,6 +1525,14 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     var calendarLinkDeclined: Bool? = nil
     /// The call seen when recording started, which decides the calendar event.
     var callLink: MeetingCallLink? = nil
+    /// Set when the transcript named a meeting that still had its automatic name.
+    /// Optional so sessions saved before generated titles still decode.
+    var generatedTitle: MeetingGeneratedTitle? = nil
+
+    /// What a default title adds after its base: the start date and time.
+    static func defaultTitleStamp(_ startedAt: Date) -> String {
+        " · \(startedAt.formatted(.dateTime.year().month(.abbreviated).day().hour().minute()))"
+    }
 
     init(
         id: MeetingSessionID = UUID(),
@@ -1528,9 +1543,7 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         self.schemaVersion = Self.currentSchemaVersion
         self.id = id
         self.defaultTitleBase = configuration.timestampDefaultTitle == true ? configuration.title : nil
-        self.title = self.defaultTitleBase.map {
-            "\($0) · \(startedAt.formatted(.dateTime.year().month(.abbreviated).day().hour().minute()))"
-        } ?? configuration.title
+        self.title = self.defaultTitleBase.map { "\($0)\(Self.defaultTitleStamp(startedAt))" } ?? configuration.title
         self.languageCode = configuration.languageCode
         self.mode = configuration.mode
         self.audioStorageMode = configuration.audioStorageMode
@@ -1578,6 +1591,8 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         self.mode == .systemAudio ? .systemAudio : (self.applicationAudioScope ?? .selectedApplication)
     }
 
+    /// The name people see and edit. A default title keeps its start date and time only for exports
+    /// and agents; every screen shows the date beside the name.
     var displayTitle: String { self.displayTitle(language: AppLocalization.language) }
 
     func displayTitle(language: PichiInterfaceLanguage, bundle: Bundle = .main) -> String {
@@ -1593,7 +1608,15 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
             }
             return AppLocalization.text(automaticTitle.localizationKey, language: titleLanguage, bundle: bundle)
         }
-        guard let defaultBase = self.defaultTitleBase else { return self.title }
+        guard let defaultBase = self.defaultTitleBase else {
+            // Default titles saved before `defaultTitleBase` existed lose their stamp too.
+            let stamp = Self.defaultTitleStamp(self.startedAt)
+            guard self.title.hasSuffix(stamp), self.title.count > stamp.count else { return self.title }
+            return String(self.title.dropLast(stamp.count))
+        }
+        // Pichi: the app's own names follow the interface language. An in-room recording can carry its name in any
+        // language, so its kind names it; the plain "Meeting" stays plain in every kind.
+        if defaultBase == "Meeting" { return AppLocalization.text(defaultBase, language: language, bundle: bundle) }
         guard self.mode == .inRoom else { return defaultBase }
         return AppLocalization.text("In-room meeting", language: language, bundle: bundle)
     }
@@ -1614,11 +1637,6 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         if self.mode == .inRoom { return "In-room meeting" }
         if self.effectiveApplicationAudioScope == .systemAudio { return "System audio" }
         return self.capturedApplication?.displayName ?? "Meeting audio"
-    }
-
-    /// What was recorded, ready to show: the app keeps its own name, the other sources are interface words.
-    var captureSourceName: String {
-        self.capturedApplication?.displayName ?? AppLocalization.text(self.audioSourceDisplayName)
     }
 
     var duration: TimeInterval {

@@ -328,7 +328,7 @@ final class PichiDictionaryNativeCorrectionTests: XCTestCase {
         let undo = try await button("arrow.uturn.backward")
         let texts = AccessibilityTree.texts(under: host)
         for said in ["Сохранено в словарь", "Отменить сохранение", "Открыть словарь", "Готово"] { XCTAssertTrue(texts.contains(said), said) }
-        XCTAssertFalse(texts.contains("Вариант сохранён для следующих диктовок."), "The title has said it")
+        XCTAssertTrue(AccessibilityTree.plainTexts("Вариант сохранён для следующих диктовок.", under: host).isEmpty, "The title has said it")
         AccessibilityTree.press(try await button("checkmark"))
         XCTAssertEqual(confirmed, [row.candidate.id])
         AccessibilityTree.press(undo)

@@ -49,7 +49,7 @@ def main():
             template_marker = "struct TemplateMeetingSummaryView: View"
 
     wrapper = declaration(wrapper_source, wrapper_marker)
-    assert 'Picker("Summary format", selection: self.workflowSelection)' in wrapper, "The original UI must have a reachable user choice"
+    assert 'MeetingSummaryChoice(title: "Summary format", selected: self.presentedWorkflow.title, selection: self.workflowSelection' in wrapper, "The original UI must have a reachable user choice"
     assert "switch self.presentedWorkflow" in wrapper
     assert "case .grounded:" in wrapper and "PichiMeetingSummaryView(session:" in wrapper
     assert "case .templates:" in wrapper and re.search(r"(?<!Pichi)MeetingSummaryView\(session:", wrapper)

@@ -2,7 +2,6 @@ import SwiftUI
 
 /// Settings > AI Agents: what agents may read, and the agents themselves.
 struct AgentAccessSettings: View {
-    @Environment(\.theme) private var theme
     @ObservedObject private var settings: SettingsStore
     private let agents: AgentPluginListModel?
     private let isPrivateProfile: Bool
@@ -18,23 +17,18 @@ struct AgentAccessSettings: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
-            FluidManagementGroup(title: "What agents can read") {
+        VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
+            FluidSettingsGroup(title: "What agents can read", footnote: self.notice) {
                 ForEach(PichiAgentRecordKind.allCases, id: \.self) { kind in
                     let text = Self.text(for: kind)
-                    if kind != PichiAgentRecordKind.allCases.first { Divider() }
-                    FluidManagementRow(title: text.title, detail: text.detail) {
+                    FluidSettingsRow(title: text.title, description: text.detail) {
                         Toggle(AppLocalization.text(text.title), isOn: self.isOpen(kind))
-                            .labelsHidden()
-                            .toggleStyle(.switch)
+                            .fluidSettingsSwitch()
+                            .accessibilityLabel(AppLocalization.text(text.title))
                             .accessibilityIdentifier("agent-access-\(kind.rawValue)")
                     }
                 }
                 .disabled(self.isPrivateProfile)
-                Label(AppLocalization.text(self.notice), systemImage: "lock.fill")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             AgentPluginList(model: self.agents)
         }

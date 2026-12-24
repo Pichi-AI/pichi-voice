@@ -1,9 +1,9 @@
 import AppKit
 import Combine
 import Foundation
-import PromiseKit
 
 enum SimpleUpdateError: Error, LocalizedError {
+    case alreadyUpToDate
     case invalidURL
     case distributionNotConfigured
     case invalidResponse
@@ -25,6 +25,7 @@ enum SimpleUpdateError: Error, LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .alreadyUpToDate: return AppBrand.text("You're already running the latest available version of FluidVoice.")
         case .activeWork: return AppLocalization.text("Finish the current recording, transcription, microphone preview, or voice model operation, then try installing again.")
         case let .stagingCleanupFailed(path): return AppLocalization.format("The previous update could not be cleaned up. Retained staging: %@.", path)
         case .invalidURL: return AppLocalization.text("Invalid URL.")
@@ -700,16 +701,19 @@ final class SimpleUpdater: ObservableObject {
             } catch is CancellationError {
                 if self.channelRevision != approvedRevision { self.checkForUpdatesManually() }
                 return
+            } catch SimpleUpdateError.alreadyUpToDate where !Task.isCancelled && !self.cancellationRequested {
+                self.showUpdateCheckResult(
+                    title: "No Updates",
+                    message: AppBrand.text("You're already running the latest available version of FluidVoice.")
+                )
             } catch {
                 if Task.isCancelled || self.cancellationRequested || (error as? URLError)?.code == .cancelled {
                     if self.channelRevision != approvedRevision { self.checkForUpdatesManually() }
                     return
                 }
-                let cancelled = (error as? PMKError)?.isCancelled == true
                 self.showUpdateCheckResult(
-                    title: cancelled ? "No Updates" : "Update Failed",
-                    message: cancelled ? AppBrand.text("You're already running the latest available version of FluidVoice.")
-                        : AppLocalization.format("Unable to install the update. Please try again later.\n\nError: %@", error.localizedDescription)
+                    title: "Update Failed",
+                    message: AppLocalization.format("Unable to install the update. Please try again later.\n\nError: %@", error.localizedDescription)
                 )
             }
         }
@@ -771,7 +775,7 @@ final class SimpleUpdater: ObservableObject {
         if !(latestVersion > current) {
             self.availableUpdateVersion = nil
             self.availableChannelRevision = nil
-            throw PMKError.cancelled // mimic AppUpdater semantics for up-to-date
+            throw SimpleUpdateError.alreadyUpToDate
         }
 
         if expectedVersion != nil, self.channelRevision != approvedChannelRevision {
