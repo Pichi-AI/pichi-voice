@@ -294,7 +294,8 @@ final class MobileTranscriptTextView: UIView, UITextViewDelegate, UIGestureRecog
     func rewrite(_ place: NSRange) {
         guard self.editing == nil, let shown = self.text(at: place), self.words.isReady() else { return }
         self.editing = Editing(shown: shown, place: place, after: self.paragraph.text.utf16.count - place.upperBound)
-        self.words.isEditing = true
+        self.words.endEditing?()
+        self.words.endEditing = { [weak self] in self?.finishEditing() }
         self.isAccessibilityElement = false
         self.textView.textStorage.removeAttribute(.underlineStyle, range: place)
         self.textView.isEditable = true
@@ -320,7 +321,7 @@ final class MobileTranscriptTextView: UIView, UITextViewDelegate, UIGestureRecog
         guard let editing else { return }
         let written = (self.textView.text as NSString).substring(with: self.rewritten)
         self.editing = nil
-        self.words.isEditing = false
+        self.words.endEditing = nil
         if let outsideTap { outsideTap.view?.removeGestureRecognizer(outsideTap) }
         self.outsideTap = nil
         self.textView.resignFirstResponder()
