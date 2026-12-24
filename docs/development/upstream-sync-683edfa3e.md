@@ -117,6 +117,10 @@ Rule: the parent's look and structure, Pichi's words, privacy and behaviour.
 - The window that shares a slide of the year started in the language of the process. It has the interface language now.
 - The parent draws the heard spellings of every dictionary row in two layouts and keeps the one that fits. With one spelling both are the same, so such a row is drawn once and the page opens sooner (section 8).
 - Opening a page published answers that had not changed: Home the microphone permission and the speech model on the disk, the meetings the state of the calendar, and every page the mode of the recording indicator. Pages that stay behind the open one follow these states and were all drawn again. Each value is published only when it changes now. Pichi's `main` and the parent have the same lines, so this correction does not depend on this step.
+- The parent's list of speech models takes the languages of a model from the setup, which offers two sizes of Whisper. The other sizes could be neither chosen nor removed. Every size has its languages now.
+- The parent's small menus stand in a panel of their own, which the private cover does not hide. They close as soon as a profile is concealed.
+- The parent keeps an opt-out from reports in the settings only, which reach the disk later than files. A file beside the reports asks for their deletion too, as Pichi did before, and stays until they are deleted.
+- A download of a Cohere model that was cancelled as it ended stayed on the disk. It is removed.
 
 ## 6. The parent's code instead of Pichi's
 
@@ -230,6 +234,8 @@ Each result belongs to its revision.
 | `b79eb14e4`, with the steadier checks and the meeting rating of pull request 286 | The whole macOS XCTest part of L1 through the gate, on a Mac in use | 6059 tests: 5982 passed, 76 skipped by the registry, 1 failed. The 4 tests with real models passed, and 85.3 percent of the lines changed against `main` are tested. The failed one opened the workspace menu before the page had switched it on; it waits for the menu since `7f6c49cf2` and passed six times in a row |
 | `aa5022270` | The classes of the meeting list, of the calendar above it and of the speakers a reader sees, 28 tests | Passed. Without the change the new test of the page fails, as it should |
 | `aa5022270` | 46 pictures with invented data, in Russian, light and dark: the main window at 1180 x 780 on every page, an open meeting and its summary, the parts of Speech & AI, four parts of Settings | Looked at one by one, nothing to correct |
+| `14cd34b61`, after the review of the pull request | The class with the pop-ups and menus of a concealed profile, 9 tests | Passed |
+| `faba32f75`, after its second round | 10 classes of the reports, the speech models and the settings backup, 118 tests, and three probes: analytics of private profiles, refresh after a settings backup, contrast | 117 passed, 1 skipped; the probes passed |
 
 ## 9. Independent review
 
