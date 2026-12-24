@@ -226,14 +226,9 @@ struct DictionaryCorrectionOverlayGroupView: View {
                 }
                 .overlay { DictionaryCorrectionDragHandle(began: self.onDragBegan, ended: self.onDragEnded) }
                 .help("Drag to move this notification")
-                Button(action: self.onDismissAll) {
-                    Image(systemName: "xmark").font(.fluidSystem(size: 10, weight: .semibold))
-                        .frame(width: 24, height: 24).contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .help("Close notification. Saved words stay in the dictionary.")
-                .accessibilityLabel("Close notification")
-                .disabled(self.state.sessions.contains(where: \.isUndoingSavedCorrection))
+                FluidCloseButton(title: "Close notification", action: self.onDismissAll)
+                    .help("Close notification. Saved words stay in the dictionary.")
+                    .disabled(self.state.sessions.contains(where: \.isUndoingSavedCorrection))
             }
             .foregroundStyle(self.theme.palette.secondaryText)
             .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
@@ -264,7 +259,7 @@ struct DictionaryCorrectionOverlayGroupView: View {
                             }
                         }
                         if session.candidate.id != self.state.sessions.last?.candidate.id {
-                            Divider().overlay(self.theme.palette.separator).padding(.horizontal, 14)
+                            FluidHairline().padding(.horizontal, 14)
                         }
                     }
                 }
@@ -373,12 +368,7 @@ struct DictionaryCorrectionSavedRow: View {
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(self.warnings, id: \.self) { warning in
-                Text(self.text(warning))
-                    .font(self.theme.typography.captionSmall)
-                    .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            ForEach(self.warnings, id: \.self) { FluidWarningLabel($0) }
         }
     }
 

@@ -12,9 +12,7 @@ struct ProviderConnectionFields: View {
                 Text(AppLocalization.text(field.title)).font(self.theme.typography.bodyStrong)
                 let binding = Binding(get: { self.options[field.id] ?? field.defaultValue }, set: { self.options[field.id] = $0 })
                 if field.choices.isEmpty {
-                    TextField(AppLocalization.text(field.title), text: binding)
-                        .textFieldStyle(.roundedBorder)
-                        .font(self.theme.typography.body)
+                    FluidTextField(field.title, text: binding)
                         .accessibilityLabel(AppLocalization.text(field.title))
                 } else {
                     Picker(AppLocalization.text(field.title), selection: binding) {

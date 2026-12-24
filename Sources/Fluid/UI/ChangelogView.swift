@@ -2,7 +2,6 @@ import SwiftUI
 
 struct ChangelogView: View {
     @Environment(\.theme) private var theme
-    @Environment(\.locale) private var interfaceLocale
 
     @State private var releases: [SimpleUpdater.ReleaseNote] = []
     @State private var isRefreshing = false
@@ -17,12 +16,12 @@ struct ChangelogView: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            FluidScrollView(.vertical, showsIndicators: true) {
+            ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                     if let errorMessage {
                         Label(AppLocalization.text(errorMessage), systemImage: "wifi.exclamationmark")
-                            .font(self.theme.typography.caption)
-                            .foregroundStyle(self.theme.palette.warning)
+                            .fluidText(.label)
+                            .foregroundStyle(self.theme.look.text)
                     }
 
                     if self.releases.isEmpty, self.isRefreshing {
@@ -44,9 +43,10 @@ struct ChangelogView: View {
 
                     self.footer
                 }
-                .fluidPageContent()
+                .fluidPageContent(width: .reading)
             }
         }
+        .fluidCanvas()
         .fluidPageActions {
             Button {
                 Task { await self.refreshReleases(force: true) }
@@ -60,8 +60,8 @@ struct ChangelogView: View {
                 .frame(width: 22, height: 22)
             }
             .disabled(self.isRefreshing)
-            .help(AppLocalization.text("Refresh changelog"))
-            .accessibilityLabel(AppLocalization.text("Refresh changelog"))
+            .help("Refresh changelog")
+            .accessibilityLabel("Refresh changelog")
         }
         .onAppear { self.loadCachedReleasesIfChannelChanged() }
         .onFluidPagePresented {
@@ -80,27 +80,27 @@ struct ChangelogView: View {
     }
 
     private var loadingCard: some View {
-        ThemedCard(style: .standard, hoverEffect: false) {
+        FluidSurfaceCard(padding: self.theme.metrics.spacing.xl) {
             HStack(spacing: self.theme.metrics.spacing.md) {
                 ProgressView()
                     .controlSize(.small)
                 Text("Loading release notes...")
-                    .font(self.theme.typography.body)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.body)
+                    .foregroundStyle(self.theme.look.secondaryText)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
     private var emptyCard: some View {
-        ThemedCard(style: .standard, hoverEffect: false) {
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+        FluidSurfaceCard(padding: self.theme.metrics.spacing.xl) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text("No changelog available")
-                    .font(self.theme.typography.sectionTitle)
-                    .foregroundStyle(self.theme.palette.primaryText)
+                    .fluidText(.groupTitle)
+                    .foregroundStyle(self.theme.look.text)
                 Text(AppBrand.text("FluidVoice could not load GitHub release notes right now."))
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.body)
+                    .foregroundStyle(self.theme.look.secondaryText)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -109,17 +109,12 @@ struct ChangelogView: View {
     private var footer: some View {
         HStack {
             if let url = URL(string: "https://github.com/\(self.owner)/\(self.repo)/releases") {
-                Link(destination: url) {
-                    Label("View older release notes on GitHub", systemImage: "arrow.up.right.square")
-                        .font(self.theme.typography.bodySmallStrong)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                }
-                .fluidButton(.glass, size: .medium)
-                .buttonHoverEffect()
+                Link("View older release notes on GitHub", destination: url)
+                    .fluidAction()
             }
+
+            Spacer()
         }
-        .frame(maxWidth: .infinity)
     }
 
     /// The page stays built across visits, so a beta setting change must replace the notes on screen.
@@ -201,45 +196,30 @@ struct ChangelogReleaseCard: View {
     }
 
     var body: some View {
-        ThemedCard(style: self.isLatest ? .prominent : .standard, hoverEffect: false) {
-            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-                HStack(alignment: .top, spacing: self.theme.metrics.spacing.sm) {
-                    VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
+        // The newest release is what people come here for, so it leads the page.
+        FluidSurfaceCard(padding: self.theme.metrics.spacing.xl) {
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
+                HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: self.theme.metrics.spacing.sm) {
                             Text(self.release.title)
-                                .font(.fluidSystem(size: 17, weight: .semibold))
-                                .foregroundStyle(self.theme.palette.primaryText)
+                                .fluidText(.groupTitle)
+                                .foregroundStyle(self.theme.look.text)
                                 .lineLimit(2)
 
                             if self.isLatest {
-                                Text(AppLocalization.text("release.latest", defaultValue: "Latest"))
-                                    .font(self.theme.typography.badge)
-                                    .foregroundStyle(self.theme.palette.accentText)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(
-                                        Capsule()
-                                            .fill(self.theme.palette.elevatedCardBackground)
-                                    )
+                                FluidChip(text: AppLocalization.text("release.latest", defaultValue: "Latest"))
                             }
 
                             if self.release.isPrerelease {
-                                Text("Beta")
-                                    .font(self.theme.typography.badge)
-                                    .foregroundStyle(self.theme.palette.warning)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(
-                                        Capsule()
-                                            .fill(self.theme.palette.elevatedCardBackground)
-                                    )
+                                FluidChip(text: "Beta", style: .outlined)
                             }
                         }
 
                         if let metadataText = self.metadataText {
                             Text(metadataText)
-                                .font(self.theme.typography.bodySmall)
-                                .foregroundStyle(self.theme.palette.secondaryText)
+                                .fluidText(.label)
+                                .foregroundStyle(self.theme.look.tertiaryText)
                         }
                     }
 
@@ -248,33 +228,25 @@ struct ChangelogReleaseCard: View {
                     if let url = self.release.url {
                         Link(destination: url) {
                             Image(systemName: "arrow.up.right")
-                                .font(self.theme.typography.captionStrong)
-                                .padding(7)
+                                .font(.fluidSystem(size: 12, weight: .semibold))
                         }
-                        .buttonStyle(.borderless)
-                        .help(AppLocalization.text("Open this release on GitHub"))
+                        .fluidAction(size: .icon, quiet: true)
+                        .help("Open this release on GitHub")
+                        .accessibilityLabel("Open this release on GitHub")
                     }
                 }
 
                 let blocks = self.noteBlocks
-                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
                     ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                         ChangelogNoteBlock(block: block, theme: self.theme)
-                            .padding(.top, self.spacingAbove(block, at: index))
                             .id(Position(release: self.release, index: index))
                     }
                 }
-                // Keeps note lines near 80 characters at 14pt.
-                .frame(maxWidth: 580, alignment: .leading)
                 .environment(\.openURL, OpenURLAction { self.openLink($0, in: blocks) })
             }
         }
-    }
-
-    /// Headings after the first one open a new section of the notes.
-    private func spacingAbove(_ block: ChangelogNote, at index: Int) -> CGFloat {
-        guard index > 0, case .heading = block.kind else { return 0 }
-        return self.theme.metrics.spacing.lg
+        .fluidLeadGlow(isOn: self.isLatest)
     }
 
     private var metadataText: String? {
@@ -346,18 +318,11 @@ struct ChangelogNoteBlock: View {
         switch self.block.kind {
         case let .heading(level):
             Text(self.block.text)
-                .font(level <= 2 ? self.theme.typography.sectionTitle : self.theme.typography.bodyStrong)
-                .foregroundStyle(self.theme.palette.primaryText)
+                .fluidText(level <= 2 ? .groupTitle : .rowTitle)
+                .foregroundStyle(self.theme.look.text)
+                .padding(.top, self.theme.metrics.spacing.sm)
                 .accessibilityAddTraits(.isHeader)
-        case .bullet:
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(verbatim: "•")
-                    .font(self.theme.typography.body)
-                    .foregroundStyle(self.theme.palette.tertiaryText)
-                self.noteText
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        case .paragraph:
+        case .bullet, .paragraph:
             if self.block.isSectionNavigation {
                 HStack(spacing: 0) {
                     ForEach(Array(self.block.text.runs.enumerated()), id: \.offset) { _, run in
@@ -367,40 +332,22 @@ struct ChangelogNoteBlock: View {
                                 .buttonStyle(.borderless)
                         } else {
                             Text(verbatim: label)
-                                .foregroundStyle(self.theme.palette.secondaryText)
+                                .foregroundStyle(self.theme.look.tertiaryText)
                                 .accessibilityHidden(true)
                         }
                     }
                 }
-                .font(self.theme.typography.bodySmall)
+                .fluidText(.body)
             } else {
-                self.noteText
+                // Each note is its own line; the look has no decorative bullets.
+                Text(self.block.text)
+                    .fluidText(.body)
+                    .foregroundStyle(self.theme.look.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         case .divider:
-            Divider().accessibilityHidden(true)
+            FluidHairline().accessibilityHidden(true)
         }
-    }
-
-    private var noteText: some View {
-        Text(Self.emphasizingLeadIn(self.block.text))
-            .font(self.theme.typography.body)
-            .foregroundStyle(self.theme.palette.primaryText.opacity(0.88))
-            .lineSpacing(4)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    /// Bolds a short "Feature name:" lead-in so a long list can be scanned by name.
-    /// Pichi notes arrive parsed, so a styled or linked lead-in is left as written.
-    static func emphasizingLeadIn(_ text: AttributedString) -> AttributedString {
-        guard let colon = text.range(of: ": ") else { return text }
-        let leadIn = text[..<colon.lowerBound]
-        guard leadIn.characters.count <= 40,
-              !leadIn.characters.contains(where: { "*`[.".contains($0) }),
-              !leadIn.runs.contains(where: { $0.inlinePresentationIntent != nil || $0.link != nil })
-        else { return text }
-        var emphasized = text
-        emphasized[..<text.characters.index(after: colon.lowerBound)].inlinePresentationIntent = .stronglyEmphasized
-        return emphasized
     }
 }
 

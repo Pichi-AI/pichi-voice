@@ -127,7 +127,7 @@ final class MeetingSummaryGenerationPichiTests: XCTestCase {
         XCTAssertEqual(MeetingResultCanvas.visibleDocumentSection(selected: .summary, sessionID: resumed.id,
             activeSummarySessionID: nil), .summary, "Resuming opens the Summary tab")
         XCTAssertEqual(MeetingTranscriptionView.summarySessionSelection(active: grounded, selectedID: resumed.id,
-            history: [grounded, resumed], resumed: nil)?.id, grounded.id, "A running grounded summary keeps its meeting on screen")
+            history: [grounded, resumed], resumed: nil)?.id, resumed.id, "A running grounded summary does not hold the page")
         XCTAssertEqual(MeetingResultCanvas.visibleDocumentSection(selected: .transcript, sessionID: grounded.id,
             activeSummarySessionID: grounded.id), .summary)
     }

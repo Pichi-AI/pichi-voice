@@ -125,6 +125,7 @@ final class NemotronProvider: TranscriptionProvider {
 
     #if DEBUG
     private var cacheDirectoryForTesting: URL?
+    var streamedSampleCountForTesting: Int { self.streamedSampleCount }
 
     /// Install an unprepared native actor for ownership tests without loading model weights.
     func installManagerForTesting(_ manager: NemotronStreamingAsrManager, cacheDirectory: URL) {
@@ -141,6 +142,12 @@ final class NemotronProvider: TranscriptionProvider {
         #endif
         return AppBrand.cachesDirectory
             .appendingPathComponent(self.folderHint, isDirectory: true)
+    }
+
+    static var compiledModelCacheDirectory: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("FluidAudio", isDirectory: true)
+            .appendingPathComponent("CompiledNemotronModels", isDirectory: true)
     }
 
     func modelsExistOnDisk() -> Bool {
@@ -233,19 +240,12 @@ final class NemotronProvider: TranscriptionProvider {
         }
 
         self.maxTranscriptionSamples = Self.loadMaxAudioSamples(from: dir) ?? self.maxTranscriptionSamples
-        let manager: NemotronStreamingAsrManager
-        do {
-            progressHandler?(.loading)
-            manager = try await self.loadManager(modelDirectory: dir, computeUnits: .cpuAndNeuralEngine)
-        } catch {
-            guard Self.shouldRetryWithoutNeuralEngine(error) else {
-                throw error
-            }
-            DebugLogger.shared.warning(
-                "Nemotron: ANE model load failed; retrying with cpuAndGPU fallback [error=\(error.localizedDescription)]",
-                source: "Nemotron"
-            )
-            manager = try await self.loadManager(modelDirectory: dir, computeUnits: .cpuAndGPU)
+        progressHandler?(.loading)
+        let manager = try await Self.loadRecoveringCompiledCache(
+            compiledCacheDirectory: Self.compiledModelCacheDirectory,
+            modelDirectory: dir
+        ) { computeUnits in
+            try await self.loadManager(modelDirectory: dir, computeUnits: computeUnits)
         }
         try await self.applySelectedLanguage(to: manager)
         try Task.checkCancellation()
@@ -406,6 +406,13 @@ final class NemotronProvider: TranscriptionProvider {
         return ASRTranscriptionResult(text: text, confidence: text.isEmpty ? 0 : 1)
     }
 
+    func cancelStreamingSession() async {
+        guard self.streamedSampleCount > 0, let manager = self.manager else { return }
+        await self.stopComponentProfilingIfNeeded(on: manager)
+        await manager.reset()
+        self.streamedSampleCount = 0
+    }
+
     func releaseResidency() async {
         if let manager = self.manager {
             await self.stopComponentProfilingIfNeeded(on: manager)
@@ -426,6 +433,56 @@ final class NemotronProvider: TranscriptionProvider {
                     try FileManager.default.removeItem(at: directory)
                 }
             }.value
+        }
+    }
+
+    /// Loads with the Neural Engine first. When that fails with an error the CPU/GPU fallback
+    /// can recover from, the compiled CoreML cache is cleared before the single retry, since a
+    /// corrupt compiled model fails the same way on every compute unit.
+    static func loadRecoveringCompiledCache<Manager>(
+        compiledCacheDirectory: URL?,
+        modelDirectory: URL? = nil,
+        load: (MLComputeUnits) async throws -> Manager
+    ) async throws -> Manager {
+        do {
+            return try await load(.cpuAndNeuralEngine)
+        } catch {
+            guard self.shouldRetryWithoutNeuralEngine(error) else {
+                throw error
+            }
+            DebugLogger.shared.warning(
+                "Nemotron: ANE model load failed; retrying with cpuAndGPU fallback [error=\(error.localizedDescription)]",
+                source: "Nemotron"
+            )
+            // Pichi: the folder is shared with other apps, so only the entries of this model go.
+            for entry in self.compiledCacheEntries(in: compiledCacheDirectory, of: modelDirectory) {
+                self.clearCompiledModelCache(at: entry)
+            }
+            do {
+                return try await load(.cpuAndGPU)
+            } catch {
+                let compiledCachePath = compiledCacheDirectory?.path ?? "~/Library/Caches/FluidAudio/CompiledNemotronModels"
+                throw self.makeError(
+                    "Nemotron model failed to load even after clearing the compiled CoreML cache at \(compiledCachePath). If this continues, manually delete ~/Library/Caches/FluidAudio/CompiledNemotronModels and try again.",
+                    underlyingError: error
+                )
+            }
+        }
+    }
+
+    static func clearCompiledModelCache(at directory: URL?) {
+        guard let directory, FileManager.default.fileExists(atPath: directory.path) else { return }
+        DebugLogger.shared.warning(
+            "Nemotron: clearing compiled CoreML cache at \(directory.path)",
+            source: "Nemotron"
+        )
+        do {
+            try FileManager.default.removeItem(at: directory)
+        } catch {
+            DebugLogger.shared.warning(
+                "Nemotron: failed to clear compiled CoreML cache at \(directory.path): \(error.localizedDescription)",
+                source: "Nemotron"
+            )
         }
     }
 
@@ -638,7 +695,7 @@ final class NemotronProvider: TranscriptionProvider {
         return nil
     }
 
-    private static func shouldRetryWithoutNeuralEngine(_ error: Error) -> Bool {
+    static func shouldRetryWithoutNeuralEngine(_ error: Error) -> Bool {
         if self.hasNeuralEngineRetryCode(error as NSError) {
             return true
         }
@@ -677,8 +734,12 @@ final class NemotronProvider: TranscriptionProvider {
         }
     }
 
-    private static func makeError(_ description: String) -> NSError {
-        NSError(domain: "NemotronProvider", code: -1, userInfo: [NSLocalizedDescriptionKey: description])
+    private static func makeError(_ description: String, underlyingError: Error? = nil) -> NSError {
+        var userInfo: [String: Any] = [NSLocalizedDescriptionKey: description]
+        if let underlyingError {
+            userInfo[NSUnderlyingErrorKey] = underlyingError
+        }
+        return NSError(domain: "NemotronProvider", code: -1, userInfo: userInfo)
     }
 }
 #else

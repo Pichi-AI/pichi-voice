@@ -1,70 +1,59 @@
 import SwiftUI
 
-/// Shared presentation only: callers retain dismissal guards and all settings ownership.
+/// The inside of a settings pop-up: title, Done and a scrolling page. Callers keep the dismissal
+/// guards and own the settings.
 struct FluidManagementSheet<Content: View>: View {
-    @Environment(\.locale) private var locale
     @Environment(\.theme) private var theme
     let title: String
-    let subtitle: String
-    let symbol: String
+    /// Pichi: a name the user gave is drawn as typed.
+    var isUserTitle = false
     var dismissDisabled = false
-    var height: CGFloat = 650
     let close: () -> Void
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 16) {
-                Image(systemName: self.symbol)
-                    .font(.fluidSystem(size: 24, weight: .medium))
-                    .foregroundStyle(FluidBrandColors.blue)
-                    .frame(width: 52, height: 52)
-                    .background(FluidBrandColors.blue.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(AppLocalization.text(self.title, locale: self.locale)).font(self.theme.typography.title)
-                    Text(AppLocalization.text(self.subtitle, locale: self.locale)).font(self.theme.typography.body).foregroundStyle(self.theme.palette.secondaryText)
-                }
+            HStack {
+                BrandCopyText(self.title, isUserData: self.isUserTitle).fluidText(.detailTitle)
+                    .foregroundStyle(self.theme.look.text)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button("Done", action: self.close)
-                    .fluidGlassAction()
+                    .fluidAction()
                     .keyboardShortcut(.cancelAction)
                     .disabled(self.dismissDisabled)
             }
             .padding(28)
-            Divider()
+            FluidHairline()
             FluidScrollView {
                 VStack(alignment: .leading, spacing: 20, content: self.content)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(28)
             }
         }
-        .pichiSheetFrame(width: 720, height: self.height)
-        .background(self.theme.palette.windowBackground)
-        .tint(FluidBrandColors.blue)
-        .appTheme(self.theme)
+        .tint(self.theme.look.text)
     }
 }
 
-/// Opaque content surfaces keep form text legible; glass is reserved for actions.
+/// A titled card of free-form rows, drawn like `FluidSettingsGroup` so the two sit side by side.
 struct FluidManagementGroup<Content: View>: View {
-    @Environment(\.locale) private var locale
     @Environment(\.theme) private var theme
     let title: String
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(AppLocalization.text(self.title, locale: self.locale)).font(self.theme.typography.bodyStrong).foregroundStyle(self.theme.palette.secondaryText)
+        let shape = RoundedRectangle(cornerRadius: FluidSettingsLayout.cornerRadius, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            FluidGroupHeader(title: self.title)
             VStack(alignment: .leading, spacing: 16, content: self.content)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(20)
-                .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: 16))
+                .padding(FluidSettingsLayout.rowInset)
+                .fluidLit(self.theme.look.card, in: shape)
         }
     }
 }
 
 struct FluidManagementRow<Control: View>: View {
-    @Environment(\.locale) private var locale
     @Environment(\.theme) private var theme
     let title: String
     var detail: String = ""
@@ -73,9 +62,9 @@ struct FluidManagementRow<Control: View>: View {
     var body: some View {
         HStack(spacing: 24) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(AppLocalization.text(self.title, locale: self.locale)).font(self.theme.typography.bodyStrong)
+                BrandCopyText(self.title).font(self.theme.typography.bodyStrong)
                 if !self.detail.isEmpty {
-                    Text(AppLocalization.text(self.detail, locale: self.locale)).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
+                    BrandCopyText(self.detail).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

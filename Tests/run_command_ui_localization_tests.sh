@@ -65,21 +65,19 @@ end = unique(source, '/// One write commits the entire validated package, so a f
 # Observe the real value passed to SwiftUI help/accessibility. Offscreen
 # NSHostingView does not expose an AX tree on every macOS release. The probe
 # returns the exact value unchanged and never substitutes localization behavior.
-source = Path('Sources/Fluid/Views/CommandMarkdownContent.swift').read_text()
-label = 'let localizedLabel = AppLocalization.text(self.copied ? "Copied" : self.label, locale: self.interfaceLocale)'
-unique(source, label)
-unique(source, '.help(localizedLabel)')
-unique(source, '.accessibilityLabel(localizedLabel)')
-source = source.replace(label, 'let localizedLabel = CommandCopyLabelProbe.record(\n'
-                       '            AppLocalization.text(self.copied ? "Copied" : self.label, locale: self.interfaceLocale),\n'
-                       '            key: self.label, copied: self.copied, locale: self.interfaceLocale)')
+source = Path('Sources/Fluid/Theme/Components/FluidButton.swift').read_text()
+label = 'AppBrand.text(self.isCopied ? "Copied" : self.help, locale: self.locale)'
+for modifier in ('.help(', '.accessibilityLabel('):
+    unique(source, modifier + label + ')')
+    source = source.replace(modifier + label + ')', modifier + 'CommandCopyLabelProbe.record(\n            ' + label
+                            + ',\n            key: self.help, copied: self.isCopied, locale: self.locale))')
 # Hold the transient copied state until the probe releases it. The button still
 # asks for its production duration, which the probe checks; only the wake-up moves
 # to the probe, so a slow runner cannot end the copied state between two steps.
 sleep = 'try await Task.sleep(for: .seconds(1.5))'
 unique(source, sleep)
 source = source.replace(sleep, 'try await CommandCopyFeedbackClock.sleep(for: .seconds(1.5))')
-(output / 'CommandMarkdownContent.swift').write_text(source)
+(output / 'FluidButton.swift').write_text(source)
 
 info = {'CFBundleIdentifier': 'ai.pichi.command-ui.fixture',
         'CFBundleExecutable': 'tests', 'CFBundlePackageType': 'APPL',
@@ -100,13 +98,17 @@ xcrun swiftc -default-isolation MainActor -parse-as-library -module-cache-path "
     Sources/Fluid/Branding/AppBrand.swift "$task_test_dir/BrandPackage.swift" \
     Sources/Fluid/Branding/BrandDistribution.swift Tests/Support/StandaloneBrandPackageStore.swift \
     Sources/Fluid/Theme/FluidTypography.swift Sources/Fluid/Theme/AppTheme.swift \
-    Sources/Fluid/Theme/NativeButtonStyles.swift \
-    Sources/Fluid/Theme/Components/FluidOutlinedButtonStyle.swift \
-    Sources/Fluid/Theme/Components/FluidGlassControls.swift \
+    Sources/Fluid/Theme/AppThemeLook.swift Sources/Fluid/Branding/BrandLook.swift Sources/Fluid/Branding/BrandCopyText.swift \
+    "$task_test_dir/FluidButton.swift" Sources/Fluid/Theme/Components/FluidSwitch.swift \
+    Sources/Fluid/Theme/Components/FluidGlassControls.swift Sources/Fluid/Theme/Components/FluidPageLayout.swift \
+    Sources/Fluid/Theme/Components/FluidLookControls.swift Sources/Fluid/Theme/Components/FluidListControls.swift \
+    Sources/Fluid/Theme/Components/FluidSettingsControls.swift \
+    Sources/Fluid/UI/AppNavigationState.swift \
     Sources/Fluid/Theme/Components/FluidDropdown.swift Sources/Fluid/Theme/Components/FluidEditControls.swift \
     Sources/Fluid/Theme/Components/EditableTitle.swift Sources/Fluid/Theme/Components/EditableTitle+Pichi.swift \
     Sources/Fluid/Theme/Components/FluidScrollView.swift \
-    "$task_test_dir/CommandMarkdownContent.swift" Sources/Fluid/Views/CommandMessageView.swift \
-    Sources/Fluid/Views/CommandSessionSidebar.swift Tests/CommandUILocalizationTests.swift \
+    Sources/Fluid/Views/CommandMarkdownContent.swift Sources/Fluid/Views/CommandMessageView.swift \
+    Sources/Fluid/Views/CommandSessionSidebar.swift Sources/Fluid/Views/CommandWorkspacePresentation.swift \
+    Sources/Fluid/Views/CommandWorkspacePresentation+Pichi.swift Tests/CommandUILocalizationTests.swift \
     -o "$task_bundle_dir/Contents/MacOS/tests"
 "$task_bundle_dir/Contents/MacOS/tests" "$task_test_dir" "$(git rev-parse --short=8 HEAD)"

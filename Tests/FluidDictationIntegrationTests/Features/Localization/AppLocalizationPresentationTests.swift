@@ -104,7 +104,7 @@ final class AppLocalizationPresentationTests: XCTestCase {
     }
 
     @MainActor
-    func testRenderingAnotherLanguageKeepsTheActiveSummaryGenerationAndResidencyLease() async throws {
+    func testRenderingAnotherLanguageKeepsTheActiveSummaryGeneration() async throws {
         let entered = expectation(description: "Synthetic inference entered")
         let finished = expectation(description: "The same generation finished")
         let gate = InferenceGate()
@@ -118,16 +118,12 @@ final class AppLocalizationPresentationTests: XCTestCase {
             try Task.checkCancellation()
             return response
         })
-        let owner = MeetingModelResidencyCoordinator()
-        let asr = ASRService(meetingModelResidency: owner)
-        asr.meetingModelParticipantsForTesting = []
         let completion = controller.$generating.dropFirst().filter { !$0 }.first().sink { _ in finished.fulfill() }
         defer { completion.cancel(); controller.cancel(); Task { await gate.release() } }
         controller.summarize(session: session, configuration: .init(providerID: "fixture", modelID: "fixture-model",
-                                                                    baseURL: "http://127.0.0.1:11434/v1", apiKey: "", language: "ru"), asr: asr)
+                                                                    baseURL: "http://127.0.0.1:11434/v1", apiKey: "", language: "ru"))
         await fulfillment(of: [entered], timeout: 5)
         XCTAssertTrue(controller.generating)
-        XCTAssertEqual(owner.phase, .summary)
         let progress = try XCTUnwrap(controller.progressState)
         try self.withLocalizedBundle { bundle in
             XCTAssertEqual(progress.text(language: .english, bundle: bundle), "Processing transcript part 1 of 1…")
@@ -137,8 +133,7 @@ final class AppLocalizationPresentationTests: XCTestCase {
         await Task.yield()
         XCTAssertTrue(controller.generating, "Changing presentation must not cancel or restart inference")
         XCTAssertEqual(controller.progressState, progress)
-        XCTAssertTrue(owner.isExclusive)
-        XCTAssertEqual(owner.phase, .summary)
+        XCTAssertTrue(MeetingSummaryActivityCoordinator.shared.isSummarizing)
         let callsBeforeRelease = await gate.calls
         XCTAssertEqual(callsBeforeRelease, 1)
         let stagesBeforeRelease = await gate.stages
@@ -146,8 +141,7 @@ final class AppLocalizationPresentationTests: XCTestCase {
         await gate.release()
         await fulfillment(of: [finished], timeout: 5)
         XCTAssertEqual(controller.document, expected)
-        XCTAssertFalse(owner.isExclusive)
-        XCTAssertEqual(owner.phase, .normal)
+        XCTAssertFalse(MeetingSummaryActivityCoordinator.shared.isSummarizing)
         let callsAfterCompletion = await gate.calls
         XCTAssertEqual(callsAfterCompletion, 2, "The same generation completes one map and one source-support review")
         let stagesAfterCompletion = await gate.stages

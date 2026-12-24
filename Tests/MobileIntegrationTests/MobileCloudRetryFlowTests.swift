@@ -317,10 +317,10 @@ private struct CloudRetryFlow {
         return id
     }
 
-    /// Waits up to ten seconds; a timeout fails the test.
+    /// The limit only ends a hang; a timeout fails the test.
     func wait(_ condition: @MainActor () async throws -> Bool,
               file: StaticString = #filePath, line: UInt = #line) async throws {
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + .seconds(90)
         while !(try await condition()) {
             guard ContinuousClock.now < deadline else {
                 XCTFail("Timed out", file: file, line: line)

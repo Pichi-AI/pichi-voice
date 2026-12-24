@@ -218,6 +218,18 @@ final class DashboardRecommendationTests: XCTestCase {
         }
     }
 
+    func testFeaturedCohereRequiresCompatibleMacLanguageAndUsableFiles() {
+        let memory = UInt64(SettingsStore.SpeechModel.cohereV2.requiredMemoryGB * 1_073_741_824)
+        func eligible(_ ram: UInt64, _ language: String?, _ models: [SettingsStore.SpeechModel]) -> Bool {
+            DashboardModelRecommendationPolicy.canFeatureCohere(memoryBytes: ram, language: language, available: models)
+        }
+        XCTAssertTrue(eligible(memory, "ja", [.cohereV2]))
+        XCTAssertTrue(eligible(memory, nil, [.cohereV2]))
+        XCTAssertFalse(eligible(memory - 1, "ja", [.cohereV2]))
+        XCTAssertFalse(eligible(memory, "ta", [.cohereV2]))
+        XCTAssertFalse(eligible(memory, "ja", [.cohereV2Nano]))
+    }
+
     func testSpeechRecommendationUsesQwenOrWhisperOutsideProLanguagesAndNeverPico() {
         let gib: UInt64 = 1024 * 1024 * 1024
         let all: [SettingsStore.SpeechModel] = [.fluidParakeetPro, .fluidParakeetMini, .fluidParakeetPico, .qwen3Asr17B, .whisperLargeTurbo, .whisperLarge]
@@ -284,6 +296,32 @@ final class DashboardRecommendationTests: XCTestCase {
         XCTAssertEqual(settings.selectedSpeechModel, .whisperLargeTurbo)
     }
 
+    func testCohereOfferPreservesDictationLanguageAndRollsBackOnFailure() async throws {
+        let settings = SettingsStore.shared
+        let (oldModel, oldCohere, oldWhisper) = (settings.selectedSpeechModel, settings.selectedCohereV2Language, settings.selectedWhisperLanguageCode)
+        defer {
+            settings.selectedSpeechModel = oldModel
+            settings.selectedCohereV2Language = oldCohere
+            settings.selectedWhisperLanguageCode = oldWhisper
+        }
+        settings.selectedSpeechModel = .whisperSmall
+        settings.selectedWhisperLanguageCode = "ja"
+        settings.selectedCohereV2Language = .french
+        do {
+            try await DashboardRecommendationsController.activateSpeech(.cohereV2, languageID: "ja", settings: settings, reset: {}) {
+                XCTAssertEqual(settings.selectedCohereV2Language, .japanese)
+                throw CancellationError()
+            }
+            XCTFail("Preparation should fail")
+        } catch is CancellationError {}
+        XCTAssertEqual(settings.selectedSpeechModel, .whisperSmall)
+        XCTAssertEqual(settings.selectedCohereV2Language, .french)
+        settings.selectedSpeechModel = .qwen3Asr17B
+        try await DashboardRecommendationsController.activateSpeech(.cohereV2, languageID: nil, settings: settings, reset: {}, prepare: {})
+        XCTAssertEqual(settings.selectedCohereV2Language, .auto)
+        XCTAssertEqual(settings.selectedWhisperLanguageCode, "ja")
+    }
+
     func testQwenUsersAreNotJudgedByAStaleWhisperLanguage() {
         let settings = SettingsStore.shared
         let (model, whisperLanguage) = (settings.selectedSpeechModel, settings.selectedWhisperLanguageCode)
@@ -305,8 +343,40 @@ final class DashboardRecommendationTests: XCTestCase {
         XCTAssertFalse(DashboardRecommendationsController.speechDetail(for: .fluidParakeetPro, languageID: "en").contains("stop talking"))
     }
 
+    func testSplashPreviewOnlyAppearsForEligibleMacsAndNeverSelectsTheModel() {
+        let id = PrivateAIModelRegistry.featuredCleanupID
+        let previous = "fluid-1.1-splash"
+        var model = PrivateAIRegisteredModel.unavailable
+        model.artifact.identifier = id
+        model.artifact.downloadURL = URL(string: "https://example.com/model")
+        model.artifact.sha256 = String(repeating: "a", count: 64)
+        model.isEnabled = true
+        model.supportedLanguageIDs = ["en", "ja"]
+        model.presentation = PrivateAIModelPresentation(summary: "Cleanup", useCase: "On device")
+        model.recommendedMemoryGB = 8
+        let minimum: UInt64 = 8 * 1_073_741_824
+        func preview(memory: UInt64, language: String = "ja", selected: String = previous, dismissed: String? = nil) -> DashboardModelRecommendation? {
+            DashboardModelRecommendationPolicy.cleanupPreview(
+                model: model, memoryBytes: memory, language: language, selectedID: selected, dismissedID: dismissed
+            )
+        }
+        let before = UserDefaults.standard.string(forKey: PrivateAIIntegrationService.selectedModelDefaultsKey)
+        XCTAssertEqual(preview(memory: minimum, dismissed: previous)?.modelID, id)
+        XCTAssertEqual(preview(memory: minimum)?.isCleanupPreview, true)
+        XCTAssertNil(preview(memory: minimum - 1))
+        XCTAssertNil(preview(memory: minimum, language: "sv"))
+        XCTAssertNil(preview(memory: minimum, selected: id))
+        XCTAssertNil(preview(memory: minimum, dismissed: id))
+        model.isEnabled = false
+        XCTAssertNil(preview(memory: minimum))
+        model.isEnabled = true
+        model.artifact.downloadURL = nil
+        XCTAssertNil(preview(memory: minimum))
+        XCTAssertEqual(UserDefaults.standard.string(forKey: PrivateAIIntegrationService.selectedModelDefaultsKey), before)
+    }
+
     func testCleanupSuggestionRequiresEnabledAndVerifiedCurrentModel() {
-        let current = ["fluid-1.1-ripple", "fluid-1.1-splash"]
+        let current = ["fluid-1.1-ripple", "fluid-1.1-splash", PrivateAIModelRegistry.featuredCleanupID]
         for target in current {
             for selected in current + ["fluid-1-pico-96k-dflash", "unknown"] {
                 for enabled in [false, true] {
@@ -381,11 +451,19 @@ final class DashboardRecommendationTests: XCTestCase {
         let card = DashboardModelRecommendation(kind: .cleanup, modelID: "ripple", name: "Ripple", detail: "", downloadSize: "", installed: false)
         DashboardRecommendationDismissals(defaults: defaults).dismiss(card)
         let reloaded = try DashboardRecommendationDismissals(defaults: XCTUnwrap(UserDefaults(suiteName: suite)))
-        XCTAssertEqual(reloaded.modelID(for: .cleanup), "ripple")
-        XCTAssertNil(reloaded.modelID(for: .speech))
-        XCTAssertFalse(DashboardModelRecommendationPolicy.shouldShow(targetID: "ripple", selectedID: "old", dismissedID: reloaded.modelID(for: .cleanup)))
-        XCTAssertTrue(DashboardModelRecommendationPolicy.shouldShow(targetID: "next", selectedID: "old", dismissedID: reloaded.modelID(for: .cleanup)))
+        XCTAssertEqual(reloaded.dismissedID(for: .cleanup, targetID: "ripple"), "ripple")
+        XCTAssertNil(reloaded.dismissedID(for: .speech, targetID: "ripple"))
+        XCTAssertFalse(DashboardModelRecommendationPolicy.shouldShow(targetID: "ripple", selectedID: "old", dismissedID: reloaded.dismissedID(for: .cleanup, targetID: "ripple")))
+        XCTAssertTrue(DashboardModelRecommendationPolicy.shouldShow(targetID: "next", selectedID: "old", dismissedID: reloaded.dismissedID(for: .cleanup, targetID: "ripple")))
         XCTAssertFalse(DashboardModelRecommendationPolicy.shouldShow(targetID: "next", selectedID: "next", dismissedID: nil))
+        defaults.set("previous", forKey: "DashboardRecommendationDismissed.speech")
+        for model in ["cohere-v2", "fluid-pro"] {
+            reloaded.dismiss(.init(kind: .speech, modelID: model, name: model, detail: "", downloadSize: "", installed: true))
+        }
+        for model in ["previous", "cohere-v2", "fluid-pro"] {
+            XCTAssertEqual(reloaded.dismissedID(for: .speech, targetID: model), model)
+        }
+        XCTAssertNil(reloaded.dismissedID(for: .speech, targetID: "future"))
         XCTAssertEqual(defaults.string(forKey: "SelectedSpeechModel"), "old-speech")
         XCTAssertEqual(defaults.string(forKey: "FluidIntelligenceSelectedModelID"), "old-cleanup")
     }

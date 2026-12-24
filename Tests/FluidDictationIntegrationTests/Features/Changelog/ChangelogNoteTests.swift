@@ -125,36 +125,6 @@ final class ChangelogNoteTests: XCTestCase {
         XCTAssertEqual(positions.map(\.index), [anchor], "Only the in-page anchor scrolls; a discarded link has no effect")
     }
 
-    /// Pichi: a short "Feature name:" lead-in is bolded through its colon so long lists scan by name.
-    @MainActor
-    func testShortLeadInIsBoldedThroughItsColon() {
-        let text = AttributedString("Auto-send: presses your send key after dictation.")
-        let emphasized = ChangelogNoteBlock.emphasizingLeadIn(text)
-        let bold = emphasized.runs.filter { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
-        XCTAssertEqual(bold.map { String(emphasized[$0.range].characters) }, ["Auto-send:"])
-        XCTAssertEqual(String(emphasized.characters), String(text.characters))
-    }
-
-    /// Long, dotted, styled, linked or missing lead-ins stay as written.
-    @MainActor
-    func testLeadInStaysAsWrittenWhenItIsNotAShortPlainName() {
-        let plain = [
-            "No lead-in here, just a sentence.",
-            String(repeating: "x", count: 41) + ": too long to be a name",
-            "Version 1.2: a dotted lead-in",
-        ]
-        for value in plain {
-            let text = AttributedString(value)
-            XCTAssertEqual(ChangelogNoteBlock.emphasizingLeadIn(text), text, value)
-        }
-        let blocks = ChangelogNote.make(from: "- **Styled**: note\n- [Linked](https://example.org): note",
-                                        releaseTitle: "Example", version: "1")
-        XCTAssertEqual(blocks.map { String($0.text.characters) }, ["Styled: note", "Linked: note"])
-        for block in blocks {
-            XCTAssertEqual(ChangelogNoteBlock.emphasizingLeadIn(block.text), block.text)
-        }
-    }
-
     /// Pichi: the version and release date follow the interface language and its date format.
     @MainActor
     func testReleaseMetadataFollowsTheInterfaceLanguage() {

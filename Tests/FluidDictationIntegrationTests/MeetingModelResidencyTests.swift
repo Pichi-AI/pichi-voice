@@ -218,7 +218,6 @@ final class LocalAIModelResidencyTests: XCTestCase {
     func testOrdinaryHandbackProbeHoldsAdmissionUntilSummaryTakeoverCancellationDrains() async throws {
         let owner = MeetingModelResidencyCoordinator()
         let activity = MeetingSummaryActivityCoordinator()
-        let audio = LocalAIHandbackActivity()
         let probeEntered = ResidencyLatch()
         let probeComplete = ResidencyLatch()
         var chatStarted = false
@@ -238,7 +237,7 @@ final class LocalAIModelResidencyTests: XCTestCase {
             XCTFail("Expected busy")
         } catch { XCTAssertTrue(error is MeetingModelResidencyError) }
         let summary = Task {
-            try await activity.withSummary(activity: audio) {
+            try await activity.withSummary {
                 try await owner.withExclusive(attemptID: UUID(), participants: []) {
                     summaryStarted = true
                 }
@@ -294,14 +293,6 @@ final class LocalAIModelResidencyTests: XCTestCase {
         XCTAssertEqual(releases, 2, "Only a verified handback removes the old route from pending cleanup")
         await controller.shutdown()
     }
-}
-
-@MainActor
-private final class LocalAIHandbackActivity: ASRActivityLeasing {
-    func acquireExclusiveActivity(_ activity: ASRExclusiveActivity) throws -> ASRActivityLease { .init(id: UUID(), activity: activity) }
-    func releaseExclusiveActivity(_ lease: ASRActivityLease) {}
-    func prepareMeetingAudioHandoff(_ lease: ASRActivityLease) async throws {}
-    func completeMeetingAudioHandback(_ lease: ASRActivityLease) async {}
 }
 
 @MainActor

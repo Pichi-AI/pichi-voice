@@ -56,6 +56,12 @@ final class UpdateStagedBundleValidationPichiTests: XCTestCase {
         }
         XCTAssertNotNil(failure, "The unsigned app must fail validation, not become ready: \(updater.downloadState)")
         XCTAssertFalse(failure?.isEmpty ?? true, "The failure says why")
+        // Any other failure, such as an image that does not mount, would end the download as failed too.
+        XCTAssertEqual(
+            failure,
+            UpdateBundleValidator.ValidationError.invalidSignature(0).localizedDescription,
+            "The mounted app is refused for its signature"
+        )
         XCTAssertEqual(feed.downloadCount, 1, "The release was downloaded once")
         XCTAssertFalse(updater.isUpdateInProgress)
         await updater.cancelPendingUpdate()
@@ -86,13 +92,22 @@ final class UpdateStagedBundleValidationPichiTests: XCTestCase {
         try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
             .write(to: contents.appendingPathComponent("Info.plist"))
         let image = scratch.appendingPathComponent("Pichi-Voice.dmg")
+        // HFS+ inside UDZO is what a release ships (scripts/dev/package-macos-dmg.py). Writing the file
+        // system straight to a file and compressing it takes a third of the time of `hdiutil create`,
+        // which attaches a scratch image to copy the folder into.
+        let raw = scratch.appendingPathComponent("raw.dmg")
+        try Self.hdiutil(["makehybrid", "-quiet", "-hfs", "-default-volume-name", "PichiSynthetic", "-o", raw.path, source.path])
+        try Self.hdiutil(["convert", "-quiet", raw.path, "-format", "UDZO", "-o", image.path])
+        return image
+    }
+
+    private static func hdiutil(_ arguments: [String]) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
-        process.arguments = ["create", "-quiet", "-srcfolder", source.path, "-volname", "PichiSynthetic", "-format", "UDZO", "-ov", image.path]
+        process.arguments = arguments
         try process.run()
         process.waitUntilExit()
         try XCTSkipUnless(process.terminationStatus == 0, "hdiutil cannot create a disk image here")
-        return image
     }
 }
 

@@ -35,7 +35,7 @@ struct DictionarySavedSamplesView: View {
             HStack {
                 Text(verbatim: self.entry.replacement).font(self.theme.typography.sectionTitle)
                 Spacer()
-                Button("Done") { self.dismiss() }.fluidGlassAction()
+                Button("Done") { self.dismiss() }.fluidAction()
             }
             if self.loading {
                 ProgressView().frame(maxWidth: .infinity)
@@ -67,27 +67,25 @@ struct DictionarySavedSamplesView: View {
                                 } label: {
                                     Image(systemName: self.playback.playing == sample.id ? "stop.fill" : "play.fill")
                                 }
-                                .fluidGlassAction(circular: true)
+                                .fluidAction(size: .icon)
                                 .help(AppLocalization.text(self.playback.playing == sample.id ? "Stop" : "Play recording"))
                                 .accessibilityLabel(AppLocalization.text(self.playback.playing == sample.id ? "Stop" : "Play recording"))
                                 Button(role: .destructive) { self.deletion = sample } label: {
                                     Image(systemName: "trash")
                                 }
-                                .fluidGlassAction(circular: true)
+                                .fluidAction(size: .icon)
                                 .help("Delete recording")
                                 .accessibilityLabel("Delete recording")
                             }
                             .disabled(self.recordingBusy || self.deleting)
-                            if index < self.samples.count - 1 { Divider() }
+                            if index < self.samples.count - 1 { FluidHairline() }
                         }
                     }
                 }
                 .frame(maxHeight: 360)
             }
             if let message = self.error ?? self.playback.error {
-                Text(AppLocalization.text(message))
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.readableText(.red))
+                FluidWarningLabel(message)
             }
         }
         .padding(self.theme.metrics.spacing.lg)

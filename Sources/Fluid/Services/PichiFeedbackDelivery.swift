@@ -134,11 +134,14 @@ enum FeedbackDelivery: Equatable {
         return try Self.analyticsItem(properties, appVersion: appVersion, surveyID: surveyID)
     }
 
-    /// Adds the fields every such event carries: new random IDs, the platform and, for an answer, its survey.
-    static func analyticsItem(_ answer: [String: Any], appVersion: String, surveyID: String?) throws -> AnalyticsOutboxItem {
-        let eventID = UUID().uuidString.lowercased()
+    /// Adds the fields every such event carries: random IDs, the platform and, for an answer, its survey.
+    /// The IDs are new unless a second try of the same answer repeats them.
+    static func analyticsItem(
+        _ answer: [String: Any], appVersion: String, surveyID: String?,
+        eventID: String = UUID().uuidString.lowercased(), distinctID: String = UUID().uuidString.lowercased()
+    ) throws -> AnalyticsOutboxItem {
         var properties = answer
-        properties["distinct_id"] = UUID().uuidString.lowercased()
+        properties["distinct_id"] = distinctID
         properties["platform"] = "macos"
         properties["$os"] = "macOS"
         properties["app_version"] = appVersion

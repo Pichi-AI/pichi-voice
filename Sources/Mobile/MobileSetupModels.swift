@@ -322,3 +322,8 @@ final class MobilePrivacyActivation: ObservableObject {
         try await dependent()
     }
 }
+
+extension CohereV2SpeechModelCatalog {
+    /// The phone ships no Cohere v2 engine, so its Fast mode is never offered there.
+    static let fastModeIsSupported = false
+}

@@ -284,7 +284,7 @@ struct CommandModeView: View {
                     } label: {
                         Label("Latest", systemImage: "arrow.down")
                     }
-                    .fluidGlassAction()
+                    .fluidAction()
                     .padding(.bottom, 8)
                 }
             }
@@ -401,7 +401,7 @@ struct CommandModeView: View {
                     Button("Cancel") {
                         guard self.service.pendingCommand?.id == pending.id, !self.service.isProcessing else { return }
                         self.service.cancelPendingCommand()
-                    }.fluidGlassAction(quiet: true)
+                    }.fluidAction()
                     Button {
                         Task {
                             guard self.service.pendingCommand?.id == pending.id, !self.service.isProcessing else { return }
@@ -410,13 +410,13 @@ struct CommandModeView: View {
                     } label: {
                         Label("Run command", systemImage: "play.fill")
                     }
-                    .fluidGlassAction(prominent: true)
+                    .fluidAction(.primary)
                 }
             }
         }
         .padding(16)
         .background(self.theme.palette.elevatedCardBackground, in: RoundedRectangle(cornerRadius: 16))
-        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(self.theme.palette.warning.opacity(0.45)) }
+        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(self.theme.palette.separator) }
     }
 
     // MARK: - Composer
@@ -425,7 +425,7 @@ struct CommandModeView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let issue = self.settings.commandModeReadinessIssue {
                 HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.circle").foregroundStyle(self.theme.palette.warning)
+                    Image(systemName: "exclamationmark.circle").foregroundStyle(self.theme.palette.primaryText)
                     Text(issue).font(self.theme.typography.caption)
                 }
                 .foregroundStyle(self.theme.palette.secondaryText)
@@ -437,12 +437,12 @@ struct CommandModeView: View {
                 if let error = self.attachmentError {
                     Text(error)
                         .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.warning)
+                        .foregroundStyle(self.theme.palette.primaryText)
                 }
                 TextField("Ask anything…", text: self.inputText, axis: .vertical)
                     .textFieldStyle(.plain)
                     .font(self.theme.typography.statement)
-                    .lineLimit(3...8)
+                    .lineLimit(1...8)
                     .background(DictationTextTarget())
                     .focused(self.$composerFocused)
                     .onSubmit { self.submitCommand() }
@@ -460,7 +460,7 @@ struct CommandModeView: View {
                 }
             }
             .padding(20)
-            .background(self.theme.palette.elevatedCardBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .background(self.theme.look.card.top, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
                     .strokeBorder(
@@ -469,6 +469,8 @@ struct CommandModeView: View {
                     )
                     .allowsHitTesting(false)
             }
+            // Where the page starts: the box you type in.
+            .fluidLeadGlow(cornerRadius: 24, isEmphasized: self.isDropTargeted)
         }
     }
 
@@ -486,16 +488,14 @@ struct CommandModeView: View {
                 self.setAttachment(nil)
             } label: {
                 Image(systemName: "xmark.circle.fill")
-                    .font(.fluidSystem(size: 16))
-                    .foregroundStyle(self.theme.palette.secondaryText)
             }
-            .buttonStyle(.plain)
+            .fluidAction(size: .icon, quiet: true)
             .help("Remove image")
             .accessibilityLabel("Remove image")
             if self.selectedModelDoesAcceptImages == false {
                 Text("The selected model can't view images. Pick another model or remove the image.")
                     .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.warning)
+                    .foregroundStyle(self.theme.palette.primaryText)
             }
         }
     }
@@ -511,7 +511,7 @@ struct CommandModeView: View {
         } label: {
             Label(self.settings.commandModeConfirmBeforeExecute ? "Ask first" : "Run directly", systemImage: self.settings.commandModeConfirmBeforeExecute ? "checkmark.shield" : "exclamationmark.shield")
         }
-        .fluidDropdownStyle(appearance: .inline, tone: self.settings.commandModeConfirmBeforeExecute ? self.theme.palette.secondaryText : self.theme.palette.warning)
+        .fluidDropdownStyle(appearance: .inline, tone: self.settings.commandModeConfirmBeforeExecute ? self.theme.palette.secondaryText : self.theme.palette.primaryText)
         .accessibilityLabel(AppLocalization.text("Command approval"))
         .accessibilityValue(AppLocalization.text(self.settings.commandModeConfirmBeforeExecute ? "Ask before risky commands" : "Run without asking"))
         .help(AppLocalization.text("Choose whether potentially destructive commands require your approval"))
@@ -524,21 +524,16 @@ struct CommandModeView: View {
                 HStack(spacing: 8) {
                     Button(action: self.chooseImage) {
                         Image(systemName: "paperclip")
-                            .font(.fluidSystem(size: 18))
-                            .frame(width: 24, height: 24)
-                            .foregroundStyle(self.theme.palette.secondaryText)
                     }
-                    .fluidGlassAction(circular: true, quiet: true)
+                    .fluidAction(size: .icon, quiet: true)
                     .disabled(self.attachmentBlockingReason != nil || self.ownsASRRecording)
                     .help(self.attachmentBlockingReason ?? AppLocalization.text("Attach an image, or drop one here"))
                     .accessibilityLabel("Attach image")
                     Button(action: self.toggleRecording) {
                         Image(systemName: self.ownsASRRecording ? "mic.fill" : "mic")
-                            .font(.fluidSystem(size: 20))
-                            .frame(width: 24, height: 24)
-                            .foregroundStyle(self.ownsASRRecording ? self.theme.palette.readableText(.red) : self.theme.palette.secondaryText)
+                            .foregroundStyle(self.ownsASRRecording ? self.theme.look.destructive : self.theme.palette.secondaryText)
                     }
-                    .fluidGlassAction(circular: true, quiet: true)
+                    .fluidAction(size: .icon, quiet: true)
                     .disabled(self.isSubmissionPending || self.service.isProcessing || self.service.pendingCommand != nil || self.isASRStartPending || self.isASRStopPending || (self.asr.isRunning && !self.ownsASRRecording))
                     .help(AppLocalization.text(self.ownsASRRecording ? "Stop recording and send" : "Speak a command"))
                     .accessibilityLabel(AppLocalization.text(self.ownsASRRecording ? "Stop recording and send" : "Speak a command"))
@@ -546,10 +541,8 @@ struct CommandModeView: View {
                         if self.ownsASRRecording { self.toggleRecording() } else { self.submitCommand() }
                     } label: {
                         Image(systemName: self.ownsASRRecording ? "stop.fill" : "arrow.up")
-                            .font(.fluidSystem(size: 17, weight: .semibold))
-                            .frame(width: 24, height: 24)
                     }
-                    .fluidGlassAction(prominent: true, circular: true, tone: self.theme.palette.primaryText)
+                    .fluidAction(.primary, size: .icon)
                     .disabled(self.ownsASRRecording ? self.isASRStopPending : !self.canSubmitCommand)
                     .help(AppLocalization.text(self.ownsASRRecording ? "Stop recording and send" : "Send message"))
                     .accessibilityLabel(AppLocalization.text(self.ownsASRRecording ? "Stop recording and send" : "Send message"))
@@ -578,7 +571,7 @@ struct CommandModeView: View {
         .disabled(!self.canChangeSession)
         .help(self.sessionBlockingReason ?? AppLocalization.text("Search models across verified providers"))
         .accessibilityLabel(AppLocalization.text("Choose model"))
-        .popover(isPresented: self.$showModelPicker, arrowEdge: .top) {
+        .fluidPopover(isPresented: self.$showModelPicker, arrowEdge: .top) {
             CommandModelPicker(
                 options: self.modelOptions,
                 selectedProviderID: self.selectedModelProviderID,

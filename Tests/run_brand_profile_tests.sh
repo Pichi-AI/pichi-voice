@@ -24,9 +24,11 @@ declarations = declarations.replace('private nonisolated static func defaultCach
     + declarations + '\n}\n')
 PY
 python3 Tests/Support/write_private_profile_standalone_types.py "$pichi_test_dir/ProfileTypes.swift"
-xcrun swiftc -parse-as-library -module-cache-path "$pichi_test_dir/ModuleCache" -D FLUID_ASR_BASELINE Sources/Fluid/Localization/AppLocalization.swift Sources/Fluid/Branding/AppBrand.swift Sources/Fluid/Branding/BrandPackage.swift Sources/Fluid/Branding/BrandDistribution.swift "$pichi_test_dir/ProfileTypes.swift" Sources/Fluid/Account/PrivateProfileStorage.swift Sources/Fluid/Services/FileLogger.swift Sources/Fluid/Services/DebugLogger.swift "$pichi_test_dir/ModelFeedCacheProjection.swift" Tests/BrandProfileTests.swift -o "$pichi_test_dir/tests"
-"$pichi_test_dir/tests"
-xcrun swiftc -parse-as-library -module-cache-path "$pichi_test_dir/ModuleCache" -D DEBUG -D FLUID_ASR_BASELINE Sources/Fluid/Localization/AppLocalization.swift Sources/Fluid/Branding/AppBrand.swift Sources/Fluid/Branding/BrandPackage.swift Sources/Fluid/Branding/BrandDistribution.swift "$pichi_test_dir/ProfileTypes.swift" Sources/Fluid/Account/PrivateProfileStorage.swift Sources/Fluid/Services/FileLogger.swift Sources/Fluid/Services/DebugLogger.swift "$pichi_test_dir/ModelFeedCacheProjection.swift" Tests/BrandProfileTests.swift -o "$pichi_test_dir/debug-tests"
+xcrun swiftc -parse-as-library -module-cache-path "$pichi_test_dir/ModuleCache" Sources/Fluid/Localization/AppLocalization.swift Sources/Fluid/Branding/AppBrand.swift Sources/Fluid/Branding/BrandPackage.swift Sources/Fluid/Branding/BrandDistribution.swift "$pichi_test_dir/ProfileTypes.swift" Sources/Fluid/Account/PrivateProfileStorage.swift Sources/Fluid/Services/FileLogger.swift Sources/Fluid/Services/DebugLogger.swift "$pichi_test_dir/ModelFeedCacheProjection.swift" Tests/BrandProfileTests.swift -o "$pichi_test_dir/tests"
+# The logger part writes real files: give it a home of its own, never the user's Library.
+mkdir -p "$pichi_test_dir/home/Library"
+CFFIXED_USER_HOME="$pichi_test_dir/home" PICHI_BRAND_PROFILE_TEST_HOME="$pichi_test_dir/home" "$pichi_test_dir/tests"
+xcrun swiftc -parse-as-library -module-cache-path "$pichi_test_dir/ModuleCache" -D DEBUG Sources/Fluid/Localization/AppLocalization.swift Sources/Fluid/Branding/AppBrand.swift Sources/Fluid/Branding/BrandPackage.swift Sources/Fluid/Branding/BrandDistribution.swift "$pichi_test_dir/ProfileTypes.swift" Sources/Fluid/Account/PrivateProfileStorage.swift Sources/Fluid/Services/FileLogger.swift Sources/Fluid/Services/DebugLogger.swift "$pichi_test_dir/ModelFeedCacheProjection.swift" Tests/BrandProfileTests.swift -o "$pichi_test_dir/debug-tests"
 # CLI probes inside real, isolated bundle layouts exercise Bundle.main identity.
 # They only compute URLs: no model feed fetch, app launch or user-state writes.
 python3 -S - "$pichi_test_dir" <<'PY'

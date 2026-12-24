@@ -186,14 +186,13 @@ struct FileTranscriptionView: View {
                     .font(self.theme.typography.caption)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(self.theme.palette.accent)
-                    .foregroundStyle(self.theme.palette.accentForeground)
-                    .cornerRadius(8)
+                    .foregroundStyle(self.theme.look.primaryAction.label)
+                    .background(self.theme.look.primaryAction.body.top, in: Capsule())
                     .padding()
                     .transition(self.reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
-        .sheet(item: self.$speakerEditor) { request in
+        .fluidPopup(item: self.$speakerEditor, size: .fitted, dismissesOnOutsideClick: false) { request in
             FileTranscriptSpeakersSheet(
                 entry: request.entry,
                 focusedSpeaker: request.focusedSpeaker,
@@ -339,15 +338,7 @@ struct FileTranscriptionView: View {
         .font(self.theme.typography.bodySmall)
         .foregroundStyle(self.theme.palette.secondaryText)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
-        .background(
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous)
-                .fill(self.theme.palette.cardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous)
-                        .stroke(self.theme.palette.cardBorder.opacity(0.45), lineWidth: 1)
-                )
-        )
+        .padding(.vertical, self.theme.metrics.spacing.xs)
         .accessibilityLabel(
             AppLocalization.format("File transcription unavailable. Wait for the active %@ to finish.", AppLocalization.text(activity.displayName))
         )
@@ -374,23 +365,19 @@ struct FileTranscriptionView: View {
                         Spacer(minLength: self.theme.metrics.spacing.sm)
                         FluidGlassControlGroup {
                             HStack(spacing: self.theme.metrics.spacing.sm) {
-                                Button {
+                                FluidCloseButton(title: "Remove selected file") {
                                     guard self.privateProjection.isCurrent else { return }
                                     self.privateProjection.selectedFileURL = nil
                                     self.transcriptionService.reset()
-                                } label: {
-                                    Image(systemName: "xmark")
                                 }
-                                .meetingGlassAction(circular: true)
                                 .disabled(self.transcriptionService.isTranscribing)
-                                .accessibilityLabel("Remove selected file")
                                 .help("Remove file")
                                 Button {
                                     self.privateProjection.performTranscription { await self.transcribeFile() }
                                 } label: {
                                     Label(AppLocalization.text(self.transcriptionService.isTranscribing ? "Transcribing…" : "Transcribe"), systemImage: "waveform")
                                 }
-                                .meetingGlassAction(prominent: true)
+                                .fluidAction(.primary)
                                 .disabled(self.transcriptionService.isTranscribing || self.conflictingActivity != nil)
                                 .help(AppLocalization.text(self.conflictingActivity != nil ? "Wait for the active transcription to finish" : "Transcribe the selected file"))
                             }
@@ -398,7 +385,7 @@ struct FileTranscriptionView: View {
                         .fixedSize()
                     }
                     if SpeakerDiarizationService.isSupported {
-                        Divider()
+                        FluidHairline()
                         HStack(spacing: self.theme.metrics.spacing.md) {
                             Toggle("Label speakers", isOn: self.$settings.fileTranscriptionSpeakerLabelsEnabled)
                                 .fluidSwitch()
@@ -448,15 +435,17 @@ struct FileTranscriptionView: View {
                     .frame(maxWidth: .infinity, minHeight: 88)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .fluidSelectableRow(isSelected: false, cornerRadius: self.theme.metrics.corners.md)
                 .keyboardShortcut("n", modifiers: .command)
                 .background(self.theme.palette.cardBackground, in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.md))
                 .overlay {
                     RoundedRectangle(cornerRadius: self.theme.metrics.corners.md)
                         .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-                        .foregroundStyle(self.theme.palette.secondaryText.opacity(self.privateProjection.isDropTargeted ? 0.7 : 0.2))
+                        .foregroundStyle(self.theme.look.secondaryText.opacity(self.privateProjection.isDropTargeted ? 0.7 : 0.2))
                         .allowsHitTesting(false)
                 }
+                // The accent shows only while a file is over it: the one moment the drop zone leads.
+                .fluidLeadGlow(cornerRadius: self.theme.metrics.corners.md, dash: [5, 4], isEmphasized: true, isOn: self.privateProjection.isDropTargeted)
                 .accessibilityLabel("Drop audio or video to transcribe, or choose a file")
                 .help(AppLocalization.text(FileTranscriptionService.supportedFormatsDescription))
                 .onDrop(of: [.fileURL], isTargeted: self.$privateProjection.isDropTargeted) { providers in
@@ -470,8 +459,7 @@ struct FileTranscriptionView: View {
 
     private var progressCard: some View {
         VStack(spacing: 16) {
-            ProgressView(value: self.transcriptionService.progress)
-                .progressViewStyle(.linear)
+            FluidProgressBar(fraction: self.transcriptionService.progress)
 
             HStack {
                 ProgressView()
@@ -499,22 +487,6 @@ struct FileTranscriptionView: View {
     private var transcriptHome: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-                HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
-                    MeetingDocumentTitle(title: AppLocalization.text("Transcripts"))
-                    Text("\(self.fileHistoryStore.entries.count)")
-                        .font(self.theme.typography.badge)
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                    Spacer()
-                    Button("Delete all", systemImage: "trash", role: .destructive) {
-                        self.privateProjection.showingClearConfirmation = true
-                    }
-                    .font(self.theme.typography.bodySmall)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .padding(self.theme.metrics.spacing.sm)
-                    .meetingHoverFeedback()
-                    .disabled(self.fileHistoryStore.entries.isEmpty)
-                }
                 self.fileSelectionCard
                 if let activity = self.conflictingActivity {
                     self.activityConflictCard(activity: activity)
@@ -523,30 +495,34 @@ struct FileTranscriptionView: View {
                     self.progressCard
                 }
                 if let error = self.transcriptionService.error {
-                    self.errorCard(error: error)
-                }
-                if let message = self.privateProjection.dropErrorMessage {
-                    self.dropErrorCard(message: message)
-                }
-                HStack(spacing: self.theme.metrics.spacing.sm) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(self.theme.palette.secondaryText)
-                    ThemeSearchField(title: "Search transcripts", text: self.$privateProjection.searchQuery)
-                        .accessibilityLabel(AppLocalization.text("Search filenames and transcript text"))
-                    if !self.privateProjection.searchQuery.isEmpty {
-                        Button { self.privateProjection.searchQuery = "" } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(self.theme.palette.secondaryText)
-                        }
-                        .buttonStyle(.plain)
-                        .meetingHoverFeedback()
-                        .accessibilityLabel("Clear transcript search")
+                    self.errorCard(error) {
+                        guard self.privateProjection.isCurrent else { return }
+                        self.transcriptionService.reset()
                     }
                 }
-                .padding(self.theme.metrics.spacing.md)
-                .fluidDropdownSurface()
+                if let message = self.privateProjection.dropErrorMessage {
+                    self.errorCard(message) { self.privateProjection.dropErrorMessage = nil }
+                }
+                // Sits right above the list it searches.
+                FluidListHeader(
+                    searchText: self.$privateProjection.searchQuery,
+                    total: self.fileHistoryStore.entries.count,
+                    itemName: "transcript",
+                    itemsName: "transcripts",
+                    searchAccessibilityLabel: "Search filenames and transcript text",
+                    searchLeads: true
+                ) {
+                    if !self.fileHistoryStore.entries.isEmpty {
+                        Button("Delete all", systemImage: "trash", role: .destructive) {
+                            self.privateProjection.showingClearConfirmation = true
+                        }
+                        .fluidAction(quiet: true)
+                    }
+                }
                 if !self.settings.saveTranscriptionHistory {
                     Text("History is off: new results are not saved")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.secondaryText)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -571,6 +547,7 @@ struct FileTranscriptionView: View {
                 }
             )
         }
+        .fluidPageColumn()
     }
 
     private func exportTranscript(_ entry: FileTranscriptionEntry, format: ExportFormat) {
@@ -592,7 +569,7 @@ struct FileTranscriptionView: View {
                 Button { self.openTranscriptID = nil } label: {
                     Label("All transcripts", systemImage: "chevron.left")
                 }
-                .meetingGlassAction()
+                .fluidAction()
                 .keyboardShortcut("[", modifiers: .command)
                 Spacer()
                 if self.transcriptionService.isTranscribing {
@@ -605,20 +582,20 @@ struct FileTranscriptionView: View {
                     Button { self.openTranscriptID = nil } label: {
                         Label("Transcription failed", systemImage: "exclamationmark.triangle")
                     }
-                    .meetingGlassAction(tone: self.theme.palette.warning)
+                    .fluidAction()
                     .help(error)
                     .accessibilityHint("Return to the upload to view the error and try again")
                 }
                 Button(action: self.newTranscript) {
                     Label("New transcript", systemImage: "plus")
                 }
-                .meetingGlassAction()
+                .fluidAction()
                 .disabled(self.transcriptionService.isTranscribing)
                 .keyboardShortcut("n", modifiers: .command)
             }
             .padding(.horizontal, FluidPageLayout.inset)
             .padding(.vertical, 12)
-            Divider()
+            FluidHairline()
 
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.md) {
@@ -642,7 +619,7 @@ struct FileTranscriptionView: View {
                     }
                 }
                 .padding(self.theme.metrics.spacing.lg)
-                Divider()
+                FluidHairline()
                 if entry.speakerSegments.isEmpty {
                     if let notice = entry.speakerLabelingNotice {
                         self.speakerNotice(notice)
@@ -762,12 +739,11 @@ struct FileTranscriptionView: View {
                     } label: {
                         Label("Edit speakers", systemImage: "person.2")
                     }
-                    .meetingGlassAction()
+                    .fluidAction()
                 }
-                Button { self.copyToClipboard(entry.text) } label: {
-                    Label("Copy", systemImage: "doc.on.doc")
+                FluidCopyButton(help: "Copy transcript", title: "Copy") {
+                    self.privateProjection.isCurrent && ClipboardService.copyToClipboard(entry.text)
                 }
-                .meetingGlassAction()
                 Menu {
                     ForEach(ExportFormat.allCases, id: \.self) { format in
                         Button(AppLocalization.text(format.rawValue)) { self.exportTranscript(entry, format: format) }
@@ -775,7 +751,7 @@ struct FileTranscriptionView: View {
                 } label: {
                     Label("Export", systemImage: "square.and.arrow.up")
                 }
-                .fluidGlassMenuAction()
+                .fluidAction()
                 Menu {
                     Button("Delete transcript…", systemImage: "trash", role: .destructive) {
                         guard self.privateProjection.isCurrent else { return }
@@ -785,7 +761,7 @@ struct FileTranscriptionView: View {
                     Image(systemName: "ellipsis")
                 }
                 .menuIndicator(.hidden)
-                .meetingGlassAction(circular: true)
+                .fluidAction(size: .icon)
                 .accessibilityLabel("Transcript actions")
             }
         }
@@ -807,59 +783,15 @@ struct FileTranscriptionView: View {
 
     // MARK: - Error Card
 
-    private func errorCard(error: String) -> some View {
+    private func errorCard(_ message: String, dismiss: @escaping () -> Void) -> some View {
         HStack {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundColor(self.theme.palette.readableText(.red))
-
-            Text(error)
-                .font(self.theme.typography.bodySmall)
-
+            FluidWarningLabel(message)
             Spacer()
-
-            Button("Dismiss") {
-                guard self.privateProjection.isCurrent else { return }
-                self.transcriptionService.reset()
-            }
-            .fluidGlassAction()
+            Button("Dismiss", action: dismiss)
+                .fluidAction()
         }
         .padding()
-        .background(
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous)
-                .fill(self.theme.palette.cardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous)
-                        .stroke(Color.red.opacity(0.4), lineWidth: 1)
-                )
-        )
-    }
-
-    // MARK: - Drop Error Card
-
-    private func dropErrorCard(message: String) -> some View {
-        HStack {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundColor(self.theme.palette.readableText(.red))
-
-            Text(message)
-                .font(self.theme.typography.bodySmall)
-
-            Spacer()
-
-            Button("Dismiss") {
-                self.privateProjection.dropErrorMessage = nil
-            }
-            .fluidGlassAction()
-        }
-        .padding()
-        .background(
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous)
-                .fill(self.theme.palette.cardBackground)
-                .overlay(
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous)
-                        .stroke(Color.red.opacity(0.4), lineWidth: 1)
-                )
-        )
+        .background(self.theme.look.surface, in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.lg, style: .continuous))
     }
 
     // MARK: - Helper Functions

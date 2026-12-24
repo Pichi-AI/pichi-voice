@@ -364,18 +364,19 @@ struct BrandProfileTests {
         }
         precondition(AppBrand.logsDirectory(in: library, storageNamespace: AppBrand.storageNamespace)
             == library.appendingPathComponent("Logs", isDirectory: true).appendingPathComponent(AppBrand.bundleIdentifier, isDirectory: true))
-        // The real logger smoke test is compiled only with the existing isolated baseline mode.
-        #if FLUID_ASR_BASELINE
+        // The real logger writes into the Library folder, so this part runs only in the empty home the runner makes.
+        guard let home = ProcessInfo.processInfo.environment["PICHI_BRAND_PROFILE_TEST_HOME"].map({ URL(fileURLWithPath: $0, isDirectory: true) }),
+              let isolatedLibrary = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first,
+              isolatedLibrary.standardizedFileURL == home.appendingPathComponent("Library", isDirectory: true).standardizedFileURL
+        else { preconditionFailure("The logger test needs the isolated home of Tests/run_brand_profile_tests.sh") }
         let logger = FileLogger.shared
         let log = logger.currentLogFileURL()
         let logDirectory = log.deletingLastPathComponent()
-        let baselineRoot = logDirectory.deletingLastPathComponent().deletingLastPathComponent()
-        precondition(baselineRoot.deletingLastPathComponent().standardizedFileURL == URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).standardizedFileURL)
-        precondition(baselineRoot.lastPathComponent.hasPrefix("FluidASRBaseline-"))
+        precondition(logDirectory.deletingLastPathComponent().standardizedFileURL
+            == isolatedLibrary.appendingPathComponent("Logs", isDirectory: true).standardizedFileURL)
         precondition(logDirectory.lastPathComponent == AppBrand.storageNamespace)
         precondition(log.lastPathComponent == "diagnostics.log")
-        defer { try? FileManager.default.removeItem(at: baselineRoot) }
-        let oldDirectory = baselineRoot.appendingPathComponent("Logs/Fluid", isDirectory: true)
+        let oldDirectory = isolatedLibrary.appendingPathComponent("Logs/Fluid", isDirectory: true)
         try FileManager.default.createDirectory(at: oldDirectory, withIntermediateDirectories: true)
         let oldLog = oldDirectory.appendingPathComponent("Fluid.log")
         let sentinel = Data("Another installation's synthetic log\n".utf8)
@@ -395,8 +396,7 @@ struct BrandProfileTests {
             precondition(size <= 1_048_576 + line.utf8.count + 1, "The existing rotation bound includes at most one final line")
         }
         try self.require(try Data(contentsOf: oldLog) == sentinel)
-        print("Diagnostic log identity, isolated baseline, rotation, joined queue and direct crash writes passed")
-        #endif
+        print("Diagnostic log identity, isolated home, rotation, joined queue and direct crash writes passed")
     }
 
     static func verifyLogoVisibility(_ packaged: BrandPackage) throws {

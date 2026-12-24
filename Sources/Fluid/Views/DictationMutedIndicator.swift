@@ -21,8 +21,8 @@ struct DictationMutedIndicator: View {
             .fixedSize()
             mutedIcon.fixedSize()
         }
-        .font(self.theme.typography.captionStrong)
-        .foregroundStyle(overlayTheme.palette.warning)
+        .font(.fluidSystem(size: 12, weight: .semibold))
+        .foregroundStyle(.white.opacity(0.92))
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(AppLocalization.text("Dictation muted. Release Space to resume."))

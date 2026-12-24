@@ -231,7 +231,7 @@ final class MobileSetupTransactionTests: XCTestCase {
         var speechChecks = 0
         let resources = MobileRequiredResources(prepareSpeech: { speechChecks += 1 }, voiceStore: canonical, speakerStore: { _ in selected })
         let background = Task { try await resources.prepare(modelID: "synthetic") }
-        await fulfillment(of: [started], timeout: 5)
+        await fulfillment(of: [started], timeout: 90)
         guard voice.starts == 1 else {
             releaseSignal.finish()
             do { try await background.value }

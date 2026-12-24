@@ -15,12 +15,13 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
     @Published var pendingBackupSetupRefresh = false
     @Published var pendingSourceChoiceRefresh = false
     @Published var draftMeetingAudioRetentionPolicy = SettingsStore.shared.meetingAudioRetentionPolicy
-    @Published var isShowingMeetingSettings = false
     @Published var actionErrorMessage: String?
     @Published var selectedHistorySessionID: MeetingSessionID?
     /// The meetings that stop, process or finish behind the page; see `MeetingPageFocus`.
     @Published var leftSessionIDs: Set<MeetingSessionID> = []
     @Published var resumedSummarySession: MeetingSession?
+    /// The meeting whose page the person left while its summary was being written.
+    var leftSummarySessionID: MeetingSessionID?
     @Published var pendingDeleteSession: MeetingSession?
     @Published var pendingDeleteAudioSession: MeetingSession?
     @Published var renameSessionID: MeetingSessionID?
@@ -87,10 +88,10 @@ final class MeetingViewPrivateProjection: ObservableObject, PrivateProfileTransi
     func releasePanel() { panel = nil }
 
     func clearPayloads() {
-        selectedHistorySessionID = nil; leftSessionIDs = []; resumedSummarySession = nil
+        selectedHistorySessionID = nil; leftSessionIDs = []; resumedSummarySession = nil; leftSummarySessionID = nil
         pendingDeleteSession = nil; pendingDeleteAudioSession = nil
         renameSessionID = nil; renameSource = nil; renameDraft = ""; searchText = ""; actionErrorMessage = nil
-        isShowingMeetingSettings = false; pendingBackupSetupRefresh = false; pendingSourceChoiceRefresh = false
+        pendingBackupSetupRefresh = false; pendingSourceChoiceRefresh = false
         draftMeetingAudioRetentionPolicy = SettingsStore.shared.meetingAudioRetentionPolicy
         // Clear private titles and unsaved settings without writing into any profile's defaults.
         setupDraft = MeetingTranscriptionSetupDraft(settings: .shared)
