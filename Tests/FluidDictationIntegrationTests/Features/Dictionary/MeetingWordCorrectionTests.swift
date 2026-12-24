@@ -327,6 +327,22 @@ final class MeetingWordCorrectionTests: XCTestCase {
         }
     }
 
+    /// Between two distant corrections lies speech that is not read again. The words on its two sides were never said together.
+    func testCleanupReadsDistantCorrectionsApart() async throws {
+        var words = (0..<1000).map { String(format: "s%04d", $0) }
+        let first = 100, second = 900
+        // The last row read after the first correction and the first one read before the second.
+        (words[first + 171], words[second - 171]) = ("альфа", "бета")
+        let redactor = SecretRedactor(secret: "альфа бета")
+        let (coordinator, _, session) = try await self.saved(self.rows(words), redactor: redactor)
+        let corrected = try await coordinator.correctTranscriptWords(
+            sessionID: session.id, edits: self.edits(session, [first: "новое", second: "новое"])
+        )
+        (words[first], words[second]) = ("новое", "новое")
+        XCTAssertEqual(corrected.transcriptSegments.map(\.text), words)
+        XCTAssertTrue(redactor.inputs.contains { $0.contains("альфа") } && redactor.inputs.contains { $0.contains("бета") }, "Both sides were read")
+    }
+
     func testCleanupKeepsNoHeardWordsAndReadsTheEmptiedRowAsBefore() async throws {
         let (coordinator, _, session) = try await self.saved(
             self.rows(["Пьёт", "при", "габалин", "утромм", "и", "вечером."]), redactor: SecretRedactor(secret: "Ефремцев")

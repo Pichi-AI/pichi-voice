@@ -46,25 +46,29 @@ nonisolated enum MeetingTranscriptPrivacyPolicy {
     static func redactedRows(_ corrected: Set<MeetingTranscriptSegmentID>, of session: MeetingSession,
                              using redactor: any TranscriptTextRedacting) async throws -> MeetingSession {
         let rows = session.transcriptSegments
-        var read = IndexSet()
+        var copy = session
         for track in Dictionary(grouping: rows.indices, by: { rows[$0].sourceTrackID }).values {
             let ordered = track.sorted { (rows[$0].start, $0) < (rows[$1].start, $1) }
+            var read = IndexSet()
             for place in ordered.indices where corrected.contains(rows[ordered[place]].id) {
-                read.insert(ordered[place])
+                read.insert(place)
                 for step in [-1, 1] {
                     var length = 0, near = place + step
                     while ordered.indices.contains(near), length < MeetingTranscriptPrivacyContext.maximumContextUTF16 {
-                        read.insert(ordered[near])
+                        read.insert(near)
                         length += rows[ordered[near]].text.utf16.count + 1
                         near += step
                     }
                 }
             }
-        }
-        var copy = session
-        let checked = try await self.redactedSegments(read.map { rows[$0] }, using: redactor)
-        for (index, row) in zip(read, checked.segments) where corrected.contains(row.id) || checked.spans[row.id] != nil {
-            copy.transcriptSegments[index] = row
+            // Distant places are read apart: joined, they would form phrases that nobody said.
+            for places in read.rangeView {
+                let indices = ordered[places]
+                let checked = try await self.redactedSegments(indices.map { rows[$0] }, using: redactor)
+                for (index, row) in zip(indices, checked.segments) where corrected.contains(row.id) || checked.spans[row.id] != nil {
+                    copy.transcriptSegments[index] = row
+                }
+            }
         }
         return copy
     }

@@ -547,6 +547,37 @@ final class MobileTranscriptWordsTests: XCTestCase {
         XCTAssertTrue(words.isReady())
     }
 
+    /// The page lets go of the text as soon as the account begins to change, while the correction is still on its way.
+    func testAChangeOfTheAccountWaitsForTheCorrection() async throws {
+        let previous = PrivateProfileStorage.current, wasAdmitted = PrivateProfileStorage.acceptsNewWork
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("MobileTranscriptWordsTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            PrivateProfileStorage.select(previous)
+            if !wasAdmitted { PrivateProfileStorage.closeAdmission() }
+            try? FileManager.default.removeItem(at: root)
+        }
+        try PrivateProfileStorage.select(PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root))
+        let fixture = try await MobileWordFixture("Откройте Пичи сегодня.", for: self)
+        let profiles = PrivateProfileService()
+        var textsWhenClosed: [String]?, wordsWhenClosed: [String]?
+        try profiles.configure(isBusy: { false }, prepare: {}, activate: { _ in }, conceal: {
+            textsWhenClosed = try await fixture.savedTexts()
+            wordsWhenClosed = fixture.dictionary.words.map(\.replacement)
+        })
+        var words: MobileTranscriptWords? = MobileTranscriptWords(
+            fixture.words.paragraphs, of: fixture.session, coordinator: fixture.coordinator, dictionary: fixture.dictionary, profiles: profiles
+        ) { _ in }
+        try words?.correct("Пичи", at: fixture.place(of: "Пичи", in: 0), of: fixture.words.paragraphs[0].id, to: "Pichi")
+        words = nil
+
+        let identity = AccountIdentity(issuer: "https://synthetic.invalid", subject: UUID().uuidString, internalUserID: "synthetic")
+        let account = AccountContext(identity: identity, organizationID: nil, workspaceID: nil, generation: UUID())
+        try await profiles.transition(from: nil, to: account, generation: account.generation)
+        XCTAssertEqual(textsWhenClosed, ["Откройте Pichi сегодня."], "Saved before the profile closed")
+        XCTAssertEqual(wordsWhenClosed, ["Pichi"])
+    }
+
     func testANewerReadingReplacesTheTextAndAnOlderOneDoesNot() async throws {
         let fixture = try await MobileWordFixture("Откройте Пичи сегодня.", "Окно закройте.", for: self), words = fixture.words
         let (before, old) = (fixture.session, words.paragraphs)
