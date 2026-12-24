@@ -138,10 +138,33 @@ final class MeetingCallSpeakerPageTests: XCTestCase {
         XCTAssertEqual(timeline.turns, [.init(name: "Имя Б", start: 10, end: 11)])
         XCTAssertEqual(timeline.ownNames, ["Имя А"])
         XCTAssertEqual(log.lines, [
-            "call_page module=yandex-telemost read=complete tiles=2 named=2 own=true nodes=9 depth=3 ms=0",
+            "call_page module=yandex-telemost read=complete tiles=2 named=2 own=true nodes=9 depth=3 styled=0 ms=0",
             "call_page_class p1 +off -on",
-            "call_page module=yandex-telemost read=partial tiles=0 named=0 own=false nodes=2 depth=1 ms=0",
+            "call_page module=yandex-telemost read=partial tiles=0 named=0 own=false nodes=2 depth=1 styled=0 ms=0",
             "call_page_summary module=yandex-telemost reads=3 incomplete=1 speaking=2 turns=1 own=true",
+        ])
+    }
+
+    func testUnknownPageLogsItsLayoutAndStyleChangesWithoutText() async throws {
+        let profile = try XCTUnwrap(MeetingCommunicationModuleHost.snapshot.registration(id: "google-meet")?.speakerPage)
+        let readings = ["quiet", "loud"].map { style -> MeetingCallSpeakerReading in
+            let person = PageNode("AXGroup", ["tile", style, "Имя А"], children: [PageNode("AXStaticText", value: "Имя А")])
+            var reader = PageReader()
+            var page = MeetingCallSpeakerPage<PageReader>(profile: profile)
+            return page.read(root: PageNode("AXWebArea", children: [person, PageNode("AXButton", label: "Имя А")]), reader: &reader)
+        }
+        let clock = PageClock(10)
+        let log = PageLog()
+        let monitor = self.monitor(PageSource(readings), clock: clock, log: log)
+        for time in [10.0, 11] {
+            clock.set(time)
+            monitor.request(self.target)
+            await self.drain()
+        }
+        XCTAssertEqual(log.lines, [
+            "call_page module=yandex-telemost read=complete tiles=0 named=0 own=false nodes=4 depth=2 styled=1 ms=0",
+            "call_page_tree 1 from=0 0W 1G.tile.quiet 2T 1B",
+            "call_page_style +loud -quiet",
         ])
     }
 
