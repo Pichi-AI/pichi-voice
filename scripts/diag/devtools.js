@@ -62,11 +62,17 @@
     samples.push({ t: now, marked, ok: marked > -3 && now - since > 1500, people });
   };
   const timer = setInterval(tick, 400);
+  // Compare every person only with themselves: tiles differ from each other even in silence.
   const score = list => {
-    const yes = new Map(), no = new Map(); let y = 0, n = 0;
-    for (const s of list) for (const [i, set] of Object.entries(s.people)) { const on = +i === s.marked; on ? y++ : n++; const m = on ? yes : no; for (const x of set) m.set(x, (m.get(x) || 0) + 1); }
-    if (!y || !n) return [];
-    return [...new Set([...yes.keys(), ...no.keys()])].map(x => ({ x, a: (yes.get(x) || 0) / y, b: (no.get(x) || 0) / n })).sort((p, q) => Math.abs(q.a - q.b) - Math.abs(p.a - p.b));
+    const sum = new Map(); let people = 0;
+    names.forEach((_, i) => {
+      const mine = list.filter(s => s.people[i]), yes = mine.filter(s => s.marked === i), no = mine.filter(s => s.marked !== i);
+      if (yes.length < 3 || no.length < 3) return;
+      people++;
+      const share = (part, x) => part.filter(s => s.people[i].has(x)).length / part.length;
+      for (const x of new Set(mine.flatMap(s => [...s.people[i]]))) { const r = sum.get(x) || { x, a: 0, b: 0 }; r.a += share(yes, x); r.b += share(no, x); sum.set(x, r); }
+    });
+    return [...sum.values()].map(r => ({ x: r.x, a: r.a / people, b: r.b / people })).sort((p, q) => Math.abs(q.a - q.b) - Math.abs(p.a - p.b));
   };
   const guess = (s, r) => { const w = Object.entries(s.people).filter(([, set]) => set.has(r.x) === (r.a >= r.b)).map(([i]) => +i); return w.length === 1 ? w[0] : w.length ? -2 : -1; };
   const finish = () => {
