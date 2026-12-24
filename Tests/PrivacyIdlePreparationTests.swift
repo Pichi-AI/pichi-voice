@@ -121,11 +121,17 @@ nonisolated final class MeetingTimelineTrace: Sendable {
     static let shared: MeetingTimelineTrace? = nil
     func record(_ event: String, fields: [String: String]) {}
 }
+/// The Local API answers other apps differently while Pichi is off the screen.
+@MainActor final class IdleSceneLocalAPIProbe {
+    private(set) var sceneEvents: [Bool] = []
+    func setSceneActive(_ active: Bool) { sceneEvents.append(active) }
+}
 @MainActor final class IdleSceneHostProbe {
     let meetingSessionCoordinator = IdleSceneCoordinatorProbe()
     let privacyActivation = IdleScenePrivacyActivationProbe()
     let requiredResources = IdleSceneRequiredResourcesProbe()
     let cloudPublication: IdleSceneCloudProbe? = IdleSceneCloudProbe()
+    let localAPI: IdleSceneLocalAPIProbe? = IdleSceneLocalAPIProbe()
     let asr = IdleSceneASRProbe()
     let meetingModelResidency = IdleSceneResidencyProbe()
     let transcriptPrivacy = IdleScenePrivacyProbe()
@@ -204,6 +210,8 @@ struct PrivacyIdlePreparationTests {
             await until { await MainActor.run { host.preparations == 1 } }
             check(mobileSceneUsesInitialCallback, "One scene callback must supply both initial and later phases")
             check(host.hasRestoredInitialState && host.preparations == 1, "Foreground preparation starts once after restoration joins")
+            check(host.localAPI?.sceneEvents == host.cloudPublication?.sceneEvents,
+                  "the Local API learns of the screen together with the cloud owner")
             check(host.hasRestoredAccount && host.cloudPublication?.sceneEvents == [true],
                 "The actual scene callback retains account readiness and notifies the cloud boundary")
             await host.requiredPreparationTask?.value

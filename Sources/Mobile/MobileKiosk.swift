@@ -7,6 +7,7 @@ enum MobileMeetingRecordingActions {
                                  required: MobileRequiredResources,
                                  privacyActivation: MobilePrivacyActivation,
                                  settings: SettingsStore = .shared,
+                                 details: MobileLocalAPI.RecordingDetails = .init(),
                                  canStart: @MainActor () -> Bool = { true }) async throws {
         guard !Task.isCancelled && canStart() else { throw CancellationError() }
         try await required.prepare(modelID: settings.selectedSpeechModel.rawValue)
@@ -14,8 +15,12 @@ enum MobileMeetingRecordingActions {
         try await privacyActivation.waitUntilReadyIfRequested()
         guard !Task.isCancelled && canStart() else { throw CancellationError() }
         // The shared in-room default title, which the catalog calls Recording on iPhone and iPad.
-        let configuration = try await coordinator.defaultConfiguration(mode: .inRoom,
-            title: AppLocalization.text("In-room meeting"))
+        // A title another app supplies through the Local API is the recording's own name.
+        var configuration = try await coordinator.defaultConfiguration(mode: .inRoom,
+            title: details.title ?? AppLocalization.text("In-room meeting"))
+        if details.title != nil { configuration.timestampDefaultTitle = false }
+        configuration.locationName = details.location
+        configuration.externalID = details.externalID
         guard !Task.isCancelled && canStart() else { throw CancellationError() }
         // A new meeting over an interrupted or failed one starts as Record Again: the old meeting
         // is resolved once capture runs, so its offer stops reopening, and stays if the start fails.

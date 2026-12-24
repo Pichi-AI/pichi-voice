@@ -39,6 +39,10 @@ Imported names and taglines are user data. They are not translated or recursivel
 
 Suggested dictionary, backup and audio archive filenames use a sanitized current-brand prefix, bounded by UTF-8 bytes for filesystem compatibility. Transfer schema identifiers stay unchanged. The factory Parakeet vocabulary resolves its product placeholder only when creating a missing dictionary or requesting factory defaults. Existing dictionaries, explicit user words, transcripts and genuine model-author attribution are never rewritten on brand import.
 
+## iPhone and iPad app icons
+
+The app keeps vector sources for the default, dark and tinted appearances in `Sources/Mobile/AppIconSource/`. Edit the SVG, then run `swift scripts/dev/render-app-icons.swift` from the repository root on a Mac to rebuild the catalog PNGs. The default appearance is written without an alpha channel; dark and tinted keep a transparent background. The sources hold the approved mark: change its color treatment or ground only with the owner's agreement, and do not redraw it. `python3 -B -S Tests/test_render_app_icons.py` checks the catalogs and the renderer.
+
 ## Separate installation identity
 
 A runtime import cannot rename an installed `.app`, change its signed bundle identifier, Finder icon, macOS permission identity, data namespace or Keychain service. A separately installed Sber/Alfa/Pichi distribution consumes the **same appearance package** at build time and supplies its own unique installation identity.

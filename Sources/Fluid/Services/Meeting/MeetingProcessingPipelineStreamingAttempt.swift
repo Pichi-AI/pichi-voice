@@ -1,6 +1,14 @@
 import Foundation
 
 extension MeetingProcessingPipeline {
+    /// Captured speech reaches recognition in pieces of this length. On iPhone and iPad another
+    /// app may act on single words, so a word waits less for the piece that contains it.
+    #if os(iOS)
+    static let pcmDeliverySeconds = 0.25
+    #else
+    static let pcmDeliverySeconds = 0.5
+    #endif
+
     /// The existing PCM transport owns capture backpressure. One scoped controller keeps
     /// prepared inference on a single worker; the transcript owner receives protected words
     /// and speaker-only revisions. A streaming attempt never archives or replays its audio.
@@ -178,7 +186,7 @@ extension MeetingProcessingPipeline {
                 chunkSeconds: 20, maximumPendingSeconds: 60,
                 // Small PCM deliveries keep acoustic scoring and pause detection moving.
                 // Repeated batch ASR has its own cadence in the existing runtime.
-                initialPreviewSeconds: 0.5, previewIntervalSeconds: 0.5,
+                initialPreviewSeconds: Self.pcmDeliverySeconds, previewIntervalSeconds: Self.pcmDeliverySeconds,
                 // Only this source's complete measured quiet interval may suppress ASR.
                 confidentlyNonSpeech: nonSpeech,
                 pauseEndpointSilenceSeconds: 0.768,

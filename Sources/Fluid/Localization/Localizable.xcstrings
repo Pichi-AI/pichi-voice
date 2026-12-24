@@ -71714,6 +71714,227 @@
         }
       }
     },
+    "localAPI.consent.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow the app “%@” to record and read the transcript?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разрешить приложению «%@» записывать и читать расшифровку?"
+          }
+        }
+      }
+    },
+    "localAPI.consent.message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app that opens %1$@:// links will be able to start and stop recording and read the transcript of the current recording. To remove its access, open Settings > Connected apps in %2$@."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложение, которое открывает ссылки %1$@://, сможет начинать и останавливать запись и читать расшифровку текущей записи. Отключить его можно в настройках %2$@, в разделе «Подключённые приложения»."
+          }
+        }
+      }
+    },
+    "localAPI.consent.allow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow and Start Recording"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Разрешить и начать запись"
+          }
+        }
+      }
+    },
+    "localAPI.consent.deny": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Don’t Allow"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не разрешать"
+          }
+        }
+      }
+    },
+    "localAPI.recording.appWentSilent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This recording ended by itself: the app that started it gave no sign for longer than the time it had set (%@)."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись закончилась сама: приложение, которое её начало, не подавало сигнал дольше заданного срока (%@)."
+          }
+        }
+      }
+    },
+    "localAPI.settings.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected apps"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключённые приложения"
+          }
+        }
+      }
+    },
+    "localAPI.settings.summary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apps that read live transcripts"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложения, которые читают расшифровку"
+          }
+        }
+      }
+    },
+    "localAPI.settings.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No apps are connected. When an app first starts a recording, %@ asks you to allow it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключённых приложений нет. Когда приложение впервые начинает запись, %@ спрашивает у вас разрешение."
+          }
+        }
+      }
+    },
+    "localAPI.settings.footer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected apps on this device can start and stop recording and read the live transcript while a recording runs. %@ delivers it over a connection that never leaves the device."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключённые приложения на этом устройстве могут начинать и останавливать запись и читать расшифровку, пока запись идёт. %@ отдаёт её по соединению, которое не выходит за пределы устройства."
+          }
+        }
+      }
+    },
+    "localAPI.settings.disconnect": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnect"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отключить"
+          }
+        }
+      }
+    },
+    "localAPI.settings.disconnectConfirm.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Disconnect “%@”?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отключить «%@»?"
+          }
+        }
+      }
+    },
+    "localAPI.settings.disconnectConfirm.message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The app can no longer start or stop recording or read the transcript. A recording that is running continues in %1$@. Next time the app wants to record, %1$@ asks you again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложение больше не сможет начинать и останавливать запись и читать расшифровку. Если запись уже идёт, она продолжится в %1$@. Когда приложение снова захочет записывать, %1$@ спросит у вас разрешение."
+          }
+        }
+      }
+    },
+    "localAPI.settings.connectedOn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключено %@"
+          }
+        }
+      }
+    },
     "Video call": {
       "extractionState": "manual",
       "localizations": {

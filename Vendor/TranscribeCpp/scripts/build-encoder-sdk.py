@@ -42,14 +42,14 @@ def command(args, *, cwd=None, env=None, log=None):
     return ""
 
 
-def verify_source(source: Path):
+def verify_source(source: Path, patch: Path = PATCH):
     assert command(["git", "rev-parse", "HEAD"], cwd=source) == BASE_SHA
     # Compare against an independent temporary index, never the checkout's index.
     with tempfile.TemporaryDirectory(prefix="encoder-sdk-index-") as temp:
         index = Path(temp) / "index"
         env = dict(os.environ, GIT_INDEX_FILE=str(index))
         command(["git", "read-tree", BASE_SHA], cwd=source, env=env)
-        command(["git", "apply", "--cached", PATCH], cwd=source, env=env)
+        command(["git", "apply", "--cached", patch], cwd=source, env=env)
         assert not command(["git", "ls-files", "--others", "--exclude-standard"], cwd=source, env=env), "Untracked native source"
         command(["git", "diff", "--exit-code", "--no-ext-diff"], cwd=source, env=env)
 

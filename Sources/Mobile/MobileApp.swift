@@ -22,6 +22,8 @@ final class AppServices: ObservableObject {
     let requiredResources: MobileRequiredResources
     let privacyActivation: MobilePrivacyActivation
     let recordingActivity: MobileRecordingActivityOwner?
+    /// Other apps on this device read live transcripts through it. Production composition only.
+    private(set) var localAPI: MobileLocalAPIBridge?
     private var requiredPreparationTask: Task<Void, Never>?
     @Published private(set) var isUIReady = false
     @Published private(set) var hasRestoredAccount = false
@@ -273,6 +275,27 @@ final class AppServices: ObservableObject {
         }
         meetingSessionCoordinator.transcribesAfterUnexpectedStop = true
         recordingActivity?.observe(meetingSessionCoordinator)
+        if isProductionComposition && !Self.isHostedUnitTest {
+            let grantStore = MobileLocalAPIKeychainGrantStore()
+            grantStore.forgetEarlierInstallation(settings)
+            let bridge = MobileLocalAPIBridge(
+                recorder: MobileLocalAPICoordinatorRecording(coordinator: meetingSessionCoordinator,
+                    required: requiredResources, privacyActivation: privacyActivation, settings: settings,
+                    publications: .visibleProfile(self.privateProfiles)),
+                grantStore: grantStore,
+                environment: .production(services: self, settings: settings, kiosk: .shared))
+            bridge.observe(self.privateProfiles, restored: $hasRestoredAccount)
+            localAPI = bridge
+        }
+    }
+
+    /// Hosted unit tests compose their own services; the app process must not serve beside them.
+    private static var isHostedUnitTest: Bool {
+        #if DEBUG
+        NSClassFromString("XCTestCase") != nil
+        #else
+        false
+        #endif
     }
 
     func signalUIReady() async {
@@ -350,6 +373,7 @@ final class AppServices: ObservableObject {
 
     func setSceneActive(_ active: Bool) async {
         isSceneActive = active
+        localAPI?.setSceneActive(active)
         await cloudPublication?.notifySceneActive(active)
         await updateIdlePreparation()
     }
@@ -524,6 +548,8 @@ struct PichiVoiceMobileApp: App {
                 #endif
                 Task { await services.setSceneActive(phase == .active) }
             }
+            // `pichivoice://` links from connected apps; the account callback uses its own session.
+            .onOpenURL { url in services.localAPI?.handle(url) }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
                 #if DEBUG && targetEnvironment(simulator)
                 if isHostedFixtureHost || MobileAutomaticSettingsReview.isRequested || MobileSharedGuestHistoryReview.isRequested { return }
