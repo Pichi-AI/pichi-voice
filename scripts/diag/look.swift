@@ -248,22 +248,57 @@ func borders(_ shot: Shot, _ nodes: [Node], _ tile: Tile) -> [String: [Double]] 
     return result
 }
 
+let gridColumns = 16, gridRows = 10
+
+/// Average colour of every cell of a tile, to find a sound icon anywhere inside it.
+func cells(_ shot: Shot, _ rect: CGRect) -> [[Double]]? {
+    guard rect.width >= 90, rect.height >= 60 else { return nil }
+    let scale = Double(shot.width) / Double(shot.bounds.width)
+    let left = Double(rect.minX - shot.bounds.minX) * scale, top = Double(rect.minY - shot.bounds.minY) * scale
+    let cellWidth = Double(rect.width) * scale / Double(gridColumns), cellHeight = Double(rect.height) * scale / Double(gridRows)
+    var result: [[Double]] = []
+    for row in 0..<gridRows {
+        for column in 0..<gridColumns {
+            let x0 = max(0, Int(left + Double(column) * cellWidth)), x1 = min(shot.width, Int(left + Double(column + 1) * cellWidth))
+            let y0 = max(0, Int(top + Double(row) * cellHeight)), y1 = min(shot.height, Int(top + Double(row + 1) * cellHeight))
+            var sum = [0.0, 0.0, 0.0], count = 0.0
+            for y in stride(from: y0, to: max(y0, y1), by: 2) {
+                for x in stride(from: x0, to: max(x0, x1), by: 2) {
+                    let c = shot.at(x, y)
+                    for i in 0..<3 { sum[i] += c[i] }
+                    count += 1
+                }
+            }
+            result.append(count > 0 ? sum.map { $0 / count } : [0, 0, 0])
+        }
+    }
+    return result
+}
+
 // MARK: Scoring
 
-struct Sample { let time: Double, marked: Int, settled: Bool, signs: [Int: Set<String>], colours: [Int: [String: [Double]]] }
+struct Sample { let time: Double, marked: Int, settled: Bool, signs: [Int: Set<String>], colours: [Int: [String: [Double]]], cells: [Int: [[Double]]] }
 struct Score { let sign: String, positive: Bool, whenSpeaking: Double, whenNot: Double
     var gain: Double { abs(whenSpeaking - whenNot) } }
 
+/// Every person is compared only with themselves: tiles differ from each other even in silence.
 func scores(_ samples: [Sample]) -> [Score] {
-    var yes: [String: Double] = [:], no: [String: Double] = [:], yesTotal = 0.0, noTotal = 0.0
-    for s in samples where s.settled { for (person, set) in s.signs {
-        if s.marked == person { yesTotal += 1; for k in set { yes[k, default: 0] += 1 } }
-        else { noTotal += 1; for k in set { no[k, default: 0] += 1 } }
-    } }
-    guard yesTotal > 0, noTotal > 0 else { return [] }
-    return Set(yes.keys).union(no.keys).map { k in
-        let a = yes[k, default: 0] / yesTotal, b = no[k, default: 0] / noTotal
-        return Score(sign: k, positive: a >= b, whenSpeaking: a, whenNot: b)
+    var speaking: [String: [Double]] = [:], quiet: [String: [Double]] = [:], people = 0
+    for person in Set(samples.flatMap { $0.signs.keys }) {
+        let own = samples.filter { $0.settled && $0.signs[person] != nil }
+        let yes = own.filter { $0.marked == person }.compactMap { $0.signs[person] }
+        let no = own.filter { $0.marked != person }.compactMap { $0.signs[person] }
+        guard yes.count >= 3, no.count >= 3 else { continue }
+        people += 1
+        for sign in (yes + no).reduce(into: Set<String>(), { $0.formUnion($1) }) {
+            speaking[sign, default: []].append(Double(yes.filter { $0.contains(sign) }.count) / Double(yes.count))
+            quiet[sign, default: []].append(Double(no.filter { $0.contains(sign) }.count) / Double(no.count))
+        }
+    }
+    guard people > 0 else { return [] }
+    return speaking.keys.map { sign in
+        let a = speaking[sign, default: []].reduce(0, +) / Double(people), b = quiet[sign, default: []].reduce(0, +) / Double(people)
+        return Score(sign: sign, positive: a >= b, whenSpeaking: a, whenNot: b)
     }.sorted { $0.gain != $1.gain ? $0.gain > $1.gain : $0.sign < $1.sign }
 }
 
@@ -357,15 +392,18 @@ while !quit {
     var withMotion = current
     for (person, set) in current { if let old = previous[person], old != set { withMotion[person]?.insert("что-то меняется в плитке") } }
     previous = current; lastNodes = nodes
-    var colours: [Int: [String: [Double]]] = [:]
+    var colours: [Int: [String: [Double]]] = [:], grid: [Int: [[Double]]] = [:]
     if canShoot, missed < 3, now - lastShot >= shotStep {
         lastShot = now
         if let shot = shoot(call) {
             shots += 1; missed = 0
-            for tile in found { colours[tile.person, default: [:]].merge(borders(shot, nodes, tile)) { a, _ in a } }
+            for tile in found {
+                colours[tile.person, default: [:]].merge(borders(shot, nodes, tile)) { a, _ in a }
+                if grid[tile.person] == nil { grid[tile.person] = cells(shot, nodes[tile.root].frame) }
+            }
         } else { missed += 1; if missed == 3 { say("  Снимок окна не получается, дальше без цвета рамок.") } }
     }
-    samples.append(Sample(time: now, marked: marked, settled: marked > -3 && now - changedAt >= settle, signs: withMotion, colours: colours))
+    samples.append(Sample(time: now, marked: marked, settled: marked > -3 && now - changedAt >= settle, signs: withMotion, colours: colours, cells: grid))
     let spent = Date().timeIntervalSince(began) - now
     if spent < sampleStep { Thread.sleep(forTimeInterval: sampleStep - spent) }
 }
@@ -427,6 +465,52 @@ for (key, a) in speakingColours { if let b = quietColours[key], a.count >= 3, b.
 let goodColours = colourRows.sorted { $0.0 > $1.0 }.prefix(12)
 if goodColours.isEmpty { line("  Измерить не удалось: нет снимков или у плиток нет размеров.") }
 for row in goodColours { line("  " + (row.0 >= 2 ? "ЗАМЕТНО  " : "слабо    ") + row.1) }
+
+line("\nГде меняется картинка плитки (ряд 1–\(gridRows) сверху, столбец 1–\(gridColumns) слева):")
+for person in names.indices {
+    var speaking: [[[Double]]] = [], quiet: [[[Double]]] = [], movingSpeaking: [[Double]] = [], movingQuiet: [[Double]] = []
+    var before: [[Double]]?
+    for s in samples {
+        guard let grid = s.cells[person] else { continue }
+        let motion = before.map { old in zip(grid, old).map { distance($0, $1) } }
+        before = grid
+        guard s.settled else { continue }
+        if s.marked == person { speaking.append(grid); if let motion { movingSpeaking.append(motion) } }
+        else { quiet.append(grid); if let motion { movingQuiet.append(motion) } }
+    }
+    guard speaking.count >= 3, quiet.count >= 3, movingSpeaking.count >= 3, movingQuiet.count >= 3 else {
+        line("  \(letter(person)): мало снимков (говорит \(speaking.count), не говорит \(quiet.count))")
+        continue
+    }
+    var rows: [(Double, String)] = []
+    for cell in 0..<(gridRows * gridColumns) {
+        let gap = distance(mean(speaking.map { $0[cell] }), mean(quiet.map { $0[cell] }))
+        let a = movingSpeaking.map { $0[cell] }.reduce(0, +) / Double(movingSpeaking.count)
+        let b = movingQuiet.map { $0[cell] }.reduce(0, +) / Double(movingQuiet.count)
+        let place = "ряд \(cell / gridColumns + 1), столбец \(cell % gridColumns + 1)"
+        rows.append((max(gap, abs(a - b)), "\(place): цвет изменился на \(Int(gap)), движение \(String(format: "%.1f", a)) / \(String(format: "%.1f", b))"))
+    }
+    line("  \(letter(person)) (снимков: говорит \(speaking.count), не говорит \(quiet.count); движение: говорит / не говорит)")
+    for row in rows.sorted(by: { $0.0 > $1.0 }).prefix(6) { line("    " + row.1) }
+}
+
+line("\nУстройство плиток:")
+for tile in lastTiles.prefix(4) {
+    let origin = lastNodes[tile.root].frame
+    line("  Плитка \(letter(tile.person)):")
+    for i in tile.members.prefix(60) {
+        let n = lastNodes[i]
+        let place = "\(Int(n.frame.minX - origin.minX)),\(Int(n.frame.minY - origin.minY)) \(Int(n.frame.width))×\(Int(n.frame.height))"
+        let content = [n.label, n.value].filter { !$0.isEmpty }.map { mask($0, names).prefix(60) }.joined(separator: " | ")
+        line("    \(n.depth - lastNodes[tile.root].depth) \(n.role) [\(n.classes.joined(separator: " "))] \(place) \(content)")
+    }
+}
+line("\nПуть от страницы до плитки:")
+for tile in lastTiles.prefix(4) {
+    var path: [String] = [], i = lastNodes[tile.root].parent
+    while i >= 0 { path.append("\(lastNodes[i].role)[\(lastNodes[i].classes.prefix(2).joined(separator: " "))]"); i = lastNodes[i].parent }
+    line("  \(letter(tile.person)): " + path.reversed().joined(separator: " > "))
+}
 
 line("\nКнопки на странице:")
 for n in lastNodes where ["AXButton", "AXPopUpButton", "AXCheckBox", "AXMenuButton"].contains(n.role) && !n.label.isEmpty {
