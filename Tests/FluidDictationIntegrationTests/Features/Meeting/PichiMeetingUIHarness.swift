@@ -53,10 +53,22 @@ final class PichiMeetingUIHost {
         self.window.close()
     }
 
+    /// Lays out and draws for the whole timeout, letting tasks and animations run.
+    func settle(timeout: TimeInterval = 1) async {
+        _ = await self.settle(atMost: timeout) { false }
+    }
+
     /// Lays out and draws until `condition` holds or the timeout passes, letting tasks and animations run.
+    /// Below a second the timeout checks that something stays away, and is kept. From a second on it only ends a
+    /// hang, and the shared CI machine gets more of it: it can stand still longer than two or three seconds.
     @discardableResult
-    func settle(timeout: TimeInterval = 1, until condition: () -> Bool = { false }) async -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
+    func settle(timeout: TimeInterval = 1, until condition: () -> Bool) async -> Bool {
+        await self.settle(atMost: timeout < 1 ? timeout : max(timeout, 30), until: condition)
+    }
+
+    /// The same with exactly this limit, for a question whose answer may also be no.
+    func settle(atMost limit: TimeInterval, until condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(limit)
         repeat {
             self.view.layoutSubtreeIfNeeded()
             self.view.displayIfNeeded()

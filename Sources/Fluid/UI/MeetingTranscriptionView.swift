@@ -2418,6 +2418,7 @@ struct MeetingTranscriptionCanvas: View {
                                 .padding(.top, FluidPageLayout.inset)
                                 .accessibilityIdentifier("meeting-result-waiting")
                         }
+                        PichiMeetingRatingView(session: session)
                         MeetingResultCanvas(
                             session: session,
                             isQuiescent: self.isQuiescent,

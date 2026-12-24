@@ -21,7 +21,7 @@ on:
         required: false
         default: false
       coverage:
-        description: Measure code coverage in the XCTest part of the macOS gate (with run_macos; a push to main always does)
+        description: Measure code coverage in the XCTest part of the macOS gate (with run_macos; every pull request does)
         type: boolean
         required: false
         default: false
@@ -63,22 +63,81 @@ jobs:
           python3 -S scripts/dev/lint-changed.py --base "origin/$BASE_REF" \
             --swiftlint "docker run --rm --volume $PWD:$PWD --workdir $PWD ghcr.io/realm/swiftlint:0.65.1@sha256:f47e083201e47a136cda5ae847595bfe00226c444ca226fa74fa5dc648a9b057"
 
+  models:
+    # The gate has four tests that wait for a real speech model. GitHub's cache keeps the files, so a bad hour of Hugging
+    # Face does not fail every open pull request at once. A pull request finds the entry of main. Without one it makes its
+    # own for its next run, and this run downloads the models in the tests, as it does when anything here fails.
+    name: Keep the speech models for the tests
+    if: >-
+      vars.PICHI_VOICE_MACOS_CI == 'true' &&
+      (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Look for them in the cache
+        id: kept
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .build/speech-models
+          key: speech-models-${{ hashFiles('scripts/dev/speech-models.py') }}
+          lookup-only: true
+      - name: Fetch them from Hugging Face
+        id: fetch
+        if: steps.kept.outputs.cache-hit != 'true'
+        timeout-minutes: 15
+        continue-on-error: true
+        run: python3 -S scripts/dev/speech-models.py .build/speech-models
+      - name: Put them into the cache
+        if: steps.fetch.outcome == 'success'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .build/speech-models
+          key: speech-models-${{ hashFiles('scripts/dev/speech-models.py') }}
+
+  checked:
+    # A merge into main has the same files as the pull request it brings, where the gate was green a moment ago.
+    name: Look for a green gate of the same files
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      done: ${{ steps.look.outputs.done }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          # The merge and its parents.
+          fetch-depth: 2
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -S scripts/dev/checked-before.py >> "$GITHUB_OUTPUT"
+
   macos:
     name: macOS gate L1 (${{ matrix.part }})
-    # Pull requests into main and pushes to main. A push to a codex/** branch is checked through its pull
+    needs: checked
+    # Pull requests into main and pushes to main whose files no green gate has seen yet. The job above is skipped
+    # everywhere else, and when it fails the gate runs. A push to a codex/** branch is checked through its pull
     # request into main; a pull request into another branch gets no macOS gate.
     # In the merge queue the same parts run on the queue's commit, main with the queued pull requests, and
     # compare it with origin/main, so the gate sees exactly what the merge would add.
     if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.run_macos) ||
-      (vars.PICHI_VOICE_MACOS_CI == 'true' &&
-       (github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
-        (github.event_name == 'push' && github.ref == 'refs/heads/main')))
+      needs.checked.outputs.done != 'true' && !cancelled() &&
+      ((github.event_name == 'workflow_dispatch' && inputs.run_macos) ||
+       (vars.PICHI_VOICE_MACOS_CI == 'true' &&
+        (github.event_name == 'pull_request' || github.event_name == 'merge_group' ||
+         (github.event_name == 'push' && github.ref == 'refs/heads/main'))))
     runs-on: xcode-27
     # The four parts of one gate run side by side on separate runners, so the slowest part sets the
-    # time instead of their sum: XCTest with the repository checks and Vendor packages, the standalone
-    # probes in two halves (split by the measured duration of each probe, scripts/dev/probe-timings.json),
-    # and iOS for a mobile change. Each part has its own receipt and must
+    # time instead of their sum: XCTest with SwiftLint, the standalone probes in two halves (split by the
+    # measured duration of each probe, scripts/dev/probe-timings.json), and the repository check with the
+    # changed Vendor packages and, for a mobile change, iOS. Each part has its own receipt and must
     # pass. The account runs up to five macOS jobs at once, so one pull request fits, and the merge queue
     # builds at most two entries at once; the job names
     # "macOS gate L1 (<part>)" are the ones branch protection refers to.
@@ -88,10 +147,10 @@ jobs:
         part: [xctest, probes-1, probes-2, ios]
     timeout-minutes: 240
     env:
-      # Only the XCTest part measures coverage, on a push to main, on every pull request and on a manual run with the
-      # coverage input. The measured cost is small (XCTest part medians of about 23 minutes with and 24 without it). The
-      # gate step, the publish step and the upload step all read this one value, so they cannot disagree about whether
-      # coverage was requested.
+      # Only the XCTest part measures coverage, on every pull request, on a push to main that runs the gate and on a
+      # manual run with the coverage input. The measured cost is small (XCTest part medians of about 23 minutes with and
+      # 24 without it). The gate step, the publish step and the upload step all read this one value, so they cannot
+      # disagree about whether coverage was requested.
       COVERAGE: ${{ matrix.part == 'xctest' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.coverage)) && '1' || '' }}
       # The gate on the changed lines: at least this percent of the executable lines a change adds or modifies under
       # Sources/ must be executed by the XCTest step (scripts/dev/changed-line-coverage.py), and a measurement that cannot
@@ -115,6 +174,13 @@ jobs:
           xcodebuild -version
           if command -v swiftlint >/dev/null; then swiftlint version; fi
           df -h "$GITHUB_WORKSPACE"
+      - name: Get the speech models for the tests
+        if: matrix.part == 'xctest'
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .build/speech-models
+          key: speech-models-${{ hashFiles('scripts/dev/speech-models.py') }}
       - name: Run the L1 gate
         working-directory: ../pichi-voice-ci
         env:
@@ -122,6 +188,7 @@ jobs:
           PICHI_VERIFY_STEP_LIMIT_SECONDS: "5400"
           PUSH_BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
           PART: ${{ matrix.part }}
+          PICHI_SPEECH_MODELS: ${{ github.workspace }}/.build/speech-models
         run: |
           # On a push to main, origin/main is the pushed commit itself: compare with the previous tip
           # instead, so the pushed commits decide whether the iOS step and Vendor packages run.

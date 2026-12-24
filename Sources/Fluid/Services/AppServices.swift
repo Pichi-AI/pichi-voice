@@ -420,6 +420,7 @@ final class AppServices: ObservableObject {
             }
         )
         self._meetingSessionCoordinator = coordinator
+        PichiMeetingRatingPromptController.shared.observe(coordinator)
         self.setupMeetingCoordinatorForwarding()
         // Attach end monitoring to every captured call, including manual and menu-bar starts.
         // Start-prompt episodes remain consumed until the meeting's own evidence ends.
