@@ -331,6 +331,7 @@ final class PichiCachedPageTests: XCTestCase {
         window.contentView = view
         defer { window.close() }
         window.orderFrontRegardless()
+        try await self.settle(view, timeout: 0.2) { false }
         state.isPresented = true
         try await self.settle(view) { window.childWindows?.isEmpty == false }
         let menu = try XCTUnwrap(window.childWindows?.first)
