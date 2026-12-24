@@ -1007,6 +1007,7 @@ final class MeetingModuleMicrophoneObserverTests: XCTestCase {
         await observer.stop()
         XCTAssertEqual(log.lines, [
             "Meeting mute_observation bound module=test.owned-call method=accessibility",
+            "Meeting mute_observation microphone=muted",
             "Meeting mute_observation summary bound=true module=test.owned-call polls=1 oneCall=1 severalCalls=0 probeFailures=0",
         ])
         XCTAssertEqual(bindings.lines, ["bound", "microphoneMuted"], "Binding and the in-call mute are reported once each")
