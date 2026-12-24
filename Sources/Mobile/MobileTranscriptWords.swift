@@ -65,6 +65,7 @@ import Foundation
         of session: MeetingSession,
         coordinator: MeetingSessionCoordinator,
         dictionary: MobileWordDictionary,
+        profiles: PrivateProfileService = .shared,
         accept: @escaping @MainActor (MeetingSession) -> Void
     ) {
         self.paragraphs = paragraphs
@@ -73,6 +74,7 @@ import Foundation
         self.coordinator = coordinator
         self.dictionary = dictionary
         self.accept = accept
+        profiles.register(self)
     }
 
     // MARK: - The text
@@ -435,6 +437,13 @@ import Foundation
         }
         try self.dictionary.undo(step)
     }
+}
+
+/// A correction asked for just before the account changes is a word learned and a text saved. Both belong to the
+/// profile that is still open, so they are finished, or taken back together, before it closes.
+extension MobileTranscriptWords: PrivateProfileTransitionSaving {
+    func saveBeforePrivateProfileTransition() async { await self.settle() }
+    func prepareForPrivateProfileTransition() async throws { await self.settle() }
 }
 
 extension TranscriptWords {
