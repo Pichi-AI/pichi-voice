@@ -343,6 +343,8 @@ final class MobileLocalAPIBridge: ObservableObject, MobileLocalAPIRouteHost, Pri
             DebugLogger.shared.warning("Local API access could not be removed", source: "MobileLocalAPI")
         }
         reloadGrants()
+        // Access given to the app anew must not bring an old key back.
+        sessions.logs.forEach { $0.closeAccess(of: grant.id) }
         if grants.isEmpty { forgetRecordings() }
         // Pichi keeps recording for the user, and the app can no longer give a sign.
         if keepAliveTimer.watch?.app == grant.id { keepAliveTimer.end() }

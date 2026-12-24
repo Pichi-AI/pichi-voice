@@ -440,6 +440,9 @@ final class MobileLocalAPITests: XCTestCase {
         fixture.bridge.revoke(try XCTUnwrap(fixture.bridge.grants.first))
         code = await status("/v1/sessions/current/transcript", second)
         XCTAssertEqual(code, 401, "the person has disconnected the app")
+        _ = try fixture.connect("myapp")
+        code = await status("/v1/sessions/current/transcript", second)
+        XCTAssertEqual(code, 401, "allowed anew, the app still has no key to that recording")
         try await fixture.recorder.stop()
     }
 

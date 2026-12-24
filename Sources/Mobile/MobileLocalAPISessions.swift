@@ -131,6 +131,8 @@ final class MobileLocalAPISessionLog {
         return key
     }
 
+    func closeAccess(of app: MobileLocalAPI.Grant.ID) { if access?.app == app { access = nil } }
+
     func reader(withKey key: String) -> MobileLocalAPI.Grant.ID? {
         access.flatMap { MobileLocalAPI.isSame($0.key, key) ? $0.app : nil }
     }
