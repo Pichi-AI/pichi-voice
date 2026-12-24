@@ -51,23 +51,8 @@ private struct InlineCaptionConfiguration {
 
     var font: InlineCaptionFont {
         #if os(iOS)
-        // UIKit counterpart of the shared body role. Match the current SwiftUI Dynamic Type
-        // environment, including previews and per-window overrides, rather than global traits.
-        let size = documentStyle
-            ? UIFont.preferredFont(forTextStyle: .body,
-                compatibleWith: UITraitCollection(preferredContentSizeCategory: dynamicTypeSize.contentSizeCategory)).pointSize
-            : 15
-        let design: Font.Design = documentStyle ? .default : .monospaced
-        if let name = FluidTypography.name(for: design), let named = UIFont(name: name, size: size) { return named }
-        let resolved = FluidTypography.systemDesign(for: design, style: theme.typography.brandStyle)
-        let nativeDesign: UIFontDescriptor.SystemDesign = switch resolved {
-        case .serif: .serif
-        case .rounded: .rounded
-        case .monospaced: .monospaced
-        default: .default
-        }
-        let base = UIFont.systemFont(ofSize: size)
-        return base.fontDescriptor.withDesign(nativeDesign).map { UIFont(descriptor: $0, size: size) } ?? base
+        return documentStyle ? theme.typography.nativeBodyFont(at: dynamicTypeSize)
+            : .fluidFont(ofSize: 15, design: .monospaced, style: theme.typography.brandStyle)
         #else
         return documentStyle ? theme.typography.nativeBodyFont
             : .fluidFont(ofSize: 15, weight: .regular, design: .monospaced, style: theme.typography.brandStyle)
@@ -84,28 +69,6 @@ private struct InlineCaptionConfiguration {
             .accessibilityHidden(true))
     }
 }
-
-#if os(iOS)
-private extension DynamicTypeSize {
-    var contentSizeCategory: UIContentSizeCategory {
-        switch self {
-        case .xSmall: .extraSmall
-        case .small: .small
-        case .medium: .medium
-        case .large: .large
-        case .xLarge: .extraLarge
-        case .xxLarge: .extraExtraLarge
-        case .xxxLarge: .extraExtraExtraLarge
-        case .accessibility1: .accessibilityMedium
-        case .accessibility2: .accessibilityLarge
-        case .accessibility3: .accessibilityExtraLarge
-        case .accessibility4: .accessibilityExtraExtraLarge
-        case .accessibility5: .accessibilityExtraExtraExtraLarge
-        @unknown default: .large
-        }
-    }
-}
-#endif
 
 /// SwiftUI proposes the same few widths to a caption on every pass over the page. Laying the paragraph
 /// out again for each of them was a sixth of the main thread's work in a live meeting.
@@ -297,7 +260,7 @@ private final class InlineCaptionWavePlacement {
 /// on the displayed container leaves it wrapped at the last probe, which can be
 /// wider than the actual cell. This TextKit-only owner never mounts wave hosts.
 @MainActor
-private final class InlineCaptionTextMeasurement {
+final class InlineCaptionTextMeasurement {
     private let storage = NSTextContentStorage()
     private let manager = NSTextLayoutManager()
     private let container = NSTextContainer(size: .zero)

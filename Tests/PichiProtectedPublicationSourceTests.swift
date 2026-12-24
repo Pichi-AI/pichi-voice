@@ -49,6 +49,16 @@ extension MeetingSessionStoreCheckpointTests {
         try rejects(value, .originalTextRetained, "Original text blocks cloud admission")
         value.transcriptSegments[0].isLikelyEcho = true
         try rejects(value, .originalTextRetained, "Even omitted echo units cannot retain original text")
+        value = original; value.transcriptSegments[0].heardText = "PRIVATE SYNTHETIC MISHEARING"
+        try rejects(value, .originalTextRetained, "The recognized wording of a corrected word blocks cloud admission")
+        value = original; value.transcriptSegments[0].end = .init(value: 3, timescale: 1)
+        value.transcriptSegments.append(.init(id: UUID(), start: .init(value: 3, timescale: 1),
+            end: .init(value: 5, timescale: 1), sourceTrackID: trackID, speakerID: nil,
+            text: "", revision: 0, status: .final,
+            overlap: .none, completeness: .complete, attributionState: .unassigned))
+        value.transcriptSegments[1].heardText = ""
+        check(try PichiProtectedPublicationSource.prepare(for: value) == source,
+              "A row that a correction left without words adds nothing to the published transcript")
         value = original; value.transcriptIsComplete = nil; value.transcriptCoverageGaps = []
         try rejects(value, .completenessUnknown, "Empty gaps cannot establish unknown recognition completeness")
         value = original; value.transcriptIsComplete = false

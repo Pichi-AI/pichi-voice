@@ -110,6 +110,42 @@ final class MobileCloudRetryFlowTests: XCTestCase {
         #endif
     }
 
+    func testAListSaysThatAnUploadWaits() async throws {
+        let flow = try await CloudRetryFlow.start(name: "MobileCloudWaitingList")
+        let height = self.heights(in: flow)
+        let id = try await flow.failedDelivery(retryAfter: "7200")
+        XCTAssertGreaterThan(height(id, true), 0, "It differs from the others")
+        XCTAssertEqual(height(id, true), height(id, false))
+    }
+
+    /// An account without a workspace keeps every recording on this device only. An opened one says so, a list does not repeat it.
+    func testAListDoesNotSayUnderEveryRecordingThatItIsOnThisDevice() async throws {
+        let flow = try await CloudRetryFlow.start(name: "MobileCloudNoWorkspaceList", hasWorkspace: false)
+        let height = self.heights(in: flow)
+        // Without a workspace a refresh fails, and only then the service says why.
+        try? await flow.service.refresh()
+        XCTAssertEqual(flow.service.snapshot.availability, .unconfigured)
+        XCTAssertGreaterThan(height(UUID(), false), 0)
+        XCTAssertEqual(height(UUID(), true), 0)
+    }
+
+    /// How much room the line of a recording takes, in a list or when it is opened. The flow ends with the test.
+    private func heights(in flow: CloudRetryFlow) -> (_ id: MeetingSessionID, _ isInList: Bool) -> CGFloat {
+        let interaction = MobileCloudInteraction(session: flow.account, profiles: flow.profiles)
+        addTeardownBlock { @MainActor in
+            interaction.invalidate()
+            await interaction.waitUntilFinished()
+            await flow.stop()
+            flow.remove()
+        }
+        return { id, isInList in
+            let line = UIHostingController(rootView: MobileCloudRecordingStatus(
+                service: flow.service, interaction: interaction, recordingID: id, isInList: isInList))
+            line.safeAreaRegions = []
+            return line.sizeThatFits(in: CGSize(width: 320, height: 2_000)).height
+        }
+    }
+
     /// The row evaluates its actions at its wall clock, the instant the store checks, even after it
     /// last evaluated them at a later instant. A system clock change makes it evaluate again.
     func testShownRowEvaluatesActionsAtItsWallClock() async throws {
@@ -222,7 +258,7 @@ private struct CloudRetryFlow {
     let http: CloudRetryFlowHTTP
     let service: PichiCloudPublicationService
 
-    static func start(name: String) async throws -> CloudRetryFlow {
+    static func start(name: String, hasWorkspace: Bool = true) async throws -> CloudRetryFlow {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent(name + "-" + UUID().uuidString, isDirectory: true)
         try manager.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -234,7 +270,7 @@ private struct CloudRetryFlow {
         let profiles = PrivateProfileService()
         try profiles.configure(isBusy: { false }, prepare: {}, activate: { _ in })
         let account = AccountSessionService(configuration: configuration, browser: CloudRetryFlowBrowser(),
-            transport: CloudRetryFlowIdentity(configuration: configuration), credentials: CloudRetryFlowCredentials(),
+            transport: CloudRetryFlowIdentity(configuration: configuration, hasWorkspace: hasWorkspace), credentials: CloudRetryFlowCredentials(),
             lifecycle: profiles)
         let meetings = PrivateProfileMeetingStore()
         let http = CloudRetryFlowHTTP()
@@ -243,6 +279,7 @@ private struct CloudRetryFlow {
                                   meetings: meetings, http: http, service: service)
         try await service.install()
         await account.signIn()
+        guard hasWorkspace else { return flow }
         try await account.selectWorkspace(organizationID: "17", workspaceID: "9")
         try await service.refresh()
         try await service.setCloudSyncEnabled(true)
@@ -338,8 +375,8 @@ private actor CloudRetryFlowCredentials: AccountCredentialStoring {
 }
 
 private actor CloudRetryFlowIdentity: AccountTransporting {
-    let configuration: AccountConfiguration
-    init(configuration: AccountConfiguration) { self.configuration = configuration }
+    let configuration: AccountConfiguration, hasWorkspace: Bool
+    init(configuration: AccountConfiguration, hasWorkspace: Bool) { self.configuration = configuration; self.hasWorkspace = hasWorkspace }
     func authorizationURL(state: String, nonce: String, challenge: String) async throws -> URL {
         var url = URLComponents(string: "https://identity.example/authorize")!
         url.queryItems = [.init(name: "state", value: state)]
@@ -353,7 +390,7 @@ private actor CloudRetryFlowIdentity: AccountTransporting {
     func account(accessToken: String) async throws -> AccountSnapshot {
         .init(schemaVersion: 1, account: .init(id: "synthetic-user", displayName: "Synthetic", email: nil),
               identity: .init(issuer: self.configuration.issuer.absoluteString, subject: "synthetic-subject"),
-              organizations: [.init(id: "17", name: "Synthetic", workspaces: [.init(id: "9", name: "Synthetic", capabilities: [])])])
+              organizations: self.hasWorkspace ? [.init(id: "17", name: "Synthetic", workspaces: [.init(id: "9", name: "Synthetic", capabilities: [])])] : [])
     }
     func revoke(refreshToken: String) async throws {}
 }

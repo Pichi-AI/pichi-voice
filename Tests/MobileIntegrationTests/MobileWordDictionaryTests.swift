@@ -1,0 +1,360 @@
+import Foundation
+@testable import PichiVoiceMobile
+import XCTest
+
+/// The person's words, ready-made dictionaries and loaded files, in a folder and settings of each test.
+@MainActor
+final class MobileWordDictionaryTests: XCTestCase {
+    private var root: URL!
+    private var settings: SettingsStore!
+
+    override func setUp() async throws {
+        let name = "MobileWordDictionaryTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        self.addTeardownBlock { defaults.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: root) }
+        self.settings = SettingsStore(defaults: defaults)
+        self.root = root
+    }
+
+    /// Reads what is saved, as the next launch does.
+    private func dictionary() -> MobileWordDictionary {
+        .init(folder: self.root.appendingPathComponent("Dictionaries"), settings: self.settings)
+    }
+
+    private static let ours = ["companies", "medicine", "office"]
+
+    private static func medicine(of dictionary: MobileWordDictionary) throws -> MobileWordList {
+        try XCTUnwrap(dictionary.lists.first { $0.id == "medicine" })
+    }
+
+    // MARK: - Own words
+
+    func testOwnWordsAreKeptNewestFirstAndOnlyOnce() throws {
+        let dictionary = self.dictionary()
+        try dictionary.add("  Pichi Voice ")
+        try dictionary.add("Ефремцев")
+        XCTAssertEqual(dictionary.words.map(\.replacement), ["Ефремцев", "Pichi Voice"])
+        self.assert(.alreadyThere) { try dictionary.add("ефремцев") }
+        self.assert(.notAWord) { try dictionary.add("…") }
+        self.assert(.notAWord) { try dictionary.add(String(repeating: "а", count: 81)) }
+
+        let id = dictionary.words[1].id
+        self.assert(.alreadyThere) { try dictionary.change(id, to: "Ефремцев") }
+        try dictionary.change(id, to: "PICHI Voice")
+        try dictionary.remove(dictionary.words[0].id)
+        XCTAssertEqual(self.dictionary().words.map(\.replacement), ["PICHI Voice"], "Kept for the next launch")
+    }
+
+    func testRenamingAWordKeepsHowItIsHeard() throws {
+        self.settings.customDictionaryEntries = [.init(triggers: ["пичи"], replacement: "Pichi")]
+        let dictionary = self.dictionary()
+        try dictionary.change(dictionary.words[0].id, to: "Pichi Voice")
+        XCTAssertEqual(try self.corrected("Открой пичи", by: dictionary), "Открой Pichi Voice")
+    }
+
+    // MARK: - Recordings
+
+    func testARecordingIsCorrectedByTheDictionaryAsItWasAtItsStart() throws {
+        let dictionary = self.dictionary()
+        XCTAssertNil(dictionary.correction(), "Without words a recording has nothing to wait for")
+        try dictionary.add("Ефремцев")
+        let correction = try XCTUnwrap(dictionary.correction())
+        try dictionary.add("Ксарелто")
+        XCTAssertEqual(
+            correction([(["ксорелто"], "ксорелто"), (["Позвони", "Эфремцеву."], "Позвони Эфремцеву.")], "ru"), [nil, ["Позвони", "Ефремцеву."]]
+        )
+        XCTAssertEqual(try self.corrected("ксорелто", by: dictionary), "Ксарелто")
+    }
+
+    /// After a launch no file has been read yet. A long recording ends when its dictionary may be another one or gone.
+    func testARecordingKeepsTheWordsOfAFileThatIsReplacedOrRemovedMeanwhile() async throws {
+        let file = self.root.appendingPathComponent("Проект.txt"), heard = "Эфремцеву ксорелто"
+        try Data("Ефремцев".utf8).write(to: file)
+        _ = try await self.dictionary().load(file)
+
+        let replacing = self.dictionary(), first = try XCTUnwrap(replacing.correction())
+        try Data("Ксарелто".utf8).write(to: file)
+        _ = try await replacing.load(file)
+        XCTAssertEqual(first([([heard], heard)], "ru"), [["Ефремцеву ксорелто"]])
+        XCTAssertEqual(try self.corrected(heard, by: replacing), "Эфремцеву Ксарелто")
+
+        let removing = self.dictionary(), second = try XCTUnwrap(removing.correction())
+        try removing.remove(XCTUnwrap(removing.lists.last))
+        XCTAssertEqual(second([([heard], heard)], "ru"), [["Эфремцеву Ксарелто"]])
+        XCTAssertNil(removing.correction())
+    }
+
+    func testTheWordsTellRussianWhenTheModelChoseTheLanguage() {
+        for (text, languageCode, isRussian) in [
+            ("Назначили амлодипин на месяц", "auto", true), ("We should call him today", "auto", false),
+            ("Використовуємо цей засіб щодня", "auto", false), ("", "auto", false), ("Назначили", "en", false), ("Used", "ru", true),
+            // Ukrainian shares most of these words with Russian.
+            ("Лікар призначив еналаприл та аспірин на ніч", "auto", false), ("Скільки коштує еналаприл в аптеках", "auto", false),
+            ("Мені сьогодні лікар виписав новий рецепт на еналаприл, треба зайти в аптеку", "auto", false),
+            ("Он живёт на улице Лесі Українки, дом пять, и ждёт врача с утра до вечера", "auto", true),
+        ] { XCTAssertEqual(MobileWordDictionary.isRussian(text, languageCode: languageCode), isRussian, "\(languageCode): \(text)") }
+    }
+
+    /// The only word of an answer is often the very one that recognition got wrong.
+    func testAShortAnswerIsInTheLanguageOfItsRecording() throws {
+        let dictionary = self.dictionary()
+        try dictionary.add("Омепразол")
+        let correction = try XCTUnwrap(dictionary.correction())
+        let answer = (rows: ["Омепрозол."], text: "Омепрозол."), question = (rows: ["Что", "принимаете?"], text: "Что принимаете?")
+        XCTAssertEqual(correction([question, answer], "auto"), [nil, ["Омепразол."]])
+        XCTAssertEqual(correction([answer], "auto"), [nil], "Nothing here tells the language")
+        // A talk may begin in another language.
+        let greeting = (rows: ["Shall we start?"], text: "Shall we start?")
+        XCTAssertEqual(correction(Array(repeating: greeting, count: 60) + [question, answer], "auto").last, ["Омепразол."])
+    }
+
+    // MARK: - Ready-made dictionaries and files
+
+    func testMedicineIsReadyAndWaitsToBeTurnedOn() async throws {
+        let dictionary = self.dictionary()
+        let medicine = try Self.medicine(of: dictionary)
+        XCTAssertEqual(dictionary.lists.map(\.id), Self.ours)
+        XCTAssertFalse(dictionary.lists.contains(where: \.isLoaded))
+        XCTAssertNil(dictionary.correction())
+        await dictionary.count()
+        XCTAssertGreaterThan(try XCTUnwrap(dictionary.counts["medicine"]), 2000)
+
+        try dictionary.setEnabled(medicine, true)
+        XCTAssertEqual(try self.corrected("Назначили амлодепин", by: self.dictionary()), "Назначили амлодипин", "On after the next launch too")
+        try dictionary.setEnabled(medicine, false)
+        XCTAssertNil(dictionary.correction())
+        try dictionary.remove(medicine)
+        XCTAssertEqual(dictionary.lists.map(\.id), Self.ours, "Ours can only be turned off")
+    }
+
+    func testOurDictionariesWorkTogether() async throws {
+        let dictionary = self.dictionary()
+        for list in dictionary.lists { try dictionary.setEnabled(list, true) }
+        XCTAssertEqual(
+            try self.corrected("Кинь в слак, что омепрозол есть на озоне", by: dictionary), "Кинь в Slack, что омепразол есть на Ozon"
+        )
+        await dictionary.count()
+        for list in Self.ours { XCTAssertGreaterThan(try XCTUnwrap(dictionary.counts[list]), 700, list) }
+        XCTAssertEqual(Set(dictionary.lists.map(\.title)).count, 3)
+        XCTAssertFalse(dictionary.lists.contains { $0.title.contains("dictionary.") }, "Every one of ours has a name")
+    }
+
+    /// "mymeet.ai" holds no "AI", and "Webinar.ru" is no "вебинар".
+    func testOurNamesDoNotChangeEachOther() async throws {
+        let dictionary = self.dictionary()
+        var lines: [String] = []
+        for list in dictionary.lists {
+            try dictionary.setEnabled(list, true)
+            lines += await dictionary.words(of: list).map { "Это \($0)." }
+        }
+        let corrected = try self.corrected(lines.joined(separator: "\n"), by: dictionary).components(separatedBy: "\n")
+        XCTAssertEqual(corrected.count, lines.count)
+        XCTAssertEqual(zip(lines, corrected).filter { $0 != $1 }.map { "\($0) \($1)" }, [])
+    }
+
+    func testTheWordsOfADictionaryAreShownInAlphabeticalOrder() async throws {
+        let dictionary = self.dictionary()
+        let words = try await dictionary.words(of: Self.medicine(of: dictionary))
+        await dictionary.count()
+        XCTAssertEqual(words.count, dictionary.counts["medicine"], "The number beside the dictionary is what its page shows")
+        let letters = MobileWordListPage.letters(of: words, with: "")
+        // On an English phone "Й" is an "И" with a mark, so their words stand mixed in one list and apart under the letters.
+        XCTAssertEqual(letters.map(\.words), letters.map { letter in words.filter(Set(letter.words).contains) })
+        XCTAssertEqual(letters.reduce(0) { $0 + $1.words.count }, words.count)
+        XCTAssertEqual(letters.first?.id, "А")
+        XCTAssertEqual(Set(letters.map(\.id)).count, letters.count, "Every letter once")
+
+        let file = self.root.appendingPathComponent("Команда.txt")
+        try Data("Ёлкин\nабрамов\nЕфремцев\nPichi".utf8).write(to: file)
+        let (list, _) = try await dictionary.load(file)
+        let team = MobileWordListPage.letters(of: await dictionary.words(of: list), with: "")
+        XCTAssertEqual(team.filter { $0.id != "P" }, [.init(id: "А", words: ["абрамов"]), .init(id: "Е", words: ["Ёлкин", "Ефремцев"])])
+        XCTAssertEqual(team.filter { $0.id == "P" }.flatMap(\.words), ["Pichi"])
+    }
+
+    func testNamesThatBeginWithADigitOrASignStandTogether() async throws {
+        let letters = MobileWordListPage.letters(of: ["1С", "2ГИС", "Ozon", ".NET", "абрамов"], with: "")
+        XCTAssertEqual(letters, [.init(id: "#", words: ["1С", "2ГИС", ".NET"]), .init(id: "O", words: ["Ozon"]), .init(id: "А", words: ["абрамов"])])
+        let dictionary = self.dictionary()
+        for name in ["companies", "office"] {
+            let list = try XCTUnwrap(dictionary.lists.first { $0.id == name })
+            let shown = MobileWordListPage.letters(of: await dictionary.words(of: list), with: "").map(\.id)
+            XCTAssertEqual(shown.first, "#", name)
+            XCTAssertTrue(shown.dropFirst().allSatisfy { $0.count == 1 && $0.first?.isLetter == true }, name)
+        }
+    }
+
+    func testWordsAreFoundByAnyPartOfThem() async throws {
+        let dictionary = self.dictionary()
+        let words = try await dictionary.words(of: Self.medicine(of: dictionary))
+        XCTAssertEqual(MobileWordListPage.letters(of: words, with: " нольп "), [.init(id: "Н", words: ["Нольпаза"])])
+        XCTAssertTrue(MobileWordListPage.letters(of: words, with: "ФЛОЗИН").flatMap(\.words).contains("дапаглифлозин"))
+        XCTAssertEqual(MobileWordListPage.letters(of: words, with: "ъъъ"), [])
+    }
+
+    func testAFileIsLoadedOnReplacedByItsNextVersionAndRemoved() async throws {
+        let dictionary = self.dictionary(), file = self.root.appendingPathComponent("Наш проект.txt")
+        try Data("Ефремцев\nPichi Voice".utf8).write(to: file)
+        let (list, count) = try await dictionary.load(file)
+        XCTAssertEqual(count, 2)
+        XCTAssertEqual(list.title, "Наш проект")
+        XCTAssertEqual(dictionary.lists.map(\.id), Self.ours + [list.id])
+        XCTAssertTrue(dictionary.enabled.contains(list.id))
+        XCTAssertEqual(dictionary.counts[list.id], 2)
+        XCTAssertEqual(try self.corrected("Эфремцеву", by: self.dictionary()), "Ефремцеву")
+
+        try Data("Ксарелто".utf8).write(to: file)
+        let next = try await dictionary.load(file)
+        XCTAssertEqual(next.list, list)
+        XCTAssertEqual(dictionary.lists.count, Self.ours.count + 1)
+        XCTAssertEqual(try self.corrected("Эфремцеву ксорелто", by: dictionary), "Эфремцеву Ксарелто")
+
+        try dictionary.remove(list)
+        XCTAssertEqual(dictionary.lists.map(\.id), Self.ours)
+        XCTAssertEqual(self.dictionary().lists.map(\.id), Self.ours)
+        XCTAssertNil(dictionary.correction())
+    }
+
+    func testALoadedFileNeverTakesThePlaceOfOurs() async throws {
+        let dictionary = self.dictionary(), file = self.root.appendingPathComponent("medicine.csv")
+        try Data("word\nКсарелто".utf8).write(to: file)
+        let (list, _) = try await dictionary.load(file)
+        XCTAssertEqual(Set(dictionary.lists.map(\.id)), Set(Self.ours + [list.id]))
+        XCTAssertEqual(dictionary.enabled, [list.id])
+    }
+
+    func testAWrongFileChangesNothing() async throws {
+        let dictionary = self.dictionary()
+        for (name, data, failure) in [
+            ("photo.csv", Data([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]), WordDictionaryFile.Failure.unreadable),
+            ("empty.csv", Data("word\n".utf8), .noWords),
+            ("huge.csv", Data(repeating: 97, count: WordDictionaryFile.maximumBytes + 1), .tooLarge),
+        ] {
+            let file = self.root.appendingPathComponent(name)
+            try data.write(to: file)
+            do {
+                _ = try await dictionary.load(file)
+                XCTFail("\(name) must be refused")
+            } catch { XCTAssertEqual(error as? WordDictionaryFile.Failure, failure, name) }
+        }
+        XCTAssertEqual(dictionary.lists.map(\.id), Self.ours)
+        XCTAssertEqual(self.dictionary().lists.map(\.id), Self.ours)
+        XCTAssertNil(dictionary.correction())
+    }
+
+    /// Commas are quoted in our own format, which makes a file at the limit too large to be read again.
+    func testAFileThatWouldNotBeReadAgainIsRefused() async throws {
+        let dictionary = self.dictionary(), file = self.root.appendingPathComponent("Большой.tsv")
+        let variants = (0..<3).map { "\($0), " + String(repeating: "а", count: 74) }.joined(separator: "|")
+        var text = "word\theard_as\n", index = 0
+        while text.utf8.count < WordDictionaryFile.maximumBytes - 1000 {
+            text += "слово\(index)\t\(variants)\n"
+            index += 1
+        }
+        try Data(text.utf8).write(to: file)
+        do {
+            _ = try await dictionary.load(file)
+            XCTFail("A dictionary without words")
+        } catch { XCTAssertEqual(error as? WordDictionaryFile.Failure, .tooLarge) }
+        XCTAssertEqual(dictionary.lists.map(\.id), Self.ours)
+    }
+
+    func testAnotherProfileDoesNotWaitForAFileThatIsNotHereYet() async throws {
+        let dictionary = self.dictionary(), file = self.root.appendingPathComponent("Далеко.txt")
+        try Data("Ефремцев".utf8).write(to: file)
+        // Someone else writes the file for as long as it takes, as a slow download does.
+        let isBusy = self.expectation(description: "The file is taken"), isDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            NSFileCoordinator().coordinate(writingItemAt: file, options: .forReplacing, error: nil) { _ in
+                isBusy.fulfill()
+                isDone.wait()
+            }
+        }
+        await self.fulfillment(of: [isBusy], timeout: 10)
+        defer { isDone.signal() }
+        let loading = Task { try await dictionary.load(file) }
+        try await Task.sleep(nanoseconds: 200_000_000)
+        await dictionary.prepareForProfileTransition()
+        do {
+            _ = try await loading.value
+            XCTFail("The file belongs to the profile that was closed")
+        } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+        XCTAssertEqual(dictionary.lists.map(\.id), Self.ours)
+    }
+
+    func testTheRefusalSaysWhatToChange() {
+        for (error, reason) in [
+            (WordDictionaryFile.Failure.tooLarge, "tooLarge"), (.tooManyWords, "tooLarge"), (.unreadable, "unreadable"), (.noWords, "unreadable"),
+        ] { XCTAssertEqual(MobileWordDictionarySettings.reason(error), "dictionary.load.\(reason)") }
+        XCTAssertEqual(MobileWordDictionarySettings.reason(CocoaError(.fileReadNoPermission)), "dictionary.load.unreadable")
+    }
+
+    // MARK: - Learning
+
+    func testACorrectionTeachesAWordAndUndoForgetsIt() async throws {
+        let dictionary = self.dictionary()
+        let lesson = await self.learn("пичи", "Pichi", in: dictionary)
+        XCTAssertEqual(lesson?.words, ["Pichi"])
+        XCTAssertEqual(try self.corrected("Открой пичи", by: self.dictionary()), "Открой Pichi")
+        try dictionary.undo(XCTUnwrap(lesson))
+        XCTAssertTrue(self.dictionary().words.isEmpty)
+    }
+
+    func testUndoKeepsWhatThePersonDidSince() async throws {
+        let dictionary = self.dictionary()
+        let lesson = await self.learn("пичи", "Pichi", in: dictionary)
+        try dictionary.add("Ефремцев")
+        try dictionary.undo(XCTUnwrap(lesson))
+        XCTAssertEqual(self.dictionary().words.map(\.replacement), ["Ефремцев"])
+
+        let next = await self.learn("пичи", "Pichi", in: dictionary)
+        try dictionary.change(dictionary.words[0].id, to: "Pichi Voice")
+        try dictionary.undo(XCTUnwrap(next))
+        XCTAssertEqual(dictionary.words.map(\.replacement), ["Pichi Voice", "Ефремцев"], "A word the person has changed is theirs")
+    }
+
+    func testUndoGivesAWordBackTheFormItHad() async throws {
+        self.settings.customDictionaryEntries = [.init(triggers: ["пичи"], replacement: "Pichi")]
+        let dictionary = self.dictionary(), before = dictionary.words
+        let lesson = await self.learn("пиччи", "Pichi", in: dictionary)
+        XCTAssertEqual(dictionary.words.map(\.triggers), [["пичи", "пиччи"]])
+        try dictionary.add("Ефремцев")
+        try dictionary.undo(XCTUnwrap(lesson))
+        XCTAssertEqual(dictionary.words.map(\.replacement), ["Ефремцев", "Pichi"])
+        XCTAssertEqual(dictionary.words.last, before.first)
+    }
+
+    func testAnOrdinaryWordIsNotRewrittenInOtherRecordings() async throws {
+        let dictionary = self.dictionary()
+        _ = await self.learn("печи", "Pichi", in: dictionary)
+        XCTAssertEqual(dictionary.words.map(\.replacement), ["Pichi"])
+        XCTAssertEqual(try self.corrected("Сижу у печи", by: dictionary), "Сижу у печи")
+    }
+
+    func testOffersADictionaryThatIsOffAndKnowsTheWord() async throws {
+        let dictionary = self.dictionary()
+        let offered = await dictionary.listToOffer(for: "ксарелто")
+        XCTAssertEqual(offered?.id, "medicine")
+        let unknown = await dictionary.listToOffer(for: "Ефремцев")
+        XCTAssertNil(unknown)
+        try dictionary.setEnabled(XCTUnwrap(offered), true)
+        let again = await dictionary.listToOffer(for: "ксарелто")
+        XCTAssertNil(again)
+    }
+
+    // MARK: - Helpers
+
+    private func learn(_ heard: String, _ written: String, in dictionary: MobileWordDictionary) async -> MobileWordDictionary.Lesson? {
+        await dictionary.learn(.init(heard: heard, shown: heard, written: written), in: nil, languageCode: "ru", isRussian: true)
+    }
+
+    private func corrected(_ text: String, by dictionary: MobileWordDictionary) throws -> String {
+        try XCTUnwrap(dictionary.correction())([([text], text)], "ru")[0]?.joined() ?? text
+    }
+
+    private func assert(_ failure: MobileWordDictionary.Failure, line: UInt = #line, _ work: () throws -> Void) {
+        XCTAssertThrowsError(try work(), line: line) { XCTAssertEqual($0 as? MobileWordDictionary.Failure, failure, line: line) }
+    }
+}

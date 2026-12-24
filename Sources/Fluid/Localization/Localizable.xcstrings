@@ -64418,6 +64418,509 @@
         }
       }
     },
+    "dictionary.summary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Names, brands and terms"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Имена, бренды и термины"
+          }
+        }
+      }
+    },
+    "dictionary.ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready-made dictionaries"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Готовые словари"
+          }
+        }
+      }
+    },
+    "dictionary.companies": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Companies and Brands (Russia)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Компании и бренды РФ"
+          }
+        }
+      },
+      "comment": "Name of the built-in dictionary of companies and brands known in Russia."
+    },
+    "dictionary.medicine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Medicine (Russian)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Медицина"
+          }
+        }
+      },
+      "comment": "Name of the built-in dictionary of medicines and clinical terms."
+    },
+    "dictionary.office": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Office Slang (Russian)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Офисный сленг"
+          }
+        }
+      },
+      "comment": "Name of the built-in dictionary of work apps and office words."
+    },
+    "dictionary.load": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Load from File…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загрузить из файла…"
+          }
+        }
+      }
+    },
+    "dictionary.load.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text or CSV, one word per line."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Текст или CSV, по одному слову в строке."
+          }
+        }
+      }
+    },
+    "dictionary.load.unreadable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file could not be read. It has to be text with one word per line. With a second column, the first line has to be word,heard_as."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось прочитать файл. Нужен текст, по одному слову в строке. Если есть второй столбец, первая строка должна быть word,heard_as."
+          }
+        }
+      }
+    },
+    "dictionary.load.tooLarge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The dictionary is too large. It can hold up to 20,000 words."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Словарь слишком большой. Можно загрузить до 20 000 слов."
+          }
+        }
+      }
+    },
+    "dictionary.own": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "My words"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Мои слова"
+          }
+        }
+      }
+    },
+    "dictionary.own.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Correct a word in a transcript and it will appear here."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исправьте слово в расшифровке, и оно появится здесь."
+          }
+        }
+      }
+    },
+    "dictionary.word.invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a word or phrase of up to 80 characters."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Введите слово или фразу до 80 символов."
+          }
+        }
+      }
+    },
+    "transcript.word.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Names and words are recognized automatically and may not be exact. Tap any of them to fix it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Имена и слова распознаны автоматически, поэтому возможны ошибки. Нажмите на любое, чтобы исправить."
+          }
+        }
+      }
+    },
+    "transcript.word.hint.words": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Words are recognized automatically and may not be exact. Tap a word to fix it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Слова распознаны автоматически, поэтому возможны ошибки. Нажмите на слово, чтобы исправить его."
+          }
+        }
+      }
+    },
+    "transcript.word.correct": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Correct"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исправить"
+          }
+        }
+      },
+      "comment": "Menu command at a word of a transcript: opens the word for typing."
+    },
+    "transcript.word.restore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Back to “%@”"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вернуть «%@»"
+          }
+        }
+      },
+      "comment": "Menu command at a corrected word: puts the recognized wording back."
+    },
+    "transcript.word.corrected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Corrected"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исправлено"
+          }
+        }
+      }
+    },
+    "transcript.word.places": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld place"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld places"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld место"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld места"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld мест"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld мест"
+                }
+              }
+            }
+          }
+        }
+      },
+      "comment": "How many places of a transcript changed. Follows a short text and a middle dot."
+    },
+    "transcript.word.hidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hidden by data cleanup"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скрыто очисткой данных"
+          }
+        }
+      },
+      "comment": "The corrected word is private, so cleanup replaced it."
+    },
+    "transcript.word.others": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Correct %lld more"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исправить ещё %lld"
+          }
+        }
+      }
+    },
+    "transcript.word.enable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn On “%@”"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включить «%@»"
+          }
+        }
+      },
+      "comment": "Turns on a ready-made dictionary that knows the corrected word."
+    },
+    "transcript.word.enabled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” is on"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включён словарь «%@»"
+          }
+        }
+      }
+    },
+    "transcript.word.all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Correct with Dictionary"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исправить по словарю"
+          }
+        }
+      }
+    },
+    "transcript.word.nothing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing to correct"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нечего исправлять"
+          }
+        }
+      }
+    },
+    "transcript.word.undo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отменить"
+          }
+        }
+      }
+    },
+    "transcript.word.busy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can correct words when the recording or transcription ends."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исправить можно, когда закончится запись или расшифровка."
+          }
+        }
+      }
+    },
+    "transcript.word.changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording has changed. Try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись изменилась, попробуйте ещё раз."
+          }
+        }
+      }
+    },
     "dismiss overlay stop hotkey shortcut": {
       "extractionState": "manual",
       "localizations": {
@@ -83363,23 +83866,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "статистика учёт приватность запоминать расшифровка файл"
-          }
-        }
-      }
-    },
-    "Speaker labels are automatic and may not be exact. Tap a name to fix it.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Speaker labels are automatic and may not be exact. Tap a name to fix it."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Участники определяются автоматически, поэтому возможны ошибки. Нажмите на имя, чтобы исправить его."
           }
         }
       }

@@ -43,6 +43,16 @@ Grant microphone access, select a downloaded compatible model and start recordin
 
 Finish setup and downloads before going offline. Core local recording and compatible local transcription work without a Pichi account. Before an important meeting, try the intended foreground, background and lock-screen use on your actual device and released build.
 
+### Correct words and teach the app
+
+Tap a wrong word in a finished transcript. Choose a suggestion, or choose **Correct** and type the right spelling in place. The app corrects the same mistake in the rest of the recording, remembers the word and writes it right in the next recordings. A word that also exists on its own, such as an ordinary noun, changes only where you tap, and the line at the bottom offers the other places. A dose or another number you change stays in that one place. **Undo** takes the correction back. Corrected words are underlined; tap one to restore what was recognized.
+
+Open **Settings, Dictionary** to see your words, to turn on a ready-made dictionary, or to load your own from a file: a text or CSV file with one word per line. A second column can list how the word is misheard. Such a file starts with the line `word,heard_as`, and its next lines look like `метформин,медформин|метфармин`.
+
+Three dictionaries for Russian speech come with the app and are off until you turn them on: Medicine, Companies and Brands (Russia), and Office Slang with the programs and words of office talk. The last two write a name the way its owner does: `кинь в слак` becomes `Кинь в Slack`, and `купил в магните` becomes `Купил в Магните`, while a magnet on the fridge stays a magnet. Tap a dictionary to see its words.
+
+Dictionaries work offline with every speech model. In Russian speech the app finds misspelled words by sound, also names written in Latin letters: `Кубернетис` becomes Kubernetes. Case forms of such a name and words of other languages are corrected after you fix them once in a transcript or list how they are heard. For an older recording choose **Correct with Dictionary** in its More menu.
+
 ## Review and export
 
 Open a saved session in Recordings to read its transcript and play retained audio. Correct automatic speaker labels and verify generated summaries against the transcript. Review which content you export; destination apps and services have their own access and retention controls. See [data handling](privacy.md).

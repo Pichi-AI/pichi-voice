@@ -10,6 +10,10 @@ extern "C" {
 int pichi_russian_word_forms(const char *word, size_t word_length,
                             char *output, size_t capacity,
                             size_t *written, size_t *form_count);
+// Takes a word in small letters. Returns 1 when the dictionary lists it in any form,
+// 2 when it lists it with capital letters only (a name or an abbreviation), 0 when it
+// does not list it, or a negative error. A lookup only: no paradigm is built.
+int pichi_russian_word_known(const char *word, size_t word_length);
 #ifdef __cplusplus
 }
 #endif

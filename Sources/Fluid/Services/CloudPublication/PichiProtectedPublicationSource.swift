@@ -64,7 +64,7 @@ nonisolated struct PichiProtectedPublicationSource: Equatable, Sendable {
         guard session.piiRedactionEnabled == true else {
             throw PichiPublicationWithholdingReason.redactionNotEnabled
         }
-        guard session.transcriptSegments.allSatisfy({ $0.originalText == nil }) else {
+        guard session.transcriptSegments.allSatisfy({ $0.originalText == nil && $0.heardText?.isEmpty != false }) else {
             throw PichiPublicationWithholdingReason.originalTextRetained
         }
         guard let isComplete = session.transcriptIsComplete else {

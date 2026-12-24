@@ -706,13 +706,13 @@ final class MobileNavigationUITests: XCTestCase {
             scrollTo(edit); edit.tap()
             XCTAssertTrue(app.textViews["privacy.groups.illicit-remuneration.expressions"].waitForExistence(timeout: 5))
             capture("sensitive-\(revision)-\(language)-\(appearance)-group-editor")
-            app.buttons["privacy.groups.illicit-remuneration.cancel"].tap()
-            // Exercise the actual shared settings service, then restore this owned fixture.
+            let cancel = app.buttons["privacy.groups.illicit-remuneration.cancel"]
+            cancel.tap()
+            XCTAssertTrue(cancel.waitForNonExistence(timeout: 5), "A tap is lost while the editor is still closing")
+            // Exercise the actual shared settings service.
             let old = enabled.value as? String
             try tapNativeSwitch("privacy.groups.illicit-remuneration.enabled")
             XCTAssertNotEqual(enabled.value as? String, old)
-            try tapNativeSwitch("privacy.groups.illicit-remuneration.enabled")
-            XCTAssertEqual(enabled.value as? String, old)
             // Start this destination from its root. The iPad has a separate
             // sidebar button before its Back control in the accessibility tree.
             app.terminate(); app.launch()
@@ -724,6 +724,15 @@ final class MobileNavigationUITests: XCTestCase {
             XCTAssertFalse(app.buttons["privacy.topics.open"].exists)
             XCTAssertFalse(app.buttons["privacy.topics.import"].exists)
             capture("sensitive-\(revision)-\(language)-\(appearance)-automatic-policy")
+            // The list marks the groups that are on. Then restore this owned fixture.
+            scrollTo(group)
+            let (on, off) = language == "ru" ? ("Включено", "Выключено") : ("Enabled", "Off")
+            XCTAssertEqual(group.value as? String, old == "1" ? off : on)
+            capture("sensitive-\(revision)-\(language)-\(appearance)-group-changed")
+            group.tap()
+            XCTAssertTrue(enabled.waitForExistence(timeout: 5))
+            try tapNativeSwitch("privacy.groups.illicit-remuneration.enabled")
+            XCTAssertEqual(enabled.value as? String, old)
         }
         app.terminate()
         #endif
@@ -1574,10 +1583,13 @@ final class MobileNavigationUITests: XCTestCase {
             try revealParagraphAboveNavigation(paragraph, step: "legacy-attribution-\(language)-portrait")
             XCTAssertFalse(participantControl(labelled: ["Неизвестный участник", "Unknown speaker"]).exists)
             capture("legacy-attribution-\(language)-portrait-merged")
-            app.buttons["transcript.edit.\(firstID)"].tap()
-            XCTAssertTrue(app.descendants(matching: .any)["transcript.edit.fragments"].firstMatch.waitForExistence(timeout: 5))
+            label.tap()
+            let changeSpeaker = app.buttons["transcript.participant.changeSpeaker"]
+            XCTAssertTrue(changeSpeaker.waitForExistence(timeout: 5))
+            changeSpeaker.tap()
+            XCTAssertTrue(app.buttons["transcript.reassign.whole"].waitForExistence(timeout: 5))
             for fragment in 1...3 {
-                XCTAssertTrue(app.descendants(matching: .any)["transcript.edit.fragment.00000000-0000-0000-0000-20261017000\(fragment)"].firstMatch.exists,
+                XCTAssertTrue(app.descendants(matching: .any)["transcript.reassign.fragment.00000000-0000-0000-0000-20261017000\(fragment)"].firstMatch.exists,
                               "Reading grouping must preserve every independently correctable original member")
             }
             capture("legacy-attribution-\(language)-original-members")
@@ -2167,6 +2179,9 @@ final class MobileNavigationUITests: XCTestCase {
         _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(value: false), object: nil)], timeout: 8)
         stop.tap()
         XCTAssertTrue(app.descendants(matching: .any)["meeting.transcript"].firstMatch.waitForExistence(timeout: 300))
+        // The page shows the recognized text while the recording is still finalized. Closed then, it comes back as interrupted.
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 30))
+        XCTAssertTrue(app.descendants(matching: .any)["meeting.processing"].firstMatch.waitForNonExistence(timeout: 120))
         capture("recovery-start-03-new-transcript")
         app.terminate()
         app.launch()
