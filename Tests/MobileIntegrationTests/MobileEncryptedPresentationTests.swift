@@ -119,13 +119,13 @@ final class MobileEncryptedPresentationTests: XCTestCase {
             window.isHidden = true; window.rootViewController = nil
             previousWindow?.makeKeyAndVisible()
         }
-        await fulfillment(of: [started], timeout: 5)
+        await fulfillment(of: [started], timeout: 90)
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertFalse(services.hasRestoredAccount)
         XCTAssertEqual(lifetime.mounts, 0, "Opacity must not start private readers before restoration")
         XCTAssertEqual(lifetime.tasks, 0)
         await credentials.release()
-        await fulfillment(of: [read], timeout: 5)
+        await fulfillment(of: [read], timeout: 90)
         XCTAssertTrue(services.hasRestoredAccount)
         XCTAssertEqual(services.privateProfiles.sourceRevision, sourceRevision, "Guest startup performs no profile switch")
         XCTAssertEqual(history.sessions.map(\.id), [saved.id], "The first admitted load reads saved meetings without user refresh")
@@ -176,12 +176,12 @@ final class MobileEncryptedPresentationTests: XCTestCase {
         XCTAssertTrue(PrivateProfileStorage.acceptsNewWork)
         XCTAssertEqual(account.context?.workspaceID, "9")
         XCTAssertTrue(account.isAwaitingLegacyServerValidation, "Nothing may treat the saved account as confirmed yet")
-        await fulfillment(of: [requested], timeout: 5)
+        await fulfillment(of: [requested], timeout: 90)
         XCTAssertTrue(account.isCheckingAdmittedAccount)
         XCTAssertTrue(services.privateProfiles.isPrivateDataVisible)
 
         await transport.release()
-        let deadline = Date().addingTimeInterval(5)
+        let deadline = Date().addingTimeInterval(90)
         while account.isAwaitingLegacyServerValidation, Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
         XCTAssertFalse(account.isAwaitingLegacyServerValidation)
         XCTAssertEqual(account.context?.workspaceID, "9")

@@ -1,5 +1,16 @@
 import Foundation
 
+extension AppNavigationDestination {
+    /// What the meeting page is asked to show for this destination. Nil leaves the page where it is.
+    var meetingRoute: MeetingRoute? {
+        switch self {
+        case .meetingHome: .home
+        case let .meeting(id): .meeting(id)
+        default: nil
+        }
+    }
+}
+
 extension MeetingTranscriptionCanvasState {
     /// The title field this page offers.
     var editableTitleID: String? {

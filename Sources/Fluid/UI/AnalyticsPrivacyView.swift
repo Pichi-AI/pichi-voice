@@ -48,6 +48,7 @@ struct AnalyticsPrivacyView: View {
                     self.sectionTitle("Only when you press Send")
                     self.bullet("Your Feedback message and its type. For a message about a call, also the service you chose and the service, app and mode of today’s last recording. App details only if you include them.")
                     self.bullet("Your answers to two short questions: how likely you are to recommend the app, and what you were doing before a crash.")
+                    self.bullet("Your rating of a finished meeting: good or bad, your comment if you write one, and the call service.")
                     self.bullet("Each message carries the app version and a new random ID, so it is not linked to your installation or profile. It does not depend on the detailed analytics setting.")
 
                     self.sectionTitle("Detailed analytics")

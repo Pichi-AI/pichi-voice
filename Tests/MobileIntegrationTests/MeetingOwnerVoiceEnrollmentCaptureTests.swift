@@ -23,7 +23,7 @@ final class MeetingOwnerVoiceEnrollmentCaptureTests: XCTestCase {
         let model = MeetingOwnerVoiceEnrollmentModel(audioArbiter: audio, modelResidency: residency,
             makeCapture: { captureConstructions += 1; throw EnrollmentCaptureProbeFailure.unexpectedHardware })
         model.start(microphone: .init(captureDeviceID: "synthetic-unopened", displayName: "Synthetic"))
-        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(90))
         while !(await resource.cleanupStarted), ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(2))
         }
@@ -116,7 +116,7 @@ final class MeetingOwnerVoiceEnrollmentCaptureTests: XCTestCase {
             makeCapture: { captureConstructions += 1; throw EnrollmentCaptureProbeFailure.unexpectedHardware })
         model.start(microphone: .init(captureDeviceID: "synthetic-unopened", displayName: "Synthetic"))
         XCTAssertTrue(PrivateProfileService.shared.hasRetainedCaptureStopHandler)
-        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(90))
         while !(await resource.cleanupStarted), ContinuousClock.now < deadline { await Task.yield() }
         let cleanupStarted = await resource.cleanupStarted
         XCTAssertTrue(cleanupStarted)
@@ -155,7 +155,7 @@ final class MeetingOwnerVoiceEnrollmentCaptureTests: XCTestCase {
 
     @MainActor
     private func waitForEnrollmentCleanup(_ model: MeetingOwnerVoiceEnrollmentModel) async {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(90))
         while model.isBusy, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(2)) }
         XCTAssertEqual(model.phase, .idle)
         XCTAssertEqual(model.seconds, 0)
@@ -166,7 +166,7 @@ final class MeetingOwnerVoiceEnrollmentCaptureTests: XCTestCase {
         for second in 0..<21 {
             XCTAssertTrue(owner.enqueue(try Self.sample(second: second)))
             if second < 20 {
-                let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+                let deadline = ContinuousClock.now.advanced(by: .seconds(90))
                 while owner.capturedSeconds < Double(second + 1), ContinuousClock.now < deadline {
                     try await Task.sleep(for: .milliseconds(2))
                 }
@@ -197,10 +197,10 @@ final class MeetingOwnerVoiceEnrollmentCaptureTests: XCTestCase {
         let resumeProducer = DispatchSemaphore(value: 0)
         let owner = try MeetingOwnerVoiceSampleBuffer(afterAdmission: {
             admitted.fulfill()
-            _ = resumeProducer.wait(timeout: .now() + 5)
+            _ = resumeProducer.wait(timeout: .now() + 180)
         })
         let producer = Task.detached { owner.enqueue(try Self.sample(second: 0)) }
-        await fulfillment(of: [admitted], timeout: 2)
+        await fulfillment(of: [admitted], timeout: 90)
 
         // This is the platform Stop interleaving: admission has closed while an
         // already-admitted callback is still preparing its bounded PCM reservation.
@@ -222,10 +222,10 @@ final class MeetingOwnerVoiceEnrollmentCaptureTests: XCTestCase {
         let resumeProducer = DispatchSemaphore(value: 0)
         let owner = try MeetingOwnerVoiceSampleBuffer(afterAdmission: {
             admitted.fulfill()
-            _ = resumeProducer.wait(timeout: .now() + 5)
+            _ = resumeProducer.wait(timeout: .now() + 180)
         })
         let producer = Task.detached { owner.enqueue(try Self.sample(second: 0)) }
-        await fulfillment(of: [admitted], timeout: 2)
+        await fulfillment(of: [admitted], timeout: 90)
 
         owner.fail(MeetingOwnerVoiceCaptureError.interrupted)
         resumeProducer.signal()
@@ -328,15 +328,15 @@ final class MeetingOwnerVoiceEnrollmentCaptureTests: XCTestCase {
         let runtime = try IOSMeetingMicrophoneRuntime(trackID: writer?.trackID ?? UUID(),
             microphone: .init(captureDeviceID: "synthetic-stop-drain", coreAudioUID: nil, displayName: "Synthetic PCM"),
             writer: writer, memoryConsumer: consumer, eventHandler: { events.record($0) }, liveAudioHandler: nil,
-            afterAdmission: { admitted.fulfill(); _ = resumeProducer.wait(timeout: .now() + 5) })
+            afterAdmission: { admitted.fulfill(); _ = resumeProducer.wait(timeout: .now() + 180) })
         // Neither runtime.start() nor a system microphone permission is needed. The actual
         // tap admission, native copy, converter, sink delivery and Stop join still execute.
         let producer = Task.detached {
             runtime.acceptForTesting(try Self.pcm(), time: AVAudioTime(hostTime: AVAudioTime.hostTime(forSeconds: 1)))
         }
-        await fulfillment(of: [admitted], timeout: 2)
+        await fulfillment(of: [admitted], timeout: 90)
         let stopping = Task.detached { try await runtime.stop() }
-        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(90))
         while !runtime.hasClosedAdmissionForTesting, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(2))
         }

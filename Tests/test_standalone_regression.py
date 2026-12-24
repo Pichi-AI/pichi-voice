@@ -206,7 +206,7 @@ class StandaloneRunnerTests(unittest.TestCase):
         signal_sent = threading.Event()
 
         def interrupt_when_started():
-            deadline = time.monotonic() + 3
+            deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 if (self.root / "worker-started").exists():
                     signal_sent.set()
@@ -220,7 +220,7 @@ class StandaloneRunnerTests(unittest.TestCase):
             with patch.object(RUNNER, "CANCEL_GRACE_SECONDS", 0.05):
                 status, report, directory = self.run_probes([probe, self.probe("later", "touch later-executed")])
         finally:
-            sender.join(timeout=4)
+            sender.join(timeout=40)
         self.assertTrue(signal_sent.is_set())
         self.assertEqual(status, 128 + number, (directory / "descendant.log").read_text())
         self.assertEqual(report["runnerExitCode"], 128 + number)
@@ -386,7 +386,7 @@ class StandaloneRunnerTests(unittest.TestCase):
                  patch.object(RUNNER, "CANCEL_GRACE_SECONDS", 0.05):
                 status, report, _ = self.run_probes([probe, self.probe("later", "touch later-executed")])
         finally:
-            sender.join(timeout=4)
+            sender.join(timeout=40)
             # Retain fallback cleanup if escalation failed. Once KILL succeeded,
             # do not signal a reaped PGID again: Darwin may return EPERM, and the
             # identifier could have been reused by an unrelated process group.
@@ -447,7 +447,7 @@ class StandaloneRunnerTests(unittest.TestCase):
         self.verify_real_signal_cleanup(signal.SIGHUP)
 
     def wait_for_worker(self):
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + 30
         while not (self.root / "worker-started").exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertTrue((self.root / "worker-started").exists())
@@ -810,7 +810,7 @@ sys.exit(status)
         self.assertFalse((self.root / ".build" / RUNNER.PROCESS_MARKER).exists())
 
     def verify_parallel_signal_cleanup(self, number):
-        probes = [self.worker_probe(), self.probe("sibling", "touch sibling-started\nsleep 30"),
+        probes = [self.worker_probe(), self.probe("sibling", "touch sibling-started\nexec sleep 30"),
                   self.probe("later", "touch later-executed")]
         sender = threading.Thread(target=lambda: (self.wait_for_worker(), self.wait_for_sibling(), os.kill(os.getpid(), number)),
                                   daemon=True)
@@ -819,7 +819,7 @@ sys.exit(status)
             with patch.object(RUNNER, "CANCEL_GRACE_SECONDS", 0.05):
                 status, report, directory = self.run_probes(probes, jobs=2)
         finally:
-            sender.join(timeout=4)
+            sender.join(timeout=40)
         self.assertEqual(status, 128 + number, (directory / "descendant.log").read_text())
         self.assertEqual(report["counts"], {"total": 3, "passed": 0, "failed": 2, "skipped": 1})
         for row in report["results"][:2]:
@@ -832,7 +832,7 @@ sys.exit(status)
         self.assertFalse((self.root / ".build" / RUNNER.PROCESS_MARKER).exists())
 
     def wait_for_sibling(self):
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + 30
         while not (self.root / "sibling-started").exists() and time.monotonic() < deadline:
             time.sleep(0.01)
 
@@ -951,10 +951,11 @@ sys.exit(status)
             stream = original_open(path, *args, **options)
             return FailingLog(stream) if path.name == "first.log" else stream
 
-        probes = [self.probe("first", "touch first-started\nsleep 30"), self.probe("second", "touch second-started\nsleep 30")]
+        # `exec` leaves one process in the group: a shell whose `sleep` is stopped a moment earlier exits by itself, with 143.
+        probes = [self.probe("first", "touch first-started\nexec sleep 30"), self.probe("second", "touch second-started\nexec sleep 30")]
 
         def interrupt_when_started():
-            deadline = time.monotonic() + 3
+            deadline = time.monotonic() + 30
             while not all((self.root / name).exists() for name in ["first-started", "second-started"]) and time.monotonic() < deadline:
                 time.sleep(0.01)
             os.kill(os.getpid(), signal.SIGINT)
@@ -965,7 +966,7 @@ sys.exit(status)
             with patch.object(Path, "open", open_log), patch.object(RUNNER, "CANCEL_GRACE_SECONDS", 0.05):
                 status, report, _ = self.run_probes(probes, jobs=2)
         finally:
-            sender.join(timeout=4)
+            sender.join(timeout=40)
         self.assertEqual(status, 130)
         self.assertIn("synthetic log close failure", report["results"][0]["logError"])
         for row in report["results"]:

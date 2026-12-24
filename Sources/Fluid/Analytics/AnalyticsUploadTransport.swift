@@ -33,9 +33,9 @@ nonisolated enum AnalyticsUploadTransport {
     static let feedbackPropertyKeys: Set<String> = [
         "distinct_id", "platform", "$os", "app_version", "feedback_category", "feedback_text",
     ]
-    /// PostHog API survey fields a Feedback form message adds when the distribution names a survey.
+    /// PostHog API survey fields of a Feedback form message and of the in-app surveys.
     static let surveyPropertyKeys: Set<String> = [
-        "$survey_id", "$survey_response", "$survey_response_1", "$survey_submission_id", "$survey_completed",
+        "$survey_id", "$survey_response", "$survey_response_1", "$survey_response_2", "$survey_submission_id", "$survey_completed",
     ]
     static let redirectPolicy = RedirectRefusal()
     static let session = Self.makeSession()

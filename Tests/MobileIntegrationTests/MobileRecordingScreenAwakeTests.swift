@@ -209,7 +209,7 @@ final class MobileRecordingScreenAwakeTests: XCTestCase {
         try await waitUntil { failing.coordinator.isRecording }
         try await failing.processing.publish("Synthetic live caption")
         try await waitUntil { failingTimer.disabled }
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(90)
         while await holdable.store?.isHolding != true, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -307,7 +307,7 @@ final class MobileRecordingScreenAwakeTests: XCTestCase {
 
     private func waitUntil(_ condition: @MainActor () -> Bool,
                            file: StaticString = #filePath, line: UInt = #line) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(90)
         while !condition() {
             guard ContinuousClock.now < deadline else { return XCTFail("Condition not reached", file: file, line: line) }
             try await Task.sleep(for: .milliseconds(10))

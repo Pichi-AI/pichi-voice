@@ -27,9 +27,9 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
         )
     }
 
-    /// The pixel lines of the page from top to bottom, as the list draws them with or without the Pichi actions.
-    private func lines(_ pichi: PichiDictionaryRowActions?, theme: AppTheme = .light, appearance: NSAppearance.Name = .aqua,
-                       entries: [SettingsStore.CustomDictionaryEntry] = [learned, plain, long]) async throws -> [Data] {
+    /// The page in a window of its own, with or without the Pichi actions.
+    private func window(_ pichi: PichiDictionaryRowActions?, theme: AppTheme = .light, appearance: NSAppearance.Name = .aqua,
+                        entries: [SettingsStore.CustomDictionaryEntry] = [learned, plain, long]) -> NSWindow {
         let list = DictionaryHomeList(
             entries: entries, notice: nil,
             actions: DictionaryHomeActions(addWord: {}, edit: { _ in }, delete: { _ in }, importDictionary: {}, exportDictionary: {},
@@ -47,17 +47,29 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
         window.appearance = NSAppearance(named: appearance)
         window.contentView = host
         window.orderFrontRegardless()
-        defer { window.contentView = nil; window.close() }
-        let deadline = Date().addingTimeInterval(0.6)
-        while Date() < deadline {
-            host.layoutSubtreeIfNeeded()
-            host.displayIfNeeded()
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        return window
+    }
+
+    /// The pixel lines of the page from top to bottom.
+    private func lines(_ window: NSWindow) throws -> [Data] {
+        let host = try XCTUnwrap(window.contentView)
+        host.layoutSubtreeIfNeeded()
+        host.displayIfNeeded()
         let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: image)
         let pixels = try XCTUnwrap(image.bitmapData)
         return (0..<image.pixelsHigh).map { Data(bytes: pixels + $0 * image.bytesPerRow, count: image.bytesPerRow) }
+    }
+
+    /// The lines of pages that are open together, taken in one turn after they have settled.
+    private func lines(_ windows: [NSWindow]) async throws -> [[Data]] {
+        defer { windows.forEach { $0.contentView = nil; $0.close() } }
+        let deadline = Date().addingTimeInterval(0.6)
+        while Date() < deadline {
+            for window in windows { _ = try self.lines(window) }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return try windows.map { try self.lines($0) }
     }
 
     private func withLanguage(_ language: PichiInterfaceLanguage, _ body: () async throws -> Void) async rethrows {
@@ -72,14 +84,21 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
     /// Everything down to the last word is drawn exactly as in the parent's list: the Pichi actions add nothing to a
     /// row, and the note about hidden words stands below the words instead of pushing them down.
     func testWordsAreDrawnAsInTheParentsListAndTheNoteStandsBelowThem() async throws {
-        for (theme, appearance) in [(AppTheme.light, NSAppearance.Name.aqua), (.dark, .darkAqua)] {
-            let parent = try await self.lines(nil, theme: theme, appearance: appearance)
-            let pichi = try await self.lines(self.actions(Recorder()), theme: theme, appearance: appearance)
+        for (name, theme, appearance) in [("light", AppTheme.light, NSAppearance.Name.aqua), ("dark", .dark, .darkAqua)] {
+            // How a page is drawn also depends on the app: whether it is active, light or dark. That can change between two
+            // pictures, so both pages are open together and their pictures are taken in one turn.
+            let pages = try await self.lines([
+                self.window(nil, theme: theme, appearance: appearance),
+                self.window(self.actions(Recorder()), theme: theme, appearance: appearance),
+            ])
+            let parent = pages[0], pichi = pages[1]
             XCTAssertEqual(parent.count, pichi.count)
             let empty = try XCTUnwrap(parent.last)
             let lastWord = try XCTUnwrap(parent.lastIndex { $0 != empty }, "The list draws its words")
-            XCTAssertEqual(parent.indices.first { parent[$0] != pichi[$0] }.map { $0 > lastWord }, true,
-                           "The first difference from the parent's list is below the last word")
+            let difference = parent.indices.first { parent[$0] != pichi[$0] }
+            XCTAssertEqual(difference.map { $0 > lastWord }, true,
+                           "The first difference from the parent's list is below the last word: \(name), line "
+                               + "\(difference ?? -1) of \(parent.count), last word in line \(lastWord)")
             XCTAssertGreaterThan(try XCTUnwrap(pichi.lastIndex { $0 != empty }), lastWord, "The note is still there")
         }
     }
@@ -87,10 +106,8 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
     /// A word with one heard spelling skips the choice between two layouts, and its spelling still stands on the row.
     func testTheOnlySpellingOfAWordStandsOnItsRow() async throws {
         func word(_ spellings: [String]) -> [SettingsStore.CustomDictionaryEntry] { [.init(triggers: spellings, replacement: "GitHub")] }
-        let one = try await self.lines(nil, entries: word(["гитхаб"]))
-        let again = try await self.lines(nil, entries: word(["гитхаб"]))
-        let another = try await self.lines(nil, entries: word(["джитхаб"]))
-        let voiceOnly = try await self.lines(nil, entries: word([]))
+        let pages = try await self.lines([["гитхаб"], ["гитхаб"], ["джитхаб"], []].map { self.window(nil, entries: word($0)) })
+        let (one, again, another, voiceOnly) = (pages[0], pages[1], pages[2], pages[3])
         XCTAssertEqual(one, again)
         XCTAssertNotEqual(one, another, "The row shows what was heard")
         XCTAssertNotEqual(one, voiceOnly)

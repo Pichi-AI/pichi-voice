@@ -312,6 +312,7 @@ builds/
 /scripts/dev/*
 !/scripts/dev/*.sh
 !/scripts/dev/check-localization.py
+!/scripts/dev/checked-before.py
 !/scripts/dev/check-test-policy.py
 !/scripts/dev/check-transcribe-sdk.py
 !/scripts/dev/check-diarization-repeatability.py
@@ -323,6 +324,7 @@ builds/
 !/scripts/dev/mobile-screen-stream.swift
 !/docs/development/upstream-sync-1.6.11.md
 !/scripts/dev/macos-regression.py
+!/scripts/dev/speech-models.py
 !/scripts/dev/standalone-regression.py
 !/scripts/dev/clean-synthetic-preferences.py
 !/scripts/dev/probe-timings.py

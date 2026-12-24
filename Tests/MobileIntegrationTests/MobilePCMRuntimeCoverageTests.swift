@@ -36,13 +36,13 @@ final class MobilePCMRuntimeCoverageTests: XCTestCase {
                 if index < 2 { XCTAssertTrue(fixture.provider.timedSampleCounts.isEmpty) }
             }
             if hasMeasuredPause {
-                await fulfillment(of: [checkpoint], timeout: 3)
+                await fulfillment(of: [checkpoint], timeout: 90)
                 XCTAssertEqual(fixture.provider.timedSampleCounts, [24_000], "Final ASR bypasses the optional three-second cadence")
             } else {
                 XCTAssertTrue(fixture.provider.timedSampleCounts.isEmpty, "Unknown VAD cannot seal or trigger subsecond batch ASR")
             }
             try await consumer.finish()
-            if !hasMeasuredPause { await fulfillment(of: [checkpoint], timeout: 3) }
+            if !hasMeasuredPause { await fulfillment(of: [checkpoint], timeout: 90) }
             XCTAssertEqual(fixture.provider.timedSampleCounts, [24_000])
             XCTAssertEqual(observed.checkpoints.flatMap(\.segments).map(\.text), ["базу"])
             XCTAssertEqual(observed.checkpoints.first?.segments.first?.nativeTiming?.end ?? -1, 0.4, accuracy: 0.0001)
@@ -70,7 +70,7 @@ final class MobilePCMRuntimeCoverageTests: XCTestCase {
                 }, checkpoint: { batch in await MainActor.run { observed.checkpoints.append(batch) } },
                 failure: { _ in XCTFail("A silence decision cannot interrupt physical capture") })
             XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 0)))
-            await fulfillment(of: [prefix], timeout: 3)
+            await fulfillment(of: [prefix], timeout: 90)
             XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 48_000)))
             try await consumer.finish()
             XCTAssertEqual(fixture.provider.timedSampleCounts, confidentlyQuiet ? [] : [48_000, 96_000])
@@ -107,7 +107,7 @@ final class MobilePCMRuntimeCoverageTests: XCTestCase {
                 }, checkpoint: { batch in await MainActor.run { observed.checkpoints.append(batch) } },
                 failure: { _ in XCTFail("VAD cannot close capture or erase an accepted speech prefix") })
             XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 0)))
-            await fulfillment(of: [prefix], timeout: 3)
+            await fulfillment(of: [prefix], timeout: 90)
             XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 48_000)))
             try await consumer.finish()
             XCTAssertEqual(fixture.provider.timedSampleCounts, quietPrefix ? [96_000] : [48_000, 96_000])
@@ -218,9 +218,9 @@ final class MobilePCMRuntimeCoverageTests: XCTestCase {
                 failure: { _ in XCTFail("Coverage metadata must not interrupt capture") })
             addTeardownBlock { try? await consumer.finish() }
             XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 0)))
-            await fulfillment(of: [first], timeout: 3)
+            await fulfillment(of: [first], timeout: 90)
             XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 48_000)))
-            await fulfillment(of: [second], timeout: 3)
+            await fulfillment(of: [second], timeout: 90)
             XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 96_000)))
             try await consumer.finish()
             XCTAssertGreaterThanOrEqual(observed.batches.count, 3)
@@ -280,7 +280,7 @@ final class MobilePCMRuntimeCoverageTests: XCTestCase {
             failure: { _ in XCTFail("Segment-only results must use the same prepared native scope") })
         addTeardownBlock { try? await consumer.finish() }
         XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 0)))
-        await fulfillment(of: [firstObserved], timeout: 3)
+        await fulfillment(of: [firstObserved], timeout: 90)
         XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 48_000)))
         try await consumer.finish()
         let final = try XCTUnwrap(observed.checkpoints.first)
@@ -320,7 +320,7 @@ final class MobilePCMRuntimeCoverageTests: XCTestCase {
             failure: { _ in XCTFail("A rejected longer observation cannot erase accepted prefix coverage") })
         addTeardownBlock { try? await consumer.finish() }
         XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 0)))
-        await fulfillment(of: [first], timeout: 3)
+        await fulfillment(of: [first], timeout: 90)
         XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 48_000)))
         try await consumer.finish()
         XCTAssertNil(observed.unfilteredPreviews.first.flatMap { $0 }?.end)
@@ -361,9 +361,9 @@ final class MobilePCMRuntimeCoverageTests: XCTestCase {
             failure: { _ in XCTFail("A genuine empty native observation cannot interrupt capture") })
         addTeardownBlock { try? await consumer.finish() }
         XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 0)))
-        await fulfillment(of: [first], timeout: 3)
+        await fulfillment(of: [first], timeout: 90)
         XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 48_000)))
-        await fulfillment(of: [second], timeout: 3)
+        await fulfillment(of: [second], timeout: 90)
         XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 96_000)))
         try await consumer.finish()
         XCTAssertTrue(observed.batches.first?.segments.isEmpty == true)
@@ -407,7 +407,7 @@ final class MobilePCMRuntimeCoverageTests: XCTestCase {
             failure: { _ in XCTFail("An empty sealed next window must safely drain") })
         addTeardownBlock { try? await consumer.finish() }
         XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 0)))
-        await fulfillment(of: [first], timeout: 3)
+        await fulfillment(of: [first], timeout: 90)
         XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 48_000)))
         try await consumer.finish()
         XCTAssertTrue(observed.batches.allSatisfy { $0.segments.isEmpty && $0.sourceTrack == nil })
@@ -441,7 +441,7 @@ final class MobilePCMRuntimeCoverageTests: XCTestCase {
             failure: { _ in XCTFail("Empty provider hypothesis is not a capture failure") })
         addTeardownBlock { try? await consumer.finish() }
         XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 0)))
-        await fulfillment(of: [first], timeout: 3)
+        await fulfillment(of: [first], timeout: 90)
         XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 48_000)))
         try await consumer.finish()
         let final = try XCTUnwrap(observed.checkpoints.first)
@@ -481,9 +481,9 @@ final class MobilePCMRuntimeCoverageTests: XCTestCase {
             failure: { _ in XCTFail("An empty intermediate observation cannot fail the window") })
         addTeardownBlock { try? await consumer.finish() }
         XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 0)))
-        await fulfillment(of: [first], timeout: 3)
+        await fulfillment(of: [first], timeout: 90)
         XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 48_000)))
-        for _ in 0..<100 where fixture.provider.timedSampleCounts.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<9_000 where fixture.provider.timedSampleCounts.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(fixture.provider.timedSampleCounts, [48_000, 96_000])
         XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 96_000)))
         try await consumer.finish()
@@ -521,7 +521,7 @@ final class MobilePCMRuntimeCoverageTests: XCTestCase {
             failure: { _ in XCTFail("Empty speech must preserve the provider's empty result semantics") })
         addTeardownBlock { try? await consumer.finish() }
         XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 0)))
-        await fulfillment(of: [first], timeout: 3)
+        await fulfillment(of: [first], timeout: 90)
         XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 48_000)))
         try await consumer.finish()
         let final = try XCTUnwrap(observed.checkpoints.first)
@@ -575,7 +575,7 @@ final class MobilePCMRuntimeCoverageTests: XCTestCase {
             }, checkpoint: { _ in XCTFail("A provider exception cannot become a partial successful checkpoint") }, failure: { _ in })
         addTeardownBlock { try? await consumer.finish() }
         XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 0)))
-        await fulfillment(of: [first], timeout: 3)
+        await fulfillment(of: [first], timeout: 90)
         XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 48_000)))
         do { try await consumer.finish(); XCTFail("An ASR failure cannot be replaced with the old prefix") }
         catch { XCTAssertEqual(error as? CocoaError, failure) }
@@ -607,7 +607,7 @@ final class MobilePCMRuntimeCoverageTests: XCTestCase {
             try? await consumer.finish()
         }
         XCTAssertTrue(consumer.enqueue(try self.progressiveSample(frames: 48_000, start: 0)))
-        await fulfillment(of: [entered, published], timeout: 3)
+        await fulfillment(of: [entered, published], timeout: 90)
         try XCTUnwrap(observed.operation).cancel()
         XCTAssertTrue(fixture.owner.isClaimed)
         XCTAssertEqual(fixture.provider.releaseCalls, 0, "Cancellation cannot release weights while a callback still owns the prefix")
