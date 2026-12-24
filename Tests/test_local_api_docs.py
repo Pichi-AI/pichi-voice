@@ -96,8 +96,8 @@ class ContractTests(unittest.TestCase):
         codes = {(status, code) for code, status in
                  re.findall(r'\bfailure\("(\w+)", "[^"]+", status: (\d+)\)', self.router + self.server)}
         self.assertEqual(codes, {("400", "bad_request"), ("401", "unauthorized"), ("403", "forbidden"), ("404", "not_found"),
-                                 ("405", "method_not_allowed"), ("409", "keepalive_off"), ("413", "request_too_large"),
-                                 ("503", "unavailable")})
+                                 ("405", "method_not_allowed"), ("409", "keepalive_off"), ("409", "not_all_received"),
+                                 ("413", "request_too_large"), ("503", "unavailable")})
         listed = re.search(r"code: \{ type: string, enum: \[(.+?)\]", self.openapi).group(1).split(", ")
         self.assertEqual(set(listed), {code for _, code in codes})
         for status, code in codes:
@@ -108,8 +108,8 @@ class ContractTests(unittest.TestCase):
     def test_every_route_is_documented_with_its_method(self):
         routes = {"status"} | set(re.findall(r'segments\[2\] == "(\w+)"', self.router))
         self.assertEqual(self.router.count('return "POST"'), 1)
-        self.assertIn('if case .keepAlive = self { return "POST" }', self.router)
-        methods = {name: "post" if name == "keepalive" else "get" for name in routes}
+        self.assertIn('case .keepAlive, .received: return "POST"', self.router)
+        methods = {name: "post" if name in ("keepalive", "received") else "get" for name in routes}
         documented = re.findall(r"^  (/v1/\S+):\n    (\w+):$", self.openapi, re.MULTILINE)
         self.assertEqual({path.rpartition("/")[2]: method for path, method in documented}, methods)
         for path, method in documented:
@@ -148,6 +148,13 @@ class ContractTests(unittest.TestCase):
         signal_keys = {renamed.get(name, name) for name in re.findall(r"let (\w+):", signal)}
         self.assertEqual(schema_keys(self.openapi, "KeepAlive"), signal_keys)
 
+        receipt = between(self.router, "struct ReceivedBody: Encodable {", "\n    }")
+        renamed = dict(re.findall(r'(\w+) = "(\w+)"', receipt))
+        receipt_keys = {renamed.get(name, name) for name in re.findall(r"let (\w+):", receipt)}
+        self.assertEqual(schema_keys(self.openapi, "Received"), receipt_keys)
+
+        for key in receipt_keys:
+            self.assertIn(f"<dt><code>{key}</code>", self.section("received"))
         for key in status_keys:
             self.assertIn(key, self.section("status"))
         for key in transcript_keys:
@@ -197,7 +204,16 @@ class ContractTests(unittest.TestCase):
                      f"every {seconds['heartbeat']} seconds", f"{seconds['endedRecordingGrace']} seconds after it ends"):
             self.assertIn(text, self.reference)
 
-    def test_no_sample_sends_the_token_to_a_guessed_port(self):
+    def test_the_key_of_a_recording_is_documented_and_the_token_stays_in_links(self):
+        self.assertIn('"session_token":', self.bridge)
+        self.assertIn("<dt><code>session_token</code>", self.section("start"))
+        self.assertIn("Bearer {session_token}", self.section("http"))
+        self.assertIn("Bearer <session_token>", self.reference)
+        self.assertIn("  - session_token: []", self.openapi)
+        for text in (self.page, self.reference):
+            self.assertNotRegex(text, r"Bearer [^\n]{0,4}(token|TOKEN)\b")
+
+    def test_no_sample_sends_the_key_to_a_guessed_port(self):
         self.assertNotRegex(self.guide, r"47733\s*\.\.|\bports\b")
         samples = self.guide[self.guide.index("const curl = "):self.guide.index("const sim = ")]
         self.assertIn("http://127.0.0.1:$PORT", samples)

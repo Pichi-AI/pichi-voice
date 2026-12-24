@@ -154,7 +154,7 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
   <b>Recording</b>
   <a href="#start">Start recording <span class="m l">URL</span></a><a href="#stop">Stop recording <span class="m l">URL</span></a><a href="#keepalive">Keep alive <span class="m po">POST</span></a>
   <b>Transcript</b>
-  <a href="#http">HTTP connection</a><a href="#events">Stream events <span class="m g">GET</span></a><a href="#transcript">Get transcript <span class="m g">GET</span></a><a href="#status">Get status <span class="m g">GET</span></a><a href="#text">Utterances and partial</a>
+  <a href="#http">HTTP connection</a><a href="#events">Stream events <span class="m g">GET</span></a><a href="#transcript">Get transcript <span class="m g">GET</span></a><a href="#status">Get status <span class="m g">GET</span></a><a href="#received">Confirm receipt <span class="m po">POST</span></a><a href="#text">Utterances and partial</a>
   <b>Reference</b>
   <a href="#lifetime">Server lifetime</a><a href="#errors">Errors</a><a href="#limits">Security and limits</a><a href="#checklist">Checklist</a>
 </nav>
@@ -187,8 +187,8 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
       <div><span>Ваше приложение</span><span>Pichi Voice</span></div>
       <div class="lane">
         <a href="#start">Начать запись<code>pichivoice://v1/session/start</code><small>title, location, external_id</small><u></u></a>
-        <a class="r" href="#access">Запись идёт, пользователь снова у вас<code id="s-ok"></code><small>session_id, port, в первый раз token</small><u></u></a>
-        <a href="#events">Читать текст<code>GET http://127.0.0.1:47733/v1/…</code><small>Authorization: Bearer token</small><u></u></a>
+        <a class="r" href="#access">Запись идёт, пользователь снова у вас<code id="s-ok"></code><small>session_id, port, session_token, в первый раз token</small><u></u></a>
+        <a href="#events">Читать текст<code>GET http://127.0.0.1:47733/v1/…</code><small>Authorization: Bearer session_token</small><u></u></a>
         <a class="r" href="#text">Живой текст, пока человек говорит<code>partial · utterance · state</code><u></u></a>
         <a href="#stop">Закончить запись<code>pichivoice://v1/session/stop</code><small>token, session_id</small><u></u></a>
         <a class="r" href="#stop">Микрофон выключен<code id="s-end"></code><u></u></a>
@@ -201,12 +201,13 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
 <section id="quickstart" class="pg">
   <div>
     <h2 data-ru="Быстрый старт">Quickstart</h2>
-    <p>Регистрировать приложение не нужно, ключей API нет. Четыре шага:</p>
+    <p>Регистрировать приложение заранее не нужно. Пять шагов:</p>
     <ol class="b">
       <li><b>Info.plist.</b> Добавьте свою схему ссылок, <code>pichivoice</code> в список запрашиваемых схем и доступ к локальному адресу.</li>
       <li><b>Старт.</b> Откройте <code>pichivoice://v1/session/start</code> с вашим <code>return_url</code>. В первый раз Pichi спросит пользователя и вернёт <code>token</code>. Сохраните его в Keychain.</li>
-      <li><b>Чтение.</b> Возьмите из ответа <code>port</code> и <code>session_id</code> и подключитесь к потоку. Если поток неудобен, повторяйте <code>GET /transcript</code> с <code>wait=25</code>.</li>
+      <li><b>Чтение.</b> Возьмите из ответа <code>port</code>, <code>session_id</code> и <code>session_token</code> и подключитесь к потоку. Если поток неудобен, повторяйте <code>GET /transcript</code> с <code>wait=25</code>.</li>
       <li><b>Стоп.</b> Откройте <code>pichivoice://v1/session/stop</code>. Когда микрофон выключится, Pichi вернёт пользователя к вам.</li>
+      <li><b>Подтверждение.</b> Дочитайте текст до конца записи и отправьте <a href="#received"><code>POST /received</code></a>. Ключ этой записи сразу перестанет работать.</li>
     </ol>
     <p>Проверить, установлен ли Pichi Voice: <code>UIApplication.shared.canOpenURL</code> со ссылкой <code>pichivoice://</code>.</p>
     <p class="note">Для проверки без устройства соберите Pichi Voice для симулятора из репозитория <a href="https://github.com/Pichi-AI/pichi-voice">Pichi-AI/pichi-voice</a>.</p>
@@ -225,6 +226,12 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
       <li>Пользователь отключает приложение в Pichi: Настройки, раздел «Подключённые приложения». Токен сразу перестаёт действовать, а следующий старт спросит снова и выдаст новый.</li>
       <li>Если Pichi выдал новый токен, прежний токен этой схемы больше не действует.</li>
     </ul>
+    <h3 data-ru="Два ключа">Two keys</h3>
+    <ul class="b">
+      <li><code>token</code> постоянный и нужен только в ссылках старта и стопа. По HTTP его не отправляйте: сервер его не примет.</li>
+      <li><code>session_token</code> приходит в ответе на каждый старт и открывает по HTTP только эту запись. Он перестаёт работать, когда вы <a href="#received">подтвердили</a>, что получили весь текст, а без подтверждения вместе с текстом записи.</li>
+      <li>Запись, которую пользователь начал сам в Pichi, по HTTP недоступна: ключа к ней нет ни у кого.</li>
+    </ul>
   </div>
   <div class="side"><div class="stage"><div class="alert" aria-label="Вопрос Pichi Voice"><div><strong class="q-title"></strong><span class="q-text"></span></div><button type="button" tabindex="-1">Разрешить и начать запись</button><button type="button" tabindex="-1">Не разрешать</button></div><small>Вопрос Pichi на iPhone с iOS 27</small></div></div>
 </section>
@@ -241,6 +248,7 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
           <div class="row"><label for="sim-after">after<input id="sim-after" inputmode="numeric" value="0"></label><button class="btn2" id="sim-get" type="button" style="width:auto">GET transcript</button></div>
           <button class="btn2" id="sim-status" type="button">GET status</button>
           <button class="btn2" id="sim-signal" type="button">POST keepalive</button>
+          <button class="btn2" id="sim-received" type="button">POST received</button>
           <p>Сигнал нужен, если в полях вверху страницы задан <code>keepalive_s</code>. Поставьте там 10 и не подавайте сигнал: Pichi сам закончит запись.</p></div>
         <div class="grp"><b>3. Ваше приложение</b><div class="row"><label for="sim-word">Искать в тексте<input id="sim-word" value="скидк"></label></div><p>Как только слово появится в черновике или во фразе, приложение может показать подсказку.</p></div>
         <div class="grp"><b>4. Пользователь</b><button class="btn2" id="sim-hand" type="button" disabled>Закончить запись в самом Pichi</button><button class="btn2" id="sim-revoke" type="button" disabled>Отключить приложение в Настройках</button></div>
@@ -274,15 +282,16 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
       <div class="p"><dt><code>status</code></dt><dd><code>recording</code>: запись идёт. <code>denied</code>: пользователь не разрешил. <code>error</code>: смотрите <code>reason</code>.</dd></div>
       <div class="p"><dt><code>session_id</code><span>UUID</span></dt><dd>Номер записи. Нужен для HTTP и для ссылки стопа.</dd></div>
       <div class="p"><dt><code>port</code><span>число</span></dt><dd>Порт сервера, от 47733 до 47740. Поля нет, если все эти порты заняты: запись идёт, но читать её нельзя.</dd></div>
+      <div class="p"><dt><code>session_token</code><span>строка</span></dt><dd>Ключ этой записи для HTTP. Поля нет, если нет порта. Храните его и порт, пока не получите весь текст.</dd></div>
       <div class="p"><dt><code>keepalive_s</code><span>число</span></dt><dd>Есть, только если режим <a href="#keepalive">keep-alive</a> включён.</dd></div>
       <div class="p"><dt><code>token</code><span>строка</span></dt><dd>Только если пользователь разрешил доступ сейчас. Приходит и вместе с ошибкой, если доступ дан, а запись не началась.</dd></div>
       <div class="p"><dt><code>reason</code><span>строка</span></dt><dd>Причина ошибки, <a href="#errors">список ниже</a>.</dd></div>
     </dl>
     <h3 data-ru="Как принять ответ">Handling the response</h3>
     <p>Ответ может прийти и в открытое приложение, и при холодном запуске: пока на экране был Pichi, iOS могла выгрузить ваше приложение.</p>
-    <p>Ссылку вашей схемы может открыть любое приложение на устройстве, в том числе с поддельным <code>port</code>, чтобы получить ваш токен. Поэтому добавляйте в <code>return_url</code> одноразовый номер, например <code>?rid=…</code>, и принимайте только ответ с ним.</p>
+    <p>Ссылку вашей схемы может открыть любое приложение на устройстве, в том числе с поддельным <code>port</code>, чтобы получать ваши запросы. Поэтому добавляйте в <code>return_url</code> одноразовый номер, например <code>?rid=…</code>, и принимайте только ответ с ним.</p>
     <h3 data-ru="Повторный старт">Repeated start</h3>
-    <p>Если повторить ссылку с тем же токеном и тем же <code>external_id</code>, пока эта запись идёт, Pichi вернёт тот же <code>session_id</code>. Поэтому старт можно безопасно повторять, а для <a href="#keepalive">keep-alive</a> такой повтор считается сигналом. Без <code>external_id</code> или во время чужой записи ответ будет <code>busy</code>, без вопроса пользователю.</p>
+    <p>Если повторить ссылку с тем же токеном и тем же <code>external_id</code>, пока эта запись идёт, Pichi вернёт тот же <code>session_id</code> и тот же <code>session_token</code>. Поэтому старт можно безопасно повторять, а для <a href="#keepalive">keep-alive</a> такой повтор считается сигналом. Без <code>external_id</code> или во время чужой записи ответ будет <code>busy</code>, без вопроса пользователю.</p>
   </div>
   <div class="side"><figure class="cb" data-cb="start"></figure><figure class="cb" data-cb="startAnswer"></figure><figure class="cb" data-cb="receive"></figure></div>
 </section>
@@ -331,7 +340,7 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
       <div class="p"><dt><code>state</code><span>строка</span></dt><dd><code>recording</code> или <code>stopping</code>, если запись уже заканчивается.</dd></div>
       <div class="p"><dt><code>session_id</code><span>UUID</span></dt><dd>Номер записи.</dd></div>
     </dl>
-    <p>404: запись уже закончилась. 409 <code>keepalive_off</code>: режим не включён, или запись начало другое приложение. После этих ответов сигналы больше не нужны.</p>
+    <p>404: запись уже закончилась. 409 <code>keepalive_off</code>: режим не включён. После этих ответов сигналы больше не нужны.</p>
     <p>Если Pichi не отвечает, сигналы не прекращайте. Сервер мог закрыться на время, например в ограниченном режиме, а когда он вернётся, отсчёт пойдёт снова. Повторите несколько раз через 2 секунды, потом с обычным интервалом, пока запись вам нужна.</p>
     <h3 data-ru="Что считается сигналом">What counts as a signal</h3>
     <p>Этот запрос и повтор ссылки старта с тем же токеном и <code>external_id</code>. Если в повторе есть <code>keepalive_s</code>, действует новый срок, если нет, остаётся прежний. Чтение текста, запрос с <code>wait</code> и открытый поток отсчёт не продлевают.</p>
@@ -349,14 +358,14 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
     <p>Сервер отвечает на том же устройстве, пока идёт запись. По HTTP читают текст, а начинают и заканчивают запись только ссылки.</p>
     <dl class="ps">
       <div class="p"><dt>Адрес</dt><dd><code>http://127.0.0.1:{port}</code>. Порт приходит в ответе на старт и не меняется, пока идёт запись. Pichi занимает первый свободный от 47733 до 47740.</dd></div>
-      <div class="p"><dt>Доступ</dt><dd>Заголовок <code>Authorization: Bearer {token}</code> в каждом запросе.</dd></div>
-      <div class="p"><dt>Метод</dt><dd><code>GET</code>, и только сигнал <a href="#keepalive">keep-alive</a> отправляют через <code>POST</code>. Одно соединение обслуживает один запрос.</dd></div>
+      <div class="p"><dt>Доступ</dt><dd>Заголовок <code>Authorization: Bearer {session_token}</code> в каждом запросе. Ключ открывает только свою запись.</dd></div>
+      <div class="p"><dt>Метод</dt><dd><code>GET</code>, а сигнал <a href="#keepalive">keep-alive</a> и <a href="#received">подтверждение</a> отправляют через <code>POST</code>. Одно соединение обслуживает один запрос.</dd></div>
       <div class="p"><dt>Формат</dt><dd>JSON в UTF-8. Время в секундах от начала записи, с точностью до миллисекунды.</dd></div>
-      <div class="p"><dt>Номер записи</dt><dd><code>session_id</code> из ответа на старт или слово <code>current</code>: текущая запись, а сразу после конца последняя.</dd></div>
+      <div class="p"><dt>Номер записи</dt><dd><code>session_id</code> из ответа на старт или слово <code>current</code>: запись, к которой относится ключ.</dd></div>
     </dl>
     <h3 data-ru="Если никто не отвечает">When nothing answers</h3>
     <p>Повторяйте запрос на тот же порт около 10 секунд. Если ответа нет, запись закончилась или пользователь отключил доступ: скажите ему об этом и предложите открыть Pichi. Только сигналы <a href="#keepalive">keep-alive</a> подавайте и дальше.</p>
-    <p>Другие порты не перебирайте. Там может слушать чужое приложение, и вместе с запросом оно получит ваш токен.</p>
+    <p>Другие порты не перебирайте. Там может слушать чужое приложение, и вместе с запросом оно получит ключ записи.</p>
     <p class="note">Веб-страница и код внутри <code>WKWebView</code> к серверу не подключатся: запросы с заголовком <code>Origin</code> получают 403. Читайте API из нативного кода и передавайте текст в веб-слой сами.</p>
   </div>
   <div class="side"><figure class="cb" data-cb="request"></figure></div>
@@ -406,7 +415,7 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
       <div class="p"><dt><code>degraded</code><span>да или нет</span></dt><dd>Запись идёт с неполадкой, о которой Pichi предупреждает на своём экране. Во время звонка или Siri тоже <code>true</code>: запись стоит на паузе и потом продолжается сама.</dd></div>
       <div class="p"><dt><code>utterances</code><span>массив</span></dt><dd>Готовые фразы по времени: <code>seq</code>, <code>id</code>, <code>text</code>, <code>start</code>, <code>end</code>.</dd></div>
       <div class="p"><dt><code>partial</code><span>объект или null</span></dt><dd>Черновик фразы, которую сейчас говорят: <code>id</code>, <code>rev</code>, <code>text</code>.</dd></div>
-      <div class="p"><dt><code>external_id</code><span>строка или null</span></dt><dd>Ваш идентификатор из ссылки старта. <code>null</code>, если запись начал пользователь или другое приложение.</dd></div>
+      <div class="p"><dt><code>external_id</code><span>строка или null</span></dt><dd>Ваш идентификатор из ссылки старта. <code>null</code>, если вы его не передали.</dd></div>
       <div class="p"><dt><code>duration_s</code><span>число</span></dt><dd>Длина записи на этот момент.</dd></div>
       <div class="p"><dt><code>session_id</code><span>UUID</span></dt><dd>Номер записи.</dd></div>
     </dl>
@@ -418,13 +427,13 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
   <div>
     <h2 data-ru="Состояние">Get status</h2>
     <div class="path"><span class="m g">GET</span>/v1/status</div>
-    <p>Идёт ли запись и какая. Пригодится, когда ваше приложение перезапустилось посреди записи: сервер вернёт её номер и ваш <code>external_id</code>. Для этого храните порт, пока запись не закончилась.</p>
+    <p>Идёт ли ещё запись, к которой относится ключ. Пригодится, когда ваше приложение перезапустилось посреди записи. Для этого храните порт и ключ, пока не получили весь текст. Если они потерялись, повторите ссылку старта с тем же <code>external_id</code>.</p>
     <h3 data-ru="Ответ">Response</h3>
     <dl class="ps">
-      <div class="p"><dt><code>recording</code><span>да или нет</span></dt><dd>Идёт ли запись прямо сейчас.</dd></div>
-      <div class="p"><dt><code>active_session_id</code><span>UUID или null</span></dt><dd>Номер текущей записи.</dd></div>
-      <div class="p"><dt><code>external_id</code><span>строка или null</span></dt><dd>Ваш идентификатор. <code>null</code>, если запись начали не вы.</dd></div>
-      <div class="p"><dt><code>keepalive_s</code><span>число или null</span></dt><dd>Срок <a href="#keepalive">keep-alive</a>. <code>null</code>, если режим не включён или запись начали не вы.</dd></div>
+      <div class="p"><dt><code>recording</code><span>да или нет</span></dt><dd>Идёт ли эта запись прямо сейчас. О других записях сервер не сообщает.</dd></div>
+      <div class="p"><dt><code>active_session_id</code><span>UUID или null</span></dt><dd>Номер записи, пока она не закончилась.</dd></div>
+      <div class="p"><dt><code>external_id</code><span>строка или null</span></dt><dd>Ваш идентификатор. <code>null</code>, если запись закончилась или вы его не передали.</dd></div>
+      <div class="p"><dt><code>keepalive_s</code><span>число или null</span></dt><dd>Срок <a href="#keepalive">keep-alive</a>. <code>null</code>, если режим не включён.</dd></div>
       <div class="p"><dt><code>platform</code><span>строка</span></dt><dd>На iPhone и iPad всегда <code>ios</code>.</dd></div>
       <div class="p"><dt><code>port</code><span>число</span></dt><dd>Порт, на котором отвечает сервер.</dd></div>
       <div class="p"><dt><code>api</code><span>число</span></dt><dd>Версия API, сейчас 1.</dd></div>
@@ -432,6 +441,26 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
     </dl>
   </div>
   <div class="side"><figure class="cb" data-cb="status"></figure><figure class="cb" data-cb="statusAnswer"></figure></div>
+</section>
+
+<section id="received">
+  <div>
+    <h2 data-ru="Подтвердить получение">Confirm receipt</h2>
+    <div class="path"><span class="m po">POST</span>/v1/sessions/{id}/received</div>
+    <p>Последний запрос записи: ваше приложение получило весь текст. Ключ этой записи сразу перестаёт работать, а её текст исчезает из памяти сервера. Сама запись остаётся в Pichi.</p>
+    <h3 data-ru="Параметры">Parameters</h3>
+    <dl class="ps">
+      <div class="p"><dt><code>id</code><span>в пути · <em>обязательный</em></span></dt><dd><code>session_id</code> или <code>current</code>.</dd></div>
+      <div class="p"><dt><code>after</code><span>в запросе, число · <em>обязательный</em></span></dt><dd>Последний полученный номер: <code>next_after</code> из ответа с конечным <code>state</code> или <code>seq</code> события <code>stopped</code>.</dd></div>
+    </dl>
+    <h3 data-ru="Ответ">Response</h3>
+    <dl class="ps">
+      <div class="p"><dt><code>session_id</code><span>UUID</span></dt><dd>Номер записи.</dd></div>
+      <div class="p"><dt><code>state</code><span>строка</span></dt><dd><code>stopped</code>, <code>interrupted</code> или <code>failed</code>.</dd></div>
+    </dl>
+    <p>409 <code>not_all_received</code>: запись ещё не закончилась, или после вашего номера есть новый текст. Дочитайте и повторите. 401 после подтверждения значит, что оно уже принято: если ответ потерялся, повторять запрос больше не нужно.</p>
+  </div>
+  <div class="side"><figure class="cb" data-cb="received"></figure><figure class="cb" data-cb="receivedAnswer"></figure></div>
 </section>
 
 <section id="text">
@@ -468,16 +497,16 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
 <section id="lifetime" class="one">
   <div>
     <h2 data-ru="Когда сервер отвечает">Server lifetime</h2>
-    <p>Сервер живёт вместе с записью. Начать запись по HTTP нельзя, поэтому порт и токен приходят в ответе на ссылку.</p>
+    <p>Сервер живёт вместе с записью. Начать запись по HTTP нельзя, поэтому порт и ключ записи приходят в ответе на ссылку.</p>
     <table>
       <thead><tr><th>Ситуация</th><th>Что происходит</th></tr></thead>
       <tbody>
         <tr><td>Запись идёт, на экране ваше приложение</td><td>Отвечает. Pichi продолжает запись в фоне.</td></tr>
-        <tr><td>Ваше приложение закрыли, запись идёт</td><td>Отвечает. После перезапуска номер записи вернёт <a href="#status">/v1/status</a>. Если включён <a href="#keepalive">keep-alive</a> и вы не вернулись за заданный срок, Pichi сам закончит запись.</td></tr>
-        <tr><td>Запись закончилась</td><td>Отвечает ещё 5 секунд, чтобы вы дочитали последние фразы. Потом сервер выключается, и соединения нет. Если к этому времени идёт новая запись, старый номер даёт 404.</td></tr>
+        <tr><td>Ваше приложение закрыли, запись идёт</td><td>Отвечает. После перезапуска продолжайте с сохранёнными портом и ключом или повторите ссылку старта. Если включён <a href="#keepalive">keep-alive</a> и вы не вернулись за заданный срок, Pichi сам закончит запись.</td></tr>
+        <tr><td>Запись закончилась</td><td>Отвечает ещё 5 секунд, чтобы вы дочитали последние фразы и <a href="#received">подтвердили получение</a>. После подтверждения ключ не работает сразу, без него вместе с сервером. Потом сервер выключается, и соединения нет. Если к этому времени идёт новая запись, прежний ключ получит 401.</td></tr>
         <tr><td>Pichi открыт, записи нет</td><td>Соединения нет.</td></tr>
         <tr><td>Pichi закрыт</td><td>Соединения нет. Ссылка старта запустит Pichi, и сервер включится вместе с записью.</td></tr>
-        <tr><td>Запись начал сам пользователь</td><td>Отвечает приложениям, которым доступ уже разрешён. Ответа на старт у вас нет, поэтому попробуйте порт из последнего: обычно он тот же. Если там никто не отвечает, прочитать эту запись нельзя. <code>external_id</code> будет <code>null</code>.</td></tr>
+        <tr><td>Запись начал сам пользователь или другое приложение</td><td>401: ключа к такой записи у вас нет.</td></tr>
         <tr><td>Пользователь отключил ваше приложение</td><td>401. Если других подключённых приложений нет, сервер выключается и соединения не будет. Так же после удаления и новой установки Pichi: доступ нужно разрешить заново.</td></tr>
         <tr><td>В Pichi включён ограниченный режим</td><td>Соединения нет. В этом режиме расшифровки открываются только с паролем администратора, поэтому другим приложениям они тоже недоступны. Запись, начатая в этом режиме, остаётся закрытой, даже если его выключили до её конца.</td></tr>
         <tr><td>Прошлые записи</td><td>Через этот API недоступны, их хранит сам Pichi.</td></tr>
@@ -514,10 +543,11 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
       <thead><tr><th>Код</th><th>Что случилось</th></tr></thead>
       <tbody>
         <tr><td>Нет соединения</td><td>Запись не идёт, и с конца прошлой прошло больше 5 секунд, в Pichi не осталось подключённых приложений или включён ограниченный режим.</td></tr>
-        <tr><td>401 <code>unauthorized</code></td><td>Нет токена, он неверный или доступ отключён. Начните следующую запись ссылкой: Pichi спросит пользователя.</td></tr>
-        <tr><td>404 <code>not_found</code></td><td>Нет такой записи: номер неверный, или это прошлая запись, а сейчас идёт новая. На сигнал keep-alive так отвечает и запись, которая уже закончилась.</td></tr>
-        <tr><td>405 <code>method_not_allowed</code></td><td>Неверный метод: сигнал keep-alive отправляют через <code>POST</code>, всё остальное читают через <code>GET</code>.</td></tr>
-        <tr><td>409 <code>keepalive_off</code></td><td>Режим <a href="#keepalive">keep-alive</a> для этой записи не включён, или её начало другое приложение. Сигналы не нужны.</td></tr>
+        <tr><td>401 <code>unauthorized</code></td><td>Нет ключа записи, он неверный или больше не действует: получение подтверждено, запись забыта или пользователь отключил доступ. Постоянный <code>token</code> здесь тоже даёт 401.</td></tr>
+        <tr><td>404 <code>not_found</code></td><td>Номер не от той записи, к которой относится ключ. На сигнал keep-alive так отвечает и запись, которая уже закончилась.</td></tr>
+        <tr><td>405 <code>method_not_allowed</code></td><td>Неверный метод: сигнал keep-alive и подтверждение отправляют через <code>POST</code>, всё остальное читают через <code>GET</code>.</td></tr>
+        <tr><td>409 <code>keepalive_off</code></td><td>Режим <a href="#keepalive">keep-alive</a> для этой записи не включён. Сигналы не нужны.</td></tr>
+        <tr><td>409 <code>not_all_received</code></td><td><a href="#received">Подтверждение</a> пришло раньше времени: запись ещё не закончилась, или есть текст после вашего номера.</td></tr>
         <tr><td>503 <code>unavailable</code></td><td>Pichi ещё не готов.</td></tr>
         <tr><td>400 <code>bad_request</code></td><td>Запрос не разобрать: это не HTTP или неверный адрес.</td></tr>
         <tr><td>403 <code>forbidden</code></td><td>Запрос пришёл с веб-страницы (есть заголовок <code>Origin</code>) или <code>Host</code> не совпадает с адресом сервера.</td></tr>
@@ -532,11 +562,12 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
     <h2 data-ru="Безопасность и лимиты">Security and limits</h2>
     <ul class="b">
       <li>Сервер слушает только <code>127.0.0.1</code>. С другого устройства и из сети к нему не подключиться.</li>
-      <li>Токен содержит 256 случайных бит. Pichi хранит только его SHA-256 в Keychain этого устройства и по HTTP токен не выдаёт.</li>
+      <li>Токен содержит 256 случайных бит. Pichi хранит только его SHA-256 в Keychain этого устройства и по HTTP токен не выдаёт и не принимает.</li>
+      <li>У каждой записи свой ключ для HTTP. Он хранится только в памяти Pichi, к другим записям не подходит и не даёт ни начать, ни закончить запись. Даже если ключ попадёт к чужому приложению, постоянный доступ оно не получит.</li>
       <li>По HTTP нельзя начать, остановить, переименовать запись или получить список записей.</li>
       <li>Локальный API ничего не отправляет в интернет. Облачные функции Pichi, если пользователь их включил, от API не зависят.</li>
       <li>iOS не сообщает Pichi, какое приложение открыло ссылку, а одну схему могут заявить несколько приложений. Поэтому вопрос показывает схему, а решает пользователь. Выбирайте приметную схему, например с названием вашей компании.</li>
-      <li>Любая программа на устройстве, у которой есть токен, может читать текст. Держите его в Keychain, не пишите в журналы.</li>
+      <li>Любая программа на устройстве, у которой есть ключ записи, может читать её текст, пока ключ действует. Держите токен и ключ в Keychain, не пишите их в журналы.</li>
     </ul>
     <table>
       <thead><tr><th>Лимит</th><th>Значение</th></tr></thead>
@@ -558,7 +589,8 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
     <h2 data-ru="Чек-лист">Checklist</h2>
     <h3 data-ru="Перед выпуском">Before release</h3>
     <ul class="b">
-      <li>Токен лежит в Keychain, передаётся в ссылках, уходит только на порт из ответа Pichi и не попадает в журналы.</li>
+      <li>Токен лежит в Keychain, передаётся только в ссылках и не попадает в журналы. По HTTP уходит только ключ записи и только на порт из ответа Pichi.</li>
+      <li>Приложение дочитывает текст до конца записи и отправляет <a href="#received">подтверждение</a>.</li>
       <li>Ответ на ссылку принимается и после холодного запуска вашего приложения, но только с вашим одноразовым номером.</li>
       <li>Одноразовый номер каждого старта хранится до ответа, даже если пользователь нажал старт ещё раз: первый токен приходит только один раз.</li>
       <li>Отказ пользователя, <code>busy</code> и отсутствие ответа показаны понятным сообщением.</li>
@@ -571,7 +603,7 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
       <li>Когда пользователь отключил доступ, приложение забывает токен и предлагает начать запись снова.</li>
     </ul>
     <h3 data-ru="Проверка на симуляторе">Testing on a simulator</h3>
-    <p>В симуляторе iOS адрес <code>127.0.0.1</code> общий с Mac, поэтому запросы удобно пробовать через cURL: подставьте в <code>PORT</code> и <code>TOKEN</code> значения из ответа на старт. Порт 47733 там принадлежит Pichi Voice для Mac, и сборки для симулятора начинают с 47734.</p>
+    <p>В симуляторе iOS адрес <code>127.0.0.1</code> общий с Mac, поэтому запросы удобно пробовать через cURL: подставьте в <code>PORT</code> и <code>KEY</code> значения из ответа на старт. Порт 47733 там принадлежит Pichi Voice для Mac, и сборки для симулятора начинают с 47734.</p>
   </div>
 </section>
 
@@ -589,9 +621,11 @@ info:
 
     Запись начинают и заканчивают ссылками, а не HTTP:
     `pichivoice://v1/session/start` и `pichivoice://v1/session/stop`.
-    Ответ на первую ссылку приносит токен, номер записи и порт.
-    По HTTP читают текст. Один запрос ничего не читает: сигнал `POST /v1/sessions/{id}/keepalive`
-    для записей, начатых с параметром `keepalive_s`.
+    Ответ на старт приносит номер записи, порт и `session_token`: ключ, который открывает
+    по HTTP только эту запись. Постоянный `token` нужен только в ссылках, сервер его не принимает.
+    По HTTP читают текст. Два запроса ничего не читают: сигнал `POST /v1/sessions/{id}/keepalive`
+    для записей, начатых с параметром `keepalive_s`, и `POST /v1/sessions/{id}/received`,
+    когда весь текст получен. После него ключ записи больше не работает.
 
     Сервер отвечает только на 127.0.0.1, пока идёт запись и ещё 5 секунд после неё.
     В остальное время соединения нет.
@@ -602,21 +636,22 @@ servers:
     variables:
       port:
         default: "47733"
-        description: Порт из ответа на ссылку старта. Отправляйте токен только на него, соседние порты может занимать чужое приложение.
+        description: Порт из ответа на ссылку старта. Отправляйте ключ записи только на него, соседние порты может занимать чужое приложение.
         enum: ["47733", "47734", "47735", "47736", "47737", "47738", "47739", "47740"]
 security:
-  - token: []
+  - session_token: []
 tags:
   - name: Transcript
   - name: Status
   - name: Keep alive
+  - name: Receipt
 paths:
   /v1/status:
     get:
       operationId: getStatus
       tags: [Status]
       summary: Get status
-      description: Идёт ли запись и какая. Нужен, например, после перезапуска вашего приложения.
+      description: Идёт ли ещё запись, к которой относится ключ. Нужен, например, после перезапуска вашего приложения.
       responses:
         "200":
           description: Состояние Pichi Voice
@@ -759,18 +794,49 @@ paths:
         "409": { $ref: "#/components/responses/KeepAliveOff" }
         "413": { $ref: "#/components/responses/RequestTooLarge" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/sessions/{id}/received:
+    post:
+      operationId: confirmReceipt
+      tags: [Receipt]
+      summary: Confirm receipt
+      description: |
+        Последний запрос записи: ваше приложение получило весь текст.
+        Ключ записи сразу перестаёт работать, а её текст исчезает из памяти сервера. Сама запись остаётся в Pichi.
+        Тело не нужно.
+      parameters:
+        - { $ref: "#/components/parameters/SessionID" }
+        - name: after
+          in: query
+          required: true
+          description: Последний полученный номер, `next_after` или `seq` события `stopped`.
+          schema: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: Получение подтверждено
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Received" }
+              example: { session_id: 5C3B7C0E-1F6B-4E59-9C7B-2F0A1D7E4A11, state: stopped }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "409": { $ref: "#/components/responses/NotAllReceived" }
+        "413": { $ref: "#/components/responses/RequestTooLarge" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 components:
   securitySchemes:
-    token:
+    session_token:
       type: http
       scheme: bearer
-      description: Токен из ответа на первую ссылку старта. По HTTP не выдаётся.
+      description: Ключ одной записи, `session_token` из ответа на ссылку старта. Постоянный `token` сервер не принимает.
   parameters:
     SessionID:
       name: id
       in: path
       required: true
-      description: "`session_id` из ответа на ссылку старта или слово `current`: текущая запись, сразу после конца последняя."
+      description: "`session_id` из ответа на ссылку старта или слово `current`: запись, к которой относится ключ."
       schema:
         type: string
         examples: [current, 5C3B7C0E-1F6B-4E59-9C7B-2F0A1D7E4A11]
@@ -782,11 +848,11 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example: { code: bad_request, error: Malformed request. }
     Unauthorized:
-      description: Нет токена, он неверный или доступ отключён
+      description: "Нет ключа записи, он неверный или больше не действует: получение подтверждено, запись забыта или доступ отключён"
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
-          example: { code: unauthorized, error: A valid access token is required. }
+          example: { code: unauthorized, error: The session_token of a recording is required. }
     Forbidden:
       description: Запрос с веб-страницы (заголовок Origin) или с чужим Host
       content:
@@ -794,23 +860,29 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example: { code: forbidden, error: Browser requests are not allowed. }
     NotFound:
-      description: "Нет такой записи: номер неверный, или это прошлая запись, а сейчас идёт новая. На сигнал keep-alive так отвечает и запись, которая уже закончилась"
+      description: "Номер не от той записи, к которой относится ключ. На сигнал keep-alive так отвечает и запись, которая уже закончилась"
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example: { code: not_found, error: Not found. }
     MethodNotAllowed:
-      description: "Неверный метод: сигнал keep-alive отправляют через POST, всё остальное читают через GET"
+      description: "Неверный метод: сигнал keep-alive и подтверждение отправляют через POST, всё остальное читают через GET"
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example: { code: method_not_allowed, error: Method not allowed. }
     KeepAliveOff:
-      description: Режим keep-alive для этой записи не включён, или её начало другое приложение
+      description: Режим keep-alive для этой записи не включён
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example: { code: keepalive_off, error: This app did not start the recording with keepalive_s. }
+    NotAllReceived:
+      description: "Запись ещё не закончилась, или после указанного номера есть новый текст"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: not_all_received, error: "The recording goes on, or `after` is not its last number." }
     RequestTooLarge:
       description: Запрос больше 16 КБ
       content:
@@ -828,17 +900,17 @@ components:
       type: object
       required: [active_session_id, api, build, external_id, keepalive_s, platform, port, recording, version]
       properties:
-        recording: { type: boolean, description: Идёт ли запись прямо сейчас }
-        active_session_id: { type: [string, "null"], format: uuid, description: Номер текущей записи }
+        recording: { type: boolean, description: Идёт ли эта запись прямо сейчас }
+        active_session_id: { type: [string, "null"], format: uuid, description: "Номер записи, пока она не закончилась" }
         external_id:
           type: [string, "null"]
           maxLength: 200
-          description: Ваш идентификатор из ссылки старта. null, если запись начали не вы
+          description: Ваш идентификатор из ссылки старта. null, если вы его не передали
         keepalive_s:
           type: [integer, "null"]
           minimum: 10
           maximum: 3600
-          description: Срок keep-alive в секундах. null, если режим не включён или запись начали не вы
+          description: Срок keep-alive в секундах. null, если режим не включён
         platform: { type: string, const: ios, description: На iPhone и iPad всегда ios }
         port: { type: [integer, "null"], description: "Порт, на котором отвечает сервер" }
         api: { type: integer, const: 1, description: Версия API }
@@ -852,7 +924,7 @@ components:
         external_id:
           type: [string, "null"]
           maxLength: 200
-          description: Ваш идентификатор из ссылки старта. null, если запись начали не вы
+          description: Ваш идентификатор из ссылки старта. null, если вы его не передали
         state: { $ref: "#/components/schemas/State" }
         degraded: { type: boolean, description: "Запись идёт с неполадкой, о которой Pichi предупреждает на своём экране, или стоит на паузе из-за звонка или Siri" }
         duration_s: { type: number, description: Длина записи на этот момент в секундах }
@@ -905,6 +977,12 @@ components:
         session_id: { type: string, format: uuid }
         state: { type: string, enum: [recording, stopping], description: "stopping значит, что запись уже заканчивается" }
         keepalive_s: { type: integer, minimum: 10, maximum: 3600, description: "Срок, который сейчас действует" }
+    Received:
+      type: object
+      required: [session_id, state]
+      properties:
+        session_id: { type: string, format: uuid }
+        state: { type: string, enum: [stopped, interrupted, failed] }
     State:
       type: string
       enum: [starting, recording, stopping, stopped, interrupted, failed]
@@ -913,7 +991,7 @@ components:
       required: [error, code]
       properties:
         error: { type: string, description: Текст для разработчика }
-        code: { type: string, enum: [bad_request, unauthorized, forbidden, not_found, method_not_allowed, keepalive_off, request_too_large, unavailable] }
+        code: { type: string, enum: [bad_request, unauthorized, forbidden, not_found, method_not_allowed, keepalive_off, not_all_received, request_too_large, unavailable] }
 </script>
 <script>
 {
@@ -947,6 +1025,8 @@ const js = (s) => "'" + String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + 
 const json = (o) => JSON.stringify(o, null, 2);
 const ext = () => v.external_id || null;
 const keep = () => Number(v.keepalive_s) || null;
+const early = { code: 'not_all_received', error: 'The recording goes on, or `after` is not its last number.' };
+const KEY = 'q7V2mZ0cX9bN4sK1tR8yW5uE3iO6pA_dF-gH2jL0kM4';
 const off = { code: 'keepalive_off', error: 'This app did not start the recording with keepalive_s.' };
 const gone = { code: 'not_found', error: 'Not found.' };
 
@@ -963,10 +1043,10 @@ const ridURL = () => (v.return_url || 'myapp://pichi') + (v.return_url.includes(
 const swRid = () => sw(ridURL()).slice(0, -1) + '\\(rid)"';
 const jsRid = () => '`' + ridURL().replace(/[\\`$]/g, '\\$&') + '${rid}`';
 const startItems = (quote, token, back) => [['return_url', back || quote(v.return_url)], ['token', token], ['title', v.title && quote(v.title)], ['location', v.location && quote(v.location)], ['external_id', v.external_id && quote(v.external_id)], ['keepalive_s', v.keepalive_s && quote(v.keepalive_s)]];
-const curl = (path, option = '-N') => '# PORT и TOKEN из ответа на старт\ncurl ' + option + ' "http://127.0.0.1:$PORT' + path + '" \\\n  -H "Authorization: Bearer $TOKEN"';
+const curl = (path, option = '-N') => '# PORT и KEY (session_token) из ответа на старт\ncurl ' + option + ' "http://127.0.0.1:$PORT' + path + '" \\\n  -H "Authorization: Bearer $KEY"';
 const phrase = (seq, id, text, start, end) => ({ end, id, seq, start, text });
 const U1 = '8E0B6B0C-52F5-4B0A-9B3E-6E0C6B1D2F01', U2 = '0D9C6B1E-7A55-4E1F-8E0E-3A2B1C4D5E02', P1 = 'A1F0C3D2-1B2C-4D3E-9F4A-5B6C7D8E9F03';
-const unauthorized = () => json({ code: 'unauthorized', error: 'A valid access token is required.' });
+const unauthorized = () => json({ code: 'unauthorized', error: 'The session_token of a recording is required.' });
 
 // Все примеры страницы: [подпись, язык, текст]. Значения подставляются из полей вверху.
 const blocks = {
@@ -997,6 +1077,7 @@ const blocks = {
     let id: String, text: String, start: Double
   }
   struct Draft: Decodable { let text: String }
+  struct Last: Decodable { let seq: Int }
 
   /// Номера ссылок без ответа. Переживают перезапуск приложения, и их может быть несколько:
   /// после двух нажатий «Начать» токен придёт только в одном из ответов.
@@ -1034,19 +1115,19 @@ const blocks = {
     case "denied": problem = "Пользователь не разрешил запись"
     case "error": problem = answer("reason")
     case "recording":
-      guard let port = answer("port"), let id = answer("session_id"), let token else { return }
+      guard let port = answer("port"), let id = answer("session_id"), let key = answer("session_token") else { return }
       if id != session { phrases = []; draft = "" }
       (session, problem) = (id, nil)
       reading?.cancel()
-      reading = Task { try? await read(port: port, id: id, token: token) }
+      reading = Task { try? await read(port: port, id: id, key: key) }
     default: break   // stopped, stopping
     }
   }
 
-  private func read(port: String, id: String, token: String) async throws {
-    let url = URL(string: "http://127.0.0.1:\\(port)/v1/sessions/\\(id)/events")!
-    var request = URLRequest(url: url)
-    request.setValue("Bearer \\(token)", forHTTPHeaderField: "Authorization")
+  private func read(port: String, id: String, key: String) async throws {
+    let session = "http://127.0.0.1:\\(port)/v1/sessions/\\(id)"
+    var request = URLRequest(url: URL(string: session + "/events")!)
+    request.setValue("Bearer \\(key)", forHTTPHeaderField: "Authorization")
     var event = ""
     for try await line in try await URLSession.shared.bytes(for: request).0.lines {
       if line.hasPrefix("event: ") { event = String(line.dropFirst(7)) }
@@ -1059,6 +1140,12 @@ const blocks = {
         phrases.removeAll { $0.id == phrase.id }
         if !phrase.text.isEmpty { phrases.append(phrase) }
         phrases.sort { $0.start < $1.start }
+      } else if event == "stopped" {
+        // Весь текст получен: ключ этой записи больше не нужен
+        let last = try JSONDecoder().decode(Last.self, from: data).seq
+        request.url = URL(string: session + "/received?after=\\(last)")!
+        request.httpMethod = "POST"
+        _ = try await URLSession.shared.data(for: request)
       }
     }
   }
@@ -1068,7 +1155,7 @@ const blocks = {
     ['Swift', 'swift', 'let rid = UUID().uuidString // сохраните до ответа\n// token: nil в первый раз\n' + swiftLink('start', startItems(sw, 'token', swRid()))],
     ['React Native', 'js', 'const rid = uuid(); // случайный номер, сохраните до ответа\n// token: null в первый раз\n' + rnLink('start', startItems(js, 'token', jsRid()))]],
   startAnswer: () => {
-    const ok = [['status', 'recording'], ['session_id', SID], ['port', PORT], ...(keep() ? [['keepalive_s', keep()]] : [])];
+    const ok = [['status', 'recording'], ['session_id', SID], ['port', PORT], ['session_token', KEY], ...(keep() ? [['keepalive_s', keep()]] : [])];
     return [['Первый старт', 'url', callback([...ok, ['token', '<token>']])], ['Следующие', 'url', callback(ok)],
       ['Отказ', 'url', callback([['status', 'denied']])], ['Ошибка', 'url', callback([['status', 'error'], ['reason', 'busy']])]];
   },
@@ -1094,7 +1181,7 @@ function handle(url) {
   }
   if (!takeRid(answer.rid)) return; // не ответ на вашу ссылку: такого номера среди сохранённых нет
   if (answer.token) saveToken(answer.token); // в Keychain
-  if (answer.status === 'recording') follow(answer.port, answer.session_id);
+  if (answer.status === 'recording') follow(answer.port, answer.session_id, answer.session_token);
   if (answer.status === 'denied') show('Пользователь не разрешил запись');
   if (answer.status === 'error') show(answer.reason);
 }
@@ -1109,12 +1196,12 @@ Linking.addEventListener('url', ({ url }) => handle(url));`]],
   keepalive: () => [['cURL', 'sh', curl('/v1/sessions/current/keepalive', '-X POST')],
     ['Swift', 'swift', `/// Подаёт сигнал, пока запись нужна. Запустите после старта, отмените
 /// перед стопом. После возвращения на экран отмените прежнюю задачу
-/// и запустите снова. seconds: keepalive_s из ответа.
-func sendSignals(port: String, id: String, token: String, seconds: Int) async {
+/// и запустите снова. key: session_token, seconds: keepalive_s из ответа.
+func sendSignals(port: String, id: String, key: String, seconds: Int) async {
   let url = URL(string: "http://127.0.0.1:\\(port)/v1/sessions/\\(id)/keepalive")!
   var request = URLRequest(url: url)
   request.httpMethod = "POST"
-  request.setValue("Bearer \\(token)", forHTTPHeaderField: "Authorization")
+  request.setValue("Bearer \\(key)", forHTTPHeaderField: "Authorization")
   var misses = 0
   while !Task.isCancelled {
     let answer = try? await URLSession.shared.data(for: request).1 as? HTTPURLResponse
@@ -1128,11 +1215,12 @@ func sendSignals(port: String, id: String, token: String, seconds: Int) async {
   }
 }`],
     ['React Native', 'js', `// Подаёт сигнал, пока запись нужна. Запустите после старта и снова
-// после возвращения на экран. seconds: keepalive_s из ответа. Вернёт
+// после возвращения на экран. key: session_token из ответа,
+// seconds: keepalive_s. Вернёт
 // функцию остановки: вызовите её перед стопом и перед новым запуском.
-function sendSignals(port, id, token, seconds) {
+function sendSignals(port, id, key, seconds) {
   const url = \`http://127.0.0.1:\${port}/v1/sessions/\${id}/keepalive\`;
-  const headers = { Authorization: \`Bearer \${token}\` };
+  const headers = { Authorization: \`Bearer \${key}\` };
   let misses = 0, timer = null, done = false;
   const signal = async () => {
     const res = await fetch(url, { method: 'POST', headers }).catch(() => null);
@@ -1148,22 +1236,22 @@ function sendSignals(port, id, token, seconds) {
   return () => { done = true; clearTimeout(timer); };
 }`]],
   keepaliveAnswer: () => [['200', 'json', json({ keepalive_s: keep() || 300, session_id: SID, state: 'recording' })], ['404', 'json', json(gone)], ['409', 'json', json(off)]],
-  request: () => [['Swift', 'swift', `/// port и token из ответа на старт
+  request: () => [['Swift', 'swift', `/// port и key (session_token) из ответа на старт
 func pichiRequest(_ path: String) -> URLRequest {
   var request = URLRequest(url: URL(string: "http://127.0.0.1:\\(port)\\(path)")!)
-  request.setValue("Bearer \\(token)", forHTTPHeaderField: "Authorization")
+  request.setValue("Bearer \\(key)", forHTTPHeaderField: "Authorization")
   return request
 }
 
 let (data, response) = try await URLSession.shared.data(for: pichiRequest("/v1/status"))`],
-    ['React Native', 'js', `// port и token из ответа на старт
+    ['React Native', 'js', `// port и key (session_token) из ответа на старт
 const response = await fetch(\`http://127.0.0.1:\${port}/v1/status\`, {
-  headers: { Authorization: \`Bearer \${token}\` },
+  headers: { Authorization: \`Bearer \${key}\` },
 });
 const status = await response.json();`], ['cURL', 'sh', curl('/v1/status')]],
   events: () => [['cURL', 'sh', curl('/v1/sessions/current/events')],
     ['Swift', 'swift', `var request = URLRequest(url: url)
-request.setValue("Bearer \\(token)", forHTTPHeaderField: "Authorization")
+request.setValue("Bearer \\(key)", forHTTPHeaderField: "Authorization")
 if let lastID { request.setValue(lastID, forHTTPHeaderField: "Last-Event-ID") }
 
 let (bytes, _) = try await URLSession.shared.bytes(for: request)
@@ -1191,7 +1279,7 @@ while !["stopped", "interrupted", "failed"].contains(state) {
   let url = URL(string: "http://127.0.0.1:\\(port)/v1/sessions/\\(id)"
     + "/transcript?after=\\(after)&wait=25")!
   var request = URLRequest(url: url)
-  request.setValue("Bearer \\(token)", forHTTPHeaderField: "Authorization")
+  request.setValue("Bearer \\(key)", forHTTPHeaderField: "Authorization")
   guard let (data, response) = try? await URLSession.shared.data(for: request) else {
     misses += 1
     if misses == 6 { break }                 // 10 секунд тишины: Pichi больше не отвечает
@@ -1205,9 +1293,10 @@ while !["stopped", "interrupted", "failed"].contains(state) {
   page.utterances.forEach(apply)
   showDraft(page.partial?.text ?? "")
   (after, state) = (page.next_after, page.state)
-}`],
+}
+// Когда state конечный: POST /received с последним after`],
     ['React Native', 'js', `const base = \`http://127.0.0.1:\${port}/v1/sessions/\${id}\`;
-const headers = { Authorization: \`Bearer \${token}\` };
+const headers = { Authorization: \`Bearer \${key}\` };
 let after = 0, misses = 0;
 for (;;) {
   const url = \`\${base}/transcript?after=\${after}&wait=25\`;
@@ -1223,7 +1312,11 @@ for (;;) {
   page.utterances.forEach(apply);
   showDraft(page.partial?.text ?? '');
   after = page.next_after;
-  if (['stopped', 'interrupted', 'failed'].includes(page.state)) break;
+  if (['stopped', 'interrupted', 'failed'].includes(page.state)) {
+    // Весь текст получен: ключ этой записи больше не нужен
+    await fetch(\`\${base}/received?after=\${after}\`, { method: 'POST', headers });
+    break;
+  }
 }`]],
   transcriptAnswer: () => [['200', 'json', json({ degraded: false, duration_s: 12.4, external_id: ext(), next_after: 4, partial: { id: P1, rev: 2, text: 'Расскажите, как' }, session_id: SID, state: 'recording',
     utterances: [phrase(3, U1, 'Сколько это стоит и есть ли скидка?', 2.5, 4.9), phrase(4, U2, 'Да, при заказе от десяти штук.', 6.1, 8.3)] })],
@@ -1232,15 +1325,31 @@ for (;;) {
   let recording: Bool, active_session_id: String?, external_id: String?
 }
 var request = URLRequest(url: URL(string: "http://127.0.0.1:\\(port)/v1/status")!)
-request.setValue("Bearer \\(token)", forHTTPHeaderField: "Authorization")
+request.setValue("Bearer \\(key)", forHTTPHeaderField: "Authorization")
 let (data, _) = try await URLSession.shared.data(for: request)
 let status = try JSONDecoder().decode(Status.self, from: data)`],
     ['React Native', 'js', `const res = await fetch(\`http://127.0.0.1:\${port}/v1/status\`, {
-  headers: { Authorization: \`Bearer \${token}\` },
+  headers: { Authorization: \`Bearer \${key}\` },
 });
 const { recording, active_session_id, external_id } = await res.json();`]],
   statusAnswer: () => [['Идёт запись', 'json', json({ active_session_id: SID, api: 1, build: '39', external_id: ext(), keepalive_s: keep(), platform: 'ios', port: PORT, recording: true, version: '1.0' })],
-    ['Запись начали не вы', 'json', json({ active_session_id: SID, api: 1, build: '39', external_id: null, keepalive_s: null, platform: 'ios', port: PORT, recording: true, version: '1.0' })]],
+    ['Запись закончилась', 'json', json({ active_session_id: null, api: 1, build: '39', external_id: null, keepalive_s: null, platform: 'ios', port: PORT, recording: false, version: '1.0' })]],
+  received: () => [['cURL', 'sh', curl('/v1/sessions/current/received?after=6', '-X POST')],
+    ['Swift', 'swift', `/// after: seq события stopped или next_after последнего ответа
+func confirm(port: String, id: String, key: String, after: Int) async throws {
+  let url = URL(string: "http://127.0.0.1:\\(port)/v1/sessions/\\(id)"
+    + "/received?after=\\(after)")!
+  var request = URLRequest(url: url)
+  request.httpMethod = "POST"
+  request.setValue("Bearer \\(key)", forHTTPHeaderField: "Authorization")
+  _ = try await URLSession.shared.data(for: request)
+}`],
+    ['React Native', 'js', `// after: next_after последнего ответа
+await fetch(\`http://127.0.0.1:\${port}/v1/sessions/\${id}/received?after=\${after}\`, {
+  method: 'POST',
+  headers: { Authorization: \`Bearer \${key}\` },
+});`]],
+  receivedAnswer: () => [['200', 'json', json({ session_id: SID, state: 'stopped' })], ['409', 'json', json(early)], ['401', 'json', unauthorized()]],
   apply: () => [['Swift', 'swift', `var phrases: [String: Phrase] = [:]
 
 func apply(_ phrase: Phrase) {
@@ -1326,6 +1435,7 @@ refresh();
 const sim = { grants: {}, log: null, timers: [], count: 0 };
 const script = [['Добрый день, давайте начнём.', 0.4], ['Сколько это стоит и есть ли скидка?', 1.4], ['Да, скидка есть при заказе от десяти штук.', 1.2], ['Хорошо, пришлите условия на почту.', 1.3]];
 const uuid = () => (self.crypto?.randomUUID?.() ?? '00000000-0000-4000-8000-000000000000'.replace(/0/g, () => Math.floor(Math.random() * 16).toString(16))).toUpperCase();
+const secret = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
 const compact = (o) => JSON.stringify(o);
 function put(kind, title, text = '') {
   const row = document.createElement('div');
@@ -1378,11 +1488,11 @@ function count() {
   }, log.keepAlive * 1000);
 }
 function record(token) {
-  sim.log = { id: uuid(), seq: 0, state: 'starting', begun: performance.now(), events: [], utterances: [], partial: null, owner: v.scheme, external: v.external_id || null, keepAlive: keep(), turn: 0, streaming: false };
+  sim.log = { id: uuid(), key: secret(), seq: 0, state: 'starting', begun: performance.now(), events: [], utterances: [], partial: null, owner: v.scheme, external: v.external_id || null, keepAlive: keep(), turn: 0, streaming: false };
   setState('starting'); setState('recording');
-  answer([['status', 'recording'], ['session_id', sim.log.id], ['port', PORT], ...kept(), ...(token ? [['token', token]] : [])]);
+  answer([['status', 'recording'], ['session_id', sim.log.id], ['port', PORT], ['session_token', sim.log.key.slice(0, 6) + '…'], ...kept(), ...(token ? [['token', token]] : [])]);
   count();
-  put('o', 'Ваше приложение подключается к потоку', 'GET http://127.0.0.1:' + PORT + '/v1/sessions/' + sim.log.id + '/events\nAuthorization: Bearer ' + sim.grants[v.scheme].slice(0, 6) + '…');
+  put('o', 'Ваше приложение подключается к потоку', 'GET http://127.0.0.1:' + PORT + '/v1/sessions/' + sim.log.id + '/events\nAuthorization: Bearer ' + sim.log.key.slice(0, 6) + '…');
   sim.log.events.forEach(([name, data]) => show(name, data));
   sim.log.streaming = true;
   draw();
@@ -1419,7 +1529,7 @@ $('sim-start').onclick = () => {
     if (!same) return answer([['status', 'error'], ['reason', 'busy']]);
     sim.log.keepAlive = keep() || sim.log.keepAlive;
     count();
-    return answer([['status', 'recording'], ['session_id', sim.log.id], ['port', PORT], ...kept()]);
+    return answer([['status', 'recording'], ['session_id', sim.log.id], ['port', PORT], ['session_token', sim.log.key.slice(0, 6) + '…'], ...kept()]);
   }
   clearTimers(); sim.log = null;
   if (token) return record();
@@ -1431,8 +1541,7 @@ function closeAsk() { $('sim-ask').hidden = true; $('log').hidden = false; $('si
 $('sim-no').onclick = () => { closeAsk(); answer([['status', 'denied']]); };
 $('sim-yes').onclick = () => {
   closeAsk();
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  sim.grants[v.scheme] = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+  sim.grants[v.scheme] = secret();
   put('t', 'Пользователь разрешил', 'Токен приходит один раз, приложение кладёт его в Keychain.');
   record(sim.grants[v.scheme]);
 };
@@ -1472,11 +1581,11 @@ $('sim-revoke').onclick = () => {
   draw();
 };
 function http(path, body, method = 'GET') {
-  const token = sim.grants[v.scheme];
-  put('o', 'Ваше приложение', method + ' ' + path + (token ? '\nAuthorization: Bearer ' + token.slice(0, 6) + '…' : ''));
+  const key = sim.log?.owner === v.scheme && sim.log.key;
+  put('o', 'Ваше приложение', method + ' ' + path + (key ? '\nAuthorization: Bearer ' + key.slice(0, 6) + '…' : ''));
   if (!sim.log) return put('i', 'Нет соединения', 'Сервер включается вместе с записью. Начните запись ссылкой.');
   if (!Object.keys(sim.grants).length) return put('i', 'Нет соединения', 'Подключённых приложений не осталось, и сервер выключился.');
-  if (!token) return put('i', '401', unauthorized());
+  if (!key || !sim.grants[v.scheme] || sim.log.received) return put('i', '401', unauthorized());
   const [code, data] = body();
   put('i', String(code), json(data));
 }
@@ -1499,6 +1608,15 @@ $('sim-signal').onclick = () => http('/v1/sessions/current/keepalive', () => {
   count();
   return [200, { keepalive_s: log.keepAlive, session_id: log.id, state: log.state }];
 }, 'POST');
+$('sim-received').onclick = () => {
+  const after = parseInt($('sim-after').value, 10) || 0;
+  http('/v1/sessions/current/received?after=' + after, () => {
+    const log = sim.log;
+    if (!log.ended || after !== log.seq) return [409, early];
+    log.received = true;
+    return [200, { session_id: log.id, state: log.state }];
+  }, 'POST');
+};
 $('sim-clear').onclick = () => $('log').replaceChildren();
 $('vals').addEventListener('input', draw);
 put('t', 'Готово к работе', 'Нажмите «Start recording». Здесь появится всё, чем обмениваются приложения.');

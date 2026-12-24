@@ -74,6 +74,8 @@ final class MobileLocalAPISessionLog {
     /// The caller's own reference from its start link, and the access it belongs to.
     private var externalID: String?
     private var externalIDOwner: MobileLocalAPI.Grant.ID?
+    /// The app that reads this recording and the key it does so with. The key is only here, so it ends with this log.
+    private var access: (app: MobileLocalAPI.Grant.ID, key: String)?
     private(set) var state: State = .starting
     private(set) var isDegraded = false
     private(set) var events: [Event] = []
@@ -118,6 +120,19 @@ final class MobileLocalAPISessionLog {
     func setExternalID(_ value: String, owner: MobileLocalAPI.Grant.ID) {
         externalID = value
         externalIDOwner = owner
+    }
+
+    /// The key for this recording alone: made for the first app that starts or, after its end, asks for it; the same for
+    /// that app again, and none for any other.
+    func openAccess(to app: MobileLocalAPI.Grant.ID) -> String? {
+        if let access { return access.app == app ? access.key : nil }
+        let key = MobileLocalAPI.makeToken()
+        access = (app, key)
+        return key
+    }
+
+    func reader(withKey key: String) -> MobileLocalAPI.Grant.ID? {
+        access.flatMap { MobileLocalAPI.isSame($0.key, key) ? $0.app : nil }
     }
 
     /// Another app's reference is nobody else's business: only its owner reads it back.
@@ -357,6 +372,13 @@ final class MobileLocalAPISessionHub {
         logs.append(created)
         didChange()
         return created
+    }
+
+    /// A late stop link is still answered, the text is gone.
+    func forget(_ id: UUID) {
+        logs.removeAll { $0.id == id }
+        rememberEnded(id)
+        didChange()
     }
 
     /// Forgets the text of ended recordings: it may be deleted in Pichi at any time.

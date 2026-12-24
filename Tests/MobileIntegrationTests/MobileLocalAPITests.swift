@@ -361,85 +361,151 @@ final class MobileLocalAPITests: XCTestCase {
 
     // MARK: Routes
 
-    func testRoutesOnlyReadAndRequireAValidToken() async throws {
+    func testRoutesOpenOneRecordingAndRequireItsKey() async throws {
         let fixture = try Fixture()
-        var response = await fixture.router.route(request("/v1/status", token: nil))
-        XCTAssertEqual(response.status, 401)
-        response = await fixture.router.route(request("/v1/status", token: MobileLocalAPI.makeToken()))
-        XCTAssertEqual(response.status, 401)
-        response = await fixture.router.route(request("/v1/status", token: fixture.token))
+        let id = try await fixture.startRecording()
+        var response: MobileLocalAPI.Response
+        for (token, who) in [(nil, "nobody"), (MobileLocalAPI.makeToken(), "a guess"), (fixture.token, "the app's own token")] as [(String?, String)] {
+            for path in ["/v1/status", "/v1/sessions/\(id.uuidString)/transcript", "/v1/sessions/current/events"] {
+                response = await fixture.router.route(request(path, token: token))
+                XCTAssertEqual(response.status, 401, "\(who) at \(path)")
+            }
+        }
+        response = await fixture.router.route(request("/v1/status", token: fixture.key))
         XCTAssertEqual(response.status, 200)
         let status = try json(response.body)
         XCTAssertEqual(status["api"] as? Int, 1)
         XCTAssertEqual(status["platform"] as? String, "ios")
-        XCTAssertTrue(status.keys.contains("active_session_id"))
-        response = await fixture.router.route(request("/v1/sessions/current/transcript", token: fixture.token))
-        XCTAssertEqual(response.status, 404, "nothing has been recorded yet")
+        XCTAssertEqual(status["active_session_id"] as? String, id.uuidString)
 
-        let id = try await fixture.startRecording()
-        response = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/transcript", method: "POST", token: fixture.token))
+        response = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/transcript", method: "POST", token: fixture.key))
         XCTAssertEqual(response.status, 405)
         for path in ["/v1/sessions", "/v1/sessions/\(id.uuidString)/stop", "/v1/sessions/\(UUID().uuidString)/transcript", "/v2/status"] {
-            response = await fixture.router.route(request(path, token: fixture.token))
+            response = await fixture.router.route(request(path, token: fixture.key))
             XCTAssertEqual(response.status, 404, path)
         }
         XCTAssertEqual(fixture.recorder.stops, 0, "the server cannot control a recording")
 
         // Another profile's access does not apply.
         fixture.probe.profileID = "workspace-2"
-        response = await fixture.router.route(request("/v1/status", token: fixture.token))
+        response = await fixture.router.route(request("/v1/status", token: fixture.key))
         XCTAssertEqual(response.status, 401)
+    }
+
+    /// Every start hands over a key for that recording alone, and the app says when it has the whole text: then the key is dead.
+    func testAKeyOpensItsOwnRecordingUntilTheAppHasAllOfIt() async throws {
+        let fixture = try Fixture(ports: [try await Self.unusedPort()], grace: .seconds(30))
+        func status(_ path: String, _ key: String) async -> Int { await fixture.router.route(request(path, token: key)).status }
+        var answer = try await fixture.start("external_id=visit-1")
+        let first = fixture.key, firstID = try XCTUnwrap(answer["session_id"])
+        XCTAssertEqual(answer["session_token"], first)
+        XCTAssertNotEqual(first, fixture.token)
+        XCTAssertNil(answer["token"])
+        answer = try await fixture.start("external_id=visit-1")
+        XCTAssertEqual(answer["session_token"], first, "a repeated start finds the key again")
+        fixture.recorder.say("Первая фраза")
+        var response = await fixture.received(Int(fixture.bridge.sessions.logs[0].lastSeq))
+        XCTAssertEqual(response.status, 409, "the recording goes on")
+        XCTAssertEqual(try json(response.body)["code"] as? String, "not_all_received")
+        fixture.recorder.stopsAt = .completed
+        try await fixture.recorder.stop()
+        try await waitUntil { fixture.bridge.sessions.logs.first?.state.isEnded == true }
+        fixture.recorder.state = .idle
+
+        answer = try await fixture.start("external_id=visit-2")
+        let second = fixture.key
+        XCTAssertNotEqual(second, first)
+        fixture.recorder.say("Чужое для первого ключа")
+        response = await fixture.router.route(request("/v1/sessions/current/transcript", token: first))
+        let transcript = try json(response.body)
+        XCTAssertEqual(transcript["session_id"] as? String, firstID)
+        XCTAssertEqual((transcript["utterances"] as? [[String: Any]])?.map { $0["text"] as? String }, ["Первая фраза"])
+        let now = try json(await fixture.router.route(request("/v1/status", token: first)).body)
+        XCTAssertTrue(now["active_session_id"] is NSNull)
+        var code = await status("/v1/sessions/\(try XCTUnwrap(answer["session_id"]))/transcript", first)
+        XCTAssertEqual(code, 404)
+
+        let last = try XCTUnwrap(transcript["next_after"] as? Int)
+        response = await fixture.received(last - 1, key: first)
+        XCTAssertEqual(response.status, 409, "something is still unread")
+        response = await fixture.received(last, key: first)
+        XCTAssertEqual(response.status, 200)
+        XCTAssertEqual(try json(response.body)["session_id"] as? String, firstID)
+        for path in ["/v1/status", "/v1/sessions/\(firstID)/transcript", "/v1/sessions/current/events"] {
+            code = await status(path, first)
+            XCTAssertEqual(code, 401, path)
+        }
+        code = await status("/v1/sessions/current/transcript", second)
+        XCTAssertEqual(code, 200, "the next recording is not touched")
+        fixture.bridge.revoke(try XCTUnwrap(fixture.bridge.grants.first))
+        code = await status("/v1/sessions/current/transcript", second)
+        XCTAssertEqual(code, 401, "the person has disconnected the app")
+        try await fixture.recorder.stop()
+    }
+
+    /// Nobody was given a key to a recording that the person began.
+    func testARecordingBegunByHandHasNoKey() async throws {
+        let fixture = try Fixture()
+        _ = try await fixture.startRecording(isRead: false)
+        fixture.recorder.say("Только для Pichi")
+        for token in [fixture.token, fixture.key] {
+            let response = await fixture.router.route(request("/v1/sessions/current/transcript", token: token))
+            XCTAssertEqual(response.status, 401)
+        }
+        let answer = try await fixture.start("external_id=visit-1")
+        XCTAssertEqual(answer["reason"], "busy")
+        XCTAssertNil(answer["session_token"])
+        try await fixture.recorder.stop()
     }
 
     /// The reference a caller gave comes back to that caller only; it is null for anyone else.
     func testExternalIDReturnsOnlyToTheAppThatSetIt() async throws {
         let fixture = try Fixture()
-        let otherToken = MobileLocalAPI.makeToken()
-        try fixture.store.save(.init(returnScheme: "otherapp", profileID: "guest",
-                                     tokenSHA256: MobileLocalAPI.tokenDigest(otherToken), createdAt: Date()))
-        fixture.bridge.setSceneActive(true)
-        func externalIDs(_ token: String) async throws -> [Any?] {
-            var values: [Any?] = []
+        let other = try fixture.connect("otherapp")
+        func externalIDs() async throws -> [String?] {
+            var values: [String?] = []
             for path in ["/v1/status", "/v1/sessions/current/transcript"] {
-                let body = try json(await fixture.router.route(request(path, token: token)).body)
+                let body = try json(await fixture.router.route(request(path, token: fixture.key)).body)
                 XCTAssertTrue(body.keys.contains("external_id"), "the key is always there")
-                values.append(body["external_id"].flatMap { $0 is NSNull ? nil : $0 })
+                values.append(body["external_id"] as? String)
             }
             return values
         }
-        fixture.bridge.handle(try XCTUnwrap(URL(string: "pichivoice://v1/session/start?token=\(fixture.token)&external_id=%22a%22%5C1&return_url=\(returnURL)")))
-        await fixture.bridge.waitForLinks()
-        XCTAssertEqual(try fixture.probe.lastAnswer()["status"], "recording")
-        var values = try await externalIDs(fixture.token)
-        XCTAssertEqual(values.map { $0 as? String }, [#""a"\1"#, #""a"\1"#])
-        values = try await externalIDs(otherToken)
-        XCTAssertEqual(values.map { $0 as? String }, [nil, nil])
+        let answer = try await fixture.start("external_id=%22a%22%5C1")
+        let id = try XCTUnwrap(answer["session_id"].flatMap(UUID.init(uuidString:)))
+        // Without a port the answer carries no key; the log has it all the same.
+        let log = try XCTUnwrap(fixture.bridge.sessions.log(id)), owner = try XCTUnwrap(fixture.bridge.grants.first { $0.returnScheme == "myapp" })
+        XCTAssertEqual(log.externalID(for: owner.id), #""a"\1"#)
+        XCTAssertNil(log.externalID(for: other.grant.id))
 
         // Its owner is also the only one for whom the same reference repeats a start.
-        fixture.bridge.handle(try XCTUnwrap(URL(string: "pichivoice://v1/session/start?token=\(otherToken)&external_id=%22a%22%5C1&return_url=otherapp://back")))
+        fixture.bridge.handle(try XCTUnwrap(URL(string: "pichivoice://v1/session/start?token=\(other.token)&external_id=%22a%22%5C1&return_url=otherapp://back")))
         await fixture.bridge.waitForLinks()
         XCTAssertEqual(try fixture.probe.lastAnswer(scheme: "otherapp")["reason"], "busy")
         try await fixture.recorder.stop()
 
         // A recording the user started has no reference.
         _ = try await fixture.startRecording()
-        values = try await externalIDs(fixture.token)
-        XCTAssertEqual(values.map { $0 as? String }, [nil, nil])
+        let values = try await externalIDs()
+        XCTAssertEqual(values, [nil, nil])
     }
 
     /// The reference is known from the first moment, and only on the recording its link started.
     func testExternalIDIsKnownWhileItsRecordingStarts() async throws {
         let fixture = try Fixture()
-        func status() async throws -> [String: Any] {
-            try json(await fixture.router.route(request("/v1/status", token: fixture.token)).body)
+        let owner = try XCTUnwrap(fixture.bridge.grants.first).id
+        /// The recording that is being made and the reference that its app would read.
+        func active() throws -> (id: UUID?, externalID: String?) {
+            let log = try XCTUnwrap(fixture.bridge.sessions.logs.last)
+            return (log.id, log.externalID(for: owner))
         }
         let link = try XCTUnwrap(URL(string: "pichivoice://v1/session/start?token=\(fixture.token)&external_id=visit-1&return_url=\(returnURL)"))
-        var early: [String: Any] = [:]
-        fixture.recorder.whilePreparing = { early = try await status() }
+        var early: (id: UUID?, externalID: String?)
+        fixture.recorder.whilePreparing = { early = try active() }
         fixture.bridge.handle(link)
         await fixture.bridge.waitForLinks()
-        XCTAssertEqual(early["external_id"] as? String, "visit-1")
-        XCTAssertEqual(early["active_session_id"] as? String, fixture.recorder.activeSessionID?.uuidString)
+        XCTAssertEqual(early.externalID, "visit-1")
+        XCTAssertEqual(early.id, fixture.recorder.activeSessionID)
         try await fixture.recorder.stop()
 
         // The user presses Record while the link is being served: that recording is theirs.
@@ -451,9 +517,9 @@ final class MobileLocalAPITests: XCTestCase {
         fixture.bridge.handle(link)
         await fixture.bridge.waitForLinks()
         XCTAssertEqual(try fixture.probe.lastAnswer()["reason"], "busy")
-        let manual = try await status()
-        XCTAssertEqual(manual["active_session_id"] as? String, fixture.recorder.activeSessionID?.uuidString)
-        XCTAssertTrue(manual["external_id"] is NSNull)
+        let manual = try active()
+        XCTAssertEqual(manual.id, fixture.recorder.activeSessionID)
+        XCTAssertNil(manual.externalID)
         try await fixture.recorder.stop()
     }
 
@@ -463,7 +529,7 @@ final class MobileLocalAPITests: XCTestCase {
         fixture.recorder.say("Расскажите, как работает этот препарат?", partial: "Он снижает")
 
         var response: MobileLocalAPI.Response
-        response = await fixture.router.route(request("/v1/sessions/current/transcript", token: fixture.token))
+        response = await fixture.router.route(request("/v1/sessions/current/transcript", token: fixture.key))
         var transcript = try json(response.body)
         XCTAssertEqual((transcript["utterances"] as? [[String: Any]])?.map { $0["text"] as? String }, ["Расскажите, как работает этот препарат?"])
         XCTAssertEqual((transcript["partial"] as? [String: Any])?["text"] as? String, "Он снижает")
@@ -474,12 +540,12 @@ final class MobileLocalAPITests: XCTestCase {
         XCTAssertEqual(transcript["duration_s"] as? Double, 3)
         XCTAssertEqual(transcript["degraded"] as? Bool, false)
         fixture.recorder.state = .recordingDegraded(id)
-        response = await fixture.router.route(request("/v1/sessions/current/transcript", token: fixture.token))
+        response = await fixture.router.route(request("/v1/sessions/current/transcript", token: fixture.key))
         transcript = try json(response.body)
         XCTAssertEqual(transcript["degraded"] as? Bool, true, "a problem that Pichi shows on its own screen")
         let next = try XCTUnwrap(transcript["next_after"] as? Int)
 
-        response = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/transcript?after=\(next)", token: fixture.token))
+        response = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/transcript?after=\(next)", token: fixture.key))
         transcript = try json(response.body)
         XCTAssertEqual((transcript["utterances"] as? [Any])?.count, 0)
 
@@ -489,7 +555,7 @@ final class MobileLocalAPITests: XCTestCase {
             try? await Task.sleep(for: .milliseconds(100))
             fixture.recorder.say("Меня волнуют побочные эффекты")
         }
-        response = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/transcript?after=\(next)&wait=5", token: fixture.token))
+        response = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/transcript?after=\(next)&wait=5", token: fixture.key))
         XCTAssertLessThan(ContinuousClock.now - started, .seconds(3))
         transcript = try json(response.body)
         XCTAssertEqual((transcript["utterances"] as? [[String: Any]])?.last?["text"] as? String, "Меня волнуют побочные эффекты")
@@ -505,14 +571,14 @@ final class MobileLocalAPITests: XCTestCase {
             try await work()
             return MeetingLiveTextAudience.shared.isPresent(now: mark + 0.01 + MeetingLiveTextAudience.patience)
         }
-        let status = await isRead { _ = await fixture.router.route(request("/v1/status", token: fixture.token)) }
+        let status = await isRead { _ = await fixture.router.route(request("/v1/status", token: fixture.key)) }
         XCTAssertFalse(status, "asking whether a recording runs is not reading it")
-        let transcript = await isRead { _ = await fixture.router.route(request("/v1/sessions/current/transcript", token: fixture.token)) }
+        let transcript = await isRead { _ = await fixture.router.route(request("/v1/sessions/current/transcript", token: fixture.key)) }
         XCTAssertTrue(transcript)
         let stranger = await isRead { _ = await fixture.router.route(request("/v1/sessions/current/transcript", token: "wrong")) }
         XCTAssertFalse(stranger, "an app without access changes nothing")
 
-        let response = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/events", token: fixture.token))
+        let response = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/events", token: fixture.key))
         var iterator = try XCTUnwrap(response.stream).makeAsyncIterator()
         _ = try await chunk(&iterator)
         _ = try await chunk(&iterator)
@@ -531,7 +597,7 @@ final class MobileLocalAPITests: XCTestCase {
         let log = try XCTUnwrap(fixture.bridge.sessions.log(id))
         let firstUtterance = try XCTUnwrap(log.events.first { $0.kind == .utterance }?.seq)
 
-        var events = request("/v1/sessions/\(id.uuidString)/events", token: fixture.token, headers: ["last-event-id": "\(firstUtterance)"])
+        var events = request("/v1/sessions/\(id.uuidString)/events", token: fixture.key, headers: ["last-event-id": "\(firstUtterance)"])
         let response = await fixture.router.route(events)
         XCTAssertEqual(response.headers["Content-Type"], "text/event-stream; charset=utf-8")
         XCTAssertFalse(String(decoding: response.head, as: UTF8.self).contains("Content-Length"))
@@ -563,7 +629,7 @@ final class MobileLocalAPITests: XCTestCase {
         XCTAssertNil(end, "the stream ends after stopped")
 
         // The `after` query is the same cursor for clients without Last-Event-ID.
-        events = request("/v1/sessions/\(id.uuidString)/events?after=\(log.lastSeq - 1)", token: fixture.token)
+        events = request("/v1/sessions/\(id.uuidString)/events?after=\(log.lastSeq - 1)", token: fixture.key)
         let tailResponse = await fixture.router.route(events)
         var tail = try XCTUnwrap(tailResponse.stream).makeAsyncIterator()
         _ = try await chunk(&tail)
@@ -921,7 +987,7 @@ final class MobileLocalAPITests: XCTestCase {
         let old = try XCTUnwrap(fixture.bridge.grants.first)
         fixture.bridge.revoke(old)
         XCTAssertNil(fixture.bridge.grant(forToken: fixture.token))
-        let response = await fixture.router.route(request("/v1/status", token: fixture.token))
+        let response = await fixture.router.route(request("/v1/status", token: fixture.key))
         XCTAssertEqual(response.status, 401)
 
         // The removed token asks again; the new access survives a recording that could not start.
@@ -1081,7 +1147,7 @@ final class MobileLocalAPITests: XCTestCase {
         let fixture = try Fixture(grace: .seconds(30))
         let id = try await fixture.startRecording()
         fixture.recorder.say("Первая фраза", partial: "Послед")
-        let response = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/events", token: fixture.token))
+        let response = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/events", token: fixture.key))
         let stream = try XCTUnwrap(response.stream)
         fixture.recorder.state = .stopping(id)
         fixture.recorder.say(nil, partial: "Последние слова")
@@ -1106,8 +1172,8 @@ final class MobileLocalAPITests: XCTestCase {
         XCTAssertNotNil(fixture.bridge.sessions.log(id), "a client can read the last words")
         try await waitUntil { fixture.bridge.sessions.logs.isEmpty }
         XCTAssertFalse(fixture.bridge.isServingForTesting, "processing alone does not keep the server up")
-        let response = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/transcript", token: fixture.token))
-        XCTAssertEqual(response.status, 404)
+        let response = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/transcript", token: fixture.key))
+        XCTAssertEqual(response.status, 401)
         fixture.bridge.handle(try XCTUnwrap(URL(string: "pichivoice://v1/session/stop?token=\(fixture.token)&session_id=\(id.uuidString)&return_url=\(returnURL)")))
         await fixture.bridge.waitForLinks()
         XCTAssertEqual(try fixture.probe.lastAnswer()["status"], "stopped")
@@ -1157,8 +1223,8 @@ final class MobileLocalAPITests: XCTestCase {
         fixture.recorder.state = .recordingDegraded(id)
         fixture.recorder.say("Сказано позже")
         XCTAssertTrue(fixture.bridge.sessions.logs.isEmpty)
-        let transcript = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/transcript", token: fixture.token))
-        XCTAssertEqual(transcript.status, 404)
+        let transcript = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/transcript", token: fixture.key))
+        XCTAssertEqual(transcript.status, 401)
 
         let stop = try XCTUnwrap(URL(string: "pichivoice://v1/session/stop?session_id=\(id.uuidString)&token=\(fixture.token)&return_url=\(returnURL)"))
         for attempt in ["first", "repeated"] {
@@ -1222,7 +1288,7 @@ final class MobileLocalAPITests: XCTestCase {
         let id = try await fixture.startRecording()
         fixture.recorder.say("Запись кнопкой")
         XCTAssertTrue(fixture.bridge.isServingForTesting)
-        let answer = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/transcript", token: fixture.token))
+        let answer = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/transcript", token: fixture.key))
         XCTAssertEqual(answer.status, 200)
         XCTAssertTrue(String(decoding: answer.body, as: UTF8.self).contains("Запись кнопкой"))
         try await fixture.recorder.stop()
@@ -1232,7 +1298,7 @@ final class MobileLocalAPITests: XCTestCase {
         let fixture = try Fixture()
         let id = try await fixture.startRecording()
         fixture.recorder.say("Первая фраза")
-        let response = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/events", token: fixture.token))
+        let response = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/events", token: fixture.key))
         var iterator = try XCTUnwrap(response.stream).makeAsyncIterator()
         _ = try await chunk(&iterator)
         _ = try await chunk(&iterator)
@@ -1276,13 +1342,13 @@ final class MobileLocalAPITests: XCTestCase {
         fixture.recorder.say("Первая фраза")
 
         var status = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/v1/status")))
-        status.setValue("Bearer \(fixture.token)", forHTTPHeaderField: "Authorization")
+        status.setValue("Bearer \(fixture.key)", forHTTPHeaderField: "Authorization")
         let (body, response) = try await URLSession.shared.data(for: status)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
         XCTAssertEqual(try json(body)["active_session_id"] as? String, id.uuidString)
 
         var events = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/v1/sessions/\(id.uuidString)/events")))
-        events.setValue("Bearer \(fixture.token)", forHTTPHeaderField: "Authorization")
+        events.setValue("Bearer \(fixture.key)", forHTTPHeaderField: "Authorization")
         events.timeoutInterval = 10
         let (bytes, eventsResponse) = try await URLSession.shared.bytes(for: events)
         XCTAssertEqual((eventsResponse as? HTTPURLResponse)?.statusCode, 200)
@@ -1328,7 +1394,7 @@ final class MobileLocalAPITests: XCTestCase {
         handler.cancelForTesting = { cancelled += 1 }
         server.keepForTesting(handler)
         handler.startForTesting()
-        let head = "GET /v1/sessions/\(id.uuidString)/events HTTP/1.1\r\nHost: 127.0.0.1:47733\r\nAuthorization: Bearer \(fixture.token)\r\n\r\n"
+        let head = "GET /v1/sessions/\(id.uuidString)/events HTTP/1.1\r\nHost: 127.0.0.1:47733\r\nAuthorization: Bearer \(fixture.key)\r\n\r\n"
         try XCTUnwrap(receive)(Data(head.utf8), false, nil)
         try await waitUntil { cancelled == 1 && server.connectionCountForTesting == 0 }
         XCTAssertEqual(sends, 3, "headers, preamble, then the first event that could not be sent")
@@ -1353,8 +1419,8 @@ final class MobileLocalAPITests: XCTestCase {
         let log = try XCTUnwrap(fixture.bridge.sessions.log(id))
         // Reading is not a sign, however often it happens.
         while fixture.recorder.stops == 0, ContinuousClock.now - began < .seconds(3) {
-            _ = await fixture.router.route(request("/v1/sessions/current/transcript", token: fixture.token))
-            _ = await fixture.router.route(request("/v1/status", token: fixture.token))
+            _ = await fixture.router.route(request("/v1/sessions/current/transcript", token: fixture.key))
+            _ = await fixture.router.route(request("/v1/status", token: fixture.key))
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertEqual(fixture.recorder.stops, 1)
@@ -1363,7 +1429,7 @@ final class MobileLocalAPITests: XCTestCase {
         XCTAssertEqual(log.state, .stopped)
         XCTAssertEqual(log.events.last?.kind, .stopped)
         let late = await fixture.keepAlive(id.uuidString)
-        XCTAssertEqual(late.status, 404, "a sign does not bring an ended recording back")
+        XCTAssertTrue([401, 404].contains(late.status), "a sign does not bring an ended recording back")
         try await waitUntil { fixture.probe.backgroundActivities == 0 }
         XCTAssertEqual(fixture.recorder.stops, 1)
     }
@@ -1397,9 +1463,9 @@ final class MobileLocalAPITests: XCTestCase {
         XCTAssertEqual(response.status, 409)
         XCTAssertEqual(try json(response.body)["code"] as? String, "keepalive_off")
         XCTAssertTrue(String(decoding: response.head, as: UTF8.self).hasPrefix("HTTP/1.1 409 Conflict\r\n"))
-        response = await fixture.router.route(request("/v1/sessions/current/keepalive", token: fixture.token))
+        response = await fixture.router.route(request("/v1/sessions/current/keepalive", token: fixture.key))
         XCTAssertEqual(response.status, 405, "reading the address is no sign")
-        response = await fixture.router.route(request("/v1/sessions/\(UUID().uuidString)/keepalive", method: "POST", token: fixture.token))
+        response = await fixture.router.route(request("/v1/sessions/\(UUID().uuidString)/keepalive", method: "POST", token: fixture.key))
         XCTAssertEqual(response.status, 404)
         response = await fixture.router.route(request("/v1/sessions/current/keepalive", method: "POST", token: nil))
         XCTAssertEqual(response.status, 401)
@@ -1435,22 +1501,21 @@ final class MobileLocalAPITests: XCTestCase {
     }
 
     /// The mode belongs to the app that started the recording.
-    func testAnotherAppNeitherSeesTheModeNorKeepsTheRecordingAlive() async throws {
+    func testOnlyTheAppThatBeganARecordingKeepsItAlive() async throws {
         let fixture = try await keepAliveFixture(.milliseconds(25))
         let other = try fixture.connect("otherapp")
         _ = try await fixture.start("external_id=visit-1&keepalive_s=60")
-        func seconds(_ token: String) async throws -> Int? {
-            let body = try json(await fixture.router.route(request("/v1/status", token: token)).body)
+        func seconds() async throws -> Int? {
+            let body = try json(await fixture.router.route(request("/v1/status", token: fixture.key)).body)
             XCTAssertTrue(body.keys.contains("keepalive_s"), "the key is always there")
             return body["keepalive_s"] as? Int
         }
-        let own = try await seconds(fixture.token), foreign = try await seconds(other.token)
+        let own = try await seconds()
         XCTAssertEqual(own, 60)
-        XCTAssertNil(foreign)
         let began = ContinuousClock.now
         while fixture.recorder.stops == 0, ContinuousClock.now - began < .seconds(5) {
             let response = await fixture.keepAlive(token: other.token)
-            if fixture.recorder.stops == 0 { XCTAssertEqual(response.status, 409) }
+            XCTAssertEqual(response.status, 401)
             try await Task.sleep(for: .milliseconds(50))
         }
         XCTAssertEqual(fixture.recorder.stops, 1)
@@ -1460,7 +1525,7 @@ final class MobileLocalAPITests: XCTestCase {
         _ = try await fixture.startRecording()
         let response = await fixture.keepAlive()
         XCTAssertEqual(response.status, 409)
-        let manual = try await seconds(fixture.token)
+        let manual = try await seconds()
         XCTAssertNil(manual)
         try await fixture.recorder.stop()
     }
@@ -1569,6 +1634,8 @@ final class MobileLocalAPITests: XCTestCase {
         let bridge: MobileLocalAPIBridge
         let router: MobileLocalAPIRouter
         let token: String
+        /// The key of the recording that began last; before the first one it opens nothing.
+        private(set) var key = MobileLocalAPI.makeToken()
 
         init(grant: Bool = true, profile: String? = "guest", ports: [UInt16] = [47_799], heartbeat: Duration = .seconds(15),
              grace: Duration = .milliseconds(50), keepAliveSecond: Duration = .seconds(1)) throws {
@@ -1583,9 +1650,11 @@ final class MobileLocalAPITests: XCTestCase {
             bridge.setSceneActive(false)
         }
 
-        /// As the Record button does: without a caller.
-        func startRecording() async throws -> UUID {
-            try await recorder.start(.init())
+        /// As the Record button does, without a caller; the connected app reads it as one it began, unless `isRead` is false.
+        func startRecording(isRead: Bool = true) async throws -> UUID {
+            let id = try await recorder.start(.init())
+            if isRead, let app = bridge.grants.first, let key = bridge.sessions.log(id)?.openAccess(to: app.id) { self.key = key }
+            return id
         }
 
         func link(_ command: String, _ items: String = "") throws -> URL {
@@ -1596,12 +1665,19 @@ final class MobileLocalAPITests: XCTestCase {
         func start(_ items: String) async throws -> [String: String] {
             bridge.handle(try link("start", items))
             await bridge.waitForLinks()
-            return try probe.lastAnswer()
+            let answer = try probe.lastAnswer()
+            if let key = answer["session_token"] { self.key = key }
+            return answer
+        }
+
+        func received(_ after: Int, key: String? = nil) async -> MobileLocalAPI.Response {
+            await router.route(MobileLocalAPI.Request(method: "POST", path: "/v1/sessions/current/received", query: ["after": "\(after)"],
+                                                      headers: ["authorization": "Bearer \(key ?? self.key)"]))
         }
 
         func keepAlive(_ id: String = "current", token: String? = nil) async -> MobileLocalAPI.Response {
             await router.route(MobileLocalAPI.Request(method: "POST", path: "/v1/sessions/\(id)/keepalive", query: [:],
-                                                      headers: ["authorization": "Bearer \(token ?? self.token)"]))
+                                                      headers: ["authorization": "Bearer \(token ?? self.key)"]))
         }
 
         /// One more app that the user allowed.

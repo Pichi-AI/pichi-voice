@@ -218,6 +218,12 @@ enum MobileLocalAPI {
         SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Compares digests, so the time it takes tells nothing about a secret.
+    static func isSame(_ lhs: String, _ rhs: String) -> Bool {
+        let left = SHA256.hash(data: Data(lhs.utf8)), right = SHA256.hash(data: Data(rhs.utf8))
+        return zip(left, right).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
+    }
+
     // MARK: Wire format
 
     struct Failure: Encodable {

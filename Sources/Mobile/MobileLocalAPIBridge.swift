@@ -267,7 +267,8 @@ final class MobileLocalAPIBridge: ObservableObject, MobileLocalAPIRouteHost, Pri
             keepAliveSeconds = request.keepAliveSeconds ?? keepAliveTimer.seconds(of: id, for: app)
         }
         reply(request.returnURL, ["status": "recording", "session_id": id.uuidString, "port": port.map { String($0) },
-                                  "keepalive_s": keepAliveSeconds.map { String($0) }, "token": newToken])
+                                  "keepalive_s": keepAliveSeconds.map { String($0) },
+                                  "session_token": port == nil ? nil : sessionToken(id, for: app), "token": newToken])
         // Counted from here: the question to the user and loading the model take nothing from it.
         if let keepAliveSeconds { keepAliveTimer.begin(.init(sessionID: id, app: app, seconds: keepAliveSeconds)) }
     }
@@ -311,6 +312,25 @@ final class MobileLocalAPIBridge: ObservableObject, MobileLocalAPIRouteHost, Pri
         guard let profileID = environment.visibleProfileID() else { return nil }
         let digest = MobileLocalAPI.tokenDigest(token)
         return allGrants.first { $0.profileID == profileID && Self.constantTimeEquals($0.tokenSHA256, digest) }
+    }
+
+    /// The key with which an app reads this recording; nil when it may not, or not any more.
+    private func sessionToken(_ id: UUID, for app: MobileLocalAPI.Grant.ID) -> String? {
+        grants.contains { $0.id == app } ? sessions.log(id)?.openAccess(to: app) : nil
+    }
+
+    func reader(withKey key: String) -> (app: MobileLocalAPI.Grant.ID, log: MobileLocalAPISessionLog)? {
+        guard let profileID = environment.visibleProfileID() else { return nil }
+        for log in sessions.logs {
+            guard let app = log.reader(withKey: key) else { continue }
+            return allGrants.contains { $0.id == app && $0.profileID == profileID } ? (app, log) : nil
+        }
+        return nil
+    }
+
+    /// The app has all of the text, so its key ends here and nothing of the recording is kept for it.
+    func received(_ sessionID: UUID, by app: MobileLocalAPI.Grant.ID) {
+        sessions.forget(sessionID)
     }
 
     /// A token in a link counts only when the answer goes back to the scheme it was issued to.

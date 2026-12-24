@@ -6,16 +6,20 @@ protocol MobileLocalAPIRouteHost: AnyObject {
     var sessions: MobileLocalAPISessionHub { get }
     var activeSessionID: UUID? { get }
     var servingPort: UInt16? { get }
-    func grant(forToken token: String) -> MobileLocalAPI.Grant?
+    /// The app and the recording that a key belongs to, as long as the app may read it.
+    func reader(withKey key: String) -> (app: MobileLocalAPI.Grant.ID, log: MobileLocalAPISessionLog)?
     func liveElapsed(for sessionID: UUID) -> TimeInterval?
     /// Nil unless `app` started this recording and asked Pichi to end it when the app goes silent.
     func keepAliveSeconds(of sessionID: UUID, for app: MobileLocalAPI.Grant.ID) -> Int?
     /// The app's sign that it is still there: the countdown starts over. Nil as above.
     func keepAlive(_ sessionID: UUID, by app: MobileLocalAPI.Grant.ID) -> Int?
+    /// The app has the whole text of an ended recording: its key works no more.
+    func received(_ sessionID: UUID, by app: MobileLocalAPI.Grant.ID)
 }
 
-/// The iPhone and iPad routes. They deliver the current recording's transcript and take the sign
-/// that the app which started it is still there. Starting and stopping go through links.
+/// The iPhone and iPad routes. They deliver the transcript of the one recording that the caller's key belongs to,
+/// and take two signs from the app which started it: that it is still there, and that it has the whole text.
+/// Starting and stopping go through links.
 @MainActor
 final class MobileLocalAPIRouter: MobileLocalAPIRouting {
     private weak var host: (any MobileLocalAPIRouteHost)?
@@ -64,14 +68,20 @@ final class MobileLocalAPIRouter: MobileLocalAPIRouting {
         enum CodingKeys: String, CodingKey { case sessionID = "session_id", state, keepAliveSeconds = "keepalive_s" }
     }
 
+    private struct ReceivedBody: Encodable {
+        let sessionID: UUID
+        let state: String
+        enum CodingKeys: String, CodingKey { case sessionID = "session_id", state }
+    }
+
     func route(_ request: MobileLocalAPI.Request) async -> MobileLocalAPI.Response {
         guard let host else { return MobileLocalAPI.failure("unavailable", "Pichi Voice is not ready.", status: 503) }
         let parts = request.path.split(separator: "/").map(String.init)
         guard parts.count >= 2, parts[0] == "v1" else {
             return MobileLocalAPI.failure("not_found", "Not found.", status: 404)
         }
-        guard let token = Self.bearerToken(request), let grant = host.grant(forToken: token) else {
-            return MobileLocalAPI.failure("unauthorized", "A valid access token is required.", status: 401)
+        guard let key = Self.bearerToken(request), let (reader, own) = host.reader(withKey: key) else {
+            return MobileLocalAPI.failure("unauthorized", "The session_token of a recording is required.", status: 401)
         }
 
         guard let route = Route(Array(parts.dropFirst())) else { return notFound() }
@@ -81,12 +91,12 @@ final class MobileLocalAPIRouter: MobileLocalAPIRouting {
 
         switch route {
         case .status:
-            return status(host: host, reader: grant.id)
+            return status(own, host: host, reader: reader)
         case let .transcript(id):
-            guard let log = resolve(id, host: host) else { return notFound() }
-            return await transcript(log, request: request, host: host, reader: grant.id)
+            guard let log = resolve(id, own: own) else { return notFound() }
+            return await transcript(log, request: request, host: host, reader: reader)
         case let .events(id):
-            guard let log = resolve(id, host: host) else { return notFound() }
+            guard let log = resolve(id, own: own) else { return notFound() }
             let after = Self.lastEventID(request) ?? request.query["after"].flatMap { UInt64($0) } ?? 0
             let stream = MobileLocalAPIEventStream(hub: host.sessions, log: log, after: after, heartbeat: heartbeat)
             return MobileLocalAPI.Response(status: 200, headers: [
@@ -95,22 +105,31 @@ final class MobileLocalAPIRouter: MobileLocalAPIRouting {
                 "X-Accel-Buffering": "no",
             ], stream: stream.asyncStream)
         case let .keepAlive(id):
-            guard let log = resolve(id, host: host), !log.state.isEnded else { return notFound() }
-            guard let seconds = host.keepAlive(log.id, by: grant.id) else {
+            guard let log = resolve(id, own: own), !log.state.isEnded else { return notFound() }
+            guard let seconds = host.keepAlive(log.id, by: reader) else {
                 return MobileLocalAPI.failure("keepalive_off", "This app did not start the recording with keepalive_s.", status: 409)
             }
             return MobileLocalAPI.json(MobileLocalAPI.encode(KeepAliveBody(
                 sessionID: log.id, state: log.state.rawValue, keepAliveSeconds: seconds)))
+        case let .received(id):
+            guard let log = resolve(id, own: own) else { return notFound() }
+            guard log.state.isEnded, let after = request.query["after"].flatMap({ UInt64($0) }), after == log.lastSeq else {
+                return MobileLocalAPI.failure("not_all_received", "The recording goes on, or `after` is not its last number.", status: 409)
+            }
+            host.received(log.id, by: reader)
+            return MobileLocalAPI.json(MobileLocalAPI.encode(ReceivedBody(sessionID: log.id, state: log.state.rawValue)))
         }
     }
 
     enum Route: Equatable {
-        case status, transcript(String), events(String), keepAlive(String)
+        case status, transcript(String), events(String), keepAlive(String), received(String)
 
-        /// Only the sign from the app changes anything here.
+        /// Only the signs from the app change anything here.
         var method: String {
-            if case .keepAlive = self { return "POST" }
-            return "GET"
+            switch self {
+            case .keepAlive, .received: return "POST"
+            case .status, .transcript, .events: return "GET"
+            }
         }
 
         init?(_ segments: [String]) {
@@ -122,15 +141,19 @@ final class MobileLocalAPIRouter: MobileLocalAPIRouting {
                 self = .events(segments[1])
             } else if segments.count == 3, segments[0] == "sessions", segments[2] == "keepalive" {
                 self = .keepAlive(segments[1])
+            } else if segments.count == 3, segments[0] == "sessions", segments[2] == "received" {
+                self = .received(segments[1])
             } else {
                 return nil
             }
         }
     }
 
-    private func status(host: any MobileLocalAPIRouteHost, reader: MobileLocalAPI.Grant.ID) -> MobileLocalAPI.Response {
+    private func status(_ own: MobileLocalAPISessionLog, host: any MobileLocalAPIRouteHost,
+                        reader: MobileLocalAPI.Grant.ID) -> MobileLocalAPI.Response {
         let info = Bundle.main.infoDictionary
-        let active = host.activeSessionID.flatMap { host.sessions.log($0) }.flatMap { $0.state.isEnded ? nil : $0 }
+        // Another recording that runs by now is not this caller's business.
+        let active = own.id == host.activeSessionID && !own.state.isEnded ? own : nil
         return MobileLocalAPI.json(MobileLocalAPI.encode(StatusBody(api: MobileLocalAPI.apiVersion, platform: "ios",
             version: info?["CFBundleShortVersionString"] as? String ?? "",
             build: info?["CFBundleVersion"] as? String ?? "",
@@ -140,12 +163,9 @@ final class MobileLocalAPIRouter: MobileLocalAPIRouting {
             port: host.servingPort)))
     }
 
-    /// `current` names the recording in progress, or the latest one.
-    private func resolve(_ raw: String, host: any MobileLocalAPIRouteHost) -> MobileLocalAPISessionLog? {
-        if raw == "current" {
-            return host.activeSessionID.flatMap { host.sessions.log($0) } ?? host.sessions.logs.last
-        }
-        return UUID(uuidString: raw).flatMap { host.sessions.log($0) }
+    /// A key opens its own recording only, by its id or as `current`.
+    private func resolve(_ raw: String, own: MobileLocalAPISessionLog) -> MobileLocalAPISessionLog? {
+        raw == "current" || UUID(uuidString: raw) == own.id ? own : nil
     }
 
     private func transcript(_ log: MobileLocalAPISessionLog, request: MobileLocalAPI.Request,
