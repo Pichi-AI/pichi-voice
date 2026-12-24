@@ -83,6 +83,8 @@ nonisolated protocol MeetingNemotronDiarizerFactory: Sendable {
 nonisolated protocol MeetingParakeetASRSession: Sendable {
     /// Optional growing-prefix work may be suppressed without deferring the sealed window.
     func allowsIntermediatePCMObservations() async -> Bool
+    /// How soon, and how much of, a growing phrase is worth recognizing again right now.
+    func growingPhrasePolicy() async -> MeetingGrowingPhrasePolicy
     func transcribeWithTimings(
         _ samples: [Float]
     ) async throws -> (result: ASRTranscriptionResult, words: [ASRWordTiming])
@@ -90,6 +92,7 @@ nonisolated protocol MeetingParakeetASRSession: Sendable {
 
 extension MeetingParakeetASRSession {
     nonisolated func allowsIntermediatePCMObservations() async -> Bool { true }
+    nonisolated func growingPhrasePolicy() async -> MeetingGrowingPhrasePolicy { .wholePhrase }
 }
 
 nonisolated struct MeetingNemotronPhaseResult {

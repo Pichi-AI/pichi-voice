@@ -5,13 +5,12 @@
 //  Navigation state shared by the main app and settings sidebars.
 //
 
+import CoreGraphics
 import Foundation
 
-enum SidebarItem: Hashable {
+enum SidebarItem: Hashable, CaseIterable {
     case welcome
-    case voiceEngine
-    case aiEnhancements
-    case cleanupStyles
+    case models
     case fileTranscription
     case meetingTranscription
     case customDictionary
@@ -23,9 +22,14 @@ enum SidebarItem: Hashable {
     case rewriteMode
 
     static let prewarmedPages: [SidebarItem] = [
-        .voiceEngine, .aiEnhancements, .cleanupStyles, .fileTranscription, .meetingTranscription,
+        .fileTranscription, .meetingTranscription,
         .customDictionary, .stats, .history, .changelog, .commandMode,
     ]
+
+    /// Pages that already show today's words and time saved, so the toolbar doesn't repeat them.
+    var showsTodaySummary: Bool {
+        self == .welcome || self == .stats
+    }
 
     var title: String {
         self.title(profile: AppBrand.profile, language: AppLocalization.language)
@@ -35,9 +39,7 @@ enum SidebarItem: Hashable {
     func title(profile: BrandProfile, language: PichiInterfaceLanguage, bundle: Bundle = .main) -> String {
         switch self {
         case .welcome: AppLocalization.text("Dashboard", language: language, bundle: bundle)
-        case .voiceEngine: AppLocalization.text("Voice Engine", language: language, bundle: bundle)
-        case .aiEnhancements: AppLocalization.text("AI Settings", language: language, bundle: bundle)
-        case .cleanupStyles: AppLocalization.text("Cleanup Styles", language: language, bundle: bundle)
+        case .models: AppLocalization.text("Speech & AI", language: language, bundle: bundle)
         case .fileTranscription: AppLocalization.text("File Transcription", language: language, bundle: bundle)
         case .meetingTranscription: AppBrand.text("FluidMeet", profile: profile, language: language, bundle: bundle)
         case .customDictionary: AppLocalization.text("Custom Dictionary", language: language, bundle: bundle)
@@ -51,15 +53,15 @@ enum SidebarItem: Hashable {
     }
 }
 
-/// Read-only projection; changing chrome cannot navigate or alter a page's state.
-struct AppPagePresentation: Equatable {
-    let title: String
-    let showsPageActions: Bool
-
-    init(destination: SidebarItem?, settings: SettingsNavigationState) {
-        self.title = settings.selectedSection?.title ?? (destination ?? .welcome).title
-        self.showsPageActions = !settings.isPresented
-    }
+enum ModelsSection: Equatable {
+    case speechPicker
+    case cleanupPicker
+    case cleanupPreview(String)
+    case cleanupManagement
+    case overview
+    case cloudProviders
+    case cleanupStyles
+    case editMode
 }
 
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
@@ -71,6 +73,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case notifications
     case audio
     case overlay
+    case agents
     case dataAndDiagnostics
     case experimental
 
@@ -80,7 +83,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
 
     var title: String {
         switch self {
-        case .fluidMeet: return AppBrand.text("FluidMeet Settings")
+        case .fluidMeet: return AppBrand.text("FluidMeet")
         case .general: return AppLocalization.text("General")
         case .dictation: return AppLocalization.text("Dictation")
         case .dictationFormatting: return AppLocalization.text("Dictation Formatting")
@@ -88,6 +91,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .notifications: return AppLocalization.text("Notifications")
         case .audio: return AppLocalization.text("Audio")
         case .overlay: return AppLocalization.text("Overlay")
+        case .agents: return AppLocalization.text("AI Agents")
         case .dataAndDiagnostics: return AppLocalization.text("Data & Diagnostics")
         case .experimental: return AppLocalization.text("Experimental")
         }
@@ -103,6 +107,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .notifications: return "bell"
         case .audio: return "speaker.wave.2"
         case .overlay: return "rectangle.on.rectangle"
+        case .agents: return "point.3.connected.trianglepath.dotted"
         case .dataAndDiagnostics: return "wrench.and.screwdriver"
         case .experimental: return "flask"
         }
@@ -136,4 +141,9 @@ struct SettingsNavigationState: Equatable {
     mutating func leaveForApp() {
         self.selectedSection = nil
     }
+}
+
+/// Settings' own column inside the shared pop-up size (`FluidPopupLayout`).
+enum SettingsPopupLayout {
+    static let sidebarWidth: CGFloat = 220
 }

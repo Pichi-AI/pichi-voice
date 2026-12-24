@@ -107,10 +107,10 @@ struct MeetingAssignSpeakersSheet: View {
         VStack(spacing: 0) {
             self.header
 
-            Divider()
+            FluidHairline()
 
             ScrollViewReader { proxy in
-                FluidScrollView {
+                ScrollView {
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                         ForEach(self.speakers) { speaker in
                             self.row(for: speaker).id(speaker.id)
@@ -121,7 +121,12 @@ struct MeetingAssignSpeakersSheet: View {
                 .onAppear {
                     guard let focusedSpeakerID = self.focusedSpeakerID else { return }
                     proxy.scrollTo(focusedSpeakerID, anchor: .center)
-                    self.focusedField = focusedSpeakerID
+                }
+                .task {
+                    // The pop-up's content appears before its window can take focus.
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    self.focusedField = self.focusedSpeakerID
                 }
             }
 
@@ -130,37 +135,32 @@ struct MeetingAssignSpeakersSheet: View {
             }
 
             if let errorMessage {
-                Divider()
-                Label(errorMessage, systemImage: "exclamationmark.circle")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.warning)
+                FluidHairline()
+                FluidWarningLabel(errorMessage)
                     .padding(.horizontal, self.theme.metrics.spacing.xl)
                     .padding(.vertical, self.theme.metrics.spacing.sm)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            Divider()
+            FluidHairline()
 
             FluidGlassControlGroup {
                 HStack(spacing: self.theme.metrics.spacing.md) {
                     Button("Cancel", action: self.onCancel)
-                        .meetingGlassAction()
+                        .fluidAction()
                         .keyboardShortcut(.cancelAction)
                         .disabled(self.isSaving)
                     Spacer()
                     Button(self.isSaving ? AppLocalization.text("Saving…") : AppLocalization.text("Save changes")) { Task { await self.save() } }
-                        .meetingGlassAction(prominent: true)
+                        .fluidAction(.primary)
                         .keyboardShortcut(.defaultAction)
                         .disabled(self.isSaving)
                 }
             }
             .padding(self.theme.metrics.spacing.lg)
         }
-        .frame(minWidth: 480, idealWidth: 560, maxWidth: 560)
-        .frame(minHeight: 420, idealHeight: 560)
-        .background(self.theme.palette.windowBackground)
-        .appTheme(self.theme)
-        .tint(self.theme.palette.accent)
+        .frame(width: 560)
+        .frame(minHeight: 0, idealHeight: 560, maxHeight: .infinity)
         .alert(
             "Merge speakers?",
             isPresented: Binding(
@@ -183,17 +183,14 @@ struct MeetingAssignSpeakersSheet: View {
         HStack(alignment: .top, spacing: self.theme.metrics.spacing.md) {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
                 Text("Edit speakers")
-                    .font(self.theme.typography.title)
+                    .fluidText(.detailTitle)
                 Text("Rename voices or merge duplicate speakers. Changes apply when you save.")
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.secondaryText)
+                    .fluidText(.body)
+                    .foregroundStyle(self.theme.look.secondaryText)
             }
             Spacer()
-            Button("Close", systemImage: "xmark") { self.onCancel() }
-                .labelStyle(.iconOnly)
-                .meetingGlassAction(circular: true)
+            FluidCloseButton { self.onCancel() }
                 .disabled(self.isSaving)
-                .accessibilityLabel("Close")
         }
         .padding(.horizontal, self.theme.metrics.spacing.xl)
         .padding(.vertical, self.theme.metrics.spacing.lg)
@@ -221,7 +218,7 @@ struct MeetingAssignSpeakersSheet: View {
                         }
                     }
                 }
-                .meetingGlassAction()
+                .fluidAction()
                 .fixedSize()
                 .disabled(self.isSaving)
                 .accessibilityLabel("Choose a name for \(self.edits.label(of: speaker)) from the invite")
@@ -231,7 +228,7 @@ struct MeetingAssignSpeakersSheet: View {
 
     @ViewBuilder
     private func row(for speaker: MeetingSessionSpeaker) -> some View {
-        let tint = self.tints[speaker.id] ?? self.theme.palette.secondaryText
+        let tint = self.tints[speaker.id] ?? self.theme.look.secondaryText
         let targets = self.mergeTargets(for: speaker)
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             HStack(spacing: self.theme.metrics.spacing.sm) {
@@ -239,7 +236,7 @@ struct MeetingAssignSpeakersSheet: View {
                     .fill(tint)
                     .frame(width: 10, height: 10)
                 Text(self.edits.label(of: speaker))
-                    .font(self.theme.typography.captionSmall)
+                    .fluidText(.label)
                     .tracking(1.1)
                     .textCase(.uppercase)
                     .foregroundStyle(tint)
@@ -248,8 +245,8 @@ struct MeetingAssignSpeakersSheet: View {
             let quotes = self.quotesBySpeaker[speaker.id] ?? []
             if quotes.isEmpty {
                 Text("No transcript sample")
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.tertiaryText)
+                    .fluidText(.body)
+                    .foregroundStyle(self.theme.look.tertiaryText)
                     .padding(.leading, self.theme.metrics.spacing.md)
                     .overlay(alignment: .leading) {
                         Rectangle().fill(tint.opacity(0.35)).frame(width: 2)
@@ -259,8 +256,8 @@ struct MeetingAssignSpeakersSheet: View {
                     ForEach(quotes, id: \.self) { quote in
                         HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
                             Text(quote.text)
-                                .font(self.theme.typography.bodySmall)
-                                .foregroundStyle(self.theme.palette.secondaryText)
+                                .fluidText(.body)
+                                .foregroundStyle(self.theme.look.secondaryText)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             if let audioPlayback = self.audioPlayback {
                                 MeetingQuotePlayButton(
@@ -283,37 +280,13 @@ struct MeetingAssignSpeakersSheet: View {
             }
 
             HStack(spacing: self.theme.metrics.spacing.md) {
-                TextField(
-                    self.edits.label(of: speaker),
+                FluidTextField(
+                    userData: self.edits.label(of: speaker),
                     text: Binding(
                         get: { self.edits.shownName(of: speaker) },
                         set: { self.edits.setShownName($0, of: speaker) }
-                    ),
-                    prompt: Text(verbatim: "")
+                    )
                 )
-                // A native bezel chooses its own fill independently of the portable
-                // sheet palette. Keep the native editor, pairing its ink and opaque
-                // surface explicitly, including imported inverted palettes.
-                .textFieldStyle(.plain)
-                .font(self.theme.typography.body)
-                .foregroundStyle(self.theme.palette.primaryText)
-                .overlay(alignment: .leading) {
-                    if self.edits.shownName(of: speaker).isEmpty {
-                        Text(verbatim: self.edits.label(of: speaker))
-                            .foregroundStyle(self.theme.palette.secondaryText)
-                            .lineLimit(1)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .padding(self.theme.metrics.spacing.sm)
-                .background(self.theme.palette.elevatedCardBackground, in: RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm))
-                .overlay {
-                    RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm)
-                        .strokeBorder(self.focusedField == speaker.id ? self.theme.palette.accentText : self.theme.palette.cardBorder)
-                        .allowsHitTesting(false)
-                }
-                .controlSize(.large)
                 .accessibilityLabel("Name for \(self.edits.label(of: speaker))")
                 .focused(self.$focusedField, equals: speaker.id)
                 .disabled(self.isSaving || self.edits.merges[speaker.id] != nil)
@@ -328,7 +301,7 @@ struct MeetingAssignSpeakersSheet: View {
                             }
                         }
                     }
-                    .meetingGlassAction()
+                    .fluidAction()
                     .fixedSize()
                     .disabled(self.isSaving)
                     .accessibilityLabel(AppLocalization.format("Merge %@ with another speaker", self.speakerName(speaker.id)))
@@ -340,12 +313,12 @@ struct MeetingAssignSpeakersSheet: View {
             if let target = self.edits.merges[speaker.id] {
                 HStack(spacing: self.theme.metrics.spacing.md) {
                     Text(AppLocalization.format("Will merge into %@", self.speakerName(target)))
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.secondaryText)
+                        .fluidText(.label)
+                        .foregroundStyle(self.theme.look.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                     Button("Cancel merge") { self.edits.setMerge(source: speaker.id, into: nil) }
-                        .meetingGlassAction()
+                        .fluidAction()
                         .disabled(self.isSaving)
                 }
             } else if speaker.isLocalUser || targets.isEmpty {
@@ -353,8 +326,8 @@ struct MeetingAssignSpeakersSheet: View {
                     speaker.isLocalUser ? "Your microphone voice is kept separate" :
                         (speaker.trackKind == .microphone ? "No other microphone speakers" : "No other meeting-audio speakers")
                 ))
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.tertiaryText)
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.tertiaryText)
             }
         }
     }
@@ -433,7 +406,7 @@ private struct MeetingQuotePlayButton: View {
             }
             .frame(width: 16, height: 16)
         }
-        .meetingGlassAction(circular: true)
+        .fluidAction(size: .icon)
         .help(self.isSounding ? "Stop" : "Play this sample")
         .accessibilityLabel(self.isSounding ? "Stop sample from \(self.speakerName)" : "Play sample from \(self.speakerName)")
     }
@@ -446,10 +419,8 @@ private struct MeetingSamplePlaybackError: View {
 
     var body: some View {
         if let errorMessage = self.playback.errorMessage {
-            Divider()
-            Label(AppLocalization.text(errorMessage), systemImage: "exclamationmark.triangle")
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.warning)
+            FluidHairline()
+            FluidWarningLabel(errorMessage)
                 .padding(.horizontal, self.theme.metrics.spacing.xl)
                 .padding(.vertical, self.theme.metrics.spacing.sm)
                 .frame(maxWidth: .infinity, alignment: .leading)

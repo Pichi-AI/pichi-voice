@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor private final class SettingsViewportTestState: ObservableObject {
     @Published var scheme = ColorScheme.light
     @Published var themeOverride: AppTheme?
+    @Published var search: (target: SettingsSearchTarget?, request: Int) = (nil, 0)
     var theme: AppTheme { self.themeOverride ?? AppTheme.adaptive(accent: .purple, colorScheme: self.scheme) }
 }
 
@@ -26,32 +27,32 @@ private struct SettingsViewportRoot: View {
     let coordinator: SettingsSearchScrollCoordinator
 
     var body: some View {
-        // ContentView.appBody: a fixed-width sidebar column and the detail in its inset content
-        // panel, over one chrome surface. SettingsView puts its page in one FluidScrollView.
+        // ContentView.settingsPopup: a fixed-width sidebar column, a hairline, and the page under its title row.
+        // SettingsView puts the page in one scroll view.
         HStack(spacing: 0) {
             Text("Sidebar")
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .frame(width: MainSidebarLayout.expandedWidth)
+                .frame(width: SettingsPopupLayout.sidebarWidth)
+            FluidHairline(axis: .vertical)
+            VStack(spacing: 0) {
+                Text("General")
+                    .frame(maxWidth: .infinity)
+                    .frame(height: RealSettingsWindow.titleHeight)
+                SettingsPersistentScrollView(
+                    theme: self.state.theme,
+                    colorScheme: self.state.theme.palette.nativeColorScheme(fallback: self.state.scheme),
+                    searchScrollCoordinator: self.coordinator,
+                    searchScrollTarget: self.state.search.target,
+                    searchScrollRequest: self.state.search.request
+                ) {
+                    RealContent()
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
-            FluidScrollView {
-                RealContent()
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .mainWindowContentPanel()
         }
-        .background {
-            self.state.theme.palette.sidebarBackground
-                .ignoresSafeArea()
-        }
+        .background(self.state.theme.look.sheet)
         .appTheme(self.state.theme)
-        .fluidViewport()
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button("Theme", systemImage: "sun.max") {}
-                Button("Report", systemImage: "ladybug") {}
-            }
-        }
-        .toolbar(removing: .sidebarToggle)
     }
 }
 
@@ -63,26 +64,35 @@ private struct SettingsViewportRoot: View {
         }
     }
 
-    /// What AdaptiveAppTheme does to the window: no override while the system appearance
-    /// already matches the palette, otherwise the palette's native appearance.
-    @MainActor static func ownWindowAppearance(_ window: NSWindow, theme: AppTheme, logical: ColorScheme, system: ColorScheme) {
-        let native = theme.palette.nativeColorScheme(fallback: theme.variant ?? logical)
-        window.appearance = native == system ? nil : BrandAppearanceController.nativeAppearance(for: native)
+    /// The Settings window copies the appearance of the main window, which follows the palette's surfaces.
+    @MainActor static func follow(_ theme: AppTheme, logical: ColorScheme, in window: NSWindow) {
+        window.appearance = BrandAppearanceController.nativeAppearance(for: theme.palette.nativeColorScheme(fallback: theme.variant ?? logical))
     }
 
-    /// The legacy style paints the track at rest, as for anyone who shows scroll bars
-    /// always. Overlay scrollers draw nothing until they scroll.
-    @MainActor static func showLegacyScroller(_ scroll: NSScrollView) {
-        scroll.scrollerStyle = .legacy
-        scroll.autohidesScrollers = false
-        scroll.verticalScroller?.isHidden = false
-        scroll.verticalScroller?.alphaValue = 1
+    /// A window like the pop-up's: borderless, sized by the shared layout, never measured by its content.
+    @MainActor static func makeWindow(_ root: SettingsViewportRoot, pageSize: CGSize) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: self.popupSize(pageSize)), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: root)
+        host.sizingOptions = []
+        window.contentView = host
+        return window
     }
 
-    // AppKit paints the attached production scroller's track in the scroller's own effective
-    // appearance. SwiftUI's scroller is overlay compatible and draws through layers that
-    // cacheDisplay does not capture offscreen, so AppKit's knob slot drawing is asked directly.
-    // No visible/key window or custom drawing substitutes for AppKit painting.
+    static func popupSize(_ pageSize: CGSize) -> CGSize {
+        let layout = FluidPopupLayout(windowContentSize: pageSize)
+        return CGSize(width: layout.width, height: layout.height)
+    }
+
+    @MainActor static func pageScrollView(_ window: NSWindow) -> NSScrollView {
+        func find(_ view: NSView) -> NSScrollView? {
+            (view as? NSScrollView) ?? view.subviews.lazy.compactMap { find($0) }.first
+        }
+        return find(window.contentView!)!
+    }
+
+    // AppKit paints the attached scroller's track in the scroller's own effective appearance. Its knob slot
+    // drawing is asked directly, so no visible or key window and no custom drawing stands in for it.
     @MainActor static func track(_ scroller: NSScroller, phase: String, background: Color) throws -> [String: Any] {
         guard let image = scroller.bitmapImageRepForCachingDisplay(in: scroller.bounds),
               let context = NSGraphicsContext(bitmapImageRep: image)
@@ -138,37 +148,33 @@ private struct SettingsViewportRoot: View {
 
     @MainActor static func main() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
-            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
-            backing: .buffered, defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.titlebarAppearsTransparent = true
-        window.toolbarStyle = .unified
-        defer { window.close() }
+        let bigPage = CGSize(width: 1400, height: 1000), smallPage = CGSize(width: 900, height: 560)
         let state = SettingsViewportTestState()
         let coordinator = SettingsSearchScrollCoordinator()
-        window.contentView = NSHostingView(rootView: SettingsViewportRoot(state: state, coordinator: coordinator))
+        let window = self.makeWindow(SettingsViewportRoot(state: state, coordinator: coordinator), pageSize: bigPage)
+        defer { window.close() }
         self.settle(window)
         let header = Probe.markers["header"]!
         let lower = Probe.markers["row2"]!
-        // The search coordinator scrolls the anchor's enclosing scroll view; measure the same one.
-        let scroll = header.enclosingScrollView!
+        let scroll = self.pageScrollView(window)
         let document = scroll.documentView!
         var states = [[String: Any]]()
         var failures = [String]()
         func record(_ phase: String, target: NSView = header) {
             let targetRect = target.convert(target.bounds, to: nil)
             let clearance = window.contentLayoutRect.maxY - targetRect.maxY
-            // The header sits at the panel margin plus page padding. A search match sits 16
-            // points below the top of the scroll view, which starts at the panel margin.
-            let expected = target === header ? MainWindowChrome.margin + FluidPageLayout.inset : MainWindowChrome.margin + 16
+            // The page starts under the title row. The first group sits one page inset lower, a search match 16 points.
+            let expected = RealSettingsWindow.titleHeight + (target === header ? FluidPageLayout.inset : 16)
             if abs(clearance - expected) > 1 { failures.append("\(phase): clearance \(clearance), expected \(expected)") }
             if Probe.markers["header"] !== header || Probe.markers["row2"] !== lower || scroll.documentView !== document {
                 failures.append("\(phase): hosting or anchor identity changed")
             }
             if window.isVisible || window.isKeyWindow { failures.append("\(phase): window became visible or key") }
+            // The page has the width left beside the sidebar and the scroll bar, and its groups fill the page width.
+            let page = window.frame.width - SettingsPopupLayout.sidebarWidth - 1 - SettingsPersistentScroller.gutterWidth
+            if abs(document.frame.width - page) > 1 { failures.append("\(phase): page width \(document.frame.width), expected \(page)") }
+            let group = min(page, FluidPageLayout.Width.form.maximum) - FluidPageLayout.inset * 2
+            if abs(target.frame.width - group) > 1 { failures.append("\(phase): group width \(target.frame.width), expected \(group)") }
             states.append([
                 "phase": phase, "clearance": clearance, "documentWidth": document.frame.width,
                 "documentHeight": document.frame.height, "clipWidth": scroll.contentView.bounds.width,
@@ -177,18 +183,18 @@ private struct SettingsViewportRoot: View {
             ])
         }
         record("initial")
-        window.setContentSize(NSSize(width: 850, height: 520))
+        window.setContentSize(self.popupSize(smallPage))
         self.settle(window)
         record("narrower")
         state.scheme = .dark
         self.settle(window)
         record("content-update")
         coordinator.register(lower, for: .lower)
-        coordinator.requestScroll(to: .lower, requestID: 1)
+        state.search = (.lower, 1)
         self.settle(window)
         record("search", target: lower)
-        coordinator.requestScroll(to: nil, requestID: 2)
-        window.setContentSize(NSSize(width: 1000, height: 700))
+        state.search = (nil, 2)
+        window.setContentSize(self.popupSize(bigPage))
         self.settle(window)
         scroll.contentView.scroll(to: NSPoint(x: 0, y: -scroll.contentInsets.top))
         scroll.reflectScrolledClipView(scroll.contentView)
@@ -196,11 +202,7 @@ private struct SettingsViewportRoot: View {
         record("wider-return-to-top")
         let application = NSApplication.shared
         let originalApplicationAppearance = application.appearance
-        let originalWindowAppearance = window.appearance
-        defer {
-            application.appearance = originalApplicationAppearance
-            window.appearance = originalWindowAppearance
-        }
+        defer { application.appearance = originalApplicationAppearance }
         let scroller = scroll.verticalScroller!
         let clip = scroll.contentView
         var appearanceStates = [[String: Any]]()
@@ -219,8 +221,8 @@ private struct SettingsViewportRoot: View {
         ).encoded())
         let invertedLight = AppTheme.adaptive(accent: Color(hex: "#949494")!, colorScheme: .light, package: package)
         let invertedDark = AppTheme.adaptive(accent: Color(hex: "#949494")!, colorScheme: .dark, package: package)
-        // The scroll view takes no appearance of its own. The window owns it as the app does,
-        // so each case names the system appearance and the palette the window follows.
+        // The scroll view takes no appearance of its own, the window owns it. Each case names the system appearance
+        // and the palette the window follows.
         let appearanceCases: [(String, ColorScheme, ColorScheme, AppTheme)] = [
             ("app-light-theme-dark", .light, .dark, darkTheme),
             ("app-dark-theme-light", .dark, .light, lightTheme),
@@ -229,13 +231,20 @@ private struct SettingsViewportRoot: View {
             ("inverted-logical-light", .light, .light, invertedLight),
             ("inverted-logical-dark", .dark, .dark, invertedDark),
         ]
-        self.showLegacyScroller(scroll)
-        coordinator.requestScroll(to: .lower, requestID: 3)
+        // The page always shows its scroll bar, also for people whose Mac hides scroll bars.
+        if !(scroller is SettingsPersistentScroller) || scroll.scrollerStyle != .legacy || scroll.autohidesScrollers || scroller.isHidden {
+            failures.append("The page must keep a scroll bar that is always visible")
+        }
+        // Scrolled away from the top, with no search that would hold the position.
+        state.search = (.lower, 3)
         self.settle(window)
+        state.search = (nil, 4)
+        self.settle(window)
+        if clip.bounds.origin.y < 50 { failures.append("The page did not scroll to the search match") }
         for (phase, appScheme, logicalScheme, theme) in appearanceCases {
             let previousPosition = clip.bounds.origin
             application.appearance = NSAppearance(named: appScheme == .dark ? .darkAqua : .aqua)
-            self.ownWindowAppearance(window, theme: theme, logical: logicalScheme, system: appScheme)
+            self.follow(theme, logical: logicalScheme, in: window)
             let windowScheme: ColorScheme = window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
             state.scheme = logicalScheme
             state.themeOverride = theme
@@ -286,19 +295,12 @@ private struct SettingsViewportRoot: View {
             let initialState = SettingsViewportTestState()
             initialState.scheme = scheme
             initialState.themeOverride = theme
-            let initialWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
-                styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-            initialWindow.isReleasedWhenClosed = false
+            application.appearance = NSAppearance(named: scheme == .dark ? .aqua : .darkAqua)
+            let initialWindow = self.makeWindow(SettingsViewportRoot(state: initialState, coordinator: SettingsSearchScrollCoordinator()), pageSize: bigPage)
             defer { initialWindow.close() }
-            let opposite = NSAppearance(named: scheme == .dark ? .aqua : .darkAqua)!
-            application.appearance = opposite
-            self.ownWindowAppearance(initialWindow, theme: theme, logical: scheme, system: scheme == .dark ? .light : .dark)
-            Probe.markers["header"] = nil
-            initialWindow.contentView = NSHostingView(rootView: SettingsViewportRoot(state: initialState, coordinator: SettingsSearchScrollCoordinator()))
+            self.follow(theme, logical: scheme, in: initialWindow)
             self.settle(initialWindow)
-            let initialScroll = Probe.markers["header"]!.enclosingScrollView!
-            self.showLegacyScroller(initialScroll)
-            self.settle(initialWindow)
+            let initialScroll = self.pageScrollView(initialWindow)
             let expectedName = scheme == .dark ? NSAppearance.Name.darkAqua : .aqua
             var sample = try self.track(initialScroll.verticalScroller!, phase: phase, background: theme.palette.contentBackground)
             sample["phase"] = phase

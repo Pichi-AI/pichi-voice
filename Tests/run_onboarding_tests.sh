@@ -12,10 +12,6 @@ run_case() {
     xcrun swiftc -O -parse-as-library "$@" "Tests/$task_case_name.swift" -o "$task_test_dir/$task_case_name"
     "$task_test_dir/$task_case_name"
 }
-run_case OnboardingAISetupControllerTests Sources/Fluid/Services/OnboardingAISetupController.swift
-run_case OnboardingPolishPracticeTests Sources/Fluid/Services/OnboardingPolishPractice.swift
-run_case OnboardingDictationOutputPolicyTests Sources/Fluid/Services/OnboardingDictationOutputPolicy.swift
-run_case PrivateAIHardwareRecommendationTests Sources/Fluid/Services/PrivateAIHardwareRecommendation.swift
 run_case DesktopOnboardingNavigationTests Sources/Fluid/UI/DesktopOnboardingNavigation.swift
 python3 -S - "$task_test_dir/OnboardingOwnerVoiceRestorationTests.swift" <<'PY'
 from pathlib import Path
@@ -94,7 +90,7 @@ xcrun swiftc -parse-as-library -swift-version 6 -default-isolation MainActor \
     Sources/Fluid/Services/CloudPublication/PichiPublicationRetryPolicy.swift \
     Sources/Fluid/Services/CloudPublication/PichiCloudPublicationActionPolicy.swift \
     Sources/Fluid/UI/DesktopCloudPublicationPresentation.swift Sources/Fluid/UI/DesktopCloudPublicationCopy.swift \
-    Sources/Fluid/UI/DesktopCloudPublicationView.swift Tests/DesktopCloudPublicationUITests.swift \
+    Sources/Fluid/UI/DesktopCloudPublicationView.swift Sources/Fluid/Theme/Components/PichiFittedSheet.swift Tests/DesktopCloudPublicationUITests.swift \
     -o "$task_test_dir/DesktopCloudPublicationUITests"
 "$task_test_dir/DesktopCloudPublicationUITests"
 python3 -S - "$task_test_dir/CloudCopy.bundle" <<'PY'

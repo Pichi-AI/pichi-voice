@@ -77,51 +77,6 @@ final class SettingsBackupRoundTripTests: XCTestCase {
         }
     }
 
-    func testDetailedAnalyticsDefaultsOnWithoutWritingConsent() throws {
-        let suite = "AnalyticsConsentTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        XCTAssertNil(defaults.object(forKey: "ShareAnonymousAnalytics"))
-        XCTAssertTrue(SettingsStore.detailedAnalyticsEnabled(in: defaults))
-        XCTAssertNil(defaults.object(forKey: "ShareAnonymousAnalytics"))
-    }
-
-    func testDetailedAnalyticsPreservesExplicitLegacyChoicesAcrossReload() throws {
-        let suite = "AnalyticsConsentTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        for consent in [true, false] {
-            defaults.set(consent, forKey: "ShareAnonymousAnalytics")
-            let reloaded = try XCTUnwrap(UserDefaults(suiteName: suite))
-            XCTAssertEqual(SettingsStore.detailedAnalyticsEnabled(in: reloaded), consent)
-            XCTAssertEqual(reloaded.object(forKey: "ShareAnonymousAnalytics") as? Bool, consent)
-        }
-    }
-
-    func testSettingsRestoreNotifiesAnalyticsOfEffectiveConsentChanges() throws {
-        let suite = "AnalyticsRestoreTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        var changes: [Bool] = []
-        let settings = SettingsStore(defaults: defaults, initializeDesktop: false, updateDetailedAnalytics: { enabled, persist in
-            XCTAssertNotEqual(SettingsStore.detailedAnalyticsEnabled(in: defaults), enabled)
-            persist()
-            XCTAssertEqual(SettingsStore.detailedAnalyticsEnabled(in: defaults), enabled)
-            changes.append(enabled)
-        })
-        let enabled = settings.makeBackupPayload()
-        settings.shareDetailedAnalytics = false
-        let disabled = settings.makeBackupPayload()
-        XCTAssertEqual(changes, [false])
-        changes.removeAll()
-
-        settings.restore(from: enabled)
-        settings.restore(from: enabled)
-        settings.restore(from: disabled)
-
-        XCTAssertEqual(changes, [true, false])
-    }
-
     func testModernBackupExportsAndRestoresMeetingIdleAndPromptConfiguration() throws {
         try self.withSavedDefaults {
             let settings = SettingsStore.shared

@@ -4,7 +4,9 @@ import SwiftUI
 struct HistoryTextComparisonView: View {
     @Environment(\.theme) private var theme
     let entry: TranscriptionHistoryEntry
-    let copy: (String) -> Void
+    let copy: (String) -> Bool
+    /// The recording behind either text, nil when there is none.
+    var sound: (String) -> TranscriptSound? = { _ in nil }
     var historyStore: TranscriptionHistoryStore? = nil
     var rejectionService: DictionaryRejectionService? = nil
     @State private var showChanges = true
@@ -60,18 +62,21 @@ struct HistoryTextComparisonView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
             if self.hasComparisonSource {
-                HStack {
+                HStack(spacing: self.theme.metrics.spacing.sm) {
                     if self.showChanges, let message = self.comparisonMessage {
-                        Text(AppLocalization.text(message)).foregroundStyle(self.theme.palette.secondaryText)
+                        Text(AppLocalization.text(message))
                             .lineLimit(1).help(AppLocalization.text(message))
                     }
                     Spacer()
-                    Toggle("Show changes", isOn: self.$showChanges).fluidSwitch()
-                        .fixedSize()
+                    Text("Show changes")
+                        .accessibilityHidden(true)
+                    Toggle("Show changes", isOn: self.$showChanges)
+                        .fluidSettingsSwitch()
                 }
-                .font(self.theme.typography.caption)
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
                 .frame(minHeight: 24)
             }
             self.section(title: "Final text", content: self.entry.clipboardText ?? "", isOriginal: false)
@@ -123,19 +128,25 @@ struct HistoryTextComparisonView: View {
     }
 
     private func section(title: String, content: String, isOriginal: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            self.sectionHeader(title: title, content: content, isOriginal: isOriginal)
-            self.transcript(content: content, isOriginal: isOriginal)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if isOriginal {
-                self.dictionaryReplacementActions
-                self.inlineStatus
-                self.savedAudioActions
+        VStack(alignment: .leading, spacing: 0) {
+            FluidGroupHeader(title: title) {
+                self.enhancementBadge(isOriginal: isOriginal)
+                FluidCopyButton(help: isOriginal ? "Copy raw text" : "Copy final text", quiet: true) { self.copy(content) }
+            }
+            FluidSettingsGroup {
+                FluidSettingsBlock {
+                    VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+                        self.transcript(content: content, isOriginal: isOriginal)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if isOriginal {
+                            self.dictionaryReplacementActions
+                            self.inlineStatus
+                            self.savedAudioActions
+                        }
+                    }
+                }
             }
         }
-        .padding(20)
-        .background { RoundedRectangle(cornerRadius: 16).fill(self.theme.palette.cardBackground) }
-        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(self.theme.palette.cardBorder.opacity(0.5)) }
     }
 
     @ViewBuilder private var dictionaryReplacementActions: some View {
@@ -153,7 +164,7 @@ struct HistoryTextComparisonView: View {
                         }
                         Spacer(minLength: 8)
                         Button("Use model version") { self.restoreDictionaryReplacement(hit) }
-                            .buttonStyle(.borderless)
+                            .fluidAction(quiet: true)
                             .accessibilityIdentifier("history.dictionary.restore.\(hit.id.uuidString)")
                     }
                 }
@@ -182,37 +193,15 @@ struct HistoryTextComparisonView: View {
         }
     }
 
-    private func sectionHeader(title: String, content: String, isOriginal: Bool) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                self.sectionTitle(title)
-                self.enhancementBadge(isOriginal: isOriginal)
-                Spacer(minLength: 8)
-                self.copyButton(content, isOriginal: isOriginal)
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    self.sectionTitle(title)
-                    Spacer(minLength: 8)
-                    self.copyButton(content, isOriginal: isOriginal)
-                }
-                self.enhancementBadge(isOriginal: isOriginal)
-            }
-        }
-    }
-
     private func transcript(content: String, isOriginal: Bool) -> DictionarySelectableTranscript {
         var view = DictionarySelectableTranscript(text: self.attributedText(content, isOriginal: isOriginal)) { range in
             self.correctionSelection = DictionaryHistoryWordSelection(
                 entryID: self.entry.id, sourceText: content, range: range, isOriginal: isOriginal)
-        }
+        }.themed(self.theme)
         view.inlineEditingEnabled = isOriginal
         view.fragmentRanges = isOriginal ? self.entry.sourceFragments.map(\.range) : []
         view.interactionIdentity = "\(self.entry.id):\(self.interactionEpoch)"
-        view.accentColor = NSColor(self.theme.palette.accent)
-        view.editorBackgroundColor = NSColor(self.theme.palette.cardBackground)
-        view.editorTextColor = NSColor(self.theme.palette.primaryText)
+        view.sound = self.sound(content)
         view.onEndEdit = { self.activeInlineCorrection = nil }
         if isOriginal {
             view.onBeginEdit = { range in self.beginInlineCorrection(range: range, source: content) }
@@ -224,18 +213,9 @@ struct HistoryTextComparisonView: View {
 
     @ViewBuilder private var inlineStatus: some View {
         if let error = self.inlineError {
-            Text(AppLocalization.text(error)).font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
+            TranscriptCorrectionStatusLine(error: AppLocalization.text(error)) {}
         } else if self.savedInlineCorrection?.entryID == self.entry.id {
-            HStack(spacing: 8) {
-                Label(AppLocalization.text(self.isPreparingPronunciation ? "Preparing pronunciation sample…" : "Correction saved"), systemImage: "checkmark.circle")
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                Spacer(minLength: 8)
-                Button("Record pronunciation", action: self.openSavedInlinePronunciation)
-                    .buttonStyle(.borderless)
-                    .disabled(self.isPreparingPronunciation)
-            }
-            .font(self.theme.typography.caption)
+            TranscriptCorrectionStatusLine(error: nil, isPreparing: self.isPreparingPronunciation, record: self.openSavedInlinePronunciation)
         }
     }
 
@@ -254,13 +234,13 @@ struct HistoryTextComparisonView: View {
                 Spacer(minLength: 8)
                 if indices.count == 1, let index = indices.first {
                     Button("Use original audio") { self.learnSavedAudio(fragmentIndex: index) }
-                        .buttonStyle(.borderless)
+                        .fluidAction(quiet: true)
                 } else {
                     Menu("Use original audio") {
                         ForEach(indices, id: \.self) { index in
                             Button(String(index + 1) + ". " + self.entry.sourceFragments[index].text) { self.learnSavedAudio(fragmentIndex: index) }
                         }
-                    }.menuStyle(.borderlessButton).fixedSize()
+                    }.fluidActionMenu()
                 }
             }.font(self.theme.typography.caption)
         }
@@ -272,29 +252,11 @@ struct HistoryTextComparisonView: View {
         self.savedAudioStatus = queued > 0 ? "Pronunciation sample queued" : "Pronunciation sample unavailable"
     }
 
-    private func sectionTitle(_ title: String) -> some View {
-        Text(AppLocalization.text(title)).font(self.theme.typography.bodyStrong)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
     @ViewBuilder
     private func enhancementBadge(isOriginal: Bool) -> some View {
         if isOriginal ? self.entry.correctedRawText != nil : (self.entry.wasAIProcessed || self.entry.originalProcessedText != nil) {
-            Text(AppLocalization.text((isOriginal || self.entry.originalProcessedText != nil) ? "Edited by you" : "AI enhanced")).font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.accentText)
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(self.theme.palette.elevatedCardBackground, in: Capsule())
-                .overlay(Capsule().stroke(self.theme.palette.accent.opacity(0.1), lineWidth: 1))
-                .fixedSize(horizontal: false, vertical: true)
+            FluidChip(text: (isOriginal || self.entry.originalProcessedText != nil) ? "Edited by you" : "AI enhanced")
         }
-    }
-
-    private func copyButton(_ content: String, isOriginal: Bool) -> some View {
-        Button { self.copy(content) } label: { Image(systemName: "doc.on.doc") }
-            .buttonStyle(.plain).foregroundStyle(self.theme.palette.secondaryText)
-            .help(AppLocalization.text(isOriginal ? "Copy raw text" : "Copy final text"))
-            .accessibilityLabel(AppLocalization.text(isOriginal ? "Copy raw text" : "Copy final text"))
-            .fixedSize()
     }
 
     private func attributedText(_ content: String, isOriginal: Bool) -> NSAttributedString {
@@ -302,7 +264,7 @@ struct HistoryTextComparisonView: View {
         paragraph.lineSpacing = 5
         let attributes: [NSAttributedString.Key: Any] = [
             .font: self.theme.typography.nativeBodyFont,
-            .foregroundColor: NSColor(isOriginal ? self.theme.palette.secondaryText : self.theme.palette.primaryText),
+            .foregroundColor: NSColor(isOriginal ? self.theme.look.secondaryText : self.theme.look.text),
             .paragraphStyle: paragraph,
         ]
         if isOriginal {
@@ -345,7 +307,7 @@ struct HistoryTextComparisonView: View {
         for run in isOriginal ? comparison.original : comparison.final {
             var runAttributes = attributes
             if run.changed {
-                runAttributes[.foregroundColor] = NSColor(self.theme.palette.readableText(.green))
+                runAttributes[.foregroundColor] = NSColor(self.theme.look.added)
                 runAttributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
             }
             result.append(NSAttributedString(string: run.text, attributes: runAttributes))
@@ -402,22 +364,11 @@ struct HistoryTextComparisonView: View {
         let protected = history.entries.first(where: { $0.id == self.entry.id })?.currentDictionaryReplacements.map(\.range) ?? []
         guard let context = self.activeInlineCorrection,
               context.entryID == self.entry.id, context.edit.range == range,
-              let singleEditText = context.edit.replacing(with: replacement),
-              let plan = DictionaryCorrectionReplacementPlan(sourceText: context.edit.sourceText, range: range, replacement: replacement, protectedRanges: protected)
+              let correction = DictionaryInlineCorrection(edit: context.edit, replacement: replacement,
+                                                          canonicalTerms: context.canonicalTerms, protectedRanges: protected)
         else { return false }
-        // Detect only the explicit edit. Propagated repetitions are not separate
-        // user edits and must not turn one correction into an ambiguous diff.
-        let detected = AutomaticDictionaryCorrectionDetector.candidate(
-            before: context.edit.sourceText, after: singleEditText,
-            insertedRange: NSRange(location: 0, length: (context.edit.sourceText as NSString).length),
-            knownCanonicalTerms: context.canonicalTerms
-        )
-        let explicit = self.explicitInlineCandidate(context: context, replacement: replacement)
-        let selectedPhrase = DictionaryInlineTextEdit.wordRanges(in: context.edit.heardText).count > 1 ||
-            DictionaryInlineTextEdit.wordRanges(in: replacement).count > 1
-        let proposed = selectedPhrase ? explicit : (detected ?? explicit)
-        let candidate = AutomaticDictionaryCorrectionDetector.confirmedCandidate(proposed, in: plan) ??
-            AutomaticDictionaryCorrectionDetector.confirmedCandidate(explicit, in: plan)
+        let plan = correction.plan
+        let candidate = correction.candidate
         let rejected = history.entries.first(where: { $0.id == context.entryID })?.rejectedDictionaryReplacement(at: range, replacement: replacement)
         guard history.applyWordCorrection(
             entryID: context.entryID, expectedText: context.edit.sourceText,
@@ -456,16 +407,6 @@ struct HistoryTextComparisonView: View {
         return true
     }
 
-    private func explicitInlineCandidate(context: InlineCorrection, replacement: String) -> AutomaticDictionaryCorrectionCandidate? {
-        guard let heard = DictionaryCorrectionEditPolicy.acousticSpelling(context.edit.heardText),
-              DictionaryCorrectionEditPolicy.isTerm(replacement),
-              replacement != context.edit.heardText || DictionaryInlineTextEdit.wordRanges(in: replacement).count > 1 else { return nil }
-        return AutomaticDictionaryCorrectionCandidate(
-            heardText: heard, correctedText: replacement,
-            sourceUTF16Range: context.edit.range
-        )
-    }
-
     /// Confirming a previously corrected group can teach its retained audio
     /// without rewriting the history entry or inventing another text edit.
     private func confirmInlinePronunciation(range: NSRange) {
@@ -475,7 +416,7 @@ struct HistoryTextComparisonView: View {
               current.sourceTranscriptText == context.edit.sourceText,
               current.sourceFragments.contains(where: { $0.range == range }),
               let selection = DictionaryHistoryWordSelection(entryID: context.entryID, sourceText: context.edit.sourceText, range: range, isOriginal: true),
-              let candidate = self.explicitInlineCandidate(context: context, replacement: context.edit.heardText) else { return }
+              let candidate = DictionaryInlineCorrection.explicitCandidate(for: context.edit, replacement: context.edit.heardText) else { return }
         HistoryDictionaryAudioLearningService.shared.enqueueInline(candidate: candidate, selection: selection, expectedText: current.sourceTranscriptText)
     }
 
@@ -533,22 +474,20 @@ private struct HistoryDictionaryCorrectionSheet: View {
             Text("Correct word in dictionary").font(self.theme.typography.sectionTitle)
             Text(self.selection.heardText).font(self.theme.typography.body)
                 .foregroundStyle(self.theme.palette.secondaryText)
-            TextField("Correct spelling", text: self.$corrected)
-                .textFieldStyle(.roundedBorder).font(self.theme.typography.body)
+            FluidTextField("Correct spelling", text: self.$corrected)
                 .focused(self.$spellingFocused)
                 .onSubmit(self.continueToDictionary)
             Text("Record pronunciation examples in the dictionary. The history text stays unchanged.")
                 .font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             if let error = self.error {
-                Text(AppLocalization.text(error)).font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
+                FluidWarningLabel(error)
             }
             HStack {
                 Spacer()
-                Button("Cancel") { self.dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { self.dismiss() }.keyboardShortcut(.cancelAction).fluidAction()
                 Button("Continue in dictionary", action: self.continueToDictionary)
-                    .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction).fluidAction(.primary)
                     .disabled(!DictionaryCorrectionEditPolicy.isTerm(self.spelling) || self.spelling == self.selection.heardText)
             }
         }

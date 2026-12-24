@@ -158,15 +158,56 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         }
     }
 
-    func testCorrectionReleaseCardsExplainThemselvesWithoutButtons() throws {
-        let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v0.7.1", withExtension: "md"))
-        let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
-                                                             displayVersion: "0.7.1", tag: "v0.7.1"))
+    /// Fixed bugs are one line and never a card: "New features in detail, bugs in one line" in docs/development/release-notes.md.
+    func testAReleaseOfCorrectionsKeepsTheCardsOfTheMainRecentFeatures() throws {
+        let releases = try ["0.7.0", "0.7.1"].map { version -> ReleaseHighlightsContent in
+            let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v\(version)", withExtension: "md"))
+            return try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
+                                                          displayVersion: version, tag: "v\(version)"))
+        }
         for language in ["en", "ru"] {
-            let cards = release.features(for: Locale(identifier: language))
-            XCTAssertEqual(cards.map(\.preview), [.closedWindow, .correctedText])
-            XCTAssertEqual(cards.map(\.destination), [nil, nil], "Neither correction has a place of its own in the app")
+            let locale = Locale(identifier: language)
+            let features = releases[0].features(for: locale)
+            let cards = releases[1].features(for: locale)
+            XCTAssertEqual(cards.map(\.preview), [.meetingSearch, .meetingNotes, .calendarNames])
+            XCTAssertEqual(cards.map(\.destination), features.map(\.destination))
+            XCTAssertEqual(cards.map(\.title), features.map(\.title))
+            XCTAssertEqual(cards.map(\.detail), features.map(\.detail))
+            XCTAssertNotNil(releases[1].subtitle(for: locale), "The introduction says that bugs were fixed")
+            XCTAssertEqual(releases[1].notes(for: locale).filter { $0.kind == .bullet }.count, 3)
+        }
+    }
+
+    func testWordAndAgentCardsKeepTheirPlacesInBothLanguages() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v0.8.0", withExtension: "md"))
+        let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
+                                                             displayVersion: "0.8.0", tag: "v0.8.0"))
+        for language in ["en", "ru"] {
+            let locale = Locale(identifier: language)
+            let cards = release.features(for: locale)
+            XCTAssertEqual(cards.map(\.preview), [.wordPlayback, .savedCorrection, .agentAccess])
+            XCTAssertEqual(cards.map(\.destination), [.meetings, .dictionary, .agents])
+            XCTAssertTrue(String(cards[2].title.characters).localizedCaseInsensitiveContains(AppLocalization.text("AI Agents", locale: locale)),
+                          "\(language): the card names the page as the app does")
             XCTAssertFalse(cards.contains { $0.title.characters.isEmpty || $0.detail.characters.isEmpty })
+            // The picture marks the word that plays, so the sentence must hold it in this language too.
+            XCTAssertTrue(AppLocalization.text("I’ll share the numbers first.", locale: locale).contains(AppLocalization.text("numbers", locale: locale)), language)
+        }
+    }
+
+    func testNewLookLeadsTheCardsInBothLanguages() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v0.9.0", withExtension: "md"))
+        let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
+                                                             displayVersion: "0.9.0", tag: "v0.9.0"))
+        for language in ["en", "ru"] {
+            let locale = Locale(identifier: language)
+            let cards = release.features(for: locale)
+            XCTAssertEqual(cards.map(\.preview), [.newLook, .wordPlayback, .agentAccess])
+            XCTAssertEqual(cards.map(\.destination), [nil, .meetings, .agents], "The new look is on every page, so its card opens nothing")
+            XCTAssertFalse(cards.contains { $0.title.characters.isEmpty || $0.detail.characters.isEmpty })
+            let bullets = release.notes(for: locale).filter { $0.kind == .bullet }.map { String($0.text.characters) }
+            let page = AppLocalization.text("Speech & AI", locale: locale)
+            XCTAssertTrue(bullets[0].contains(page), "\(language): the card names the page as the app does")
         }
     }
 
@@ -185,8 +226,8 @@ final class PichiReleaseHighlightsTests: XCTestCase {
     func testFeatureIllustrationsRenderInBothLanguages() throws {
         let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
         let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "0.5.3"))
-        for kind in [ReleaseHighlightsContent.Preview.liveTranscript, .savedRecording, .callDetection, .meetingList, .transcriptPages, .browserCalls,
-                     .meetingSearch, .meetingNotes, .calendarNames, .closedWindow, .correctedText] {
+        for kind in [ReleaseHighlightsContent.Preview.savedRecording, .callDetection, .meetingList, .transcriptPages, .browserCalls,
+                     .meetingSearch, .meetingNotes, .calendarNames, .meeting, .privacy, .wordPlayback, .savedCorrection, .agentAccess, .newLook] {
             for language in ["en", "ru"] {
                 let preview = ReleaseFeaturePreview(kind: kind, content: content)
                     .frame(width: 240, height: 156)
@@ -199,12 +240,12 @@ final class PichiReleaseHighlightsTests: XCTestCase {
 
     func testShippedCardButtonsLeadToTheirFeatureWhenEligible() throws {
         PichiHostedAccessibility.turnOn(for: self)
-        for (version, eligible) in [("0.5.3", false), ("0.5.3", true), ("0.6.0", false), ("0.6.0", true), ("0.7.0", false), ("0.7.0", true)] {
+        for (version, eligible) in [("0.5.3", false), ("0.5.3", true), ("0.6.0", false), ("0.6.0", true), ("0.7.0", false), ("0.7.0", true), ("0.7.1", true)] {
             let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v\(version)", withExtension: "md"))
             let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
                                                                  displayVersion: version, tag: "v\(version)"))
             var destinations: [ReleaseHighlightsContent.Destination?] = []
-            let view = ReleaseHighlightsView(canExplore: eligible, content: release) { destinations.append($0) }
+            let view = ReleaseHighlightsView(canExplore: eligible, showsIllustrations: true, content: release) { destinations.append($0) }
                 .appTheme(.light)
                 .environment(\.locale, Locale(identifier: "en"))
             let host = NSHostingView(rootView: view)
@@ -217,22 +258,53 @@ final class PichiReleaseHighlightsTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
             host.layoutSubtreeIfNeeded()
             let places: [(label: String, opens: [ReleaseHighlightsContent.Destination?])] = switch version {
-            case "0.5.3": [("Open meetings", [.meetings]), ("Open meeting settings", [.meetingSettings])]
+            case "0.5.3": [("Open meetings", []), ("Open meeting settings", [.meetingSettings])]
             // The switch on the 0.6.0 call card is on the Meetings page, so two of its buttons open that page.
             case "0.6.0": [("Open meetings", [.meetings, .meetings]), ("Open meeting settings", [])]
             default: [("Open meetings", [.meetings, .meetings, .meetings]), ("Open meeting settings", [])]
             }
             for (label, opens) in places {
                 destinations = []
-                let buttons = HighlightsAccessibility.elements(labelled: label, under: host)
+                let buttons = AccessibilityTree.elements(labelled: label, under: host)
                 XCTAssertEqual(buttons.count, opens.count, "\(version) \(label)")
                 for button in buttons {
-                    XCTAssertEqual(HighlightsAccessibility.isEnabled(button), eligible, "\(version) \(label)")
-                    if eligible { HighlightsAccessibility.press(button) }
+                    XCTAssertEqual(AccessibilityTree.isEnabled(button), eligible, "\(version) \(label)")
+                    if eligible { AccessibilityTree.press(button) }
                 }
                 XCTAssertEqual(destinations, eligible ? opens : [], "\(version) \(label)")
             }
-            XCTAssertTrue(HighlightsAccessibility.elements(labelled: "Open this release on GitHub", under: host).isEmpty)
+            XCTAssertTrue(AccessibilityTree.elements(labelled: "Open this release on GitHub", under: host).isEmpty)
+        }
+    }
+
+    /// The parent lays out its own cards in its policy test. Pichi's notes come in two languages and are longer in
+    /// Russian, so the cards either fit or scroll. Nothing is cut.
+    func testShippedCardsFitOrScrollInBothLanguagesAndAppearances() throws {
+        func scrolls(_ view: NSView) -> Bool { view is NSScrollView || view.subviews.contains(where: scrolls) }
+        for version in ["0.7.0", "0.7.1", "0.8.0", "0.9.0"] {
+            let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v\(version)", withExtension: "md"))
+            let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
+                                                                 displayVersion: version, tag: "v\(version)"))
+            for language in ["en", "ru"] {
+                for theme in [AppTheme.light, .dark] {
+                    for illustrated in [false, true] {
+                        let view = ReleaseHighlightsView(canExplore: true, showsIllustrations: illustrated, content: release) { _ in }
+                            .appTheme(theme)
+                            .environment(\.locale, Locale(identifier: language))
+                        let whole = NSHostingView(rootView: view).fittingSize
+                        let name = "\(version) \(language) pictures \(illustrated)"
+                        XCTAssertEqual(whole.width, AppTheme.Look.releaseHighlightsWidth, accuracy: 1, name)
+                        if illustrated {
+                            XCTAssertLessThanOrEqual(whole.height, AppTheme.Look.releaseHighlightsExpandedHeight - 16,
+                                                     "\(name): pictures appear only in a window that shows the cards whole")
+                        }
+                        let low = NSHostingView(rootView: view)
+                        low.frame = NSRect(x: 0, y: 0, width: 784, height: whole.height - 60)
+                        low.layoutSubtreeIfNeeded()
+                        XCTAssertTrue(scrolls(low), "\(name): a low window scrolls")
+                    }
+                }
+            }
         }
     }
 
@@ -242,6 +314,8 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         XCTAssertEqual(ReleaseHighlightsRoute(.meetingSettings, meetingsEnabled: true), .settings(.fluidMeet))
         XCTAssertEqual(ReleaseHighlightsRoute(.history, meetingsEnabled: false), .app(.changelog))
         XCTAssertEqual(ReleaseHighlightsRoute(.privacy, meetingsEnabled: true), .settings(.dataAndDiagnostics))
+        XCTAssertEqual(ReleaseHighlightsRoute(.dictionary, meetingsEnabled: true), .app(.customDictionary))
+        XCTAssertEqual(ReleaseHighlightsRoute(.agents, meetingsEnabled: false), .settings(.agents))
     }
 
     func testCardsUsePublishedTitlesAndKeepInlineLinksInTheDetails() throws {
@@ -276,10 +350,11 @@ final class PichiReleaseHighlightsTests: XCTestCase {
     }
 
     func testOnlyHistoryCardNavigatesWhenEligible() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
         let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: self.markdown, displayVersion: "0.5.1"))
         for eligible in [false, true] {
             var destinations: [ReleaseHighlightsContent.Destination?] = []
-            let view = ReleaseHighlightsView(canExplore: eligible, content: release) { destinations.append($0) }
+            let view = ReleaseHighlightsView(canExplore: eligible, showsIllustrations: true, content: release) { destinations.append($0) }
                 .appTheme(.light)
             let host = NSHostingView(rootView: view)
             let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10000, y: -10000), size: host.fittingSize), styleMask: [.titled], backing: .buffered, defer: false)
@@ -289,12 +364,18 @@ final class PichiReleaseHighlightsTests: XCTestCase {
             defer { window.close() }
             host.layoutSubtreeIfNeeded()
             XCTAssertEqual(host.fittingSize.width, 800, accuracy: 1)
-            // The left card explains how to reopen the sheet. Only the right column has an action.
-            for x in [80.0, 455.0] {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            // The left card explains how to reopen the sheet. Only the right card has an action.
+            let title = AppLocalization.text(try XCTUnwrap(release.features(for: AppLocalization.locale).last).action)
+            let buttons = AccessibilityTree.elements(labelled: title, under: host)
+            XCTAssertEqual(buttons.count, 1, title)
+            let button = window.convertFromScreen(AccessibilityTree.frame(of: try XCTUnwrap(buttons.first)))
+            XCTAssertGreaterThan(button.minX, host.bounds.midX, "The action is on the right card")
+            for x in [button.midX - host.bounds.midX, button.midX] {
                 for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                     let event = try XCTUnwrap(NSEvent.mouseEvent(
                         with: type,
-                        location: NSPoint(x: x, y: 85),
+                        location: NSPoint(x: x, y: button.midY),
                         modifierFlags: [],
                         timestamp: ProcessInfo.processInfo.systemUptime,
                         windowNumber: window.windowNumber,
@@ -309,53 +390,5 @@ final class PichiReleaseHighlightsTests: XCTestCase {
             }
             XCTAssertEqual(destinations, eligible ? [.history] : [])
         }
-    }
-}
-
-/// SwiftUI exposes its controls to AppKit accessibility as objects under the hosting view
-/// that answer the informal NSAccessibility methods, as assistive apps read them.
-@MainActor
-private enum HighlightsAccessibility {
-    static func element(labelled label: String, under root: NSObject) -> NSObject? {
-        self.elements(labelled: label, under: root).first
-    }
-
-    /// Controls with this label. What a control contains is part of it, not another control.
-    static func elements(labelled label: String, under root: NSObject) -> [NSObject] {
-        var found: [NSObject] = []
-        var pending: [NSObject] = [root]
-        var visited = 0
-        while let node = pending.popLast(), visited < 10_000 {
-            visited += 1
-            if self.string(node, "accessibilityLabel") == label || self.string(node, "accessibilityTitle") == label {
-                found.append(node)
-            } else {
-                pending.append(contentsOf: self.children(of: node))
-            }
-        }
-        return found
-    }
-
-    static func isEnabled(_ element: NSObject) -> Bool? {
-        guard element.responds(to: NSSelectorFromString("isAccessibilityEnabled")) else { return nil }
-        return element.value(forKey: "accessibilityEnabled") as? Bool
-    }
-
-    static func press(_ element: NSObject) {
-        let selector = NSSelectorFromString("accessibilityPerformPress")
-        guard element.responds(to: selector) else { return XCTFail("The element cannot be pressed") }
-        _ = element.perform(selector)
-    }
-
-    private static func string(_ node: NSObject, _ name: String) -> String? {
-        let selector = NSSelectorFromString(name)
-        guard node.responds(to: selector) else { return nil }
-        return node.perform(selector)?.takeUnretainedValue() as? String
-    }
-
-    private static func children(of node: NSObject) -> [NSObject] {
-        let selector = NSSelectorFromString("accessibilityChildren")
-        guard node.responds(to: selector), let children = node.perform(selector)?.takeUnretainedValue() as? [Any] else { return [] }
-        return children.compactMap { $0 as? NSObject }
     }
 }

@@ -192,6 +192,10 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// it instead of running their own sweep; healing alone changes no stored manifest.
     @Published private(set) var retentionSweepRevision = 0
     @Published private(set) var calendarChoices: [MeetingCalendarEvent] = []
+    /// Meetings whose title the user asked for and is still being made.
+    @Published private(set) var titlesBeingGenerated: Set<MeetingSessionID> = []
+    /// A saved meeting whose title the transcript just named, for lists that cache saved meetings.
+    let generatedTitleSaved = PassthroughSubject<MeetingSession, Never>()
     /// When live captions last heard words in the current recording. Nil without live captions.
     private(set) var lastLiveSpeechAt: Date?
 
@@ -394,6 +398,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             previousPrivacyReplacement: Bool?,
             previousRevision: Int
         )
+        case editTexts(previous: [MeetingTranscriptSegment])
         case rename(speakerID: SessionSpeakerID, previousName: String, previousGeneratedNumber: Int?, previousCustomDisplayName: Bool?)
         case reassign([SpeakerAssignmentCorrection])
         case localUserRole([(speakerID: SessionSpeakerID, previousIsLocalUser: Bool,
@@ -409,6 +414,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             previousUserSpeakerAssigned: Bool?,
             previousRevision: Int
         )
+        case nameUnknowns(previous: [MeetingTranscriptSegment], createdSpeakerID: SessionSpeakerID)
         case merge(
             sourceID: SessionSpeakerID,
             targetID: SessionSpeakerID,
@@ -422,6 +428,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             switch self {
             case .editText: return true
             case .rename, .renameBatch, .reassign, .localUserRole, .nameUnknown, .merge, .speakerEdits: return false
+            case .editTexts: return true
+            case .nameUnknowns: return false
             }
         }
     }
@@ -451,6 +459,11 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// Seconds after recording starts to look again when no meeting was found: an invite made
     /// just before the call may not have synced to this Mac yet.
     private let calendarRetryDelays: [TimeInterval]
+    private let titleGenerator: MeetingTitleGenerator
+    private let titleTimeout: Duration
+    /// One naming run per meeting. A newer transcript replaces the run for the older one.
+    private var titleTasks: [MeetingSessionID: (id: UUID, task: Task<MeetingTitleGeneration.Outcome?, Never>)] = [:]
+    private var savedMeetingNaming: Task<Void, Never>?
     private static let correctionUndoStackCap = 50
 
     init(
@@ -497,7 +510,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             #endif
         },
         detectedCallApplication: @escaping @MainActor () -> MeetingApplicationIdentity? = { nil },
-        calendarRetryDelays: [TimeInterval] = [20, 60, 180]
+        calendarRetryDelays: [TimeInterval] = [20, 60, 180],
+        titleGenerator: @escaping MeetingTitleGenerator = AppleIntelligenceMeetingTitler.generate,
+        titleTimeout: Duration = MeetingTitleGeneration.timeout
     ) {
         self.store = store
         self.persistence = MeetingSessionPersistenceQueue(
@@ -531,6 +546,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.readCallLink = readCallLink
         self.detectedCallApplication = detectedCallApplication
         self.calendarRetryDelays = calendarRetryDelays
+        self.titleGenerator = titleGenerator
+        self.titleTimeout = titleTimeout
         self.locationPreferenceObserver = settings.objectWillChange.sink { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, !self.settings.meetingLocationEnabled else { return }
@@ -621,7 +638,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     var sourceDisplayName: String {
-        self.currentSession?.audioSourceDisplayName ?? "Meeting audio"
+        self.currentSession?.captureSourceName ?? "Computer audio"
     }
 
     var microphoneDisplayName: String {
@@ -1521,7 +1538,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     @discardableResult
-    func stopAndTranscribe() async throws -> MeetingSession {
+    func stopAndTranscribe(expiredKeepAliveSeconds: Int? = nil) async throws -> MeetingSession {
         // Close metadata publication before Stop takes any full session snapshot.
         self.locationTask?.cancel()
         if let stopTask = self.stopTask { return try await stopTask.value }
@@ -1535,6 +1552,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             guard [.preparing, .recording, .recordingDegraded, .stopping].contains(session.state),
                   let generation = self.operationGeneration
             else { throw MeetingCoordinatorError.activityInProgress }
+            // Before the stop takes its snapshot, so the reason is saved with the end it explains.
+            if let expiredKeepAliveSeconds { self.activeSession?.expiredKeepAliveSeconds = expiredKeepAliveSeconds }
 
             let task = Task { @MainActor [weak self] () throws -> MeetingSession in
                 guard let self else { throw MeetingCoordinatorError.noActiveMeeting }
@@ -1779,7 +1798,9 @@ final class MeetingSessionCoordinator: ObservableObject {
         session.title = inputSession.title
         session.defaultTitleBase = inputSession.defaultTitleBase
         session.automaticTitle = inputSession.automaticTitle
+        session.generatedTitle = inputSession.generatedTitle
         session.speakers = inputSession.speakers
+        session.speakerLabelsEnabled = inputSession.speakerLabelsEnabled
         session.transcriptSegments = inputSession.transcriptSegments
         session.postProcessing = inputSession.postProcessing
         session.transcriptCoverageGaps = inputSession.transcriptCoverageGaps
@@ -2149,15 +2170,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 guard let speakerID = segment.speakerID, merges[speakerID] != nil else { return nil }
                 return SpeakerAssignmentCorrection(segment)
             }
-            for source in merges.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
-                if let target = merges[source] { try session.mergeSpeakers(source, into: target) }
-            }
-            for (speakerID, name) in edits.names {
-                guard session.speakers.contains(where: { $0.id == speakerID && $0.mergedIntoSpeakerID == nil }) else { continue }
-                let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { continue }
-                try session.renameSpeaker(id: speakerID, to: trimmed)
-            }
+            try session.apply(edits)
             return .speakerEdits(previousSpeakers: previousSpeakers, assignments: assignments)
         }
     }
@@ -2182,32 +2195,11 @@ final class MeetingSessionCoordinator: ObservableObject {
         expectedOwnership: MeetingProfileOwnership? = nil
     ) async throws -> MeetingSession {
         try await self.performCorrection(sessionID: sessionID, expectedOwnership: expectedOwnership) { session in
-            guard session.activeSpeakers.contains(where: { $0.id == speakerID }) else {
-                throw MeetingDomainError.speakerNotFound
+            let presentations = segmentIDs.isEmpty ? [:] : MeetingTranscriptExporter.speakerPresentations(in: session)
+            let previous = try session.reassignSegments(ids: segmentIDs, to: speakerID) {
+                presentations[$0]?.participantID.map { $0 != speakerID } == true
             }
-            let indicesByID = Dictionary(
-                uniqueKeysWithValues:
-                session.transcriptSegments.enumerated().map { ($0.element.id, $0.offset) }
-            )
-            var selectedIDs = Set<MeetingTranscriptSegmentID>()
-            var selectedIndices: [Int] = []
-            // Validate every requested identity before touching the mutation copy. Repeated
-            // member IDs are naturally one selection rather than repeated revisions.
-            for id in segmentIDs where selectedIDs.insert(id).inserted {
-                guard let index = indicesByID[id] else { throw MeetingDomainError.segmentNotFound }
-                selectedIndices.append(index)
-            }
-            guard !selectedIndices.isEmpty else { return .reassign([]) }
-            let presentations = MeetingTranscriptExporter.speakerPresentations(in: session)
-            var inverse: [SpeakerAssignmentCorrection] = []
-            for index in selectedIndices {
-                let previous = session.transcriptSegments[index]
-                if session.reassignValidatedSegment(at: index, to: speakerID,
-                    replacingReadingSpeakerID: presentations[previous.id]?.participantID) {
-                    inverse.append(SpeakerAssignmentCorrection(previous))
-                }
-            }
-            return .reassign(inverse)
+            return .reassign(previous.map(SpeakerAssignmentCorrection.init))
         }
     }
 
@@ -2233,6 +2225,34 @@ final class MeetingSessionCoordinator: ObservableObject {
                 previousUserSpeakerAssigned: segment.isUserSpeakerAssigned,
                 previousRevision: segment.revision
             )
+        }
+    }
+
+    /// Pichi: a phrase of one paragraph can cover several stored words. They are saved and undone together.
+    @discardableResult
+    func editTranscriptTexts(
+        sessionID: MeetingSessionID,
+        edits: [MeetingTranscriptTextEdit],
+        shownUnder speakerID: SessionSpeakerID? = nil,
+        expectedOwnership: MeetingProfileOwnership? = nil
+    ) async throws -> MeetingSession {
+        try await self.performCorrection(sessionID: sessionID, expectedOwnership: expectedOwnership) { session in
+            try .editTexts(previous: session.apply(edits, shownUnder: speakerID))
+        }
+    }
+
+    /// Pichi: names the unknown speaker of a whole paragraph.
+    @discardableResult
+    func nameUnknownSegments(
+        sessionID: MeetingSessionID,
+        segmentIDs: [MeetingTranscriptSegmentID],
+        displayName: String,
+        speakerID: SessionSpeakerID = UUID(),
+        expectedOwnership: MeetingProfileOwnership? = nil
+    ) async throws -> MeetingSession {
+        try await self.performCorrection(sessionID: sessionID, expectedOwnership: expectedOwnership) { session in
+            let previous = try session.nameUnknownSegments(ids: segmentIDs, displayName: displayName, speakerID: speakerID)
+            return .nameUnknowns(previous: previous, createdSpeakerID: speakerID)
         }
     }
 
@@ -2296,27 +2316,57 @@ final class MeetingSessionCoordinator: ObservableObject {
         return target
     }
 
+    /// Pichi: what the next undo changes, for the page that shows it while it is being stored.
+    func correctionUndo(sessionID: MeetingSessionID) -> (inout MeetingSession) -> Void {
+        let correction = self.correctionUndoStacks[sessionID]?.last?.correction
+        return { session in if let correction { _ = Self.applyInverse(correction, to: &session) } }
+    }
+
     func canUndoCorrection(sessionID: MeetingSessionID) -> Bool {
         !(self.correctionUndoStacks[sessionID]?.isEmpty ?? true)
     }
 
     /// Not a transcript correction: does not push onto `correctionUndoStacks`.
+    /// `replacing` names the title this change expects; a different title, renamed in the meantime, is kept.
     @discardableResult
-    func renameSession(sessionID: MeetingSessionID, to title: String, expectedOwnership: MeetingProfileOwnership? = nil) async throws -> MeetingSession {
+    func renameSession(sessionID: MeetingSessionID, to title: String, replacing expected: String? = nil,
+                       expectedOwnership: MeetingProfileOwnership? = nil) async throws -> MeetingSession {
         if self.isPipelineSession(sessionID) {
-            return try await self.renamePipelineSession(sessionID: sessionID, to: title, expectedOwnership: expectedOwnership)
+            return try await self.renamePipelineSession(sessionID: sessionID, to: title, replacing: expected, expectedOwnership: expectedOwnership)
         }
         if self.activeSession?.id == sessionID, self.isRecording {
             return try await self.renameRecordingSession(sessionID: sessionID, to: title, expectedOwnership: expectedOwnership)
         }
-        return try await self.renameSavedSession(sessionID: sessionID, to: title, expectedOwnership: expectedOwnership,
-                                                 releasingPipelineEdit: false)
+        return try await self.renameSavedSession(sessionID: sessionID, to: title, replacing: expected,
+                                                 expectedOwnership: expectedOwnership, releasingPipelineEdit: false)
     }
 
     /// `releasingPipelineEdit` writes a title the released pipeline left in memory: it saves even
     /// when memory already shows it, and only a new capture or processing of the meeting refuses.
-    private func renameSavedSession(sessionID: MeetingSessionID, to title: String,
+    private func renameSavedSession(sessionID: MeetingSessionID, to title: String, replacing expected: String? = nil,
                                     expectedOwnership: MeetingProfileOwnership?, releasingPipelineEdit: Bool) async throws -> MeetingSession {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await self.changeSavedTitle(sessionID: sessionID, expectedOwnership: expectedOwnership,
+                                               releasingPipelineEdit: releasingPipelineEdit) { session in
+            if let expected, session.title != expected { return false }
+            guard !trimmed.isEmpty else { throw MeetingDomainError.emptyMeetingTitle }
+            // Submitting the name as shown keeps a default title default, so calendar naming still applies.
+            guard releasingPipelineEdit || session.displayTitle != trimmed || session.automaticTitle != nil else { return false }
+            session.title = trimmed
+            session.defaultTitleBase = nil
+            session.automaticTitle = nil
+            session.generatedTitle = nil
+            return true
+        }
+    }
+
+    /// The one path that retitles a saved meeting: a rename, or a title generated from the transcript.
+    private func changeSavedTitle(
+        sessionID: MeetingSessionID,
+        expectedOwnership: MeetingProfileOwnership? = nil,
+        releasingPipelineEdit: Bool = false,
+        _ change: (inout MeetingSession) throws -> Bool
+    ) async throws -> MeetingSession {
         guard !self.isMutatingSession else { throw MeetingCoordinatorError.activityInProgress }
         self.isMutatingSession = true
         defer { self.releaseMutationGate() }
@@ -2324,18 +2374,17 @@ final class MeetingSessionCoordinator: ObservableObject {
         await self.ensureRestored()
         await self.flushQueuedPersistence()
 
-        var target = try await self.resolveSession(sessionID)
+        let current = try await self.resolveSession(sessionID)
 
         if releasingPipelineEdit {
             guard !self.isHeldByCaptureOrProcessing(sessionID) else { throw MeetingCoordinatorError.activityInProgress }
         } else {
             try self.assertSafeToMutate(sessionID: sessionID)
         }
-        try Self.validateCorrectionOwnership(target, expected: expectedOwnership)
+        try Self.validateCorrectionOwnership(current, expected: expectedOwnership)
 
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw MeetingDomainError.emptyMeetingTitle }
-        guard releasingPipelineEdit || target.displayTitle != trimmed || target.automaticTitle != nil else { return target }
+        var target = current
+        guard try change(&target) else { return current }
 
         let directory: URL?
         if let directoryOwner = expectedOwnership ?? target.profileOwnership {
@@ -2346,23 +2395,160 @@ final class MeetingSessionCoordinator: ObservableObject {
             directory = try await self.store.existingSessionDirectory(for: sessionID)
         }
         if let directory {
-            let snapshot = target
             try await Task.detached(priority: .utility) {
-                try MeetingSavedSummary.migrateLegacySummaries(in: directory, for: snapshot)
+                try MeetingSavedSummary.migrateLegacySummaries(in: directory, for: current)
                 #if os(macOS)
-                    try PichiMeetingSummaryArtifact.migrateTitledFingerprint(in: directory, for: snapshot)
+                    try PichiMeetingSummaryArtifact.migrateTitledFingerprint(in: directory, for: current)
                 #endif
             }.value
         }
 
-        target.title = trimmed
-        target.defaultTitleBase = nil
-        target.automaticTitle = nil
         target.updatedAt = Date()
         try await self.store.save(target)
 
         self.refreshSlots(with: target)
         return target
+    }
+
+    // MARK: - Generated titles
+
+    /// Names finished meetings that still have their automatic name, newest first and one at a time,
+    /// such as those recorded before titles came from the transcript. Waits out any recording,
+    /// and stops for this launch when the model is unavailable. The app leaves out the meetings the
+    /// model cannot read, so a history in another language is not tried again on every launch.
+    func nameSavedMeetings(where canName: @escaping @Sendable (MeetingSession) -> Bool = { _ in true }) {
+        guard self.savedMeetingNaming == nil else { return }
+        self.savedMeetingNaming = Task(priority: .utility) { @MainActor [weak self] in
+            guard let self else { return }
+            let sessionIDs: [MeetingSessionID]
+            do {
+                sessionIDs = try await self.store.loadHistory()
+                    .filter { $0.state == .completed && $0.canTakeGeneratedTitle && canName($0) }
+                    .map(\.id)
+            } catch {
+                DebugLogger.shared.log("Saved meetings were not named: history did not load", level: .warning, source: "MeetingTitle")
+                return
+            }
+            for sessionID in sessionIDs {
+                await self.waitForNoMeetingInProgress()
+                guard !Task.isCancelled else { return }
+                guard self.titleTasks[sessionID] == nil, !self.titlesBeingGenerated.contains(sessionID),
+                      let session = try? await self.store.loadTranscript(id: sessionID),
+                      let naming = self.generateTitleIfNeeded(for: session)
+                else { continue }
+                if await naming.value == .unavailable { return }
+            }
+        }
+    }
+
+    private func waitForNoMeetingInProgress() async {
+        for await state in self.$state.values {
+            switch state {
+            case .preparing, .recording, .recordingDegraded, .stopping, .processing:
+                continue
+            case .idle, .completed, .interrupted, .failed:
+                return
+            }
+        }
+    }
+
+    /// Names a finished meeting from its transcript because the user asked, whatever its name is now.
+    /// Saved like a rename, so a calendar event found later does not replace it.
+    func autoGenerateTitle(sessionID: MeetingSessionID, expectedOwnership: MeetingProfileOwnership? = nil) async throws -> MeetingSession {
+        guard !self.titlesBeingGenerated.contains(sessionID) else { throw MeetingCoordinatorError.activityInProgress }
+        self.titlesBeingGenerated.insert(sessionID)
+        defer { self.titlesBeingGenerated.remove(sessionID) }
+        await self.ensureRestored()
+        let session = try await self.resolveSession(sessionID)
+        try Self.validateCorrectionOwnership(session, expected: expectedOwnership)
+        guard session.state == .completed, !session.isLocalContentConcealed else { throw MeetingTitleRequestError.failed }
+        // The user's request replaces an automatic run for the same meeting.
+        self.titleTasks[sessionID]?.task.cancel()
+        self.titleTasks[sessionID] = nil
+        let outcome = await MeetingTitleGeneration.title(for: session, generate: self.titleGenerator, timeout: self.titleTimeout)
+        switch outcome {
+        case let .titled(title):
+            // A name typed while the model worked is newer than this one, so it stays.
+            return try await self.renameSession(sessionID: sessionID, to: title, replacing: session.title,
+                                                expectedOwnership: expectedOwnership)
+        case .tooShort:
+            throw MeetingTitleRequestError.tooShort
+        case .unavailable:
+            throw MeetingTitleRequestError.unavailable
+        case let .failed(reason):
+            DebugLogger.shared.log("Meeting \(sessionID): no title made on request (\(reason))", source: "MeetingTitle")
+            throw MeetingTitleRequestError.failed
+        }
+    }
+
+    /// Starts after the transcript is saved and never delays it. Any failure keeps the automatic name.
+    @discardableResult
+    private func generateTitleIfNeeded(for session: MeetingSession) -> Task<MeetingTitleGeneration.Outcome?, Never>? {
+        guard session.state == .completed, session.canTakeGeneratedTitle else { return nil }
+        let sessionID = session.id
+        let runID = UUID()
+        let generate = self.titleGenerator
+        let timeout = self.titleTimeout
+        self.titleTasks[sessionID]?.task.cancel()
+        let task = Task(priority: .utility) { @MainActor [weak self] () -> MeetingTitleGeneration.Outcome? in
+            let outcome = await MeetingTitleGeneration.title(for: session, generate: generate, timeout: timeout)
+            guard let self, !Task.isCancelled, self.titleTasks[sessionID]?.id == runID else { return nil }
+            defer { if self.titleTasks[sessionID]?.id == runID { self.titleTasks[sessionID] = nil } }
+            switch outcome {
+            case .tooShort:
+                DebugLogger.shared.log("Meeting \(sessionID): kept automatic title (transcript too short)", source: "MeetingTitle")
+            case let .failed(reason):
+                DebugLogger.shared.log("Meeting \(sessionID): kept automatic title (\(reason))", source: "MeetingTitle")
+            case .unavailable:
+                DebugLogger.shared.log("Meeting \(sessionID): kept automatic title (model unavailable)", source: "MeetingTitle")
+            case let .titled(title):
+                await self.saveGeneratedTitle(title, sessionID: sessionID, runID: runID, expectedOwnership: session.profileOwnership)
+            }
+            return outcome
+        }
+        self.titleTasks[sessionID] = (runID, task)
+        return task
+    }
+
+    private func saveGeneratedTitle(_ title: String, sessionID: MeetingSessionID, runID: UUID,
+                                    expectedOwnership: MeetingProfileOwnership?) async {
+        // The transcript was saved moments ago, so the stop, an audio sweep or an edit may still hold the session.
+        for _ in 0..<50 {
+            guard self.titleTasks[sessionID]?.id == runID, !Task.isCancelled else { return }
+            if !self.isMutatingSession, !self.hasBlockingActivityTask, !self.isDeleting { break }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        guard self.titleTasks[sessionID]?.id == runID, !Task.isCancelled else { return }
+        do {
+            let saved = try await self.changeSavedTitle(sessionID: sessionID, expectedOwnership: expectedOwnership) { session in
+                guard session.state == .completed else { return false }
+                return session.applyGeneratedTitle(title)
+            }
+            guard saved.generatedTitle?.title == title, saved.title == title else {
+                DebugLogger.shared.log("Meeting \(sessionID): kept the title it was given while naming", source: "MeetingTitle")
+                return
+            }
+            DebugLogger.shared.log("Meeting \(sessionID): named from its transcript", source: "MeetingTitle")
+            self.generatedTitleSaved.send(saved)
+        } catch {
+            DebugLogger.shared.log(
+                "Meeting \(sessionID): kept automatic title (\(String(describing: error).prefix { $0 != "(" }))",
+                level: .warning,
+                source: "MeetingTitle"
+            )
+        }
+    }
+
+    /// Another profile must not receive a title made from this one's transcripts.
+    private func cancelTitleGeneration() async {
+        let naming = self.savedMeetingNaming
+        let runs = self.titleTasks.values.map(\.task)
+        self.savedMeetingNaming = nil
+        self.titleTasks.removeAll()
+        naming?.cancel()
+        runs.forEach { $0.cancel() }
+        await naming?.value
+        for run in runs { _ = await run.value }
     }
 
     // MARK: - Audio retention
@@ -2726,6 +2912,15 @@ final class MeetingSessionCoordinator: ObservableObject {
             if !assignments.isEmpty, !Self.applyInverse(.reassign(assignments), to: &session) { return false }
             session.speakers = previousSpeakers
             return true
+        case let .editTexts(previous):
+            let indices = Dictionary(uniqueKeysWithValues: session.transcriptSegments.enumerated().map { ($0.element.id, $0.offset) })
+            guard !previous.isEmpty, previous.allSatisfy({ indices[$0.id] != nil }) else { return false }
+            for segment in previous { if let index = indices[segment.id] { session.transcriptSegments[index] = segment } }
+            return true
+        case let .nameUnknowns(previous, createdSpeakerID):
+            guard Self.applyInverse(.editTexts(previous: previous), to: &session) else { return false }
+            session.speakers.removeAll { $0.id == createdSpeakerID }
+            return true
         }
     }
 
@@ -2797,6 +2992,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             await withCheckedContinuation { self.retentionReadWaiters.append($0) }
         }
         self.locationTask?.cancel(); await self.locationTask?.value; self.locationTask = nil
+        await self.cancelTitleGeneration()
         await self.restoreTask?.value
         await self.flushQueuedPersistence()
         guard self.isQuiescent else { throw MeetingCoordinatorError.activityInProgress }
@@ -3462,9 +3658,11 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.retainedPCMPartials = snapshot.settingPartial(partial, for: source).partials
     }
 
+    /// Stop closes the microphone first: what is recognized after that still belongs to the live text.
     private func canShowRetainedPCM(generation: UUID) -> Bool {
-        self.captureGeneration == generation && self.isRecording
-            && self.activeSession?.events.contains(where: { $0.kind == .liveTranscriptionDeferred }) != true
+        guard self.captureGeneration == generation, let session = self.activeSession,
+              self.isRecording || self.state == .stopping(session.id) else { return false }
+        return !session.events.contains { $0.kind == .liveTranscriptionDeferred }
     }
 
     private func showRetainedPCM(_ value: MeetingLiveTranscriptSnapshot) {
@@ -3494,9 +3692,8 @@ final class MeetingSessionCoordinator: ObservableObject {
 
     private func finishRetainedPCMDelivery() async {
         guard let delivery = self.retainedPCMDelivery else { return }
-        // Stop waits for already admitted protected text. A pending projection
-        // has no durable state and must never hold up capture or finalization.
-        self.retainedPCMProjection?.cancel()
+        // Stop waits for already admitted protected text and for the one projection that shows it.
+        // Capture is closed by now, so a long history holds up neither the microphone nor its files.
         await delivery.finish()
         await self.retainedPCMProjection?.value
         guard self.retainedPCMDelivery === delivery else { return }
@@ -3639,6 +3836,16 @@ final class MeetingSessionCoordinator: ObservableObject {
             let sessionDirectory = try await self.store.sessionDirectory(for: session.id)
             var processingSession = session
             processingSession.languageCode = requestedLanguageCode ?? session.languageCode
+            // A recording saved without participants gets them when it is processed again. Until the new
+            // transcript is saved, the stored one keeps saying that it has none.
+            if requestedLanguageCode != nil, session.speakerLabelsEnabled == false, self.settings.meetingSpeakerLabelsEnabled,
+               CPUArchitecture.isAppleSilicon {
+                processingSession.speakerLabelsEnabled = true
+                // Recognized anew with the current model: the files the recording used may be gone by now.
+                processingSession.recordingBackendID = nil
+                processingSession.recordingASRModel = nil
+                processingSession.recordingASRArtifactFingerprint = nil
+            }
             var result = try await MeetingModelContext.$deliversResultFirst.withValue(true) {
                 try await self.processing.process(
                     session: processingSession,
@@ -3658,6 +3865,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             // withheld other captured frames. A later explicit file retry has fresh coverage.
             if liveCoverageIncomplete { result.isComplete = false }
             session.languageCode = processingSession.languageCode
+            session.speakerLabelsEnabled = processingSession.speakerLabelsEnabled
             var completedAttempt = result.attempt
             if requestedLanguageCode != nil { completedAttempt.languageCode = processingSession.languageCode }
             completedAttempt.retainedTranscriptLanguageCode = nil
@@ -3793,6 +4001,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             diagnosticStage = .completed
             // afterTranscription policy deletes here; sweep failures are logged, never affect this result.
             Task { @MainActor [weak self] in await self?.sweepExpiredAudio() }
+            self.generateTitleIfNeeded(for: session)
             #if DEBUG && os(macOS)
             diagnosticsProcessingSucceeded = true
             #endif
@@ -4343,7 +4552,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// Optional metadata uses the existing authoritative snapshot and save queue. It never
     /// owns audio, blocks admission, changes a custom title or publishes after Stop.
     private func beginLocationCapture(for session: MeetingSession, generation: UUID) {
-        guard session.mode == .inRoom, self.settings.meetingLocationEnabled,
+        guard session.mode == .inRoom, session.locationName == nil, self.settings.meetingLocationEnabled,
               let resolver = self.locationResolver else { return }
         // Session creation precedes native/model startup and can be much earlier than
         // actual capture. Freshness is measured from this newly admitted location request.
@@ -4703,6 +4912,9 @@ extension MeetingSessionCoordinator {
         try Self.validateCorrectionOwnership(session, expected: expectedOwnership)
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw MeetingDomainError.emptyMeetingTitle }
+        // The shown default name submitted as is changes nothing. Any other name, even the current
+        // one, saves again so a rename whose save failed can be retried.
+        if session.defaultTitleBase != nil, trimmed == session.displayTitle { return session }
         self.isMutatingSession = true
         defer { self.releaseMutationGate() }
         session.title = trimmed
@@ -4734,7 +4946,7 @@ extension MeetingSessionCoordinator {
     /// The edit is recorded before any await, so a pipeline finishing meanwhile still carries or
     /// saves it, and it shows at once in the copy the page reads. It is also written at once, so
     /// a crash in a long stage does not lose it.
-    private func renamePipelineSession(sessionID: MeetingSessionID, to title: String,
+    private func renamePipelineSession(sessionID: MeetingSessionID, to title: String, replacing expected: String? = nil,
                                        expectedOwnership: MeetingProfileOwnership?) async throws -> MeetingSession {
         guard self.interruptionTask == nil, self.terminationTask == nil else { throw MeetingCoordinatorError.activityInProgress }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -4748,10 +4960,15 @@ extension MeetingSessionCoordinator {
             session = try await self.resolveSession(sessionID)
             // Admission may have finished during the read; route the edit by the current owner.
             guard self.isPipelineSession(sessionID) else {
-                return try await self.renameSession(sessionID: sessionID, to: title, expectedOwnership: expectedOwnership)
+                return try await self.renameSession(sessionID: sessionID, to: title, replacing: expected, expectedOwnership: expectedOwnership)
             }
         }
         try Self.validateCorrectionOwnership(session, expected: expectedOwnership)
+        // A copy read from disk may not have the last typed name yet.
+        self.applyPipelineTitleEdit(to: &session)
+        if let expected, session.title != expected { return session }
+        // As during the recording: the default name submitted as it is shown stays a default one.
+        if session.defaultTitleBase != nil, trimmed == session.displayTitle { return session }
         self.pipelineTitleEdit = (sessionID, trimmed, false)
         self.applyPipelineTitleEdit(to: &session)
         self.refreshSlots(with: session)
@@ -4777,8 +4994,16 @@ extension MeetingSessionCoordinator {
     }
 
     /// Edits, undo and deletion of one meeting wait only for work on that meeting.
-    func canMutateSession(_ sessionID: MeetingSessionID) -> Bool {
-        !self.isMutatingSession && (try? self.assertSafeToMutate(sessionID: sessionID)) != nil
+    /// Pichi: an edit that takes its turn after the ones being saved does not wait for them here.
+    func canMutateSession(_ sessionID: MeetingSessionID, afterOtherEdits: Bool = false) -> Bool {
+        (afterOtherEdits || !self.isMutatingSession) && (try? self.assertSafeToMutate(sessionID: sessionID)) != nil
+    }
+
+    /// Pichi: what is on screen already is stored after whatever is being stored now, instead of failing.
+    func waitForOtherEdits() async {
+        while self.isMutatingSession {
+            await withCheckedContinuation { self.mutationGateWaiters.append($0) }
+        }
     }
 
     /// Transcript text and speaker names, unlike the title and notes, also wait for a queued transcription.
@@ -4789,11 +5014,12 @@ extension MeetingSessionCoordinator {
     @discardableResult
     private func applyPipelineTitleEdit(to session: inout MeetingSession) -> Bool {
         guard let edit = self.pipelineTitleEdit, edit.sessionID == session.id,
-              session.title != edit.title || session.defaultTitleBase != nil || session.automaticTitle != nil
+              session.title != edit.title || session.defaultTitleBase != nil || session.automaticTitle != nil || session.generatedTitle != nil
         else { return false }
         session.title = edit.title
         session.defaultTitleBase = nil
         session.automaticTitle = nil
+        session.generatedTitle = nil
         session.updatedAt = Date()
         return true
     }
@@ -4917,9 +5143,7 @@ extension MeetingSessionCoordinator {
             }
             await Task.yield()
         }
-        while self.isMutatingSession {
-            await withCheckedContinuation { self.mutationGateWaiters.append($0) }
-        }
+        await self.waitForOtherEdits()
     }
 
     /// One transcription runs at a time, so a retry asked for meanwhile takes its turn after it.

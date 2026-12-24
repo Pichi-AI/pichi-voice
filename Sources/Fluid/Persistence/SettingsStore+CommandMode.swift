@@ -76,9 +76,9 @@ extension SettingsStore {
 
         guard self.verifiedChatModelConfiguration(providerID: providerID, modelID: model) != nil else {
             if self.commandModeLinkedToGlobal {
-                return AppLocalization.text("Command Mode needs a verified chat provider. Choose a verified model, or verify a provider in AI Settings.")
+                return AppLocalization.text("Command Mode needs a verified chat provider. Choose a verified model, or verify a provider in Speech & AI.")
             }
-            return AppLocalization.text("Command Mode needs a verified chat provider. Verify this provider in AI Settings before using Command Mode.")
+            return AppLocalization.text("Command Mode needs a verified chat provider. Verify this provider in Speech & AI before using Command Mode.")
         }
 
         return nil

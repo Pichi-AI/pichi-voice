@@ -33,9 +33,14 @@ xcrun swiftc -default-isolation MainActor -parse-as-library -module-cache-path "
     Sources/Fluid/Branding/BrandPackage.swift Sources/Fluid/Branding/BrandDistribution.swift \
     Sources/Fluid/Branding/BrandAppearanceController.swift \
     Sources/Fluid/Theme/FluidTypography.swift Sources/Fluid/Theme/AppTheme.swift \
-    "$task_theme_source" Sources/Fluid/Theme/NativeButtonStyles.swift \
-    Sources/Fluid/Theme/Components/FluidOutlinedButtonStyle.swift \
-    Sources/Fluid/Theme/Components/FluidDropdown.swift \
+    Sources/Fluid/Theme/AppThemeLook.swift Sources/Fluid/Branding/BrandLook.swift Sources/Fluid/Branding/BrandCopyText.swift \
+    "$task_theme_source" Sources/Fluid/Theme/Components/FluidButton.swift \
+    Sources/Fluid/Theme/Components/FluidSwitch.swift \
+    Sources/Fluid/Theme/Components/FluidDropdown.swift Sources/Fluid/Theme/Components/FluidGlassControls.swift \
+    Sources/Fluid/Theme/Components/FluidPageLayout.swift \
+    Sources/Fluid/Theme/Components/FluidLookControls.swift Sources/Fluid/Theme/Components/FluidListControls.swift \
+    Sources/Fluid/Theme/Components/FluidSettingsControls.swift \
+    Sources/Fluid/UI/AppNavigationState.swift \
     "$task_test_dir/LogoVariantProbe.swift" Tests/NativeWindowAppearanceTests.swift \
     -o "$task_test_dir/tests"
 "$task_test_dir/tests"

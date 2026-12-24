@@ -36,7 +36,7 @@ private struct DesktopCloudPublicationPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            Divider()
+            FluidHairline()
             if self.account.state == .reauthenticationRequired {
                 Text(DesktopCloudPublicationCopy.pause(.authenticationRequired))
                     .font(self.theme.typography.bodySmall)
@@ -50,12 +50,12 @@ private struct DesktopCloudPublicationPanel: View {
                     Button(DesktopCloudPublicationCopy.action(.reconcile)) {
                         self.state.retryProjectionObservation()
                     }
+                    .fluidAction()
                     .disabled(self.state.isWorking)
                     .accessibilityIdentifier("cloud.refresh")
                 }
             }
         }
-        .buttonStyle(.bordered)
         .tint(self.theme.palette.accent)
         .task { await self.state.activateAndStart(.refresh) }
         .onChange(of: self.state.isWorking) { _, value in self.onActivityChanged(value) }
@@ -71,7 +71,7 @@ private struct DesktopCloudPublicationPanel: View {
                 Text(AppLocalization.text("cloud.title", defaultValue: "Cloud sync"))
                     .font(self.theme.typography.bodyStrong)
             }
-            .toggleStyle(.switch)
+            .fluidSwitch()
             .disabled(!self.state.isCurrent || self.state.isWorking ||
                       !DesktopCloudPublicationPolicy.canToggle(self.publication.snapshot, accountState: self.account.state))
             .accessibilityIdentifier("cloud.toggle")
@@ -95,17 +95,16 @@ private struct DesktopCloudPublicationPanel: View {
             if DesktopCloudPublicationPolicy.canUseNetwork(self.publication.snapshot, accountState: self.account.state) {
                 if self.publication.snapshot.availability == .paused {
                     Button(AppLocalization.text("cloud.action.resume", defaultValue: "Resume uploads")) { self.state.start(.resume) }
+                        .fluidAction()
                         .accessibilityIdentifier("cloud.resume")
                 } else {
                     Button(AppLocalization.text("cloud.action.pause", defaultValue: "Pause uploads")) { self.state.start(.pause) }
+                        .fluidAction()
                         .accessibilityIdentifier("cloud.pause")
                 }
             }
             if let failure = self.state.failure {
-                Text(DesktopCloudPublicationCopy.failure(failure))
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
-                    .fixedSize(horizontal: false, vertical: true)
+                FluidWarningLabel(DesktopCloudPublicationCopy.failure(failure))
                     .accessibilityIdentifier("cloud.error")
             }
         }
@@ -182,13 +181,11 @@ private struct DesktopCloudRecordingPanel: View {
                         .foregroundStyle(self.theme.palette.secondaryText)
                 }
                 if case let .acceptedNeedsReview(_, reason) = status {
-                    Text(DesktopCloudPublicationCopy.pause(reason))
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
+                    FluidWarningLabel(DesktopCloudPublicationCopy.pause(reason))
                 }
                 if showsActions, let action = DesktopCloudPublicationPolicy.action(for: status, now: self.now()) {
                     Button(DesktopCloudPublicationCopy.action(action)) { self.perform(action) }
-                        .buttonStyle(.bordered)
+                        .fluidAction()
                         .disabled(!self.state.isCurrent || self.state.isWorking ||
                                   !DesktopCloudPublicationPolicy.canUseNetwork(self.publication.snapshot, accountState: self.account.state))
                         .accessibilityIdentifier("cloud.recording.action")
@@ -198,7 +195,7 @@ private struct DesktopCloudRecordingPanel: View {
                     Button(AppLocalization.text("cloud.assessment.open", defaultValue: "Choose participant and criteria")) {
                         self.state.beginAssessment(for: self.sessionID, status: status)
                     }
-                    .buttonStyle(.bordered)
+                    .fluidAction()
                     .disabled(!self.state.isCurrent || self.state.isWorking ||
                               !DesktopCloudPublicationPolicy.canUseNetwork(self.publication.snapshot, accountState: self.account.state))
                     .accessibilityIdentifier("cloud.assessment.open")
@@ -212,14 +209,13 @@ private struct DesktopCloudRecordingPanel: View {
                     Button(DesktopCloudPublicationCopy.action(.reconcile)) {
                         self.state.retryStatusObservation(self.sessionID)
                     }
+                    .fluidAction()
                     .disabled(self.state.isWorking)
                 }
             }
             if self.state.isWorking { ProgressView().controlSize(.small) }
             if let failure = self.state.failure, self.status != nil {
-                Text(DesktopCloudPublicationCopy.failure(failure))
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
+                FluidWarningLabel(DesktopCloudPublicationCopy.failure(failure))
             }
         }
         .foregroundStyle(self.theme.palette.primaryText)
@@ -285,9 +281,7 @@ private struct DesktopCloudAssessmentSheet: View {
                             ProgressView(AppLocalization.text("cloud.assessment.loading", defaultValue: "Loading assessment options"))
                         }
                         if let failure = self.state.failure {
-                            Text(DesktopCloudPublicationCopy.failure(failure))
-                                .font(self.theme.typography.bodySmall)
-                                .foregroundStyle(self.theme.palette.readableText(self.theme.palette.warning))
+                            FluidWarningLabel(DesktopCloudPublicationCopy.failure(failure))
                         }
                         Button(AppLocalization.text("cloud.assessment.reload", defaultValue: "Reload options")) {
                             self.state.reloadAssessment(epoch: self.session.id)
@@ -296,7 +290,7 @@ private struct DesktopCloudAssessmentSheet: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Divider()
+                FluidHairline()
                 HStack {
                     Button(AppLocalization.text("cloud.assessment.cancel", defaultValue: "Cancel")) {
                         self.state.dismissAssessment(epoch: self.session.id)
@@ -315,7 +309,8 @@ private struct DesktopCloudAssessmentSheet: View {
         .font(self.theme.typography.bodySmall)
         .foregroundStyle(self.theme.palette.primaryText)
         .padding()
-        .frame(minWidth: 420, idealWidth: 560, maxWidth: 640, minHeight: 300, idealHeight: 520, maxHeight: 680)
+        .frame(minWidth: 420, idealWidth: 560, maxWidth: 640)
+        .pichiSheetHeight(min: 300, ideal: 520, max: 680)
         .onDisappear { self.state.dismissAssessment(epoch: self.session.id) }
         .accessibilityIdentifier("cloud.assessment.sheet")
     }
@@ -354,16 +349,19 @@ private struct DesktopCloudAssessmentSheet: View {
             if page.participants.isEmpty {
                 Text(AppLocalization.text("cloud.assessment.noParticipants", defaultValue: "No represented participants"))
             } else {
-                Picker(AppLocalization.text("cloud.assessment.participant", defaultValue: "Represented participant"),
-                       selection: Binding(get: { self.state.selectedParticipantID },
-                                          set: { self.state.selectParticipant($0, epoch: self.session.id) })) {
-                    Text(AppLocalization.text("cloud.assessment.chooseParticipant", defaultValue: "Choose a participant"))
-                        .tag(Optional<UUID>.none)
+                let choose = AppLocalization.text("cloud.assessment.chooseParticipant", defaultValue: "Choose a participant")
+                let title = AppLocalization.text("cloud.assessment.participant", defaultValue: "Represented participant")
+                Text(title).font(self.theme.typography.bodySmallStrong)
+                FluidDropdownPicker(title,
+                    selectedTitle: page.participants.first { $0.id == self.state.selectedParticipantID }?.displayName ?? choose,
+                    selection: Binding(get: { self.state.selectedParticipantID },
+                                       set: { self.state.selectParticipant($0, epoch: self.session.id) })) {
+                    Text(choose).tag(Optional<UUID>.none)
                     ForEach(page.participants, id: \.id) { participant in
                         Text(verbatim: participant.displayName).tag(Optional(participant.id))
                     }
                 }
-                .pickerStyle(.menu)
+                .fluidDropdownStyle()
                 .disabled(!page.canResolvePending || self.state.isWorking)
             }
             Text(AppLocalization.text("cloud.assessment.criteria", defaultValue: "Assessment criteria"))

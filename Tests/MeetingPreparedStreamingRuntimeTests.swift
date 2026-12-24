@@ -484,6 +484,15 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
 }
 
 @main struct MeetingPreparedStreamingRuntimeTests {
+    /// Waits for work outside the calling task. A fixed number of yields can run out before a busy machine has
+    /// started that work, so this waits by time, and the limit only ends a hang.
+    private static func waitUntil(_ isDone: () async -> Bool) async throws {
+        for _ in 0..<30_000 {
+            if await isDone() { return }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
     private nonisolated static func make(_ recorder: Recorder, silence: Bool = false, fail: Bool = false, invalid: Bool = false,
                                 refuseProgress: Bool = false) -> MeetingPreparedStreamingRuntime {
         MeetingPreparedStreamingRuntime(runtime: .init(), asr: SyntheticASR(recorder, silence: silence, fail: fail),
@@ -1475,6 +1484,8 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
         func run(recordEarly: Bool = false, slowDownstream: Bool = false,
                  futurePCMWait: Bool = false, pending: Int = 0) async throws -> (calls: [String], text: [String]) {
             let recorder = Recorder(), prepared = make(recorder)
+            // Judged over half a second, the delays below weigh as much as seconds of work do in a recording.
+            prepared.pacing = MeetingPCMPreviewPacing(judgedAudioSeconds: 0.5)
             let controller = try await MeetingStreamingPCMController.prepare { body in
                 do { try await body(prepared) } catch { await prepared.cleanup(); throw error }
                 await prepared.cleanup()
@@ -1484,10 +1495,7 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
             let first = MeetingPCMProgressiveWindow.fixture()
             let operation = Task { try await controller.recognize(window: first, offset: 0) }
             first.fixtureAppend(Array(repeating: 0.1, count: 4_000), final: false)
-            for _ in 0..<10_000 {
-                if recorder.snapshot.contains("asr:4000") { break }
-                await Task.yield()
-            }
+            try await self.waitUntil { recorder.snapshot.contains("asr:4000") }
             try require(recorder.snapshot.contains("asr:4000"), "First optional prefix must execute")
             if futurePCMWait { try await Task.sleep(for: .milliseconds(400)) }
             first.fixtureAppend(Array(repeating: 0.1, count: 4_000), final: true)
@@ -1502,10 +1510,7 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
             let second = MeetingPCMProgressiveWindow.fixture()
             let secondOperation = Task { try await controller.recognize(window: second, offset: 0.5) }
             second.fixtureAppend(Array(repeating: 0.1, count: 4_000), final: false)
-            for _ in 0..<10_000 {
-                if recorder.snapshot.contains("progress:12000") { break }
-                await Task.yield()
-            }
+            try await self.waitUntil { recorder.snapshot.contains("progress:12000") }
             try require(recorder.snapshot.contains("progress:12000"),
                         "Suppressed prefixes still feed every sample to the diarizer and progress owner")
             // The progress callback precedes inference. Give its continuation time to run.
@@ -1553,17 +1558,11 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
             for (index, frames) in [48_000, 160_000, 112_000].enumerated() {
                 window.fixtureAppend(Array(repeating: Float(0.1), count: frames),
                                      final: index == 2 && !emptyFinal)
-                for _ in 0..<10_000 {
-                    if recorder.snapshot.filter({ $0.hasPrefix("asr:") }).count >= index + 1 { break }
-                    await Task.yield()
-                }
+                try await self.waitUntil { recorder.snapshot.filter({ $0.hasPrefix("asr:") }).count >= index + 1 }
                 try require(recorder.snapshot.filter { $0.hasPrefix("asr:") }.count >= index + 1,
                             "Each growing source update must still reach ASR")
                 if index < 2 || emptyFinal {
-                    for _ in 0..<10_000 {
-                        if recorder.snapshot.filter({ $0.hasPrefix("preview-privacy:") }).count >= index + 1 { break }
-                        await Task.yield()
-                    }
+                    try await self.waitUntil { recorder.snapshot.filter({ $0.hasPrefix("preview-privacy:") }).count >= index + 1 }
                     try require(recorder.snapshot.filter { $0.hasPrefix("preview-privacy:") }.count == index + 1,
                                 "Genuinely growing observations retain the protected preview gate")
                 }
@@ -1613,10 +1612,7 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
                 catch { return false }
             })
         let operation = Task { try await runtime.recognize(window: window, offset: 0, preview: nil) }
-        for _ in 0..<10_000 {
-            if recorder.snapshot.contains("query-begin") { break }
-            await Task.yield()
-        }
+        try await self.waitUntil { recorder.snapshot.contains("query-begin") }
         try require(recorder.snapshot.contains("query-begin"), "Cancellation fixture reaches the actual async query seam")
         operation.cancel()
         do { _ = try await operation.value; throw FixtureFailure.invalid } catch is CancellationError {}
@@ -1630,10 +1626,7 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
         })
         let speechOperation = Task { try await speechRuntime.recognize(window: speechWindow, offset: 0, preview: nil) }
         speechWindow.fixtureAppend(Array(repeating: 0, count: 48_000), final: false)
-        for _ in 0..<10_000 {
-            if speechRecorder.snapshot.contains("asr:48000") { break }
-            await Task.yield()
-        }
+        try await self.waitUntil { speechRecorder.snapshot.contains("asr:48000") }
         speechWindow.fixtureAppend(Array(repeating: 0, count: 48_000), final: true)
         let speechResult = try await speechOperation.value
         try require(speechRecorder.snapshot.filter { $0 == "activity-query" }.count == 1
@@ -1669,10 +1662,7 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
             for (index, delta) in [48_000, 160_000, 112_000].enumerated() {
                 window.fixtureAppend(Array(repeating: Float(index + 1) / 10, count: delta),
                                      final: index == 2 && !emptyFinal)
-                for _ in 0..<10_000 {
-                    if await asr.capabilityChecks >= index + 1 { break }
-                    await Task.yield()
-                }
+                try await self.waitUntil { await asr.capabilityChecks >= index + 1 }
                 try require(await asr.capabilityChecks >= index + 1, "Each PCM boundary must reach the dynamic capability")
             }
             if emptyFinal { window.fixtureAppend([], final: true) }
@@ -1703,10 +1693,7 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
                 timing: .init(), permitsIntermediateObservations: true,
                 preview: { _ in recorder.event("unexpected-preview") })
         }
-        for _ in 0..<10_000 {
-            if recorder.snapshot.contains("asr:1") { break }
-            await Task.yield()
-        }
+        try await self.waitUntil { recorder.snapshot.contains("asr:1") }
         try require(recorder.snapshot.contains("asr:1"), "The noncooperative synthetic native inference must start")
         operation.cancel()
         for _ in 0..<20 { await Task.yield() }
@@ -1981,10 +1968,7 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
         let audio = (0..<128_000).map { 0.1 * sin(Float($0) * 0.031) }
         _ = try await controller.recognize(window: .fixture(samples: audio, final: true), offset: 0)
         let finish = Task { try await controller.finishStreaming() }
-        for _ in 0..<10_000 {
-            if scope.snapshot.contains("voice-encode") { break }
-            await Task.yield()
-        }
+        try await self.waitUntil { scope.snapshot.contains("voice-encode") }
         try require(scope.snapshot.contains("voice-encode"), "The synthetic owner encoder must start")
         let joined = Task { await controller.cancelAndWait(); scope.event("cancel-joined") }
         for _ in 0..<20 { await Task.yield() }

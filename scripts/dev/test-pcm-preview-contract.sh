@@ -7,6 +7,7 @@ pichi_build="$pichi_root/.build/pcm-preview-contract"
 mkdir -p "$pichi_build"
 swiftc -swift-version 6 -parse-as-library -module-cache-path "$pichi_build/ModuleCache" \
     Sources/Fluid/Services/Meeting/Backend/MeetingParakeetNemotronRuntime.swift \
+    Sources/Fluid/Services/Meeting/Backend/MeetingGrowingPhrasePolicy.swift \
     Tests/MeetingPCMPreviewContractTests.swift -o "$pichi_build/tests"
 "$pichi_build/tests"
 

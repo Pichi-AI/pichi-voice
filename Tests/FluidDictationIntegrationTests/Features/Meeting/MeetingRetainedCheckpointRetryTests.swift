@@ -26,6 +26,17 @@ final class MeetingRetainedCheckpointRetryTests: XCTestCase {
         XCTAssertEqual(saved?.state, .completed)
     }
 
+    /// A recording interrupted while it was processed without participants gets them on the next try.
+    func testRetryDropsACheckpointMadeWithoutParticipants() async throws {
+        let fixture = try await self.staleCheckpointFixture(mode: .readRealCheckpoint, speakerLabels: false)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let completed = try await fixture.coordinator.retryProcessing(sessionID: fixture.session.id)
+        XCTAssertEqual(completed.state, .completed)
+        XCTAssertEqual(completed.speakerLabelsEnabled, true)
+        XCTAssertEqual(fixture.processing.sawCleanWorkingState, [false, true])
+        XCTAssertEqual(try Data(contentsOf: fixture.audio), fixture.audioBytes)
+    }
+
     func testRetryRestartsAStaleCheckpointOnlyOnceAndNeverForASaveFailure() async throws {
         for failure in [MeetingRetainedProcessingCheckpoint.Failure.changedInput, .invalid, .changedConfiguration, .unavailable] {
             let fixture = try await self.staleCheckpointFixture(mode: .alwaysThrow(failure))
@@ -97,11 +108,13 @@ final class MeetingRetainedCheckpointRetryTests: XCTestCase {
     }
 
     private func staleCheckpointFixture(mode: StaleCheckpointProcessingController.Mode,
-                                        writesWorkingState: Bool = true) async throws -> StaleCheckpointFixture {
+                                        writesWorkingState: Bool = true,
+                                        speakerLabels: Bool? = nil) async throws -> StaleCheckpointFixture {
         let root = self.makeTempDirectory()
         let store = MeetingSessionStore(rootDirectory: root)
-        let session = self.makeSession(state: .interrupted, endedAt: Date(),
+        var session = self.makeSession(state: .interrupted, endedAt: Date(),
             audioTracks: [self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])])
+        session.speakerLabelsEnabled = speakerLabels
         try await store.create(session)
         let directory = try await store.sessionDirectory(for: session.id)
         if writesWorkingState {

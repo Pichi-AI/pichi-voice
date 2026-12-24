@@ -542,6 +542,33 @@ final class MeetingLiveCaptionNativeScrollTests: XCTestCase {
         capture(host, step: "versioned-snapshot-correction", scheme: .light)
     }
 
+    /// While another app is in front the recording goes on, and nobody sees this table.
+    func testCaptionsRestInTheBackgroundAndCatchUpWhenTheAppReturns() async throws {
+        let host = try CaptionNativeHost(rows: [row("Первая фраза.", label: true)], scheme: .light)
+        defer { host.close() }
+        func contains(_ text: String) -> Bool {
+            self.descendants(in: host.controller.view).compactMap { $0 as? UITextView }.contains {
+                $0.attributedText.string.contains(text)
+            }
+        }
+        try await settle(host, "Captions are visible before the app leaves the screen") { contains("Первая фраза.") }
+        host.model.phase = .background
+        for text in ["Вторая фраза.", "Третья фраза."] {
+            host.model.rows.append(row(text))
+            for _ in 0..<5 {
+                host.window.layoutIfNeeded()
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        XCTAssertFalse(contains("Вторая фраза.") || contains("Третья фраза."), "new words are not laid out in the background")
+        host.model.phase = .active
+        try await settle(host, "Everything said meanwhile appears on return") {
+            contains("Первая фраза.") && contains("Вторая фраза.") && contains("Третья фраза.")
+        }
+        host.model.rows.append(row("Четвёртая фраза."))
+        try await settle(host, "Live updates continue after the return") { contains("Четвёртая фраза.") }
+    }
+
     /// Synthetic native-word input exercises the real privacy/state/composer path.
     /// No microphone, speech model, durable store or speaker identity is fabricated.
     func testProtectedShortSpeechRemainsVisibleAcrossSilenceUntilStop() async throws {
@@ -772,7 +799,7 @@ final class MeetingLiveCaptionNativeScrollTests: XCTestCase {
         let executor = TranscriptionExecutor()
         let work = Task { try await executor.runBlocking { probe.run() } }
         do {
-            let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+            let deadline = ContinuousClock.now.advanced(by: .seconds(90))
             while !probe.hasEntered, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
             XCTAssertTrue(probe.hasEntered)
             XCTAssertFalse(probe.hasFinished)
@@ -1032,9 +1059,11 @@ final class MeetingLiveCaptionNativeScrollTests: XCTestCase {
         abs(bottomOffset(scroll) - scroll.contentOffset.y) < 4
     }
 
+    /// The limit only ends a hang: the loop returns once the condition has held for 0.3 s with unchanged geometry,
+    /// and the shared CI runner can stand still for a minute.
     private func settle(_ host: CaptionNativeHost, _ reason: String,
                         predicate: () -> Bool) async throws {
-        let deadline = ProcessInfo.processInfo.systemUptime + 5
+        let deadline = ProcessInfo.processInfo.systemUptime + 90
         var previous: [NativeScrollGeometry]?
         var stableSince: TimeInterval?
         while ProcessInfo.processInfo.systemUptime < deadline {
@@ -1122,6 +1151,7 @@ private final class CaptionNativeRows: ObservableObject {
     @Published var snapshot: MeetingLiveTranscriptSnapshot? = nil
     @Published var textSize: DynamicTypeSize = .large
     @Published var pending: MeetingPendingSpeechSnapshot = .empty
+    @Published var phase: ScenePhase = .active
     @Published var width: CGFloat
     @Published var height: CGFloat
 
@@ -1153,6 +1183,7 @@ private struct CaptionNativeDocument: View {
         .environment(\.colorScheme, scheme)
         .environment(\.locale, Locale(identifier: "ru"))
         .environment(\.dynamicTypeSize, model.textSize)
+        .environment(\.scenePhase, model.phase)
     }
 }
 

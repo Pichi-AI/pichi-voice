@@ -4,6 +4,9 @@ import Foundation
 // through a redirect, even if the original URL was localhost.
 nonisolated enum PichiMeetingSummaryTransport {
     static let ollamaContextTokens = 8192
+    /// The model stays loaded between the parts of one summary; `snapshot` unloads it when the attempt ends.
+    /// The short lease frees the memory even when the app never gets to say so.
+    static let ollamaKeepAliveSeconds = 60
     static let maximumLedgerSchemaEnumValues = 1000
     static let redirectPolicy = RedirectRefusal()
     static let session: URLSession = {
@@ -83,11 +86,15 @@ nonisolated enum PichiMeetingSummaryTransport {
         guard existing[alias] == nil else { throw LLMError.invalidResponse }
         try Task.checkCancellation()
         let release = PichiMeetingSummarySnapshotRelease {
+            // Asked by this attempt's own name, before it is deleted. Without an answer the lease above ends by itself.
+            if let unload = try? self.nativeRequest(configuration.baseURL, apiKey: configuration.apiKey, path: "/api/generate",
+                                                    method: "POST", body: ["model": alias, "keep_alive": 0, "stream": false]) {
+                _ = try? await load(unload)
+            }
             let request = try self.nativeRequest(configuration.baseURL, apiKey: configuration.apiKey,
                                                  path: "/api/delete", method: "DELETE", body: ["model": alias])
             let (_, response) = try await load(request)
-            // Missing is already released. Never enumerate/delete other aliases and
-            // never issue a global runner unload on this shared local server.
+            // Missing is already released. Never enumerate/delete other aliases on this shared local server.
             guard let http = response as? HTTPURLResponse, [200, 404].contains(http.statusCode) else { throw LLMError.invalidResponse }
         }
         // Detached only for non-cancellable acknowledgement; the client task is
@@ -189,7 +196,7 @@ nonisolated enum PichiMeetingSummaryTransport {
         if (thinking as? Bool) == false { options["temperature"] = 0 }
         var body: [String: Any] = [
             "model": config.model, "messages": config.messages, "stream": false,
-            "think": thinking, "keep_alive": 0, "options": options,
+            "think": thinking, "keep_alive": self.ollamaKeepAliveSeconds, "options": options,
             "truncate": false, "shift": false,
         ]
         if let schema = structured?["schema"] { body["format"] = schema }

@@ -1,0 +1,383 @@
+@preconcurrency import AVFoundation
+@testable import FluidVoice_Debug
+import CoreMedia
+import SwiftUI
+import XCTest
+
+/// Pichi: a click on a word plays the meeting from it. The recording is a real one and nearly silent.
+@MainActor
+final class MeetingWordPlaybackTests: XCTestCase {
+    private static let spoken = "Let us start with queue books today please", reply = "Agreed tomorrow"
+
+    private final class Model: ObservableObject {
+        @Published var meeting: MeetingSession
+        init(_ meeting: MeetingSession) { self.meeting = meeting }
+    }
+
+    private struct Page: View {
+        @ObservedObject var model: Model
+        let notes = MeetingNotesModel { _, _ in throw CancellationError() }
+
+        var body: some View {
+            MeetingResultCanvas(
+                session: self.model.meeting, isQuiescent: true, canUndo: false, notes: self.notes,
+                onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
+                onEditTranscriptSegments: { edits, _ in
+                    var meeting = self.model.meeting
+                    for edit in edits {
+                        guard let index = meeting.transcriptSegments.firstIndex(where: { $0.id == edit.segmentID }) else { continue }
+                        meeting.transcriptSegments[index].text = edit.text
+                        meeting.transcriptSegments[index].revision += 1
+                    }
+                    do { try await MeetingSessionStore.shared.save(meeting) } catch { return error.localizedDescription }
+                    self.model.meeting = meeting
+                    return nil
+                },
+                onNameUnknownSegment: { _, _ in }, onUndo: { false }, onRenameSession: { _ in }, onAssignSpeakers: { _ in nil }, onClose: nil
+            )
+        }
+    }
+
+    private var profile: PichiMeetingGuestProfile?
+
+    override func setUp() async throws {
+        try await super.setUp()
+        self.profile = try PichiMeetingGuestProfile(composingAccount: true)
+    }
+
+    override func tearDown() async throws {
+        self.profile?.restore()
+        self.profile = nil
+        try await super.tearDown()
+    }
+
+    /// Ada says a word a second, and Grace answers after a pause. A finished transcription stores every word with its
+    /// time. Older ones stored a line as a whole.
+    private func meeting(in store: any MeetingSessionStoring, isStoredByLine: Bool = false) async throws -> MeetingSession {
+        var session = MeetingSession(configuration: .init(
+            mode: .inRoom, title: "Synthetic playback", microphone: .init(captureDeviceID: "synthetic", displayName: "Synthetic"),
+            audioStorageMode: .retainedFiles), timebase: PichiMeetingUIFixtures.timebase)
+        session.profileOwnership = .guest
+        try await store.create(session)
+        let writer = try MeetingAudioChunkWriter(
+            track: .init(id: UUID(), kind: .microphone, sourceIdentifier: "synthetic", sourceDisplayName: "Synthetic", format: nil,
+                         timebase: PichiMeetingUIFixtures.timebase, health: .waiting, chunks: []),
+            sessionDirectory: try await store.sessionDirectory(for: session.id), chunkDuration: 60, eventHandler: { _ in })
+        for second in 0..<10 {
+            let sound = try MeetingCapturePCMConverter.sampleBuffer(
+                buffer: PichiMeetingUIFixtures.quietBuffer(seconds: 1), presentationTime: CMTime(value: CMTimeValue(second), timescale: 1))
+            // The writer takes a few seconds at once.
+            while !writer.enqueue(sound) { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        session.audioTracks = [await writer.stop()]
+        session.state = .completed
+        session.endedAt = session.startedAt.addingTimeInterval(10)
+        session = PichiMeetingUIFixtures.withTranscript(session, texts: [Self.spoken, Self.reply])
+        for (index, (start, end)) in [(0.0, 8.0), (8.5, 9.5)].enumerated() {
+            session.transcriptSegments[index].start = .init(value: Int64(start * 1000), timescale: 1000)
+            session.transcriptSegments[index].end = .init(value: Int64(end * 1000), timescale: 1000)
+            session.transcriptSegments[index].nativeTiming = .init(start: start, end: end)
+        }
+        if !isStoredByLine { session = PichiMeetingUIFixtures.wordByWord(session) }
+        try await store.save(session)
+        return session
+    }
+
+    private func wait(_ timeout: TimeInterval = 10, until condition: () -> Bool) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    // MARK: - The player
+
+    func testAPlaceInTheMeetingIsFoundInTheSoundOfItsParagraph() {
+        let file = URL(fileURLWithPath: "/unused.caf")
+        // Two seconds of sound, three that were not recorded, three more seconds.
+        let slices: [MeetingSegmentPlaybackPlan.Slice] = [
+            .init(url: file, start: 5, end: 7, meetingStart: 10), .init(url: file, start: 0, end: 3, meetingStart: 15),
+        ]
+        for (moment, position) in [(9.0, 0.0), (10, 0), (11.5, 1.5), (13, 2), (15, 2), (16.5, 3.5), (99, 5)] {
+            XCTAssertEqual(MeetingSegmentPlaybackPlan.position(of: moment, in: slices), position, accuracy: 0.0001, "\(moment)")
+        }
+        XCTAssertEqual(MeetingSegmentPlaybackPlan.position(of: 3, in: []), 0)
+    }
+
+    /// The page has grouped the words into paragraphs. A click does not group them again while they are the same.
+    func testAParagraphOfTheShownMeetingIsFoundAtOnce() throws {
+        let meeting = PichiMeetingUIFixtures.wordByWord(PichiMeetingUIFixtures.withTranscript(
+            PichiMeetingUIFixtures.withFinalizedAudio(PichiMeetingUIFixtures.session("Review", state: .completed)), texts: [Self.spoken, Self.reply]))
+        let segments = meeting.transcriptSegments.map(\.id), paragraph = Array(segments.prefix(8))
+        let found = try MeetingSegmentPlaybackPlan.segmentRange(in: meeting, segmentIDs: paragraph, shown: meeting)
+        XCTAssertEqual(found, try MeetingSegmentPlaybackPlan.segmentRange(in: meeting, segmentIDs: paragraph))
+        XCTAssertEqual(found.end, meeting.transcriptSegments[7].end)
+        // The first words are no paragraph, which only a new grouping tells.
+        XCTAssertNoThrow(try MeetingSegmentPlaybackPlan.segmentRange(in: meeting, segmentIDs: Array(segments.prefix(3)), shown: meeting))
+
+        // A meeting that was stored with other words or names meanwhile is read as a whole.
+        var stored = meeting
+        stored.transcriptSegments[3].speakerID = stored.speakers[1].id
+        XCTAssertThrowsError(try MeetingSegmentPlaybackPlan.segmentRange(in: stored, segmentIDs: paragraph, shown: meeting))
+        XCTAssertThrowsError(try MeetingSegmentPlaybackPlan.segmentRange(in: meeting, segmentIDs: paragraph + [UUID()], shown: meeting))
+        XCTAssertThrowsError(try MeetingSegmentPlaybackPlan.segmentRange(in: meeting, segmentIDs: Array(segments.prefix(3)), shown: nil))
+        XCTAssertEqual(try MeetingSegmentPlaybackPlan.segmentRange(in: meeting, segmentIDs: [segments[4]], shown: meeting), meeting.transcriptSegments[4])
+    }
+
+    func testTheSoundBeginsAtTheClickedWord() async throws {
+        let directory = PichiMeetingUIFixtures.temporaryDirectory("MeetingWordPlaybackTests")
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let store = MeetingSessionStore(rootDirectory: directory)
+        let meeting = try await self.meeting(in: store), segments = meeting.transcriptSegments.map(\.id)
+        let first = Array(segments.prefix(8)), second = Array(segments.suffix(2))
+        let playback = MeetingSegmentPlayback(store: store)
+        defer { playback.stop() }
+        var positions: [Double] = []
+        let observation = playback.progress.$elapsed.sink { positions.append($0) }
+        defer { observation.cancel() }
+        func player() throws -> AVPlayer {
+            try XCTUnwrap(Mirror(reflecting: playback).children.first { $0.label == "player" }?.value as? AVPlayer)
+        }
+
+        playback.play(session: meeting, segmentIDs: first, from: 4.8, isApproximate: false)
+        XCTAssertTrue(playback.isLoading)
+        try await self.wait { !playback.isLoading }
+        XCTAssertNil(playback.errorMessage)
+        XCTAssertTrue(playback.progress.isPlaying)
+        XCTAssertFalse(playback.isApproximate)
+        let firstPlayer = try player()
+        try await self.wait { firstPlayer.rate > 0 }
+        XCTAssertEqual(firstPlayer.rate, 1, "The first click is heard, not only shown")
+        XCTAssertEqual(firstPlayer.currentTime().seconds, 4.8, accuracy: 1)
+        XCTAssertEqual(playback.progress.duration, 8, accuracy: 0.05)
+        XCTAssertTrue(positions.contains { abs($0 - 4.8) < 0.001 }, "\(positions)")
+        XCTAssertFalse(positions.contains { $0 > 0 && $0 < 4.75 }, "Nothing before it was played: \(positions)")
+
+        // The next word of the same paragraph is there at once.
+        playback.play(session: meeting, segmentIDs: first, from: 1.8, isApproximate: true)
+        XCTAssertFalse(playback.isLoading)
+        XCTAssertEqual(playback.progress.elapsed, 1.8)
+        XCTAssertTrue(playback.isApproximate)
+        let sound = try player()
+        try await self.wait { abs(sound.currentTime().seconds - 1.8) < 1 }
+        XCTAssertEqual(sound.currentTime().seconds, 1.8, accuracy: 1)
+
+        // Whoever moves the slider knows the place.
+        playback.seek(to: 3)
+        XCTAssertFalse(playback.isApproximate)
+
+        XCTAssertTrue(playback.setPaused(true))
+        XCTAssertFalse(playback.progress.isPlaying)
+        XCTAssertFalse(playback.setPaused(true), "There is nothing to pause any more")
+        playback.play(session: meeting, segmentIDs: first, from: 5.8, isApproximate: false)
+        XCTAssertTrue(playback.progress.isPlaying, "A click on a word plays a paused sound")
+        XCTAssertTrue(playback.setPaused(true))
+        XCTAssertTrue(playback.setPaused(false))
+        XCTAssertTrue(playback.progress.isPlaying)
+
+        // Corrected words and names leave the sound as it is.
+        var corrected = meeting
+        corrected.transcriptSegments[4].text = "QuickBooks"
+        corrected.speakers[0].displayName = "Ada Lovelace"
+        playback.stopIfReplaced(in: corrected)
+        XCTAssertEqual(playback.activeSegmentID, first.first)
+
+        // Another paragraph has its own time.
+        playback.play(session: meeting, segmentIDs: second, from: 8.8, isApproximate: false)
+        try await self.wait { !playback.isLoading }
+        XCTAssertNil(playback.errorMessage)
+        XCTAssertEqual(playback.progress.duration, 1, accuracy: 0.05)
+        XCTAssertTrue(positions.contains { abs($0 - 0.3) < 0.001 }, "\(positions.suffix(5))")
+        corrected.transcriptSegments = PichiMeetingUIFixtures.wordByWord(PichiMeetingUIFixtures.withTranscript(meeting)).transcriptSegments
+        playback.stopIfReplaced(in: corrected)
+        XCTAssertNil(playback.activeSegmentID, "The words of another transcript were said at other times")
+        XCTAssertFalse(playback.setPaused(false))
+
+        // The Audio button of a paragraph plays it from its beginning, and pauses it.
+        playback.toggle(session: meeting, segmentIDs: second)
+        try await self.wait { !playback.isLoading }
+        XCTAssertTrue(playback.progress.isPlaying)
+        XCTAssertLessThan(playback.progress.elapsed, 0.3)
+        let button = try player()
+        try await self.wait { button.rate > 0 }
+        XCTAssertEqual(button.rate, 1)
+        playback.toggle(session: meeting, segmentIDs: second)
+        XCTAssertFalse(playback.progress.isPlaying)
+    }
+
+    func testWhoeverTypesBeforeTheSoundIsThereHearsNothing() async throws {
+        let directory = PichiMeetingUIFixtures.temporaryDirectory("MeetingWordPlaybackTests")
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let store = MeetingSessionStore(rootDirectory: directory)
+        let meeting = try await self.meeting(in: store)
+        let playback = MeetingSegmentPlayback(store: store)
+        defer { playback.stop() }
+        var hasPlayed = false
+        let observation = playback.progress.$isPlaying.sink { hasPlayed = hasPlayed || $0 }
+        defer { observation.cancel() }
+        playback.play(session: meeting, segmentIDs: Array(meeting.transcriptSegments.map(\.id).prefix(8)), from: 2, isApproximate: false)
+        XCTAssertTrue(playback.isLoading)
+        XCTAssertFalse(playback.setPaused(false))
+        XCTAssertTrue(playback.setPaused(true))
+        XCTAssertNil(playback.activeSegmentID)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(hasPlayed)
+        XCTAssertNil(playback.errorMessage)
+    }
+
+    // MARK: - The page
+
+    private func open(isStoredByLine: Bool = false, prepare: (inout MeetingSession) -> Void = { _ in }) async throws -> (model: Model, host: PichiMeetingUIHost) {
+        PichiHostedAccessibility.turnOn(for: self)
+        var meeting = try await self.meeting(in: MeetingSessionStore.shared, isStoredByLine: isStoredByLine)
+        let id = meeting.id
+        addTeardownBlock { try? await MeetingSessionStore.shared.delete(id: id) }
+        prepare(&meeting)
+        let model = Model(meeting)
+        let host = PichiMeetingUIHost(Page(model: model), size: NSSize(width: 1000, height: 900))
+        await host.settle(timeout: 5) { host.transcript(showing: Self.spoken) != nil && host.transcript(showing: Self.reply) != nil }
+        return (model, host)
+    }
+
+    func testAClickOnAWordOpensThePlayerThere() async throws {
+        let (_, host) = try await self.open()
+        defer { host.close() }
+        let text = try XCTUnwrap(host.transcript(showing: Self.spoken), host.dump())
+        let reply = try XCTUnwrap(host.transcript(showing: Self.reply), host.dump()), place = host.frameInWindow(reply)
+        XCTAssertNil(host.player)
+
+        host.click(try host.point(of: "books", in: text), throughApplication: true)
+        await host.settle(timeout: 10) { host.playerSays("Pause audio chunk") }
+        XCTAssertTrue(host.playerSays("Pause audio chunk"), "The sound plays\n\(host.dump())")
+        let first = try XCTUnwrap(host.playerSecond, host.dump())
+        XCTAssertTrue((4...7).contains(first), "\(first)")
+        XCTAssertFalse(host.playerSays("Approximate place"), "The word was stored with its time")
+        XCTAssertNil(host.correctionField, "One click corrects nothing")
+        XCTAssertEqual(host.frameInWindow(reply), place, "The player moves no word")
+        XCTAssertEqual(text.chosenRange, (text.string as NSString).range(of: "books"))
+
+        host.click(try host.point(of: "Let", in: text), throughApplication: true)
+        await host.settle(timeout: 2) { (host.playerSecond ?? 9) < 4 }
+        XCTAssertLessThan(try XCTUnwrap(host.playerSecond), 4, "The next click leads elsewhere")
+
+        // Another paragraph takes the same player.
+        host.click(try host.point(of: "tomorrow", in: reply), throughApplication: true)
+        await host.settle(timeout: 10) { reply.chosenRange != nil && host.playerSecond == 0 && host.player != nil }
+        XCTAssertEqual(host.descendants(DictionarySelectableTextView.self).compactMap(\.chosenRange).count, 1, "One word is chosen on the page")
+
+        try await host.closePlayer()
+    }
+
+    /// Listening and correcting go together: a double click stops the sound, and the corrected words keep their places.
+    func testADoubleClickCorrectsTheWordThatWasHeard() async throws {
+        let (model, host) = try await self.open()
+        defer { host.close() }
+        let text = try XCTUnwrap(host.transcript(showing: Self.spoken), host.dump())
+        let field = try await host.openCorrection(of: "today", in: text)
+        XCTAssertEqual(field.stringValue, "today")
+        XCTAssertNil(host.player, "The player of the first click is gone")
+        host.press(53, "\u{1b}")
+        await host.settle(timeout: 1) { host.correctionField == nil }
+
+        host.click(try host.point(of: "queue", in: text), throughApplication: true)
+        await host.settle(timeout: 10) { host.playerSays("Pause audio chunk") }
+        await host.settle(timeout: NSEvent.doubleClickInterval + 0.1)
+        host.drag(from: try host.point(of: "queue", in: text), to: try host.point(of: "books", in: text))
+        await host.settle(timeout: 2) { host.correctionField != nil }
+        XCTAssertEqual(host.correctionField?.stringValue, "queue books", host.dump())
+        XCTAssertTrue(host.playerSays("Play audio chunk"), "Whoever types does not listen, and can go on later\n\(host.dump())")
+        try host.type("QuickBooks", into: try XCTUnwrap(host.correctionField))
+        host.pressReturn()
+        let corrected = "Let us start with QuickBooks today please"
+        await host.settle(timeout: 5) { host.correctionField == nil && MeetingTranscriptExporter.text(for: model.meeting).contains(corrected) }
+        XCTAssertEqual(text.string, corrected, host.dump())
+        XCTAssertNotNil(host.player, "A correction leaves the sound as it is")
+
+        host.click(try host.point(of: "please", in: text), throughApplication: true)
+        await host.settle(timeout: 10) { host.playerSays("Pause audio chunk") && (host.playerSecond ?? 0) >= 6 }
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(host.playerSecond, host.dump()), 6, "The words after it are where they were\n\(host.dump())")
+        XCTAssertFalse(host.playerSays("Approximate place"))
+    }
+
+    /// A dictation begins while the reader listens. It would hear the old recording.
+    func testADictationPausesTheSoundAndWordsStartNoneMeanwhile() async throws {
+        let (_, host) = try await self.open()
+        defer { host.close() }
+        let text = try XCTUnwrap(host.transcript(showing: Self.spoken), host.dump())
+        host.click(try host.point(of: "queue", in: text), throughApplication: true)
+        await host.settle(timeout: 10) { host.playerSays("Pause audio chunk") && (host.playerSecond ?? 0) >= 4 }
+        XCTAssertTrue(host.playerSays("Pause audio chunk"), host.dump())
+
+        let asr = AppServices.shared.asr
+        asr.configureDictationModeSwitchForTesting(ownedLease: nil, starting: true)
+        defer { asr.configureDictationModeSwitchForTesting(ownedLease: nil) }
+        await host.settle(timeout: 2) { host.playerSays("Play audio chunk") }
+        XCTAssertTrue(host.playerSays("Play audio chunk"), "The sound is paused\n\(host.dump())")
+        host.click(try host.point(of: "Let", in: text), throughApplication: true)
+        host.press(49, " ")
+        await host.settle(timeout: NSEvent.doubleClickInterval + 0.2)
+        XCTAssertEqual(text.chosenRange, NSRange(location: 0, length: 3))
+        XCTAssertTrue(host.playerSays("Play audio chunk"), host.dump())
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(host.playerSecond), 4, "The click led nowhere")
+
+        // Its own button is pressed on purpose.
+        AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.element(labeled: AppLocalization.text("Play audio chunk"), under: host.view), host.dump()))
+        await host.settle(timeout: 2) { host.playerSays("Pause audio chunk") }
+        XCTAssertTrue(host.playerSays("Pause audio chunk"), host.dump())
+
+        asr.configureDictationModeSwitchForTesting(ownedLease: nil)
+        host.click(try host.point(of: "Let", in: text), throughApplication: true)
+        await host.settle(timeout: 2) { (host.playerSecond ?? 9) < 4 }
+        XCTAssertLessThan(try XCTUnwrap(host.playerSecond), 4, "After the dictation words lead to their sound again")
+    }
+
+    func testAnEstimatedPlaceSaysSo() async throws {
+        let (_, host) = try await self.open(isStoredByLine: true)
+        defer { host.close() }
+        let text = try XCTUnwrap(host.transcript(showing: Self.spoken), host.dump())
+        host.click(try host.point(of: "please", in: text), throughApplication: true)
+        await host.settle(timeout: 10) { host.playerSays("Pause audio chunk") }
+        XCTAssertTrue(host.playerSays("Approximate place"), host.dump())
+        XCTAssertTrue((3...8).contains(try XCTUnwrap(host.playerSecond)))
+        // The first word of the line has a time.
+        host.click(try host.point(of: "Let", in: text), throughApplication: true)
+        await host.settle(timeout: 2) { !host.playerSays("Approximate place") }
+        XCTAssertFalse(host.playerSays("Approximate place"), host.dump())
+    }
+
+    func testAMeetingWithoutItsSoundIsOnlyCorrected() async throws {
+        let (_, host) = try await self.open { $0.retention.audioDeletedAt = Date() }
+        defer { host.close() }
+        let text = try XCTUnwrap(host.transcript(showing: Self.spoken), host.dump())
+        XCTAssertEqual(text.toolTip, AppLocalization.text("Double-click a word or drag across a phrase to correct it."))
+        host.click(try host.point(of: "start", in: text), throughApplication: true)
+        await host.settle(timeout: NSEvent.doubleClickInterval + 0.2)
+        XCTAssertNil(host.player, "There is nothing to play")
+        XCTAssertNil(host.correctionField)
+        XCTAssertEqual(text.chosenRange, (text.string as NSString).range(of: "start"), "The keyboard goes on from the word")
+        let field = try await host.openCorrection(of: "start", in: text)
+        XCTAssertEqual(field.stringValue, "start")
+    }
+
+    /// The meeting still names its sound, but the file is gone. The player says so, and correcting goes on.
+    func testALostRecordingIsToldAndTheWordIsStillCorrected() async throws {
+        let (model, host) = try await self.open()
+        defer { host.close() }
+        let directory = try await MeetingSessionStore.shared.sessionDirectory(for: model.meeting.id)
+        for chunk in model.meeting.audioTracks.flatMap(\.chunks) {
+            try FileManager.default.removeItem(at: directory.appendingPathComponent(chunk.relativeFilePath))
+        }
+        let reason = "This audio chunk is unavailable. Its recording may have been deleted or its timing could not be verified."
+        let text = try XCTUnwrap(host.transcript(showing: Self.spoken), host.dump())
+        host.click(try host.point(of: "books", in: text), throughApplication: true)
+        await host.settle(timeout: 10) { host.playerSays(reason) }
+        XCTAssertTrue(host.playerSays(reason), host.dump())
+        XCTAssertFalse(host.playerSays("Pause audio chunk"))
+
+        await host.settle(timeout: NSEvent.doubleClickInterval + 0.2)
+        let field = try await host.openCorrection(of: "books", in: text)
+        XCTAssertEqual(field.stringValue, "books")
+        try host.type("records", into: field)
+        host.pressReturn()
+        await host.settle(timeout: 5) { host.transcript(showing: "Let us start with queue records today please") != nil }
+        XCTAssertNotNil(host.transcript(showing: "Let us start with queue records today please"), host.dump())
+    }
+}

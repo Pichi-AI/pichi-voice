@@ -12,7 +12,7 @@ enum PrivateAIUpcomingModel: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .quad: "Fluid 1 Quad"
-        case .multilingual: "Fluid 1.1 Wave"
+        case .multilingual: "Wave"
         }
     }
 
@@ -49,8 +49,7 @@ struct PrivateAIModelPresentation: Codable, Hashable {
                 useCase: "Our best cleanup model yet",
                 language: "English, German, Spanish, French, Portuguese",
                 intelligence: 5,
-                speed: 4,
-                badge: "Research preview"
+                speed: 4
             )
         case "fluid-1":
             Self(summary: "The original Fluid model", useCase: "Will be deprecated soon. Cleanup and formatting across languages.", language: "Multilingual", intelligence: 4, speed: 2)

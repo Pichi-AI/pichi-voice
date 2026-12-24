@@ -876,6 +876,11 @@ struct MobileMeetingRoot: View {
                                     .fixedSize(horizontal: false, vertical: true)
                                     .accessibilityIdentifier("transcript.location")
                             }
+                            if let reason = session.expiredKeepAliveNotice {
+                                Text(reason)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityIdentifier("transcript.endReason")
+                            }
                         }.font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                     }
                     if let cloudPublication {
@@ -1310,8 +1315,7 @@ struct MobileMeetingRoot: View {
         guard canPresent(session) else { return }
         runPrivate { admission in
             let redactor = settings.meetingPIIRedactionRequested ? try settings.transcriptPrivacyRedactor(wrapping: privacy) : nil
-            guard let source = try await store.loadExistingSource(id: session.id,
-                expectedOwnership: session.profileOwnership ?? .guest) else { throw CocoaError(.fileNoSuchFile) }
+            guard let source = try await historySnapshot.storedSource(of: session, in: store) else { throw CocoaError(.fileNoSuchFile) }
             let fresh = source.session
             guard privatePresentation.publications.canPublish(admission), canPresent(fresh) else { return }
             let output: MeetingSession
@@ -1331,8 +1335,7 @@ struct MobileMeetingRoot: View {
     private func exportAudio(_ session: MeetingSession) {
         guard canPresent(session) else { return }
         runPrivate { admission in
-            guard let source = try await store.loadExistingSource(id: session.id,
-                expectedOwnership: session.profileOwnership ?? .guest) else { throw CocoaError(.fileNoSuchFile) }
+            guard let source = try await historySnapshot.storedSource(of: session, in: store) else { throw CocoaError(.fileNoSuchFile) }
             let fresh = source.session
             guard canPresent(fresh),
                   fresh.retention.audioDeletedAt == nil, fresh.hasFinalizedAudio
@@ -1347,8 +1350,7 @@ struct MobileMeetingRoot: View {
     private func exportProtectedTranscript(_ session: MeetingSession) {
         guard canPresent(session) else { return }
         runPrivate { admission in
-            guard let source = try await store.loadExistingSource(id: session.id,
-                expectedOwnership: session.profileOwnership ?? .guest) else { throw CocoaError(.fileNoSuchFile) }
+            guard let source = try await historySnapshot.storedSource(of: session, in: store) else { throw CocoaError(.fileNoSuchFile) }
             let fresh = source.session
             guard privatePresentation.publications.canPublish(admission), canPresent(fresh) else { return }
             let data = try await MeetingTranscriptExporter.protectedTranscriptJSONForSharing(for: fresh)
@@ -1389,18 +1391,7 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
     private var observers = Set<AnyCancellable>()
 
     init(profiles: PrivateProfileService = .shared) {
-        publications = MobilePrivatePublicationTasks(capture: {
-            let profile = PrivateProfileStorage.current
-            guard profiles.isPrivateDataVisible, !profiles.isTransitioning,
-                  PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(profile) else { return nil }
-            return .init(profile: profile, projectionRevision: profiles.projectionRevision)
-        }, validate: { context in
-            profiles.isPrivateDataVisible && !profiles.isTransitioning
-                && profiles.projectionRevision == context.projectionRevision
-                && PrivateProfileStorage.acceptsNewWork
-                && PrivateProfileStorage.current == context.profile
-                && PrivateProfileStorage.isReadable(context.profile)
-        })
+        publications = .visibleProfile(profiles)
         profiles.register(self)
         profiles.$isPrivateDataVisible.dropFirst().sink { [weak self] visible in
             if !visible { self?.invalidate() }

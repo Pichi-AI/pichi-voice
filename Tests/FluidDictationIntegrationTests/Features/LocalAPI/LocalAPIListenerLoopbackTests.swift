@@ -1,6 +1,7 @@
 import Darwin
 @testable import FluidVoice_Debug
 import Foundation
+import os
 import XCTest
 
 /// The Local API binds only the loopback addresses, so the port is neither reachable nor visible
@@ -21,8 +22,8 @@ final class LocalAPIListenerLoopbackTests: XCTestCase {
         for endpoint in loopback {
             try await Self.waitUntilAccepting(endpoint, port: port)
         }
-        for endpoint in external {
-            XCTAssertFalse(Self.accepts(endpoint, port: port), "The Local API accepted a connection on \(endpoint.name)")
+        for (endpoint, accepted) in zip(external, Self.acceptsSideBySide(external, port: port)) {
+            XCTAssertFalse(accepted, "The Local API accepted a connection on \(endpoint.name)")
         }
 
         await server.stop().value
@@ -31,7 +32,7 @@ final class LocalAPIListenerLoopbackTests: XCTestCase {
         }
     }
 
-    private struct Endpoint {
+    private nonisolated struct Endpoint: Sendable {
         let name: String
         let address: sockaddr_storage
     }
@@ -87,8 +88,19 @@ final class LocalAPIListenerLoopbackTests: XCTestCase {
         return endpoints
     }
 
+    /// An address that drops packets costs the whole connect deadline, and a Mac has many addresses, so
+    /// they are probed side by side. An address that was somehow not probed counts as accepting.
+    private nonisolated static func acceptsSideBySide(_ endpoints: [Endpoint], port: UInt16) -> [Bool] {
+        let answers = OSAllocatedUnfairLock(initialState: [Bool](repeating: true, count: endpoints.count))
+        DispatchQueue.concurrentPerform(iterations: endpoints.count) { index in
+            let accepted = Self.accepts(endpoints[index], port: port)
+            answers.withLock { $0[index] = accepted }
+        }
+        return answers.withLock { $0 }
+    }
+
     /// A non-blocking connect with a short deadline, so an address that drops packets cannot hang the test.
-    private static func accepts(_ endpoint: Endpoint, port: UInt16) -> Bool {
+    private nonisolated static func accepts(_ endpoint: Endpoint, port: UInt16) -> Bool {
         var address = endpoint.address
         let family = Int32(address.ss_family)
         withUnsafeMutablePointer(to: &address) { pointer in

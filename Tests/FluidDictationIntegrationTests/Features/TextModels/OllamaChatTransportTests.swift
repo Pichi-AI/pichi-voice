@@ -230,8 +230,7 @@ final class OllamaChatTransportTests: XCTestCase {
         let pending = Task { try await DictationPostProcessingService.shared.prewarmLocalModel(route, client: context.client) }
         for _ in 0..<100 where context.fixture.requests.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(context.fixture.requests.count, 1)
-        let activity = OllamaWarmupActivity()
-        let result = try await MeetingSummaryActivityCoordinator.shared.withSummary(activity: activity) {
+        let result = try await MeetingSummaryActivityCoordinator.shared.withSummary {
             await self.fulfillment(of: [context.fixture.stopExpectation(for: "/api/chat")], timeout: 2)
             XCTAssertGreaterThanOrEqual(context.fixture.stops(for: "/api/chat"), 1,
                                         "Cancelling optional warmup must stop its held transport fixture")
@@ -240,7 +239,6 @@ final class OllamaChatTransportTests: XCTestCase {
         }
         XCTAssertEqual(result, 42)
         do { try await pending.value; XCTFail("Optional preload should have yielded to the explicit summary") } catch {}
-        XCTAssertNil(activity.active)
         XCTAssertFalse(MeetingSummaryActivityCoordinator.shared.isProcessing)
     }
 
@@ -739,7 +737,7 @@ final class OllamaChatTransportTests: XCTestCase {
             XCTAssertEqual(options["num_ctx"] as? Int, contextTokens)
             XCTAssertEqual(options["num_predict"] as? Int, outputTokens)
             XCTAssertEqual(body["model"] as? String, config.model)
-            XCTAssertEqual(body["keep_alive"] as? Int, 0)
+            XCTAssertEqual(body["keep_alive"] as? Int, 60)
             XCTAssertEqual(body["stream"] as? Bool, false)
             XCTAssertEqual(body["truncate"] as? Bool, false)
             XCTAssertEqual(body["shift"] as? Bool, false)
@@ -1015,22 +1013,6 @@ private nonisolated final class OllamaTransportURLProtocol: URLProtocol, @unchec
     }
 
     override func stopLoading() { self.activeLock.withLock { self.fixture }?.stopped(path: self.request.url?.path ?? "") }
-}
-
-@MainActor
-private final class OllamaWarmupActivity: ASRActivityLeasing {
-    var active: ASRActivityLease?
-    func acquireExclusiveActivity(_ activity: ASRExclusiveActivity) throws -> ASRActivityLease {
-        guard self.active == nil else { throw MeetingModelResidencyError.busy }
-        let lease = ASRActivityLease(id: UUID(), activity: activity)
-        self.active = lease
-        return lease
-    }
-    func releaseExclusiveActivity(_ lease: ASRActivityLease) {
-        if self.active == lease { self.active = nil }
-    }
-    func prepareMeetingAudioHandoff(_ lease: ASRActivityLease) async throws {}
-    func completeMeetingAudioHandback(_ lease: ASRActivityLease) async { self.releaseExclusiveActivity(lease) }
 }
 
 private nonisolated final class OllamaCallbackProbe: @unchecked Sendable {

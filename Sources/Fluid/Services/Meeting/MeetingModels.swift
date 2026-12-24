@@ -351,6 +351,10 @@ nonisolated struct MeetingCaptureConfiguration: Codable, Equatable {
     /// An explicit request override, separate from ambient saved-backend preferences.
     /// Nil keeps the selected speech model's registered route.
     var transcriptionBackendID: String? = nil
+    /// Where the recording is made, named by the app that started it through the Local API.
+    var locationName: String? = nil
+    /// That app's own reference to the recording; never interpreted.
+    var externalID: String? = nil
 
     init(
         mode: MeetingCaptureMode,
@@ -1385,6 +1389,13 @@ nonisolated struct MeetingSpeakerEdits: Equatable {
     }
 }
 
+/// New text for one stored word or line, valid only for the revision its reader saw.
+nonisolated struct MeetingTranscriptTextEdit: Equatable, Sendable {
+    let segmentID: MeetingTranscriptSegmentID
+    let text: String
+    let expectedRevision: Int
+}
+
 /// Durable local ownership schema. This is persisted source metadata, not an account manager.
 /// Optional identity fields distinguish legacy guest data from a verified account admission.
 nonisolated struct MeetingProfileOwnership: Codable, Equatable {
@@ -1434,6 +1445,13 @@ nonisolated struct MeetingAutomaticTitle: Codable, Equatable {
 nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     static let currentSchemaVersion = 1
 
+    /// Computer audio and microphone-only sessions both have no captured application.
+    /// Ready to show: the app keeps its own name, the other sources are interface words.
+    var captureSourceName: String {
+        if let name = self.capturedApplication?.displayName { return name }
+        return AppLocalization.text(self.mode == .systemAudio ? "Computer audio" : self.audioSourceDisplayName)
+    }
+
     var schemaVersion: Int
     var id: MeetingSessionID
     /// Nil only for legacy unowned guest history. Cloud consent is a separate N5 policy.
@@ -1445,6 +1463,11 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     var automaticTitle: MeetingAutomaticTitle? = nil
     /// Optional for schema-1 history. A previous recording's location is never inferred.
     var location: MeetingLocation? = nil
+    /// The place and the reference the app that started the recording gave (`MeetingCaptureConfiguration`).
+    var locationName: String? = nil
+    var externalID: String? = nil
+    /// Set when Pichi ended the recording itself: that app had given no sign for this many seconds.
+    var expiredKeepAliveSeconds: Int? = nil
     var communicationModuleID: String? = nil
     var languageCode: String
     var mode: MeetingCaptureMode
@@ -1511,6 +1534,14 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     var calendarLinkDeclined: Bool? = nil
     /// The call seen when recording started, which decides the calendar event.
     var callLink: MeetingCallLink? = nil
+    /// Set when the transcript named a meeting that still had its automatic name.
+    /// Optional so sessions saved before generated titles still decode.
+    var generatedTitle: MeetingGeneratedTitle? = nil
+
+    /// What a default title adds after its base: the start date and time.
+    static func defaultTitleStamp(_ startedAt: Date) -> String {
+        " · \(startedAt.formatted(.dateTime.year().month(.abbreviated).day().hour().minute()))"
+    }
 
     init(
         id: MeetingSessionID = UUID(),
@@ -1521,9 +1552,7 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         self.schemaVersion = Self.currentSchemaVersion
         self.id = id
         self.defaultTitleBase = configuration.timestampDefaultTitle == true ? configuration.title : nil
-        self.title = self.defaultTitleBase.map {
-            "\($0) · \(startedAt.formatted(.dateTime.year().month(.abbreviated).day().hour().minute()))"
-        } ?? configuration.title
+        self.title = self.defaultTitleBase.map { "\($0)\(Self.defaultTitleStamp(startedAt))" } ?? configuration.title
         self.languageCode = configuration.languageCode
         self.mode = configuration.mode
         self.audioStorageMode = configuration.audioStorageMode
@@ -1536,6 +1565,8 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         self.capturedApplication = configuration.effectiveApplicationAudioScope == .systemAudio ? nil : configuration.application
         self.applicationAudioScope = configuration.applicationAudioScope
         self.selectedMicrophone = configuration.microphone
+        self.locationName = configuration.locationName
+        self.externalID = configuration.externalID
         self.startedAt = startedAt
         self.timebase = timebase
         if timebase.recordingTimePolicy == .hostMonotonicV1
@@ -1571,6 +1602,8 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         self.mode == .systemAudio ? .systemAudio : (self.applicationAudioScope ?? .selectedApplication)
     }
 
+    /// The name people see and edit. A default title keeps its start date and time only for exports
+    /// and agents; every screen shows the date beside the name.
     var displayTitle: String { self.displayTitle(language: AppLocalization.language) }
 
     func displayTitle(language: PichiInterfaceLanguage, bundle: Bundle = .main) -> String {
@@ -1586,16 +1619,24 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
             }
             return AppLocalization.text(automaticTitle.localizationKey, language: titleLanguage, bundle: bundle)
         }
-        guard let defaultBase = self.defaultTitleBase else { return self.title }
+        guard let defaultBase = self.defaultTitleBase else {
+            // Default titles saved before `defaultTitleBase` existed lose their stamp too.
+            let stamp = Self.defaultTitleStamp(self.startedAt)
+            guard self.title.hasSuffix(stamp), self.title.count > stamp.count else { return self.title }
+            return String(self.title.dropLast(stamp.count))
+        }
+        // Pichi: the app's own names follow the interface language. An in-room recording can carry its name in any
+        // language, so its kind names it; the plain "Meeting" stays plain in every kind.
+        if defaultBase == "Meeting" { return AppLocalization.text(defaultBase, language: language, bundle: bundle) }
         guard self.mode == .inRoom else { return defaultBase }
         return AppLocalization.text("In-room meeting", language: language, bundle: bundle)
     }
 
-    /// Only this recording's saved localized address, never another record's place or a geocoder request.
+    /// Only this recording's saved place name or localized address, never another record's place or a geocoder request.
     /// Private content stays concealed even when a caller builds metadata independently of its title.
     func savedLocationLabel(language: PichiInterfaceLanguage) -> String? {
         guard !self.isLocalContentConcealed else { return nil }
-        return self.location?.address(for: language)
+        return self.locationName ?? self.location?.address(for: language)
     }
 
     var effectiveSpeakerProcessingMode: MeetingSpeakerProcessingMode {
@@ -1607,11 +1648,6 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         if self.mode == .inRoom { return "In-room meeting" }
         if self.effectiveApplicationAudioScope == .systemAudio { return "System audio" }
         return self.capturedApplication?.displayName ?? "Meeting audio"
-    }
-
-    /// What was recorded, ready to show: the app keeps its own name, the other sources are interface words.
-    var captureSourceName: String {
-        self.capturedApplication?.displayName ?? AppLocalization.text(self.audioSourceDisplayName)
     }
 
     var duration: TimeInterval {
@@ -1746,7 +1782,7 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
             throw MeetingDomainError.speakerNotFound
         }
         self.reassignValidatedSegment(at: segmentIndex, to: speakerID,
-            replacingReadingSpeakerID: replacingReadingSpeakerID)
+            isReadUnderAnother: replacingReadingSpeakerID.map { $0 != speakerID } == true)
     }
 
     /// Single and grouped corrections share the same assignment semantics. The caller
@@ -1756,7 +1792,7 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     mutating func reassignValidatedSegment(
         at index: Int,
         to speakerID: SessionSpeakerID,
-        replacingReadingSpeakerID: SessionSpeakerID? = nil
+        isReadUnderAnother: Bool = false
     ) -> Bool {
         precondition(self.transcriptSegments.indices.contains(index))
         guard self.transcriptSegments[index].speakerID != speakerID
@@ -1766,7 +1802,7 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
             || self.transcriptSegments[index].overlap != .none
             || (self.transcriptSegments[index].speakerIdentityIsProvisional == true
                 && self.transcriptSegments[index].isUserSpeakerAssigned != true)
-            || replacingReadingSpeakerID.map({ $0 != speakerID }) == true else { return false }
+            || isReadUnderAnother else { return false }
         self.transcriptSegments[index].speakerID = speakerID
         self.transcriptSegments[index].isUserSpeakerAssigned = true
         self.transcriptSegments[index].speakerAttribution = nil
@@ -1783,7 +1819,8 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     @discardableResult
     mutating func nameUnknownSegment(
         id: MeetingTranscriptSegmentID,
-        displayName: String
+        displayName: String,
+        speakerID: SessionSpeakerID = UUID()
     ) throws -> SessionSpeakerID {
         let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw MeetingDomainError.emptySpeakerName }
@@ -1799,7 +1836,6 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
             throw MeetingDomainError.segmentTrackNotFound
         }
 
-        let speakerID = UUID()
         self.speakers.append(MeetingSessionSpeaker(
             id: speakerID,
             displayName: trimmed,
@@ -2245,6 +2281,91 @@ nonisolated struct MeetingProcessingCheckpoint: Codable, Equatable {
             && self.diarizationFingerprint == diarizationFingerprint
             && self.completedTrackID == completedTrackID
             && self.trackFingerprints == expectedFingerprints
+    }
+}
+
+/// Pichi: what a correction changes in a meeting. The coordinator stores the result, and the page shows the same
+/// result while it is being stored. Changed segments are answered as they were, for the undo.
+nonisolated extension MeetingSession {
+    /// A phrase read in one paragraph is stored word by word, so one correction can change several segments.
+    /// All of them are checked before any changes.
+    /// `speakerID` is the participant the paragraph was shown under. A word that only followed its neighbors
+    /// to that participant would stop following them once edited, so it takes the participant over.
+    mutating func apply(_ edits: [MeetingTranscriptTextEdit], shownUnder speakerID: SessionSpeakerID?) throws -> [MeetingTranscriptSegment] {
+        let editsByID = Dictionary(edits.map { ($0.segmentID, $0) }, uniquingKeysWith: { first, _ in first })
+        let indices = try self.indices(ofSegments: Set(editsByID.keys))
+        guard indices.allSatisfy({ index in
+            let segment = self.transcriptSegments[index]
+            return editsByID[segment.id]?.expectedRevision == segment.revision
+        }) else { throw MeetingDomainError.staleTranscriptEdit }
+        let shownSpeakerID = self.activeSpeakers.first { $0.id == speakerID }?.id
+        var previous: [MeetingTranscriptSegment] = []
+        for index in indices {
+            var segment = self.transcriptSegments[index]
+            guard let text = editsByID[segment.id]?.text, text != segment.text else { continue }
+            previous.append(segment)
+            if let shownSpeakerID, segment.speakerID != shownSpeakerID || segment.speakerAttribution?.rule == .readingParticipantContext {
+                segment.speakerID = shownSpeakerID
+                segment.speakerAttribution = nil
+                segment.attributionState = .assigned
+            }
+            segment.originalText = segment.originalText ?? segment.text
+            segment.isUserTextEdited = true
+            segment.text = text
+            segment.revision += 1
+            self.transcriptSegments[index] = segment
+            self.updatedAt = Date()
+        }
+        return previous
+    }
+
+    /// Gives a paragraph to another participant. A word stored under them already changes only when it is read under
+    /// somebody else: choosing its stored speaker is then a correction too.
+    mutating func reassignSegments(
+        ids: [MeetingTranscriptSegmentID], to speakerID: SessionSpeakerID,
+        isReadUnderAnother: (MeetingTranscriptSegmentID) -> Bool
+    ) throws -> [MeetingTranscriptSegment] {
+        guard self.activeSpeakers.contains(where: { $0.id == speakerID }) else { throw MeetingDomainError.speakerNotFound }
+        return try self.indices(ofSegments: Set(ids)).compactMap { index in
+            let segment = self.transcriptSegments[index]
+            return self.reassignValidatedSegment(
+                at: index, to: speakerID,
+                isReadUnderAnother: segment.isUserSpeakerAssigned != true && isReadUnderAnother(segment.id)
+            ) ? segment : nil
+        }
+    }
+
+    /// Names the unknown speaker of a whole paragraph. All its words get the one new participant.
+    mutating func nameUnknownSegments(
+        ids: [MeetingTranscriptSegmentID], displayName: String, speakerID: SessionSpeakerID
+    ) throws -> [MeetingTranscriptSegment] {
+        let indices = try self.indices(ofSegments: Set(ids))
+        let previous = indices.map { self.transcriptSegments[$0] }
+        guard !previous.isEmpty else { throw MeetingDomainError.segmentNotFound }
+        guard let unknown = previous.first(where: { $0.speakerID == nil }) else { throw MeetingDomainError.segmentAlreadyAssigned }
+        try self.nameUnknownSegment(id: unknown.id, displayName: displayName, speakerID: speakerID)
+        for index in indices { self.reassignValidatedSegment(at: index, to: speakerID) }
+        return previous
+    }
+
+    /// Names and merges of the speaker editor. A name typed for a speaker that is merged into another is left out.
+    mutating func apply(_ edits: MeetingSpeakerEdits) throws {
+        let merges = try edits.resolvedMerges()
+        for source in merges.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
+            if let target = merges[source] { try self.mergeSpeakers(source, into: target) }
+        }
+        for (speakerID, name) in edits.names {
+            guard self.speakers.contains(where: { $0.id == speakerID && $0.mergedIntoSpeakerID == nil }) else { continue }
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            try self.renameSpeaker(id: speakerID, to: trimmed)
+        }
+    }
+
+    private func indices(ofSegments ids: Set<MeetingTranscriptSegmentID>) throws -> [Int] {
+        let indices = self.transcriptSegments.indices.filter { ids.contains(self.transcriptSegments[$0].id) }
+        guard indices.count == ids.count else { throw MeetingDomainError.segmentNotFound }
+        return indices
     }
 }
 

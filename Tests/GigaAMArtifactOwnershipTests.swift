@@ -7,6 +7,9 @@ nonisolated enum AppBrand {
     static var modelsDirectory: URL { URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true) }
     // The provider's default compiled-graph cache lives under the installation caches; clearCache removes it.
     static var cachesDirectory: URL { self.modelsDirectory.appendingPathComponent("Caches", isDirectory: true) }
+    // The store checks for links below this folder; the harness folders are outside it.
+    static var applicationSupportDirectory: URL { self.modelsDirectory.appendingPathComponent("App", isDirectory: true) }
+    static func format(_ source: String, _ arguments: CVarArg...) -> String { String(format: source, arguments: arguments) }
 }
 nonisolated enum PrivateProfileDefaults {
     static var shared: UserDefaults { preconditionFailure("Tests must use explicit in-memory preferences") }
@@ -25,7 +28,7 @@ nonisolated struct SpeechModelPerformanceRatings { let speedRating: Int; let acc
 nonisolated struct SpeechModelLibraryMetadata { let size: String; let processor: String; let recommendedMemory: String; let features: String; let performanceRatings: SpeechModelPerformanceRatings; let performanceExplanation: String; let cardDescription: String?; let hardwareLabel: String? }
 @MainActor protocol TranscriptionProvider {}
 enum IncrementalPreviewRequest: Error { case needsFullAudio }
-@MainActor protocol IncrementalDictationPreviewProviding: TranscriptionProvider {}
+@MainActor protocol IncrementalStreamingPreviewProvider: TranscriptionProvider {}
 nonisolated final class DebugLogger {
     static let shared = DebugLogger()
     func log(_ message: String, source: String) {}

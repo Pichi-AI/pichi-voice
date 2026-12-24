@@ -145,12 +145,12 @@ final class MeetingRecordingSourceTests: XCTestCase {
                     for preference: MeetingSpeakerProcessingMode in [.afterRecording, .streaming] {
                         for privacy in [false, true] {
                             settings.meetingSaveAudio = saveAudio
-                            settings.meetingSpeakerLabelsEnabled = labels
+                            defaults.set(labels, forKey: SettingsStore.Keys.meetingSpeakerLabelsEnabled)
                             settings.meetingSpeakerProcessingMode = preference
                             settings.meetingPIIRedactionEnabled = privacy
                             let configured = settings.applyingMeetingRecordingPreferences(to: selected)
                             XCTAssertEqual(configured.audioStorageMode, saveAudio ? .retainedFiles : .memoryOnly)
-                            XCTAssertEqual(configured.speakerLabelsEnabled, labels)
+                            XCTAssertEqual(configured.speakerLabelsEnabled, true, "The Mac offers no way to turn the speakers off")
                             XCTAssertEqual(configured.speakerProcessingMode, .streaming)
                             XCTAssertEqual(configured.piiRedactionEnabled, privacy)
                             var identity = configured
@@ -161,11 +161,11 @@ final class MeetingRecordingSourceTests: XCTestCase {
                             XCTAssertEqual(identity, selected, "Resolved sources, title, language, backend, chunk size and encryption requirement must remain exact")
                             // Construction has finished before the asynchronous capture attempt.
                             settings.meetingSaveAudio = !saveAudio
-                            settings.meetingSpeakerLabelsEnabled = !labels
+                            defaults.set(!labels, forKey: SettingsStore.Keys.meetingSpeakerLabelsEnabled)
                             settings.meetingSpeakerProcessingMode = preference == .streaming ? .afterRecording : .streaming
                             settings.meetingPIIRedactionEnabled = !privacy
                             XCTAssertEqual(configured.audioStorageMode, saveAudio ? .retainedFiles : .memoryOnly)
-                            XCTAssertEqual(configured.speakerLabelsEnabled, labels)
+                            XCTAssertEqual(configured.speakerLabelsEnabled, true, "The Mac offers no way to turn the speakers off")
                             XCTAssertEqual(configured.piiRedactionEnabled, privacy)
                             XCTAssertEqual(configured.speakerProcessingMode, .streaming)
                         }
@@ -173,7 +173,6 @@ final class MeetingRecordingSourceTests: XCTestCase {
                 }
             }
             defaults.removeObject(forKey: SettingsStore.Keys.meetingSpeakerProcessingMode)
-            settings.meetingSpeakerLabelsEnabled = true
             let automatic = settings.applyingMeetingRecordingPreferences(to: selected)
             XCTAssertEqual(automatic.effectiveSpeakerProcessingMode, .streaming,
                 "The current supported backend default must reach each actual source topology")

@@ -157,6 +157,10 @@ nonisolated enum AppBrand {
         return self.text(source, profile: profile, language: AppLocalization.language)
     }
 
+    static func text(_ source: String, locale: Locale) -> String {
+        self.substitutingProductNames(in: AppLocalization.text(source, locale: locale), profile: self.profile)
+    }
+
     static func text(_ source: String, profile: BrandProfile, language: PichiInterfaceLanguage, bundle: Bundle = .main) -> String {
         self.substitutingProductNames(in: AppLocalization.text(source, language: language, bundle: bundle), profile: profile)
     }
@@ -174,6 +178,8 @@ nonisolated enum AppBrand {
     }
 
     static func substitutingProductNames(in source: String, profile: BrandProfile, escapingFormatSpecifiers: Bool = false) -> String {
+        // Every replaced name starts with this word, and most copy has none of them.
+        guard source.range(of: "fluid", options: .caseInsensitive) != nil else { return source }
         let names = [
             "fluidvoice": profile.appName, "fluid voice": profile.appName,
             "fluidmeet": profile.meetingName, "fluid meet": profile.meetingName,

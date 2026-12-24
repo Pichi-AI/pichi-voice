@@ -711,7 +711,7 @@ extension ExternalDictationHistoryCorrectionTests {
                 profiles: { [] }, entries: { [entry] }, textRejections: textRejections, enabled: { true })
             let priorEntries = SettingsStore.shared.customDictionaryEntries
             let original = try XCTUnwrap(history.entries.first)
-            let controller = NSHostingController(rootView: HistoryTextComparisonView(entry: original, copy: { _ in }, historyStore: history, rejectionService: service).appTheme(.dark))
+            let controller = NSHostingController(rootView: HistoryTextComparisonView(entry: original, copy: { _ in true }, historyStore: history, rejectionService: service).appTheme(.dark))
             let window = NSWindow(contentViewController: controller)
             window.isReleasedWhenClosed = false
             window.setContentSize(NSSize(width: 800, height: 640))
@@ -793,7 +793,7 @@ private struct NativeDictionaryHistoryFixture: View {
     var body: some View {
         ScrollView {
             if let entry = self.history.entries.first(where: { $0.id == self.entryID }) {
-                HistoryTextComparisonView(entry: entry, copy: { _ in }, historyStore: self.history, rejectionService: self.service)
+                HistoryTextComparisonView(entry: entry, copy: { _ in true }, historyStore: self.history, rejectionService: self.service)
                     .padding(24)
             }
         }.background(self.theme.palette.contentBackground)
@@ -1212,6 +1212,7 @@ final class DictationE2ETests: XCTestCase {
         }
     }
 
+    #if arch(arm64)
     func testPronunciationDictionaryLabelsUseLastDuplicateEntry() {
         let id = UUID()
         let labels = FluidAudioProvider.dictionaryLabels(from: [
@@ -1221,6 +1222,7 @@ final class DictationE2ETests: XCTestCase {
 
         XCTAssertEqual(labels, [id: "New"])
     }
+    #endif
 
     func testCustomDictionaryReplacementMatchesPunctuationTriggers() {
         defer { ASRService.invalidateDictionaryCache() }
@@ -1819,6 +1821,7 @@ extension DictationE2ETests {
         }
     }
 
+    #if arch(arm64)
     func testPronunciationReplacementPreservesPunctuationAndSpacing() {
         let replacements = [
             FluidAudioProvider.PronunciationTextReplacement(wordRange: 1...1, label: "Barath"),
@@ -1834,7 +1837,6 @@ extension DictationE2ETests {
         )
     }
 
-    #if arch(arm64)
     func testFinalLeadInPadsShortDictationOnly() {
         let lead = FluidAudioProvider.finalLeadInSamples
         XCTAssertTrue(FluidAudioProvider.usesFinalLeadIn(sampleCount: 16_000, hasPronunciationProfiles: false))
@@ -4050,7 +4052,7 @@ final class OverlayFailureStateTests: XCTestCase {
             for: AIProcessingError.missingAPIKey(provider: "OpenAI")
         )
 
-        XCTAssertEqual(message, "API key not set for OpenAI. Open AI Settings to configure a provider.")
+        XCTAssertEqual(message, "API key not set for OpenAI. Open Cloud AI Providers in Speech & AI.")
     }
 
     func testCustomNonRetryableMessage() {
@@ -5899,15 +5901,22 @@ extension DictationE2ETests {
         XCTAssertEqual(reloads, [false], "The page reloads its list, the speech engine does not restart")
     }
 
+    private func waitForSpellingDecisions(_ learner: DictionaryVoiceSpellingLearner, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while learner.pendingCount > 0, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(learner.pendingCount, 0, "The spelling decision did not finish", file: file, line: line)
+    }
+
     func testVoiceSpellingIsSavedWhenTheUserKeepsTheReplacement() async throws {
         let entry = SettingsStore.CustomDictionaryEntry(triggers: ["snick them"], replacement: "Snigdham")
         var saves: [[SettingsStore.CustomDictionaryEntry]] = []
         let learner = self.voiceLearner(entries: [entry]) { saves.append($0) }
         learner.propose([DictionaryVoiceSpelling(entryID: entry.id, label: "Snigdham", spelling: "Nickdom?")])
-        try await Task.sleep(for: .milliseconds(300))
+        try await self.waitForSpellingDecisions(learner)
         XCTAssertEqual(saves.first?.first?.triggers, ["snick them", "nickdom"])
         XCTAssertEqual(saves.first?.first?.id, entry.id, "The same dictionary word gains the spelling")
-        XCTAssertEqual(learner.pendingCount, 0)
     }
 
     func testVoiceSpellingIsDroppedWhenTheUserEditsTheWord() async throws {
@@ -5929,7 +5938,7 @@ extension DictationE2ETests {
         let renamed = SettingsStore.CustomDictionaryEntry(id: entry.id, triggers: [], replacement: "Snigdha")
         let learner = self.voiceLearner(entries: [renamed]) { saves.append($0) }
         learner.propose([DictionaryVoiceSpelling(entryID: entry.id, label: "Snigdham", spelling: "Nickdom")])
-        try await Task.sleep(for: .milliseconds(300))
+        try await self.waitForSpellingDecisions(learner)
         XCTAssertTrue(saves.isEmpty, "A renamed word must not inherit a spelling learned for its old name")
     }
 }
@@ -6068,9 +6077,8 @@ extension DictationE2ETests {
         defer { learner.cancelAll() }
         learner.propose([.init(entryID: target.id, label: "Snigdham", spelling: "Nickdom?")])
         entries.append(.init(triggers: ["NICKDOM"], replacement: "Nick Dom"))
-        try await Task.sleep(for: .milliseconds(300))
+        try await self.waitForSpellingDecisions(learner)
         XCTAssertTrue(saves.isEmpty)
-        XCTAssertEqual(learner.pendingCount, 0)
     }
 
     func testVoiceLearningDoesNotClaimAnotherUsersCanonicalWordOrPhrase() async throws {
@@ -6083,9 +6091,8 @@ extension DictationE2ETests {
             .init(entryID: target.id, label: "Snigdham", spelling: "Nickdom"),
             .init(entryID: target.id, label: "Snigdham", spelling: "nick dome now"),
         ])
-        try await Task.sleep(for: .milliseconds(300))
+        try await self.waitForSpellingDecisions(learner)
         XCTAssertTrue(saves.isEmpty)
-        XCTAssertEqual(learner.pendingCount, 0)
     }
 
     func testVoiceLearningCanStillSaveAnUnclaimedSpellingWithOtherUserRules() async throws {
@@ -6095,7 +6102,7 @@ extension DictationE2ETests {
         let learner = self.voiceLearner(entries: [target, other]) { saves.append($0) }
         defer { learner.cancelAll() }
         learner.propose([.init(entryID: target.id, label: "Snigdham", spelling: "Nickdom")])
-        try await Task.sleep(for: .milliseconds(300))
+        try await self.waitForSpellingDecisions(learner)
         XCTAssertEqual(saves.count, 1)
         XCTAssertEqual(saves.first?.first?.triggers, ["nickdom"])
         XCTAssertEqual(saves.first?.last, other)
@@ -6194,11 +6201,10 @@ extension DictationE2ETests {
         learner.cancel(recordingID: firstRecording)
         learner.cancel(recordingID: firstRecording)
         XCTAssertEqual(learner.pendingCount, 1)
-        try await Task.sleep(for: .milliseconds(300))
+        try await self.waitForSpellingDecisions(learner)
         XCTAssertEqual(saves, 1)
         XCTAssertTrue(entries[0].triggers.isEmpty)
         XCTAssertEqual(entries[1].triggers, ["velorra"])
-        XCTAssertEqual(learner.pendingCount, 0)
     }
 
     func testEndingObservationCannotSaveARuleWhileWaitingForCaptureToFinish() async throws {
@@ -6279,11 +6285,7 @@ extension DictationE2ETests {
         let beforeEcho = map.text
         let repeated = try XCTUnwrap(DictionaryCorrectionReplacementPlan(sourceText: beforeEcho,
             range: (beforeEcho as NSString).range(of: "baad"), replacement: "Good"))
-        let stale = AutomaticDictionaryCorrectionDetector.textChange(before: repeated.text, after: beforeEcho)
-        XCTAssertFalse(repeated.confirmsAppliedText(beforeEcho, differenceFromExpected: stale?.oldRange))
         let edited = repeated.text.replacingOccurrences(of: "alpha", with: "better")
-        let change = AutomaticDictionaryCorrectionDetector.textChange(before: repeated.text, after: edited)
-        XCTAssertTrue(repeated.confirmsAppliedText(edited, differenceFromExpected: change?.oldRange))
         for range in repeated.ranges.reversed() { XCTAssertTrue(map.replace(range: range, replacement: repeated.replacement)) }
         let next = try XCTUnwrap(AutomaticDictionaryCorrectionDetector.candidate(before: map.text, after: edited,
             insertedRange: NSRange(location: 0, length: map.text.utf16.count)))
@@ -6291,9 +6293,6 @@ extension DictationE2ETests {
         XCTAssertEqual(map.originalRange(for: try XCTUnwrap(next.sourceUTF16Range)), (original as NSString).range(of: "alpha"))
         XCTAssertTrue(map.replace(range: try XCTUnwrap(next.sourceUTF16Range), replacement: next.correctedText))
         XCTAssertEqual(map.originalRange(for: (map.text as NSString).range(of: "gamma")), (original as NSString).range(of: "gamma"))
-        let rejectedWriteEdit = beforeEcho.replacingOccurrences(of: "alpha", with: "better")
-        let rejected = AutomaticDictionaryCorrectionDetector.textChange(before: repeated.text, after: rejectedWriteEdit)
-        XCTAssertFalse(repeated.confirmsAppliedText(rejectedWriteEdit, differenceFromExpected: rejected?.oldRange))
     }
 
     func testCorrectionOverlayShowsAllCorrectionsAndDismissesOnlyChosenRow() {
@@ -6585,34 +6584,46 @@ extension DictationE2ETests {
         let plan = try XCTUnwrap(DictionaryCorrectionReplacementPlan(sourceText: edited, range: match, replacement: candidate.correctedText, scope: currentScope))
         var editorValue = edited
         let selection = NSRange(location: edited.utf16.count, length: 0)
-        XCTAssertNotNil(plan.mappedRange(selection))
-        XCTAssertTrue(DictionaryCorrectionReplacementPlan.dispatchReplacement(isCurrent: { editorValue == edited },
-            writeSelectedText: nil, writeValue: { editorValue = plan.text; return true }))
+        XCTAssertEqual(plan.writeOnce(scope: currentScope,
+            before: selection,
+            after: try XCTUnwrap(plan.mappedRange(selection)),
+            access: (canSelect: false, canSetValue: true),
+            read: { .init(value: editorValue, selection: selection) },
+            select: { _ in true },
+            send: { text, isSelected in XCTAssertFalse(isSelected); editorValue = text; return true }), .sent)
         XCTAssertEqual(editorValue, prefix + dictated.replacingOccurrences(of: "White Label", with: "Whitelabel"))
-        XCTAssertTrue(plan.confirmsAppliedText(editorValue, differenceFromExpected: nil))
         XCTAssertFalse(editorValue.contains("White Label"))
     }
 
-    func testRepeatWriteFallbackDoesNotOverwriteNewInputOrDuplicateUncertainWrite() {
-        var current = true, writes = 0
-        XCTAssertFalse(DictionaryCorrectionReplacementPlan.dispatchReplacement(isCurrent: { current },
-            writeSelectedText: { current = false; return false }, writeValue: { writes += 1; return true }))
-        XCTAssertEqual(writes, 0)
-        current = true
-        XCTAssertTrue(DictionaryCorrectionReplacementPlan.dispatchReplacement(isCurrent: { current },
-            writeSelectedText: { true }, writeValue: { writes += 1; return true }))
-        XCTAssertEqual(writes, 0)
-        // A timeout can leave cached AX text unchanged. An attempted selected
-        // write must never be followed by a second full-value dispatch.
-        XCTAssertFalse(DictionaryCorrectionReplacementPlan.dispatchReplacement(isCurrent: { current },
-            writeSelectedText: { false }, writeValue: { writes += 1; return true }))
-        XCTAssertEqual(writes, 0)
-        XCTAssertTrue(DictionaryCorrectionReplacementPlan.dispatchReplacement(isCurrent: { current },
-            writeSelectedText: nil, writeValue: { writes += 1; return true }))
-        XCTAssertEqual(writes, 1)
-        XCTAssertFalse(DictionaryCorrectionReplacementPlan.dispatchReplacement(isCurrent: { false },
-            writeSelectedText: { XCTFail("Target moved"); return true }, writeValue: { XCTFail("Target moved"); return true }))
-        XCTAssertFalse(DictionaryCorrectionReplacementPlan.dispatchReplacement(isCurrent: { true }, writeSelectedText: nil, writeValue: nil))
+    func testARepeatIsWrittenOnceAndNeverOverNewInput() throws {
+        let text = "Good, baad.", caret = NSRange(location: 4, length: 0), scope = NSRange(location: 0, length: text.utf16.count)
+        let plan = try XCTUnwrap(DictionaryCorrectionReplacementPlan(sourceText: text, range: (text as NSString).range(of: "baad"), replacement: "Good"))
+        var value = text, selection = caret, writes: [Bool] = [], typesDuringSelection = false
+        func write(select: Bool, set: Bool, answer: Bool = true) -> DictionaryCorrectionWrite {
+            plan.writeOnce(scope: scope, before: caret, after: caret, access: (select, set), read: {
+                .init(value: value, selection: selection)
+            }, select: { range in
+                selection = range
+                if typesDuringSelection { value += " New" }
+                return true
+            }, send: { _, isSelected in writes.append(isSelected); return answer })
+        }
+        typesDuringSelection = true
+        XCTAssertEqual(write(select: true, set: true), .unsent)
+        XCTAssertEqual(writes, [])
+        typesDuringSelection = false
+        value = text
+        selection = caret
+        // A refused or unconfirmed selected write is never followed by a second, whole one.
+        XCTAssertEqual(write(select: true, set: true, answer: false), .refused)
+        XCTAssertEqual(writes, [true])
+        XCTAssertEqual(selection, caret)
+        XCTAssertEqual(write(select: false, set: true), .sent)
+        XCTAssertEqual(writes, [true, false])
+        value += " New"
+        XCTAssertEqual(write(select: true, set: true), .unsent)
+        XCTAssertEqual(write(select: false, set: false), .refused)
+        XCTAssertEqual(writes, [true, false])
     }
 
     func testWhiteLabelHistoryPlanReplacesExactOccurrencesAndPreservesOtherSpellings() throws {

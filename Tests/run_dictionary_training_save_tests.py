@@ -22,8 +22,8 @@ method = source[source.index('    private func addTrainedReplacement() async {')
 prefix_save = source[source.index('    private func savePunctuationDictionaryPrefix() {'):source.index('    private func savePunctuationRules() {')].replace('private func savePunctuationDictionaryPrefix', 'func savePunctuationDictionaryPrefix')
 progress = source[source.index('struct DictionaryTrainingProgress {'):source.index('enum CustomDictionaryTrainingMerge {')]
 readiness = source[source.index('    private var trainingProgress:'):source.index('    private var trainingAlreadyCorrectWithoutReplacement:')]
-already_correct = source[source.index('    private var trainingAlreadyCorrectWithoutReplacement:'):source.index('    private var trainingReadinessProgress:')]
-can_save = source[source.index('    private var canAddTrainedReplacement:'):source.index('    private var shouldPulseTrainedReplacementButton:')]
+already_correct = source[source.index('    private var trainingAlreadyCorrectWithoutReplacement:'):source.index('    private var canRecordTrainingSample:')]
+can_save = source[source.index('    private var canAddTrainedReplacement:'):source.index('    private var manualTriggers:')]
 merge = source[source.index('enum CustomDictionaryTrainingMerge {'):source.index('private struct ReplacementConfirmation:')]
 spelling_policy_source = (repo / 'Sources/Fluid/Services/DictionaryCorrectionEditPolicy.swift').read_text()
 # The policy file now also holds the replacement plan and text map (101), which call DictionaryCorrectionEditPolicy
@@ -84,6 +84,11 @@ nonisolated struct VoiceTrainingAliasFilter {
     }
     nonisolated(unsafe) static var response: Result?
     static func filter(_ values: [String], manuallyConfirmed: Set<String> = []) async -> Result { response ?? Result(accepted: values) }
+}
+final nonisolated class DictionaryTextRejectionStore: @unchecked Sendable {
+    static let shared = DictionaryTextRejectionStore()
+    var refused = Set<String>()
+    func rejects(entryID: UUID, label: String, heard: String) -> Bool { refused.contains(heard) }
 }
 final nonisolated class DebugLogger {
     static let shared = DebugLogger()
@@ -153,6 +158,7 @@ SPELLING_POLICY
     var trainingPronunciationEnrollments = Array(repeating: PronunciationEnrollmentCapture(), count: 3)
     var activePronunciationMatching = true
     var trainingVariants = ["fluid boys"]
+    var trainingAttempts = ["fluid boys"]
     var manualTrainingSpellings = Set<String>()
     var lastTrainingOutput = "fluid boys"
     var pronunciationEnabled = true
@@ -163,7 +169,12 @@ SPELLING_POLICY
     enum Step { case recording, review, saved }
     var wizardStep = Step.recording
     var writes = 0
-    func saveEntries() { writes += 1; SettingsStore.shared.customDictionaryEntries = entries }
+    var confirmedSpellings: [String] = []
+    func saveEntries(confirming entry: SettingsStore.CustomDictionaryEntry?, spellings: [String]) {
+        writes += 1
+        confirmedSpellings = spellings
+        SettingsStore.shared.customDictionaryEntries = entries
+    }
     func resetTraining() { trainingSaveID = nil; isTrainingProcessing = false; trainingPronunciationEnrollments = []; trainingVariants = [] }
     var punctuationPrefix = "old-owner-prefix"
     PREFIX_SAVE
@@ -187,6 +198,7 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
             DictionaryMatcherExperiment.sharedFeaturesEnabled = true
             DictionaryMatcherExperiment.generation = UUID().uuidString
             VoiceTrainingAliasFilter.response = nil
+            DictionaryTextRejectionStore.shared.refused = []
             return SaveHarness()
         }
         func waitForGate(_ gate: Gate) async throws {
@@ -413,6 +425,22 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
             check(view.trainingStatusMessage.contains("Nothing new was saved"), "Unchanged spelling must explain the result")
             check(view.trainingVariants == ["fluid voice"], "Unchanged save must retain recordings for retry")
             check(!view.isTrainingProcessing && view.trainingSaveID == nil, "Unchanged save must release its busy state")
+            passes += 1
+        }
+        // The same spelling is worth saving when it was refused before: training allows it again.
+        do {
+            let original = baseline()
+            let view = reset(original)
+            view.activePronunciationMatching = false
+            view.trainingPronunciationEnrollments = []
+            view.trainingVariants = ["fluid voice"]
+            view.trainingAttempts = ["fluid voice"]
+            DictionaryTextRejectionStore.shared.refused = ["fluid voice"]
+            await PronunciationDictionaryStore.shared.configure(gate: nil)
+            await view.addTrainedReplacement()
+            check(view.writes == 1 && view.wizardStep == .saved && !view.trainingHasError, "A refused spelling must be saved again")
+            check(view.confirmedSpellings == ["fluid voice"], "The save must confirm exactly the trained spelling")
+            check(SettingsStore.shared.customDictionaryEntries == original, "The rule itself does not change")
             passes += 1
         }
         // Already-correct captures must explain that no new correction was saved.

@@ -38,14 +38,14 @@ struct PrivateProfileRoot<Content: View>: View {
                         Button(AppLocalization.text("Stop Recording")) {
                             stopping = true
                             Task { await services.stopPrivateCaptureAndLogout(); stopping = false }
-                        }.buttonStyle(.borderedProminent).disabled(stopping)
+                        }.fluidAction(.primary).disabled(stopping)
                     } else {
                         if !services.hasRestoredAccount || profiles.isTransitioning || stopping { ProgressView() }
                         else {
                             Button(AppLocalization.text("Continue")) {
                                 stopping = true
                                 Task { await services.retryPrivateProfileCleanupAndLogout(); stopping = false }
-                            }.buttonStyle(.borderedProminent)
+                            }.fluidAction(.primary)
                         }
                     }
                 }.font(theme.typography.body)

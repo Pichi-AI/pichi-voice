@@ -367,6 +367,7 @@ final class SystemPasteboardManager: PasteboardManaging {
             // private output after its temporary ownership has been retired.
             guard self.pasteboard.changeCount == temporaryWrite.changeCount else { return false }
             self.pasteboard.clearContents()
+            self.log("clipboard_restore_cleared reason=nothing_captured")
             return true
         }
         return self.restore(snapshot, ifUnchangedSince: temporaryWrite.changeCount)
@@ -377,9 +378,9 @@ final class SystemPasteboardManager: PasteboardManaging {
     }
 
     private func restore(_ snapshot: PasteboardSnapshot, ifUnchangedSince changeCount: Int?) -> Bool {
+        if let changeCount, self.pasteboard.changeCount != changeCount { return false }
         guard !snapshot.items.isEmpty else {
-            // Every representation was too large to keep; leave the transcript
-            // on the clipboard rather than clearing it.
+            // Every representation was too large to keep; leave the board untouched.
             self.log("clipboard_restore_skipped reason=nothing_captured")
             return true
         }
@@ -740,6 +741,7 @@ final class PasteDeliveryCoordinator: PrivateProfileTransitionParticipant {
         preserveTranscriptOnClipboard: Bool,
         isOutputValid: @escaping @MainActor () -> Bool = { true },
         targetIsReady: @escaping @MainActor () -> Bool = { true },
+        beforeCommandPost: (() async -> Void)? = nil,
         onCommandPosted: ((TimeInterval) -> Void)? = nil,
         onReadTimeout: (() -> Void)? = nil
     ) async -> TextDeliveryResult {
@@ -776,15 +778,31 @@ final class PasteDeliveryCoordinator: PrivateProfileTransitionParticipant {
         self.generation &+= 1
         let generation = self.generation
         self.log("clipboard_slot_acquired generation=\(generation) waitMs=\((slotAcquiredAt - slotRequestedAt) * 1000)")
-        let originalChangeCount = self.pasteboard.changeCount
-        let originalSnapshot = self.pasteboard.captureSnapshot()
-
-        guard let originalSnapshot else {
+        var originalChangeCount = self.pasteboard.changeCount
+        guard var originalSnapshot = self.pasteboard.captureSnapshot() else {
             if preserveTranscriptOnClipboard, self.pasteboard.changeCount == originalChangeCount {
                 self.writeBackup(text)
             }
             self.log("delivery_failed generation=\(generation) reason=clipboard_snapshot_failed")
             return .recoverableFailure(.clipboardSnapshotFailed)
+        }
+
+        if let beforeCommandPost {
+            await beforeCommandPost()
+            guard isOutputValid() else { return .cancelled }
+            // Refresh the backup snapshot if the user copied something while
+            // beforeCommandPost was suspended so restoration preserves their newer copy.
+            if self.pasteboard.changeCount != originalChangeCount {
+                originalChangeCount = self.pasteboard.changeCount
+                guard let refreshedSnapshot = self.pasteboard.captureSnapshot() else {
+                    if preserveTranscriptOnClipboard, self.pasteboard.changeCount == originalChangeCount {
+                        self.writeBackup(text)
+                    }
+                    self.log("delivery_failed generation=\(generation) reason=clipboard_snapshot_failed")
+                    return .recoverableFailure(.clipboardSnapshotFailed)
+                }
+                originalSnapshot = refreshedSnapshot
+            }
         }
 
         let sessionID = UUID().uuidString

@@ -34,6 +34,10 @@ guard let bundleIdentifier = enclosingAppBundleIdentifier() else {
 }
 let meetingRoot = FluidServeMeetings.defaultRoot(storageNamespace: bundleIdentifier)
 let arguments = Array(CommandLine.arguments.dropFirst())
+// `mcp` stays and answers an agent until it closes the exchange, checking permission for every request.
+if arguments.first == "mcp" {
+    exit(serveAgents(options: Array(arguments.dropFirst()), bundleIdentifier: bundleIdentifier, executable: executable))
+}
 let requiresPrivateAccess = arguments.first == "meet" || arguments.first == "status"
 let admittedToken = requiresPrivateAccess ? try? FluidServeMeetings.guestAccessToken(root: meetingRoot) : Data()
 guard let profileToken = admittedToken else {

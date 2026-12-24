@@ -2488,17 +2488,11 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(decoded.displayTitle, "original.wav")
     }
 
-    func testSettingsSheetOnlySaysCloseWhenLeavingDiscardsNothing() {
-        typealias Sheet = MeetingRecordingSettingsSheet
-        XCTAssertEqual(Sheet.dismissTitle(isFirstSetup: false, section: .integrations, hasUnsavedChanges: false), "Close")
-        XCTAssertEqual(
-            Sheet.dismissTitle(isFirstSetup: false, section: .integrations, hasUnsavedChanges: true),
-            "Cancel",
-            "edits made on another tab would be thrown away"
-        )
-        XCTAssertEqual(Sheet.dismissTitle(isFirstSetup: false, section: .recording, hasUnsavedChanges: false), "Cancel")
-        XCTAssertEqual(Sheet.dismissTitle(isFirstSetup: false, section: .automation, hasUnsavedChanges: true), "Cancel")
-        XCTAssertEqual(Sheet.dismissTitle(isFirstSetup: true, section: .integrations, hasUnsavedChanges: false), "Not now")
+    func testFluidMeetSettingsOnlyShowSaveForEditsOrFirstRecordingSetup() {
+        typealias Settings = MeetingRecordingSettings
+        XCTAssertFalse(Settings.showsSaveActions(isFirstSetup: false, hasUnsavedChanges: false))
+        XCTAssertTrue(Settings.showsSaveActions(isFirstSetup: true, hasUnsavedChanges: false))
+        XCTAssertTrue(Settings.showsSaveActions(isFirstSetup: false, hasUnsavedChanges: true))
     }
 
     func testNotesSetupDraftDoesNotPersistDetectionChanges() {
@@ -2953,62 +2947,44 @@ final class MeetingRecoveryTests: XCTestCase {
         let preferences = MeetingUIPreferences()
         let actions = MeetingUIActionRecorder()
         let fixture = self.makeMeetingUISetupFixture()
-        let sections: [(String, MeetingSettingsSection)] = [
-            ("recording", .recording),
-            ("automation", .automation),
-            ("integrations", .integrations),
-        ]
-        for (name, section) in sections {
-            let sheet = MeetingRecordingSettingsSheet(
-                draft: Binding(get: { fixture.draft }, set: { _ in actions.record() }),
-                retentionPolicy: Binding(get: { .days7 }, set: { _ in actions.record() }),
-                applications: fixture.applications,
-                microphones: fixture.microphones,
-                readiness: fixture.readiness,
-                isFirstSetup: false,
-                onRefreshSources: { actions.record() },
-                onOpenMicrophoneSettings: { actions.record() },
-                onOpenScreenRecordingSettings: { actions.record() },
-                onOpenVoiceEngine: { actions.record() },
-                onCancel: { actions.record() },
-                onSave: { actions.record() },
-                initialSection: section
-            )
-            for scheme in [ColorScheme.dark, .light] {
-                try self.renderMeetingUI(sheet, name: "settings-\(name)", width: 820, height: 700, scheme: scheme)
-            }
+        let sheet = MeetingRecordingSettings(
+            draft: Binding(get: { fixture.draft }, set: { _ in actions.record() }),
+            retentionPolicy: Binding(get: { .days7 }, set: { _ in actions.record() }),
+            applications: fixture.applications,
+            microphones: fixture.microphones,
+            readiness: fixture.readiness,
+            isFirstSetup: false,
+            onRefreshSources: { actions.record() },
+            onOpenMicrophoneSettings: { actions.record() },
+            onOpenScreenRecordingSettings: { actions.record() },
+            onOpenVoiceEngine: { actions.record() },
+            onCancel: { actions.record() },
+            onSave: { actions.record(); return true }
+        )
+        for scheme in [ColorScheme.dark, .light] {
+            try self.renderMeetingUI(sheet, name: "fluidmeet-settings", width: 570, height: 700, scheme: scheme)
         }
         XCTAssertEqual(actions.count, 0, "Opening settings sections must not save, request permissions, or write draft bindings")
         XCTAssertEqual(MeetingUIPreferences(), preferences, "Opening settings must not change retention, detection, or audio routing")
     }
 
-    func testCallMicrophoneSwitchUpdatesOnlyItsSetupDraftWhenDetectionIsOff() throws {
-        let fixture = self.makeMeetingUISetupFixture()
-        var draft = fixture.draft
-        draft.autoDetectEnabled = false
-        draft.followCallMicrophone = true
-        let sheet = MeetingRecordingSettingsSheet(draft: Binding(get: { draft }, set: { draft = $0 }), retentionPolicy: .constant(.days7),
-            applications: fixture.applications, microphones: fixture.microphones, readiness: fixture.readiness, isFirstSetup: false,
-            onRefreshSources: {}, onOpenMicrophoneSettings: {}, onOpenScreenRecordingSettings: {}, onOpenVoiceEngine: {},
-            onCancel: {}, onSave: {}, initialSection: .automation)
-        let host = NSHostingView(rootView: sheet.frame(width: 820, height: 700))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        defer { window.close() }
-        host.layoutSubtreeIfNeeded()
-        var views = [host as NSView], switches: [NSSwitch] = []
-        while let view = views.popLast() {
-            if let control = view as? NSSwitch { switches.append(control) }
-            views.append(contentsOf: view.subviews)
+    func testMeetingSourceMatchesCaptureModeWithoutChangingSession() throws {
+        var configuration = self.makeConfiguration()
+        for mode in MeetingCaptureMode.allCases {
+            configuration.mode = mode
+            configuration.application = mode == .onlineCall ? MeetingApplicationIdentity(bundleIdentifier: "us.zoom.xos", displayName: "Zoom") : nil
+            let session = MeetingSession(configuration: configuration, startedAt: Date(), timebase: self.makeTimebase())
+            let restored = try JSONDecoder().decode(MeetingSession.self, from: JSONEncoder().encode(session))
+            let expected = switch mode {
+            case .onlineCall: "Zoom"
+            case .systemAudio: "Computer audio"
+            case .inRoom: "In-room meeting"
+            }
+            XCTAssertEqual(session.captureSourceName, expected)
+            XCTAssertEqual(restored.captureSourceName, expected)
+            XCTAssertEqual(restored.mode, mode)
+            XCTAssertEqual(restored.capturedApplication, configuration.application)
         }
-        // With automatic detection off, sync is the only switch whose value starts on.
-        let enabled = switches.filter { $0.state == .on }
-        XCTAssertEqual(enabled.count, 1)
-        let control = try XCTUnwrap(enabled.first)
-        _ = control.accessibilityPerformPress()
-        XCTAssertFalse(draft.followCallMicrophone)
-        XCTAssertFalse(draft.autoDetectEnabled)
     }
 
     func testFluidMeetCompletedActionErrorRendersWithoutSideEffects() throws {
@@ -3018,8 +2994,8 @@ final class MeetingRecoveryTests: XCTestCase {
         let session = self.makeCorrectionSession(state: .completed).session
         for scheme in [ColorScheme.dark, .light] {
             for width in [CGFloat(520), 1000] {
-                for message in [String?.none, "Export failed: the destination is read-only."] {
-                    let bitmap = try self.renderMeetingUI(
+                let bitmaps = try [String?.none, "Export failed: the destination is read-only."].map { message in
+                    try self.renderMeetingUI(
                         self.meetingUICanvas(
                             draft: fixture.draft,
                             readiness: fixture.readiness,
@@ -3032,13 +3008,19 @@ final class MeetingRecoveryTests: XCTestCase {
                         width: width,
                         scheme: scheme
                     )
-                    let top = Int(100 * CGFloat(bitmap.pixelsWide) / width)
-                    let warning = self.meetingUIPixelBounds(in: bitmap) { color, y in
-                        y < top && color.redComponent - color.greenComponent > 0.15
-                            && color.greenComponent - color.blueComponent > 0.15
-                    }
-                    XCTAssertEqual(warning != nil, message != nil, "Completed actions must visibly report errors above the transcript")
                 }
+                let scale = CGFloat(bitmaps[0].pixelsWide) / width
+                let top = Int(100 * scale)
+                var changedRows = 0
+                for y in 0..<top {
+                    let changed = (0..<bitmaps[0].pixelsWide).contains { x in
+                        guard let before = bitmaps[0].colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                              let after = bitmaps[1].colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+                        return abs(before.brightnessComponent - after.brightnessComponent) > 0.3
+                    }
+                    if changed { changedRows += 1 }
+                }
+                XCTAssertGreaterThan(CGFloat(changedRows) / scale, 8, "Completed actions must visibly report errors above the transcript")
             }
         }
         XCTAssertEqual(actions.count, 0, "Showing an action failure must not retry, export, or change the transcript")
@@ -3140,7 +3122,9 @@ final class MeetingRecoveryTests: XCTestCase {
     @MainActor
     private final class MeetingUIActionRecorder {
         var count = 0
-        func record() { self.count += 1 }
+        func record() {
+            self.count += 1
+        }
     }
 
     private struct MeetingUIPreferences: Equatable {
@@ -4927,8 +4911,8 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertNil(persistedOld?.recoveryResolvedAt)
     }
 
-    // A recoverable failed capture is passive after its lease is released; a later
-    // auto-detected start must be allowed to replace it without resolving its audio.
+    /// A recoverable failed capture is passive after its lease is released; a later
+    /// auto-detected start must be allowed to replace it without resolving its audio.
     func testOrdinaryStartReplacesPassiveFailedOfferWithoutResolvingIt() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -5211,7 +5195,7 @@ final class MeetingRecoveryTests: XCTestCase {
 
     // MARK: - Slice 3, test 2: checkpoint validity matrix
 
-    func testCheckpointValidityMatrix() throws {
+    func testCheckpointValidityMatrix() {
         let session = self.makeSession(state: .interrupted, endedAt: Date())
         let trackID = UUID()
         let fingerprint = MeetingProcessingCheckpoint.ChunkFingerprint(id: UUID(), byteCount: 128, sha256: "abc123")
@@ -5280,7 +5264,7 @@ final class MeetingRecoveryTests: XCTestCase {
 
     /// A checkpoint must validate a resume on the same model and be invalidated by a model
     /// switch, so a resume can never continue from a stale, wrong-model checkpoint.
-    func testResumedVersusCleanCheckpointEquivalenceAcrossAModelSwitch() throws {
+    func testResumedVersusCleanCheckpointEquivalenceAcrossAModelSwitch() {
         let session = self.makeSession(state: .interrupted, endedAt: Date())
         let trackID = UUID()
         let fingerprint = MeetingProcessingCheckpoint.ChunkFingerprint(id: UUID(), byteCount: 128, sha256: "abc123")
@@ -6977,13 +6961,14 @@ final class MeetingRecoveryTests: XCTestCase {
         let projection = MeetingResultTranscriptProjection(session: session, paragraphs: paragraphs)
         let row = try XCTUnwrap(projection.rows(matching: .init(session), includeEchoes: false).first)
         XCTAssertEqual(row.memberIDs, session.transcriptSegments.map(\.id))
-        let selection = MeetingTranscriptMemberSelection(paragraph: row.paragraph, purpose: .editText)
-        let member = try XCTUnwrap(selection.members(matching: "второе").first)
+        let text = row.paragraph.text, member = session.transcriptSegments[1]
+        let edit = try XCTUnwrap(DictionaryInlineTextEdit(sourceText: text, range: (text as NSString).range(of: "второе")))
+        let edits = try MeetingTranscriptTextCorrection.edits(in: row.paragraph, at: 0, for: edit, replacement: "Исправлено")
+        XCTAssertEqual(edits, [.init(segmentID: member.id, text: "Исправлено", expectedRevision: member.revision)])
         let unchanged = try await disk.load(id: session.id)
         XCTAssertEqual(unchanged?.transcriptSegments, session.transcriptSegments)
-        XCTAssertFalse(coordinator.canUndoCorrection(sessionID: session.id), "Abandoning the picker creates no correction")
-        let edited = try await coordinator.editTranscriptText(sessionID: session.id, segmentID: member.id,
-            text: "Исправлено", expectedRevision: member.revision)
+        XCTAssertFalse(coordinator.canUndoCorrection(sessionID: session.id), "An abandoned field creates no correction")
+        let edited = try await coordinator.editTranscriptTexts(sessionID: session.id, edits: edits)
         XCTAssertEqual(edited.transcriptSegments[0], session.transcriptSegments[0])
         XCTAssertEqual(edited.transcriptSegments[2], session.transcriptSegments[2])
         XCTAssertEqual(edited.transcriptSegments[1].text, "Исправлено")
@@ -10384,6 +10369,42 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertNil(completed.location)
     }
 
+    /// An app that starts a recording through the Local API can name its place: the name is saved
+    /// with the recording and the device is not asked where it is. So is the reason when Pichi ends
+    /// the recording because that app went silent.
+    func testMeetingPlaceNamedByTheCallerIsSavedWithoutALookup() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let capture = StubCaptureController()
+        let track = self.makeMicrophoneTrack(chunks: [])
+        capture.startResult = .init(tracks: [track], firstPresentationTime: nil)
+        let resolver = GatedMeetingLocationResolver()
+        defer { resolver.finishAll(with: nil) }
+        let coordinator = MeetingSessionCoordinator(store: store, capture: capture,
+            processing: StubProcessingController(), audioArbiter: StubArbiter(), settings: try self.makeLocationSettings(), locationResolver: resolver)
+        self.addTeardownBlock { @MainActor in await coordinator.shutdownForTermination() }
+        var configuration = self.makeConfiguration()
+        configuration.locationName = "Office, floor 3"
+        configuration.externalID = "42/7"
+        let session = try await coordinator.startRecording(configuration: configuration)
+        await self.drainCaptureEvents()
+        XCTAssertNil(session.expiredKeepAliveSeconds)
+        capture.stopResult = .init(tracks: [track], stoppedAt: session.startedAt.addingTimeInterval(2))
+        _ = try await coordinator.stopAndTranscribe(expiredKeepAliveSeconds: 300)
+        XCTAssertTrue(resolver.requests.isEmpty, "The caller already said where the recording is made")
+        let loaded = try await store.load(id: session.id)
+        var saved = try XCTUnwrap(loaded)
+        XCTAssertNil(saved.location)
+        XCTAssertEqual(saved.locationName, "Office, floor 3")
+        XCTAssertEqual(saved.externalID, "42/7")
+        XCTAssertEqual(saved.expiredKeepAliveSeconds, 300)
+        XCTAssertEqual(saved.savedLocationLabel(language: .english), "Office, floor 3")
+        saved.requiresEncryptedPersistence = true
+        saved.profileOwnership = nil
+        XCTAssertNil(saved.savedLocationLabel(language: .english), "A concealed recording does not show its place")
+    }
+
     func testDisablingMeetingLocationCancelsAndRejectsPendingLookup() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -10491,6 +10512,23 @@ final class MeetingRecoveryTests: XCTestCase {
         let restored = try JSONDecoder().decode(MeetingSession.self, from: JSONEncoder().encode(first))
         XCTAssertEqual(restored.title, first.title)
         XCTAssertEqual(restored.defaultTitleBase, "Meeting")
+        // Screens show the date beside the name, so the shown name drops the stamp.
+        XCTAssertEqual(first.displayTitle, "Meeting")
+        XCTAssertEqual(named.displayTitle, "Weekly planning")
+    }
+
+    func testOldDefaultTitleWithoutMetadataShowsWithoutItsStamp() throws {
+        var (session, _, _, _) = self.makeCorrectionSession(state: .completed)
+        session.title = "ChatGPT call" + MeetingSession.defaultTitleStamp(session.startedAt)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(session)) as? [String: Any])
+        json.removeValue(forKey: "defaultTitleBase")
+        let restored = try JSONDecoder().decode(MeetingSession.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(restored.displayTitle, "ChatGPT call")
+        // The stored title is untouched; only what screens show changes.
+        XCTAssertEqual(restored.title, session.title)
+
+        session.title = "Standup · Dec 4"
+        XCTAssertEqual(session.displayTitle, "Standup · Dec 4")
     }
 
     func testGeneratedTitleKeepsTranscriptLanguageAndExcludesStartInEitherInterface() throws {
@@ -10998,6 +11036,29 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertFalse(coordinator.canUndoCorrection(sessionID: session.id))
     }
 
+    func testRenamingToTheShownNameKeepsADefaultTitleDefault() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        var (session, _, _, _) = self.makeCorrectionSession(state: .completed)
+        session.defaultTitleBase = "Meeting"
+        session.title = "Meeting" + MeetingSession.defaultTitleStamp(session.startedAt)
+        try await store.create(session)
+
+        let coordinator = MeetingSessionCoordinator(
+            store: store, capture: StubCaptureController(), processing: StubProcessingController(), audioArbiter: StubArbiter()
+        )
+
+        let unchanged = try await coordinator.renameSession(sessionID: session.id, to: " Meeting ")
+        XCTAssertEqual(unchanged.title, session.title)
+        XCTAssertEqual(unchanged.defaultTitleBase, "Meeting")
+
+        let renamed = try await coordinator.renameSession(sessionID: session.id, to: "Meeting notes")
+        XCTAssertEqual(renamed.title, "Meeting notes")
+        XCTAssertEqual(renamed.displayTitle, "Meeting notes")
+        XCTAssertNil(renamed.defaultTitleBase)
+    }
+
     func testRenameSessionNoOpWhenTitleIsIdentical() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -11195,13 +11256,30 @@ private final class ThrowingDirectoryStore: MeetingSessionStoring, @unchecked Se
     private let wrapped: MeetingSessionStore
     var throwOnSessionDirectory = true
 
-    init(wrapping wrapped: MeetingSessionStore) { self.wrapped = wrapped }
+    init(wrapping wrapped: MeetingSessionStore) {
+        self.wrapped = wrapped
+    }
 
-    func create(_ session: MeetingSession) async throws { try await self.wrapped.create(session) }
-    func save(_ session: MeetingSession) async throws { try await self.wrapped.save(session) }
-    func load(id: MeetingSessionID) async throws -> MeetingSession? { try await self.wrapped.load(id: id) }
-    func loadAll() async throws -> [MeetingSession] { try await self.wrapped.loadAll() }
-    func loadRecoverable() async throws -> [MeetingSession] { try await self.wrapped.loadRecoverable() }
+    func create(_ session: MeetingSession) async throws {
+        try await self.wrapped.create(session)
+    }
+
+    func save(_ session: MeetingSession) async throws {
+        try await self.wrapped.save(session)
+    }
+
+    func load(id: MeetingSessionID) async throws -> MeetingSession? {
+        try await self.wrapped.load(id: id)
+    }
+
+    func loadAll() async throws -> [MeetingSession] {
+        try await self.wrapped.loadAll()
+    }
+
+    func loadRecoverable() async throws -> [MeetingSession] {
+        try await self.wrapped.loadRecoverable()
+    }
+
     func sessionDirectory(for id: MeetingSessionID) async throws -> URL {
         if self.throwOnSessionDirectory { throw CocoaError(.fileWriteNoPermission) }
         return try await self.wrapped.sessionDirectory(for: id)
@@ -11211,8 +11289,13 @@ private final class ThrowingDirectoryStore: MeetingSessionStoring, @unchecked Se
         try await self.wrapped.existingSessionDirectory(for: id)
     }
 
-    func delete(id: MeetingSessionID) async throws { try await self.wrapped.delete(id: id) }
-    func deleteAudioFiles(for id: MeetingSessionID) async throws { try await self.wrapped.deleteAudioFiles(for: id) }
+    func delete(id: MeetingSessionID) async throws {
+        try await self.wrapped.delete(id: id)
+    }
+
+    func deleteAudioFiles(for id: MeetingSessionID) async throws {
+        try await self.wrapped.deleteAudioFiles(for: id)
+    }
 }
 
 private actor PermissionPreflightGate {
@@ -11233,7 +11316,9 @@ private actor PermissionPreflightGate {
 
 actor EventRecorder {
     private(set) var events: [String] = []
-    func record(_ event: String) { self.events.append(event) }
+    func record(_ event: String) {
+        self.events.append(event)
+    }
 }
 
 /// Mirrors capture's one consumed owner and its separately joined runtime/model stages.
@@ -11336,7 +11421,9 @@ private final class StubCaptureController: MeetingCaptureControlling, @unchecked
         self.liveAudioHandler?(kind, sampleBuffer)
     }
 
-    func emit(_ event: MeetingCaptureEvent) { self.eventHandler?(event) }
+    func emit(_ event: MeetingCaptureEvent) {
+        self.eventHandler?(event)
+    }
 
     func preflightPermissions() async throws {
         self.preflightCount += 1
@@ -11583,9 +11670,13 @@ private final class DiagnosticFailingProcessingController: MeetingProcessingCont
     private let error: Error
     private var lastProgress: (@MainActor (MeetingProcessingStage) -> Void)?
 
-    init(error: Error) { self.error = error }
+    init(error: Error) {
+        self.error = error
+    }
 
-    func emitLateProgress(_ stage: MeetingProcessingStage) { self.lastProgress?(stage) }
+    func emitLateProgress(_ stage: MeetingProcessingStage) {
+        self.lastProgress?(stage)
+    }
 
     func process(
         session: MeetingSession,
@@ -11725,7 +11816,9 @@ private final class StubArbiter: MeetingAudioActivityArbitrating {
         return MeetingAudioActivityLease(id: UUID())
     }
 
-    func release(_ lease: MeetingAudioActivityLease) async { self.releaseCount += 1 }
+    func release(_ lease: MeetingAudioActivityLease) async {
+        self.releaseCount += 1
+    }
 }
 
 /// Records acquire/release calls without touching a real ASRService.
@@ -11882,12 +11975,30 @@ private actor GatedDeleteStore: MeetingSessionStoring {
         self.continuation = nil
     }
 
-    func create(_ session: MeetingSession) async throws { try await self.inner.create(session) }
-    func save(_ session: MeetingSession) async throws { try await self.inner.save(session) }
-    func load(id: MeetingSessionID) async throws -> MeetingSession? { try await self.inner.load(id: id) }
-    func loadAll() async throws -> [MeetingSession] { try await self.inner.loadAll() }
-    func loadRecoverable() async throws -> [MeetingSession] { try await self.inner.loadRecoverable() }
-    func sessionDirectory(for id: MeetingSessionID) async throws -> URL { try await self.inner.sessionDirectory(for: id) }
+    func create(_ session: MeetingSession) async throws {
+        try await self.inner.create(session)
+    }
+
+    func save(_ session: MeetingSession) async throws {
+        try await self.inner.save(session)
+    }
+
+    func load(id: MeetingSessionID) async throws -> MeetingSession? {
+        try await self.inner.load(id: id)
+    }
+
+    func loadAll() async throws -> [MeetingSession] {
+        try await self.inner.loadAll()
+    }
+
+    func loadRecoverable() async throws -> [MeetingSession] {
+        try await self.inner.loadRecoverable()
+    }
+
+    func sessionDirectory(for id: MeetingSessionID) async throws -> URL {
+        try await self.inner.sessionDirectory(for: id)
+    }
+
     func existingSessionDirectory(for id: MeetingSessionID) async throws -> URL? {
         try await self.inner.existingSessionDirectory(for: id)
     }
@@ -11900,7 +12011,9 @@ private actor GatedDeleteStore: MeetingSessionStoring {
         try await self.inner.delete(id: id)
     }
 
-    func deleteAudioFiles(for id: MeetingSessionID) async throws { try await self.inner.deleteAudioFiles(for: id) }
+    func deleteAudioFiles(for id: MeetingSessionID) async throws {
+        try await self.inner.deleteAudioFiles(for: id)
+    }
 }
 
 /// Wraps a real `MeetingSessionStore`, suspending `loadRecoverable()` until `openGate()` is
@@ -11922,17 +12035,37 @@ private actor GatedRecoverableStore: MeetingSessionStoring {
         self.continuation = nil
     }
 
-    func create(_ session: MeetingSession) async throws { try await self.inner.create(session) }
-    func save(_ session: MeetingSession) async throws { try await self.inner.save(session) }
-    func load(id: MeetingSessionID) async throws -> MeetingSession? { try await self.inner.load(id: id) }
-    func loadAll() async throws -> [MeetingSession] { try await self.inner.loadAll() }
-    func sessionDirectory(for id: MeetingSessionID) async throws -> URL { try await self.inner.sessionDirectory(for: id) }
+    func create(_ session: MeetingSession) async throws {
+        try await self.inner.create(session)
+    }
+
+    func save(_ session: MeetingSession) async throws {
+        try await self.inner.save(session)
+    }
+
+    func load(id: MeetingSessionID) async throws -> MeetingSession? {
+        try await self.inner.load(id: id)
+    }
+
+    func loadAll() async throws -> [MeetingSession] {
+        try await self.inner.loadAll()
+    }
+
+    func sessionDirectory(for id: MeetingSessionID) async throws -> URL {
+        try await self.inner.sessionDirectory(for: id)
+    }
+
     func existingSessionDirectory(for id: MeetingSessionID) async throws -> URL? {
         try await self.inner.existingSessionDirectory(for: id)
     }
 
-    func delete(id: MeetingSessionID) async throws { try await self.inner.delete(id: id) }
-    func deleteAudioFiles(for id: MeetingSessionID) async throws { try await self.inner.deleteAudioFiles(for: id) }
+    func delete(id: MeetingSessionID) async throws {
+        try await self.inner.delete(id: id)
+    }
+
+    func deleteAudioFiles(for id: MeetingSessionID) async throws {
+        try await self.inner.deleteAudioFiles(for: id)
+    }
 
     func loadRecoverable() async throws -> [MeetingSession] {
         await self.recorder.record("restore.loadRecoverable.start")
@@ -12101,15 +12234,23 @@ actor GatedThrowingSaveStore: MeetingSessionStoring {
         self.recorder = recorder
     }
 
-    func throwOnNextSave(_ count: Int = 1) { self.throwOnNextSaveCount = count }
-    func closeGate() { self.isOpen = false }
+    func throwOnNextSave(_ count: Int = 1) {
+        self.throwOnNextSaveCount = count
+    }
+
+    func closeGate() {
+        self.isOpen = false
+    }
+
     func openGate() {
         self.isOpen = true
         self.continuation?.resume()
         self.continuation = nil
     }
 
-    func create(_ session: MeetingSession) async throws { try await self.inner.create(session) }
+    func create(_ session: MeetingSession) async throws {
+        try await self.inner.create(session)
+    }
 
     func save(_ session: MeetingSession) async throws {
         await self.recorder.record("store.save.start")
@@ -12124,16 +12265,33 @@ actor GatedThrowingSaveStore: MeetingSessionStoring {
         self.savedEventCounts.append(session.events.count)
     }
 
-    func load(id: MeetingSessionID) async throws -> MeetingSession? { try await self.inner.load(id: id) }
-    func loadAll() async throws -> [MeetingSession] { try await self.inner.loadAll() }
-    func loadRecoverable() async throws -> [MeetingSession] { try await self.inner.loadRecoverable() }
-    func sessionDirectory(for id: MeetingSessionID) async throws -> URL { try await self.inner.sessionDirectory(for: id) }
+    func load(id: MeetingSessionID) async throws -> MeetingSession? {
+        try await self.inner.load(id: id)
+    }
+
+    func loadAll() async throws -> [MeetingSession] {
+        try await self.inner.loadAll()
+    }
+
+    func loadRecoverable() async throws -> [MeetingSession] {
+        try await self.inner.loadRecoverable()
+    }
+
+    func sessionDirectory(for id: MeetingSessionID) async throws -> URL {
+        try await self.inner.sessionDirectory(for: id)
+    }
+
     func existingSessionDirectory(for id: MeetingSessionID) async throws -> URL? {
         try await self.inner.existingSessionDirectory(for: id)
     }
 
-    func delete(id: MeetingSessionID) async throws { try await self.inner.delete(id: id) }
-    func deleteAudioFiles(for id: MeetingSessionID) async throws { try await self.inner.deleteAudioFiles(for: id) }
+    func delete(id: MeetingSessionID) async throws {
+        try await self.inner.delete(id: id)
+    }
+
+    func deleteAudioFiles(for id: MeetingSessionID) async throws {
+        try await self.inner.deleteAudioFiles(for: id)
+    }
 }
 
 // MARK: - MeetingProcessingSerializationGate (REL-010)

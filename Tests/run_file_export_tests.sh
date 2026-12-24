@@ -50,6 +50,6 @@ Path(sys.argv[1]).write_text('import Foundation\nimport SwiftUI\nimport UniformT
     + '    var body: some View { EmptyView()\n' + exporter + '\n    }\n}\n')
 PY
 xcrun swiftc -parse-as-library -swift-version 6 -module-cache-path "$task_test_dir/ModuleCache" \
-    "$task_test_dir/ProductionExport.swift" \
+    "$task_test_dir/ProductionExport.swift" Sources/Fluid/Services/TranscriptWordTimes.swift \
     Tests/FileExportTests.swift -o "$task_test_dir/tests"
 "$task_test_dir/tests" "$task_test_dir"

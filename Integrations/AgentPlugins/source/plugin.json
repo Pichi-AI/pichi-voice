@@ -1,0 +1,22 @@
+{
+  "name": "pichi-voice",
+  "version": "1.0.0",
+  "displayName": "Pichi Voice",
+  "description": "Read the meetings, file transcripts and dictations that Pichi Voice keeps on this Mac.",
+  "longDescription": "Pichi Voice records and transcribes meetings, transcribes audio and video files and takes dictation on your Mac. This plugin lets the agent list them, search what was said and read a transcript, your notes or a saved summary. It only reads, works without a network connection, and sees only the kinds of recordings you allow in Pichi Voice.",
+  "author": { "name": "Pichi AI", "url": "https://pichi.ai" },
+  "homepage": "https://github.com/Pichi-AI/pichi-voice",
+  "license": "GPL-3.0-only",
+  "keywords": ["meetings", "transcripts", "dictation", "local", "macos"],
+  "category": "Productivity",
+  "defaultPrompt": [
+    "List my recent recordings",
+    "What did we decide in my last meeting?",
+    "Find where the launch date came up this week"
+  ],
+  "server": {
+    "name": "pichi-records",
+    "command": "/Applications/Pichi Voice.app/Contents/Helpers/pichivoice",
+    "arguments": ["mcp"]
+  }
+}

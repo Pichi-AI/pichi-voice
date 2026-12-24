@@ -76,7 +76,7 @@ struct MeetingOwnerVoiceSettingsContent: View {
                     .accessibilityIdentifier("ownerVoice.status")
             }
             if let error = self.model.error {
-                Text(error).font(self.theme.typography.caption).foregroundStyle(self.theme.palette.warning)
+                FluidWarningLabel(error)
                     .accessibilityIdentifier("ownerVoice.error")
             }
             if self.layout == .settings {
@@ -84,7 +84,7 @@ struct MeetingOwnerVoiceSettingsContent: View {
                     HStack(spacing: self.theme.metrics.spacing.md) { self.actions }
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) { self.actions }
                 }
-                .buttonStyle(.bordered)
+                .ownerVoiceAction()
                 #if os(iOS)
                 .controlSize(.large)
                 #endif
@@ -120,7 +120,7 @@ struct MeetingOwnerVoiceSettingsContent: View {
             if self.model.seconds >= MeetingOwnerVoiceEnrollmentCapture.recommendedSeconds {
                 Button { self.model.finishRecording() } label: {
                     self.prominent(Text(AppLocalization.text("Done")))
-                }.buttonStyle(.borderedProminent).accessibilityIdentifier("ownerVoice.stop")
+                }.ownerVoiceAction(prominent: true).accessibilityIdentifier("ownerVoice.stop")
             } else {
                 Button(AppLocalization.text("Stop")) { self.model.finishRecording() }
                     .accessibilityIdentifier("ownerVoice.stop")
@@ -137,7 +137,7 @@ struct MeetingOwnerVoiceSettingsContent: View {
             if self.model.phase == .ready {
                 Button { self.model.save() } label: {
                     self.prominent(Text(AppLocalization.text("Save")))
-                }.buttonStyle(.borderedProminent).accessibilityIdentifier("ownerVoice.save")
+                }.ownerVoiceAction(prominent: true).accessibilityIdentifier("ownerVoice.save")
                 Button(AppLocalization.text("Cancel")) { self.model.discardDraft() }
                     .accessibilityIdentifier("ownerVoice.cancel")
             }
@@ -152,6 +152,17 @@ struct MeetingOwnerVoiceSettingsContent: View {
                     }
             }
         }
+    }
+}
+
+private extension View {
+    /// The Mac draws these buttons like every other one in its settings; the phone keeps the system's.
+    @ViewBuilder func ownerVoiceAction(prominent: Bool = false) -> some View {
+        #if os(macOS)
+        self.fluidAction(prominent ? .primary : .secondary)
+        #else
+        if prominent { self.buttonStyle(.borderedProminent) } else { self.buttonStyle(.bordered) }
+        #endif
     }
 }
 
@@ -212,6 +223,9 @@ final class MeetingOwnerVoiceEnrollmentModel: ObservableObject, PrivateProfileTr
         let preferredMicrophoneUID = SettingsStore.shared.meetingRecordingDefaults.microphoneCoreAudioUID
         self.error = nil; self.draft = nil; self.seconds = 0; self.stopRequested = false; self.savesWhenChecked = true
         self.phase = .preparing
+        #if os(macOS)
+        MicrophoneUse.shared.follow(self)
+        #endif
         self.operation = Task {
             var lease: MeetingAudioActivityLease?
             var modelOperation: UUID?

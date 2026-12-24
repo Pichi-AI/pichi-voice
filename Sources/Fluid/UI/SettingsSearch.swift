@@ -13,6 +13,7 @@ import SwiftUI
 enum SettingsSearchTarget: Hashable {
     case general
     case fluidMeet
+    case meetingIntegrations
     case launchAtStartup
     case showWindowAtLogin
     case dockVisibility
@@ -67,6 +68,8 @@ enum SettingsSearchTarget: Hashable {
     case bottomOffset
     case meetingOverlay
 
+    case agents
+
     case dataAndDiagnostics
     case backupAndRestore
     case audioStorage
@@ -82,7 +85,7 @@ enum SettingsSearchTarget: Hashable {
 
     var section: SettingsSection {
         switch self {
-        case .fluidMeet:
+        case .fluidMeet, .meetingIntegrations:
             return .fluidMeet
 
         case .general,
@@ -99,11 +102,8 @@ enum SettingsSearchTarget: Hashable {
              .transcriptionSounds,
              .analyticsPrivacy,
              .microphonePermission,
-             .activationMode,
-             .holdSpaceToMute,
              .copyToClipboard,
              .textInsertionMode,
-             .spokenSend,
              .transcriptionHistory,
              .audioHistory,
              .audioStorage,
@@ -119,7 +119,8 @@ enum SettingsSearchTarget: Hashable {
 
         case .shortcuts, .globalHotkey, .primaryDictationShortcuts,
              .commandModeShortcut, .editModeShortcut, .cancelRecordingShortcut,
-             .pasteLastTranscriptionShortcut, .meetingRecordingShortcut:
+             .pasteLastTranscriptionShortcut, .meetingRecordingShortcut,
+             .activationMode, .holdSpaceToMute, .spokenSend:
             return .shortcuts
 
         case .notifications, .aiEnhancementFailures, .microphoneChanges, .pasteCheck:
@@ -137,6 +138,9 @@ enum SettingsSearchTarget: Hashable {
              .bottomOffset,
              .meetingOverlay:
             return .overlay
+
+        case .agents:
+            return .agents
 
         case .dataAndDiagnostics, .backupAndRestore, .debugLogs:
             return .dataAndDiagnostics
@@ -158,6 +162,7 @@ extension SettingsSection {
         case .notifications: return .notifications
         case .audio: return .audio
         case .overlay: return .overlay
+        case .agents: return .agents
         case .dataAndDiagnostics: return .dataAndDiagnostics
         case .experimental: return .experimental
         }
@@ -220,8 +225,7 @@ struct SettingsSearchAvailability {
              .usageStreak,
              .skipSilentRecordings,
              .pauseMedia,
-             .dictionarySuggestions,
-             .analyticsPrivacy:
+             .dictionarySuggestions:
             return self.accessibilityEnabled
         case .audioStorage:
             return self.accessibilityEnabled &&
@@ -284,8 +288,11 @@ enum SettingsSearchIndex {
         ),
         .init(
             target: .analyticsPrivacy,
-            title: "Share Detailed Anonymous Analytics",
-            terms: ["Analytics Privacy what we collect telemetry data active use weekly opt out"]
+            title: "Share daily usage and detailed analytics",
+            terms: [
+                "Share Analytics", "Share daily usage", "Share detailed analytics", "Share Detailed Anonymous Analytics",
+                "Privacy what we collect telemetry data active use weekly opt out chip RAM hardware GeoIP approximate location",
+            ]
         ),
 
         .init(target: .dictation, title: "Dictation", terms: ["typing transcription keyboard preferences"]),
@@ -314,7 +321,7 @@ enum SettingsSearchIndex {
             terms: ["reinsert recent text hotkey shortcut clipboard"]
         ),
         .init(target: .meetingRecordingShortcut, title: "Meeting Recording Shortcut", terms: ["FluidMeet start stop toggle recording keyboard hotkey", AppBrand.text("FluidMeet")]),
-        .init(target: .activationMode, title: "Activation Mode", terms: ["hold toggle hotkey behavior"]),
+        .init(target: .activationMode, title: "Press Style", terms: ["activation mode hold toggle push to talk hotkey behavior"]),
         .init(target: .holdSpaceToMute, title: "Hold Space to Mute", terms: ["pause microphone spacebar resume silence"]),
         .init(
             target: .copyToClipboard,
@@ -329,7 +336,7 @@ enum SettingsSearchIndex {
         .init(
             target: .spokenSend,
             title: "Spoken Send",
-            terms: ["send immediately phrase command enter return submit voice"]
+            terms: ["send phrase stop automatically wait delay pause countdown seconds key command enter return submit voice auto-send"]
         ),
         .init(
             target: .transcriptionHistory,
@@ -415,7 +422,7 @@ enum SettingsSearchIndex {
         .init(
             target: .overlayPosition,
             title: "Overlay Position",
-            terms: ["recording indicator screen notch pill bottom location"]
+            terms: ["recording indicator screen notch panel pill top bottom location"]
         ),
         .init(
             target: .transcriptionPreviewLength,
@@ -435,6 +442,11 @@ enum SettingsSearchIndex {
         .init(target: .bottomOffset, title: "Bottom Offset", terms: ["distance from bottom screen pixels position"]),
         .init(target: .meetingOverlay, title: "Meeting Overlay", terms: ["FluidMeet pill captions recording indicator", AppBrand.text("FluidMeet"), "Pill", "Captions"]),
 
+        .init(
+            target: .agents,
+            title: "AI Agents",
+            terms: ["MCP server Claude Codex ChatGPT Cursor assistant integration skill connect share access read meetings transcriptions dictations"]
+        ),
         .init(
             target: .dataAndDiagnostics,
             title: "Data & Diagnostics",
@@ -731,15 +743,8 @@ struct SidebarSearchField: View {
         .font(.fluidSystem(size: 14))
         .padding(.horizontal, self.theme.metrics.spacing.sm)
         .frame(height: 32)
-        .background(
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm, style: .continuous)
-                .fill(self.theme.palette.cardBackground)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: self.theme.metrics.corners.sm, style: .continuous)
-                .strokeBorder(self.isFocused ? self.theme.palette.accentText : .clear, lineWidth: 2)
-                .allowsHitTesting(false)
-        )
+        // The look's input surface: grey fill, a hairline edge while focused, no colored ring.
+        .fluidFieldChrome(isFocused: self.isFocused, padding: 0)
     }
 
     static func owns(_ editor: NSTextView, in window: NSWindow) -> Bool {
@@ -890,6 +895,9 @@ private struct SidebarSearchInput: NSViewRepresentable {
             guard commandSelector == #selector(NSResponder.cancelOperation(_:)) else {
                 return self.parent.onCommand(commandSelector)
             }
+            // Escape clears the text first. With nothing left to clear, the owner may use it,
+            // for example to close the popup this field sits in.
+            if control.stringValue.isEmpty, self.parent.onCommand(commandSelector) { return true }
             textView.string = ""
             control.stringValue = ""
             self.parent.text = ""

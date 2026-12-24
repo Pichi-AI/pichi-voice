@@ -60,7 +60,7 @@ final class PichiMainWindowPanelTests: XCTestCase {
         let actions = MeetingHomeActions(
             openMeeting: { _ in }, startRecording: {}, retry: { _ in }, revealAudio: { _ in }, exportAudio: { _ in },
             exportTranscript: { _, _ in }, requestAudioDeletion: { _ in }, requestDeletion: { _ in }, rename: { _, _ in },
-            recordAgain: { _ in }, openIntegrations: {}, openSettings: {}
+            recordAgain: { _ in }, openIntegrations: {}
         )
         let transcript = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Review", state: .completed))
         for scheme in [ColorScheme.light, .dark] {
@@ -74,6 +74,8 @@ final class PichiMainWindowPanelTests: XCTestCase {
             let card = try await corner(theme.palette.contentBackground)
             let sidebar = try await corner(theme.palette.sidebarBackground)
             XCTAssertNotEqual(card, sidebar, "\(scheme): the card is visible beside the sidebar")
+            let shared = try await corner(Color.clear.fluidCanvas())
+            XCTAssertEqual(shared, card, "\(scheme): the background the parent's pages share")
             let meetings = try await corner(MeetingHomeList(
                 sessions: [transcript], historyErrorMessage: nil, actionErrorMessage: nil, isLoading: false,
                 isQuiescent: true, canStartRecording: true, actions: actions

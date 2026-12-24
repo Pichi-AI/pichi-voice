@@ -4,19 +4,24 @@ import SwiftUI
 struct MeetingSegmentAudioPlayer: View {
     let playback: MeetingSegmentPlayback
     let isLoading: Bool
+    /// Pichi: the bar below a transcript has the width for the slider beside the buttons.
+    let isOneLine: Bool
     @ObservedObject private var progress: MeetingPlaybackProgress
     @Environment(\.theme) private var theme
     @State private var isScrubbing = false
     @State private var scrubPosition: Double = 0
 
-    init(playback: MeetingSegmentPlayback, isLoading: Bool) {
+    init(playback: MeetingSegmentPlayback, isLoading: Bool, isOneLine: Bool = false) {
         self.playback = playback
         self.isLoading = isLoading
+        self.isOneLine = isOneLine
         self.progress = playback.progress
     }
 
     var body: some View {
-        VStack(spacing: self.theme.metrics.spacing.sm) {
+        let arrangement = self.isOneLine ? AnyLayout(HStackLayout(spacing: self.theme.metrics.spacing.lg))
+            : AnyLayout(VStackLayout(spacing: self.theme.metrics.spacing.sm))
+        arrangement {
             HStack(spacing: self.theme.metrics.spacing.sm) {
                 FluidGlassControlGroup {
                     HStack(spacing: self.theme.metrics.spacing.sm) {
@@ -31,7 +36,7 @@ struct MeetingSegmentAudioPlayer: View {
                             }
                             .frame(width: 16, height: 16)
                         }
-                        .fluidGlassAction(circular: true)
+                        .fluidAction(size: .icon, quiet: true)
                         .disabled(self.isLoading)
                         .accessibilityLabel(self.progress.isPlaying ? AppLocalization.text("Pause audio chunk") : AppLocalization.text("Play audio chunk"))
                         self.action("Forward 5 seconds", symbol: "goforward.5") { self.playback.skip(by: 5) }
@@ -40,11 +45,12 @@ struct MeetingSegmentAudioPlayer: View {
                 Spacer(minLength: self.theme.metrics.spacing.sm)
                 Text(self.isLoading ? AppLocalization.text("Loading…") : "\(Self.time(self.isScrubbing ? self.scrubPosition : self.progress.elapsed)) / \(Self.time(self.progress.duration))")
                     .font(self.theme.typography.codeCaption)
-                    .foregroundStyle(self.theme.palette.secondaryText)
-                    .monospacedDigit()
+                    .foregroundStyle(self.theme.look.secondaryText)
+                    .fluidMonospacedDigit()
                     .fixedSize()
                     .accessibilityLabel(AppLocalization.text("Playback time"))
             }
+            .fixedSize(horizontal: self.isOneLine, vertical: false)
             Slider(
                 value: Binding(
                     get: { self.isScrubbing ? self.scrubPosition : self.progress.elapsed },
@@ -65,7 +71,7 @@ struct MeetingSegmentAudioPlayer: View {
                     }
                 }
             )
-            .tint(self.theme.palette.accent)
+            .fluidSlider()
             .disabled(self.isLoading || self.progress.duration <= 0)
             .accessibilityLabel("Audio chunk position")
             .accessibilityValue(Self.time(self.isScrubbing ? self.scrubPosition : self.progress.elapsed))
@@ -76,7 +82,7 @@ struct MeetingSegmentAudioPlayer: View {
 
     private func action(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { Image(systemName: symbol) }
-            .fluidGlassAction(circular: true)
+            .fluidAction(size: .icon, quiet: true)
             .disabled(self.isLoading)
             .help(AppLocalization.text(title))
             .accessibilityLabel(AppLocalization.text(title))

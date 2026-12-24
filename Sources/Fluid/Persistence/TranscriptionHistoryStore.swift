@@ -534,7 +534,7 @@ final class TranscriptionHistoryStore: ObservableObject {
     }
     private var retainedEntries: [TranscriptionHistoryEntry] = []
     private var loadTask: Task<Void, Never>?
-    @Published private var hasLoaded = false
+    @Published private(set) var hasLoaded = false
     private var pendingUpserts: [UUID: TranscriptionHistoryEntry] = [:]
     private var pendingDeletes: Set<UUID> = []
     private var pendingReplacement = false
@@ -603,9 +603,27 @@ final class TranscriptionHistoryStore: ObservableObject {
     @Published private(set) var audioPruningDeferred = false
     private(set) var audioSaveGeneration: UInt64 = 0
     private var calendarObservers: [NSObjectProtocol] = []
+    struct AudioStorage {
+        let deleteAudio: @Sendable (String) -> Int64
+        let audioUsageBytes: @Sendable () -> Int64
+        let deleteUnreferencedAudioFiles: @Sendable (Set<String>) -> (fileCount: Int, byteCount: Int64)
+
+        /// Pichi: the recordings of one profile, never the shared folder of another one.
+        static func files(of store: DictationAudioHistoryStore) -> Self {
+            Self(
+                deleteAudio: { store.deleteAudio(fileName: $0) },
+                audioUsageBytes: { store.audioUsageBytes() },
+                deleteUnreferencedAudioFiles: { store.deleteUnreferencedAudioFiles(referencedFileNames: $0) }
+            )
+        }
+    }
+
     private let summaryNow: () -> Date
     private let summaryCalendar: () -> Calendar
     private let deleteAllAudioFiles: () -> Void
+    private let audioStorage: AudioStorage
+    private let audioBudgetBytes: () -> Int64
+    private let weekendsDontBreakStreak: () -> Bool
 
     init(
         writer: TranscriptionHistoryWriter? = nil,
@@ -614,6 +632,9 @@ final class TranscriptionHistoryStore: ObservableObject {
         summaryNow: @escaping () -> Date = Date.init,
         summaryCalendar: @escaping () -> Calendar = { Calendar.current },
         deleteAllAudioFiles: (() -> Void)? = nil,
+        audioStorage: AudioStorage? = nil,
+        audioBudgetBytes: @escaping () -> Int64 = { SettingsStore.shared.audioHistoryBudgetBytes },
+        weekendsDontBreakStreak: @escaping () -> Bool = { SettingsStore.shared.weekendsDontBreakStreak },
         removeDictionaryEvidence: (@MainActor (Set<UUID>) async throws -> Void)? = nil
     ) {
         let selected = profile ?? (writer == nil ? PrivateProfileStorage.current : nil)
@@ -630,6 +651,9 @@ final class TranscriptionHistoryStore: ObservableObject {
         self.summaryNow = summaryNow
         self.summaryCalendar = summaryCalendar
         self.deleteAllAudioFiles = deleteAllAudioFiles ?? { audioStore.deleteAllAudioFiles() }
+        self.audioStorage = audioStorage ?? .files(of: audioStore)
+        self.audioBudgetBytes = audioBudgetBytes
+        self.weekendsDontBreakStreak = weekendsDontBreakStreak
         self.observeSummaryCalendarChanges()
         self.loadEntries()
     }
@@ -885,7 +909,8 @@ final class TranscriptionHistoryStore: ObservableObject {
         profile: PrivateProfileSnapshot,
         isOriginal: Bool = false,
         confirmationRange: NSRange? = nil,
-        replacesAllOccurrences: Bool = true
+        replacesAllOccurrences: Bool = true,
+        matchingCaseVariants: Bool = false
     ) -> Bool {
         guard self.canAccess, PrivateProfileStorage.acceptsNewWork,
               PrivateProfileStorage.isReadable(profile),
@@ -901,16 +926,25 @@ final class TranscriptionHistoryStore: ObservableObject {
               replacement.utf16.count <= 100_000,
               !replacement.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
         else { return false }
-        let protected = isOriginal ? self.entries[index].currentDictionaryReplacements.map(\.range) : []
-        let plan = replacesAllOccurrences ? DictionaryCorrectionReplacementPlan(sourceText: expectedText, range: range,
-            replacement: replacement, protectedRanges: protected) : nil
+        let substitutions = isOriginal ? self.entries[index].currentDictionaryReplacements : []
+        // Extending a correct label is local to the selected occurrence.
+        // It is neither negative feedback nor permission to edit its neighbours.
+        let extendsLabel = substitutions.contains {
+            $0.range == range && !DictionaryCorrectionEditPolicy.rejects($0.label, replacedWith: replacement)
+        }
+        let protected = substitutions.map(\.range)
+        let plan = replacesAllOccurrences && !extendsLabel ? DictionaryCorrectionReplacementPlan(sourceText: expectedText,
+            range: range,
+            replacement: replacement,
+            protectedRanges: protected,
+            matchingCaseVariants: matchingCaseVariants) : nil
         let final = plan?.text ?? expectedText.replacingCharacters(in: swiftRange, with: replacement)
         guard !final.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               final.utf16.count <= 100_000 else { return false }
         var entry = self.entries[index]
         if isOriginal {
-            for occurrence in (plan?.ranges ?? [range]).reversed() {
-                let updated = (entry.sourceTranscriptText as NSString).replacingCharacters(in: occurrence, with: replacement)
+            for (occurrence, word) in zip(plan?.ranges ?? [range], plan?.replacements ?? [replacement]).reversed() {
+                let updated = (entry.sourceTranscriptText as NSString).replacingCharacters(in: occurrence, with: word)
                 let confirmation = occurrence == range ? confirmationRange : nil
                 if let confirmation {
                     guard confirmation.location >= 0, confirmation.length > 0,
@@ -919,7 +953,7 @@ final class TranscriptionHistoryStore: ObservableObject {
                           confirmation.length <= entry.sourceTranscriptText.utf16.count - confirmation.location,
                           NSMaxRange(confirmation) >= NSMaxRange(occurrence) else { return false }
                 }
-                let fragments = entry.fragmentsAfterReplacing(occurrence, with: replacement, in: updated, confirmationRange: confirmation)
+                let fragments = entry.fragmentsAfterReplacing(occurrence, with: word, in: updated, confirmationRange: confirmation)
                 // Keep intermediate provenance local. Project formatted output
                 // once for the complete plan, rather than once per repetition.
                 entry = entry.replacingSourceText(updated, fragments: fragments, projectFinal: false)
@@ -992,7 +1026,7 @@ final class TranscriptionHistoryStore: ObservableObject {
         self.revokeRecordingWrite(for: id)
         self.invalidateAutomaticAudioBudgetMeasurement()
         if let audio = self.entries.first(where: { $0.id == id })?.audio {
-            self.audioStore.deleteAudio(fileName: audio.fileName)
+            _ = self.audioStorage.deleteAudio(audio.fileName)
         }
         let previousCount = self.entries.count
         self.entries.removeAll { $0.id == id }
@@ -1016,7 +1050,7 @@ final class TranscriptionHistoryStore: ObservableObject {
         self.invalidateAutomaticAudioBudgetMeasurement()
         for entry in self.entries where ids.contains(entry.id) {
             if let audio = entry.audio {
-                self.audioStore.deleteAudio(fileName: audio.fileName)
+                _ = self.audioStorage.deleteAudio(audio.fileName)
             }
         }
         let previousCount = self.entries.count
@@ -1132,11 +1166,11 @@ final class TranscriptionHistoryStore: ObservableObject {
     ) {
         guard self.canAccess else { return }
         if let expectedSaveGeneration, expectedSaveGeneration != self.audioSaveGeneration {
-            self.audioStore.deleteAudio(fileName: audio.fileName)
+            _ = self.audioStorage.deleteAudio(audio.fileName)
             return
         }
         guard let index = self.entries.firstIndex(where: { $0.id == entryID }) else {
-            self.audioStore.deleteAudio(fileName: audio.fileName)
+            _ = self.audioStorage.deleteAudio(audio.fileName)
             return
         }
         self.entries[index] = self.entries[index].replacingAudio(audio)
@@ -1199,7 +1233,7 @@ final class TranscriptionHistoryStore: ObservableObject {
 
         var updatedEntries = self.entries
         let referencedFileNames = savedFileNames.union(updatedEntries.compactMap { $0.audio?.fileName })
-        let orphanedAudio = self.audioStore.deleteUnreferencedAudioFiles(referencedFileNames: referencedFileNames)
+        let orphanedAudio = self.audioStorage.deleteUnreferencedAudioFiles(referencedFileNames)
         if orphanedAudio.fileCount > 0 {
             currentBytes = max(0, currentBytes - orphanedAudio.byteCount)
             DebugLogger.shared.info("Pruned orphaned dictation audio (\(orphanedAudio.fileCount) files)", source: "TranscriptionHistoryStore")
@@ -1210,7 +1244,7 @@ final class TranscriptionHistoryStore: ObservableObject {
         var changed: [TranscriptionHistoryEntry] = []
         for index in updatedEntries.indices.reversed() {
             guard let audio = updatedEntries[index].audio else { continue }
-            let removedBytes = self.audioStore.deleteAudio(fileName: audio.fileName)
+            let removedBytes = self.audioStorage.deleteAudio(audio.fileName)
             currentBytes = max(0, currentBytes - removedBytes)
             updatedEntries[index] = updatedEntries[index].replacingAudio(nil)
             changed.append(updatedEntries[index])
@@ -1262,11 +1296,11 @@ final class TranscriptionHistoryStore: ObservableObject {
             guard !Task.isCancelled, self.canAccess else { return 0 }
             let gate = AudioBudgetMeasurementGate(
                 revision: self.audioBudgetRevision,
-                budgetBytes: SettingsStore.shared.audioHistoryBudgetBytes
+                budgetBytes: self.audioBudgetBytes()
             )
-            let audioStore = self.audioStore
+            let audioStorage = self.audioStorage
             let currentBytes = await Task.detached(priority: .utility) {
-                audioStore.audioUsageBytes()
+                audioStorage.audioUsageBytes()
             }.value
             // Check legacy history before reading: an import that finishes during the read could
             // otherwise retire its key after a snapshot that lacks the imported rows.
@@ -1283,7 +1317,7 @@ final class TranscriptionHistoryStore: ObservableObject {
             guard !Task.isCancelled, self.canAccess else { return 0 }
             guard gate.accepts(
                 currentRevision: self.audioBudgetRevision,
-                currentBudgetBytes: SettingsStore.shared.audioHistoryBudgetBytes
+                currentBudgetBytes: self.audioBudgetBytes()
             ) else {
                 continue
             }
@@ -1636,7 +1670,7 @@ extension TranscriptionHistoryStore {
     /// Current streak (consecutive days including today or yesterday)
     var currentStreak: Int {
         let calendar = Calendar.current
-        let skipWeekends = SettingsStore.shared.weekendsDontBreakStreak
+        let skipWeekends = self.weekendsDontBreakStreak()
 
         // Filter out weekend days if setting is enabled (so weekend usage doesn't interfere)
         let days: [Date]
@@ -1723,7 +1757,7 @@ extension TranscriptionHistoryStore {
     /// Best streak ever achieved
     var bestStreak: Int {
         let calendar = Calendar.current
-        let skipWeekends = SettingsStore.shared.weekendsDontBreakStreak
+        let skipWeekends = self.weekendsDontBreakStreak()
 
         // Filter out weekend days if setting is enabled (so weekend usage doesn't interfere)
         let days: [Date]

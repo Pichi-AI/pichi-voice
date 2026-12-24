@@ -4,11 +4,11 @@ import Foundation
 import XCTest
 
 /// Pichi rules on top of the parent's on-device summary admission (#1407): the private-profile
-/// admission the audio lease used to check, the grounded summary on a loopback server that keeps
-/// the meeting audio lease, and Pichi's own model owners and idle preparation during a summary.
+/// admission the audio lease used to check, a new meeting that waits for a running summary while
+/// dictation does not, and Pichi's own model owners and idle preparation during a summary.
 @MainActor
 final class MeetingOnDeviceSummaryPichiTests: XCTestCase {
-    func testClosedProfileAdmissionRefusesBothSummaryPathsAndKeepsNoAdmission() async throws {
+    func testClosedProfileAdmissionRefusesASummaryAndKeepsNoAdmission() async throws {
         let previous = PrivateProfileStorage.current
         let previousAdmitted = PrivateProfileStorage.acceptsNewWork
         defer {
@@ -17,7 +17,6 @@ final class MeetingOnDeviceSummaryPichiTests: XCTestCase {
         }
         PrivateProfileStorage.select(try PrivateProfileStorage.proposed(context: nil, generation: UUID()))
         let gate = MeetingSummaryActivityCoordinator(isMeetingActive: { false })
-        let audio = LeaseRecorder()
         var started = 0
         PrivateProfileStorage.closeAdmission()
         do {
@@ -26,15 +25,8 @@ final class MeetingOnDeviceSummaryPichiTests: XCTestCase {
         } catch {
             XCTAssertTrue(Self.isClosedAdmission(error), "Unexpected error \(error)")
         }
-        do {
-            try await gate.withSummary(activity: audio) { started += 1 }
-            XCTFail("A closed profile admission refuses a grounded summary")
-        } catch {
-            XCTAssertTrue(Self.isClosedAdmission(error), "Unexpected error \(error)")
-        }
         XCTAssertEqual(started, 0)
         XCTAssertFalse(gate.isSummarizing)
-        XCTAssertEqual(audio.acquisitions, 0, "The grounded path asks for no audio before admission")
         let processing = try XCTUnwrap(gate.beginProcessing(), "A refused summary leaves ordinary work admitted")
         gate.endProcessing(processing)
 
@@ -44,15 +36,16 @@ final class MeetingOnDeviceSummaryPichiTests: XCTestCase {
         XCTAssertEqual(started, 1)
     }
 
-    func testGroundedLoopbackSummaryHoldsTheMeetingLeaseAndBlocksANewMeeting() async throws {
+    func testARunningSummaryLeavesDictationFreeAndBlocksOnlyANewMeeting() async throws {
         let gate = MeetingSummaryActivityCoordinator(isMeetingActive: { false })
         let audio = LeaseRecorder()
         let arbiter = AudioActivityArbiter(asrServiceProvider: { audio }, isSummaryRunning: { gate.isSummarizing })
-        try await gate.withSummary(activity: audio) { () async throws -> Void in
+        try await gate.withSummary { () async throws -> Void in
             XCTAssertTrue(gate.isSummarizing)
-            XCTAssertEqual(audio.active?.activity, .meeting, "The grounded summary keeps Pichi's meeting audio lease")
-            XCTAssertEqual(audio.handoffs, 1)
-            XCTAssertNil(gate.beginProcessing(), "Local LLM work waits for the grounded summary")
+            XCTAssertNil(audio.active, "A summary takes no audio lease")
+            let dictation = try audio.acquireExclusiveActivity(.dictation)
+            audio.releaseExclusiveActivity(dictation)
+            XCTAssertNil(gate.beginProcessing(), "Other local model work waits for the summary")
             do {
                 _ = try await arbiter.acquireMeetingCapture()
                 XCTFail("A new meeting must wait for the running summary")
@@ -61,17 +54,16 @@ final class MeetingOnDeviceSummaryPichiTests: XCTestCase {
                     return XCTFail("Unexpected error \(error)")
                 }
             }
-            XCTAssertEqual(audio.acquisitions, 1, "The refused meeting never asked for the audio lease")
+            XCTAssertEqual(audio.acquisitions, 1, "Only dictation did: the refused meeting never asked for the audio lease")
         }
         XCTAssertFalse(gate.isSummarizing)
         XCTAssertNil(audio.active)
-        XCTAssertEqual(audio.handbacks, 1)
 
         let lease = try await arbiter.acquireMeetingCapture()
         XCTAssertEqual(audio.active?.activity, .meeting, "After the summary the same arbiter admits a meeting")
         await arbiter.release(lease)
         XCTAssertNil(audio.active)
-        XCTAssertEqual(audio.handbacks, 2)
+        XCTAssertEqual(audio.handbacks, 1)
     }
 
     /// Only the parent's exempt owners keep admission during a summary attempt. Pichi's other model

@@ -21,17 +21,7 @@ enum DictationAIPostProcessingGate {
 
     static func isConfigured(for slot: SettingsStore.DictationShortcutSlot, appBundleID: String? = nil) -> Bool {
         let settings = SettingsStore.shared
-        let promptSelection = settings.resolvedDictationPromptSelection(for: slot, appBundleID: appBundleID)
-        guard promptSelection != .off else { return false }
-
-        let route = DictationProviderRoute.resolve(
-            settings: settings,
-            dictationSlot: slot,
-            appBundleID: appBundleID
-        )
-        if route.usesPrivateAI {
-            return self.isPrivateProviderConfigured(settings: settings)
-        }
+        let route = DictationProviderRoute.resolve(settings: settings, dictationSlot: slot, appBundleID: appBundleID)
         return self.isProviderConfigured(route: route, settings: settings)
     }
 
@@ -40,28 +30,24 @@ enum DictationAIPostProcessingGate {
     static func isProviderConfigured() -> Bool {
         let settings = SettingsStore.shared
         let route = DictationProviderRoute.resolve(settings: settings)
-        if route.usesPrivateAI {
-            return self.isPrivateProviderConfigured(settings: settings)
-        }
         return self.isProviderConfigured(route: route, settings: settings)
     }
 
     static func isProviderConfigured(providerID: String, model: String) -> Bool {
         let settings = SettingsStore.shared
         let route = DictationProviderRoute.resolve(settings: settings, providerID: providerID, model: model)
-        if route.usesPrivateAI {
-            return self.isPrivateProviderConfigured(settings: settings)
-        }
         return self.isProviderConfigured(route: route, settings: settings)
     }
 
-    static func isProviderConfigured(route: DictationProviderRoute, settings: SettingsStore) -> Bool {
+    static func isProviderConfigured(
+        route: DictationProviderRoute,
+        settings: SettingsStore,
+        privateAIAvailable: @autoclosure () -> Bool = PrivateAIProviderPromptFormat.isAvailable()
+    ) -> Bool {
+        if route.usesPrivateAI { return privateAIAvailable() }
         let providerID = route.providerID.trimmingCharacters(in: .whitespacesAndNewlines)
         let model = route.model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !providerID.isEmpty, !model.isEmpty else { return false }
-        if route.usesPrivateAI {
-            return self.isPrivateProviderConfigured(settings: settings)
-        }
         guard let storedFingerprint = settings.verifiedProviderFingerprints[route.providerKey] else { return false }
 
         let baseURL = route.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
