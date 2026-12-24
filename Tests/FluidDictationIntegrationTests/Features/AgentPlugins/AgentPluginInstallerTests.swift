@@ -320,17 +320,14 @@ final class AgentPluginInstallerTests: XCTestCase {
         XCTAssertEqual(fixture.read("home/.codex/skills/pichimeet/SKILL.md"), "someone else's")
     }
 
-    /// After an update of the app the skill still reads the meetings, although no plugin is there.
-    func testUntouchedOlderSkillIsReportedAndCanBeRemoved() async throws {
+    /// The older skill is no longer a state of its own: the agent shows as not connected, and connecting replaces it.
+    func testAnOlderSkillIsNotAStateOfItsOwn() async throws {
         for (host, agent) in [(AgentPluginHost.claudeCode, FluidServeSkillInstaller.Agent.claudeCode), (.codex, .codex)] {
             let fixture = try AgentPluginFixture(self)
             try FluidServeSkillInstaller.install(for: agent, toolPath: "/tool", home: fixture.environment.home)
-            var status = await fixture.installer.status(of: host)
-            XCTAssertEqual(status, .olderSkill)
-            XCTAssertEqual(try fixture.installer.removeOlderSkill(host), .done)
-            XCTAssertFalse(FileManager.default.fileExists(atPath: self.skill(agent, fixture).path))
-            status = await fixture.installer.status(of: host)
+            let status = await fixture.installer.status(of: host)
             XCTAssertEqual(status, .notConnected)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: self.skill(agent, fixture).path), "Looking at the state removes nothing")
         }
     }
 
@@ -342,7 +339,6 @@ final class AgentPluginInstallerTests: XCTestCase {
         try Data(edited.utf8).write(to: file)
         let status = await fixture.installer.status(of: .claudeCode)
         XCTAssertEqual(status, .notConnected)
-        XCTAssertEqual(try fixture.installer.removeOlderSkill(.claudeCode), .done)
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), edited)
     }
 

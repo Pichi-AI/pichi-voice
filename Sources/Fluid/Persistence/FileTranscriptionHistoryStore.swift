@@ -35,6 +35,9 @@ nonisolated struct FileTranscriptionEntry: Codable, Identifiable, Equatable {
     private(set) var sourceBookmark: Data?
     /// Pichi: `TranscriptWordTimes` of the text, or of each speaker's part in turn.
     private(set) var wordTimes: [String] = []
+    /// Pichi: set when an agent, a script or another program asked for it; nil for the Files page.
+    /// Kept as text so a value from a later version still opens in this one.
+    private(set) var origin: String?
     /// Made while history saving was off: kept in memory until the app quits, never written.
     var isSessionOnly = false
 
@@ -75,12 +78,16 @@ nonisolated struct FileTranscriptionEntry: Codable, Identifiable, Equatable {
         self.speakerLabelingGaps = result.speakerLabelingGaps
         self.sourceBookmark = result.sourceBookmark
         self.wordTimes = result.wordTimes
+        self.origin = result.origin?.rawValue
     }
+
+    /// Nil for a transcription made on the Files page, or one from a version that this one does not know.
+    var requestedBy: FileTranscriptionOrigin? { self.origin.flatMap(FileTranscriptionOrigin.init(rawValue:)) }
 
     enum CodingKeys: String, CodingKey {
         case id, timestamp, fileName, duration, processingTime, confidence, text, speakerSegments
         case speakerLabelingNotice, speakerLabelingGaps, speakerNames, customTitle, searchRevision
-        case sourceBookmark, wordTimes
+        case sourceBookmark, wordTimes, origin
     }
 
     init(from decoder: Decoder) throws {
@@ -101,6 +108,7 @@ nonisolated struct FileTranscriptionEntry: Codable, Identifiable, Equatable {
         self.speakerLabelingGaps = try c.decodeIfPresent([SpeakerTranscriptGap].self, forKey: .speakerLabelingGaps) ?? []
         self.sourceBookmark = try c.decodeIfPresent(Data.self, forKey: .sourceBookmark)
         self.wordTimes = try c.decodeIfPresent([String].self, forKey: .wordTimes) ?? []
+        self.origin = try c.decodeIfPresent(String.self, forKey: .origin)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -128,6 +136,7 @@ nonisolated struct FileTranscriptionEntry: Codable, Identifiable, Equatable {
         if !self.wordTimes.isEmpty {
             try c.encode(self.wordTimes, forKey: .wordTimes)
         }
+        try c.encodeIfPresent(self.origin, forKey: .origin)
     }
 
     var speakerIdentifiers: [String] {

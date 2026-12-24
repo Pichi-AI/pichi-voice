@@ -85978,19 +85978,19 @@
         }
       }
     },
-    "Text of the audio and video you transcribed": {
+    "Text of the audio and video you transcribed. Agents can also have a new file transcribed here": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Text of the audio and video you transcribed"
+            "value": "Text of the audio and video you transcribed. Agents can also have a new file transcribed here"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Текст аудио и видео, которые вы расшифровали"
+            "value": "Текст аудио и видео, которые вы расшифровали. Агенты также могут попросить расшифровать новый файл"
           }
         }
       }
@@ -86029,19 +86029,19 @@
         }
       }
     },
-    "Agents can only read. What an agent reads is sent to its developer.": {
+    "Agents read only what you open. With file transcriptions open they can also ask this app to transcribe a file. What an agent reads is sent to its developer.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agents can only read. What an agent reads is sent to its developer."
+            "value": "Agents read only what you open. With file transcriptions open they can also ask this app to transcribe a file. What an agent reads is sent to its developer."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Агенты могут только читать. Прочитанное отправляется разработчику агента."
+            "value": "Агенты читают только то, что вы открыли. Если открыты расшифровки файлов, они ещё могут попросить приложение расшифровать файл. Прочитанное отправляется разработчику агента."
           }
         }
       }
@@ -91479,6 +91479,108 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ваша оценка готовой встречи: хорошо или плохо, комментарий, если вы его напишете, и сервис звонка."
+          }
+        }
+      }
+    },
+    "AI agent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI agent"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ИИ-агент"
+          }
+        }
+      }
+    },
+    "Command line": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Command line"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Командная строка"
+          }
+        }
+      }
+    },
+    "Local API": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local API"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Локальный API"
+          }
+        }
+      }
+    },
+    "Transcribed by: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcribed by: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Расшифровал: %@"
+          }
+        }
+      }
+    },
+    "Turn on the local API": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on the local API"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включить локальный API"
+          }
+        }
+      }
+    },
+    "Agents ask this app to transcribe a file through its local API. Turning it on opens the whole local API to every program on this Mac, which can then also read your dictation history and meetings. It is off now.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents ask this app to transcribe a file through its local API. Turning it on opens the whole local API to every program on this Mac, which can then also read your dictation history and meetings. It is off now."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агенты просят приложение расшифровать файл через его локальный API. Если включить его, весь локальный API откроется для любых программ на этом Mac, и они смогут читать историю диктовок и встречи. Сейчас он выключен."
           }
         }
       }

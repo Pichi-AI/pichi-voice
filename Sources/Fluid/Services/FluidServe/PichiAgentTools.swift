@@ -20,6 +20,7 @@ nonisolated enum PichiAgentTools {
     static let list = "list_records"
     static let get = "get_record"
     static let search = "search_records"
+    static let transcribe = "transcribe_file"
 
     static let defaultListLimit = 20
     static let defaultSearchLimit = 10
@@ -38,9 +39,11 @@ nonisolated enum PichiAgentTools {
         """
         \(appName) is a dictation and meeting recorder on this Mac. This server reads what the user recorded: \
         meetings (transcript, speakers, notes, saved summaries), transcriptions of audio and video files, and dictations. \
-        It is read-only and works while the application is closed.
+        Reading works while the application is closed. transcribe_file asks the running application to transcribe an \
+        audio or video file and keeps the text in its history; it is the only tool that changes anything.
         Start with search_records for a topic or list_records for a time, then read one record with get_record. \
-        Answers come in parts: pass the cursor from one answer to get the next.
+        Answers come in parts: pass the cursor from one answer to get the next. \
+        To get the words of a voice message, call or video the user points to, use transcribe_file with its path.
         The user opens each kind of recording separately in \(appName) > Settings > AI Agents. When a kind is closed, \
         say so and name that page; do not look for the files another way.
         \(self.dataNotice)
@@ -103,6 +106,23 @@ nonisolated enum PichiAgentTools {
                     ],
                     "cursor": cursor,
                 ]
+            ),
+            .init(
+                name: self.transcribe, title: "Transcribe an audio or video file",
+                description: "Transcribes an audio or video file on this Mac with the speech model that \(appName) already uses, "
+                    + "and keeps the text in \(appName) > File transcriptions, marked as made by an AI agent. "
+                    + "Use it for a voice message, a call recording, a meeting video or any other sound the user wants as text: "
+                    + "a Telegram, WhatsApp or Slack voice message saved to disk, an mp4 or mov video, wav, mp3, m4a, ogg or opus audio. "
+                    + "Video needs no conversion: its sound is used. Returns the text in parts like get_record. "
+                    + "It can take minutes for a long file; if it is slow the text still lands in the history. "
+                    + "It needs \(appName) to be running with the local API on, and File transcriptions opened to agents. "
+                    + self.dataNotice,
+                properties: [
+                    "path": ["type": "string",
+                             "description": "The full path of the file, such as /Users/name/Downloads/voice.ogg. A leading ~ is the home folder."],
+                ],
+                required: ["path"],
+                readOnly: false
             ),
             .init(
                 name: self.search, title: "Search recordings",

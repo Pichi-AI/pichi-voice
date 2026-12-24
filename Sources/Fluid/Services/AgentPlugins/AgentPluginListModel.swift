@@ -104,11 +104,6 @@ final class AgentPluginListModel: ObservableObject {
         self.start(.disconnecting, host) { try await $0.disconnect(host) }
     }
 
-    /// The agent keeps no plugin either way; only the skill of an earlier version goes.
-    func removeOlderSkill(_ host: AgentPluginHost) {
-        self.start(.disconnecting, host) { try $0.removeOlderSkill(host) }
-    }
-
     /// Stops a connection under way. What it already did is taken back.
     func cancel(_ host: AgentPluginHost) {
         guard self.changes[host] != .disconnecting else { return }
