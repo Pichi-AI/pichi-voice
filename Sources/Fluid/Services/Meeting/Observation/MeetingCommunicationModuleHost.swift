@@ -13,6 +13,9 @@ nonisolated struct MeetingCommunicationModuleRegistration: Sendable {
     var nativeCallStatusFactory: (@Sendable () -> any MeetingRenderedAudioStatusObserving)? = nil
     var allowsLegacyURLDetection = false
     var legacyWindowMatcher: (@Sendable (String?) -> Bool)? = nil
+    var browserControlDepth = 16
+    var readsControlsNearLeaveButton = false
+    var speakerPage: MeetingCallSpeakerPageProfile? = nil
 }
 
 nonisolated struct MeetingCommunicationModuleSnapshot: Sendable {
@@ -73,7 +76,7 @@ nonisolated enum MeetingCommunicationModuleHost {
         if let application, application.processID != nil, application.capturesAllInstances != true,
            let direct = snapshot.registrations.first(where: { $0.module.descriptor.nativeBundleIdentifiers.contains(application.bundleIdentifier) }),
            let factory = direct.renderedFactory { return factory(application, nil, onStatus, handler) }
-        return MeetingModuleMicrophoneObserver(application: application, snapshot: snapshot, onStatus: onStatus, handler: handler)
+        return MeetingModuleMicrophoneObserver(application: application, snapshot: snapshot, speakers: MeetingCallSpeakerMonitor(), onStatus: onStatus, handler: handler)
     }
 
     static func nativeModuleID(bundleIdentifier: String) -> String? {

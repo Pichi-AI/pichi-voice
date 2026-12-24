@@ -23,10 +23,10 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         func identifier(_ node: String) -> String? { node }
     }
 
-    private func surface(_ tree: inout Tree) throws -> Hierarchy.Surface? {
+    private func surface(_ tree: inout Tree, depth: Int = 16) throws -> Hierarchy.Surface? {
         guard let path = try Hierarchy.outerDocument(in: "window", reader: &tree),
               let top = path.last, let url = tree.documentURL(top) else { return nil }
-        return try Hierarchy.surface(prefix: path, browserURL: url, reader: &tree) { control, _ in
+        return try Hierarchy.surface(prefix: path, browserURL: url, browserDepth: depth, reader: &tree) { control, _ in
             control.path.last != "buttonOther"
         }
     }
@@ -48,6 +48,39 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         tree.links["group17"] = ["buttonTooDeep"]
         let surface = try XCTUnwrap(self.surface(&tree))
         XCTAssertEqual(Set(surface.controls.compactMap(\.path.last)), ["buttonLeave", "buttonMic"])
+    }
+
+    func testTelemostLeaveButtonIsReachedOnlyWithItsOwnDepth() throws {
+        var tree = Tree(links: ["window": ["frameCall"], "frameCall": ["group1"]], urls: ["frameCall": self.room])
+        for i in 1..<21 { tree.links["group" + String(i)] = ["group" + String(i + 1)] }
+        tree.links["group17", default: []].append("buttonLeave")
+        tree.links["group18", default: []].append("buttonMic")
+        tree.links["group20", default: []].append("buttonTooDeep")
+        let depth = try XCTUnwrap(MeetingCommunicationModuleHost.snapshot.registration(id: "yandex-telemost")).browserControlDepth
+        let found = try XCTUnwrap(self.surface(&tree, depth: depth))
+        XCTAssertEqual(Set(found.controls.compactMap(\.path.last)), ["buttonLeave", "buttonMic"])
+        XCTAssertEqual(try XCTUnwrap(self.surface(&tree)).controls.count, 0)
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.registration(id: "google-meet")?.browserControlDepth, 16)
+    }
+
+    func testMicrophoneInTheCallToolbarWinsOverOtherPeoplesButtons() throws {
+        var tree = Tree(links: [
+            "window": ["frameCall"],
+            "frameCall": ["buttonSidebarMic", "stage"],
+            "stage": ["toolbar", "panel"],
+            "toolbar": ["buttonLeave", "tools"],
+            "tools": ["buttonMic"],
+            "panel": ["buttonPeerMic"],
+        ], urls: ["frameCall": self.room])
+        let controls = try XCTUnwrap(self.surface(&tree)).controls
+        let leave = try XCTUnwrap(controls.first { $0.path.last == "buttonLeave" })
+        let others = controls.filter { $0.path.last != "buttonLeave" }
+        XCTAssertEqual(others.count, 3)
+        XCTAssertEqual(Hierarchy.closest(to: leave, among: others).compactMap(\.path.last), ["buttonMic"])
+        XCTAssertTrue(Hierarchy.closest(to: leave, among: []).isEmpty)
+        let telemost = MeetingCommunicationModuleHost.snapshot.registration(id: "yandex-telemost")
+        XCTAssertEqual(telemost?.readsControlsNearLeaveButton, true)
+        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.registration(id: "google-meet")?.readsControlsNearLeaveButton, false)
     }
 
     func testNestedControlsBelongToOneRoomAndKeepOuterDocument() throws {

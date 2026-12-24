@@ -3962,7 +3962,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             guard self.operationGeneration == generation else { throw CancellationError() }
             MeetingCalendarSpeakerNamer.applyNames(to: &session)
             #if os(macOS)
-            MeetingZoomSpeakerNamer.applyNames(to: &session, settings: self.settings)
+            MeetingCallSpeakerNamer.applyNames(to: &session, settings: self.settings)
             #endif
             session.state = .completed
             // A title the user set meanwhile is not default, so automatic naming keeps it.

@@ -35,6 +35,28 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
         XCTAssertEqual(Labels.tile("Имя А, Video off"), self.person("Имя А", .unknown))
     }
 
+    func testTileStatusIsLoggedAsACodeWithoutItsText() async {
+        XCTAssertEqual(Labels.statusCodes("Имя А, Computer audio unmuted, Video off, active speaker"), ["active_speaker"])
+        XCTAssertEqual(Labels.statusCodes("Имя А, Звук компьютера включен, Video off, Новый статус"), ["other_status"])
+        XCTAssertEqual(Labels.statusCodes("Имя А, Звук компьютера включен, Video off"), [])
+        XCTAssertEqual(Labels.statusCodes("Имя А, Новый статус"), [])
+
+        let label = "Имя А, Звук компьютера включен, Video off, Новый статус"
+        let row = MeetingZoomParticipantRow(
+            participant: self.person("Имя А", .on),
+            details: [.init(element: 0, role: "AXTabGroup", field: .description, value: label)]
+        )
+        let log = LogCapture()
+        let monitor = MeetingZoomParticipantMonitor(
+            source: ScriptedSource([MeetingZoomParticipantReading(tiles: .read([row]), panel: .absent)]),
+            queue: self.queue,
+            rosters: self.rosters,
+            logger: { log.append($0) }
+        )
+        await self.poll(monitor, at: 10)
+        XCTAssertEqual(log.lines, ["zoom_participants tiles=1 panel=none unrecognized_tiles=0 details=complete p1=mic_on,other_status"])
+    }
+
     func testPanelTextSeparatesRolesAndTheLocalUserFromTheName() {
         XCTAssertEqual(Labels.panel("Имя А (Организатор, я)"), self.person("Имя А", .unknown, local: true))
         XCTAssertEqual(Labels.panel("Person A (Host, me)"), self.person("Person A", .unknown, local: true))

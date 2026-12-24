@@ -135,12 +135,21 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                         areaPath = path
                         browserURL = rawURL
                     }
-                    let selectors = candidates.filter { $0.matches(bundleIdentifier: application.bundleIdentifier, documentURL: browserURL) }
-                        .flatMap { $0.descriptor.selectors }
-                    let surface = try Hierarchy.surface(prefix: areaPath ?? [window], browserURL: browserURL, reader: &reader) { item, reader in
+                    let matching = candidates.filter { $0.matches(bundleIdentifier: application.bundleIdentifier, documentURL: browserURL) }
+                    let selectors = matching.flatMap { $0.descriptor.selectors }
+                    let registrations = matching.compactMap { modules.registration(id: $0.descriptor.id) }
+                    let depth = registrations.map(\.browserControlDepth).max() ?? 16
+                    let connected = matching.flatMap { $0.descriptor.callRules.connected }
+                    var callControls: [Hierarchy.Control] = [], otherControls: [Hierarchy.Control] = []
+                    var surface = try Hierarchy.surface(prefix: areaPath ?? [window], browserURL: browserURL, browserDepth: depth, reader: &reader) { item, reader in
                         guard let element = item.path.last else { return false }
                         let value = try self.control(element, ancestors: item.ancestors, reader: &reader)
-                        return selectors.contains { $0.matches(value) }
+                        guard selectors.contains(where: { $0.matches(value) }) else { return false }
+                        if connected.contains(where: { $0.matches(value) }) { callControls.append(item) } else { otherControls.append(item) }
+                        return true
+                    }
+                    if registrations.contains(where: \.readsControlsNearLeaveButton), callControls.count == 1 {
+                        surface = surface?.keeping(callControls + Hierarchy.closest(to: callControls[0], among: otherControls))
                     }
                     guard let surface else { return nil }
                     cached = CachedWindow(window: window, areaPath: areaPath, surface: surface)

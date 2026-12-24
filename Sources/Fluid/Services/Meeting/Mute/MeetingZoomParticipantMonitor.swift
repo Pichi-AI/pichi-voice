@@ -85,6 +85,14 @@ nonisolated enum MeetingZoomParticipantLabels {
         return MeetingZoomParticipant(name: name, isLocalUser: false, microphone: .unknown)
     }
 
+    static func statusCodes(_ label: String?) -> [String] {
+        guard let label, label.utf8.count <= 1024 else { return [] }
+        let fields = label.components(separatedBy: ",")
+        guard let microphone = fields.lastIndex(where: { self.microphone($0) != nil }) else { return [] }
+        return fields[(microphone + 1)...].map(self.normalized).filter { !self.videoStatuses.contains($0) }
+            .map { $0 == "active speaker" ? "active_speaker" : "other_status" }
+    }
+
     static func panel(_ text: String?) -> MeetingZoomParticipant? {
         guard let text = self.validName(text ?? "") else { return nil }
         guard text.hasSuffix(")"), let open = text.lastIndex(of: "(") else {
@@ -311,10 +319,17 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
 
     private func summary(_ reading: MeetingZoomParticipantReading) -> String {
         let current = self.merged
+        let tiles = reading.tiles.rows
+        let statuses = Dictionary(zip(self.numbered(tiles.map(\.participant.name)), tiles).map { number, row in
+            (number, MeetingZoomParticipantLabels.statusCodes(row.details.first { $0.element == 0 && $0.field == .description }?.value))
+        }) { first, _ in first }
         let people = zip(self.numbered(current.map(\.name)), current)
             .sorted { $0.0 < $1.0 }
-            .map { number, participant in
-                "p\(number)=" + (participant.isLocalUser ? "self," : "") + participant.microphone.rawValue
+            .map { number, participant -> String in
+                var codes: [String] = participant.isLocalUser ? ["self"] : []
+                codes.append(participant.microphone.rawValue)
+                codes += statuses[number] ?? []
+                return "p\(number)=" + codes.joined(separator: ",")
             }
         let counts = [
             "zoom_participants",

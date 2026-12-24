@@ -132,6 +132,8 @@ def communication_metadata():
                     raise ValueError(f'Unterminated hardware factory: {path.name} {marker}')
                 module = module.replace(clause, '')
         host += '\n' + module
+    page = (folder / 'MeetingCallSpeakerPage.swift').read_text()
+    host += '\n' + declaration(page, 'nonisolated struct MeetingCallSpeakerPageProfile:') + '\n'
     return host
 
 def brand_text():

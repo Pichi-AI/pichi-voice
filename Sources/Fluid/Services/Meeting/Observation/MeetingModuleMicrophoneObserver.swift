@@ -32,16 +32,20 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     private var oneCallRounds = 0
     private var severalCallsRounds = 0
     private var probeFailures = 0
+    private let speakers: (any MeetingCallSpeakerObserving)?
+    private var speakerApplication: MeetingApplicationIdentity?
 
     init(application: MeetingApplicationIdentity?, snapshot: MeetingCommunicationModuleSnapshot,
          probe: any MeetingCommunicationObservationReading = MeetingCommunicationAXProbe.shared,
          runningOwners: @escaping @Sendable () -> [MeetingProcessOwner] = CoreAudioProcessActivityProvider.runningOwners,
          logger: @escaping @Sendable (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingModuleMicrophoneObserver") },
+         speakers: (any MeetingCallSpeakerObserving)? = nil,
          onStatus: @escaping MeetingMicrophoneMuteMonitor.StatusHandler = { _ in },
          handler: @escaping MeetingMicrophoneMuteMonitor.Handler) {
         self.selection = application
         self.runningOwners = runningOwners
         self.logger = logger
+        self.speakers = speakers
         self.onStatus = onStatus
         if application?.processID != nil, application?.capturesAllInstances != true { self.application = application }
         self.modules = snapshot; self.probe = probe; self.handler = handler
@@ -79,6 +83,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                 }
             }
             guard !candidates.isEmpty, candidates.count <= 16 else { return }
+            self.speakerApplication = candidates.count == 1 ? candidates[0] : nil
             self.pending = true
             self.poll(candidates[...], positives: [], generation: self.generation)
         }
@@ -94,6 +99,10 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                            allowFocusedBrowserWindow: self.selection != nil || self.windowID != nil, modules: self.modules) { [weak self] rows in
             self?.queue.async { [weak self] in
                 guard let self, self.running, generation == self.generation else { return }
+                if let application = self.speakerApplication {
+                    self.speakerApplication = nil
+                    self.speakers?.request(.init(application: application, document: self.document, modules: self.modules))
+                }
                 guard let rows else { self.probeFailures += 1; self.pending = false; return }
                 let valid = rows.filter { row in
                     row.snapshot.processID == target.processID && row.snapshot.bundleIdentifier == target.bundleIdentifier
@@ -206,6 +215,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                     self.logger("Meeting mute_observation summary bound=\(self.moduleID != nil) module=\(self.moduleID ?? "none") " +
                         "polls=\(self.pollRounds) oneCall=\(self.oneCallRounds) severalCalls=\(self.severalCallsRounds) probeFailures=\(self.probeFailures)")
                 }
+                self.speakers?.stop()
                 self.running = false; self.stopped = true; self.generation &+= 1
                 let rendered = self.rendered; self.rendered = nil
                 continuation.resume(returning: rendered)

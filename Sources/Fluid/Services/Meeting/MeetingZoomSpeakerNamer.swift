@@ -45,18 +45,8 @@ enum MeetingZoomSpeakerNamer {
         guard voices.count == 1, let index = session.speakers.firstIndex(where: { $0.id == voices[0].id }) else {
             return .notOneVoice
         }
-        guard session.speakers[index].identityCandidates.isEmpty, !session.speakers[index].isLocalUser,
-              session.speakers[index].usesCustomDisplayName != true
-        else { return .alreadyNamed }
-        session.speakers[index].displayName = name
-        session.speakers[index].usesCustomDisplayName = true
-        session.speakers[index].identityCandidates = [MeetingIdentityCandidate(
-            id: UUID(),
-            displayName: name,
-            source: self.oneOnOneSource,
-            rejected: false,
-            confirmedAt: nil
-        )]
+        guard MeetingCallSpeakerNamer.isUnnamed(session.speakers[index]) else { return .alreadyNamed }
+        MeetingCallSpeakerNamer.assign(name, source: self.oneOnOneSource, to: index, in: &session)
         return .named
     }
 }
