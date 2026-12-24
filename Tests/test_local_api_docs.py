@@ -177,7 +177,7 @@ class ContractTests(unittest.TestCase):
         self.assertIn(f"port {first} to {last}", self.reference)
 
         seconds = {name: swift_number(self.links, name + r": Duration = \.seconds\((\d+)\)")
-                   for name in ("heartbeat", "stopAnswerLimit", "endedRecordingGrace")}
+                   for name in ("heartbeat", "stopAnswerLimit", "startWaitLimit", "endedRecordingGrace")}
         poll = swift_number(self.links, r"longPollLimitSeconds = (\d+)")
         kilobytes = swift_number(self.links, r"requestBytes: ([\d *]+)") // 1024
         connections = swift_number(self.links, r"connections: (\d+)")
@@ -191,6 +191,8 @@ class ContractTests(unittest.TestCase):
         self.assertIn(f"<td>по {characters} символов</td>", limits)
         self.assertIn(f"Каждые {seconds['heartbeat']} секунд", self.section("events"))
         self.assertIn(f"больше {seconds['stopAnswerLimit']} секунд", self.section("stop"))
+        self.assertIn(f"дольше {seconds['startWaitLimit']} секунд", self.section("stop"))
+        self.assertIn(f"up to {seconds['startWaitLimit']} seconds, then it answers `busy`", self.reference)
         self.assertIn(f"ещё {seconds['endedRecordingGrace']} секунд", self.section("lifetime"))
         self.assertIn(f"maximum: {poll}", self.openapi)
         shortest, longest = (number.replace("_", "") for number in

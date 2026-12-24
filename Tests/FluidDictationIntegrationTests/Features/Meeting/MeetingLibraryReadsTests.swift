@@ -76,6 +76,85 @@ final class MeetingLibraryReadsTests: XCTestCase {
         XCTAssertEqual(parsed, [secret.id.uuidString, secret.id.uuidString], "Each read opens the encrypted file again")
     }
 
+    func testLookingForInterruptedRecordingsLoadsOnlyThoseThatMayResume() async throws {
+        let writer = MeetingSessionStore(rootDirectory: self.directory)
+        let completed = self.meeting("Completed")
+        var interrupted = self.meeting("Interrupted", hoursLater: 1)
+        interrupted.state = .interrupted
+        var silent = self.failed("Failed without audio", hoursLater: 2)
+        var sound = self.failed("Failed with audio", hoursLater: 3)
+        silent.audioStorageMode = .retainedFiles
+        sound.audioStorageMode = .retainedFiles
+        sound.audioTracks[0].chunks = [MeetingAudioChunk(
+            id: UUID(), sequence: 0, relativeFilePath: "tracks/microphone/0.m4a",
+            presentationStart: .init(value: 0, timescale: 1000), presentationEnd: .init(value: 1000, timescale: 1000),
+            discontinuities: [], sha256: "synthetic", byteCount: 1, finalizationState: .finalized
+        )]
+        for meeting in [completed, interrupted, silent, sound] { try await writer.create(meeting) }
+        // A piece of audio counts only while its file is on disk.
+        let file = self.directory.appendingPathComponent(sound.id.uuidString).appendingPathComponent("tracks/microphone/0.m4a")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([0]).write(to: file)
+
+        let store = MeetingSessionStore(rootDirectory: self.directory)
+        let recoverable = try await store.loadRecoverable()
+        XCTAssertEqual(recoverable.map(\.id), [sound.id, interrupted.id])
+        let parsed = await store.parsedFilesForTesting.filter { $0 != "index" }
+        XCTAssertFalse(parsed.contains(completed.id.uuidString), "A finished recording is not parsed whole")
+        XCTAssertEqual(Set(parsed), Set([interrupted, silent, sound].map(\.id.uuidString)))
+    }
+
+    func testLookingForInterruptedRecordingsOpensEncryptedOnesWithTheKey() async throws {
+        let cipher = try MeetingRecordingCipher(profileID: MeetingProfileOwnership.guest.profileID, key: Data(repeating: 0x31, count: 32))
+        let writer = MeetingSessionStore(rootDirectory: self.directory, encryptionCipher: cipher)
+        var finished = self.meeting("Encrypted and finished")
+        finished.requiresEncryptedPersistence = true
+        var interrupted = self.meeting("Encrypted and interrupted", hoursLater: 1)
+        interrupted.requiresEncryptedPersistence = true
+        interrupted.state = .interrupted
+        for meeting in [finished, interrupted] { try await writer.create(meeting) }
+
+        let store = MeetingSessionStore(rootDirectory: self.directory, encryptionCipher: cipher)
+        let recoverable = try await store.loadRecoverable()
+        XCTAssertEqual(recoverable.map(\.id), [interrupted.id])
+        let parsed = await store.parsedFilesForTesting.filter { $0 != "index" }
+        XCTAssertEqual(parsed, [interrupted.id.uuidString])
+
+        // Without the key nothing can be read, which is not the same as nothing to recover.
+        let locked = MeetingSessionStore(rootDirectory: self.directory)
+        do {
+            _ = try await locked.loadRecoverable()
+            XCTFail("An unreadable history must not look empty")
+        } catch MeetingSessionStoreError.historyUnavailable {}
+    }
+
+    func testADamagedRecordIsSkippedAndOnlyDamagedRecordsAreAFailure() async throws {
+        let writer = MeetingSessionStore(rootDirectory: self.directory)
+        var interrupted = self.meeting("Interrupted")
+        interrupted.state = .interrupted
+        let damaged = self.meeting("Damaged", hoursLater: 1)
+        for meeting in [interrupted, damaged] { try await writer.create(meeting) }
+        try Data("{ not a record".utf8).write(to: self.directory
+            .appendingPathComponent(damaged.id.uuidString).appendingPathComponent("session.json"))
+
+        let first = try await MeetingSessionStore(rootDirectory: self.directory).loadRecoverable()
+        XCTAssertEqual(first.map(\.id), [interrupted.id])
+
+        try await writer.delete(id: interrupted.id)
+        do {
+            _ = try await MeetingSessionStore(rootDirectory: self.directory).loadRecoverable()
+            XCTFail("An unreadable history must not look empty")
+        } catch MeetingSessionStoreError.historyUnavailable {}
+    }
+
+    private func failed(_ title: String, hoursLater: Double) -> MeetingSession {
+        var session = self.meeting(title, hoursLater: hoursLater)
+        session.state = .failed
+        session.failures = [MeetingSessionFailure(id: UUID(), occurredAt: session.startedAt, domain: .capture,
+                                                  code: "synthetic", message: "synthetic", recoverable: true)]
+        return session
+    }
+
     /// Meetings of one moment have no order of their own, so a list of them starts an hour apart.
     private func meeting(_ title: String, hoursLater: Double = 0) -> MeetingSession {
         let timebase = MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1,

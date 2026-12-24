@@ -91,15 +91,12 @@ final class MeetingWordPlaybackTests: XCTestCase {
     // MARK: - The player
 
     func testAPlaceInTheMeetingIsFoundInTheSoundOfItsParagraph() {
-        let file = URL(fileURLWithPath: "/unused.caf")
         // Two seconds of sound, three that were not recorded, three more seconds.
-        let slices: [MeetingSegmentPlaybackPlan.Slice] = [
-            .init(url: file, start: 5, end: 7, meetingStart: 10), .init(url: file, start: 0, end: 3, meetingStart: 15),
-        ]
-        for (moment, position) in [(9.0, 0.0), (10, 0), (11.5, 1.5), (13, 2), (15, 2), (16.5, 3.5), (99, 5)] {
-            XCTAssertEqual(MeetingSegmentPlaybackPlan.position(of: moment, in: slices), position, accuracy: 0.0001, "\(moment)")
+        let stretches: [MeetingSegmentPlaybackPlan.Stretch] = [.init(position: 10, elapsed: 0, duration: 2), .init(position: 15, elapsed: 2, duration: 3)]
+        for (moment, elapsed) in [(9.0, 0.0), (10, 0), (11.5, 1.5), (13, 2), (15, 2), (16.5, 3.5), (99, 5)] {
+            XCTAssertEqual(MeetingSegmentPlaybackPlan.elapsed(at: moment, in: stretches), elapsed, accuracy: 0.0001, "\(moment)")
         }
-        XCTAssertEqual(MeetingSegmentPlaybackPlan.position(of: 3, in: []), 0)
+        XCTAssertEqual(MeetingSegmentPlaybackPlan.elapsed(at: 3, in: []), 0)
     }
 
     /// The page has grouped the words into paragraphs. A click does not group them again while they are the same.

@@ -135,6 +135,38 @@ def set_playback(plan):
     plan.session(json.loads(raw)["id"], raw, [(chunk["relativeFilePath"], audio)])
 
 
+def set_listening(plan):
+    # The tone of the playback set under a text with a row for every word (MobileListeningUITests).
+    data = json.loads(plan.fixture("SavedPlaybackMeeting.json"))
+    data.update(id=sid(122), title="Синтетическое прослушивание", languageCode="ru", transcriptTimeDomain="meetingRelative",
+                transcriptIsComplete=True, speakerLabelsEnabled=True)
+    data["speakers"] = [
+        {"id": sid(2200 + n), "displayName": name, "isLocalUser": False, "trackKind": "microphone", "identityCandidates": [],
+         "generatedParticipantNumber": n, "usesCustomDisplayName": True} for n, name in ((1, "Анна"), (2, "Борис"))]
+    track, rows = data["audioTracks"][0], []
+    track["chunks"][0]["id"] = sid(2122)
+    for speaker, start, end, text in (
+        (1, 0, 9000, "Добрый день, коллеги. Сегодня говорим о планах на январь, а потом о поставках. Вопросы можно задавать сразу."),
+        (2, 9500, 12000, "Поставки идут по графику. Остальное обсудим завтра."),
+    ):
+        words = text.split()
+        step = (end - start) // len(words)
+        for n, word in enumerate(words):
+            rows.append({"id": sid(3000 + len(rows)), "sourceTrackID": track["id"], "speakerID": sid(2200 + speaker), "text": word,
+                         "start": {"value": start + n * step, "timescale": 1000}, "end": {"value": start + (n + 1) * step, "timescale": 1000},
+                         "revision": 0, "status": "final", "overlap": "none", "completeness": "complete", "attributionState": "assigned"})
+    data["transcriptSegments"] = rows
+    sound = [(track["chunks"][0]["relativeFilePath"], plan.fixture("SavedPlaybackTone.wav"))]
+    plan.session(data["id"], (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8"), sound)
+    # The same sound under more paragraphs than a screen holds, half a second each.
+    data.update(id=sid(123), title="Синтетический разговор")
+    track["chunks"][0]["id"] = sid(2123)
+    data["transcriptSegments"] = [
+        dict(rows[0], id=sid(4000 + n), speakerID=sid(2201 + n % 2), text="Реплика номер %d." % (n + 1),
+             start={"value": n * 500, "timescale": 1000}, end={"value": n * 500 + 450, "timescale": 1000}) for n in range(24)]
+    plan.session(data["id"], (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8"), sound)
+
+
 def set_deletion(plan):
     # Four synthetic records F0000000-...-001..004 derived from NavigationMeeting.json
     # (MobileRecordingDeletionUITests). The test also needs the navigation survivor.
@@ -203,6 +235,8 @@ SETS = {
                           "2C920909-... + tracks/synthetic-recovery.wav (silent 1 s): isolate, it opens a recovery offer"),
     "playback": (set_playback, [], ["PICHI_SAVED_PLAYBACK_FIXTURE_STAGED=1"],
                  "F0000000-...0121 + tracks/SavedPlaybackTone.wav"),
+    "listening": (set_listening, [], ["PICHI_LISTENING_FIXTURE_STAGED=1"],
+                  "F0000000-...0122 and 0123 + tracks/SavedPlaybackTone.wav : MobileListeningUITests"),
     "deletion": (set_deletion, ["navigation"], ["PICHI_RECORDING_DELETION_FIXTURE_STAGED=1"],
                  "F0000000-...001..004 derived from NavigationMeeting.json; the test deletes them"),
     "title": (set_title, [], ["PICHI_TITLE_FIXTURE_ID=" + sid(201), "PICHI_TITLE_ENGLISH_FIXTURE_ID=" + sid(202),

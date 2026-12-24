@@ -335,6 +335,66 @@ final class MobileLocalAPITests: XCTestCase {
         XCTAssertFalse(log.events.contains { $0.kind == .utterance })
     }
 
+    /// Clients see words as the person's dictionaries write them; the log itself keeps what was heard.
+    func testLiveTextIsWrittenByTheDictionaries() throws {
+        let words = WordDictionaryCorrector(words: ["парацетамол", "пирацетам", "амлодипин", "прегабалин"].map { .init(text: $0) })
+        let written: MobileWordDictionary.LiveCorrection = { text, _, isUnfinished in words.corrected(text, isUnfinished: isUnfinished) }
+        let log = MobileLocalAPISessionLog(id: UUID(), startedAt: Date()), draft = UUID()
+        log.transition(to: .recording)
+        var snapshot = MeetingLiveTranscriptSnapshot()
+        func hear(_ words: String..., draft text: String?) {
+            for word in words {
+                let start = Double(snapshot.utterances.count) / 2
+                snapshot.utterances.append(.init(id: UUID(), speaker: .you, text: word, start: start, end: start + 0.4))
+            }
+            snapshot.partials[.you] = text.map { .init(id: draft, text: $0, start: Double(snapshot.utterances.count) / 2) }
+            XCTAssertTrue(log.ingest(snapshot))
+        }
+        func phrases() throws -> [String?] { try log.utterancePayloads(after: 0).map { try json($0)["text"] as? String } }
+
+        // Heard before the dictionaries have been read, and sent again after that.
+        hear("Назначили", "амлодепин", draft: "и амлодепин на")
+        XCTAssertEqual(try phrases(), ["Назначили амлодепин"])
+        XCTAssertTrue(log.write(with: written))
+        XCTAssertEqual(try phrases(), ["Назначили амлодипин"])
+        XCTAssertEqual(log.events.filter { $0.kind == .utterance }.count, 2, "a phrase keeps its id, so clients replace it")
+        XCTAssertEqual(log.partial?.text, "и амлодипин на")
+        XCTAssertEqual(log.partial?.rev, 2)
+        XCTAssertFalse(log.write(with: written), "there is nothing new to send")
+
+        // The last word of a draft may be only the beginning of another one.
+        hear(draft: "и парацетам")
+        XCTAssertEqual(log.partial?.text, "и парацетам")
+        hear(draft: "и парацетам в")
+        XCTAssertEqual(log.partial?.text, "и пирацетам в")
+        // A word split between two rows, and between a phrase and the draft after it.
+        hear("при", "габалин", "при", draft: "габалин")
+        XCTAssertEqual(try phrases(), ["Назначили амлодипин прегабалин при"])
+        XCTAssertEqual(log.partial?.text, "габалин")
+        hear("габалин", draft: "парацетам")
+        XCTAssertEqual(try phrases(), ["Назначили амлодипин прегабалин прегабалин"])
+
+        // The recording has ended in the middle of a word, which still may be the beginning of another one.
+        XCTAssertEqual(log.partial?.text, "парацетам")
+        log.transition(to: .stopped)
+        XCTAssertEqual(try phrases(), ["Назначили амлодипин прегабалин прегабалин парацетам"])
+        let end = log.lastSeq
+        XCTAssertFalse(log.write(with: { text, _, _ in text.uppercased() }))
+        XCTAssertEqual(log.lastSeq, end, "nothing follows `stopped`")
+    }
+
+    /// Recognition may leave the language open. What was heard lately tells it, and stays bounded in a long recording.
+    func testLiveTextTellsTheDictionariesWhatWasHeardLately() {
+        let log = MobileLocalAPISessionLog(id: UUID(), startedAt: Date())
+        log.transition(to: .recording)
+        XCTAssertFalse(log.write(with: { text, lately, _ in "\(text): \(lately.joined(separator: " "))" }))
+        var snapshot = MeetingLiveTranscriptSnapshot()
+        snapshot.utterances = (0..<50).map { .init(id: UUID(), speaker: .you, text: "\($0)", start: Double($0), end: Double($0) + 0.5) }
+        snapshot.partials[.you] = .init(id: UUID(), text: "Амлодепин", start: 60)
+        XCTAssertTrue(log.ingest(snapshot))
+        XCTAssertEqual(log.partial?.text, "Амлодепин: " + (30..<50).map(String.init).joined(separator: " "))
+    }
+
     func testEndedRecordingsKeepOnlyTheirID() {
         let hub = MobileLocalAPISessionHub()
         let active = hub.ensureLog(id: UUID(), startedAt: Date())
@@ -357,6 +417,27 @@ final class MobileLocalAPITests: XCTestCase {
         hub.rememberEnded(closed)
         XCTAssertTrue(hub.hasEnded(closed))
         XCTAssertTrue(hub.logs.allSatisfy { $0.id != closed })
+    }
+
+    /// An app goes on from the last number it has seen, however often a recording is opened for reading again.
+    func testTheNumbersOfARecordingReadAgainAreHigherEachTime() async throws {
+        let hub = MobileLocalAPISessionHub(), id = UUID()
+        var text = MeetingLiveTranscriptSnapshot()
+        text.utterances = (0..<60).map { .init(id: UUID(), speaker: .you, text: "Фраза \($0).", start: Double($0) * 3, end: Double($0) * 3 + 1) }
+        text.revision = 1
+        var last: UInt64 = 0
+        for launch in 1...3 {
+            let log = hub.reopen(id, startedAt: Date())
+            XCTAssertGreaterThanOrEqual(log.lastSeq, last, "launch \(launch)")
+            log.beginFinishing(duration: 180)
+            log.takeSavedText(text, duration: 180, isFinal: true)
+            log.transition(to: .stopped)
+            XCTAssertEqual(log.events(after: last).count, log.events.count, "launch \(launch): all of it is new to the app")
+            last = log.lastSeq
+            // An app has read it for some time before Pichi forgets it or is closed.
+            try await Task.sleep(for: .milliseconds(100))
+            hub.forgetEnded()
+        }
     }
 
     // MARK: Routes
@@ -623,11 +704,13 @@ final class MobileLocalAPITests: XCTestCase {
 
         // The draft's words arrive as a phrase, then the draft closes, and `stopped` is last.
         try await fixture.recorder.stop()
+        try await waitUntil { log.state.isEnded }
         let ending = try frames(await chunk(&iterator))
         XCTAssertEqual(ending.map(\.event), ["state", "utterance", "state", "partial", "stopped"])
         XCTAssertEqual(ending[1].data["text"] as? String, "Третья")
         XCTAssertEqual(ending[3].data["text"] as? String, "")
         XCTAssertEqual(ending.last?.data["state"] as? String, "stopped")
+        XCTAssertEqual(ending.last?.data["complete"] as? Bool, true)
         let end = await iterator.next()
         XCTAssertNil(end, "the stream ends after stopped")
 
@@ -639,6 +722,125 @@ final class MobileLocalAPITests: XCTestCase {
         let last = try frames(await chunk(&tail))
         XCTAssertEqual(last.map(\.event), ["partial", "stopped"], "a draft the client may still show is closed")
         XCTAssertEqual(last.first?.data["text"] as? String, "")
+    }
+
+    /// Pichi's final text can write a word differently, drop one and add another. Apps get only what differs.
+    func testTheSavedTextTakesThePlaceOfWhatWasShown() throws {
+        let log = MobileLocalAPISessionLog(id: UUID(), startedAt: Date())
+        log.transition(to: .recording)
+        XCTAssertFalse(log.write { text, _, _ in text.uppercased() }, "nothing was said yet")
+        func row(_ text: String, _ start: Double) -> MeetingLiveUtterance { .init(id: UUID(), speaker: .you, text: text, start: start, end: start + 1) }
+        let greeting = row("ДОБРЫЙ ДЕНЬ.", 0), medicine = row("Назначили амлодепин", 3), noise = row("Кхм", 6)
+        var live = MeetingLiveTranscriptSnapshot()
+        live.utterances = [greeting, medicine, noise]
+        live.partials[.you] = .init(id: UUID(), text: "спаси", start: 9)
+        live.revision = 7
+        log.ingest(live)
+        log.beginFinishing(duration: 12)
+        XCTAssertEqual(log.state, .stopping)
+        XCTAssertTrue(log.isFinishing)
+        XCTAssertEqual(log.duration(liveElapsed: 99), 12)
+        let shown = log.lastSeq
+
+        var saved = MeetingLiveTranscriptSnapshot()
+        var corrected = medicine
+        corrected.text = "Назначили амлодипин"
+        let thanks = row("Спасибо.", 9)
+        saved.utterances = [greeting, corrected, thanks]
+        saved.revision = 1
+        log.takeSavedText(saved, duration: 12.5, isFinal: true)
+        XCTAssertNil(log.partial)
+        let changes = try log.utterancePayloads(after: shown).map { try json($0) }
+        XCTAssertEqual(changes.map { $0["id"] as? String }, [medicine.id, noise.id, thanks.id].map(\.uuidString))
+        XCTAssertEqual(changes.map { $0["text"] as? String }, ["Назначили амлодипин", "", "Спасибо."], "as saved, not corrected once more")
+        log.transition(to: .stopped)
+        let end = try json(try XCTUnwrap(log.events.last).payload)
+        XCTAssertEqual(end["complete"] as? Bool, true)
+        XCTAssertEqual(end["duration_s"] as? Double, 12.5)
+        log.takeSavedText(live, duration: 1, isFinal: false)
+        XCTAssertTrue(log.isComplete, "an ended recording stays as it is")
+    }
+
+    /// A pass over the saved sound gives every word a new id. They form sentences again, and what live
+    /// recognition had written is taken back.
+    func testASecondPassOverTheSoundReplacesTheLiveText() throws {
+        let log = MobileLocalAPISessionLog(id: UUID(), startedAt: Date())
+        log.transition(to: .recording)
+        func words(_ text: String) -> [MeetingLiveUtterance] {
+            text.split(separator: " ").enumerated().map { index, word in
+                .init(id: UUID(), speaker: .you, text: String(word), start: Double(index) * 0.4, end: Double(index) * 0.4 + 0.3)
+            }
+        }
+        var live = MeetingLiveTranscriptSnapshot()
+        live.utterances = words("Добрый тень как вы сибя чувствуете сиводня")
+        live.revision = 1
+        log.ingest(live)
+        log.beginFinishing(duration: 5)
+        var saved = MeetingLiveTranscriptSnapshot()
+        saved.utterances = words("Добрый день. Как вы себя чувствуете сегодня?")
+        saved.revision = 1
+        log.takeSavedText(saved, duration: 5, isFinal: true)
+        let phrases = try log.utterancePayloads(after: 0).map { try json($0)["text"] as? String }
+        XCTAssertEqual(phrases.filter { $0 != "" }, ["Добрый день.", "Как вы себя чувствуете сегодня?"])
+        XCTAssertEqual(phrases.filter { $0 == "" }.count, 1)
+    }
+
+    /// Cut off before everything was saved: the words an app has seen stay, also the draft that recognition
+    /// did not get to finish, and the dictionaries still write them.
+    func testAnUnfinishedSavedTextTakesNothingBack() throws {
+        for savedRows in 0...2 {
+            let log = MobileLocalAPISessionLog(id: UUID(), startedAt: Date())
+            log.transition(to: .recording)
+            XCTAssertFalse(log.write { text, _, _ in text.replacingOccurrences(of: "амлодепин", with: "амлодипин") })
+            var live = MeetingLiveTranscriptSnapshot()
+            live.utterances = [.init(id: UUID(), speaker: .you, text: "Назначили амлодепин", start: 0, end: 1),
+                               .init(id: UUID(), speaker: .you, text: "Второй день", start: 3, end: 4)]
+            live.partials[.you] = .init(id: UUID(), text: "и амлодепин на", start: 6)
+            live.revision = 2
+            log.ingest(live)
+            log.beginFinishing(duration: 8)
+            var saved = MeetingLiveTranscriptSnapshot()
+            saved.utterances = Array(live.utterances.prefix(savedRows))
+            saved.revision = 1
+            log.takeSavedText(saved, duration: 8, isFinal: false)
+            log.transition(to: .interrupted)
+            XCTAssertFalse(log.isComplete)
+            let phrases = try log.utterancePayloads(after: 0).map { try json($0)["text"] as? String }.filter { $0 != "" }
+            XCTAssertEqual(phrases, ["Назначили амлодипин", "Второй день", "и амлодипин на"], "\(savedRows) saved")
+        }
+    }
+
+    /// The dictionaries are read while the recording already runs, and no word waits for them.
+    func testARecordingIsWrittenByTheDictionariesItStartedWith() async throws {
+        let fixture = try Fixture()
+        var read: CheckedContinuation<Void, Never>?
+        fixture.recorder.correction = Task { @MainActor in
+            await withCheckedContinuation { read = $0 }
+            return { text, _, _ in text.replacingOccurrences(of: "депин", with: "дипин") }
+        }
+        let id = try await fixture.startRecording()
+        let log = try XCTUnwrap(fixture.bridge.sessions.log(id))
+        try await waitUntil { read != nil }
+        fixture.recorder.say("Назначили амлодепин", partial: "Амлодепин утром")
+        XCTAssertEqual(log.partial?.text, "Амлодепин утром")
+
+        let version = fixture.bridge.sessions.version
+        read?.resume()
+        let isTold = await fixture.bridge.sessions.waitForChange(since: version, timeout: .seconds(3))
+        XCTAssertTrue(isTold, "waiting apps get the words at once")
+        XCTAssertEqual(log.partial?.text, "Амлодипин утром")
+        XCTAssertEqual(try log.utterancePayloads(after: 0).map { try json($0)["text"] as? String }, ["Назначили амлодипин"])
+
+        fixture.recorder.state = .recordingDegraded(id)
+        fixture.recorder.state = .recording(id)
+        XCTAssertEqual(fixture.recorder.corrections, 1, "one recording, one dictionary")
+        try await fixture.recorder.stop()
+        // Without dictionaries the next recording is sent as heard.
+        fixture.recorder.correction = nil
+        let next = try await fixture.startRecording()
+        fixture.recorder.say(nil, partial: "Амлодепин")
+        XCTAssertEqual(fixture.bridge.sessions.log(next)?.partial?.text, "Амлодепин")
+        XCTAssertEqual(fixture.recorder.corrections, 2)
     }
 
     /// The connection sends headers without a length, then each chunk after the previous one was
@@ -1084,21 +1286,30 @@ final class MobileLocalAPITests: XCTestCase {
         // The same link again, or one after the user pressed Stop in Pichi, only waits for the end.
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(50))
-            fixture.recorder.state = .processing(id, .transcribing)
+            fixture.recorder.process(id)
+            fixture.recorder.complete(id)
         }
         fixture.bridge.handle(try XCTUnwrap(URL(string: stop)))
         await fixture.bridge.waitForLinks()
         XCTAssertEqual(try fixture.probe.lastAnswer()["status"], "stopped")
         XCTAssertEqual(try fixture.probe.lastAnswer()["session_id"], id.uuidString)
         XCTAssertEqual(fixture.recorder.stops, 1)
+
+        // Pichi still makes the final text of a recording: nobody is told that it has all of it.
+        let next = try await fixture.startRecording()
+        fixture.recorder.stopsAt = .processing
+        try await fixture.recorder.stop()
         answer = try await reason(firstStart)
         XCTAssertEqual(answer, "busy")
+        fixture.bridge.handle(try fixture.link("stop", "session_id=\(next.uuidString)"))
+        await fixture.bridge.waitForLinks()
+        XCTAssertEqual(try fixture.probe.lastAnswer()["status"], "stopping")
         XCTAssertEqual(fixture.probe.consents.count, questions)
     }
 
     /// The next visit begins at once: what is left of the last recording waits, as after the Record button.
     func testAStartLinkDoesNotWaitUntilTheLastRecordingIsProcessed() async throws {
-        let fixture = try Fixture()
+        let fixture = try Fixture(startWaitLimit: .milliseconds(50))
         let first = try await fixture.startRecording()
         fixture.recorder.stopsAt = .processing
         try await fixture.recorder.stop()
@@ -1109,14 +1320,79 @@ final class MobileLocalAPITests: XCTestCase {
         await fixture.bridge.waitForLinks()
         XCTAssertEqual(try fixture.probe.lastAnswer()["reason"], "busy", "Its sound is not on disk yet")
 
-        fixture.recorder.canStartNewRecording = true
+        fixture.recorder.canMakeRoom = true
         fixture.bridge.handle(link)
         await fixture.bridge.waitForLinks()
         let answer = try fixture.probe.lastAnswer()
         XCTAssertEqual(answer["status"], "recording")
         XCTAssertEqual(answer["session_id"], fixture.recorder.activeSessionID?.uuidString)
         XCTAssertNotEqual(answer["session_id"], first.uuidString)
-        XCTAssertTrue(ended.state.isEnded, "Its readers know that it is over")
+        XCTAssertEqual(ended.state, .stopped, "Its readers know that it is over")
+        XCTAssertFalse(ended.isComplete, "and that its final text was not ready yet")
+    }
+
+    /// Without its sound a recording cannot be finished later, so the next one begins as soon as its text is there.
+    func testAStartWaitsForTheTextOfARecordingWithoutSound() async throws {
+        let fixture = try Fixture(startWaitLimit: .seconds(60))
+        let first = try await fixture.startRecording()
+        let log = try XCTUnwrap(fixture.bridge.sessions.log(first))
+        fixture.recorder.stopsAt = .processing
+        try await fixture.recorder.stop()
+        fixture.bridge.handle(try fixture.link("start", "external_id=visit-2"))
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertTrue(fixture.probe.opened.isEmpty)
+        XCTAssertEqual(fixture.recorder.started.count, 1)
+
+        // For a moment after that the recorder still takes no new recording.
+        fixture.recorder.isCleaningUp = true
+        fixture.recorder.complete(first)
+        try await waitUntil { log.isComplete }
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertTrue(fixture.probe.opened.isEmpty)
+        fixture.recorder.isCleaningUp = false
+        await fixture.bridge.waitForLinks()
+        XCTAssertEqual(try fixture.probe.lastAnswer()["status"], "recording")
+        XCTAssertEqual(fixture.recorder.started.count, 2)
+    }
+
+    /// The text of the last recording makes room for the next one and is finished after it. Its app reads on, and the
+    /// time iOS gives in the background is kept for the end: an app that records runs without it.
+    func testATextThatMadeRoomIsFinishedAfterTheNextRecording() async throws {
+        let fixture = try Fixture()
+        let first = try await fixture.startRecording()
+        fixture.recorder.say("Первая фраза")
+        let log = try XCTUnwrap(fixture.bridge.sessions.log(first)), itsTurn = Gate()
+        fixture.recorder.afterBreakingOff = { id in
+            await itsTurn.wait()
+            fixture.recorder.saved[id] = Self.recording(["Первая фраза", "и ещё пара слов"])
+        }
+        fixture.recorder.stopsAt = .processing
+        try await fixture.recorder.stop()
+        XCTAssertEqual(fixture.probe.backgroundActivities, 1)
+
+        fixture.recorder.canMakeRoom = true
+        fixture.recorder.beforePreparing = { fixture.recorder.state = .interrupted(first) }
+        let answer = try await fixture.start("external_id=visit-2")
+        XCTAssertEqual(answer["status"], "recording")
+        try await waitUntil { fixture.probe.backgroundActivities == 0 }
+        XCTAssertEqual(log.state, .stopping, "its end is still to come")
+        XCTAssertEqual(try log.utterancePayloads(after: 0).map { try json($0)["text"] as? String }, ["Первая фраза"])
+
+        let second = try XCTUnwrap(fixture.recorder.activeSessionID)
+        let next = try XCTUnwrap(fixture.bridge.sessions.log(second))
+        try await fixture.recorder.stop()
+        XCTAssertEqual(fixture.probe.backgroundActivities, 1)
+        fixture.recorder.complete(second)
+        try await waitUntil { next.state.isEnded }
+        XCTAssertTrue(next.isComplete)
+        XCTAssertFalse(log.state.isEnded)
+        XCTAssertGreaterThan(fixture.probe.backgroundActivities, 0)
+        itsTurn.open()
+        try await waitUntil { log.state.isEnded }
+        XCTAssertEqual(log.state, .stopped)
+        XCTAssertTrue(log.isComplete)
+        XCTAssertEqual(try log.utterancePayloads(after: 0).map { try json($0)["text"] as? String }.filter { $0 != "" },
+                       ["Первая фраза", "и ещё пара слов"])
     }
 
     /// The user has just begun a recording in Pichi when an app asks to stop it. The microphone
@@ -1146,38 +1422,218 @@ final class MobileLocalAPITests: XCTestCase {
         XCTAssertEqual(try fixture.probe.lastAnswer()["session_id"], failed.uuidString)
     }
 
-    /// The microphone is off first, and the recognizer finishes the last seconds only then. An app that reads the
-    /// stream gets those words too, before `stopped`.
-    func testWordsRecognizedWhileStoppingReachTheStreamBeforeItsEnd() async throws {
-        let fixture = try Fixture(grace: .seconds(30))
-        let id = try await fixture.startRecording()
-        fixture.recorder.say("Первая фраза", partial: "Послед")
-        let response = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/events", token: fixture.key))
-        let stream = try XCTUnwrap(response.stream)
-        fixture.recorder.state = .stopping(id)
-        fixture.recorder.say(nil, partial: "Последние слова")
-        fixture.recorder.say("Последние слова перед кнопкой")
-        fixture.recorder.liveTranscript = .empty
-        fixture.recorder.state = .processing(id, .transcribing)
+    // MARK: A link's screen, log and speed
 
-        var received: [Frame] = []
-        for await part in stream { received += try frames(part) }
-        XCTAssertEqual(received.filter { $0.event == "utterance" }.compactMap { $0.data["text"] as? String },
-                       ["Первая фраза", "Последние слова перед кнопкой"])
-        XCTAssertEqual(received.last?.event, "stopped")
+    /// The screen comes with the link itself, the answer waits for the microphone, and one line
+    /// of the log says how long each step took, with nothing about the recording or its app.
+    func testAStartLinkHoldsItsScreenAnswersOnlyWithARunningMicrophoneAndLogsItsSteps() async throws {
+        let fixture = try Fixture()
+        fixture.bridge.setSceneActive(true)
+        let microphone = Gate()
+        fixture.recorder.whilePreparing = { await microphone.wait() }
+        fixture.bridge.handle(try fixture.link("start", "external_id=visit-1&title=Synthetic%20visit"))
+        XCTAssertEqual(fixture.bridge.linkPhase, .starting, "set before anything else is drawn or read")
+        try await waitUntil { fixture.recorder.started.count == 1 }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertTrue(fixture.probe.opened.isEmpty, "status=recording is never said without a microphone")
+
+        microphone.open()
+        await fixture.bridge.waitForLinks()
+        XCTAssertEqual(try fixture.probe.lastAnswer()["status"], "recording")
+        XCTAssertEqual(fixture.bridge.linkPhase, .starting, "kept while iOS switches to the other app")
+        let line = try XCTUnwrap(fixture.probe.lines.last)
+        XCTAssertEqual(fixture.probe.lines.count, 1)
+        XCTAssertNotNil(line.range(of: #"^Local API link command=start outcome=recording readyMs=\d+ sessionMs=\d+ microphoneMs=\d+( portMs=\d+)? openMs=\d+$"#,
+                                   options: .regularExpression), line)
+        XCTAssertFalse(line.contains(fixture.token) || line.contains("visit") || line.contains("myapp"))
+
+        // Pichi is left; the person comes back later and finds the ordinary screen.
+        fixture.bridge.setSceneActive(false)
+        XCTAssertEqual(fixture.bridge.linkPhase, .starting, "nothing is read behind the other app")
+        fixture.bridge.setSceneActive(true)
+        XCTAssertNil(fixture.bridge.linkPhase)
     }
 
-    /// The text goes away soon after a recording ends; its id still answers a late stop link.
-    func testARecordingIsForgottenSoonAfterItEnds() async throws {
-        let fixture = try Fixture()
+    func testAnAnswerThatOpensNothingLeavesTheLinkScreenAfterAMoment() async throws {
+        let fixture = try Fixture(linger: .milliseconds(50))
+        fixture.bridge.setSceneActive(true)
+        _ = try await fixture.start("external_id=visit-1")
+        try await waitUntil { fixture.bridge.linkPhase == nil }
+    }
+
+    func testAFailedRefusedOrDeniedStartShowsTheOrdinaryScreen() async throws {
+        let fixture = try Fixture(grant: false)
+        fixture.bridge.setSceneActive(true)
+        fixture.probe.allow = false
+        var reply = try await fixture.start("external_id=visit-1")
+        XCTAssertEqual(reply["status"], "denied")
+        XCTAssertNil(fixture.bridge.linkPhase)
+
+        // The question stands over Pichi's own screen; after "Allow" the start is served as usual.
+        fixture.probe.allow = true
+        var whileAsked: MobileLinkPhase? = .stopping
+        var whileStarting: MobileLinkPhase?
+        fixture.probe.whenAsked = { whileAsked = fixture.bridge.linkPhase }
+        fixture.recorder.whilePreparing = { whileStarting = fixture.bridge.linkPhase }
+        reply = try await fixture.start("external_id=visit-1")
+        XCTAssertEqual(reply["status"], "recording")
+        XCTAssertNil(whileAsked)
+        XCTAssertEqual(whileStarting, .starting)
+
+        try await fixture.recorder.stop()
+        fixture.recorder.startError = MobileLocalAPIStartError.unavailable
+        reply = try await fixture.start("external_id=visit-2&token=\(try XCTUnwrap(reply["token"]))")
+        XCTAssertEqual(reply["status"], "error")
+        XCTAssertNil(fixture.bridge.linkPhase)
+        XCTAssertEqual(fixture.probe.lines.last?.contains("outcome=error:unavailable"), true)
+
+        for refusal in ["restricted_mode", "setup_required"] {
+            fixture.probe.refusalReason = refusal
+            fixture.bridge.handle(try fixture.link("start"))
+            XCTAssertNil(fixture.bridge.linkPhase, refusal)
+            await fixture.bridge.waitForLinks()
+        }
+    }
+
+    func testAStopLinkAnswersOnceTheSoundIsSavedWhileTheTextIsFinished() async throws {
+        let fixture = try Fixture(stopAnswerLimit: .seconds(60))
+        fixture.bridge.setSceneActive(true)
+        let started = try await fixture.start("external_id=visit-1")
+        let id = try XCTUnwrap(started["session_id"].flatMap(UUID.init(uuidString:)))
+        let textDone = Gate()
+        fixture.recorder.whileStopping = { id in
+            fixture.recorder.audioSaved.send(id)
+            await textDone.wait()
+            fixture.recorder.say("Последние слова")
+        }
+        fixture.bridge.handle(try fixture.link("stop", "session_id=\(id.uuidString)"))
+        XCTAssertEqual(fixture.bridge.linkPhase, .stopping)
+        await fixture.bridge.waitForLinks()
+        XCTAssertEqual(try fixture.probe.lastAnswer()["status"], "stopping")
+        XCTAssertEqual(fixture.recorder.state, .stopping(id), "the answer did not wait for the text")
+        XCTAssertGreaterThan(fixture.probe.backgroundActivities, 0, "iOS is still asked for time to finish")
+        let line = try XCTUnwrap(fixture.probe.lines.last)
+        XCTAssertNotNil(line.range(of: #"^Local API link command=stop outcome=stopping readyMs=\d+ microphoneMs=\d+ openMs=\d+$"#,
+                                   options: .regularExpression), line)
+
+        textDone.open()
+        try await waitUntil { fixture.bridge.sessions.log(id)?.state.isEnded == true }
+        let log = try XCTUnwrap(fixture.bridge.sessions.log(id))
+        XCTAssertTrue(log.isComplete)
+        XCTAssertEqual(try log.utterancePayloads(after: 0).map { try json($0)["text"] as? String }, ["Последние слова"])
+    }
+
+    /// The next visit starts while the last one is still saved: it waits instead of answering
+    /// `busy`, and its own stop works although the earlier stop has not returned.
+    func testAStartRightAfterAStopWaitsForTheLastRecordingAndCanBeStopped() async throws {
+        let fixture = try Fixture(stopAnswerLimit: .seconds(60), startWaitLimit: .seconds(60))
+        fixture.bridge.setSceneActive(true)
+        let started = try await fixture.start("external_id=visit-1")
+        let first = try XCTUnwrap(started["session_id"].flatMap(UUID.init(uuidString:)))
+        let firstText = Gate()
+        fixture.recorder.stopsAt = .stopping
+        fixture.recorder.whileStopping = { id in
+            fixture.recorder.audioSaved.send(id)
+            if id == first { await firstText.wait() }
+        }
+        _ = try await fixture.start("external_id=visit-1")
+        fixture.bridge.handle(try fixture.link("stop", "session_id=\(first.uuidString)"))
+        await fixture.bridge.waitForLinks()
+        let answered = fixture.probe.opened.count
+
+        var whileStarting: MobileLinkPhase?
+        fixture.recorder.whilePreparing = { whileStarting = fixture.bridge.linkPhase }
+        fixture.bridge.handle(try fixture.link("start", "external_id=visit-2"))
+        for _ in 0..<50 { await Task.yield() }
+        XCTAssertEqual(fixture.bridge.linkPhase, .stopping, "the person sees what Pichi waits for")
+        XCTAssertEqual(fixture.probe.opened.count, answered, "no busy answer while the sound is being saved")
+        fixture.recorder.canMakeRoom = true
+        fixture.recorder.state = .processing(first, .transcribing)
+        await fixture.bridge.waitForLinks()
+        let second = try XCTUnwrap(try fixture.probe.lastAnswer()["session_id"].flatMap(UUID.init(uuidString:)))
+        XCTAssertNotEqual(second, first)
+        XCTAssertEqual(try fixture.probe.lastAnswer()["status"], "recording")
+        XCTAssertEqual(whileStarting, .starting)
+
+        fixture.bridge.handle(try fixture.link("stop", "session_id=\(second.uuidString)"))
+        await fixture.bridge.waitForLinks()
+        XCTAssertEqual(try fixture.probe.lastAnswer()["status"], "stopping")
+        XCTAssertEqual(fixture.recorder.stops, 2)
+        firstText.open()
+    }
+
+    /// A start that waited for the last recording goes by what is allowed now, not by what was when its link came.
+    func testAStartThatWaitedChecksAgainWhetherItMayRecord() async throws {
+        let changes: [(what: String, answer: String, change: @MainActor (Fixture) throws -> Void)] = [
+            ("Restricted mode is on", "restricted_mode", { $0.probe.refusalReason = "restricted_mode" }),
+            ("private data is hidden", "unavailable", { $0.probe.profileID = nil }),
+            ("the person has left Pichi", "unavailable", { $0.probe.isInFront = false }),
+            ("the app was disconnected", "denied", { fixture in
+                fixture.probe.allow = false
+                fixture.bridge.revoke(try XCTUnwrap(fixture.bridge.grants.first))
+            }),
+        ]
+        for (what, expected, change) in changes {
+            let fixture = try Fixture(stopAnswerLimit: .seconds(60), startWaitLimit: .seconds(60))
+            fixture.bridge.setSceneActive(true)
+            let started = try await fixture.start("external_id=visit-1")
+            let first = try XCTUnwrap(started["session_id"])
+            fixture.recorder.stopsAt = .stopping
+            fixture.recorder.whileStopping = { fixture.recorder.audioSaved.send($0) }
+            // The start comes before the stop is answered, and still says what it waits for.
+            fixture.bridge.handle(try fixture.link("stop", "session_id=\(first)"))
+            fixture.bridge.handle(try fixture.link("start", "external_id=visit-2"))
+            try await waitUntil { fixture.probe.opened.count == 2 && fixture.bridge.linkPhase == .stopping }
+            XCTAssertEqual(try fixture.probe.lastAnswer()["status"], "stopping")
+
+            try change(fixture)
+            fixture.recorder.canMakeRoom = true
+            await fixture.bridge.waitForLinks()
+            let answer = try fixture.probe.lastAnswer()
+            XCTAssertEqual(answer["reason"] ?? answer["status"], expected, what)
+            XCTAssertEqual(fixture.recorder.started.count, 1, "nothing is recorded: \(what)")
+        }
+    }
+
+    private final class Gate {
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+        private var isOpen = false
+        func wait() async {
+            if isOpen { return }
+            await withCheckedContinuation { waiters.append($0) }
+        }
+        func open() {
+            isOpen = true
+            waiters.forEach { $0.resume() }
+            waiters = []
+        }
+    }
+
+    /// The text goes away soon after it has ended, however long Pichi needed to finish it; its id still
+    /// answers a late stop link.
+    func testARecordingIsForgottenSoonAfterItsTextHasEnded() async throws {
+        let fixture = try Fixture(ports: [try await Self.unusedPort()])
         fixture.recorder.stopsAt = .processing
         let id = try await fixture.startRecording()
         fixture.recorder.say("Вторая фраза")
         try await fixture.recorder.stop()
-        XCTAssertNotNil(fixture.bridge.sessions.log(id), "a client can read the last words")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(fixture.bridge.isServingForTesting, "the final text is still being made")
+        var response = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/transcript", token: fixture.key))
+        let transcript = try json(response.body)
+        XCTAssertEqual(transcript["state"] as? String, "stopping")
+        XCTAssertEqual(transcript["complete"] as? Bool, false)
+        XCTAssertEqual(transcript["duration_s"] as? Double, 3, "its length no longer grows")
+        let sign = await fixture.keepAlive(id.uuidString)
+        XCTAssertEqual(sign.status, 404, "there is no recording to keep alive")
+
+        let log = try XCTUnwrap(fixture.bridge.sessions.log(id))
+        fixture.recorder.complete(id)
         try await waitUntil { fixture.bridge.sessions.logs.isEmpty }
-        XCTAssertFalse(fixture.bridge.isServingForTesting, "processing alone does not keep the server up")
-        let response = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/transcript", token: fixture.key))
+        XCTAssertEqual(log.state, .stopped)
+        XCTAssertTrue(log.isComplete)
+        XCTAssertFalse(fixture.bridge.isServingForTesting)
+        response = await fixture.router.route(request("/v1/sessions/\(id.uuidString)/transcript", token: fixture.key))
         XCTAssertEqual(response.status, 401)
         fixture.bridge.handle(try XCTUnwrap(URL(string: "pichivoice://v1/session/stop?token=\(fixture.token)&session_id=\(id.uuidString)&return_url=\(returnURL)")))
         await fixture.bridge.waitForLinks()
@@ -1188,16 +1644,401 @@ final class MobileLocalAPITests: XCTestCase {
     /// before clients have read the end.
     func testTheEndIsServedInTheBackgroundWhereverTheRecordingEnded() async throws {
         // A port of its own: a server without one would be gone before the end is read.
-        let fixture = try Fixture(ports: [try await Self.unusedPort()])
+        let fixture = try Fixture(ports: [try await Self.unusedPort()], grace: .seconds(1))
         fixture.bridge.setSceneActive(true)
         _ = try await fixture.startRecording()
         XCTAssertEqual(fixture.probe.backgroundActivities, 0, "the audio mode keeps Pichi running while it records")
+        fixture.recorder.stopsAt = .processing
         try await fixture.recorder.stop()
-        XCTAssertEqual(fixture.probe.backgroundActivities, 1)
+        XCTAssertEqual(fixture.probe.backgroundActivities, 1, "from the moment the microphone stops")
         fixture.bridge.setSceneActive(false)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(fixture.probe.backgroundActivities, 1, "for as long as the text is not finished")
+        // iOS limits this time and counts it anew once Pichi has been in front.
+        let asked = fixture.probe.activities.count
+        fixture.bridge.setSceneActive(true)
+        fixture.bridge.setSceneActive(false)
+        XCTAssertEqual(fixture.probe.activities.count, asked + 1)
+        XCTAssertEqual(fixture.probe.backgroundActivities, 1)
+        let id = try XCTUnwrap(fixture.recorder.activeSessionID), log = try XCTUnwrap(fixture.bridge.sessions.log(id))
+        fixture.recorder.complete(id)
+        try await waitUntil { log.state == .stopped }
         XCTAssertTrue(fixture.bridge.isServingForTesting)
         try await waitUntil { !fixture.bridge.isServingForTesting }
         XCTAssertEqual(fixture.probe.backgroundActivities, 0)
+    }
+
+    /// While Pichi is suspended, its clients would wait for nothing. So they lose the connection just before, and a stop
+    /// link brings Pichi and its server back, on the same port.
+    func testClientsLearnThatPichiSleepsAndAStopLinkBringsItBack() async throws {
+        let port = try await Self.unusedPort()
+        let fixture = try Fixture(ports: [port], grace: .seconds(30))
+        fixture.bridge.setSceneActive(true)
+        let started = try await fixture.start("external_id=visit-1")
+        let id = try XCTUnwrap(started["session_id"].flatMap(UUID.init(uuidString:)))
+        fixture.recorder.say("Первая фраза")
+        try await waitUntil { fixture.bridge.servingPort == port }
+        fixture.bridge.setSceneActive(false)
+        fixture.recorder.stopsAt = .stopping
+        try await fixture.recorder.stop()
+
+        var events = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/v1/sessions/\(id.uuidString)/events")))
+        events.setValue("Bearer \(fixture.key)", forHTTPHeaderField: "Authorization")
+        let (bytes, _) = try await URLSession.shared.bytes(for: events)
+        var lines: [String] = []
+        let reading = Task { @MainActor in
+            do { for try await line in bytes.lines { lines.append(line) } } catch {}
+        }
+        try await waitUntil { lines.contains { $0.contains("Первая фраза") } }
+        fixture.probe.timeRunsOut()
+        await reading.value
+        XCTAssertFalse(lines.contains("event: stopped"), "the text has not ended")
+        let refused = Date()
+        do {
+            _ = try await URLSession(configuration: .ephemeral).data(for: events)
+            XCTFail("nobody listens any more")
+        } catch {
+            XCTAssertLessThan(Date().timeIntervalSince(refused), 30, "said at once, not after a timeout")
+        }
+        let stop = try fixture.link("stop", "session_id=\(id.uuidString)")
+        func answerToStop() async throws -> [String: String] {
+            fixture.bridge.handle(stop)
+            await fixture.bridge.waitForLinks()
+            return try fixture.probe.lastAnswer()
+        }
+        var answer = try await answerToStop()
+        XCTAssertEqual(answer["status"], "stopping")
+        XCTAssertEqual(answer["port"], String(port))
+
+        // It sleeps again while it makes the final text. What it still does before that opens nothing.
+        fixture.recorder.process(id)
+        XCTAssertTrue(fixture.bridge.isServingForTesting)
+        fixture.probe.timeRunsOut()
+        fixture.recorder.state = .processing(id, .finalizing)
+        XCTAssertFalse(fixture.bridge.isServingForTesting)
+        answer = try await answerToStop()
+        XCTAssertEqual(answer["status"], "stopping")
+        XCTAssertEqual(answer["port"], String(port))
+        fixture.recorder.complete(id)
+        let log = try XCTUnwrap(fixture.bridge.sessions.log(id))
+        try await waitUntil { log.state.isEnded }
+        XCTAssertTrue(log.isComplete)
+
+        // Its end is still there for a client that did not come before Pichi slept once more.
+        fixture.probe.timeRunsOut()
+        XCTAssertFalse(fixture.bridge.isServingForTesting)
+        answer = try await answerToStop()
+        XCTAssertEqual(answer["status"], "stopped")
+        XCTAssertEqual(answer["port"], String(port))
+
+        // A recording that begins without a link: iOS does not suspend an app that records.
+        fixture.probe.timeRunsOut()
+        XCTAssertFalse(fixture.bridge.isServingForTesting)
+        _ = try await fixture.startRecording()
+        fixture.probe.timeRunsOut()
+        XCTAssertTrue(fixture.bridge.isServingForTesting)
+        try await fixture.recorder.stop()
+        XCTAssertTrue(fixture.bridge.isServingForTesting, "and its own last words have the whole time")
+    }
+
+    /// The final text could not be made: the recording itself has ended as usual, with the words heard so far.
+    func testAFailedFinalTextEndsTheRecordingWithTheWordsHeardSoFar() async throws {
+        let fixture = try Fixture()
+        fixture.recorder.stopsAt = .stopping
+        let id = try await fixture.startRecording()
+        fixture.recorder.say("Первая фраза", partial: "и ещё пара слов")
+        let log = try XCTUnwrap(fixture.bridge.sessions.log(id))
+        try await fixture.recorder.stop()
+        fixture.recorder.state = .processing(id, .transcribing)
+        fixture.recorder.state = .failed(id, .init(id: UUID(), occurredAt: Date(), domain: .processing, code: "synthetic",
+                                                   message: "Synthetic", recoverable: true))
+        try await waitUntil { log.state.isEnded }
+        XCTAssertEqual(log.state, .stopped)
+        XCTAssertFalse(log.isComplete)
+        XCTAssertEqual(try log.utterancePayloads(after: 0).map { try json($0)["text"] as? String }, ["Первая фраза", "и ещё пара слов"])
+    }
+
+    /// The microphone was lost in the middle of a visit. Pichi finishes the text from the saved sound by itself,
+    /// and the app that reads along gets all of it before it is told that the recording has broken off.
+    func testARecordingThatBreaksOffIsReadToItsEnd() async throws {
+        let fixture = try Fixture()
+        let started = try await fixture.start("external_id=visit-1")
+        let id = try XCTUnwrap(started["session_id"].flatMap(UUID.init(uuidString:)))
+        fixture.recorder.say("Первая фраза", partial: "и ещё")
+        let log = try XCTUnwrap(fixture.bridge.sessions.log(id)), finished = Gate()
+        fixture.recorder.afterBreakingOff = { id in
+            await finished.wait()
+            fixture.recorder.state = .processing(id, .transcribing)
+            fixture.recorder.saved[id] = Self.recording(["Первая фраза", "и ещё пара слов"])
+            fixture.recorder.state = .completed(id)
+        }
+        // Capture breaks off, and says so again once its file is closed.
+        fixture.recorder.state = .interrupted(id)
+        fixture.recorder.state = .interrupted(id)
+        XCTAssertEqual(log.state, .stopping, "its last words are still written down")
+        XCTAssertEqual(try log.utterancePayloads(after: 0).map { try json($0)["text"] as? String }, ["Первая фраза"])
+        XCTAssertEqual(log.partial?.text, "и ещё")
+        XCTAssertGreaterThan(fixture.probe.backgroundActivities, 0, "iOS is asked for the time")
+        XCTAssertTrue(fixture.bridge.isServingForTesting)
+
+        // The app ends its visit meanwhile, with or without the id of the recording.
+        for items in ["", "session_id=\(id.uuidString)"] {
+            fixture.bridge.handle(try fixture.link("stop", items))
+            await fixture.bridge.waitForLinks()
+            XCTAssertEqual(try fixture.probe.lastAnswer()["status"], "stopping", items)
+            XCTAssertEqual(try fixture.probe.lastAnswer()["session_id"], id.uuidString, items)
+        }
+        XCTAssertEqual(fixture.recorder.stops, 0)
+
+        finished.open()
+        try await waitUntil { log.state.isEnded }
+        let end = try json(try XCTUnwrap(log.events.last).payload)
+        XCTAssertEqual(end["state"] as? String, "interrupted")
+        XCTAssertEqual(end["complete"] as? Bool, true)
+        XCTAssertEqual(try log.utterancePayloads(after: 0).map { try json($0)["text"] as? String }.filter { $0 != "" },
+                       ["Первая фраза", "и ещё пара слов"])
+        XCTAssertEqual(log.events.filter { $0.kind == .stopped }.count, 1)
+    }
+
+    // MARK: Reading a recording after its end
+
+    /// The person has stopped the recording in Pichi, and the app's stop link comes while the text is still made.
+    func testAStopLinkFindsTheRecordingWhoseTextIsStillMade() async throws {
+        let fixture = try Fixture(ports: [try await Self.unusedPort()], grace: .seconds(1))
+        let other = try fixture.connect("otherapp")
+        let started = try await fixture.start("external_id=visit-1")
+        let id = try XCTUnwrap(started["session_id"].flatMap(UUID.init(uuidString:)))
+        fixture.recorder.say("Первая фраза")
+        fixture.recorder.stopsAt = .processing
+        try await fixture.recorder.stop()
+        try await waitUntil { fixture.bridge.servingPort != nil }
+        fixture.bridge.handle(try fixture.link("stop"))
+        await fixture.bridge.waitForLinks()
+        let answer = try fixture.probe.lastAnswer()
+        XCTAssertEqual(answer["status"], "stopping")
+        XCTAssertEqual(answer["session_id"], id.uuidString)
+        XCTAssertEqual(answer["port"], fixture.bridge.servingPort.map(String.init))
+        XCTAssertEqual(fixture.recorder.stops, 1, "it is stopped only once")
+        XCTAssertEqual(answer["session_token"], started["session_token"], "it reads on with the same key")
+        // It stays this app's also after its text has been forgotten.
+        XCTAssertEqual(fixture.store.grants.first { $0.returnScheme == "myapp" }?.recordings, [id])
+        fixture.recorder.complete(id)
+        try await waitUntil { fixture.bridge.sessions.logs.isEmpty }
+        fixture.bridge.handle(try fixture.link("stop", "session_id=\(id.uuidString)"))
+        await fixture.bridge.waitForLinks()
+        XCTAssertEqual(try fixture.probe.lastAnswer()["status"], "stopped")
+        XCTAssertNotNil(try fixture.probe.lastAnswer()["port"])
+
+        // While one app reads its recording again, another one without a recording hears that there is none.
+        fixture.recorder.saved[id] = Self.recording(["Первая фраза"], isFinal: false)
+        try await waitUntil { fixture.bridge.sessions.logs.isEmpty }
+        let gate = Gate()
+        fixture.recorder.whileFinishing = { await gate.wait() }
+        fixture.bridge.handle(try fixture.link("stop", "session_id=\(id.uuidString)"))
+        await fixture.bridge.waitForLinks()
+        XCTAssertEqual(try fixture.probe.lastAnswer()["status"], "stopping")
+        fixture.bridge.handle(try XCTUnwrap(URL(string: "pichivoice://v1/session/stop?token=\(other.token)&return_url=otherapp://back")))
+        await fixture.bridge.waitForLinks()
+        XCTAssertEqual(try fixture.probe.lastAnswer(scheme: "otherapp")["reason"], "not_recording")
+        gate.open()
+        try await waitUntil { fixture.bridge.sessions.logs.allSatisfy(\.state.isEnded) }
+    }
+
+    /// The app slept through the end, or its connection broke. The same stop link gives it the recording
+    /// again, as Pichi has it by now, and nobody else.
+    func testAnAppThatMissedTheEndReadsItsRecordingAgain() async throws {
+        let fixture = try Fixture(ports: [try await Self.unusedPort()])
+        let other = try fixture.connect("otherapp")
+        let started = try await fixture.start("external_id=visit-1")
+        let id = try XCTUnwrap(started["session_id"].flatMap(UUID.init(uuidString:)))
+        fixture.recorder.say("Первая фраза")
+        let stop = try fixture.link("stop", "session_id=\(id.uuidString)")
+        func answer() async throws -> [String: String] {
+            fixture.bridge.handle(stop)
+            await fixture.bridge.waitForLinks()
+            return try fixture.probe.lastAnswer()
+        }
+        func read(_ token: String?, after seq: String = "0") async -> MobileLocalAPI.Response {
+            await fixture.router.route(request("/v1/sessions/\(id.uuidString)/transcript?after=\(seq)", token: token))
+        }
+        var reply = try await answer()
+        XCTAssertEqual(reply["status"], "stopped")
+        XCTAssertEqual(reply["port"], started["port"])
+        XCTAssertEqual(reply["session_token"], started["session_token"])
+        let first = try json(await read(reply["session_token"]).body)
+        let seen = try XCTUnwrap(first["next_after"] as? Int)
+        try await waitUntil { !fixture.bridge.isServingForTesting }
+        XCTAssertTrue(fixture.bridge.sessions.logs.isEmpty)
+
+        // Meanwhile the person has begun another recording, which goes on.
+        fixture.recorder.saved[id] = Self.recording(["Первая фраза", "Последние слова"], externalID: "visit-1")
+        let running = try await fixture.startRecording()
+        reply = try await answer()
+        XCTAssertEqual(reply["status"], "stopped")
+        XCTAssertEqual(reply["session_id"], id.uuidString)
+        XCTAssertEqual(reply["port"], started["port"])
+        XCTAssertEqual(fixture.recorder.stops, 1)
+        XCTAssertEqual(fixture.recorder.state, .recording(running))
+        XCTAssertNotEqual(reply["session_token"], started["session_token"], "the old key went with the text")
+        let old = await read(started["session_token"])
+        XCTAssertEqual(old.status, 401)
+        let transcript = try json(await read(reply["session_token"]).body)
+        XCTAssertEqual((transcript["utterances"] as? [[String: Any]])?.map { $0["text"] as? String }, ["Первая фраза", "Последние слова"])
+        XCTAssertEqual(transcript["complete"] as? Bool, true)
+        XCTAssertEqual(transcript["state"] as? String, "stopped")
+        XCTAssertEqual(transcript["external_id"] as? String, "visit-1")
+        XCTAssertEqual(transcript["duration_s"] as? Double, 42)
+        let resumed = try json(await read(reply["session_token"], after: String(seen)).body)
+        XCTAssertEqual((resumed["utterances"] as? [[String: Any]])?.count, 2, "going on from the last number loses nothing")
+        let foreign = await read(other.token)
+        XCTAssertEqual(foreign.status, 401, "only the app it belongs to")
+        try await fixture.recorder.stop()
+        try await waitUntil { !fixture.bridge.isServingForTesting }
+        XCTAssertEqual(fixture.recorder.finishes, 0, "a finished text is not made again")
+
+        // Deleted in Pichi: the link is still answered, and there is nothing to read.
+        fixture.recorder.saved[id] = nil
+        reply = try await answer()
+        XCTAssertEqual(reply["status"], "stopped")
+        XCTAssertNil(reply["port"])
+        XCTAssertNil(reply["session_token"])
+    }
+
+    /// The app has said that it has everything: from then on neither its key nor a stop link opens the text.
+    func testNothingBringsARecordingBackOnceItsAppHasAllOfIt() async throws {
+        let fixture = try Fixture(ports: [try await Self.unusedPort()], grace: .seconds(30))
+        let started = try await fixture.start("external_id=visit-1")
+        let id = try XCTUnwrap(started["session_id"].flatMap(UUID.init(uuidString:)))
+        fixture.recorder.say("Первая фраза")
+        fixture.recorder.stopsAt = .processing
+        fixture.bridge.handle(try fixture.link("stop", "session_id=\(id.uuidString)"))
+        await fixture.bridge.waitForLinks()
+        XCTAssertEqual(try fixture.probe.lastAnswer()["status"], "stopping")
+        let log = try XCTUnwrap(fixture.bridge.sessions.log(id))
+        var response = await fixture.received(Int(log.lastSeq))
+        XCTAssertEqual(response.status, 409, "the last words are still written down")
+        XCTAssertEqual(fixture.store.grants.first?.recordings, [id])
+
+        fixture.recorder.saved[id] = Self.recording(["Первая фраза", "Последние слова"], externalID: "visit-1")
+        fixture.recorder.complete(id)
+        try await waitUntil { log.state.isEnded }
+        response = await fixture.received(Int(log.lastSeq))
+        XCTAssertEqual(response.status, 200)
+        XCTAssertEqual(fixture.store.grants.first?.recordings, [])
+        for path in ["/v1/status", "/v1/sessions/\(id.uuidString)/transcript", "/v1/sessions/current/events"] {
+            response = await fixture.router.route(request(path, token: fixture.key))
+            XCTAssertEqual(response.status, 401, path)
+        }
+        fixture.bridge.handle(try fixture.link("stop", "session_id=\(id.uuidString)"))
+        await fixture.bridge.waitForLinks()
+        let late = try fixture.probe.lastAnswer()
+        XCTAssertEqual(late["status"], "stopped")
+        XCTAssertNil(late["port"])
+        XCTAssertNil(late["session_token"])
+        XCTAssertTrue(fixture.bridge.sessions.logs.isEmpty)
+    }
+
+    /// The person presses stop just as the end arrives: the app confirms while Pichi still reads the recording for the link.
+    func testAStopLinkOnItsWayDoesNotReopenAConfirmedRecording() async throws {
+        let fixture = try Fixture(ports: [try await Self.unusedPort()], grace: .seconds(30))
+        let started = try await fixture.start("external_id=visit-1")
+        let id = try XCTUnwrap(started["session_id"].flatMap(UUID.init(uuidString:)))
+        fixture.recorder.say("Первая фраза")
+        try await fixture.recorder.stop()
+        fixture.recorder.saved[id] = Self.recording(["Первая фраза"], externalID: "visit-1")
+        let log = try XCTUnwrap(fixture.bridge.sessions.log(id))
+        try await waitUntil { log.state.isEnded && log.isComplete }
+        var confirmed = 0
+        fixture.recorder.whileReading = { confirmed = await fixture.received(Int(log.lastSeq)).status }
+        fixture.bridge.handle(try fixture.link("stop", "session_id=\(id.uuidString)"))
+        await fixture.bridge.waitForLinks()
+        XCTAssertEqual(confirmed, 200)
+        let answer = try fixture.probe.lastAnswer()
+        XCTAssertEqual(answer["status"], "stopped")
+        XCTAssertNil(answer["port"])
+        XCTAssertNil(answer["session_token"])
+        XCTAssertTrue(fixture.bridge.sessions.logs.isEmpty)
+    }
+
+    /// Pichi was closed before the text was finished. The link makes it finish, and tells honestly when it could not.
+    func testARecordingThatWasCutOffIsFinishedForTheAppThatAsks() async throws {
+        let fixture = try Fixture(ports: [try await Self.unusedPort()])
+        let started = try await fixture.start("external_id=visit-1")
+        let id = try XCTUnwrap(started["session_id"].flatMap(UUID.init(uuidString:)))
+        fixture.recorder.stopsAt = .stopping
+        try await fixture.recorder.stop()
+        let cutOff = try XCTUnwrap(fixture.bridge.sessions.log(id))
+        fixture.recorder.state = .interrupted(id)
+        try await waitUntil { fixture.bridge.sessions.logs.isEmpty }
+        XCTAssertEqual(cutOff.state, .interrupted)
+        fixture.recorder.saved[id] = Self.recording(["Первая фраза"], isFinal: false)
+        let stop = try fixture.link("stop", "session_id=\(id.uuidString)")
+
+        // Another transcription runs just now: the app gets the words so far and may ask again.
+        fixture.bridge.handle(stop)
+        await fixture.bridge.waitForLinks()
+        try await waitUntil { fixture.bridge.sessions.log(id)?.state.isEnded == true }
+        XCTAssertEqual(fixture.bridge.sessions.log(id)?.state, .stopped)
+        XCTAssertEqual(fixture.bridge.sessions.log(id)?.isComplete, false)
+
+        let gate = Gate()
+        fixture.recorder.finished = Self.recording(["Первая фраза", "Последние слова"])
+        fixture.recorder.whileFinishing = {
+            fixture.recorder.state = .processing(id, .transcribing)
+            await gate.wait()
+            fixture.recorder.state = .completed(id)
+        }
+        fixture.bridge.handle(stop)
+        await fixture.bridge.waitForLinks()
+        XCTAssertEqual(try fixture.probe.lastAnswer()["status"], "stopping")
+        let log = try XCTUnwrap(fixture.bridge.sessions.log(id))
+        try await waitUntil { fixture.recorder.finishes == 2 }
+        XCTAssertEqual(try log.utterancePayloads(after: 0).map { try json($0)["text"] as? String }, ["Первая фраза"])
+        XCTAssertFalse(log.isComplete)
+        XCTAssertGreaterThan(fixture.probe.backgroundActivities, 0)
+        gate.open()
+        try await waitUntil { log.state.isEnded }
+        XCTAssertTrue(log.isComplete)
+        XCTAssertEqual(try log.utterancePayloads(after: 0).map { try json($0)["text"] as? String }.filter { $0 != "" }, ["Первая фраза", "Последние слова"])
+        XCTAssertEqual(log.events.filter { $0.kind == .stopped }.count, 1)
+    }
+
+    /// Each recording belongs to one app, the last fifty of them, and nothing brings removed access back.
+    func testARecordingBelongsToTheAppThatBeganIt() async throws {
+        let fixture = try Fixture()
+        let other = try fixture.connect("otherapp")
+        func recordings(_ scheme: String) -> [UUID]? { fixture.store.grants.first { $0.returnScheme == scheme }?.recordings }
+        var earlier = try XCTUnwrap(fixture.store.grants.first { $0.returnScheme == "myapp" })
+        let old = (0..<50).map { _ in UUID() }
+        earlier.recordings = old
+        try fixture.store.save(earlier)
+        let started = try await fixture.start("external_id=visit-1")
+        let id = try XCTUnwrap(started["session_id"].flatMap(UUID.init(uuidString:)))
+        XCTAssertEqual(recordings("myapp"), Array(old.dropFirst()) + [id])
+
+        // Another app may stop it, but the recording stays with the app that began it.
+        func stop(by token: String, _ id: UUID) async throws {
+            fixture.bridge.handle(try XCTUnwrap(URL(string: "pichivoice://v1/session/stop?token=\(token)&session_id=\(id.uuidString)&return_url=otherapp://back")))
+            await fixture.bridge.waitForLinks()
+            XCTAssertEqual(try fixture.probe.lastAnswer(scheme: "otherapp")["status"], "stopped")
+        }
+        try await stop(by: other.token, id)
+        XCTAssertNil(recordings("otherapp"))
+        // One that the person began belongs to nobody, also when an app stopped it.
+        let manual = try await fixture.startRecording()
+        try await stop(by: other.token, manual)
+        XCTAssertNil(recordings("otherapp"))
+        let answer = try fixture.probe.lastAnswer(scheme: "otherapp")
+        XCTAssertNil(answer["port"])
+        XCTAssertNil(answer["session_token"])
+
+        fixture.recorder.whilePreparing = { fixture.bridge.revoke(other.grant) }
+        _ = try await fixture.startRecording()
+        XCTAssertNil(fixture.store.grants.first { $0.returnScheme == "otherapp" })
+        fixture.recorder.whilePreparing = { fixture.bridge.revoke(earlier) }
+        try await fixture.recorder.stop()
+        _ = try await fixture.start("external_id=visit-2")
+        XCTAssertTrue(fixture.store.grants.isEmpty, "the person has just removed this access")
     }
 
     /// Restricted mode promises that transcripts open only with the administrator password.
@@ -1238,6 +2079,8 @@ final class MobileLocalAPITests: XCTestCase {
             XCTAssertEqual(try fixture.probe.lastAnswer()["status"], "stopped", attempt)
         }
         XCTAssertEqual(fixture.recorder.stops, 1)
+
+        XCTAssertNil(fixture.store.grants.first?.recordings, "it cannot be read later either")
 
         // The next recording is an ordinary one again.
         let next = try await fixture.startRecording()
@@ -1431,6 +2274,7 @@ final class MobileLocalAPITests: XCTestCase {
         XCTAssertEqual(fixture.recorder.stops, 1)
         XCTAssertGreaterThanOrEqual(ContinuousClock.now - began, .milliseconds(300))
         XCTAssertEqual(fixture.recorder.expiredKeepAliveSeconds, 30)
+        try await waitUntil { log.state.isEnded }
         XCTAssertEqual(log.state, .stopped)
         XCTAssertEqual(log.events.last?.kind, .stopped)
         let late = await fixture.keepAlive(id.uuidString)
@@ -1629,6 +2473,37 @@ final class MobileLocalAPITests: XCTestCase {
         XCTAssertEqual(now, ended, "nothing runs without a recording to watch")
     }
 
+    // MARK: Early answer
+
+    func testTheAnswerLeavesWhileTheStartIsStillSavingTheMeeting() async throws {
+        let fixture = try Fixture()
+        var saving: CheckedContinuation<Void, Never>?
+        fixture.recorder.afterCapture = { await withCheckedContinuation { saving = $0 } }
+        fixture.bridge.handle(try fixture.link("start"))
+        try await waitUntil { !fixture.probe.opened.isEmpty }
+        XCTAssertEqual(try fixture.probe.lastAnswer()["status"], "recording")
+
+        // The person is back in Pichi before the start has returned: its screen does not stay.
+        fixture.bridge.setSceneActive(true)
+        fixture.bridge.setSceneActive(false)
+        fixture.bridge.setSceneActive(true)
+        XCTAssertEqual(fixture.bridge.linkPhase, .starting)
+        try XCTUnwrap(saving).resume()
+        await fixture.bridge.waitForLinks()
+        XCTAssertNil(fixture.bridge.linkPhase)
+        XCTAssertEqual(fixture.probe.opened.count, 1, "one link, one answer")
+        try await fixture.recorder.stop()
+    }
+
+    func testAFailureAfterTheAnswerSendsNoSecondAnswer() async throws {
+        let fixture = try Fixture()
+        fixture.recorder.afterCapture = { throw CancellationError() }
+        let reply = try await fixture.start("")
+        XCTAssertEqual(reply["status"], "recording")
+        XCTAssertEqual(fixture.probe.opened.count, 1)
+        try await fixture.recorder.stop()
+    }
+
     // MARK: Fixture
 
     @MainActor
@@ -1642,14 +2517,19 @@ final class MobileLocalAPITests: XCTestCase {
         /// The key of the recording that began last; before the first one it opens nothing.
         private(set) var key = MobileLocalAPI.makeToken()
 
+        /// `grace` leaves a loaded computer time to look at a recording that has just ended.
         init(grant: Bool = true, profile: String? = "guest", ports: [UInt16] = [47_799], heartbeat: Duration = .seconds(15),
-             grace: Duration = .milliseconds(50), keepAliveSecond: Duration = .seconds(1)) throws {
+             grace: Duration = .milliseconds(400), keepAliveSecond: Duration = .seconds(1),
+             stopAnswerLimit: Duration = .seconds(2), startWaitLimit: Duration = .seconds(2),
+             linger: Duration = .seconds(30)) throws {
             probe.profileID = profile
             token = MobileLocalAPI.makeToken()
             store = MobileLocalAPIMemoryGrantStore(grant ? [MobileLocalAPI.Grant(returnScheme: "myapp",
                 profileID: "guest", tokenSHA256: MobileLocalAPI.tokenDigest(token), createdAt: Date())] : [])
             bridge = MobileLocalAPIBridge(recorder: recorder, grantStore: store, environment: probe.environment,
-                ports: ports, heartbeat: heartbeat, stopAnswerLimit: .seconds(2), endedRecordingGrace: grace,
+                ports: ports, heartbeat: heartbeat, stopAnswerLimit: stopAnswerLimit,
+                startWaitLimit: startWaitLimit, endedRecordingGrace: grace,
+                linkScreenLimit: .seconds(30), linkScreenLinger: linger,
                 keepAliveTimer: .init(second: keepAliveSecond, sleep: { try? await Task.sleep(until: $0, clock: .continuous) }))
             router = MobileLocalAPIRouter(host: bridge, heartbeat: heartbeat)
             bridge.setSceneActive(false)
@@ -1701,10 +2581,15 @@ final class MobileLocalAPITests: XCTestCase {
         var profileID: String? = "guest"
         var refusalReason: String?
         var microphoneIsDenied = false
+        var isInFront = true
         var allow = true
         var consents: [MobileLocalAPIBridge.ConsentRequest] = []
         var opened: [URL] = []
         var backgroundActivities = 0
+        var activities: [String] = []
+        private var whenTimeIsUp: [UUID: @MainActor () -> Void] = [:]
+        var lines: [String] = []
+        var whenAsked: (@MainActor () -> Void)?
 
         var environment: MobileLocalAPIEnvironment {
             // Weak: a bridge's short timers may outlive the test that made it.
@@ -1714,14 +2599,28 @@ final class MobileLocalAPITests: XCTestCase {
                 refusal: { [weak self] in self?.refusalReason },
                 confirm: { [weak self] request in
                     self?.consents.append(request)
+                    self?.whenAsked?()
                     return self?.allow ?? false
                 },
                 open: { [weak self] in self?.opened.append($0) },
                 microphoneDenied: { [weak self] in self?.microphoneIsDenied ?? false },
-                beginBackgroundActivity: { [weak self] _ in
+                isInFront: { [weak self] in self?.isInFront ?? false },
+                beginBackgroundActivity: { [weak self] name, timeIsUp in
+                    let id = UUID()
+                    self?.activities.append(name)
+                    self?.whenTimeIsUp[id] = timeIsUp
                     self?.backgroundActivities += 1
-                    return { [weak self] in self?.backgroundActivities -= 1 }
-                })
+                    return { [weak self] in
+                        self?.whenTimeIsUp[id] = nil
+                        self?.backgroundActivities -= 1
+                    }
+                },
+                logLink: { [weak self] in self?.lines.append($0) })
+        }
+
+        /// iOS gives no more time and is about to suspend Pichi.
+        func timeRunsOut() {
+            for timeIsUp in Array(whenTimeIsUp.values) { timeIsUp() }
         }
 
         func lastAnswer(scheme: String = "myapp") throws -> [String: String] {
@@ -1743,7 +2642,16 @@ final class MobileLocalAPITests: XCTestCase {
         var activeSessionStartedAt: Date?
         var activeSessionExternalID: String?
         var elapsedTime: TimeInterval = 3
-        var canStartNewRecording = false
+        /// What is left of the recording being finished can wait for the next one.
+        var canMakeRoom = false
+        /// Right after a recording is complete, Pichi still puts its devices back.
+        var isCleaningUp = false
+        var canStartNewRecording: Bool {
+            switch state {
+            case .stopping, .processing: return canMakeRoom
+            default: return !isCleaningUp
+            }
+        }
         var started: [MobileLocalAPI.RecordingDetails] = []
         var stops = 0
         private(set) var expiredKeepAliveSeconds: Int?
@@ -1753,6 +2661,20 @@ final class MobileLocalAPITests: XCTestCase {
         /// Pichi processes a recording after its capture has ended.
         enum StopPoint { case stopping, processing, completed }
         var stopsAt = StopPoint.completed
+        var correction: Task<MobileWordDictionary.LiveCorrection, Never>?
+        private(set) var corrections = 0
+        let audioSaved = PassthroughSubject<UUID, Never>()
+        var audioSavedPublisher: AnyPublisher<UUID, Never> { audioSaved.eraseToAnyPublisher() }
+        var whileStopping: (@MainActor (UUID) async -> Void)?
+        /// Each recording as Pichi's own list has it. The words of a draft are finished by the time it is saved.
+        var saved: [UUID: MobileLocalAPISavedText] = [:]
+        /// What transcribing a recording that was cut off gives; nil when it cannot be done now.
+        var finished: MobileLocalAPISavedText?
+        private(set) var finishes = 0
+        var whileFinishing: (@MainActor () async -> Void)?
+        var whileReading: (@MainActor () async -> Void)?
+        /// What Pichi still does by itself with a recording that broke off.
+        var afterBreakingOff: (@MainActor (UUID) async -> Void)?
         private var clock: TimeInterval = 0
 
         func start(_ details: MobileLocalAPI.RecordingDetails) async throws -> UUID {
@@ -1762,6 +2684,17 @@ final class MobileLocalAPITests: XCTestCase {
             let id = prepare(externalID: details.externalID)
             try await whilePreparing?()
             state = .recording(id)
+            return id
+        }
+
+        /// What Pichi still does once the microphone records: it saves the meeting.
+        var afterCapture: (@MainActor () async throws -> Void)?
+
+        func start(_ details: MobileLocalAPI.RecordingDetails,
+                   capturing: @escaping @MainActor @Sendable (UUID) -> Void) async throws -> UUID {
+            let id = try await start(details)
+            capturing(id)
+            try await afterCapture?()
             return id
         }
 
@@ -1776,6 +2709,11 @@ final class MobileLocalAPITests: XCTestCase {
             return id
         }
 
+        func liveCorrection() -> Task<MobileWordDictionary.LiveCorrection, Never>? {
+            corrections += 1
+            return correction
+        }
+
         func stop() async throws { try await stop(expiredKeepAliveSeconds: nil) }
 
         func stop(expiredKeepAliveSeconds: Int?) async throws {
@@ -1783,13 +2721,54 @@ final class MobileLocalAPITests: XCTestCase {
             self.expiredKeepAliveSeconds = expiredKeepAliveSeconds
             guard let id = activeSessionID else { return }
             state = .stopping(id)
-            if stopsAt != .stopping { liveTranscript = .empty }
+            await whileStopping?(id)
             switch stopsAt {
             case .stopping: break
-            case .processing: state = .processing(id, .transcribing)
-            case .completed: state = .completed(id)
+            case .processing: process(id)
+            case .completed:
+                process(id)
+                complete(id)
             }
         }
+
+        /// Capture is over: the live text is cleared, and Pichi makes the final one.
+        func process(_ id: UUID) {
+            save(id, isFinal: false)
+            liveTranscript = .empty
+            state = .processing(id, .transcribing)
+        }
+
+        func complete(_ id: UUID) {
+            if let text = saved[id] {
+                saved[id] = .init(startedAt: text.startedAt, duration: text.duration, externalID: text.externalID,
+                                  text: text.text, isFinal: true)
+            }
+            state = .completed(id)
+        }
+
+        private func save(_ id: UUID, isFinal: Bool) {
+            var text = liveTranscript
+            for (speaker, draft) in text.partials {
+                text.utterances.append(MeetingLiveUtterance(id: draft.id, speaker: speaker, text: draft.text, start: draft.start, end: draft.start + 1))
+            }
+            text.partials = [:]
+            saved[id] = .init(startedAt: activeSessionStartedAt ?? Date(), duration: elapsedTime,
+                              externalID: activeSessionExternalID, text: text, isFinal: isFinal)
+        }
+
+        func savedText(of id: UUID) async -> MobileLocalAPISavedText? {
+            await whileReading?()
+            return saved[id]
+        }
+
+        func finishText(of id: UUID) async throws {
+            finishes += 1
+            await whileFinishing?()
+            guard let finished else { throw MeetingCoordinatorError.activityInProgress }
+            saved[id] = finished
+        }
+
+        func joinInterrupted(_ id: UUID) async { await afterBreakingOff?(id) }
 
         /// Finalizes `text` as one phrase followed by a pause and shows `partial` as the turn in progress.
         func say(_ text: String?, partial: String? = nil) {
@@ -1802,6 +2781,16 @@ final class MobileLocalAPITests: XCTestCase {
             snapshot.revision += 1
             liveTranscript = snapshot
         }
+    }
+
+    /// A recording in Pichi's list with one phrase for each text, three seconds apart.
+    private static func recording(_ texts: [String], isFinal: Bool = true, externalID: String? = nil) -> MobileLocalAPISavedText {
+        var text = MeetingLiveTranscriptSnapshot.empty
+        text.utterances = texts.enumerated().map { index, words in
+            MeetingLiveUtterance(id: UUID(), speaker: .you, text: words, start: Double(index) * 3, end: Double(index) * 3 + 1)
+        }
+        text.revision = 1
+        return .init(startedAt: Date(timeIntervalSinceNow: -60), duration: 42, externalID: externalID, text: text, isFinal: isFinal)
     }
 
     // MARK: Helpers
@@ -1862,7 +2851,7 @@ final class MobileLocalAPITests: XCTestCase {
         return (listener, try XCTUnwrap(listener.port?.rawValue))
     }
 
-    private static func unusedPort() async throws -> UInt16 {
+    static func unusedPort() async throws -> UInt16 {
         let held = try await heldPort()
         let states = AsyncStream<NWListener.State> { continuation in
             held.listener.stateUpdateHandler = { continuation.yield($0) }

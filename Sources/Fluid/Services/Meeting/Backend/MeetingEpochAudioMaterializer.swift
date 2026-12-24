@@ -282,7 +282,7 @@ nonisolated struct MeetingEpochAudioMaterializer: MeetingEpochAudioMaterializing
         do {
             url = try MeetingChunkPathConfinement.containedURL(
                 sessionDirectory: sessionDirectory,
-                relativePath: span.chunk.relativeFilePath
+                relativePath: span.storedFile.path
             )
         } catch {
             throw MeetingEpochMaterializationError.pathRejected(spanID: span.id)
@@ -294,14 +294,14 @@ nonisolated struct MeetingEpochAudioMaterializer: MeetingEpochAudioMaterializing
         else {
             throw MeetingEpochMaterializationError.fileMissing(spanID: span.id)
         }
-        guard (attributes[.size] as? NSNumber)?.int64Value == span.storedByteCount else {
+        guard (attributes[.size] as? NSNumber)?.int64Value == span.storedFile.byteCount else {
             throw MeetingEpochMaterializationError.byteCountChanged(spanID: span.id)
         }
         guard let digest = MeetingChunkPathConfinement.sha256Hex(contentsOf: url) else {
             try Task.checkCancellation()
             throw MeetingEpochMaterializationError.unreadable(spanID: span.id)
         }
-        guard digest == span.storedSHA256.lowercased() else {
+        guard digest == span.storedFile.sha256.lowercased() else {
             throw MeetingEpochMaterializationError.hashChanged(spanID: span.id)
         }
 
@@ -406,7 +406,7 @@ nonisolated struct MeetingEpochAudioMaterializer: MeetingEpochAudioMaterializing
         // Close the hash/open/read race: the path must still name the same bytes after decoding.
         // A replacement or in-place rewrite during the read is therefore refused rather than
         // becoming evidence under the manifest's earlier digest.
-        guard MeetingChunkPathConfinement.sha256Hex(contentsOf: url) == span.storedSHA256.lowercased() else {
+        guard MeetingChunkPathConfinement.sha256Hex(contentsOf: url) == span.storedFile.sha256.lowercased() else {
             try Task.checkCancellation()
             throw MeetingEpochMaterializationError.hashChanged(spanID: span.id)
         }

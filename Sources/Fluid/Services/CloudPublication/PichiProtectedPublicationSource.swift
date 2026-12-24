@@ -133,7 +133,7 @@ nonisolated struct PichiProtectedPublicationSource: Equatable, Sendable {
         let timeDomain: MeetingTranscriptTimeDomain?
         init(session: MeetingSession) {
             id = session.id; owner = session.profileOwnership
-            title = session.title; defaultTitleBase = session.defaultTitleBase; location = session.location
+            title = session.title; defaultTitleBase = session.defaultTitleBase; location = session.location?.asRecorded
             languageCode = session.languageCode; mode = session.mode
             startedAt = session.startedAt; endedAt = session.endedAt; state = session.state
             speakers = session.speakers; segments = session.transcriptSegments

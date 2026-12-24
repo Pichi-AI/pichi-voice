@@ -1994,9 +1994,9 @@ final class MobilePhysicalReleaseUITests: XCTestCase {
         captureProtectedExportStep("root-export-03-owned-history-transcript", app: app, revision: revision)
         try require(completedReadOnlyTranscriptVisible(in: app, title: title),
                     "The selected owned record must remain completed and exportable")
-        try require(app.buttons.matching(identifier: "transcript.more").count == 1,
-                    "The owned transcript must expose one actions control")
-        try tap(app.buttons["transcript.more"], "Open the owned transcript's ordinary actions")
+        try require(app.buttons.matching(identifier: "transcript.share").count == 1,
+                    "The owned transcript must expose one share control")
+        try tap(app.buttons["transcript.share"], "Open the owned transcript's ordinary share choices")
         captureProtectedExportStep("root-export-04-protected-actions", app: app, revision: revision)
         try require(app.buttons.matching(identifier: "transcript.exportProtected").count == 1,
                     "Only the unique protected transcript export may be selected")
@@ -2183,8 +2183,8 @@ final class MobilePhysicalReleaseUITests: XCTestCase {
         capture("share-observation-02-owned-history-transcript", revision: revision)
         try require(completedReadOnlyTranscriptVisible(in: app, title: title),
                     "The selected owned history record must remain completed and exportable")
-        let more = app.buttons["transcript.more"]
-        try tap(more, "Open the completed transcript's ordinary actions")
+        let share = app.buttons["transcript.share"]
+        try tap(share, "Open the completed transcript's ordinary share choices")
         capture("share-observation-03-protected-export-menu", revision: revision)
         try tap(app.buttons["transcript.exportProtected"], "Open only protected transcript export")
         let activityList = app.otherElements["ActivityListView"]
@@ -2470,7 +2470,7 @@ final class MobilePhysicalReleaseUITests: XCTestCase {
         }
 
         try await reopenOwnedSession("post-soak-02")
-        try tap(app.buttons["transcript.more"], "Inspect only the owned completed transcript's actions")
+        try tap(app.buttons["transcript.share"], "Inspect only the owned completed transcript's share choices")
         capture("post-soak-03-actions", revision: revision)
         try require(firstButton(in: app, labels: ["Export Audio", "Экспорт аудио"]) == nil,
                     "The attested memory-only session must never offer audio export")
@@ -2906,12 +2906,13 @@ final class MobilePhysicalReleaseUITests: XCTestCase {
         let paragraphs = transcript.descendants(matching: .any).matching(identifier: ownedParagraphID)
         let paragraph = paragraphs.firstMatch
         let ownedAudio = paragraph.buttons[ownedAudioID]
-        let slider = paragraph.sliders.matching(PhysicalPlaybackSliderQuery.predicate)
-        let pauseLabels = ["Pause audio chunk", "Приостановить воспроизведение фрагмента"]
-        let playLabels = ["Play audio chunk", "Воспроизвести аудиофрагмент"]
+        let player = app.descendants(matching: .any).matching(identifier: "transcript.player").firstMatch
+        let slider = player.sliders.matching(PhysicalPlaybackSliderQuery.predicate)
+        let pauseLabels = ["Pause playback", "Приостановить воспроизведение"]
+        let playLabels = ["Play recording", "Воспроизвести запись"]
         let closeLabels = ["Close audio player", "Закрыть аудиоплеер"]
         func transport(_ labels: [String]) -> XCUIElement? {
-            let matches = paragraph.buttons.matching(NSPredicate(format: "label IN %@", labels))
+            let matches = player.buttons.matching(NSPredicate(format: "label IN %@", labels))
             return matches.count == 1 ? matches.firstMatch : nil
         }
         func ownedTranscriptIsIdle() -> Bool {
@@ -2929,7 +2930,8 @@ final class MobilePhysicalReleaseUITests: XCTestCase {
             let knownLabels = pauseLabels + playLabels + closeLabels
             let controls = paragraphs.count == 1 ? paragraph.buttons.allElementsBoundByIndex.filter {
                 $0.identifier == ownedAudioID || knownLabels.contains($0.label)
-            } + slider.allElementsBoundByIndex : []
+            } + player.buttons.allElementsBoundByIndex.filter { knownLabels.contains($0.label) }
+                + slider.allElementsBoundByIndex : []
             let records = controls.prefix(16).map { control in
                 ["id": control.identifier, "type": String(control.elementType.rawValue), "frame": String(describing: control.frame),
                  "enabled": String(control.isEnabled), "hittable": String(control.isHittable),
@@ -3240,7 +3242,7 @@ final class MobilePhysicalReleaseUITests: XCTestCase {
             try require(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "transcript.paragraph.")).count > 0,
                         "The completed transcript must contain readable paragraphs backed by real segments")
             capture("15-completed-transcript", revision: revision)
-            try tap(app.buttons["transcript.more"], "Open completed transcript actions")
+            try tap(app.buttons["transcript.share"], "Open completed transcript share choices")
             capture("16-transcript-actions", revision: revision)
             try require(firstButton(in: app, labels: ["Export Audio", "Экспорт аудио"]) == nil,
                         "Strict memory-only recording must not offer audio export")

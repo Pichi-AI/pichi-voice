@@ -92,6 +92,26 @@ struct EncoderFeatureMetadata: Equatable {
     }
 }
 
+/// Looks up symbols only in the image that owns `ownerAddress`. Darwin's dlsym
+/// also searches the image's dependencies, and an opaque model or session must
+/// never reach a foreign SDK.
+func ownImageSymbols<Result>(
+    of ownerAddress: UnsafeRawPointer, _ body: ((String) -> UnsafeMutableRawPointer?) -> Result?
+) -> Result? {
+    var owner = Dl_info()
+    guard dladdr(ownerAddress, &owner) != 0, let ownerBase = owner.dli_fbase,
+          let filename = owner.dli_fname,
+          let image = dlopen(filename, RTLD_LAZY | RTLD_NOLOAD | RTLD_FIRST) else { return nil }
+    defer { dlclose(image) }
+    return body { name in
+        guard let symbol = dlsym(image, name) else { return nil }
+        var provider = Dl_info()
+        guard dladdr(UnsafeRawPointer(symbol), &provider) != 0,
+              provider.dli_fbase == ownerBase else { return nil }
+        return symbol
+    }
+}
+
 /// Optional ABI adapter. The shipped SDK can lack these symbols completely.
 /// Resolve from the image owning transcribe_run, never an unrelated loaded SDK.
 struct NativeEncoderFeatureAPI {
@@ -119,20 +139,7 @@ struct NativeEncoderFeatureAPI {
     }()
 
     static func resolve(ownerAddress: UnsafeRawPointer) -> Self? {
-        var owner = Dl_info()
-        guard dladdr(ownerAddress, &owner) != 0, let ownerBase = owner.dli_fbase,
-              let filename = owner.dli_fname,
-              let image = dlopen(filename, RTLD_LAZY | RTLD_NOLOAD | RTLD_FIRST) else { return nil }
-        defer { dlclose(image) }
-        return resolve { name in
-            guard let symbol = dlsym(image, name) else { return nil }
-            // Darwin dlsym can otherwise find a dependency's compatible-looking
-            // exports. Never send our opaque model/session to a foreign SDK.
-            var provider = Dl_info()
-            guard dladdr(UnsafeRawPointer(symbol), &provider) != 0,
-                  provider.dli_fbase == ownerBase else { return nil }
-            return symbol
-        }
+        ownImageSymbols(of: ownerAddress) { resolve($0) }
     }
 
     static func resolve(_ lookup: (String) -> UnsafeMutableRawPointer?) -> Self? {

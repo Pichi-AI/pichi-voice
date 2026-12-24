@@ -3,7 +3,7 @@ import Foundation
 /// Shared by playback admission and the exact owned paragraph's control lookup.
 /// These are native accessibility labels, not recording content or a fuzzy fallback.
 nonisolated enum PhysicalPlaybackSliderQuery {
-    static let labels = ["Audio chunk position", "Позиция в аудиофрагменте"]
+    static let labels = ["Recording position", "Позиция воспроизведения"]
 
     static var predicate: NSPredicate {
         NSPredicate(format: "label IN %@", self.labels)

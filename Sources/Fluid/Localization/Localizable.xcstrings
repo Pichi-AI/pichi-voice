@@ -37568,6 +37568,23 @@
         }
       }
     },
+    "Pause playback": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause playback"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приостановить воспроизведение"
+          }
+        }
+      }
+    },
     "Pause recording": {
       "extractionState": "manual",
       "localizations": {
@@ -61201,6 +61218,91 @@
         }
       }
     },
+    "about.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "About"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "О приложении"
+          }
+        }
+      }
+    },
+    "about.version": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Версия"
+          }
+        }
+      }
+    },
+    "about.system": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Система"
+          }
+        }
+      }
+    },
+    "about.device": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Устройство"
+          }
+        }
+      }
+    },
+    "about.copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy details"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скопировать сведения"
+          }
+        }
+      }
+    },
     "account.action.cancelSignIn": {
       "extractionState": "manual",
       "localizations": {
@@ -72240,13 +72342,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The app that opens %1$@:// links will be able to start and stop recording and read the transcript of the current recording. To remove its access, open Settings > Connected apps in %2$@."
+            "value": "The app that opens %1$@:// links will be able to start and stop recording and read the transcript of a recording it started itself, until it has all of it. To remove its access, open Settings > Connected apps in %2$@."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Приложение, которое открывает ссылки %1$@://, сможет начинать и останавливать запись и читать расшифровку текущей записи. Отключить его можно в настройках %2$@, в разделе «Подключённые приложения»."
+            "value": "Приложение, которое открывает ссылки %1$@://, сможет начинать и останавливать запись и читать расшифровку записи, которую начало само, пока не получит её целиком. Отключить его можно в настройках %2$@, в разделе «Подключённые приложения»."
           }
         }
       }
@@ -72281,6 +72383,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Не разрешать"
+          }
+        }
+      }
+    },
+    "localAPI.link.starting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting the recording"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Начинаю запись"
+          }
+        }
+      }
+    },
+    "localAPI.link.stopping": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finishing the recording"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завершаю запись"
           }
         }
       }
@@ -72359,13 +72495,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connected apps on this device can start and stop recording and read the live transcript while a recording runs. %@ delivers it over a connection that never leaves the device."
+            "value": "Connected apps on this device can start and stop recording. An app reads the transcript only of a recording it started itself, until it has all of it. %@ delivers the text over a connection that never leaves the device."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Подключённые приложения на этом устройстве могут начинать и останавливать запись и читать расшифровку, пока запись идёт. %@ отдаёт её по соединению, которое не выходит за пределы устройства."
+            "value": "Подключённые приложения на этом устройстве могут начинать и останавливать запись. Расшифровку приложение читает только у записи, которую начало само, пока не получит её целиком. %@ отдаёт текст по соединению, которое не выходит за пределы устройства."
           }
         }
       }

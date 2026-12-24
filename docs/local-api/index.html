@@ -135,7 +135,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:7.7pt;line-height:1.5;
 .p,tr,.note{break-inside:avoid}.p{padding:5.5pt 0;grid-template-columns:125pt minmax(0,1fr)}.p dd,table{font-size:9.8pt}.stage{padding:12pt;zoom:.8}
 table{display:table}thead{display:table-header-group}tbody{display:table-row-group}tr{display:table-row;border:0}td,th{display:table-cell;padding:3.8pt 14pt 3.8pt 0;border-bottom:1px solid var(--line)}td:first-child{width:34%;padding:3.8pt 14pt 3.8pt 0;border-bottom:1px solid var(--line)}
 .toc{margin-top:10pt;columns:4;column-gap:12pt;font-size:9pt;line-height:1.3}.toc a{display:block;padding:2pt 0;color:var(--ink2)}
-.seq{padding:12pt 14pt 14pt}.lane{gap:6pt}
+.seq{padding:12pt 14pt 14pt;zoom:.86}.lane{gap:6pt}
 a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-top:8pt}}
 </style>
 </head>
@@ -152,7 +152,7 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
   <b>Get started</b>
   <a href="#overview">Overview</a><a href="#quickstart">Quickstart</a><a href="#access">Access and token</a><a href="#sandbox">Sandbox</a>
   <b>Recording</b>
-  <a href="#start">Start recording <span class="m l">URL</span></a><a href="#stop">Stop recording <span class="m l">URL</span></a><a href="#keepalive">Keep alive <span class="m po">POST</span></a>
+  <a href="#start">Start recording <span class="m l">URL</span></a><a href="#stop">Stop recording <span class="m l">URL</span></a><a href="#finish">Read to the end</a><a href="#keepalive">Keep alive <span class="m po">POST</span></a>
   <b>Transcript</b>
   <a href="#http">HTTP connection</a><a href="#events">Stream events <span class="m g">GET</span></a><a href="#transcript">Get transcript <span class="m g">GET</span></a><a href="#status">Get status <span class="m g">GET</span></a><a href="#received">Confirm receipt <span class="m po">POST</span></a><a href="#text">Utterances and partial</a>
   <b>Reference</b>
@@ -192,6 +192,7 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
         <a class="r" href="#text">Живой текст, пока человек говорит<code>partial · utterance · state</code><u></u></a>
         <a href="#stop">Закончить запись<code>pichivoice://v1/session/stop</code><small>token, session_id</small><u></u></a>
         <a class="r" href="#stop">Микрофон выключен<code id="s-end"></code><u></u></a>
+        <a class="r" href="#finish">Последние слова и конец текста<code>partial · utterance · stopped</code><u></u></a>
       </div>
     </div>
   </div>
@@ -201,13 +202,14 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
 <section id="quickstart" class="pg">
   <div>
     <h2 data-ru="Быстрый старт">Quickstart</h2>
-    <p>Регистрировать приложение заранее не нужно. Пять шагов:</p>
+    <p>Регистрировать приложение заранее не нужно. Шесть шагов:</p>
     <ol class="b">
       <li><b>Info.plist.</b> Добавьте свою схему ссылок, <code>pichivoice</code> в список запрашиваемых схем и доступ к локальному адресу.</li>
       <li><b>Старт.</b> Откройте <code>pichivoice://v1/session/start</code> с вашим <code>return_url</code>. В первый раз Pichi спросит пользователя и вернёт <code>token</code>. Сохраните его в Keychain.</li>
       <li><b>Чтение.</b> Возьмите из ответа <code>port</code>, <code>session_id</code> и <code>session_token</code> и подключитесь к потоку. Если поток неудобен, повторяйте <code>GET /transcript</code> с <code>wait=25</code>.</li>
       <li><b>Стоп.</b> Откройте <code>pichivoice://v1/session/stop</code>. Когда микрофон выключится, Pichi вернёт пользователя к вам.</li>
-      <li><b>Подтверждение.</b> Дочитайте текст до конца записи и отправьте <a href="#received"><code>POST /received</code></a>. Ключ этой записи сразу перестанет работать.</li>
+      <li><b>Последние слова.</b> Читайте дальше, пока не придёт событие <code>stopped</code>: <a href="#finish">Pichi дописывает их уже после стопа</a>.</li>
+      <li><b>Подтверждение.</b> Когда весь текст у вас, отправьте <a href="#received"><code>POST /received</code></a>. Ключ этой записи сразу перестанет работать.</li>
     </ol>
     <p>Проверить, установлен ли Pichi Voice: <code>UIApplication.shared.canOpenURL</code> со ссылкой <code>pichivoice://</code>.</p>
     <p class="note">Для проверки без устройства соберите Pichi Voice для симулятора из репозитория <a href="https://github.com/Pichi-AI/pichi-voice">Pichi-AI/pichi-voice</a>.</p>
@@ -272,11 +274,14 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
       <div class="p"><dt><code>return_url</code><span>URL · <em>обязательный</em></span></dt><dd>Адрес в вашей схеме, куда Pichi вернёт ответ. Ваши параметры в нём сохранятся. Веб-адреса, браузеры и системные схемы не принимаются. До 2048 байт, схема до 100.</dd></div>
       <div class="p"><dt><code>token</code><span>строка · <em>со второго старта</em></span></dt><dd>Токен из первого ответа. Если его нет, он повреждён или отключён, Pichi спросит пользователя.</dd></div>
       <div class="p"><dt><code>title</code><span>строка, до 200 символов</span></dt><dd>Название записи в Pichi. Без него Pichi назовёт запись сам.</dd></div>
-      <div class="p"><dt><code>location</code><span>строка, до 200 символов</span></dt><dd>Место записи текстом. Pichi показывает его у записи и для неё не определяет геопозицию устройства.</dd></div>
+      <div class="p"><dt><code>location</code><span>строка, до 200 символов</span></dt><dd>Место записи текстом. Pichi показывает его у записи. Переданное место всегда заменяет геопозицию устройства, даже если в Pichi включено определение места. <a href="#place">Что сохраняется без него</a>.</dd></div>
       <div class="p"><dt><code>external_id</code><span>строка, до 200 символов</span></dt><dd>Ваш идентификатор. Pichi его не разбирает, хранит вместе с записью и возвращает по HTTP только вашему приложению.</dd></div>
       <div class="p"><dt><code>keepalive_s</code><span>целое число от 10 до 3600</span></dt><dd>Включает <a href="#keepalive">keep-alive</a>: через сколько секунд без сигнала вашего приложения Pichi сам закончит запись. Без этого параметра запись ждёт стопа.</dd></div>
     </dl>
     <p>Кодируйте каждое значение через percent-encoding. Пробелы по краям <code>title</code> и <code>location</code> отбрасываются, пустое значение считается непереданным. Управляющие символы, например перенос строки, не принимаются. Незнакомые параметры Pichi пропускает.</p>
+    <h3 id="place" data-ru="Место записи без location">Place without location</h3>
+    <p>Если в Pichi выключен переключатель «Использовать геолокацию для адресов записей», место остаётся пустым. Если включён, Pichi один раз в начале записи определяет место устройства сам. Старт и ответ на ссылку этого не ждут.</p>
+    <p>Своё место остаётся пустым, если у Pichi нет доступа к геопозиции (по ссылке системный вопрос не показывается, доступ разрешают один раз в настройках Pichi), если выключена «Точная геопозиция», если за несколько секунд после ухода Pichi с экрана не нашлась точка точнее 100 м (например, планшет без GPS и без интернета) или если запись остановили раньше. Без интернета сохраняются координаты, а адрес Pichi дописывает позже, когда появится интернет и пока включено определение места. Если ваше приложение знает место, передавайте <code>location</code>.</p>
     <h3 data-ru="Ответ в return_url">Response in return_url</h3>
     <dl class="ps">
       <div class="p"><dt><code>status</code></dt><dd><code>recording</code>: запись идёт. <code>denied</code>: пользователь не разрешил. <code>error</code>: смотрите <code>reason</code>.</dd></div>
@@ -300,22 +305,43 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
   <div>
     <h2 data-ru="Закончить запись">Stop recording</h2>
     <div class="path"><span class="m l">URL</span>pichivoice://v1/session/stop</div>
-    <p>Выключает микрофон и возвращает пользователя в ваше приложение. Когда открывается <code>return_url</code> со <code>stopped</code>, запись звука уже закончена.</p>
+    <p>Выключает микрофон и возвращает пользователя в ваше приложение, как только звук сохранён. Последние слова Pichi дописывает уже в фоне, поэтому <a href="#finish">читайте текст дальше</a>. Ответы <code>stopping</code> и <code>stopped</code> оба означают успех.</p>
     <h3 data-ru="Параметры">Parameters</h3>
     <dl class="ps">
       <div class="p"><dt><code>token</code><span>строка · <em>обязательный</em></span></dt><dd>Токен вашего приложения.</dd></div>
       <div class="p"><dt><code>return_url</code><span>URL · <em>обязательный</em></span></dt><dd>Адрес в той же схеме, для которой выдан токен.</dd></div>
-      <div class="p"><dt><code>session_id</code><span>UUID</span></dt><dd>Какую запись закончить. Без него Pichi заканчивает текущую.</dd></div>
+      <div class="p"><dt><code>session_id</code><span>UUID</span></dt><dd>Какую запись закончить. Без него Pichi заканчивает текущую или отвечает о той, чьи последние слова ещё дописывает. С номером уже законченной записи Pichi даёт прочитать её ещё раз.</dd></div>
     </dl>
     <h3 data-ru="Ответ в return_url">Response in return_url</h3>
     <dl class="ps">
-      <div class="p"><dt><code>status</code></dt><dd><code>stopped</code>: запись звука закончена. <code>stopping</code>: это заняло больше 5 секунд, конец придёт событием <code>stopped</code>. <code>error</code>: смотрите <code>reason</code>.</dd></div>
+      <div class="p"><dt><code>status</code></dt><dd><code>stopping</code>: обычный ответ. Микрофон выключен и звук сохранён, Pichi дописывает последние слова, конец придёт событием <code>stopped</code>. Если конец записи занял больше 5 секунд, ответ будет тем же. <code>stopped</code>: текст уже закончен. <code>error</code>: смотрите <code>reason</code>.</dd></div>
       <div class="p"><dt><code>session_id</code><span>UUID</span></dt><dd>Номер записи.</dd></div>
+      <div class="p"><dt><code>port</code><span>число</span></dt><dd>Порт, на котором можно дочитать текст. Его нет, если читать нечего: например, запись удалили в Pichi или вы уже подтвердили, что получили весь текст.</dd></div>
+      <div class="p"><dt><code>session_token</code><span>строка</span></dt><dd>Ключ этой записи. Обычно тот же, что в ответе на старт. Если Pichi с тех пор забыл текст и читает запись заново, ключ новый, поэтому всегда берите его из последнего ответа. Приходит вместе с <code>port</code>.</dd></div>
     </dl>
-    <p>Передавайте <code>session_id</code> всегда, когда он есть. Тогда ответ будет <code>stopped</code>, даже если запись уже закончил сам пользователь. Без него ответ в этом случае <code>not_recording</code>. После перезапуска Pichi старых номеров не помнит и тоже отвечает <code>not_recording</code>.</p>
-    <p>После стопа Pichi ещё дорабатывает текст у себя. Новый старт этого не ждёт: доработка продолжится после новой записи. Только в первые секунды, пока звук сохраняется, старт может ответить <code>busy</code>. Если в Pichi выключено «Сохранять аудиозаписи», звука для доработки не остаётся, и старт отвечает <code>busy</code>, пока текст не готов.</p>
+    <p>Передавайте <code>session_id</code> всегда, когда он есть. Тогда стоп ответит успехом, даже если запись уже закончил сам пользователь или Pichi с тех пор перезапускали. Без него ответ в этом случае <code>not_recording</code>. Так же Pichi отвечает на номер чужой записи.</p>
+    <p>Старт сразу после стопа сначала дожидается, пока Pichi допишет последние слова прошлой записи. На iPad 2017 года это несколько секунд, и всё это время на экране Pichi. Если ждать пришлось бы дольше 15 секунд, ответ будет <code>busy</code>. Если пользователь за это время сам ушёл из Pichi, запись не начнётся и ответа не будет: дайте ему начать ещё раз. Остальная доработка старт не задерживает: она продолжится после новой записи, поток прошлой записи до тех пор открыт и закончится сам. Если в Pichi выключено «Сохранять аудиозаписи», отложить доработку нельзя, и старт ждёт готового текста.</p>
   </div>
   <div class="side"><figure class="cb" data-cb="stop"></figure><figure class="cb" data-cb="stopAnswer"></figure></div>
+</section>
+
+<section id="finish">
+  <div>
+    <h2 data-ru="Дочитать до конца">Read to the end</h2>
+    <p>В момент стопа последних слов в тексте ещё нет. Pichi распознаёт их и сверяет всю запись за несколько секунд: на iPad 2017 года за 3-21 секунду. Приложение, которое перестаёт читать сразу после кнопки, теряет конец разговора.</p>
+    <ol class="b">
+      <li><b>Читайте до <code>stopped</code>.</b> После ответа на стоп прочитайте запись с начала ещё раз и продолжайте, пока не придёт это событие. Так не важно, прерывался ли поток, пока на экране был Pichi.</li>
+      <li><b>Показывайте черновик.</b> Последние слова видны в <code>partial</code> раньше, чем станут готовой фразой.</li>
+      <li><b>Проверьте <code>complete</code>.</b> <code>true</code>: текст окончательный и совпадает с записью в Pichi.</li>
+      <li><b>Попросите время у iOS.</b> Пользователь может сразу уйти из вашего приложения или погасить экран. С <code>beginBackgroundTask</code> iOS даёт дочитать, обычно до 30 секунд. Когда iOS просит закончить, закройте задачу сразу: приложение, которое её держит, iOS закрывает.</li>
+      <li><b>Если конец не пришёл</b> или в нём <code>complete: false</code>, предложите дочитать и откройте ту же ссылку стопа с <code>session_id</code> ещё раз. Pichi доделает текст, даже если его закрывали посреди работы, и вернёт <code>port</code> и <code>session_token</code>. Прочитайте запись с начала и замените ею то, что уже есть. Пока <code>complete</code> не <code>true</code>, не меняйте более длинный текст на более короткий.</li>
+      <li><b>Подтвердите.</b> Когда <code>complete</code> равно <code>true</code> и текст сохранён у вас, отправьте <a href="#received"><code>POST /received</code></a>. После этого запись через API больше не открыть.</li>
+    </ol>
+    <p>Запись может оборваться и сама, например если отключился микрофон. Поток тогда не закрывается: Pichi дописывает сказанное до этого момента из сохранённого звука и присылает конец, как после стопа.</p>
+    <p>Так ваше приложение может прочитать последние 50 записей, которые начало само и ещё не подтвердило. Чужих записей и тех, что начал сам пользователь, оно так не увидит. Когда пользователь отключает доступ, эта возможность исчезает вместе с ним.</p>
+    <p>На работу после стопа iOS даёт Pichi около 30 секунд в фоне. После обычного стопа этого хватает при любой длине записи. Но если Pichi закрыли посреди работы, он расшифровывает запись заново, и на старом iPad или с длинной записью 30 секунд может не хватить. Тогда iOS приостанавливает Pichi, а он перед этим закрывает соединение без <code>stopped</code>, и на его порту никто не отвечает. Откройте ссылку стопа ещё раз: Pichi получит новые 30 секунд и продолжит с того же места. Пока ваше приложение на экране, оно может делать это само, до трёх раз подряд, а потом предложите кнопку.</p>
+  </div>
+  <div class="side"><figure class="cb" data-cb="finish"></figure></div>
 </section>
 
 <section id="keepalive">
@@ -355,16 +381,16 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
 <section id="http" class="pg">
   <div>
     <h2 data-ru="Подключение по HTTP">HTTP connection</h2>
-    <p>Сервер отвечает на том же устройстве, пока идёт запись. По HTTP читают текст, а начинают и заканчивают запись только ссылки.</p>
+    <p>Сервер отвечает на том же устройстве, пока идёт запись и пока Pichi дописывает её последние слова. По HTTP читают текст, а начинают и заканчивают запись только ссылки.</p>
     <dl class="ps">
-      <div class="p"><dt>Адрес</dt><dd><code>http://127.0.0.1:{port}</code>. Порт приходит в ответе на старт и не меняется, пока идёт запись. Pichi занимает первый свободный от 47733 до 47740.</dd></div>
+      <div class="p"><dt>Адрес</dt><dd><code>http://127.0.0.1:{port}</code>. Порт приходит в ответе на старт и не меняется, пока идёт запись. Ответ на стоп называет его ещё раз. Pichi занимает первый свободный от 47733 до 47740.</dd></div>
       <div class="p"><dt>Доступ</dt><dd>Заголовок <code>Authorization: Bearer {session_token}</code> в каждом запросе. Ключ открывает только свою запись.</dd></div>
       <div class="p"><dt>Метод</dt><dd><code>GET</code>, а сигнал <a href="#keepalive">keep-alive</a> и <a href="#received">подтверждение</a> отправляют через <code>POST</code>. Одно соединение обслуживает один запрос.</dd></div>
       <div class="p"><dt>Формат</dt><dd>JSON в UTF-8. Время в секундах от начала записи, с точностью до миллисекунды.</dd></div>
       <div class="p"><dt>Номер записи</dt><dd><code>session_id</code> из ответа на старт или слово <code>current</code>: запись, к которой относится ключ.</dd></div>
     </dl>
     <h3 data-ru="Если никто не отвечает">When nothing answers</h3>
-    <p>Повторяйте запрос на тот же порт около 10 секунд. Если ответа нет, запись закончилась или пользователь отключил доступ: скажите ему об этом и предложите открыть Pichi. Только сигналы <a href="#keepalive">keep-alive</a> подавайте и дальше.</p>
+    <p>Повторяйте запрос на тот же порт около 10 секунд. Если ответа нет, скажите об этом пользователю и предложите закончить запись и <a href="#finish">дочитать её</a>: ссылка стопа откроет Pichi, даже если его закрыли. Только сигналы <a href="#keepalive">keep-alive</a> подавайте и дальше.</p>
     <p>Другие порты не перебирайте. Там может слушать чужое приложение, и вместе с запросом оно получит ключ записи.</p>
     <p class="note">Веб-страница и код внутри <code>WKWebView</code> к серверу не подключатся: запросы с заголовком <code>Origin</code> получают 403. Читайте API из нативного кода и передавайте текст в веб-слой сами.</p>
   </div>
@@ -387,12 +413,12 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
       <div class="p"><dt><code>state</code><span>с номером</span></dt><dd>Состояние записи: <code>seq</code>, <code>session_id</code>, <code>state</code>, <code>degraded</code>. <code>degraded: true</code> значит, что запись идёт с неполадкой, о которой Pichi предупреждает на своём экране, или стоит на паузе из-за звонка или Siri и потом продолжится сама.</dd></div>
       <div class="p"><dt><code>partial</code><span>без номера</span></dt><dd>Черновик текущей фразы: <code>id</code>, <code>rev</code>, <code>text</code>. Пустой <code>text</code>: черновик закончился.</dd></div>
       <div class="p"><dt><code>utterance</code><span>с номером</span></dt><dd>Готовая фраза: <code>seq</code>, <code>id</code>, <code>text</code>, <code>start</code>, <code>end</code>. Тот же <code>id</code> снова: фраза исправлена.</dd></div>
-      <div class="p"><dt><code>stopped</code><span>с номером</span></dt><dd>Запись закончилась: <code>seq</code>, <code>session_id</code>, <code>state</code>, <code>duration_s</code>. Последнее событие, после него поток закрывается.</dd></div>
+      <div class="p"><dt><code>stopped</code><span>с номером</span></dt><dd>Запись и её текст закончены: <code>seq</code>, <code>session_id</code>, <code>state</code>, <code>duration_s</code>, <code>complete</code>. <code>state</code> говорит, как закончилась запись, <code>complete</code>, дошёл ли текст: с <code>true</code> у вас тот же текст, что сохранён в Pichi. Последнее событие, после него поток закрывается.</dd></div>
       <div class="p"><dt><code>ping</code><span>без номера</span></dt><dd>Каждые 15 секунд, если других событий нет.</dd></div>
     </dl>
     <h3 data-ru="Если поток прервался">Reconnecting</h3>
     <p>Подключитесь снова через 2 секунды с <code>Last-Event-ID</code>. Черновики не нумеруются: после подключения Pichi сразу присылает текущий, а если он уже закончился, пустой. Поток закрывается и тогда, когда пользователь отключил любое из подключённых приложений или сменил профиль Pichi.</p>
-    <p>Прекратите повторы после события <code>stopped</code>, ответа 401 или 404, а также если соединения нет несколько раз подряд: сервер уже выключен. В фоне iOS приостанавливает ваше приложение. Когда оно вернётся на экран, подключитесь снова.</p>
+    <p>Прекратите повторы после события <code>stopped</code>, ответа 401 или 404, а также если соединения нет несколько раз подряд: сервер уже выключен. Если <code>stopped</code> так и не пришло, <a href="#finish">дочитайте запись</a> ссылкой стопа. В фоне iOS приостанавливает ваше приложение. Когда оно вернётся на экран, подключитесь снова.</p>
   </div>
   <div class="side"><figure class="cb" data-cb="events"></figure><figure class="cb" data-cb="eventsAnswer"></figure></div>
 </section>
@@ -411,6 +437,7 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
     <h3 data-ru="Ответ">Response</h3>
     <dl class="ps">
       <div class="p"><dt><code>next_after</code><span>число</span></dt><dd>Передайте его в <code>after</code> следующего запроса.</dd></div>
+      <div class="p"><dt><code>complete</code><span>да или нет</span></dt><dd><code>true</code>, когда текст окончательный и совпадает с записью в Pichi. Пока запись идёт или дописывается, <code>false</code>.</dd></div>
       <div class="p"><dt><code>state</code><span>строка</span></dt><dd><code>starting</code>, <code>recording</code>, <code>stopping</code>, затем <code>stopped</code>, <code>interrupted</code> или <code>failed</code>.</dd></div>
       <div class="p"><dt><code>degraded</code><span>да или нет</span></dt><dd>Запись идёт с неполадкой, о которой Pichi предупреждает на своём экране. Во время звонка или Siri тоже <code>true</code>: запись стоит на паузе и потом продолжается сама.</dd></div>
       <div class="p"><dt><code>utterances</code><span>массив</span></dt><dd>Готовые фразы по времени: <code>seq</code>, <code>id</code>, <code>text</code>, <code>start</code>, <code>end</code>.</dd></div>
@@ -447,7 +474,7 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
   <div>
     <h2 data-ru="Подтвердить получение">Confirm receipt</h2>
     <div class="path"><span class="m po">POST</span>/v1/sessions/{id}/received</div>
-    <p>Последний запрос записи: ваше приложение получило весь текст. Ключ этой записи сразу перестаёт работать, а её текст исчезает из памяти сервера. Сама запись остаётся в Pichi.</p>
+    <p>Последний запрос записи: ваше приложение получило весь текст. Ключ этой записи сразу перестаёт работать, её текст исчезает из памяти сервера, и повторная ссылка стопа его тоже не вернёт. Сама запись остаётся в Pichi.</p>
     <h3 data-ru="Параметры">Parameters</h3>
     <dl class="ps">
       <div class="p"><dt><code>id</code><span>в пути · <em>обязательный</em></span></dt><dd><code>session_id</code> или <code>current</code>.</dd></div>
@@ -458,7 +485,7 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
       <div class="p"><dt><code>session_id</code><span>UUID</span></dt><dd>Номер записи.</dd></div>
       <div class="p"><dt><code>state</code><span>строка</span></dt><dd><code>stopped</code>, <code>interrupted</code> или <code>failed</code>.</dd></div>
     </dl>
-    <p>409 <code>not_all_received</code>: запись ещё не закончилась, или после вашего номера есть новый текст. Дочитайте и повторите. 401 после подтверждения значит, что оно уже принято: если ответ потерялся, повторять запрос больше не нужно.</p>
+    <p>409 <code>not_all_received</code>: запись или её текст ещё не закончены, или после вашего номера есть новый текст. Дочитайте и повторите. Подтвердить можно только текст с <code>complete: true</code>: после подтверждения ссылка стопа его уже не вернёт. 401 после подтверждения значит, что оно уже принято: если ответ потерялся, повторять запрос больше не нужно.</p>
   </div>
   <div class="side"><figure class="cb" data-cb="received"></figure><figure class="cb" data-cb="receivedAnswer"></figure></div>
 </section>
@@ -476,7 +503,8 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
         <tr><td><code>utterance</code> с пустым <code>text</code></td><td>Убрать фразу. Так Pichi забирает слова назад: например, убирает имя, когда включена защита личных данных. Прежний текст после этого не приходит ни в одном ответе.</td></tr>
       </tbody>
     </table>
-    <p>Слова, которые к концу записи остались в черновике, приходят готовой фразой перед событием <code>stopped</code>. Потом Pichi дорабатывает полный текст у себя, через API он не приходит.</p>
+    <p>Слова приходят так, как их пишут словари пользователя (Настройки, «Словарь»): название лекарства, которое модель расслышала с ошибкой, уже исправлено и в черновике, и во фразе. Последнее слово черновика может быть сказано не до конца, поэтому иногда исправляется только вместе со следующим. Запись с защитой личных данных приходит так, как услышана.</p>
+    <p>После стопа Pichi дописывает последние слова и ещё раз сверяет всю запись. Исправленные фразы приходят с тем же <code>id</code>, а перед событием <code>stopped</code> у вас тот же текст, что сохранён в Pichi. Если живой текст отставал и Pichi расшифровал запись заново, прежние фразы придут пустыми, а новые с новыми <code>id</code>.</p>
     <p>Иногда запись идёт, а живого текста нет или он перестаёт приходить, обычно вместе с <code>degraded: true</code>. Не ждите текст бесконечно и покажите это пользователю.</p>
     <h3 data-ru="Состояния записи">Recording states</h3>
     <table>
@@ -484,9 +512,9 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
       <tbody>
         <tr><td><code>starting</code></td><td>Pichi готовит запись.</td></tr>
         <tr><td><code>recording</code></td><td>Запись идёт.</td></tr>
-        <tr><td><code>stopping</code></td><td>Микрофон выключается.</td></tr>
-        <tr><td><code>stopped</code></td><td>Запись закончена.</td></tr>
-        <tr><td><code>interrupted</code></td><td>Запись прервалась: микрофон отключился и не вернулся или не удалось записать звук. Звонок и Siri запись не прерывают.</td></tr>
+        <tr><td><code>stopping</code></td><td>Микрофон выключается или уже выключен, Pichi дописывает последние слова.</td></tr>
+        <tr><td><code>stopped</code></td><td>Запись остановили. Закончен и её текст.</td></tr>
+        <tr><td><code>interrupted</code></td><td>Запись оборвалась сама: микрофон отключился и не вернулся, не удалось записать звук или iOS закрыла Pichi во время записи. Обычно Pichi дописывает сказанное из сохранённого звука, тогда <code>complete</code> тоже <code>true</code>. Звонок и Siri запись не обрывают.</td></tr>
         <tr><td><code>failed</code></td><td>Запись не удалось начать.</td></tr>
       </tbody>
     </table>
@@ -503,13 +531,15 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
       <tbody>
         <tr><td>Запись идёт, на экране ваше приложение</td><td>Отвечает. Pichi продолжает запись в фоне.</td></tr>
         <tr><td>Ваше приложение закрыли, запись идёт</td><td>Отвечает. После перезапуска продолжайте с сохранёнными портом и ключом или повторите ссылку старта. Если включён <a href="#keepalive">keep-alive</a> и вы не вернулись за заданный срок, Pichi сам закончит запись.</td></tr>
-        <tr><td>Запись закончилась</td><td>Отвечает ещё 5 секунд, чтобы вы дочитали последние фразы и <a href="#received">подтвердили получение</a>. После подтверждения ключ не работает сразу, без него вместе с сервером. Потом сервер выключается, и соединения нет. Если к этому времени идёт новая запись, прежний ключ получит 401.</td></tr>
+        <tr><td>Запись остановили</td><td>Отвечает, пока Pichi дописывает текст, и ещё 15 секунд после события <code>stopped</code>, чтобы вы дочитали и <a href="#received">подтвердили получение</a>. После подтверждения ключ не работает сразу. Потом сервер выключается, и соединения нет. Если к этому времени идёт новая запись, прежний ключ получит 401.</td></tr>
+        <tr><td>Pichi не успел дописать текст за время, которое дала iOS</td><td>Соединение закрывается без <code>stopped</code>. <a href="#finish">Ссылка стопа</a> с номером записи включит сервер, и Pichi продолжит.</td></tr>
+        <tr><td>Конец записи вы не дочитали</td><td>Откройте <a href="#finish">ссылку стопа</a> с её номером ещё раз: сервер включится и отдаст запись целиком.</td></tr>
         <tr><td>Pichi открыт, записи нет</td><td>Соединения нет.</td></tr>
         <tr><td>Pichi закрыт</td><td>Соединения нет. Ссылка старта запустит Pichi, и сервер включится вместе с записью.</td></tr>
         <tr><td>Запись начал сам пользователь или другое приложение</td><td>401: ключа к такой записи у вас нет.</td></tr>
         <tr><td>Пользователь отключил ваше приложение</td><td>401. Если других подключённых приложений нет, сервер выключается и соединения не будет. Так же после удаления и новой установки Pichi: доступ нужно разрешить заново.</td></tr>
         <tr><td>В Pichi включён ограниченный режим</td><td>Соединения нет. В этом режиме расшифровки открываются только с паролем администратора, поэтому другим приложениям они тоже недоступны. Запись, начатая в этом режиме, остаётся закрытой, даже если его выключили до её конца.</td></tr>
-        <tr><td>Прошлые записи</td><td>Через этот API недоступны, их хранит сам Pichi.</td></tr>
+        <tr><td>Прошлые записи</td><td>Ваше приложение может <a href="#finish">дочитать</a> только свои последние 50, пока не подтвердило, что получило весь текст. Остальные хранит сам Pichi.</td></tr>
       </tbody>
     </table>
     <p class="note">Первый текст приходит через 2-3 секунды после начала записи: Pichi загружает модель распознавания, а запись в это время уже идёт. Дальше слово появляется в черновике в среднем через 1,4 секунды после того, как его сказали, а 90% слов - в пределах 2 секунд. Это замер на iPad Pro 2017 года.</p>
@@ -523,7 +553,7 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
     <table>
       <thead><tr><th>reason</th><th>Что случилось и что делать</th></tr></thead>
       <tbody>
-        <tr><td><code>busy</code></td><td>Идёт другая запись, или Pichi ещё сохраняет прошлую. Повторите через пару секунд.</td></tr>
+        <tr><td><code>busy</code></td><td>Идёт другая запись, или Pichi всё ещё сохраняет прошлую. Повторите через пару секунд.</td></tr>
         <tr><td><code>unauthorized</code></td><td>Только для стопа: токен неверный, отключён или выдан для другой схемы.</td></tr>
         <tr><td><code>not_recording</code></td><td>Только для стопа: сейчас ничего не записывается, или <code>session_id</code> не от этой записи.</td></tr>
         <tr><td><code>microphone_denied</code></td><td>У Pichi нет доступа к микрофону. Его включают в Настройках iOS.</td></tr>
@@ -542,7 +572,7 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
     <table>
       <thead><tr><th>Код</th><th>Что случилось</th></tr></thead>
       <tbody>
-        <tr><td>Нет соединения</td><td>Запись не идёт, и с конца прошлой прошло больше 5 секунд, в Pichi не осталось подключённых приложений или включён ограниченный режим.</td></tr>
+        <tr><td>Нет соединения</td><td>Запись не идёт, и с события <code>stopped</code> прошлой прошло больше 15 секунд, в Pichi не осталось подключённых приложений или включён ограниченный режим.</td></tr>
         <tr><td>401 <code>unauthorized</code></td><td>Нет ключа записи, он неверный или больше не действует: получение подтверждено, запись забыта или пользователь отключил доступ. Постоянный <code>token</code> здесь тоже даёт 401.</td></tr>
         <tr><td>404 <code>not_found</code></td><td>Номер не от той записи, к которой относится ключ. На сигнал keep-alive так отвечает и запись, которая уже закончилась.</td></tr>
         <tr><td>405 <code>method_not_allowed</code></td><td>Неверный метод: сигнал keep-alive и подтверждение отправляют через <code>POST</code>, всё остальное читают через <code>GET</code>.</td></tr>
@@ -597,8 +627,9 @@ a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-
       <li>Фраза с известным <code>id</code> заменяет старую, с пустым текстом исчезает.</li>
       <li>После обрыва и после возвращения из фона поток продолжается с <code>Last-Event-ID</code>. Если Pichi молчит около 10 секунд, пользователь об этом знает.</li>
       <li>Если живого текста нет, пользователь видит, что запись всё равно идёт.</li>
+      <li>После стопа приложение читает до события <code>stopped</code> и показывает, что последние слова ещё приходят. Если конец не дошёл или <code>complete</code> не <code>true</code>, оно говорит об этом и предлагает <a href="#finish">дочитать</a>.</li>
       <li>Пока нужны подсказки, ваше приложение не даёт экрану погаснуть: на заблокированном устройстве iOS приостанавливает его, а запись в Pichi продолжается.</li>
-      <li>Если приложение остаётся в фоне дольше 10 секунд, оно закрывает поток событий, а вернувшись, открывает его снова с <code>Last-Event-ID</code>: пока запись идёт, пропущенные фразы придут. Если она закончилась больше 5 секунд назад, они есть только в Pichi, и об этом стоит сказать пользователю. Пока поток открыт, Pichi считает, что текст читают, и распознаёт речь в полную силу. Переход по ссылке в Pichi занимает 1-2 секунды, ради него поток закрывать не нужно.</li>
+      <li>Если приложение остаётся в фоне дольше 10 секунд, оно закрывает поток событий, а вернувшись, открывает его снова с <code>Last-Event-ID</code>: пока запись идёт, пропущенные фразы придут. Если она уже закончилась и сервер не отвечает, предложите <a href="#finish">дочитать её</a> ссылкой стопа. Пока поток открыт, Pichi считает, что текст читают, и распознаёт речь в полную силу. Переход по ссылке в Pichi занимает 1-2 секунды, ради него поток закрывать не нужно.</li>
       <li>Если вы включаете <a href="#keepalive">keep-alive</a>: приложение проверяет <code>keepalive_s</code> в ответе, подаёт сигнал несколько раз за срок и сразу после возвращения на экран, не прекращает, пока Pichi не отвечает, и заканчивает вместе с записью.</li>
       <li>Когда пользователь отключил доступ, приложение забывает токен и предлагает начать запись снова.</li>
     </ul>
@@ -627,8 +658,8 @@ info:
     для записей, начатых с параметром `keepalive_s`, и `POST /v1/sessions/{id}/received`,
     когда весь текст получен. После него ключ записи больше не работает.
 
-    Сервер отвечает только на 127.0.0.1, пока идёт запись и ещё 5 секунд после неё.
-    В остальное время соединения нет.
+    Сервер отвечает только на 127.0.0.1: пока идёт запись, пока Pichi после неё дописывает
+    последние слова и ещё 15 секунд после события stopped. В остальное время соединения нет.
     Запросы с заголовком Origin (веб-страницы, WKWebView) получают 403.
 servers:
   - url: http://127.0.0.1:{port}
@@ -699,6 +730,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Transcript" }
               example:
+                complete: false
                 degraded: false
                 duration_s: 12.4
                 external_id: V-1042
@@ -801,7 +833,8 @@ paths:
       summary: Confirm receipt
       description: |
         Последний запрос записи: ваше приложение получило весь текст.
-        Ключ записи сразу перестаёт работать, а её текст исчезает из памяти сервера. Сама запись остаётся в Pichi.
+        Ключ записи сразу перестаёт работать, её текст исчезает из памяти сервера, и повторная ссылка стопа его
+        тоже не вернёт. Поэтому подтвердить можно только текст с `complete: true`. Сама запись остаётся в Pichi.
         Тело не нужно.
       parameters:
         - { $ref: "#/components/parameters/SessionID" }
@@ -878,11 +911,11 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example: { code: keepalive_off, error: This app did not start the recording with keepalive_s. }
     NotAllReceived:
-      description: "Запись ещё не закончилась, или после указанного номера есть новый текст"
+      description: "Запись или её текст ещё не закончены, или после указанного номера есть новый текст"
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
-          example: { code: not_all_received, error: "The recording goes on, or `after` is not its last number." }
+          example: { code: not_all_received, error: "The text is not complete yet, or `after` is not its last number." }
     RequestTooLarge:
       description: Запрос больше 16 КБ
       content:
@@ -918,7 +951,7 @@ components:
         build: { type: string, description: Сборка Pichi Voice }
     Transcript:
       type: object
-      required: [degraded, duration_s, external_id, next_after, partial, session_id, state, utterances]
+      required: [complete, degraded, duration_s, external_id, next_after, partial, session_id, state, utterances]
       properties:
         session_id: { type: string, format: uuid }
         external_id:
@@ -926,6 +959,7 @@ components:
           maxLength: 200
           description: Ваш идентификатор из ссылки старта. null, если вы его не передали
         state: { $ref: "#/components/schemas/State" }
+        complete: { type: boolean, description: "Текст окончательный и совпадает с записью, сохранённой в Pichi" }
         degraded: { type: boolean, description: "Запись идёт с неполадкой, о которой Pichi предупреждает на своём экране, или стоит на паузе из-за звонка или Siri" }
         duration_s: { type: number, description: Длина записи на этот момент в секундах }
         next_after: { type: integer, description: Передайте в after следующего запроса }
@@ -964,12 +998,13 @@ components:
         degraded: { type: boolean, description: "Запись идёт с неполадкой, о которой Pichi предупреждает на своём экране, или стоит на паузе из-за звонка или Siri" }
     StoppedEvent:
       type: object
-      required: [seq, session_id, state, duration_s]
+      required: [seq, session_id, state, duration_s, complete]
       properties:
         seq: { type: integer }
         session_id: { type: string, format: uuid }
-        state: { type: string, enum: [stopped, interrupted, failed] }
+        state: { type: string, enum: [stopped, interrupted, failed], description: "Как закончилась запись: остановили, оборвалась сама или не началась" }
         duration_s: { type: number, description: Длина записи в секундах }
+        complete: { type: boolean, description: "Текст окончательный и совпадает с записью, сохранённой в Pichi. Если false, откройте ссылку стопа с session_id ещё раз" }
     KeepAlive:
       type: object
       required: [keepalive_s, session_id, state]
@@ -1025,7 +1060,7 @@ const js = (s) => "'" + String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + 
 const json = (o) => JSON.stringify(o, null, 2);
 const ext = () => v.external_id || null;
 const keep = () => Number(v.keepalive_s) || null;
-const early = { code: 'not_all_received', error: 'The recording goes on, or `after` is not its last number.' };
+const early = { code: 'not_all_received', error: 'The text is not complete yet, or `after` is not its last number.' };
 const KEY = 'q7V2mZ0cX9bN4sK1tR8yW5uE3iO6pA_dF-gH2jL0kM4';
 const off = { code: 'keepalive_off', error: 'This app did not start the recording with keepalive_s.' };
 const gone = { code: 'not_found', error: 'Not found.' };
@@ -1066,10 +1101,11 @@ const blocks = {
 /// Начать, читать и закончить. Это упрощённый образец:
 /// в нём нет переподключения и разбора кодов HTTP.
 @MainActor final class PichiClient: ObservableObject {
-  @Published var phrases: [Phrase] = []
-  @Published var draft = ""
+  @Published private(set) var phrases: [Phrase] = []
+  @Published private(set) var draft = ""
+  @Published private(set) var complete = false   // текст дошёл до конца
   @Published var problem: String?
-  private var token = Keychain.load("pichi")   // ваша обёртка
+  private var token = Keychain.load("pichi")     // ваша обёртка
   private var session: String?
   private var reading: Task<Void, Never>?
 
@@ -1077,7 +1113,7 @@ const blocks = {
     let id: String, text: String, start: Double
   }
   struct Draft: Decodable { let text: String }
-  struct Last: Decodable { let seq: Int }
+  struct End: Decodable { let complete: Bool, seq: Int }
 
   /// Номера ссылок без ответа. Переживают перезапуск приложения, и их может быть несколько:
   /// после двух нажатий «Начать» токен придёт только в одном из ответов.
@@ -1092,6 +1128,7 @@ const blocks = {
                    "external_id": ${sw(v.external_id)}])
   }
 
+  /// Если конец текста не дошёл, вызовите ещё раз: Pichi отдаст запись снова.
   func stop() { open("stop", ["session_id": session]) }
 
   private func open(_ command: String, _ values: [String: String?]) {
@@ -1114,13 +1151,20 @@ const blocks = {
     switch answer("status") {
     case "denied": problem = "Пользователь не разрешил запись"
     case "error": problem = answer("reason")
-    case "recording":
+    case "recording", "stopping", "stopped":
+      // После стопа читаем запись заново и до самого конца: последние слова ещё идут.
       guard let port = answer("port"), let id = answer("session_id"), let key = answer("session_token") else { return }
       if id != session { phrases = []; draft = "" }
-      (session, problem) = (id, nil)
+      (session, problem, complete) = (id, nil, false)
+      let stopped = answer("status") != "recording"
       reading?.cancel()
-      reading = Task { try? await read(port: port, id: id, key: key) }
-    default: break   // stopped, stopping
+      reading = Task {
+        try? await read(port: port, id: id, key: key)
+        if stopped, !complete, !Task.isCancelled {
+          problem = "Конец текста не дошёл. Остановите ещё раз, чтобы дочитать"
+        }
+      }
+    default: break
     }
   }
 
@@ -1128,6 +1172,8 @@ const blocks = {
     let session = "http://127.0.0.1:\\(port)/v1/sessions/\\(id)"
     var request = URLRequest(url: URL(string: session + "/events")!)
     request.setValue("Bearer \\(key)", forHTTPHeaderField: "Authorization")
+    let shown = phrases.map(\\.text).joined().count   // знаков на экране до этого чтения
+    var text: [String: Phrase] = [:]   // поток начинается с начала записи
     var event = ""
     for try await line in try await URLSession.shared.bytes(for: request).0.lines {
       if line.hasPrefix("event: ") { event = String(line.dropFirst(7)) }
@@ -1137,16 +1183,20 @@ const blocks = {
         draft = try JSONDecoder().decode(Draft.self, from: data).text
       } else if event == "utterance" {
         let phrase = try JSONDecoder().decode(Phrase.self, from: data)
-        phrases.removeAll { $0.id == phrase.id }
-        if !phrase.text.isEmpty { phrases.append(phrase) }
-        phrases.sort { $0.start < $1.start }
+        text[phrase.id] = phrase.text.isEmpty ? nil : phrase
       } else if event == "stopped" {
-        // Весь текст получен: ключ этой записи больше не нужен
-        let last = try JSONDecoder().decode(Last.self, from: data).seq
-        request.url = URL(string: session + "/received?after=\\(last)")!
-        request.httpMethod = "POST"
-        _ = try await URLSession.shared.data(for: request)
+        let end = try JSONDecoder().decode(End.self, from: data)
+        complete = end.complete
+        if complete {
+          // Весь текст получен: ключ этой записи больше не нужен
+          request.url = URL(string: session + "/received?after=\\(end.seq)")!
+          request.httpMethod = "POST"
+          _ = try? await URLSession.shared.data(for: request)
+        }
       }
+      // При повторном чтении текст на экране не становится короче, пока не дойдёт до конца
+      let now = text.values.sorted { $0.start < $1.start }
+      if complete || now.map(\\.text).joined().count >= shown { phrases = now }
     }
   }
 }`]],
@@ -1181,7 +1231,8 @@ function handle(url) {
   }
   if (!takeRid(answer.rid)) return; // не ответ на вашу ссылку: такого номера среди сохранённых нет
   if (answer.token) saveToken(answer.token); // в Keychain
-  if (answer.status === 'recording') follow(answer.port, answer.session_id, answer.session_token);
+  // После стопа читаем запись заново и до самого конца: последние слова ещё идут
+  if (answer.port) follow(answer.port, answer.session_id, answer.session_token);
   if (answer.status === 'denied') show('Пользователь не разрешил запись');
   if (answer.status === 'error') show(answer.reason);
 }
@@ -1192,7 +1243,87 @@ Linking.addEventListener('url', ({ url }) => handle(url));`]],
     ['Ссылка', 'url', 'pichivoice://v1/session/stop\n' + pairs([['return_url', v.return_url], ['token', '<token>'], ['session_id', SID]])],
     ['Swift', 'swift', swiftLink('stop', [['return_url', swRid()], ['token', 'token'], ['session_id', 'sessionID']])],
     ['React Native', 'js', rnLink('stop', [['return_url', jsRid()], ['token', 'token'], ['session_id', 'sessionId']])]],
-  stopAnswer: () => [['Готово', 'url', callback([['status', 'stopped'], ['session_id', SID]])], ['Ошибка', 'url', callback([['status', 'error'], ['reason', 'not_recording']])]],
+  stopAnswer: () => [['Готово', 'url', callback([['status', 'stopping'], ['session_id', SID], ['port', PORT], ['session_token', KEY]])], ['Ошибка', 'url', callback([['status', 'error'], ['reason', 'not_recording']])]],
+  finish: () => [['Swift', 'swift', `struct Phrase: Decodable { let id: String, text: String, start: Double }
+struct Draft: Decodable { let text: String }
+struct Page: Decodable {
+  let state: String, complete: Bool, next_after: Int
+  let utterances: [Phrase], partial: Draft?
+}
+
+/// Вызовите после ответа на стоп, port и key (session_token) из этого
+/// ответа. shown: сколько знаков этой записи уже на экране. Читает её
+/// с начала. Вернёт true, если текст дошёл до конца.
+@MainActor func readToEnd(port: String, id: String, key: String, shown: Int) async -> Bool {
+  // iOS даёт дочитать, даже если пользователь ушёл из приложения. Когда
+  // она просит закончить, задачу надо закрыть сразу, иначе iOS закроет вас
+  var time = UIBackgroundTaskIdentifier.invalid
+  func giveBack() {
+    if time != .invalid { UIApplication.shared.endBackgroundTask(time) }
+    time = .invalid
+  }
+  time = UIApplication.shared.beginBackgroundTask { giveBack() }
+  defer { giveBack() }
+  var phrases: [String: Phrase] = [:], after = 0, misses = 0
+  while misses < 6 {
+    var request = URLRequest(url: URL(string: "http://127.0.0.1:\\(port)"
+      + "/v1/sessions/\\(id)/transcript?after=\\(after)&wait=25")!)
+    request.setValue("Bearer \\(key)", forHTTPHeaderField: "Authorization")
+    guard let (data, _) = try? await URLSession.shared.data(for: request),
+          let page = try? JSONDecoder().decode(Page.self, from: data) else {
+      misses += 1
+      try? await Task.sleep(for: .seconds(2))
+      continue
+    }
+    misses = 0
+    after = page.next_after
+    for phrase in page.utterances {           // новые, исправленные и убранные
+      phrases[phrase.id] = phrase.text.isEmpty ? nil : phrase
+    }
+    // До конца записи длинный текст на короткий не меняем
+    let text = phrases.values.sorted { $0.start < $1.start }
+    if page.complete || text.map(\\.text).joined().count >= shown { show(text) }
+    showDraft(page.partial?.text ?? "")       // слова, которые ещё дописываются
+    if ["stopped", "interrupted", "failed"].contains(page.state) {
+      // Сохраните текст, потом подтвердите: ключ сразу перестанет работать
+      if page.complete { try? await confirm(port: port, id: id, key: key, after: after) }
+      return page.complete
+    }
+  }
+  return false   // предложите дочитать: откройте ссылку стопа ещё раз
+}`], ['React Native', 'js', `// Вызовите после ответа на стоп, port и key (session_token) из этого
+// ответа. shown: сколько знаков этой записи уже на экране. Читает её
+// с начала. Вернёт true, если текст дошёл до конца.
+async function readToEnd(port, id, key, shown) {
+  const base = \`http://127.0.0.1:\${port}/v1/sessions/\${id}\`;
+  const headers = { Authorization: \`Bearer \${key}\` };
+  const phrases = new Map();
+  for (let after = 0, misses = 0; misses < 6;) {
+    const res = await fetch(\`\${base}/transcript?after=\${after}&wait=25\`, { headers }).catch(() => null);
+    if (!res || !res.ok) {
+      misses += 1;
+      await new Promise((done) => setTimeout(done, 2000));
+      continue;
+    }
+    misses = 0;
+    const page = await res.json();
+    after = page.next_after;
+    for (const phrase of page.utterances) { // новые, исправленные и убранные
+      if (phrase.text) phrases.set(phrase.id, phrase);
+      else phrases.delete(phrase.id);
+    }
+    // До конца записи длинный текст на короткий не меняем
+    const text = [...phrases.values()].sort((a, b) => a.start - b.start);
+    if (page.complete || text.map((phrase) => phrase.text).join('').length >= shown) show(text);
+    showDraft(page.partial?.text ?? ''); // слова, которые ещё дописываются
+    if (['stopped', 'interrupted', 'failed'].includes(page.state)) {
+      // Сохраните текст, потом подтвердите: ключ сразу перестанет работать
+      if (page.complete) await fetch(\`\${base}/received?after=\${after}\`, { method: 'POST', headers }).catch(() => null);
+      return page.complete;
+    }
+  }
+  return false; // предложите дочитать: откройте ссылку стопа ещё раз
+}`]],
   keepalive: () => [['cURL', 'sh', curl('/v1/sessions/current/keepalive', '-X POST')],
     ['Swift', 'swift', `/// Подаёт сигнал, пока запись нужна. Запустите после старта, отмените
 /// перед стопом. После возвращения на экран отмените прежнюю задачу
@@ -1265,7 +1396,7 @@ for try await line in bytes.lines {
   eventsAnswer: () => [['Поток', 'sse', [['state', 2, { degraded: false, seq: 2, session_id: SID, state: 'recording' }], ['partial', 0, { id: P1, rev: 1, text: 'Сколько это' }],
       ['partial', 0, { id: P1, rev: 2, text: 'Сколько это стоит и есть ли' }], ['utterance', 3, phrase(3, U1, 'Сколько это стоит и есть ли скидка?', 2.5, 4.9)],
       ['partial', 0, { id: P1, rev: 3, text: '' }], ['state', 4, { degraded: false, seq: 4, session_id: SID, state: 'stopping' }],
-      ['state', 5, { degraded: false, seq: 5, session_id: SID, state: 'stopped' }], ['stopped', 6, { duration_s: 41.2, seq: 6, session_id: SID, state: 'stopped' }]]
+      ['state', 5, { degraded: false, seq: 5, session_id: SID, state: 'stopped' }], ['stopped', 6, { complete: true, duration_s: 41.2, seq: 6, session_id: SID, state: 'stopped' }]]
       .map(([name, id, data]) => (id ? 'id: ' + id + '\n' : '') + 'event: ' + name + '\ndata: ' + JSON.stringify(data)).join('\n\n')], ['401', 'json', unauthorized()]],
   transcript: () => [['cURL', 'sh', curl('/v1/sessions/current/transcript?after=0&wait=25')],
     ['Swift', 'swift', `struct Phrase: Decodable { let id: String, text: String }
@@ -1318,7 +1449,7 @@ for (;;) {
     break;
   }
 }`]],
-  transcriptAnswer: () => [['200', 'json', json({ degraded: false, duration_s: 12.4, external_id: ext(), next_after: 4, partial: { id: P1, rev: 2, text: 'Расскажите, как' }, session_id: SID, state: 'recording',
+  transcriptAnswer: () => [['200', 'json', json({ complete: false, degraded: false, duration_s: 12.4, external_id: ext(), next_after: 4, partial: { id: P1, rev: 2, text: 'Расскажите, как' }, session_id: SID, state: 'recording',
     utterances: [phrase(3, U1, 'Сколько это стоит и есть ли скидка?', 2.5, 4.9), phrase(4, U2, 'Да, при заказе от десяти штук.', 6.1, 8.3)] })],
     ['401', 'json', unauthorized()], ['404', 'json', json(gone)]],
   status: () => [['cURL', 'sh', curl('/v1/status')], ['Swift', 'swift', `struct Status: Decodable {
@@ -1333,7 +1464,7 @@ let status = try JSONDecoder().decode(Status.self, from: data)`],
 });
 const { recording, active_session_id, external_id } = await res.json();`]],
   statusAnswer: () => [['Идёт запись', 'json', json({ active_session_id: SID, api: 1, build: '39', external_id: ext(), keepalive_s: keep(), platform: 'ios', port: PORT, recording: true, version: '1.0' })],
-    ['Запись закончилась', 'json', json({ active_session_id: null, api: 1, build: '39', external_id: null, keepalive_s: null, platform: 'ios', port: PORT, recording: false, version: '1.0' })]],
+    ['Текст закончен', 'json', json({ active_session_id: null, api: 1, build: '39', external_id: null, keepalive_s: null, platform: 'ios', port: PORT, recording: false, version: '1.0' })]],
   received: () => [['cURL', 'sh', curl('/v1/sessions/current/received?after=6', '-X POST')],
     ['Swift', 'swift', `/// after: seq события stopped или next_after последнего ответа
 func confirm(port: String, id: String, key: String, after: Int) async throws {
@@ -1424,15 +1555,15 @@ function refresh() {
   readValues();
   figures.forEach(drawBlock);
   $('s-ok').textContent = (v.return_url || 'myapp://pichi').split('?')[0] + '?status=recording';
-  $('s-end').textContent = (v.return_url || 'myapp://pichi').split('?')[0] + '?status=stopped';
+  $('s-end').textContent = (v.return_url || 'myapp://pichi').split('?')[0] + '?status=stopping';
   document.querySelectorAll('.q-title').forEach((e) => { e.textContent = 'Разрешить приложению «' + v.scheme + '» записывать и читать расшифровку?'; });
-  document.querySelectorAll('.q-text').forEach((e) => { e.textContent = 'Приложение, которое открывает ссылки ' + v.scheme + '://, сможет начинать и останавливать запись и читать расшифровку текущей записи. Отключить его можно в настройках Pichi Voice, в разделе «Подключённые приложения».'; });
+  document.querySelectorAll('.q-text').forEach((e) => { e.textContent = 'Приложение, которое открывает ссылки ' + v.scheme + '://, сможет начинать и останавливать запись и читать расшифровку записи, которую начало само, пока не получит её целиком. Отключить его можно в настройках Pichi Voice, в разделе «Подключённые приложения».'; });
 }
 $('vals').addEventListener('input', refresh);
 refresh();
 
 // Песочница: те же ответы и порядок событий, что у сервера в Pichi.
-const sim = { grants: {}, log: null, timers: [], count: 0 };
+const sim = { grants: {}, log: null, last: null, timers: [], count: 0 };
 const script = [['Добрый день, давайте начнём.', 0.4], ['Сколько это стоит и есть ли скидка?', 1.4], ['Да, скидка есть при заказе от десяти штук.', 1.2], ['Хорошо, пришлите условия на почту.', 1.3]];
 const uuid = () => (self.crypto?.randomUUID?.() ?? '00000000-0000-4000-8000-000000000000'.replace(/0/g, () => Math.floor(Math.random() * 16).toString(16))).toUpperCase();
 const secret = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
@@ -1471,8 +1602,11 @@ function draw() {
   const log = sim.log, live = !!log && !log.ended, scheme = v.scheme, served = Object.keys(sim.grants).length > 0;
   $('dot').className = 'dot' + (live ? ' rec' : '');
   $('sim-state').textContent = !log ? 'Pichi не записывает, сервер выключен'
-    : (live ? 'Запись идёт, ' : 'Запись закончена, ') + (!served ? 'но сервер выключен: подключённых приложений нет' : live ? 'сервер отвечает на порту ' + PORT : 'сервер отвечает ещё 5 секунд');
-  $('sim-stop').disabled = $('sim-hand').disabled = !live;
+    : (live ? 'Запись идёт, ' : log.complete ? 'Запись закончена, ' : 'Pichi дописывает последние слова, ')
+      + (!served ? 'но сервер выключен: подключённых приложений нет' : log.complete ? 'сервер отвечает ещё 15 секунд' : 'сервер отвечает на порту ' + PORT);
+  $('sim-start').disabled = !$('sim-ask').hidden || (!!log && !live && !log.complete);
+  $('sim-stop').disabled = !(log || sim.last);
+  $('sim-hand').disabled = !live;
   $('sim-revoke').disabled = !sim.grants[scheme];
 }
 function setState(state) { sim.log.state = state; frame('state', { degraded: false, session_id: sim.log.id, state }, true); }
@@ -1531,7 +1665,7 @@ $('sim-start').onclick = () => {
     count();
     return answer([['status', 'recording'], ['session_id', sim.log.id], ['port', PORT], ['session_token', sim.log.key.slice(0, 6) + '…'], ...kept()]);
   }
-  clearTimers(); sim.log = null;
+  clearTimers(); sim.log = sim.last = null;
   if (token) return record();
   $('sim-ask').hidden = false; $('log').hidden = true; $('sim-start').disabled = true;
   if (innerWidth <= 1180) $('sim-ask').scrollIntoView({ block: 'center' });
@@ -1546,31 +1680,61 @@ $('sim-yes').onclick = () => {
   record(sim.grants[v.scheme]);
 };
 $('sim-stop').onclick = () => {
-  const token = sim.grants[v.scheme];
-  put('o', 'Ваше приложение открывает ссылку', 'pichivoice://v1/session/stop' + shown([['return_url', v.return_url], ['token', token ? token.slice(0, 6) + '…' : ''], ['session_id', sim.log.id]]));
+  const token = sim.grants[v.scheme], log = sim.log || sim.last;
+  put('o', 'Ваше приложение открывает ссылку', 'pichivoice://v1/session/stop' + shown([['return_url', v.return_url], ['token', token ? token.slice(0, 6) + '…' : ''], ['session_id', log.id]]));
   if (!token) return answer([['status', 'error'], ['reason', 'unauthorized']]);
-  finish(true);
+  if (!log.ended) return finish(true);
+  if (log.owner !== v.scheme) return answer([['status', 'error'], ['reason', 'not_recording']]);
+  // Запись уже закончена: Pichi даёт прочитать её ещё раз.
+  const reread = !sim.log;
+  if (!log.received) { sim.log = log; sim.last = null; }
+  if (log.received) return answer([['status', 'stopped'], ['session_id', log.id]]);
+  if (reread) log.key = secret();
+  answer([['status', log.complete ? 'stopped' : 'stopping'], ['session_id', log.id], ['port', PORT], ['session_token', log.key.slice(0, 6) + '…']]);
+  if (!log.complete) return;
+  $('sim-after').value = 0;
+  put('t', 'Запись снова можно прочитать', 'Нажмите «GET transcript»: придёт весь текст с начала.');
+  serveAfterEnd();
 };
 $('sim-hand').onclick = () => {
   put('t', 'Пользователь закончил запись в Pichi', sim.log.streaming ? 'Обратной ссылки не будет: конец записи приходит в поток.' : '');
   finish(false);
 };
+/// После стопа микрофон молчит, а последние слова ещё приходят: сначала черновиком, потом готовой фразой.
 function finish(byLink) {
-  const log = sim.log;
+  const log = sim.log, draft = log.partial;
   clearTimers();
-  $('sim-stop').disabled = $('sim-hand').disabled = true;
+  log.ended = elapsed();
   setState('stopping');
-  later(0.4, () => {
-    const draft = log.partial;
-    log.ended = elapsed(); log.partial = null;
-    if (draft) log.utterances.push(frame('utterance', { id: draft.id, text: draft.text, start: log.from, end: log.ended }, true));
+  if (byLink) answer([['status', 'stopping'], ['session_id', log.id], ['port', PORT], ['session_token', log.key.slice(0, 6) + '…']]);
+  draw();
+  const heard = draft ? draft.text.split(' ').length : 0;
+  const words = draft ? script[log.turn - 1][0].split(' ').slice(0, heard + 3) : [];
+  for (let n = heard + 1; n <= words.length; n++) later((n - heard) * 0.5, () => {
+    log.partial = { id: draft.id, rev: n, text: words.slice(0, n).join(' ') };
+    frame('partial', log.partial, false);
+    look(log.partial.text, 'в черновике');
+  });
+  later((words.length - heard) * 0.5 + 0.8, () => {
+    const last = log.partial;
+    log.partial = null; log.complete = true;
+    if (last) {
+      log.utterances.push(frame('utterance', { id: last.id, text: last.text, start: log.from, end: log.ended }, true));
+      frame('partial', { id: last.id, rev: last.rev + 1, text: '' }, false);
+    }
     setState('stopped');
-    if (draft) frame('partial', { id: draft.id, rev: draft.rev + 1, text: '' }, false);
-    frame('stopped', { duration_s: log.ended, session_id: log.id, state: 'stopped' }, true);
+    frame('stopped', { complete: true, duration_s: log.ended, session_id: log.id, state: 'stopped' }, true);
     log.streaming = false;
-    if (byLink) answer([['status', 'stopped'], ['session_id', log.id]]);
+    serveAfterEnd();
+  });
+}
+function serveAfterEnd() {
+  clearTimers();
+  draw();
+  later(15, () => {
+    sim.last = sim.log; sim.log = null;
+    put('t', 'Прошло 15 секунд', 'Сервер выключился. ' + (sim.last.received ? 'Весь текст у вас, и через API его больше не открыть.' : 'Если вы не дочитали запись, нажмите «Stop recording» ещё раз: Pichi отдаст её целиком.'));
     draw();
-    later(5, () => { sim.log = null; put('t', 'Прошло 5 секунд', 'Сервер выключился, текст этой записи через API больше не доступен.'); draw(); });
   });
 }
 $('sim-revoke').onclick = () => {
@@ -1578,6 +1742,7 @@ $('sim-revoke').onclick = () => {
   put('t', 'Пользователь отключил ' + v.scheme, 'Поток закрыт. Следующий старт снова спросит разрешение.');
   if (sim.log) sim.log.streaming = false;
   if (sim.log?.owner === v.scheme) { sim.log.keepAlive = null; count(); }
+  sim.last = null;
   draw();
 };
 function http(path, body, method = 'GET') {
@@ -1594,12 +1759,12 @@ $('sim-get').onclick = () => {
   http('/v1/sessions/current/transcript?after=' + after, () => {
     const log = sim.log;
     $('sim-after').value = log.seq;
-    return [200, { degraded: false, duration_s: elapsed(), external_id: log.owner === v.scheme ? log.external : null, next_after: log.seq, partial: log.partial, session_id: log.id, state: log.state, utterances: log.utterances.filter((u) => u.seq > after) }];
+    return [200, { complete: !!log.complete, degraded: false, duration_s: elapsed(), external_id: log.owner === v.scheme ? log.external : null, next_after: log.seq, partial: log.partial, session_id: log.id, state: log.state, utterances: log.utterances.filter((u) => u.seq > after) }];
   });
 };
 $('sim-status').onclick = () => http('/v1/status', () => {
-  const live = !sim.log.ended, own = live && sim.log.owner === v.scheme;
-  return [200, { active_session_id: live ? sim.log.id : null, api: 1, build: '39', external_id: own ? sim.log.external : null, keepalive_s: own ? sim.log.keepAlive : null, platform: 'ios', port: PORT, recording: live, version: '1.0' }];
+  const live = !sim.log.ended, open = !sim.log.complete, own = open && sim.log.owner === v.scheme;
+  return [200, { active_session_id: open ? sim.log.id : null, api: 1, build: '39', external_id: own ? sim.log.external : null, keepalive_s: live && own ? sim.log.keepAlive : null, platform: 'ios', port: PORT, recording: live, version: '1.0' }];
 });
 $('sim-signal').onclick = () => http('/v1/sessions/current/keepalive', () => {
   const log = sim.log;
@@ -1612,7 +1777,7 @@ $('sim-received').onclick = () => {
   const after = parseInt($('sim-after').value, 10) || 0;
   http('/v1/sessions/current/received?after=' + after, () => {
     const log = sim.log;
-    if (!log.ended || after !== log.seq) return [409, early];
+    if (!log.complete || after !== log.seq) return [409, early];
     log.received = true;
     return [200, { session_id: log.id, state: log.state }];
   }, 'POST');

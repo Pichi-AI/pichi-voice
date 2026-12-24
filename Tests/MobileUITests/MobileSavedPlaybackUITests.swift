@@ -19,10 +19,10 @@ final class MobileSavedPlaybackUITests: XCTestCase {
         defer { app.terminate() }
         XCUIDevice.shared.orientation = .portrait
         for (language, appearance, recordings, play, pause, close, positionLabel) in [
-            ("en", "light", "Recordings", "Play audio chunk", "Pause audio chunk", "Close audio player",
-             "Audio chunk position"),
-            ("ru", "dark", "Записи", "Воспроизвести аудиофрагмент",
-             "Приостановить воспроизведение фрагмента", "Закрыть аудиоплеер", "Позиция в аудиофрагменте")
+            ("en", "light", "Recordings", "Play recording", "Pause playback", "Close audio player",
+             "Recording position"),
+            ("ru", "dark", "Записи", "Воспроизвести запись",
+             "Приостановить воспроизведение", "Закрыть аудиоплеер", "Позиция воспроизведения")
         ] {
             // The fixture ended on 2026-10-13. Under the default 7-day audio retention the app deletes
             // its audio at launch and hides the player, so the test keeps saved audio forever.

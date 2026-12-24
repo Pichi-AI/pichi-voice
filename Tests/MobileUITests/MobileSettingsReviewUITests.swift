@@ -63,6 +63,7 @@ final class MobileSettingsReviewUITests: XCTestCase {
                                    "-MobileSetupVersion", "1", "-MobileMeetingBehaviorVersion", "1"]
             app.launch()
             openSettings(title: settingsTitle)
+            openAbout(prefix: prefix)
             let licenses = app.buttons["settings.licenses"]
             reveal(licenses)
             XCTAssertTrue(licenses.exists && licenses.isHittable)
@@ -81,6 +82,8 @@ final class MobileSettingsReviewUITests: XCTestCase {
             capture(prefix + "-detail")
             app.navigationBars.buttons[licensesTitle].firstMatch.tap()
             XCTAssertTrue(app.descendants(matching: .any)["settings.licenses.detail"].firstMatch.waitForExistence(timeout: 5))
+            app.navigationBars.buttons[language == "ru" ? "О приложении" : "About"].firstMatch.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["settings.about.detail"].firstMatch.waitForExistence(timeout: 5))
             app.navigationBars.buttons[settingsTitle].firstMatch.tap()
             XCTAssertTrue(app.descendants(matching: .any)["settings.root"].firstMatch.waitForExistence(timeout: 5))
             app.terminate()
@@ -195,6 +198,26 @@ final class MobileSettingsReviewUITests: XCTestCase {
         for _ in 0..<3 { app.collectionViews.firstMatch.swipeDown() }
         XCTAssertFalse(identifiers.isEmpty, "Settings must list its destinations")
         return identifiers
+    }
+
+    /// The rows about the app stand on one page; Restricted mode and everyday settings stay on the root.
+    private func openAbout(prefix: String) {
+        let about = app.buttons["settings.about"]
+        reveal(about)
+        XCTAssertTrue(app.buttons["settings.kiosk"].exists)
+        for moved in ["settings.replaySetup", "settings.licenses", "settings.privacyPolicy"] { XCTAssertFalse(app.buttons[moved].exists, moved) }
+        capture(prefix + "-root")
+        about.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["settings.about.detail"].firstMatch.waitForExistence(timeout: 10))
+        let version = app.descendants(matching: .any)["about.version"].firstMatch
+        XCTAssertTrue(version.waitForExistence(timeout: 5))
+        XCTAssertNotNil(version.label.range(of: "[0-9.]+ \\([0-9]+\\)", options: .regularExpression), version.label)
+        let copy = app.buttons["about.copy"], title = copy.label
+        settle(); capture(prefix + "-about")
+        copy.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'about.copy' AND label != %@", title)).firstMatch.waitForExistence(timeout: 2),
+                      "Copying is confirmed")
+        for row in ["settings.replaySetup", "settings.privacyPolicy"] { XCTAssertTrue(app.descendants(matching: .any)[row].firstMatch.exists, row) }
     }
 
     private func openSettings(title: String) { openSection("settings", title: title) }

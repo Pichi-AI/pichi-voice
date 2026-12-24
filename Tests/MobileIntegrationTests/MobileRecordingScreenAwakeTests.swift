@@ -253,11 +253,9 @@ final class MobileRecordingScreenAwakeTests: XCTestCase {
 
         // A profile switch conceals the session; the root hides its transcript on its next update.
         PrivateProfileStorage.conceal(generation: UUID())
-        try await fixture.processing.publish("Synthetic concealed caption")
-        try await waitUntil { !timer.disabled }
+        try await keepPublishing("Synthetic concealed caption", through: fixture) { !timer.disabled }
         PrivateProfileStorage.select(guest)
-        try await fixture.processing.publish("Synthetic caption after concealment")
-        try await waitUntil { timer.disabled }
+        try await keepPublishing("Synthetic caption after concealment", through: fixture) { timer.disabled }
 
         _ = try await fixture.coordinator.stopAndTranscribe()
         try await waitUntil { !timer.disabled }
@@ -312,6 +310,19 @@ final class MobileRecordingScreenAwakeTests: XCTestCase {
             guard ContinuousClock.now < deadline else { return XCTFail("Condition not reached", file: file, line: line) }
             try await Task.sleep(for: .milliseconds(10))
         }
+    }
+
+    /// Captions keep coming while a recording runs, and one of them is not enough here: the first update
+    /// after the screen appeared may already carry the closed profile. SwiftUI then sees no change of
+    /// the decision, and only the next caption moves the hold.
+    private func keepPublishing(_ text: String, through fixture: Fixture, until condition: @MainActor () -> Bool,
+                                file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        repeat {
+            try await fixture.processing.publish(text)
+            try await Task.sleep(for: .milliseconds(100))
+        } while !condition() && ContinuousClock.now < deadline
+        if !condition() { XCTFail("Condition not reached", file: file, line: line) }
     }
 
     private nonisolated enum SyntheticFailure: Error { case missingPreview }

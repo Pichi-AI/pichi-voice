@@ -43,6 +43,10 @@ Grant microphone access, select a downloaded compatible model and start recordin
 
 Finish setup and downloads before going offline. Core local recording and compatible local transcription work without a Pichi account. Before an important meeting, try the intended foreground, background and lock-screen use on your actual device and released build.
 
+### Listen along
+
+Play a transcript from any paragraph: the recording goes on to its end, or until you pause it. The phrase you hear is highlighted, and the page moves with the speech unless you scroll away. Tap any other word to go on from there, or drag the slider, which covers the whole recording. To correct words, pause first.
+
 ### Correct words and teach the app
 
 Tap a wrong word in a finished transcript. Choose a suggestion, or choose **Correct** and type the right spelling in place. The app corrects the same mistake in the rest of the recording, remembers the word and writes it right in the next recordings. A word that also exists on its own, such as an ordinary noun, changes only where you tap, and the line at the bottom offers the other places. A dose or another number you change stays in that one place. **Undo** takes the correction back. Corrected words are underlined; tap one to restore what was recognized.

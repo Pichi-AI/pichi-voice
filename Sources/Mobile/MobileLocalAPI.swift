@@ -24,11 +24,15 @@ enum MobileLocalAPI {
     nonisolated static let limits = Limits(requestBytes: 16 * 1024, connections: 32, requestTime: .seconds(10))
     nonisolated static let heartbeat: Duration = .seconds(15)
     nonisolated static let longPollLimitSeconds = 25
-    /// A stop link answers once capture has ended or after this long, whichever comes first.
+    /// A stop link answers once the sound is saved or the text has ended, and after this long at the latest.
     nonisolated static let stopAnswerLimit: Duration = .seconds(5)
-    /// The server and the recording's text stay this long after it ends, so streams deliver
-    /// `stopped` and a client can read the last words.
-    nonisolated static let endedRecordingGrace: Duration = .seconds(5)
+    /// A start link right after a stop waits until the last words of that recording are written down, at most this long.
+    nonisolated static let startWaitLimit: Duration = .seconds(15)
+    /// The server and the recording's text stay this long after `stopped`, so a client whose
+    /// connection broke can still read the end.
+    nonisolated static let endedRecordingGrace: Duration = .seconds(15)
+    /// How many of its last recordings an app can read again with a repeated stop link.
+    nonisolated static let rememberedRecordings = 50
     /// How long a start link may let its recording go on without a sign from the app.
     nonisolated static let keepAliveRange = 10...3600
 
@@ -196,6 +200,9 @@ enum MobileLocalAPI {
         let profileID: String
         let tokenSHA256: String
         let createdAt: Date
+        /// The last recordings that this app began and has not confirmed yet: it can read them after their end as well.
+        /// Nil in access saved before this was kept.
+        var recordings: [UUID]? = nil
 
         var id: String { profileID + "/" + returnScheme }
     }

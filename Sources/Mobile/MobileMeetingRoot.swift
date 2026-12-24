@@ -89,6 +89,8 @@ struct MobileMeetingRoot: View {
     /// The private profile root keeps this tree disabled until the account and its storage are
     /// restored. History can only be read after that, so the first read follows this value.
     @Environment(\.isEnabled) private var isEnabled
+    /// Another app's link is being answered: the list of recordings is neither shown nor read.
+    @Environment(\.mobileLinkAnswering) private var answersLink
     /// When this window showed Account as its profile switched; the rebuilt window reopens it.
     /// A switch that fails leaves no rebuild, and the value expires instead of reopening later.
     @SceneStorage("mobile.accountRouteBeforeProfileSwitch") private var accountRouteRecordedAt: Double = 0
@@ -164,6 +166,9 @@ struct MobileMeetingRoot: View {
         nonmutating set { privatePresentation.share = newValue }
     }
     @StateObject private var playback = MeetingSegmentPlayback()
+    @State private var following = MobileTranscriptFollowing()
+    @State private var pendingExport: MobileTranscriptExport?
+    @AppStorage(MobileTranscriptNotice.wordHintSeenKey) private var wordHintSeen = false
     // Projection is independent of microphone meters, pending audio, playback progress
     // and other frequent view invalidations. Keep one result for the visible transcript.
     private var transcriptWords: MobileTranscriptWords? {
@@ -332,8 +337,8 @@ struct MobileMeetingRoot: View {
                 accountRouteRecordedAt = 0
             }
         }
-        .task(id: isEnabled) {
-            guard isEnabled else { return }
+        .task(id: isEnabled && !answersLink) {
+            guard isEnabled, !answersLink else { return }
             await coordinator.ensureRestored()
             await refreshHistory()
             await refreshMicrophones()
@@ -350,7 +355,7 @@ struct MobileMeetingRoot: View {
         // The app's UI-ready signal owns the launch sweep; its committed deletions reload History.
         .onChange(of: coordinator.retentionSweepRevision) { _, _ in Task { await refreshHistory() } }
         .onChange(of: coordinator.state) { previous, state in
-            if coordinator.isRecording { playback.stop(); participantEdit = nil }
+            if coordinator.isRecording { leavePage() }
             // When capture ends, its meeting opens in Meetings: progress, transcript or recovery.
             if let id = Self.captureSessionID(previous), Self.captureSessionID(state) == nil, state != .idle,
                privateProfile.isPrivateDataVisible {
@@ -370,7 +375,7 @@ struct MobileMeetingRoot: View {
             if previous == .settings, selected != .settings, settingsPath.last == .account {
                 accountInteraction.cancelOwnedSignInOnDisappear()
             }
-            playback.stop(); participantEdit = nil
+            leavePage()
         }
         .onChange(of: settingsPath) { previous, selected in
             if previous.last == .account, selected.last != .account {
@@ -384,7 +389,7 @@ struct MobileMeetingRoot: View {
             guard Self.listsMicrophones(settingsPath.last), Self.changesMicrophones(note), coordinator.isQuiescent else { return }
             Task { await refreshMicrophones() }
         }
-        .onChange(of: historyPath) { _, _ in playback.stop(); participantEdit = nil }
+        .onChange(of: historyPath) { _, _ in leavePage() }
         .onDisappear {
             // Retire pending work without dismissing a valid same-profile payload.
             privatePresentation.retirePendingWork()
@@ -494,35 +499,17 @@ struct MobileMeetingRoot: View {
 
     private var compactHeight: Bool { verticalSizeClass == .compact }
 
-    /// The whole window while capture runs. A red status band and a red Stop make the recording
-    /// unmistakable; the live text is the only other content, without sections or Settings.
+    /// The recording screen and a finished transcript share one column, so text keeps its width and left
+    /// edge after Stop.
+    private var pageInset: CGFloat { horizontalSizeClass == .regular ? 24 : theme.metrics.spacing.lg }
+
+    /// The whole window while capture runs: one status line, the live text, and Stop under the thumb.
+    /// At most one explanation shows at a time, directly above Stop.
     private func recording(_ session: MeetingSession) -> some View {
-        VStack(alignment: .leading, spacing: compactHeight ? 8 : 16) {
+        VStack(alignment: .leading, spacing: compactHeight ? theme.metrics.spacing.sm : theme.metrics.spacing.md) {
             recordingStatus(session)
-            if session.isCapturePaused, coordinator.isRecording {
-                Text(AppLocalization.text("Recording continues when the call or other audio ends. Stop keeps what was recorded."))
-                    .font(theme.typography.bodySmall).foregroundStyle(theme.palette.warning)
-                    .accessibilityIdentifier("meeting.recording.paused")
-            }
-            // The band already says Recording; a title shows here when it names more than that.
-            if !compactHeight, canPresent(session), session.hasDistinctMobileTitle {
-                Text(session.mobileTitle).font(theme.typography.sectionTitle).lineLimit(2)
-            }
             if canPresent(session) {
-                if let place = session.savedLocationLabel(language: AppLocalization.language) {
-                    Text(verbatim: place)
-                        .accessibilityLabel(place)
-                        .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
-                        .lineLimit(compactHeight ? 1 : 2)
-                        .accessibilityIdentifier("meeting.recording.location")
-                }
-                switch coordinator.liveTranscript.availability {
-                case .unavailable(let reason), .degraded(let reason):
-                    Text(MeetingUILocalization.captionAvailability(reason)).font(theme.typography.caption)
-                        .foregroundStyle(theme.palette.secondaryText)
-                        .accessibilityIdentifier("meeting.liveAvailability")
-                case .available: EmptyView()
-                }
+                recordingSubject(session)
                 MeetingLiveTranscriptScrollList(snapshot: coordinator.liveTranscript,
                                                pending: coordinator.pendingSpeech, documentStyle: true)
                     .id(session.id)
@@ -531,37 +518,91 @@ struct MobileMeetingRoot: View {
                     .frame(maxHeight: .infinity)
                     .layoutPriority(1)
                     .accessibilityIdentifier("meeting.liveTranscript")
-                if !compactHeight, session.speakerLabelsEnabled != false {
-                    Text(AppLocalization.text(session.effectiveSpeakerProcessingMode == .streaming
-                        ? "Speaker labels appear after enough speech has been collected."
-                        : "Speaker labels are added after recording."))
-                        .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
-                        .lineLimit(2)
-                }
+                    // Scrolled text is cut off a little below the title, not against it.
+                    .padding(.top, compactHeight ? 0 : theme.metrics.spacing.xs)
+                    .padding(.horizontal, pageInset)
+                    .frame(maxWidth: MobileMeetingPage.readingWidth)
+                    .frame(maxWidth: .infinity)
             } else if canAccessOwner(session), session.isLocalContentConcealed {
-                MeetingLocalContentConcealmentView()
+                MeetingLocalContentConcealmentView().padding(.horizontal, pageInset)
                 Spacer()
             } else {
                 concealedPrivateData
             }
         }
-        .padding(compactHeight ? 12 : 24)
-        .frame(maxWidth: 1000, maxHeight: .infinity, alignment: .topLeading)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(theme.palette.windowBackground)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meeting.recording")
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Button { run(.recognition, requiresVisibleProfile: false) { _ = try await coordinator.stopAndTranscribe() } } label: {
-                Label(AppLocalization.text("Stop Recording"), systemImage: "stop.fill")
-                    .foregroundStyle(theme.palette.foreground(on: .red))
-                    .frame(maxWidth: .infinity, minHeight: 48)
-            }.buttonStyle(.borderedProminent).tint(.red)
-                .disabled(isDomainBusy || !coordinator.isRecording)
-                .accessibilityIdentifier("meeting.stop")
-                .padding(.horizontal, 24).padding(.vertical, 12)
-                .frame(maxWidth: 560).frame(maxWidth: .infinity)
-                .background(theme.palette.toolbarBackground)
+            VStack(alignment: .leading, spacing: theme.metrics.spacing.lg) {
+                recordingNotice(session)
+                Button { run(.recognition, requiresVisibleProfile: false) { _ = try await coordinator.stopAndTranscribe() } } label: {
+                    Label(AppLocalization.text("Stop Recording"), systemImage: "stop.fill")
+                        .font(theme.typography.bodyStrong)
+                        .foregroundStyle(theme.palette.foreground(on: .red))
+                        .frame(maxWidth: .infinity, minHeight: compactHeight ? 36 : 44)
+                }.buttonStyle(.borderedProminent).controlSize(.large).tint(.red)
+                    .disabled(isDomainBusy || !coordinator.isRecording)
+                    .accessibilityIdentifier("meeting.stop")
+                    .frame(maxWidth: 560).frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, pageInset)
+            .padding(.top, theme.metrics.spacing.lg)
+            .padding(.bottom, compactHeight ? theme.metrics.spacing.sm : theme.metrics.spacing.md)
+            .frame(maxWidth: MobileMeetingPage.readingWidth)
+            .frame(maxWidth: .infinity)
+            .background(theme.palette.toolbarBackground)
+        }
+    }
+
+    /// The status line already says Recording, so a title or place shows only when it adds something.
+    @ViewBuilder private func recordingSubject(_ session: MeetingSession) -> some View {
+        let showsTitle = !compactHeight && session.hasDistinctMobileTitle
+        let place = session.savedLocationLabel(language: AppLocalization.language)
+        if showsTitle || place != nil {
+            VStack(alignment: .leading, spacing: theme.metrics.spacing.xs) {
+                if showsTitle {
+                    Text(session.mobileTitle).font(theme.typography.bodyStrong).lineLimit(2)
+                }
+                if let place {
+                    Text(verbatim: place)
+                        .accessibilityLabel(place)
+                        .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
+                        .lineLimit(compactHeight ? 1 : 2)
+                        .accessibilityIdentifier("meeting.recording.location")
+                }
+            }
+            .padding(.horizontal, pageInset)
+            .frame(maxWidth: MobileMeetingPage.readingWidth, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    @ViewBuilder private func recordingNotice(_ session: MeetingSession) -> some View {
+        switch MobileRecordingNotice.current(
+            isPaused: session.isCapturePaused && coordinator.isRecording,
+            availability: coordinator.liveTranscript.availability,
+            hasText: !coordinator.liveTranscript.utterances.isEmpty || !coordinator.liveTranscript.partials.isEmpty,
+            speakerLabels: session.speakerLabelsEnabled == false ? nil : session.effectiveSpeakerProcessingMode,
+            isCompactHeight: compactHeight, showsContent: canPresent(session)) {
+        case .paused:
+            Text(AppLocalization.text("Recording continues when the call or other audio ends. Stop keeps what was recorded."))
+                .font(theme.typography.body).foregroundStyle(theme.palette.warning)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("meeting.recording.paused")
+        case let .captions(reason):
+            Text(MeetingUILocalization.captionAvailability(reason))
+                .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("meeting.liveAvailability")
+        case let .speakerLabels(whileRecording):
+            Text(AppLocalization.text(whileRecording ? "Speaker labels appear after enough speech has been collected."
+                : "Speaker labels are added after recording."))
+                .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        case nil:
+            EmptyView()
         }
     }
 
@@ -570,66 +611,101 @@ struct MobileMeetingRoot: View {
         let isStopping = coordinator.state == .stopping(session.id)
         let isPaused = !isStopping && session.isCapturePaused
         let red = theme.palette.readableText(.red)
-        return HStack(spacing: theme.metrics.spacing.md) {
+        let state = HStack(spacing: theme.metrics.spacing.sm) {
             Image(systemName: isStopping ? "stop.circle.fill" : isPaused ? "pause.circle.fill" : "record.circle.fill")
-                .font(theme.typography.sectionTitle)
                 .symbolEffect(.pulse, options: .repeating, isActive: coordinator.isRecording && !isPaused && !reduceMotion)
                 .accessibilityHidden(true)
             Text(AppLocalization.text(isStopping ? "Stopping..." : isPaused ? "Recording paused" : "Recording"))
-                .font(theme.typography.bodyStrong)
-            AudioWaveformBars(color: red, barCount: 7, barWidth: 3, barSpacing: 3, minHeight: 3, maxHeight: 24,
-                level: { CGFloat(coordinator.trackHealth[.microphone]?.level ?? 0) }, noiseThreshold: 0.02,
-                isAnimating: coordinator.isRecording && !isPaused, isIdleWaveEnabled: false)
-                .frame(width: 45, height: 26).accessibilityHidden(true)
-            Spacer(minLength: theme.metrics.spacing.sm)
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                Text(MeetingTranscriptExporter.timestampText(coordinator.elapsedTime))
-                    .font(theme.typography.title).monospacedDigit()
-                    .accessibilityIdentifier("meeting.timer")
-            }
         }
+        let level = AudioWaveformBars(color: red, barCount: 7, barWidth: 3, barSpacing: 3, minHeight: 3, maxHeight: 18,
+            level: { CGFloat(coordinator.trackHealth[.microphone]?.level ?? 0) }, noiseThreshold: 0.02,
+            isAnimating: coordinator.isRecording && !isPaused, isIdleWaveEnabled: false)
+            .frame(width: 40, height: 20).accessibilityHidden(true)
+        let timer = TimelineView(.periodic(from: .now, by: 1)) { _ in
+            Text(MeetingTranscriptExporter.timestampText(coordinator.elapsedTime))
+                .monospacedDigit()
+                .accessibilityIdentifier("meeting.timer")
+        }
+        // Large text drops the level meter first, then puts the time on its own row.
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: theme.metrics.spacing.sm) {
+                state
+                level
+                Spacer(minLength: theme.metrics.spacing.sm)
+                timer
+            }
+            HStack(spacing: theme.metrics.spacing.sm) {
+                state
+                Spacer(minLength: theme.metrics.spacing.sm)
+                timer
+            }
+            VStack(alignment: .leading, spacing: theme.metrics.spacing.xs) {
+                state
+                timer
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(theme.typography.bodyStrong)
         .foregroundStyle(red)
-        .padding(.horizontal, 20).padding(.vertical, compactHeight ? 8 : 14)
-        .background(Color.red.opacity(colorScheme == .dark ? 0.22 : 0.08),
-                    in: RoundedRectangle(cornerRadius: theme.metrics.corners.lg, style: .continuous))
+        .frame(minHeight: compactHeight ? 28 : 44)
+        .padding(.horizontal, pageInset).padding(.vertical, theme.metrics.spacing.xs)
+        .frame(maxWidth: MobileMeetingPage.readingWidth)
+        .frame(maxWidth: .infinity)
+        .background(Color.red.opacity(colorScheme == .dark ? 0.22 : 0.08).ignoresSafeArea(edges: [.top, .horizontal]))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("meeting.recordingStatus")
     }
 
     private func processing(_ session: MeetingSession, stage: MeetingProcessingStage) -> some View {
-        VStack(alignment: .leading, spacing: 24) {
-            Label(AppLocalization.text("Preparing your transcript"), systemImage: "text.alignleft")
-                .font(theme.typography.sectionTitle)
-            if canPresent(session), !session.transcriptSegments.isEmpty {
-                ProgressView(AppLocalization.text(stageTitle(stage)))
-                    .accessibilityIdentifier("meeting.processing")
-            } else if canPresent(session) {
-                HStack(alignment: .firstTextBaseline, spacing: theme.metrics.spacing.sm) {
-                    Text(session.mobileTitle).font(theme.typography.title)
-                        .accessibilityIdentifier("meeting.processing.title")
-                    Button { edit = MeetingEditDraft(session: session, kind: .title, text: session.mobileTitle) } label: {
-                        Image(systemName: "pencil").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                    }.disabled(isBusy || !coordinator.canRenameSession(session.id))
-                        .accessibilityLabel(AppLocalization.text("Rename"))
-                        .accessibilityIdentifier("meeting.processing.rename")
-                }
-                if let place = session.savedLocationLabel(language: AppLocalization.language) {
-                    Text(verbatim: place)
-                        .accessibilityLabel(place)
-                        .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
-                        .lineLimit(2)
-                        .accessibilityIdentifier("meeting.processing.location")
+        let showsText = canPresent(session) && !session.transcriptSegments.isEmpty
+        return VStack(alignment: .leading, spacing: showsText ? 0 : theme.metrics.spacing.lg) {
+            VStack(alignment: .leading, spacing: theme.metrics.spacing.sm) {
+                Label(AppLocalization.text("Preparing your transcript"), systemImage: "text.alignleft")
+                    .font(theme.typography.sectionTitle)
+                if showsText {
+                    processingStage(stage)
+                } else if canPresent(session) {
+                    HStack(alignment: .firstTextBaseline, spacing: theme.metrics.spacing.sm) {
+                        Text(session.mobileTitle).font(theme.typography.title)
+                            .accessibilityIdentifier("meeting.processing.title")
+                        Button { edit = MeetingEditDraft(session: session, kind: .title, text: session.mobileTitle) } label: {
+                            Image(systemName: "pencil").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                        }.disabled(isBusy || !coordinator.canRenameSession(session.id))
+                            .accessibilityLabel(AppLocalization.text("Rename"))
+                            .accessibilityIdentifier("meeting.processing.rename")
+                    }
+                    if let place = session.savedLocationLabel(language: AppLocalization.language) {
+                        Text(verbatim: place)
+                            .accessibilityLabel(place)
+                            .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
+                            .lineLimit(2)
+                            .accessibilityIdentifier("meeting.processing.location")
+                    }
                 }
             }
-            if !canPresent(session) || session.transcriptSegments.isEmpty {
-                ProgressView(AppLocalization.text(stageTitle(stage)))
-                    .accessibilityIdentifier("meeting.processing")
-                Spacer()
-            } else {
+            .padding(.horizontal, pageInset).padding(.top, theme.metrics.spacing.lg)
+            .frame(maxWidth: MobileMeetingPage.readingWidth, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            if showsText {
                 // Text recognized so far, or the previous transcript, stays readable meanwhile.
-                transcript(session).padding(.horizontal, -24)
+                transcript(session)
+            } else {
+                processingStage(stage)
+                    .padding(.horizontal, pageInset)
+                    .frame(maxWidth: MobileMeetingPage.readingWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                Spacer()
             }
-        }.padding(24).frame(maxWidth: session.transcriptSegments.isEmpty ? 840 : 1000, alignment: .leading).frame(maxWidth: .infinity)
+        }
+    }
+
+    private func processingStage(_ stage: MeetingProcessingStage) -> some View {
+        HStack(spacing: theme.metrics.spacing.sm) {
+            ProgressView()
+            Text(AppLocalization.text(stageTitle(stage)))
+                .font(theme.typography.body).foregroundStyle(theme.palette.secondaryText)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("meeting.processing")
     }
 
     private func stageTitle(_ stage: MeetingProcessingStage) -> String {
@@ -852,81 +928,22 @@ struct MobileMeetingRoot: View {
         let words = transcriptWords.flatMap { $0.isText(of: session) ? $0 : nil }
         return ScrollViewReader { reader in
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: theme.metrics.spacing.lg) {
                     VStack(alignment: .leading, spacing: theme.metrics.spacing.sm) {
                         Text(session.displayTitle).font(theme.typography.title)
                             .accessibilityIdentifier("transcript.title")
-                        VStack(alignment: .leading, spacing: theme.metrics.spacing.sm) {
-                            HStack(alignment: .firstTextBaseline, spacing: theme.metrics.spacing.xs) {
-                                Text(session.startedAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.locale)))
-                                    .accessibilityIdentifier("transcript.metadata.start")
-                                Text("·").accessibilityHidden(true)
-                                Text(MeetingTranscriptExporter.timestampText(session.duration))
-                                    .accessibilityIdentifier("transcript.metadata.duration")
-                            }
-                            if let place = session.savedLocationLabel(language: AppLocalization.language) {
-                                Text(verbatim: place)
-                                    .accessibilityLabel(place)
-                                    .lineLimit(2)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .accessibilityIdentifier("transcript.location")
-                            }
-                            if let reason = session.expiredKeepAliveNotice {
-                                Text(reason)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .accessibilityIdentifier("transcript.endReason")
-                            }
-                        }.font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
+                        transcriptMetadata(session)
+                        if let reason = session.expiredKeepAliveNotice {
+                            Text(reason)
+                                .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("transcript.endReason")
+                        }
                     }
                     if let cloudPublication {
                         MobileCloudRecordingStatus(service: cloudPublication, interaction: cloudInteraction,
                             recordingID: session.id, showsActions: true)
-                            .padding(.vertical, theme.metrics.spacing.sm)
                     }
-                    HStack {
-                        // The desktop transcript's copy confirmation.
-                        let copied = copiedSessionID == session.id
-                        Button { copyTranscript(session) } label: {
-                            Label(AppLocalization.text(copied ? "Copied" : "Copy"), systemImage: copied ? "checkmark" : "doc.on.doc")
-                                .frame(minHeight: 44)
-                        }.disabled(!session.hasTranscriptText).accessibilityIdentifier("transcript.copy")
-                            .accessibilityLabel(AppLocalization.text(copied ? "Transcript copied" : "Copy transcript"))
-                        Menu {
-                            Button(AppLocalization.text("Export as Text")) { exportTranscript(session, json: false) }
-                                .disabled(!session.hasTranscriptText)
-                            Button(AppLocalization.text("Export as JSON")) { exportTranscript(session, json: true) }
-                                .disabled(!session.hasTranscriptText)
-                            Button(AppLocalization.text("Export Protected Transcript")) { exportProtectedTranscript(session) }
-                                .disabled(!session.hasTranscriptText || !MeetingTranscriptExporter.canExportProtectedTranscript(session))
-                                .accessibilityIdentifier("transcript.exportProtected")
-                            if session.hasFinalizedAudio && session.retention.audioDeletedAt == nil {
-                                if session.hasRetryableAudio {
-                                    Button(AppLocalization.text("Retry transcription")) { askToTranscribeAgain(session) }
-                                        .disabled(!coordinator.isQuiescent)
-                                }
-                                Button(AppLocalization.text("Export Audio")) { exportAudio(session) }
-                                Button(AppLocalization.text("Delete Audio"), role: .destructive) { deletion = .audio(session) }
-                                    .disabled(!coordinator.canDeleteAudio(of: session))
-                            }
-                            Button(AppLocalization.text("Rename")) { edit = MeetingEditDraft(session: session, kind: .title, text: session.mobileTitle) }
-                            if let words, words.hasDictionary {
-                                Button(AppLocalization.text("transcript.word.all")) { words.correctAll() }
-                                    .disabled(!canCorrect(session))
-                                    .accessibilityIdentifier("transcript.correctAll")
-                            }
-                            if let words, coordinator.canUndoCorrection(sessionID: session.id) {
-                                Button(AppLocalization.text("Undo correction")) { words.undoLatest() }
-                                    .disabled(!canCorrect(session))
-                                    .accessibilityIdentifier("transcript.undo")
-                            }
-                            Button(AppLocalization.text("Delete Recording"), role: .destructive) { deletion = .meeting(session) }
-                                .disabled(!coordinator.canMutateSession(session.id))
-                        } label: { Label(AppLocalization.text("More"), systemImage: "ellipsis").frame(minHeight: 44) }
-                            .accessibilityIdentifier("transcript.more")
-                        Spacer()
-                    }
-                    Text(AppLocalization.text("Transcript")).font(theme.typography.sectionTitle)
-                    Divider()
                     if session.showsIncompleteTranscriptNotice {
                         VStack(alignment: .leading, spacing: theme.metrics.spacing.xs) {
                             Label(AppLocalization.text("Some recorded audio was not transcribed."),
@@ -940,38 +957,26 @@ struct MobileMeetingRoot: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("transcript.incomplete")
                     }
-                    if let words, session.hasTranscriptText, !words.isUnfinished {
-                        Text(AppLocalization.text(session.readableSpeakers.isEmpty ? "transcript.word.hint.words" : "transcript.word.hint"))
-                            .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
-                    }
                     if !session.readableSpeakers.isEmpty {
-                        Text(AppLocalization.text("The You label applies only to this recording."))
-                            .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
-                        if UIDevice.current.userInterfaceIdiom == .phone || horizontalSizeClass == .compact {
-                            ScrollView(.horizontal) {
-                                HStack(spacing: theme.metrics.spacing.sm) {
-                                    ForEach(session.readableSpeakers) { speaker in
-                                        participantButton(speaker, session: session, colorIndex: speakerIndices[speaker.id], expands: false)
-                                    }
-                                }
-                            }.scrollIndicators(.hidden).accessibilityIdentifier("transcript.speakers")
-                        } else {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 240), alignment: .leading)], alignment: .leading,
-                                      spacing: theme.metrics.spacing.sm) {
+                        // One row on every width, so each name is the same height and size.
+                        ScrollView(.horizontal) {
+                            HStack(spacing: theme.metrics.spacing.sm) {
                                 ForEach(session.readableSpeakers) { speaker in
-                                    participantButton(speaker, session: session, colorIndex: speakerIndices[speaker.id], expands: true)
+                                    participantButton(speaker, session: session, colorIndex: speakerIndices[speaker.id])
                                 }
-                            }.accessibilityIdentifier("transcript.speakers")
-                        }
+                            }
+                        }.scrollIndicators(.hidden).accessibilityIdentifier("transcript.speakers")
                         // Keep the editor in the vertical transcript scroll hierarchy, rather
-                        // than inside the phone's horizontal participant strip.
+                        // than inside the horizontal participant strip.
                         if let draft = participantEdit, draft.sessionID == session.id, draft.paragraphID == nil,
                            let speaker = session.speakers.first(where: { $0.id == draft.speakerID }) {
                             participantEditor(speaker, session: session, draft: draft)
                         }
                     }
-                    if let message = playback.errorMessage {
-                        Text(AppLocalization.text(message)).font(theme.typography.caption).foregroundStyle(theme.palette.warning)
+                    // Told until the first correction shows the gesture is known.
+                    if !wordHintSeen, let words, session.hasTranscriptText, !words.isUnfinished {
+                        Text(AppLocalization.text(session.readableSpeakers.isEmpty ? "transcript.word.hint.words" : "transcript.word.hint"))
+                            .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                     }
                     if let reason = session.missingTranscriptReason {
                         VStack(alignment: .leading, spacing: theme.metrics.spacing.sm) {
@@ -987,22 +992,22 @@ struct MobileMeetingRoot: View {
                             transcriptParagraph(paragraph, of: words, session: session, names: names)
                         }
                     }
-                    // Export cautions follow the text instead of standing between the title and it.
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(AppBrand.text("Exported transcripts are outside FluidVoice's retention controls and may be indexed or synced by other apps."))
-                        if session.hasFinalizedAudio && session.retention.audioDeletedAt == nil {
-                            if session.maskSavedVoices == true {
-                                Text(AppLocalization.text("Voices in this recording were changed. Shared audio may still contain sensitive information and is outside app retention controls."))
-                            } else {
-                                Text(AppLocalization.text("Exported audio includes the original voices and sensitive information. It is outside app retention controls."))
-                            }
-                        }
-                    }.font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
-                        .padding(.top, theme.metrics.spacing.lg)
-                }.padding(24).frame(maxWidth: 1000, alignment: .leading).frame(maxWidth: .infinity)
+                }
+                .padding(.horizontal, pageInset).padding(.vertical, theme.metrics.spacing.lg)
+                .frame(maxWidth: MobileMeetingPage.readingWidth, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }.accessibilityIdentifier("meeting.transcript")
+                .onAppear { following.bring = { reader.scrollTo($0, anchor: .center) } }
                 .scrollDismissesKeyboard(.interactively)
-                .safeAreaInset(edge: .bottom, spacing: 0) { if let words { MobileTranscriptNotice(words: words) } }
+                .safeAreaInset(edge: .bottom, spacing: 0) { transcriptBottomBar(session, words: words, names: names) }
+                .toolbar { transcriptToolbar(session, words: words) }
+                .sheet(item: MobileTranscriptExportRequest.of(session.id, in: $privatePresentation.exportRequest),
+                       onDismiss: { performPendingExport(session) }) { _ in
+                    MobileTranscriptExportSheet(options: .init(session), choose: {
+                        pendingExport = $0
+                        privatePresentation.exportRequest = nil
+                    }, close: { privatePresentation.exportRequest = nil })
+                }
                 .background {
                     // While something else is typed or open, the keyboard belongs to that.
                     if let words, participantEdit == nil, edit == nil, speakerAssignment == nil, share == nil {
@@ -1021,6 +1026,7 @@ struct MobileMeetingRoot: View {
                     guard !Task.isCancelled else { return }
                     withAnimation { reader.scrollTo(draft.id, anchor: .bottom) }
                 }
+                .onChange(of: participantEdit?.id, initial: true) { _, draft in following.isHeld = draft != nil }
                 .onChange(of: session.profileOwnership) { _, _ in
                     playback.stop(); edit = nil; participantEdit = nil; speakerAssignment = nil
                 }
@@ -1028,7 +1034,10 @@ struct MobileMeetingRoot: View {
                     let job = privatePresentation.publications.start(affectsBusy: false, report: report) { admission in
                         let projection = try await MeetingTranscriptExporter.readingParagraphs(for: session)
                         guard privatePresentation.publications.canPublish(admission) else { return }
-                        if let words = transcriptWords, words.isText(of: session) { return words.show(projection, of: session) }
+                        if let words = transcriptWords, words.isText(of: session) {
+                            words.show(projection, of: session)
+                            return playback.show(places: MobileTranscriptPhrases.places(of: words.paragraphs), of: session.id)
+                        }
                         let words = MobileTranscriptWords(projection, of: session, coordinator: coordinator,
                                                           dictionary: .shared, accept: acceptCommittedSession)
                         transcriptWords = words
@@ -1039,20 +1048,184 @@ struct MobileMeetingRoot: View {
         }
     }
 
-    private func participantButton(_ speaker: MeetingSessionSpeaker, session: MeetingSession, colorIndex: Int?, expands: Bool) -> some View {
-        Button {
+    private func participantButton(_ speaker: MeetingSessionSpeaker, session: MeetingSession, colorIndex: Int?) -> some View {
+        let tint = MeetingSpeakerPalette.labelColor(forSpeakerIndex: colorIndex, theme: theme, colorScheme: colorScheme)
+        return Button {
             participantEdit = MeetingParticipantEditDraft(sessionID: session.id, speaker: speaker)
         } label: {
-            Text(MeetingTranscriptExporter.speakerDisplayName(speaker, language: AppLocalization.language))
-                .font(theme.typography.captionStrong)
-                .foregroundStyle(MeetingSpeakerPalette.labelColor(forSpeakerIndex: colorIndex,
-                    theme: theme, colorScheme: colorScheme))
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: expands ? .infinity : nil, minHeight: 44, alignment: .leading)
-        }.accessibilityIdentifier("transcript.speaker.\(speaker.id)")
-            .accessibilityHint(AppLocalization.text("Speaker name"))
-            .disabled(!canCorrect(session))
+            HStack(spacing: theme.metrics.spacing.sm) {
+                Circle().fill(tint).frame(width: 8, height: 8).accessibilityHidden(true)
+                Text(MeetingTranscriptExporter.speakerDisplayName(speaker, language: AppLocalization.language))
+                    .font(theme.typography.captionStrong)
+                    .foregroundStyle(theme.palette.primaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .padding(.horizontal, theme.metrics.spacing.md)
+            .frame(minHeight: 36)
+            .background(theme.palette.cardBackground, in: Capsule())
+            .overlay(Capsule().strokeBorder(theme.palette.cardBorder))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("transcript.speaker.\(speaker.id)")
+        .accessibilityHint(AppLocalization.text("Speaker name"))
+        .disabled(!canCorrect(session))
+    }
+
+    /// Start, length and place on one line where they fit.
+    private func transcriptMetadata(_ session: MeetingSession) -> some View {
+        let start = Text(session.startedAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.locale)))
+        let duration = Text(MeetingTranscriptExporter.timestampText(session.duration))
+        let place = session.savedLocationLabel(language: AppLocalization.language)
+        let when = ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: theme.metrics.spacing.xs) {
+                start.accessibilityIdentifier("transcript.metadata.start")
+                Text(verbatim: "·").accessibilityHidden(true)
+                duration.monospacedDigit().accessibilityIdentifier("transcript.metadata.duration")
+            }
+            VStack(alignment: .leading, spacing: theme.metrics.spacing.xs) {
+                start.accessibilityIdentifier("transcript.metadata.start")
+                duration.monospacedDigit().accessibilityIdentifier("transcript.metadata.duration")
+            }
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: theme.metrics.spacing.xs) {
+                when
+                if let place {
+                    Text(verbatim: "·").accessibilityHidden(true)
+                    Text(verbatim: place).accessibilityLabel(place).lineLimit(1)
+                        .accessibilityIdentifier("transcript.location")
+                }
+            }
+            VStack(alignment: .leading, spacing: theme.metrics.spacing.xs) {
+                when
+                if let place {
+                    Text(verbatim: place).accessibilityLabel(place).lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("transcript.location")
+                }
+            }
+        }
+        .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
+    }
+
+    /// Copy, share and the rest, where the system keeps them.
+    @ToolbarContentBuilder private func transcriptToolbar(_ session: MeetingSession, words: MobileTranscriptWords?) -> some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            // The desktop transcript's copy confirmation.
+            let copied = copiedSessionID == session.id
+            Button { copyTranscript(session) } label: {
+                Label(AppLocalization.text(copied ? "Copied" : "Copy"), systemImage: copied ? "checkmark" : "doc.on.doc")
+            }.buttonStyle(.automatic).disabled(!session.hasTranscriptText).accessibilityIdentifier("transcript.copy")
+                .accessibilityLabel(AppLocalization.text(copied ? "Transcript copied" : "Copy transcript"))
+            Button { privatePresentation.exportRequest = .init(id: session.id) } label: {
+                Label(AppLocalization.text("Export"), systemImage: "square.and.arrow.up")
+            }.buttonStyle(.automatic).disabled(!MobileTranscriptExportOptions(session).offersAnything)
+                .accessibilityIdentifier("transcript.share")
+            Menu {
+                Button(AppLocalization.text("Rename")) { edit = MeetingEditDraft(session: session, kind: .title, text: session.mobileTitle) }
+                if let words, words.hasDictionary {
+                    Button(AppLocalization.text("transcript.word.all")) { words.correctAll() }
+                        .disabled(!canCorrect(session))
+                        .accessibilityIdentifier("transcript.correctAll")
+                }
+                if let words, coordinator.canUndoCorrection(sessionID: session.id) {
+                    Button(AppLocalization.text("Undo correction")) { words.undoLatest() }
+                        .disabled(!canCorrect(session))
+                        .accessibilityIdentifier("transcript.undo")
+                }
+                if session.hasRetryableAudio {
+                    Button(AppLocalization.text("Retry transcription")) { askToTranscribeAgain(session) }
+                        .disabled(!coordinator.isQuiescent)
+                }
+                Divider()
+                if session.hasFinalizedAudio && session.retention.audioDeletedAt == nil {
+                    Button(AppLocalization.text("Delete Audio"), role: .destructive) { deletion = .audio(session) }
+                        .disabled(!coordinator.canDeleteAudio(of: session))
+                }
+                Button(AppLocalization.text("Delete Recording"), role: .destructive) { deletion = .meeting(session) }
+                    .disabled(!coordinator.canMutateSession(session.id))
+            } label: { Label(AppLocalization.text("More"), systemImage: "ellipsis.circle") }
+                .accessibilityIdentifier("transcript.more")
+        }
+    }
+
+    /// What only the open page needs ends with it, also when another app starts the next recording.
+    private func leavePage() {
+        playback.stop(); participantEdit = nil
+        privatePresentation.exportRequest = nil; pendingExport = nil
+    }
+
+    private func performPendingExport(_ session: MeetingSession) {
+        guard let export = pendingExport else { return }
+        pendingExport = nil
+        switch export {
+        case .text: exportTranscript(session, json: false)
+        case .json: exportTranscript(session, json: true)
+        case .protectedText: exportProtectedTranscript(session)
+        case .audio: exportAudio(session)
+        }
+    }
+
+    /// One player for the whole page, what was just copied, and what was just corrected.
+    private func transcriptBottomBar(_ session: MeetingSession, words: MobileTranscriptWords?,
+                                     names: [SessionSpeakerID: String]) -> some View {
+        VStack(spacing: 0) {
+            if privatePresentation.copyNoticeSessionID == session.id {
+                transcriptBar {
+                    VStack(alignment: .leading, spacing: theme.metrics.spacing.xs) {
+                        Label(AppLocalization.text("Transcript copied"), systemImage: "checkmark")
+                            .font(theme.typography.bodyStrong)
+                        Text(MobileTranscriptExportOptions(session).textCaution)
+                            .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("transcript.copyNotice")
+                }
+            }
+            if let message = playback.errorMessage {
+                transcriptBar {
+                    Text(AppLocalization.text(message)).font(theme.typography.caption).foregroundStyle(theme.palette.warning)
+                }
+            }
+            if let words, let active = playback.activeSegmentID,
+               let paragraph = words.paragraphs.first(where: { $0.segments.contains { $0.id == active } }) {
+                transcriptBar {
+                    VStack(spacing: 0) {
+                        HStack(spacing: theme.metrics.spacing.sm) {
+                            Text([MeetingTranscriptExporter.timestampText(paragraph.firstSegment.start.seconds),
+                                  MeetingTranscriptExporter.captionLabel(for: paragraph, in: session, speakerNames: names,
+                                    language: AppLocalization.language)]
+                                .compactMap { $0 }.joined(separator: " · "))
+                                .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                            Button { playback.stop() } label: {
+                                Image(systemName: "xmark").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                            }.buttonStyle(.borderless)
+                                .accessibilityLabel(AppLocalization.text("Close audio player"))
+                                .accessibilityIdentifier("transcript.player.close")
+                        }
+                        MeetingSegmentAudioPlayer(playback: playback, isLoading: playback.isLoading)
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("transcript.player")
+                }
+            }
+            if let words { MobileTranscriptNotice(words: words) }
+        }
+    }
+
+    private func transcriptBar(@ViewBuilder _ content: () -> some View) -> some View {
+        content()
+            .padding(.horizontal, pageInset).padding(.vertical, theme.metrics.spacing.sm)
+            .frame(maxWidth: MobileMeetingPage.readingWidth, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .background(theme.palette.toolbarBackground)
+            .overlay(alignment: .top) { Divider() }
     }
 
     /// The same inline editor serves the roster and a fragment's resolved reading owner.
@@ -1094,11 +1267,31 @@ struct MobileMeetingRoot: View {
         let presentation = MeetingTranscriptExporter.speakerPresentation(for: paragraph, in: session, speakerNames: names)
         let participant = presentation.participantID.flatMap { id in session.speakers.first { $0.id == id } }
         let isAudioExpanded = paragraph.segments.contains { $0.id == playback.activeSegmentID }
-        return VStack(alignment: .leading, spacing: theme.metrics.spacing.sm) {
-            HStack(alignment: .top, spacing: theme.metrics.spacing.sm) {
-                Text(MeetingTranscriptExporter.timestampText(segment.start.seconds))
-                    .font(theme.typography.codeCaption).foregroundStyle(theme.palette.secondaryText)
-                    .padding(.top, theme.metrics.spacing.sm)
+        return VStack(alignment: .leading, spacing: 0) {
+            // Time and name share one line, one baseline and one size, in the live text's order.
+            HStack(alignment: .firstTextBaseline, spacing: theme.metrics.spacing.md) {
+                let time = Text(MeetingTranscriptExporter.timestampText(segment.start.seconds))
+                    .font(theme.typography.caption).monospacedDigit()
+                if session.hasFinalizedAudio && session.retention.audioDeletedAt == nil {
+                    // The time itself plays from this place.
+                    Button {
+                        if isAudioExpanded { playback.stop() }
+                        else { play(session, words: words, track: segment.sourceTrackID, from: segment.start.seconds - MobileTranscriptPhrases.lead) }
+                    } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: theme.metrics.spacing.xs) {
+                            Image(systemName: isAudioExpanded ? "stop.fill" : "play.fill")
+                                .font(theme.typography.caption).imageScale(.small)
+                            time
+                        }
+                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }.disabled(!coordinator.canMutateSession(session.id))
+                        .accessibilityLabel(AppLocalization.text(isAudioExpanded ? "Close audio player" : "Audio"))
+                        .accessibilityValue(MeetingTranscriptExporter.timestampText(segment.start.seconds))
+                        .accessibilityIdentifier("transcript.audio.\(segment.id)")
+                } else {
+                    time.foregroundStyle(theme.palette.secondaryText)
+                }
                 if let label = MeetingTranscriptExporter.captionLabel(for: paragraph, in: session,
                     speakerNames: names, language: AppLocalization.language) {
                     Button {
@@ -1113,43 +1306,41 @@ struct MobileMeetingRoot: View {
                             .font(theme.typography.captionStrong)
                             .foregroundStyle(MeetingSpeakerPalette.labelColor(forSpeakerIndex: presentation.participantIndex,
                                 theme: theme, colorScheme: colorScheme))
-                            .frame(minHeight: 44, alignment: .leading)
+                            .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
                     }.disabled(!canCorrect(session))
                         .accessibilityIdentifier("transcript.reassign.\(segment.id)")
                 } else if !names.isEmpty {
-                    Button(AppLocalization.text("Change speaker")) {
+                    Button {
                         speakerAssignment = MeetingSpeakerAssignmentDraft(session: session, segments: paragraph.segments)
-                    }.font(theme.typography.captionStrong)
-                        .frame(minHeight: 44)
-                        .disabled(!canCorrect(session))
+                    } label: {
+                        Text(AppLocalization.text("Change speaker")).font(theme.typography.captionStrong)
+                            .frame(minHeight: 44).contentShape(Rectangle())
+                    }.disabled(!canCorrect(session))
                         .accessibilityIdentifier("transcript.reassign.\(segment.id)")
                 }
                 Spacer(minLength: 0)
-                if session.hasFinalizedAudio && session.retention.audioDeletedAt == nil {
-                    Button {
-                        if isAudioExpanded { playback.stop() }
-                        else { playback.toggle(session: session, segmentIDs: paragraph.segments.map(\.id)) }
-                    } label: {
-                        Image(systemName: isAudioExpanded ? "xmark" : "play.fill")
-                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                    }.disabled(!coordinator.canMutateSession(session.id)).accessibilityLabel(AppLocalization.text(isAudioExpanded ? "Close audio player" : "Audio"))
-                        .accessibilityIdentifier("transcript.audio.\(segment.id)")
-                }
             }.buttonStyle(.borderless)
             if let participant, let draft = participantEdit, draft.sessionID == session.id,
                draft.speakerID == participant.id, draft.paragraphID == paragraph.id {
                 participantEditor(participant, session: session, draft: draft, segments: paragraph.segments)
             }
-            MobileTranscriptText(paragraph: paragraph, words: words) {
+            MobileTranscriptText(paragraph: paragraph, words: words, playback: playback, following: following, play: { position in
+                guard coordinator.canMutateSession(session.id) else { return }
+                play(session, words: words, track: segment.sourceTrackID, from: position)
+            }) {
                 guard coordinator.canCorrectTranscript(session.id) else { return }
                 edit = MeetingEditDraft(session: session,
                     kind: paragraph.segments.count == 1 ? .segment(segment) : .paragraph(paragraph.segments),
                     text: paragraph.text)
             }
-            if isAudioExpanded {
-                MeetingSegmentAudioPlayer(playback: playback, isLoading: playback.isLoading)
-            }
         }.accessibilityElement(children: .contain).accessibilityIdentifier("transcript.paragraph.\(paragraph.id)")
+    }
+
+    /// The sound goes on through the paragraphs to the end of the recording.
+    private func play(_ session: MeetingSession, words: MobileTranscriptWords, track: MeetingAudioTrackID, from position: Double) {
+        following.follow(playback)
+        playback.play(session: session, trackID: track, places: MobileTranscriptPhrases.places(of: words.paragraphs), from: position)
     }
 
     /// Success when capture ends normally and a warning when it ends early; nothing on restore.
@@ -1259,6 +1450,7 @@ struct MobileMeetingRoot: View {
         historySnapshot.applyCommitted(session)
     }
     private func refreshHistory() async {
+        guard !answersLink else { return }
         let job = privatePresentation.publications.start(affectsBusy: false) { admission in
             await historySnapshot.refresh()
             guard privatePresentation.publications.canPublish(admission) else { return }
@@ -1271,10 +1463,13 @@ struct MobileMeetingRoot: View {
     /// A meeting restored as interrupted or failed is the coordinator's open recovery offer.
     /// Its page opens once on launch, so Retry is the first thing seen, as before. The launch
     /// retention sweep can keep the coordinator busy for a moment; the page waits up to 15 s.
+    /// A link answered later starts this task again and must not take the person from their screen.
     private func openRestoredRecovery() async {
+        guard !privatePresentation.offeredRecovery else { return }
         for _ in 0..<60 where !coordinator.isQuiescent {
             guard (try? await Task.sleep(nanoseconds: 250_000_000)) != nil else { return }
         }
+        privatePresentation.offeredRecovery = true
         // An Account page reopened across its own sign-in keeps priority over the restored offer.
         guard historyPath.isEmpty, settingsPath.last != .account, coordinator.isQuiescent, let session = coordinator.activeSession,
               session.state == .interrupted || session.state == .failed, canPresent(session) else { return }
@@ -1318,10 +1513,18 @@ struct MobileMeetingRoot: View {
             guard privatePresentation.publications.canPublish(admission) else { return }
             UIPasteboard.general.string = MeetingTranscriptExporter.text(for: output, language: AppLocalization.language)
             copiedSessionID = session.id
+            privatePresentation.copyNoticeSessionID = session.id
+            let notice = MobileTranscriptExportOptions(session).textCaution
+            AccessibilityNotification.Announcement(AppLocalization.text("Transcript copied") + ". " + notice).post()
             privatePresentation.publications.start(affectsBusy: false) { confirmation in
                 try await Task.sleep(for: .seconds(2))
                 guard privatePresentation.publications.canPublish(confirmation) else { return }
                 if copiedSessionID == session.id { copiedSessionID = nil }
+                try await Task.sleep(for: .seconds(6))
+                guard privatePresentation.publications.canPublish(confirmation) else { return }
+                if privatePresentation.copyNoticeSessionID == session.id, copiedSessionID == nil {
+                    privatePresentation.copyNoticeSessionID = nil
+                }
             }
         }
     }
@@ -1351,6 +1554,8 @@ struct MobileMeetingRoot: View {
     private func exportAudio(_ session: MeetingSession) {
         guard canPresent(session) else { return }
         runPrivate { admission in
+            let reading = MeetingAudioReading(session.id)
+            defer { withExtendedLifetime(reading) {} }
             guard let source = try await historySnapshot.storedSource(of: session, in: store) else { throw CocoaError(.fileNoSuchFile) }
             let fresh = source.session
             guard canPresent(fresh),
@@ -1388,6 +1593,8 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
     @Published var settingsPath: [MobileSettingsDestination] = []
     @Published var historyPath: [MeetingSessionID] = []
     @Published var copiedSessionID: MeetingSessionID?
+    @Published var copyNoticeSessionID: MeetingSessionID?
+    @Published var exportRequest: MobileTranscriptExportRequest?
     @Published var search: String = ""
     @Published var error: String?
     @Published var showError: Bool = false
@@ -1398,6 +1605,8 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
     @Published var deletion: MobileRecordingConfirmation?
     @Published var share: MeetingSharePayload?
     @Published var transcriptWords: MobileTranscriptWords?
+    /// The restored recording has had its turn to open by itself.
+    var offeredRecovery = false
     let publications: MobilePrivatePublicationTasks
     /// Signing in or choosing a workspace from Account switches the private profile, which rebuilds
     /// this window's tree. The window's own scene storage carries only that route across it.
@@ -1420,6 +1629,7 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
 
     func invalidate() {
         clearAfterJoin = true
+        offeredRecovery = false
         clear()
         retirePendingWork()
     }
@@ -1427,6 +1637,7 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
     func retirePendingWork() {
         publications.cancel()
         copiedSessionID = nil
+        copyNoticeSessionID = nil
         guard cleanupTask == nil else { return }
         cleanupTask = Task { @MainActor in
             await self.publications.cancelAndJoin()
@@ -1451,7 +1662,8 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
             destination = .meetings; settingsPath = []
         }
         historyPath = []; search = ""
-        copiedSessionID = nil; edit = nil; participantEdit = nil; speakerAssignment = nil; deletion = nil
+        copiedSessionID = nil; copyNoticeSessionID = nil; exportRequest = nil
+        edit = nil; participantEdit = nil; speakerAssignment = nil; deletion = nil
         share?.cleanup(); share = nil
         transcriptWords = nil
         error = nil; showError = false; showMicrophoneSettings = false
@@ -1465,7 +1677,7 @@ private struct MeetingTranscriptParagraphs<Paragraph: View>: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: theme.metrics.spacing.xl) { ForEach(words.paragraphs) { paragraph($0) } }
+        LazyVStack(alignment: .leading, spacing: theme.metrics.spacing.sm) { ForEach(words.paragraphs) { paragraph($0) } }
     }
 }
 
@@ -1537,6 +1749,9 @@ private struct MeetingParticipantInlineEditor: View {
                 Text(AppLocalization.text(isLocalUser ? "Remove You designation" : "This is me"))
                     .frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(Rectangle())
             }.accessibilityIdentifier("transcript.participant.\(isLocalUser ? "removeYou" : "markYou")")
+            Text(AppLocalization.text("The You label applies only to this recording."))
+                .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
             if let reassign {
                 Button(action: reassign) {
                     Text(AppLocalization.text("Change speaker")).frame(minWidth: 44, minHeight: 44, alignment: .leading)

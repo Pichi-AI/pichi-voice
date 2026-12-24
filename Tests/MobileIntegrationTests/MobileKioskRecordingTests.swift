@@ -81,6 +81,46 @@ final class MobileKioskRecordingTests: XCTestCase {
         #endif
     }
 
+    /// A start link does not wait for the setup job to check the models again: it is answered
+    /// once the microphone runs.
+    func testAStartLinkRecordsWithoutWaitingForTheModelSetupWhenTheModelsAreThere() async throws {
+        let fixture = try Fixture()
+        addTeardownBlock { await fixture.cleanup() }
+        var setupStarted = false
+        let required = MobileRequiredResources(prepareSpeech: {
+            setupStarted = true
+            try await Task.sleep(for: .seconds(600))
+        }, speakerStore: { _ in nil })
+        var installed = true
+        let recorder = MobileLocalAPICoordinatorRecording(coordinator: fixture.coordinator, required: required,
+            privacyActivation: fixture.privacy, settings: fixture.settings, publications: MobilePrivatePublicationTasks(capture: {
+                .init(profile: PrivateProfileStorage.current, projectionRevision: PrivateProfileService.shared.projectionRevision)
+            }, validate: { _ in true }),
+            store: fixture.store, wordDictionary: { .shared }, modelsInstalled: { installed })
+        var told: [UUID] = []
+        var returned = false
+        let id = try await recorder.start(.init(title: "Synthetic visit")) { id in
+            XCTAssertFalse(returned, "told before the start returns")
+            XCTAssertTrue(fixture.coordinator.isRecording)
+            told.append(id)
+        }
+        returned = true
+        XCTAssertEqual(told, [id])
+        XCTAssertTrue(fixture.coordinator.isRecording)
+        XCTAssertFalse(setupStarted)
+        _ = try await fixture.coordinator.stopAndTranscribe()
+
+        // With a model missing the start waits for the setup job, as the Record button does.
+        installed = false
+        let waiting = Task { try await recorder.start(.init()) }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(90))
+        while !setupStarted, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(setupStarted)
+        XCTAssertFalse(fixture.coordinator.isRecording)
+        waiting.cancel()
+        _ = await waiting.result
+    }
+
     /// The owner starts the next meeting while the previous one is still transcribed: the transcription
     /// makes room, continues after the second Stop, and keeps the title typed meanwhile.
     func testNextRecordingStartsWhileThePreviousIsTranscribed() async throws {
@@ -309,12 +349,16 @@ final class MobileKioskRecordingTests: XCTestCase {
     func testLocalAPIRecordsThroughTheSameStartAndStop() async throws {
         let fixture = try Fixture(usesRequestedTitle: true)
         addTeardownBlock { await fixture.cleanup() }
+        let dictionary = MobileWordDictionary(folder: fixture.root.appendingPathComponent("dictionaries"), settings: fixture.settings)
+        try dictionary.add("Ефремцев")
         let visible = MobilePrivatePublicationContext(profile: PrivateProfileSnapshot(id: "synthetic", context: nil,
             generation: UUID(), rootDirectory: fixture.root, legacyRootDirectory: fixture.root, isReadable: true),
             projectionRevision: UUID())
         let recording = MobileLocalAPICoordinatorRecording(coordinator: fixture.coordinator, required: fixture.required,
             privacyActivation: fixture.privacy, settings: fixture.settings,
-            publications: MobilePrivatePublicationTasks(capture: { visible }, validate: { $0 == visible }))
+            publications: MobilePrivatePublicationTasks(capture: { visible }, validate: { $0 == visible }),
+            store: fixture.store, wordDictionary: { dictionary })
+        XCTAssertNil(recording.liveCorrection(), "nothing is being recorded")
         let named = MobileLocalAPI.RecordingDetails(title: "Встреча 1", location: "Офис, этаж 3", externalID: "42/7")
         var ids: [UUID] = []
         for (details, silence) in [(named, nil), (.init(), 300)] {
@@ -322,6 +366,8 @@ final class MobileKioskRecordingTests: XCTestCase {
             ids.append(id)
             XCTAssertEqual(recording.state, .recording(id))
             XCTAssertEqual(recording.activeSessionID, id)
+            let correct = await (try XCTUnwrap(recording.liveCorrection())).value
+            XCTAssertEqual(correct("Позвони Эфремцеву", [], false), "Позвони Ефремцеву")
             try await recording.stop(expiredKeepAliveSeconds: silence)
             XCTAssertEqual(recording.state, .completed(id))
         }
@@ -350,9 +396,11 @@ final class MobileKioskRecordingTests: XCTestCase {
         let visible = MobilePrivatePublicationContext(profile: PrivateProfileSnapshot(id: "synthetic", context: nil,
             generation: UUID(), rootDirectory: fixture.root, legacyRootDirectory: fixture.root, isReadable: true),
             projectionRevision: UUID())
+        let dictionary = MobileWordDictionary(folder: fixture.root.appendingPathComponent("dictionaries"), settings: fixture.settings)
         let recording = MobileLocalAPICoordinatorRecording(coordinator: fixture.coordinator, required: fixture.required,
             privacyActivation: fixture.privacy, settings: fixture.settings,
-            publications: MobilePrivatePublicationTasks(capture: { visible }, validate: { $0 == visible }))
+            publications: MobilePrivatePublicationTasks(capture: { visible }, validate: { $0 == visible }),
+            store: fixture.store, wordDictionary: { dictionary })
         XCTAssertTrue(recording.canStartNewRecording)
         let first = try await recording.start(.init(externalID: "visit-1"))
         XCTAssertFalse(recording.canStartNewRecording, "one recording at a time")
@@ -370,7 +418,7 @@ final class MobileKioskRecordingTests: XCTestCase {
         fixture.processing.finish()
         try await recording.stop(expiredKeepAliveSeconds: nil)
         var saved: MeetingSession?
-        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(90))
         while saved?.state != .completed, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
             saved = try await fixture.store.load(id: first)
@@ -379,8 +427,72 @@ final class MobileKioskRecordingTests: XCTestCase {
         XCTAssertEqual(saved?.externalID, "visit-1")
     }
 
+    /// A dictionary must not write back a name that the cleanup of private data has taken out of the live text.
+    func testLiveTextOfARecordingWithCleanupIsNotWrittenByTheDictionaries() async throws {
+        let fixture = try Fixture(cleansPrivateData: true)
+        addTeardownBlock { await fixture.cleanup() }
+        let dictionary = MobileWordDictionary(folder: fixture.root.appendingPathComponent("dictionaries"), settings: fixture.settings)
+        try dictionary.add("Ефремцев")
+        let recording = MobileLocalAPICoordinatorRecording(coordinator: fixture.coordinator, required: fixture.required,
+            privacyActivation: fixture.privacy, settings: fixture.settings,
+            publications: MobilePrivatePublicationTasks(capture: { nil }, validate: { _ in false }),
+            store: fixture.store, wordDictionary: { dictionary })
+        _ = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
+        XCTAssertEqual(fixture.coordinator.activeSession?.piiRedactionEnabled, true)
+        XCTAssertNil(recording.liveCorrection())
+    }
+
     // Generous deadlines: the shared CI runner is several times slower than a Mac. The loops end as soon as
     // the condition holds, and the assertions after them are unchanged.
+    /// A start that waits for the last recording to let go of the microphone reads the same store as the
+    /// cleanup of old audio, so a long history is read only once the new recording runs.
+    func testTheHistoryIsNotReadAheadOfAStartThatWaitsForTheLastRecording() async throws {
+        let reads = MaintenanceReads()
+        let fixture = try Fixture(coordinatorStore: { ReadCountingStore(inner: $0, reads: reads) })
+        addTeardownBlock { await fixture.cleanup() }
+        try await MobileMeetingRecordingActions.start(coordinator: fixture.coordinator,
+            required: fixture.required, privacyActivation: fixture.privacy, settings: fixture.settings)
+        await fixture.capture.onStart { reads.captureStarted() }
+        fixture.arbiter.holdsRelease = true
+        defer { fixture.arbiter.finishRelease() }
+        let stop = Task { try await fixture.coordinator.stopAndTranscribe() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(90))
+        while !fixture.arbiter.isReleasing, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(fixture.arbiter.isReleasing)
+        let readsBeforeNextStart = reads.count
+
+        let next = Task {
+            try await MobileMeetingRecordingActions.start(coordinator: fixture.coordinator,
+                required: fixture.required, privacyActivation: fixture.privacy, settings: fixture.settings)
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        fixture.arbiter.finishRelease()
+        try await next.value
+        _ = try await stop.value
+
+        XCTAssertEqual(reads.countAtCaptureStart, readsBeforeNextStart)
+    }
+
+    func testTheAudioCleanupWaitsUntilTheRecordingIsOver() async throws {
+        let reads = MaintenanceReads()
+        let fixture = try Fixture(coordinatorStore: { ReadCountingStore(inner: $0, reads: reads) })
+        addTeardownBlock { await fixture.cleanup() }
+        try await MobileMeetingRecordingActions.start(coordinator: fixture.coordinator,
+            required: fixture.required, privacyActivation: fixture.privacy, settings: fixture.settings)
+        let readsWhileRecording = reads.count
+
+        await fixture.coordinator.sweepExpiredAudio()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(reads.count, readsWhileRecording, "nothing is read while the microphone records")
+
+        _ = try await fixture.coordinator.stopAndTranscribe()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(90))
+        while reads.count == readsWhileRecording, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertGreaterThan(reads.count, readsWhileRecording, "the cleanup that was put off runs afterwards")
+    }
+
     private func waitForProcessing(_ fixture: Fixture) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(90))
         while !fixture.processing.isWaiting, ContinuousClock.now < deadline {
@@ -428,7 +540,7 @@ final class MobileKioskRecordingTests: XCTestCase {
 
     private nonisolated enum SyntheticFailure: Error { case preparation }
 
-    private final class Fixture {
+    final class Fixture {
         static let secret = "Synthetic hidden transcript Ёё 4829"
         let suite = "MobileKioskRecordingTests.\(UUID().uuidString)"
         let root: URL
@@ -442,34 +554,46 @@ final class MobileKioskRecordingTests: XCTestCase {
         let required: MobileRequiredResources
         let privacy: MobilePrivacyActivation
         let access = MobileKioskAccess(storage: MemoryCredentialStore())
+        let configuration: MeetingCaptureConfiguration
 
-        init(failPreparation: Bool = false, usesRequestedTitle: Bool = false,
-             afterSpeechPreparation: @escaping @MainActor () -> Void = {}) throws {
-            root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        /// `streams`: the text is written while the recording runs. `folder`: what an earlier launch has left.
+        init(failPreparation: Bool = false, usesRequestedTitle: Bool = false, cleansPrivateData: Bool = false,
+             streams: Bool = false, savesAudio: Bool = true, folder: URL? = nil,
+             afterSpeechPreparation: @escaping @MainActor () -> Void = {},
+             coordinatorStore: (MeetingSessionStore) -> any MeetingSessionStoring = { $0 },
+             locationResolver: ((SettingsStore) -> any MeetingLocationResolving)? = nil) throws {
+            root = folder ?? FileManager.default.temporaryDirectory.appendingPathComponent(suite)
             defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
             settings = SettingsStore(defaults: defaults)
             settings.fluidMeetEnabled = true
-            settings.selectedSpeechModel = .whisperSmall
+            settings.selectedSpeechModel = streams ? .parakeetTDTv2 : .whisperSmall
+            if streams { settings.meetingTranscriptionBackendID = .productionDefault }
             settings.meetingSaveAudio = true
             settings.meetingAudioRetentionPolicy = .never
             settings.meetingSpeakerLabelsEnabled = false
             settings.meetingPIIRedactionRequested = false
             settings.meetingPIIRedactionEnabled = false
             store = MeetingSessionStore(rootDirectory: root.appendingPathComponent("meetings"))
-            let configuration = MeetingCaptureConfiguration(mode: .inRoom, title: Self.secret,
-                languageCode: "ru", microphone: .init(captureDeviceID: "synthetic-kiosk-input",
-                    displayName: "Synthetic input"), audioStorageMode: .retainedFiles,
-                speakerLabelsEnabled: false, transcriptionBackendID: MeetingBackendID.legacyCompatibility.rawValue)
-            coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: processing,
+            var configuration = MeetingCaptureConfiguration(mode: .inRoom, title: Self.secret,
+                languageCode: streams ? "en" : "ru", microphone: .init(captureDeviceID: "synthetic-kiosk-input",
+                    displayName: "Synthetic input"), audioStorageMode: savesAudio ? .retainedFiles : .memoryOnly,
+                speakerLabelsEnabled: false, piiRedactionEnabled: cleansPrivateData,
+                transcriptionBackendID: streams ? nil : MeetingBackendID.legacyCompatibility.rawValue)
+            if streams { configuration.speakerProcessingMode = .streaming }
+            let recorded = configuration
+            self.configuration = recorded
+            coordinator = MeetingSessionCoordinator(store: coordinatorStore(store), capture: capture, processing: processing,
                 audioArbiter: arbiter, settings: settings,
+                locationResolver: locationResolver?(settings),
                 defaultConfigurationResolver: { _, title in
-                    guard usesRequestedTitle else { return configuration }
+                    guard usesRequestedTitle else { return recorded }
                     // As the app's own resolver: the requested title, with a time added to a default one.
-                    var requested = configuration
+                    var requested = recorded
                     requested.title = title
                     requested.timestampDefaultTitle = true
                     return requested
-                }, processingLogger: { _ in })
+                }, registeredModelsExistOnDisk: { streams ? true : PichiMeetingProviderFactory.registeredModelsExistOnDisk(for: $0) },
+                processingLogger: { _ in })
             let artifact = MeetingNemotronModelArtifact(packageURL: root.appendingPathComponent("invented-artifact"),
                 totalByteCount: 1, fileCount: 1, manifestSHA256: "synthetic", entryMetadataSHA256: "synthetic")
             let speakerStore = MeetingDiarizationModelStore(supportsOwnerVoiceVerification: false,
@@ -493,22 +617,31 @@ final class MobileKioskRecordingTests: XCTestCase {
         }
     }
 
-    private nonisolated final class MemoryCredentialStore: MobileKioskCredentialStoring, @unchecked Sendable {
+    nonisolated final class MemoryCredentialStore: MobileKioskCredentialStoring, @unchecked Sendable {
         func read() throws -> Data? { nil }
         func write(_ data: Data) throws { throw SyntheticFailure.preparation }
     }
 
-    private actor SyntheticCapture: MeetingCaptureControlling {
+    actor SyntheticCapture: MeetingCaptureControlling {
         private var writer: MeetingAudioChunkWriter?
         private var startedAt = Date()
         private(set) var measuredPeak: Float = 0
         private(set) var hasStopped = false
+        private var started: (@Sendable () -> Void)?
+        private var stopped: (@Sendable (MeetingSessionID) async -> Void)?
+        private var report: (@Sendable (MeetingCaptureEvent) -> Void)?
 
+        func onStart(_ action: @escaping @Sendable () -> Void) { started = action }
+        /// The microphone is off and its file is closed; the last words are still being recognized.
+        func onStop(_ action: @escaping @Sendable (MeetingSessionID) async -> Void) { stopped = action }
+        func send(_ event: MeetingCaptureEvent) { report?(event) }
         func preflightPermissions() async throws {}
 
         func start(session: MeetingSession, configuration: MeetingCaptureConfiguration,
                    sessionDirectory: URL, eventHandler: @escaping @Sendable (MeetingCaptureEvent) -> Void,
                    liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?) async throws -> MeetingCaptureStartResult {
+            started?()
+            report = eventHandler
             startedAt = session.startedAt
             hasStopped = false
             let track = MeetingAudioTrack(id: UUID(), kind: .microphone,
@@ -544,6 +677,7 @@ final class MobileKioskRecordingTests: XCTestCase {
             self.writer = nil
             let track = await writer.stop()
             hasStopped = true
+            await stopped?(sessionID)
             return .init(tracks: [track], stoppedAt: startedAt.addingTimeInterval(1.5))
         }
 
@@ -552,11 +686,39 @@ final class MobileKioskRecordingTests: XCTestCase {
         }
     }
 
-    private final class SyntheticProcessing: MeetingProcessingControlling {
+    final class SyntheticProcessing: MeetingProcessingControlling {
         var hold = false
         var failsAfterHold = false
         private(set) var isWaiting = false
         private var continuation: CheckedContinuation<Void, Never>?
+        /// The text of the pass after the recording; by default one secret phrase.
+        var finalSegments: ((MeetingSession) throws -> [MeetingTranscriptSegment])?
+        private var checkpoint: (@MainActor (MeetingPCMTranscriptBatch) async throws -> Void)?
+        private var preview: (@MainActor @Sendable (MeetingLivePartial?) async throws -> Void)?
+
+        func validateMemoryAudioInput(configuration: MeetingCaptureConfiguration,
+                                      backendID: MeetingBackendID) throws -> MeetingBackendDescriptor {
+            try XCTUnwrap(MeetingTranscriptionBackendRegistry.makeDefault().descriptor(for: backendID))
+        }
+
+        func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
+                                checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void,
+                                preview: @escaping @MainActor @Sendable (MeetingLivePartial?) async throws -> Void) async throws {
+            self.checkpoint = checkpoint
+            self.preview = preview
+        }
+
+        /// Finished words, as the recognizer hands them over while the recording runs or is being stopped.
+        func write(_ segments: [MeetingTranscriptSegment]) async throws {
+            try await XCTUnwrap(checkpoint)(.init(segments: segments))
+        }
+
+        /// The words of the phrase that is not finished yet.
+        func draft(_ text: String?, start: Double = 0) async throws {
+            try await XCTUnwrap(preview)(text.map { MeetingLivePartial(id: UUID(), text: $0, start: start) })
+        }
+
+        func cancelMemoryAudio(sessionID: MeetingSessionID) async { checkpoint = nil; preview = nil }
 
         func process(session: MeetingSession, sessionDirectory: URL,
                      progress: @escaping @MainActor (MeetingProcessingStage) -> Void) async throws -> MeetingProcessingResult {
@@ -578,9 +740,10 @@ final class MobileKioskRecordingTests: XCTestCase {
                 if failsAfterHold { throw SyntheticFailure.preparation }
             }
             let track = try XCTUnwrap(session.audioTracks.first)
-            return .init(speakers: [], segments: [.init(id: UUID(), start: .init(value: 0, timescale: 16_000),
+            let segments = try finalSegments?(session) ?? [.init(id: UUID(), start: .init(value: 0, timescale: 16_000),
                 end: .init(value: 24_000, timescale: 16_000), sourceTrackID: track.id, speakerID: nil,
-                text: Fixture.secret, revision: 0, status: .final, overlap: .none, completeness: .complete)],
+                text: Fixture.secret, revision: 0, status: .final, overlap: .none, completeness: .complete)]
+            return .init(speakers: [], segments: segments,
                 attempt: .init(id: UUID(), startedAt: Date(), completedAt: Date(), stage: .completed,
                     pipelineVersion: MeetingProcessingPipeline.pipelineVersion, asrProvider: "synthetic",
                     asrModel: "synthetic", diarizationModel: nil, lastCompletedTrackID: track.id, errorCode: nil))
@@ -599,10 +762,18 @@ final class MobileKioskRecordingTests: XCTestCase {
         }
     }
 
-    private final class SyntheticArbiter: MeetingAudioActivityArbitrating {
+    final class SyntheticArbiter: MeetingAudioActivityArbitrating {
         private(set) var acquireCount = 0
         private(set) var releaseCount = 0
         private(set) var hasLease = false
+        var holdsRelease = false
+        private var held: CheckedContinuation<Void, Never>?
+        var isReleasing: Bool { held != nil }
+        func finishRelease() {
+            holdsRelease = false
+            held?.resume()
+            held = nil
+        }
         func acquireMeetingCapture() async throws -> MeetingAudioActivityLease {
             XCTAssertFalse(hasLease)
             hasLease = true
@@ -610,9 +781,63 @@ final class MobileKioskRecordingTests: XCTestCase {
             return .init(id: UUID())
         }
         func release(_ lease: MeetingAudioActivityLease) async {
+            if holdsRelease { await withCheckedContinuation { held = $0 } }
             XCTAssertTrue(hasLease)
             hasLease = false
             releaseCount += 1
+        }
+    }
+
+    private nonisolated final class MaintenanceReads: @unchecked Sendable {
+        private let lock = NSLock()
+        private var reads = 0
+        private var atStart: Int?
+        var count: Int { lock.withLock { reads } }
+        var countAtCaptureStart: Int? { lock.withLock { atStart } }
+        func read() { lock.withLock { reads += 1 } }
+        func captureStarted() { lock.withLock { atStart = reads } }
+    }
+
+    private actor ReadCountingStore: MeetingSessionStoring {
+        private let inner: MeetingSessionStore
+        private let reads: MaintenanceReads
+
+        init(inner: MeetingSessionStore, reads: MaintenanceReads) { self.inner = inner; self.reads = reads }
+
+        func loadHistoryForMaintenance() async throws -> [MeetingSession] {
+            reads.read()
+            return try await inner.loadHistoryForMaintenance()
+        }
+        func prepareCapturePersistencePolicy() async throws -> MeetingCapturePersistencePolicy {
+            try await inner.prepareCapturePersistencePolicy()
+        }
+        func captureOwnership(for id: MeetingSessionID, configuration: MeetingCaptureConfiguration) async throws
+            -> MeetingProfileOwnership? {
+            try await inner.captureOwnership(for: id, configuration: configuration)
+        }
+        func cancelCaptureAdmission(for id: MeetingSessionID) async { await inner.cancelCaptureAdmission(for: id) }
+        func create(_ session: MeetingSession) async throws { try await inner.create(session) }
+        func save(_ session: MeetingSession) async throws { try await inner.save(session) }
+        func load(id: MeetingSessionID) async throws -> MeetingSession? { try await inner.load(id: id) }
+        func loadExistingSource(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws
+            -> (session: MeetingSession, directory: URL)? {
+            try await inner.loadExistingSource(id: id, expectedOwnership: expectedOwnership)
+        }
+        func loadTranscript(id: MeetingSessionID) async throws -> MeetingSession? { try await inner.loadTranscript(id: id) }
+        func loadAll() async throws -> [MeetingSession] { try await inner.loadAll() }
+        func loadRecoverable() async throws -> [MeetingSession] { try await inner.loadRecoverable() }
+        func sessionDirectory(for id: MeetingSessionID) async throws -> URL { try await inner.sessionDirectory(for: id) }
+        func existingSessionDirectory(for id: MeetingSessionID) async throws -> URL? {
+            try await inner.existingSessionDirectory(for: id)
+        }
+        func delete(id: MeetingSessionID) async throws { try await inner.delete(id: id) }
+        func delete(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership,
+                    validating: @Sendable (MeetingSession) throws -> Void) async throws {
+            try await inner.delete(id: id, expectedOwnership: expectedOwnership, validating: validating)
+        }
+        func deleteAudioFiles(for id: MeetingSessionID) async throws { try await inner.deleteAudioFiles(for: id) }
+        func deleteAudioFiles(for id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws {
+            try await inner.deleteAudioFiles(for: id, expectedOwnership: expectedOwnership)
         }
     }
 

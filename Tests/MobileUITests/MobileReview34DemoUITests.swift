@@ -75,8 +75,8 @@ final class MobileReview34DemoUITests: XCTestCase {
         }
 
         let closeLabels = ["Close audio player", "Закрыть аудиоплеер"]
-        let transportLabels = ["Pause audio chunk", "Приостановить воспроизведение фрагмента",
-                               "Play audio chunk", "Воспроизвести аудиофрагмент"]
+        let transportLabels = ["Pause playback", "Приостановить воспроизведение",
+                               "Play recording", "Воспроизвести запись"]
         guard expectedExistingHistory(currentIDs),
               app.state == .runningForeground, app.alerts.count == 0, app.sheets.count == 0,
               !app.buttons["meeting.stop"].exists, !app.descendants(matching: .any)["meeting.processing"].firstMatch.exists,
@@ -226,15 +226,17 @@ final class MobileReview34DemoUITests: XCTestCase {
             guard let owner = playbackOwner else { return }
             let matches = paragraph(owner)
             let control = matches.firstMatch.buttons.matching(identifier: owner.audioID).firstMatch
+            // One player serves the whole page, below the text.
+            let player = app.descendants(matching: .any).matching(identifier: "transcript.player").firstMatch
             func joined() -> Bool {
                 hasPlaybackScope(owner) && !closeLabels.contains(control.label)
-                    && matches.firstMatch.sliders.count == 0
-                    && matches.firstMatch.buttons.matching(NSPredicate(format: "label IN %@", transportLabels)).count == 0
+                    && player.sliders.count == 0
+                    && player.buttons.matching(NSPredicate(format: "label IN %@", transportLabels)).count == 0
             }
             try await PhysicalOwnedRecordingCleanup.run(observe: {
                 guard hasPlaybackScope(owner) else { return nil }
-                if closeLabels.contains(control.label) || matches.firstMatch.sliders.count > 0
-                    || matches.firstMatch.buttons.matching(NSPredicate(format: "label IN %@", transportLabels)).count > 0 {
+                if closeLabels.contains(control.label) || player.sliders.count > 0
+                    || player.buttons.matching(NSPredicate(format: "label IN %@", transportLabels)).count > 0 {
                     observedOwnedPlayback = true
                 }
                 return PhysicalUITransitionWait.ownedRecordingAction(
@@ -350,9 +352,9 @@ final class MobileReview34DemoUITests: XCTestCase {
                 try await Task.sleep(nanoseconds: 3_000_000_000)
                 try await closeOwnedPlayback()
             } else if coreVideo { throw Unverified() }
-            let more = app.buttons["transcript.more"]
-            guard completedTranscript(), more.isEnabled, more.isHittable else { throw Unverified() }
-            more.tap()
+            let share = app.buttons["transcript.share"]
+            guard completedTranscript(), share.isEnabled, share.isHittable else { throw Unverified() }
+            share.tap()
             let json = app.buttons.matching(NSPredicate(format: "label IN %@", ["Export as JSON", "Экспортировать как JSON"]))
             guard json.count == 1, json.element.isHittable else { throw Unverified() }
             ownsShare = true; json.element.tap()

@@ -33,6 +33,18 @@ final class RussianLexiconTests: XCTestCase {
         for word in ["квантобублозавр", "Pichi", ""] { XCTAssertNil(try self.lexicon.kind(of: word), word) }
     }
 
+    func testKnowsWhetherAWordGoesOn() throws {
+        for beginning in ["фрагмен", "ФРАГМЕН", "перетас", "договор", "москв", "ефремо", "я"] {
+            XCTAssertTrue(try self.lexicon.hasLongerWord(beginningWith: beginning), beginning)
+        }
+        for beginning in [
+            "бисапро", "квантобу", "фрагментами", "Pichi", "фраг*", "фраг?", "два слова", "", String(repeating: "я", count: 40),
+            String(repeating: "я", count: 65),
+        ] {
+            XCTAssertFalse(try self.lexicon.hasLongerWord(beginningWith: beginning), beginning)
+        }
+    }
+
     func testDecomposedSpellingIsTheSameWord() throws {
         XCTAssertTrue(try self.lexicon.contains("Е\u{308}ЛКА"))
         XCTAssertTrue(try self.lexicon.contains("и\u{306}од"))

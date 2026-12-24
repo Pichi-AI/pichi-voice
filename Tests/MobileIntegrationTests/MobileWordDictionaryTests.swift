@@ -68,6 +68,37 @@ final class MobileWordDictionaryTests: XCTestCase {
         XCTAssertEqual(try self.corrected("ксорелто", by: dictionary), "Ксарелто")
     }
 
+    func testLiveTextIsCorrectedByTheDictionaryAsItWasAtItsStart() async throws {
+        let dictionary = self.dictionary()
+        XCTAssertNil(dictionary.liveCorrection(languageCode: "ru"), "Without words live text has nothing to wait for")
+        try dictionary.add("Ефремцев")
+        let correct = await (try XCTUnwrap(dictionary.liveCorrection(languageCode: "auto"))).value
+        try dictionary.add("Ксарелто")
+        XCTAssertEqual(correct("Позвони Эфремцеву.", [], false), "Позвони Ефремцеву.")
+        XCTAssertEqual(correct("Где ксорелто", [], false), "Где ксорелто")
+        // A name alone does not tell the language. The words before it do.
+        XCTAssertEqual(correct("Эфремцеву.", [], false), "Эфремцеву.")
+        XCTAssertEqual(correct("Эфремцеву.", ["Кому", "позвонить?"], false), "Ефремцеву.")
+    }
+
+    /// The owner's limit for one update of live text is 0.2 seconds, on the oldest tablet too and with every list on.
+    /// Words that no list knows take the longest, and this build is many times slower than the one people get.
+    func testLiveTextIsCorrectedAtOnce() async throws {
+        let dictionary = self.dictionary()
+        for list in dictionary.lists { try dictionary.setEnabled(list, true) }
+        let correct = await (try XCTUnwrap(dictionary.liveCorrection(languageCode: "ru"))).value
+        let heard = "Доктор назначил амлодепин и бисапролол утром а вечером глебенкламид после еды ".split(separator: " ")
+        var slowest: UInt64 = 0
+        for count in 1...60 {
+            let draft = (0..<count).map { heard[$0 % heard.count] }.joined(separator: " ")
+            // Only the work of this thread counts, not what else the computer does.
+            let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID), corrected = correct(draft, [], true)
+            slowest = max(slowest, clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start)
+            if count == 60 { XCTAssertTrue(corrected.hasPrefix("Доктор назначил амлодипин и бисопролол утром"), corrected) }
+        }
+        XCTAssertLessThan(Double(slowest) / 1e9, 0.2)
+    }
+
     /// After a launch no file has been read yet. A long recording ends when its dictionary may be another one or gone.
     func testARecordingKeepsTheWordsOfAFileThatIsReplacedOrRemovedMeanwhile() async throws {
         let file = self.root.appendingPathComponent("Проект.txt"), heard = "Эфремцеву ксорелто"

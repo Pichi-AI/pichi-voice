@@ -54,9 +54,9 @@ nonisolated struct WordDictionaryCorrector: Sendable {
         do { return try RussianLexicon().kind(of: word) } catch { return .word }
     }
 
-    func corrected(_ text: String, isRussian: Bool = true) -> String {
+    func corrected(_ text: String, isRussian: Bool = true, isUnfinished: Bool = false) -> String {
         var result = "", end = text.startIndex
-        for correction in self.corrections(in: text, isRussian: isRussian) {
+        for correction in self.corrections(in: text, isRussian: isRussian, isUnfinished: isUnfinished) {
             result += text[end..<correction.range.lowerBound] + correction.text
             end = correction.range.upperBound
         }
@@ -64,21 +64,24 @@ nonisolated struct WordDictionaryCorrector: Sendable {
     }
 
     /// Words are compared by sound only in Russian speech: other languages have no list of existing words.
-    func corrections(in text: String, isRussian: Bool = true) -> [Correction] {
+    /// While a text is still being heard, its last word may be only the beginning of one.
+    func corrections(in text: String, isRussian: Bool = true, isUnfinished: Bool = false) -> [Correction] {
         let tokens = self.tokens(of: text, isRussian: isRussian)
         var corrections: [Correction] = [], guesses: [String: WordDictionaryIndex.Match?] = [:], position = 0, end = text.startIndex
         while position < tokens.count {
-            guard let found = self.replacement(at: position, in: tokens, of: text, guesses: &guesses) else {
+            guard let found = self.replacement(at: position, in: tokens, of: text, guesses: &guesses),
+                  case let heard = tokens[position..<position + found.count],
+                  case let range = heard[position].range.lowerBound..<heard[heard.endIndex - 1].range.upperBound,
+                  !isUnfinished || range.upperBound < text.endIndex || !self.mayGoOn(heard.map(\.spelling)) else {
                 position += 1
                 continue
             }
-            let range = tokens[position].range.lowerBound..<tokens[position + found.count - 1].range.upperBound
             var listed = self.decided(found.text, found.word)
-            listed.text = self.withoutRest(listed.text, of: listed.word, heard: tokens[position..<position + found.count], before: tokens[(position + found.count)...], in: text)
+            listed.text = self.withoutRest(listed.text, of: listed.word, heard: heard, before: tokens[(position + found.count)...], in: text)
             let place = Correction(range: range, text: listed.text, in: text[end...]).range
             let correction = Correction(range: place, text: Self.capitalized(listed.text, like: text[place]), word: listed.word)
             if !correction.isMade(in: text), !Self.isAddress(correction, in: text),
-               !Self.isCaseForm(correction, in: text) || self.isListedMishearing(tokens[position..<position + found.count]) { corrections.append(correction) }
+               !Self.isCaseForm(correction, in: text) || self.isListedMishearing(heard) { corrections.append(correction) }
             end = correction.range.upperBound
             position = tokens[position...].firstIndex { $0.range.lowerBound >= end } ?? tokens.count
         }
@@ -106,6 +109,17 @@ nonisolated struct WordDictionaryCorrector: Sendable {
     private func isListedMishearing(_ heard: ArraySlice<Token>) -> Bool {
         let phrase = Self.phrase(heard.map(\.spelling).joined(separator: " "))
         return self.lists.contains { $0.heard[phrase] != nil }
+    }
+
+    /// Whether another word begins with what was heard: "парацетам" is not "Пирацетам" but a "парацетамол" that has not
+    /// been said to the end, and "фрагмен" is not "Фрагмин" but "фрагменты".
+    private func mayGoOn(_ heard: [String]) -> Bool {
+        let beginnings = [heard.joined(), heard.joined(separator: " ")], first = heard[0].prefix(1)
+        func goesOn(_ word: String) -> Bool { beginnings.contains { word != $0 && word.hasPrefix($0) } }
+        // Without an answer the text stays as recognized. A large dictionary is quick to pass by its first letters.
+        return (try? RussianLexicon().hasLongerWord(beginningWith: beginnings[0])) ?? true
+            || self.words.contains { WordDictionaryIndex.folded($0.text.prefix(1)) == first && goesOn(WordDictionaryIndex.folded($0.text)) }
+            || self.lists.contains { $0.heard.keys.contains(where: goesOn) }
     }
 
     // MARK: - Lists

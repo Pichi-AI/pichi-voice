@@ -13,8 +13,8 @@ info:
     для записей, начатых с параметром `keepalive_s`, и `POST /v1/sessions/{id}/received`,
     когда весь текст получен. После него ключ записи больше не работает.
 
-    Сервер отвечает только на 127.0.0.1, пока идёт запись и ещё 5 секунд после неё.
-    В остальное время соединения нет.
+    Сервер отвечает только на 127.0.0.1: пока идёт запись, пока Pichi после неё дописывает
+    последние слова и ещё 15 секунд после события stopped. В остальное время соединения нет.
     Запросы с заголовком Origin (веб-страницы, WKWebView) получают 403.
 servers:
   - url: http://127.0.0.1:{port}
@@ -85,6 +85,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Transcript" }
               example:
+                complete: false
                 degraded: false
                 duration_s: 12.4
                 external_id: V-1042
@@ -187,7 +188,8 @@ paths:
       summary: Confirm receipt
       description: |
         Последний запрос записи: ваше приложение получило весь текст.
-        Ключ записи сразу перестаёт работать, а её текст исчезает из памяти сервера. Сама запись остаётся в Pichi.
+        Ключ записи сразу перестаёт работать, её текст исчезает из памяти сервера, и повторная ссылка стопа его
+        тоже не вернёт. Поэтому подтвердить можно только текст с `complete: true`. Сама запись остаётся в Pichi.
         Тело не нужно.
       parameters:
         - { $ref: "#/components/parameters/SessionID" }
@@ -264,11 +266,11 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example: { code: keepalive_off, error: This app did not start the recording with keepalive_s. }
     NotAllReceived:
-      description: "Запись ещё не закончилась, или после указанного номера есть новый текст"
+      description: "Запись или её текст ещё не закончены, или после указанного номера есть новый текст"
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
-          example: { code: not_all_received, error: "The recording goes on, or `after` is not its last number." }
+          example: { code: not_all_received, error: "The text is not complete yet, or `after` is not its last number." }
     RequestTooLarge:
       description: Запрос больше 16 КБ
       content:
@@ -304,7 +306,7 @@ components:
         build: { type: string, description: Сборка Pichi Voice }
     Transcript:
       type: object
-      required: [degraded, duration_s, external_id, next_after, partial, session_id, state, utterances]
+      required: [complete, degraded, duration_s, external_id, next_after, partial, session_id, state, utterances]
       properties:
         session_id: { type: string, format: uuid }
         external_id:
@@ -312,6 +314,7 @@ components:
           maxLength: 200
           description: Ваш идентификатор из ссылки старта. null, если вы его не передали
         state: { $ref: "#/components/schemas/State" }
+        complete: { type: boolean, description: "Текст окончательный и совпадает с записью, сохранённой в Pichi" }
         degraded: { type: boolean, description: "Запись идёт с неполадкой, о которой Pichi предупреждает на своём экране, или стоит на паузе из-за звонка или Siri" }
         duration_s: { type: number, description: Длина записи на этот момент в секундах }
         next_after: { type: integer, description: Передайте в after следующего запроса }
@@ -350,12 +353,13 @@ components:
         degraded: { type: boolean, description: "Запись идёт с неполадкой, о которой Pichi предупреждает на своём экране, или стоит на паузе из-за звонка или Siri" }
     StoppedEvent:
       type: object
-      required: [seq, session_id, state, duration_s]
+      required: [seq, session_id, state, duration_s, complete]
       properties:
         seq: { type: integer }
         session_id: { type: string, format: uuid }
-        state: { type: string, enum: [stopped, interrupted, failed] }
+        state: { type: string, enum: [stopped, interrupted, failed], description: "Как закончилась запись: остановили, оборвалась сама или не началась" }
         duration_s: { type: number, description: Длина записи в секундах }
+        complete: { type: boolean, description: "Текст окончательный и совпадает с записью, сохранённой в Pichi. Если false, откройте ссылку стопа с session_id ещё раз" }
     KeepAlive:
       type: object
       required: [keepalive_s, session_id, state]

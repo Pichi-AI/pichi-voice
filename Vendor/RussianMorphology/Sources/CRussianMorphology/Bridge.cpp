@@ -74,3 +74,29 @@ extern "C" int pichi_russian_word_known(const char *word, size_t word_length) {
         return -3;
     }
 }
+
+extern "C" int pichi_russian_word_begins(const char *beginning, size_t beginning_length) {
+    if (beginning == nullptr || beginning_length == 0 || beginning_length > 128 ||
+        std::strpbrk(std::string(beginning, beginning_length).c_str(), "*?") != nullptr ||
+        std::memchr(beginning, '\0', beginning_length) != nullptr) return -1;
+    // The search itself has no way to end early, so the first word found ends it by an exception.
+    struct First final : IMlmaMatch {
+        int MLMAPROC Attach() override { return 0; }
+        int MLMAPROC Detach() override { return 0; }
+        int MLMAPROC AddLexeme(lexeme_t, int, const SStrMatch *) override { isFound = true; throw isFound; }
+        bool isFound = false;
+    } first;
+    int result = -1;
+    try {
+        IMlmaMb *api = nullptr;
+        if (mlmaruGetAPI(LIBMORPH_API_4_MAGIC ":utf-8", reinterpret_cast<void **>(&api)) != 0 ||
+            api == nullptr) return -3;
+        std::string pattern(beginning, beginning_length);
+        pattern += "?*";
+        result = api->FindMatch(&first, pattern.c_str(), pattern.size());
+    } catch (...) {
+        // The library may catch the exception itself or let it through.
+    }
+    // No listed word is as long as the beginnings that do not fit the library's buffer.
+    return first.isFound ? 1 : result == WORDBUFF_FAILED ? 0 : result < 0 ? -3 : 0;
+}
