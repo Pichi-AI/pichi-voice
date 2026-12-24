@@ -35,7 +35,7 @@ final nonisolated class AnalyticsIdentityStore: @unchecked Sendable {
     private let lock = NSLock()
     private var currentID: String?
     private var pendingPurge: Bool
-    private var earlierRequest: URL?
+    private let purgeRequest: URL?
 
     private static let firstOpenKey = "AnalyticsFirstOpenAt"
 
@@ -46,8 +46,8 @@ final nonisolated class AnalyticsIdentityStore: @unchecked Sendable {
         let profile = PrivateProfileStorage.current
         let create = { (profile: PrivateProfileSnapshot) in
             let defaults = PrivateProfileDefaults.bound(to: profile)
-            let earlierRequest = report == .detailed && profile.isReadable ? self.unfinishedOptOut(of: profile) : nil
-            return AnalyticsIdentityStore(defaults: defaults, report: report, earlierRequest: earlierRequest) {
+            let request = profile.isReadable ? self.purgeRequest(for: report, of: profile) : nil
+            return AnalyticsIdentityStore(defaults: defaults, report: report, purgeRequest: request) {
                 PrivateProfileStorage.isReadable(profile)
             }
         }
@@ -55,30 +55,34 @@ final nonisolated class AnalyticsIdentityStore: @unchecked Sendable {
         return profile.isReadable ? profiles.value(for: profile, create: create) : create(profile)
     }
 
-    /// Pichi: versions up to 0.7 kept the cleanup after an opt-out as a file beside the reports. If the choice was
-    /// switched on again before that cleanup ran, only the file says that the older reports must be deleted unsent.
-    /// It stays until they are: settings reach the disk later than files, so a copy there could be lost in a power cut.
-    private static func unfinishedOptOut(of profile: PrivateProfileSnapshot) -> URL? {
-        let request = profile.directory("Analytics").appendingPathComponent("pending-detailed-consent-revocation")
+    /// Pichi: a file beside the reports asks to delete them unsent, and it stays until they are gone. Settings reach the
+    /// disk later than files, so after a power cut the file can be all that is left of an opt-out. Versions up to 0.7 left
+    /// the same file for the detailed report.
+    private static func purgeRequest(for report: AnalyticsReport, of profile: PrivateProfileSnapshot) -> URL {
+        profile.directory("Analytics").appendingPathComponent("pending-\(report.rawValue)-consent-revocation")
+    }
+
+    private static func isRequested(_ request: URL) -> Bool {
         do {
             _ = try FileManager.default.attributesOfItem(atPath: request.path)
+            return true
         } catch CocoaError.fileReadNoSuchFile {
-            return nil
+            return false
         } catch {
             // A file that cannot be read may still be a request.
+            return true
         }
-        return request
     }
 
     init(
         defaults: UserDefaults = .standard,
         report: AnalyticsReport = .detailed,
-        earlierRequest: URL? = nil,
+        purgeRequest: URL? = nil,
         isReadable: @escaping @Sendable () -> Bool = { true }
     ) {
         self.defaults = defaults
         self.report = report
-        self.earlierRequest = earlierRequest
+        self.purgeRequest = purgeRequest
         self.isReadable = isReadable
         let legacyKey = "ShareAnonymousAnalytics"
         self.enabledKey = report == .daily ? "ShareDailyUsage" : legacyKey
@@ -90,7 +94,7 @@ final nonisolated class AnalyticsIdentityStore: @unchecked Sendable {
         }
         // Read the choice before asking for access, so a profile concealed meanwhile never counts as switched on.
         let enabled = (defaults.object(forKey: self.enabledKey) == nil || defaults.bool(forKey: self.enabledKey)) && isReadable()
-        self.pendingPurge = !enabled || defaults.bool(forKey: self.purgeKey) || earlierRequest != nil
+        self.pendingPurge = !enabled || defaults.bool(forKey: self.purgeKey) || purgeRequest.map(Self.isRequested) == true
         if enabled {
             if let existing = defaults.string(forKey: self.idKey), !existing.isEmpty {
                 self.currentID = existing
@@ -126,6 +130,7 @@ final nonisolated class AnalyticsIdentityStore: @unchecked Sendable {
             // Persist cleanup before a rapid off/on or quit can leave old reports behind.
             if !enabled || self.pendingPurge {
                 self.pendingPurge = true
+                self.savePurgeRequest()
                 self.defaults.set(true, forKey: self.purgeKey)
             }
             self.defaults.set(enabled, forKey: self.enabledKey)
@@ -134,8 +139,16 @@ final nonisolated class AnalyticsIdentityStore: @unchecked Sendable {
             } else {
                 self.currentID = nil
                 self.defaults.removeObject(forKey: self.idKey)
+                _ = self.defaults.synchronize()
             }
         }
+    }
+
+    private func savePurgeRequest() {
+        guard let request = self.purgeRequest else { return }
+        // Without the file the saved choice still asks for the cleanup.
+        try? FileManager.default.createDirectory(at: request.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data("request".utf8).write(to: request, options: .atomic)
     }
 
     func didPurge(for id: String?) {
@@ -143,10 +156,7 @@ final nonisolated class AnalyticsIdentityStore: @unchecked Sendable {
             guard self.currentID == id else { return }
             self.pendingPurge = false
             self.defaults.removeObject(forKey: self.purgeKey)
-            if let request = self.earlierRequest {
-                try? FileManager.default.removeItem(at: request)
-                self.earlierRequest = nil
-            }
+            if let request = self.purgeRequest { try? FileManager.default.removeItem(at: request) }
         }
     }
 

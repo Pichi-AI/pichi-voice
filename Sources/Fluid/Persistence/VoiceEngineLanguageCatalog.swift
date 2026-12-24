@@ -240,6 +240,11 @@ enum VoiceEngineLanguageCatalog {
             for route in Self.routeCandidates(for: language) {
                 result[route.model, default: []].append(language)
             }
+            // Pichi: setup offers two sizes of Whisper, but every size knows the same languages and can be chosen.
+            guard Self.whisperLanguageCode(for: language.id) != nil else { continue }
+            for model in SettingsStore.SpeechModel.allCases where model.isWhisperModel && !Self.whisperModelOrder.contains(model) {
+                result[model, default: []].append(language)
+            }
         }
         return result
     }()

@@ -122,6 +122,8 @@ nonisolated enum CohereV2ArchiveDownloader {
                 }
             )
         }
+        // Pichi: the download lies outside the stage, so a cancellation right here would leave it on the disk.
+        defer { try? manager.removeItem(at: downloaded) }
         try Task.checkCancellation()
 
         let archive = stage.appendingPathComponent("archive.tar")

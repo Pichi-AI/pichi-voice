@@ -103,6 +103,19 @@ final class SpeechModelPickerPichiTests: XCTestCase {
         }
     }
 
+    /// Setup offers two sizes of Whisper; the list offers every model this Mac can run.
+    func testTheListOffersEveryAvailableModel() {
+        let available = SettingsStore.SpeechModel.availableModels
+        let content = SpeechModelPickerContent(languageID: "ru", memoryBytes: 16 * 1024 * 1024 * 1024, activeModel: .gigaam)
+        XCTAssertEqual(Set(content.models), Set(available), "Missing: \(available.filter { !content.models.contains($0) }.map(\.rawValue))")
+        let sizes = available.filter(\.isWhisperModel)
+        XCTAssertGreaterThan(sizes.count, 2)
+        for model in sizes {
+            XCTAssertEqual(VoiceEngineLanguageCatalog.languages(supportedBy: model).map(\.id),
+                           VoiceEngineLanguageCatalog.languages(supportedBy: .whisperSmall).map(\.id), model.rawValue)
+        }
+    }
+
     /// The files of a model go only after a yes, and the question names the model.
     func testRemovingAModelAsksFirst() async throws {
         let model = SettingsStore.SpeechModel.whisperTiny

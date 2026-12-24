@@ -42,6 +42,25 @@ final class CohereV2StorageTests: XCTestCase {
         XCTAssertEqual(russian.filter { $0.range(of: "[а-яё]", options: .regularExpression) == nil }, [], "Told in the language of the interface")
     }
 
+    /// The finished download lies outside the folder that a stopped installation removes.
+    func testADownloadCancelledAsItEndsLeavesNothingBehind() async throws {
+        let root = self.files.temporaryDirectory.appendingPathComponent("CohereV2Cancelled-\(UUID().uuidString)", isDirectory: true)
+        try self.files.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? self.files.removeItem(at: root) }
+        let archive = root.appendingPathComponent("ready.tar")
+        do {
+            _ = try await CohereV2ArchiveDownloader.ensurePresent(descriptor: CohereV2SpeechModelCatalog.nano, in: root, transport: { url, _ in
+                try Data("archive".utf8).write(to: archive)
+                withUnsafeCurrentTask { $0?.cancel() }
+                return (archive, URLResponse(url: url, mimeType: nil, expectedContentLength: 7, textEncodingName: nil))
+            })
+            XCTFail("The download was cancelled")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        XCTAssertEqual(try self.files.contentsOfDirectory(atPath: root.path), [])
+    }
+
     /// The files that make a Core ML export complete, without a model in them.
     private func install(_ model: CohereV2SpeechModelCatalog.Descriptor, at folder: URL) throws {
         let models = ["CohereEncoder.mlmodelc", "CohereTimingHeads.mlmodelc", "CohereCrossKV.mlmodelc", "CohereDecoderStep.mlmodelc"]

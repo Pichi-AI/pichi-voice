@@ -104,6 +104,30 @@ final class AnalyticsProfileChoicesTests: XCTestCase {
         XCTAssertFalse(AnalyticsIdentityStore.shared.needsPurge, "The cleanup is not repeated")
     }
 
+    /// Settings reach the disk later than files, so an opt-out must survive without them.
+    func testAnOptOutOutlivesTheLossOfUnsavedSettings() throws {
+        for report in [AnalyticsReport.daily, .detailed] {
+            try self.select("power-cut-\(report.rawValue)")
+            XCTAssertNotNil(report.store.installID)
+            XCTAssertFalse(report.store.needsPurge)
+            let other: AnalyticsReport = report == .daily ? .detailed : .daily
+            report.store.setEnabled(false)
+
+            // The Mac loses power before the settings are written: they are as they were, only the file is new.
+            let defaults = PrivateProfileDefaults.bound(to: PrivateProfileStorage.current)
+            for key in ["ShareDailyUsage", "ShareAnonymousAnalytics", "DailyUsagePurgePending", "AnalyticsPurgePending"] {
+                defaults.removeObject(forKey: key)
+            }
+            try self.select("power-cut-\(report.rawValue)")
+            XCTAssertTrue(report.store.needsPurge, "\(report): what was collected before is still deleted unsent")
+            XCTAssertFalse(other.store.needsPurge, "\(report): the other report was never switched off")
+
+            report.store.didPurge(for: report.store.installID)
+            try self.select("power-cut-\(report.rawValue)")
+            XCTAssertFalse(report.store.needsPurge, "\(report): the cleanup is not repeated")
+        }
+    }
+
     func testRestoredBackupOnlySwitchesReportsOff() throws {
         try self.select("restored")
         let suite = "AnalyticsProfileChoices-\(UUID().uuidString)"
