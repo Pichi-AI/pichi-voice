@@ -111,4 +111,35 @@ final class MeetingRouteHandoffRebuildTests: XCTestCase {
         XCTAssertEqual(eras.map(\.deviceUID), ["built-in", "built-in"])
         XCTAssertEqual(eras.last?.startSeconds, 12, "Audio after the failed handoff belongs to the committed input")
     }
+
+    func testRecoveredMicrophoneKeepsTheSpeechThatTheMuteGateReleasedAfterTheSplice() throws {
+        // The old stream stopped at 12 s. The gate still held its last second and stored it from 12.02 s on.
+        let headset = MeetingMicrophoneIdentity(
+            captureDeviceID: "headset", coreAudioUID: "headset", displayName: "Headset", role: .shared
+        )
+        func recovered(_ last: MeetingMicrophoneEchoProtection, lastStart: Double, splice: Double?) throws -> [MeetingCaptureEra] {
+            var track = MeetingAudioTrack(
+                id: UUID(), kind: .microphone, sourceIdentifier: "built-in", sourceDisplayName: "Built-in",
+                format: nil,
+                timebase: MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil),
+                health: .waiting, chunks: []
+            )
+            track.captureEras = [(0, MeetingMicrophoneEchoProtection.softwareEchoCancelled), (lastStart, last)].map {
+                MeetingCaptureEra(method: .screenCaptureKit, deviceUID: "built-in", deviceName: "Built-in",
+                                  roleAtElection: .unknown, echoProtection: $0.1, startSeconds: $0.0)
+            }
+            MeetingScreenCaptureRecoveryPolicy.applyRecoveredMicrophoneEra(to: &track, microphone: headset, startSeconds: splice)
+            return try XCTUnwrap(track.captureEras)
+        }
+        for splice in [12, nil] as [Double?] {
+            let eras = try recovered(.unfiltered, lastStart: 12.02, splice: splice)
+            XCTAssertEqual(eras.map(\.startSeconds), [0, 12.02], "Eras stay in the order of time")
+            XCTAssertEqual(eras.map(\.echoProtection), [.softwareEchoCancelled, .unfiltered])
+            XCTAssertEqual(eras.last?.deviceUID, "headset")
+        }
+        // Without such speech the new input starts at the splice and proves its protection first.
+        let eras = try recovered(.unfiltered, lastStart: 5, splice: 12)
+        XCTAssertEqual(eras.map(\.startSeconds), [0, 5, 12])
+        XCTAssertEqual(eras.last?.echoProtection, .unprotected)
+    }
 }
