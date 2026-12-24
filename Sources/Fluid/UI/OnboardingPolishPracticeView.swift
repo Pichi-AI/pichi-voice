@@ -7,7 +7,7 @@ struct OnboardingPolishPracticeView: View {
     let isRunning: Bool
     let isProcessing: Bool
     let isActive: Bool
-    let shortcutDisplay: String
+    let shortcuts: [String]
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -21,7 +21,7 @@ struct OnboardingPolishPracticeView: View {
     }
 
     private var status: String {
-        if !self.hasActivated { return AppLocalization.format("Press %@ to begin.", self.shortcutDisplay) }
+        if !self.hasActivated { return "Press your shortcut to begin." }
         if self.isRunning { return "Listening" }
         if self.isProcessing { return "Polishing…" }
         return ""
@@ -32,9 +32,11 @@ struct OnboardingPolishPracticeView: View {
             Text("Let’s try a few examples.")
                 .font(.fluidSystem(size: 28, weight: .regular, design: .serif))
                 .foregroundStyle(self.theme.palette.primaryText)
-            HStack(spacing: 18) {
-                OnboardingShortcutKeycap(text: self.shortcutDisplay, isPressed: self.isKeyPressed, isListening: self.isRunning)
-                self.recordingStatus
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                OnboardingShortcutKeycaps(shortcuts: self.shortcuts, isPressed: self.isKeyPressed, isListening: self.isRunning)
+                if self.hasActivated || !self.shortcuts.isEmpty {
+                    self.recordingStatus
+                }
             }
             VStack(alignment: .leading, spacing: 16) {
                 if self.hasActivated {

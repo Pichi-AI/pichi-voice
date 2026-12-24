@@ -21,7 +21,7 @@ assert start.index("owner.isCurrent") < start.index("owner.admit(")
 assert "self.dictationContextProfile = profile" in start
 assert cancel.index("await capture.cancelAndWait()") < cancel.index("owner.complete(operationID)")
 assert "self.cancelDictationContextCapture()" in between(".onReceive(NotificationCenter.default.publisher(for: PrivateProfileService.willConceal))", ".onChange(of: self.accessibilityEnabled)")
-assert "profile: contextProfile" in source
+assert "self.dictationContextCapture === capture, let profile = self.dictationContextProfile" in attach
 for marker in ["for: .primary", "for: slot"]:
     assert "startDictationContextCaptureIfNeeded(" + marker + ")" in source
 

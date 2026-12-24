@@ -132,8 +132,8 @@ struct MeetingSummaryView: View {
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 if !self.catalog.isEmpty {
-                    Button("Manage providers") { AppNavigationRouter.shared.request(.aiEnhancements) }
-                        .buttonStyle(.link)
+                    Button("Manage providers") { AppNavigationRouter.shared.request(.cloudProviders) }
+                        .fluidAction()
                         .disabled(self.busy)
                 }
             }
@@ -180,26 +180,23 @@ struct MeetingSummaryView: View {
                     .foregroundStyle(self.theme.palette.secondaryText)
             }
             if let error = self.controller.error ?? self.generationError ?? (self.hasChoices ? self.readinessIssue : nil) {
-                Text(error)
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.warning)
-                    .fixedSize(horizontal: false, vertical: true)
+                FluidWarningLabel(error)
                     .textSelection(.enabled)
             }
         }
         .padding(self.theme.metrics.spacing.lg)
-        .background(RoundedRectangle(cornerRadius: 12).fill(self.theme.palette.primaryText.opacity(0.025)))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(self.theme.palette.primaryText.opacity(0.1)))
+        .background(RoundedRectangle(cornerRadius: self.theme.metrics.corners.group).fill(self.theme.palette.primaryText.opacity(0.025)))
+        .overlay(RoundedRectangle(cornerRadius: self.theme.metrics.corners.group).strokeBorder(self.theme.palette.primaryText.opacity(0.1)))
     }
 
     private var setupPrompt: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-            Text("Summaries use a provider from AI Settings. Add and verify one to summarize this meeting.")
+            Text("Summaries use a provider from Speech & AI. Add and verify one to summarize this meeting.")
                 .font(self.theme.typography.bodySmall)
                 .foregroundStyle(self.theme.palette.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Set up a provider", systemImage: "gearshape") { AppNavigationRouter.shared.request(.aiEnhancements) }
-                .fluidGlassAction(prominent: true)
+            Button("Set up a provider", systemImage: "gearshape") { AppNavigationRouter.shared.request(.cloudProviders) }
+                .fluidAction(.primary)
         }
     }
 
@@ -269,7 +266,7 @@ struct MeetingSummaryView: View {
             .help("Search models on this Mac and from verified providers")
             .accessibilityLabel("Summary model")
             .accessibilityValue(self.selectedOption.map { "\($0.displayName), \($0.providerName)" } ?? AppLocalization.text("None"))
-            .popover(isPresented: self.$showModelPicker, arrowEdge: .top) {
+            .fluidPopover(isPresented: self.$showModelPicker, arrowEdge: .top) {
                 CommandModelPicker(
                     options: self.modelOptions,
                     selectedProviderID: self.selectedOption?.providerID ?? "",
@@ -282,10 +279,7 @@ struct MeetingSummaryView: View {
                 )
             }
             if self.usesOnDevice, let memoryWarning = self.memoryWarning {
-                Label(memoryWarning, systemImage: "exclamationmark.triangle")
-                    .font(self.theme.typography.caption)
-                    .foregroundStyle(self.theme.palette.warning)
-                    .fixedSize(horizontal: false, vertical: true)
+                FluidWarningLabel(memoryWarning)
             }
         }
     }
@@ -365,22 +359,18 @@ struct MeetingSummaryView: View {
                 if self.isGenerating {
                     ProgressView().controlSize(.small)
                     Text("Summarizing…").font(self.theme.typography.bodySmall)
-                    Button("Cancel") { self.generation.cancel() }.fluidGlassAction()
+                    Button("Cancel") { self.generation.cancel() }.fluidAction()
                 } else if self.controller.checking {
                     ProgressView().controlSize(.small)
                 } else if self.usesOnDevice, self.controller.downloading {
-                    Button {} label: {
-                        VStack(spacing: 4) {
-                            Text(PrivateAIModelDownloadProgressText.buttonTitle(for: self.controller.progress))
-                            ProgressView(value: self.controller.progress?.fractionCompleted)
-                                .progressViewStyle(.linear)
-                                .frame(width: 160)
-                                .controlSize(.mini)
-                        }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(PrivateAIModelDownloadProgressText.buttonTitle(for: self.controller.progress))
+                            .fluidText(.label)
+                            .foregroundStyle(self.theme.look.secondaryText)
+                        FluidProgressBar(fraction: self.controller.progress?.fractionCompleted)
+                            .frame(width: 160)
                     }
-                    .fluidGlassAction()
-                    .disabled(true)
-                    Button("Cancel") { self.controller.cancelModelOperation() }.fluidGlassAction()
+                    Button("Cancel") { self.controller.cancelModelOperation() }.fluidAction()
                 } else if self.usesOnDevice, self.controller.deleting {
                     ProgressView().controlSize(.small)
                     Text("Deleting download…").font(self.theme.typography.bodySmall)
@@ -388,13 +378,13 @@ struct MeetingSummaryView: View {
                     Button(self.downloadSize.map { AppLocalization.format("Download · %@", $0) } ?? AppLocalization.text("Download"), systemImage: "arrow.down.circle") {
                         self.controller.download()
                     }
-                    .fluidGlassAction(prominent: true)
+                    .fluidAction(.primary)
                     .disabled(!self.isQuiescent)
                 } else {
                     Button(AppLocalization.text(self.controller.output.isEmpty ? "Generate summary" : "Regenerate summary"), systemImage: "sparkles") {
                         self.generate()
                     }
-                    .fluidGlassAction(prominent: true)
+                    .fluidAction(.primary)
                     .disabled(self.generateDisabled)
                 }
                 if self.usesOnDevice, self.controller.installed {
@@ -405,7 +395,7 @@ struct MeetingSummaryView: View {
                         .disabled(self.busy || self.controller.checking || !self.isQuiescent)
                     } label: { Image(systemName: "ellipsis") }
                         .menuIndicator(.hidden)
-                        .fluidGlassAction(circular: true)
+                        .fluidAction(size: .icon)
                         .accessibilityLabel("Summary model actions")
                         .disabled(self.busy)
                 }
@@ -445,24 +435,17 @@ struct MeetingSummaryView: View {
 
     private var outdatedWarning: some View {
         HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
-            Label {
-                Text("The meeting changed after this summary was written. Regenerate it if needed.")
-                    .fixedSize(horizontal: false, vertical: true)
-            } icon: {
-                Image(systemName: "exclamationmark.triangle.fill")
-            }
-            .font(self.theme.typography.bodySmall)
-            .foregroundStyle(self.theme.palette.warning)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            FluidWarningLabel("The meeting changed after this summary was written. Regenerate it if needed.")
+                .frame(maxWidth: .infinity, alignment: .leading)
             if !self.isGenerating {
                 Button("Regenerate", systemImage: "arrow.clockwise") { self.generate() }
-                    .fluidGlassAction()
+                    .fluidAction()
                     .disabled(self.generateDisabled)
             }
         }
         .padding(self.theme.metrics.spacing.md)
-        .background(RoundedRectangle(cornerRadius: 12).fill(self.theme.palette.warning.opacity(0.08)))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(self.theme.palette.warning.opacity(0.3)))
+        .background(RoundedRectangle(cornerRadius: self.theme.metrics.corners.group).fill(self.theme.look.surface))
+        .overlay(RoundedRectangle(cornerRadius: self.theme.metrics.corners.group).strokeBorder(self.theme.look.divider))
         .accessibilityElement(children: .contain)
     }
 
@@ -482,12 +465,7 @@ struct MeetingSummaryView: View {
                         .foregroundStyle(self.theme.palette.secondaryText)
                 }
                 Spacer()
-                Button("Copy", systemImage: "doc.on.doc") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(self.controller.output, forType: .string)
-                }
-                .labelStyle(.iconOnly).fluidGlassAction(circular: true)
-                .help("Copy summary")
+                FluidCopyButton(help: "Copy summary") { ClipboardService.copyToClipboard(self.controller.output) }
             }
             CommandMarkdownContent(text: self.controller.output)
             Text(AppLocalization.text(self.controller.outputNotice))
@@ -497,7 +475,7 @@ struct MeetingSummaryView: View {
         }
         .padding(self.theme.metrics.spacing.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(self.theme.palette.primaryText.opacity(0.1)))
+        .overlay(RoundedRectangle(cornerRadius: self.theme.metrics.corners.group).strokeBorder(self.theme.palette.primaryText.opacity(0.1)))
     }
 
     private func selectModel(_ option: CommandModelOption) {

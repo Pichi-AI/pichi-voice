@@ -388,7 +388,8 @@ xcrun swiftc -parse-as-library -swift-version 5 -D PICHI_CREDENTIAL_TEST_BACKEND
     Sources/Fluid/TextNormalization/DictationNumberParser.swift Sources/Fluid/TextNormalization/DictationQuantityFormatter.swift \
     Sources/Fluid/Services/DictationTextNormalizationService.swift \
     Sources/Fluid/Services/DictationPromptRequest.swift Sources/Fluid/Services/DictationAIPostProcessingGate.swift \
-    Sources/Fluid/Services/LocalAPI/LocalAPIModels.swift Sources/Fluid/Services/LocalAPI/InferenceAPIController.swift \
+    Sources/Fluid/Services/LocalAPI/LocalAPIModels.swift Sources/Fluid/Services/LocalAPI/LocalAPIMultipart.swift \
+    Sources/Fluid/Services/LocalAPI/InferenceAPIController.swift \
     Tests/LocalAPICredentialAdmissionSupport.swift \
     Sources/Fluid/Localization/AppLocalization.swift \
     Sources/Fluid/Persistence/KeychainService.swift \

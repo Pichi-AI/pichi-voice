@@ -208,8 +208,22 @@ final class MeetingHomeListPichiTests: XCTestCase {
             (2 * 3600 + 5 * 60 + 30, "2h 5m", "2 ч 5 мин"),
         ]
         for entry in cases {
-            XCTAssertEqual(MeetingHomeRowText.durationText(entry.duration, language: .english), entry.english)
-            XCTAssertEqual(MeetingHomeRowText.durationText(entry.duration, language: .russian), entry.russian)
+            XCTAssertEqual(MeetingTimeText.duration(entry.duration, language: .english), entry.english)
+            XCTAssertEqual(MeetingTimeText.duration(entry.duration, language: .russian), entry.russian)
+        }
+    }
+
+    func testAFinishedRowSaysItsLengthAndHowManyPeopleSpoke() {
+        var session = Self.session()
+        session.endedAt = session.startedAt.addingTimeInterval(34 * 60)
+        XCTAssertEqual(MeetingHomeRowText.lengthAndSpeakers(of: session, language: .english), ["34m"], "Nobody was told apart")
+
+        for (count, english, russian) in [(1, "1 speaker", "1 участник"), (3, "3 speakers", "3 участника"), (5, "5 speakers", "5 участников")] {
+            session.speakers = (0..<count).map {
+                .init(id: UUID(), displayName: "Person \($0)", diarizationClusterID: nil, trackKind: .microphone, isLocalUser: false, identityCandidates: [])
+            }
+            XCTAssertEqual(MeetingHomeRowText.lengthAndSpeakers(of: session, language: .english), ["34m", english])
+            XCTAssertEqual(MeetingHomeRowText.lengthAndSpeakers(of: session, language: .russian), ["34 мин", russian])
         }
     }
 
@@ -227,7 +241,6 @@ final class MeetingHomeListPichiTests: XCTestCase {
         actions.rename(session.id, "Renamed")
         actions.recordAgain(session)
         actions.openIntegrations()
-        actions.openSettings()
     }
 }
 
@@ -235,7 +248,7 @@ final class MeetingHomeListPichiTests: XCTestCase {
 private final class HomeActionLog {
     static let allActions = [
         "openMeeting", "startRecording", "retry", "revealAudio", "exportAudio", "exportTranscript",
-        "requestAudioDeletion", "requestDeletion", "rename", "recordAgain", "openIntegrations", "openSettings",
+        "requestAudioDeletion", "requestDeletion", "rename", "recordAgain", "openIntegrations",
     ]
 
     private(set) var calls: [String] = []
@@ -252,8 +265,7 @@ private final class HomeActionLog {
             requestDeletion: { _ in self.calls.append("requestDeletion") },
             rename: { _, _ in self.calls.append("rename") },
             recordAgain: { _ in self.calls.append("recordAgain") },
-            openIntegrations: { self.calls.append("openIntegrations") },
-            openSettings: { self.calls.append("openSettings") }
+            openIntegrations: { self.calls.append("openIntegrations") }
         )
     }
 }

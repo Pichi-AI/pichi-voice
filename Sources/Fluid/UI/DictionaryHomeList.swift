@@ -22,7 +22,6 @@ struct DictionaryHomeList<CustomWords: View>: View {
     @State private var searchText = ""
     @State private var pendingDeletion: SettingsStore.CustomDictionaryEntry?
     @State private var isMoreMenuPresented = false
-    @State private var isScrolling = false
 
     @Environment(\.theme) private var theme
 
@@ -64,7 +63,8 @@ struct DictionaryHomeList<CustomWords: View>: View {
             self.header
             self.content
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .fluidPageColumn()
+        .fluidCanvas()
         .alert("Remove word?", isPresented: Binding(
             get: { self.pendingDeletion != nil },
             set: { if !$0 { self.pendingDeletion = nil } }
@@ -103,56 +103,48 @@ struct DictionaryHomeList<CustomWords: View>: View {
     }
 
     private var titleRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
-            MeetingDocumentTitle(title: AppLocalization.text("Dictionary"))
-            Text("\(self.entries.count)")
-                .font(self.theme.typography.badge)
-                .foregroundStyle(self.theme.palette.secondaryText)
+        HStack(alignment: .center, spacing: self.theme.metrics.spacing.sm) {
+            // Pichi: the catalog holds the plural forms; an English "s" cannot be translated.
+            Text("\(self.entries.count) saved words")
+                .fluidText(.groupTitle)
+                .foregroundStyle(self.theme.look.text)
             Spacer()
-            FluidGlassControlGroup {
-                HStack(spacing: self.theme.metrics.spacing.sm) {
-                    Button(action: self.actions.addWord) {
-                        Label("Add word", systemImage: "plus")
-                    }
-                    .meetingGlassAction(prominent: true, spacious: true)
+            HStack(spacing: self.theme.metrics.spacing.sm) {
+                Button(action: self.actions.addWord) {
+                    Label("Add word", systemImage: "plus")
+                }
+                .fluidAction(.primary)
 
-                    Button { self.isMoreMenuPresented.toggle() } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(self.theme.palette.primaryText)
-                    }
-                    .fluidGlassAction(circular: true, spacious: true)
+                Button("More") { self.isMoreMenuPresented.toggle() }
+                    .fluidAction()
                     .accessibilityLabel("More dictionary actions")
                     .help("Import, export, and advanced options")
-                    .popover(isPresented: self.$isMoreMenuPresented, arrowEdge: .bottom) {
+                    .fluidPopover(isPresented: self.$isMoreMenuPresented, arrowEdge: .bottom) {
                         self.moreMenu
                     }
-                }
             }
             .fixedSize()
             // Anchored apart from the More button so the two popovers never compete for one anchor.
-            .popover(isPresented: self.$isCustomWordsPresented, arrowEdge: .bottom) {
+            .fluidPopover(isPresented: self.$isCustomWordsPresented, arrowEdge: .bottom) {
                 self.customWords()
             }
         }
     }
 
     private var moreMenu: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            DictionaryMenuItem(title: AppLocalization.text("Import…"), systemImage: "square.and.arrow.down") {
+        FluidMenu {
+            FluidMenuItem(title: AppLocalization.text("Import…"), systemImage: "square.and.arrow.down") {
                 self.runFromMoreMenu(self.actions.importDictionary)
             }
-            DictionaryMenuItem(title: AppLocalization.text("Export…"), systemImage: "square.and.arrow.up") {
+            FluidMenuItem(title: AppLocalization.text("Export…"), systemImage: "square.and.arrow.up") {
                 self.runFromMoreMenu(self.actions.exportDictionary)
             }
             .disabled(self.entries.isEmpty)
-            Divider().padding(.vertical, 4)
-            DictionaryMenuItem(title: AppLocalization.text("Custom Words (Advanced)…"), systemImage: "slider.horizontal.3") {
+            FluidMenuDivider()
+            FluidMenuItem(title: AppLocalization.text("Custom Words (Advanced)…"), systemImage: "slider.horizontal.3") {
                 self.runFromMoreMenu(self.actions.openCustomWords)
             }
         }
-        .padding(6)
-        .frame(minWidth: 240)
     }
 
     /// Waits for the menu popover to close so the next sheet, panel, or popover can present.
@@ -165,20 +157,9 @@ struct DictionaryHomeList<CustomWords: View>: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: self.theme.metrics.spacing.sm) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search words", text: self.$searchText).textFieldStyle(.plain)
-            if !self.searchText.isEmpty {
-                Button { self.searchText = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .meetingHoverFeedback()
-                .accessibilityLabel("Clear word search")
-            }
-        }
-        .padding(self.theme.metrics.spacing.md)
-        .fluidDropdownSurface()
+        FluidSearchField(text: self.$searchText, placeholder: "Search words")
+            // Where this page starts, so it carries the page's one glow.
+            .fluidLeadGlow(cornerRadius: self.theme.metrics.corners.md, isField: true)
     }
 
     @ViewBuilder
@@ -192,7 +173,7 @@ struct DictionaryHomeList<CustomWords: View>: View {
                 Button(action: self.actions.addWord) {
                     Label("Add your first word", systemImage: "plus")
                 }
-                .fluidGlassAction(prominent: true, tone: self.theme.palette.accent)
+                .fluidAction(.primary)
             }
             .frame(maxHeight: .infinity)
         } else {
@@ -230,11 +211,6 @@ struct DictionaryHomeList<CustomWords: View>: View {
             }
             .padding(.horizontal, FluidPageLayout.inset - self.rowOutset)
             .padding(.bottom, FluidPageLayout.inset)
-            // Rows sliding under a still cursor would otherwise re-run hover and hit-testing every frame.
-            .allowsHitTesting(!self.isScrolling)
-        }
-        .onScrollPhaseChange { _, phase in
-            self.isScrolling = phase.isScrolling
         }
     }
 
@@ -264,10 +240,6 @@ private struct DictionaryHomeRow: View {
 
     private static let visibleTriggerLimit = 2
 
-    private var hiddenTriggerCount: Int {
-        max(0, self.entry.triggers.count - Self.visibleTriggerLimit)
-    }
-
     private var accessibilitySummary: String {
         let base = self.entry.triggers.isEmpty
             ? AppLocalization.format("%@, learned from your voice", self.entry.replacement)
@@ -283,7 +255,9 @@ private struct DictionaryHomeRow: View {
         HStack(spacing: self.theme.metrics.spacing.sm) {
             Button(action: self.onSelect) {
                 HStack(spacing: self.theme.metrics.spacing.md) {
+                    // Equal halves, so the arrow sits in the middle of the list.
                     self.heardSide
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "arrow.right")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(self.theme.palette.secondaryText)
@@ -294,7 +268,7 @@ private struct DictionaryHomeRow: View {
                             .lineLimit(1)
                         if self.entry.caseSensitive {
                             Text("Aa")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.fluidSystem(size: 10, weight: .semibold))
                                 .foregroundStyle(self.theme.palette.secondaryText)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
@@ -304,32 +278,33 @@ private struct DictionaryHomeRow: View {
                                 }
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.horizontal, self.theme.metrics.spacing.md)
                 .padding(.vertical, 12)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .fluidSelectableRow(isSelected: false, cornerRadius: self.theme.metrics.corners.md)
             .accessibilityLabel(self.accessibilitySummary)
             .accessibilityHint("Opens the word for editing")
+            .accessibilityAction(named: "Remove word", self.onDelete)
 
             Button(action: self.onDelete) {
                 Image(systemName: "trash")
-                    .font(.system(size: 13, weight: .regular))
-                    .frame(width: 28, height: 28)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(self.highlighted ? self.theme.palette.primaryText : self.theme.palette.secondaryText)
+            .fluidAction(.destructive, size: .icon, quiet: true)
+            .opacity(self.highlighted ? 1 : 0)
+            .disabled(!self.highlighted)
+            .accessibilityHidden(!self.highlighted)
             .accessibilityLabel("Remove \(self.entry.replacement)")
             .padding(.trailing, self.theme.metrics.spacing.sm)
         }
         .background {
             RoundedRectangle(cornerRadius: self.theme.metrics.corners.md, style: .continuous)
-                .fill(self.highlighted ? self.theme.palette.primaryText.opacity(0.06) : .clear)
+                .fill(FluidInteractionVisuals.fill(self.theme.palette, isHovered: self.highlighted))
                 .allowsHitTesting(false)
         }
+        .contentShape(Rectangle())
         .onHover { self.isHovered = $0 && self.isEnabled }
         .onDisappear { self.isHovered = false }
     }
@@ -341,68 +316,42 @@ private struct DictionaryHomeRow: View {
                 .font(self.theme.typography.caption)
                 .foregroundStyle(self.theme.palette.tertiaryText)
                 .lineLimit(1)
+        } else if self.entry.triggers.count == 1 {
+            // Pichi: with one spelling both layouts below are the same, and trying them takes most of a row's time.
+            self.spellings(limit: 1)
         } else {
-            HStack(spacing: 6) {
-                ForEach(Array(self.entry.triggers.prefix(Self.visibleTriggerLimit).enumerated()), id: \.offset) { _, trigger in
-                    DictionaryTriggerChip(text: trigger)
-                }
-                if self.hiddenTriggerCount > 0 {
-                    Text("+\(self.hiddenTriggerCount)")
-                        .font(self.theme.typography.caption)
-                        .foregroundStyle(self.theme.palette.tertiaryText)
-                }
+            ViewThatFits(in: .horizontal) {
+                self.spellings(limit: Self.visibleTriggerLimit)
+                self.spellings(limit: 1)
+            }
+        }
+    }
+
+    private func spellings(limit: Int) -> some View {
+        HStack(spacing: self.theme.metrics.spacing.sm) {
+            ForEach(Array(self.entry.triggers.prefix(limit).enumerated()), id: \.offset) { _, trigger in
+                DictionaryTriggerChip(text: trigger)
+            }
+            if self.entry.triggers.count > limit {
+                Text("+\(self.entry.triggers.count - limit)")
+                    .font(self.theme.typography.caption)
+                    .foregroundStyle(self.theme.palette.tertiaryText)
+                    .fixedSize()
             }
         }
     }
 }
 
 private struct DictionaryTriggerChip: View {
+    static let maximumWidth: CGFloat = 106
+
     let text: String
 
-    @Environment(\.theme) private var theme
-
     var body: some View {
-        Text(self.text)
-            .font(self.theme.typography.caption)
-            .strikethrough(true, color: self.theme.palette.tertiaryText)
-            .foregroundStyle(self.theme.palette.secondaryText)
-            .lineLimit(1)
+        FluidChip(text: self.text, isUserData: true)
+            .strikethrough()
             .truncationMode(.tail)
-            .frame(maxWidth: 92, alignment: .leading)
+            .frame(maxWidth: Self.maximumWidth, alignment: .leading)
             .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(
-                self.theme.palette.primaryText.opacity(0.06),
-                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-            )
-    }
-}
-
-private struct DictionaryMenuItem: View {
-    let title: String
-    let systemImage: String
-    let action: () -> Void
-
-    @Environment(\.theme) private var theme
-    @Environment(\.isEnabled) private var isEnabled
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: self.action) {
-            Label(self.title, systemImage: self.systemImage)
-                .font(self.theme.typography.body)
-                .foregroundStyle(self.isEnabled ? self.theme.palette.primaryText : self.theme.palette.tertiaryText)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(
-                    self.isHovered && self.isEnabled ? self.theme.palette.primaryText.opacity(0.08) : .clear,
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { self.isHovered = $0 }
     }
 }

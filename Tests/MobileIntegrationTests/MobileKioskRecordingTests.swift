@@ -125,7 +125,7 @@ final class MobileKioskRecordingTests: XCTestCase {
         XCTAssertEqual(finished.id, second.id)
         XCTAssertEqual(finished.state, .completed)
         var saved: MeetingSession?
-        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(90))
         while saved?.state != .completed, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
             saved = try await fixture.store.load(id: first.id)
@@ -162,7 +162,7 @@ final class MobileKioskRecordingTests: XCTestCase {
         try await waitForProcessing(fixture)
         fixture.processing.finish()
         var saved: MeetingSession?
-        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(90))
         while saved?.state != .failed || !fixture.coordinator.isQuiescent || fixture.coordinator.activeSession != nil,
               ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
@@ -211,7 +211,7 @@ final class MobileKioskRecordingTests: XCTestCase {
         fixture.processing.finish()
 
         var saved: MeetingSession?
-        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(90))
         while saved?.state != .completed || !fixture.coordinator.isQuiescent, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
             saved = try await fixture.store.load(id: first)
@@ -371,7 +371,7 @@ final class MobileKioskRecordingTests: XCTestCase {
     // Generous deadlines: the shared CI runner is several times slower than a Mac. The loops end as soon as
     // the condition holds, and the assertions after them are unchanged.
     private func waitForProcessing(_ fixture: Fixture) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(90))
         while !fixture.processing.isWaiting, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -383,7 +383,7 @@ final class MobileKioskRecordingTests: XCTestCase {
     }
 
     private func waitForMicrophoneLevel(_ coordinator: MeetingSessionCoordinator, expectedPeak: Float) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(90))
         while coordinator.trackHealth[.microphone]?.status != .healthy, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }

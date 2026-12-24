@@ -17,7 +17,8 @@ def configure_targets(value, environment, fixed=None):
     # tests created. Tests get the same environment on a CI runner as on a developer Mac.
     overrides = {
         key: item for key, item in environment.items()
-        if key.startswith(("PICHI_", "FLUIDVOICE_", "FLUIDAUDIO_", "FV_", "TEST_"))
+        # REGISTRY_URL is the address FluidAudio downloads models from.
+        if key.startswith(("PICHI_", "FLUIDVOICE_", "FLUIDAUDIO_", "FV_", "TEST_")) or key == "REGISTRY_URL"
     }
     overrides["FLUIDVOICE_MIC_PHASE1"] = "disabled"
     overrides["PICHI_INTERFACE_LANGUAGE"] = environment.get("PICHI_INTERFACE_LANGUAGE", "en")

@@ -130,21 +130,22 @@ nonisolated struct MeetingCalendarLink: Codable, Equatable {
 
     var event: MeetingCalendarEvent
     var source: Source
-    /// Set only when the event title replaced an automatic title, so unlinking can restore it.
+    /// Set only when the event title replaced an automatic or generated title, so unlinking can restore it.
     var replacedTitle: String? = nil
     var replacedTitleBase: String? = nil
 }
 
 extension MeetingSession {
-    /// A title the user typed is never replaced.
+    /// A title the user typed is never replaced. An automatic or generated one is.
     nonisolated mutating func linkCalendarEvent(_ event: MeetingCalendarEvent, source: MeetingCalendarLink.Source) {
         self.unlinkCalendarEvent(declined: false)
         var link = MeetingCalendarLink(event: event, source: source)
-        if let base = self.defaultTitleBase {
+        if self.defaultTitleBase != nil || self.isShowingGeneratedTitle {
             link.replacedTitle = self.title
-            link.replacedTitleBase = base
+            link.replacedTitleBase = self.defaultTitleBase
             self.title = event.title
             self.defaultTitleBase = nil
+            self.automaticTitle = nil
         }
         self.calendarLink = link
         self.calendarLinkDeclined = nil
@@ -161,5 +162,30 @@ extension MeetingSession {
             self.updatedAt = Date()
         }
         if declined { self.calendarLinkDeclined = true }
+    }
+}
+
+/// Only the fields displayed before a recording. No attendee names or invitation body leave the query.
+nonisolated struct MeetingInviteSummary: Equatable, Identifiable {
+    let id: String
+    let title: String
+    let start: Date
+    let end: Date
+
+    init(_ event: MeetingCalendarEvent) {
+        self.init(id: event.id, title: event.title, start: event.start, end: event.end)
+    }
+
+    init(id: String, title: String, start: Date, end: Date) {
+        self.id = id
+        self.title = title
+        self.start = start
+        self.end = end
+    }
+
+    /// The soonest meeting that hasn't started, so a long one in progress never hides it.
+    static func next(in invites: [Self], after now: Date) -> Self? {
+        invites.filter { $0.start > now && $0.end > $0.start }
+            .min { ($0.start, $0.title, $0.id) < ($1.start, $1.title, $1.id) }
     }
 }

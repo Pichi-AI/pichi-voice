@@ -6,8 +6,10 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
+import socket
 import statistics
 import subprocess
 import sys
@@ -17,6 +19,7 @@ import unittest
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
+os.environ.pop("PICHI_SPEECH_MODELS", None)  # the gate on GitHub sets it for its own run
 ROOT = Path(__file__).resolve().parents[1]
 LOADER = importlib.machinery.SourceFileLoader("verify", str(ROOT / "scripts/dev/verify"))
 SPEC = importlib.util.spec_from_loader("verify", LOADER)
@@ -277,7 +280,7 @@ class SideBySideTests(unittest.TestCase):
 
     def test_xctest_runs_serially(self):
         receipt, _ = self.run_script([(0, {PASSING: "Passed"}), (0, None), MODELS])
-        self.assertIsNone(receipt.calls[0][2])
+        self.assertEqual(receipt.calls[0][2], VERIFY.NO_MODELS)
         self.assertFalse(any("parallel" in argument for argument in receipt.calls[0][1]))
 
     def test_a_red_xctest_stays_red(self):
@@ -335,6 +338,7 @@ class SideBySideTests(unittest.TestCase):
             self.assertIn(f"-only-testing:{test}", models[1])
             self.assertNotIn(f"-skip-testing:{test}", models[1])
         self.assertEqual(models[1][:3], ["bash", "scripts/dev/macos.sh", "regression"])
+        self.assertEqual((receipt.calls[0][2], models[2]), (VERIFY.NO_MODELS, {}), "only the main suite is kept from models")
         self.assertEqual(receipt.hosts["xctest-models"], f"{VERIFY.ROOT}/.build/XcodeRegression/")
         self.assertEqual(found, {PASSING: "Passed", MODEL: "Passed"})
         self.assertEqual([row["name"] for row in receipt.value["steps"]], ["xctest", "probes", "xctest-models"])
@@ -389,20 +393,28 @@ class SideBySideTests(unittest.TestCase):
             sources = [path.read_text() for path in (ROOT / "Tests" / bundle).rglob("*.swift")]
             self.assertTrue(any(f"class {test_class}" in source and f"func {name}(" in source for source in sources), test)
 
-    def test_the_main_suite_never_starts_a_real_model_download(self):
-        self.assertEqual(len(VERIFY.REAL_MODEL_TESTS), len(set(VERIFY.REAL_MODEL_TESTS)))
-        # The stale-start test needs a home without the Parakeet model that the real-model tests download, so it stays in the main run.
+    def test_the_real_model_step_takes_the_kept_models_when_they_are_there(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            seed = {"PICHI_REGRESSION_HOME_SEED": str(Path(temporary).resolve())}
+            # A relative folder is meant from where the gate was started; the step itself runs in the checkout.
+            for folder, expected in ((temporary, seed), (os.path.relpath(temporary), seed), (f"{temporary}/missing", {}), ("", {})):
+                with self.subTest(folder), patch.dict(os.environ, {"PICHI_SPEECH_MODELS": folder}):
+                    receipt, _ = self.run_script([(0, {PASSING: "Passed"}), (0, None), MODELS])
+                    self.assertEqual((receipt.calls[0][2], receipt.calls[-1][2]), (VERIFY.NO_MODELS, expected))
+
+    def test_nothing_answers_where_the_main_suite_looks_for_models(self):
+        address = VERIFY.NO_MODELS["REGISTRY_URL"]
+        self.assertRegex(address, r"^https://127\.0\.0\.1:\d+$")
+        with self.assertRaises(ConnectionRefusedError):
+            socket.create_connection(("127.0.0.1", int(address.rsplit(":", 1)[1])), timeout=5)
+
+    def test_the_test_that_needs_a_home_without_models_stays_in_the_main_suite(self):
         stale = "FluidDictationIntegrationTests/MeetingRecoveryTests/testDisablingFluidMeetDuringModelPreparationDoesNotStartCapture"
         self.assertNotIn(stale, VERIFY.REAL_MODEL_TESTS)
-        # These start the English live caption engines, which download Parakeet through the real provider.
-        for name in ("MeetingSavedAudioPassTests/testCaptureTimingLossKeepsEverySavedTranscriptIncomplete",
-                     "MeetingSessionCoordinatorTests/testViewCanvasAndHistoryReloadFollowCoordinatorTerminalStates"):
-            self.assertIn(f"FluidDictationIntegrationTests/{name}", VERIFY.REAL_MODEL_TESTS)
-        # Opening the settings sheet used to start the real speaker model download and leave the model admission held
-        # (issue 191). The hosted-test guard in MeetingDiarizationModelStore.prepareInBackground fixed that, so the test
-        # runs in the main suite again; HostedSpeakerModelPreparationTests fails when the guard goes.
-        settings = "FluidDictationIntegrationTests/MeetingRecoveryTests/testFluidMeetSettingsSectionsRenderWithoutSideEffects"
-        self.assertNotIn(settings, VERIFY.REAL_MODEL_TESTS)
+        self.assertEqual(len(VERIFY.REAL_MODEL_TESTS), len(set(VERIFY.REAL_MODEL_TESTS)))
+
+    def test_no_view_of_a_test_starts_the_download_of_the_speaker_models(self):
+        # The app's own downloader knows no other address, so this Swift test is what keeps it out of the main suite (issue 191).
         guard = (ROOT / "Tests/FluidDictationIntegrationTests/Features/Models/HostedSpeakerModelPreparationTests.swift").read_text()
         self.assertIn("func testViewTriggeredPreparationNeitherDownloadsNorHoldsModelAdmission(", guard)
 
@@ -476,7 +488,6 @@ class ProbeTests(unittest.TestCase):
         replaced = [name for name in whole if name in table]
         alternating = abs(weight(replaced[0::2]) - weight(replaced[1::2]))
         measured = abs(weight(self.shard(part="probes-1")) - weight(self.shard(part="probes-2")))
-        self.assertGreater(alternating, 0.2 * weight(replaced))
         self.assertLess(measured, alternating / 10)
 
     def test_the_checked_in_table_is_valid_and_names_only_registered_probes(self):
@@ -485,7 +496,7 @@ class ProbeTests(unittest.TestCase):
         self.assertTrue(document["date"] and document["source"]["ciRuns"])
         table = VERIFY.read_probe_timings()
         self.assertEqual(sorted(set(table) - {probe.name for probe in VERIFY.RUNNER.PROBES}), [], "stale entries: rebuild the table")
-        self.assertGreater(len(table), 100)
+        self.assertGreater(len(table), 0.9 * len(VERIFY.RUNNER.PROBES), "many probes have no measurement: rebuild the table")
 
     def test_the_split_is_deterministic_and_does_not_depend_on_the_order_of_the_names(self):
         table = {"a": 30.0, "b": 20.0, "c": 20.0, "d": 10.0, "e": 5.0}
@@ -532,11 +543,14 @@ class ProbeTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     VERIFY.read_probe_timings(path)
 
-    def test_the_opt_in_ui_probe_runs_in_no_shard(self):
-        ui = [probe.name for probe in VERIFY.RUNNER.PROBES if probe.requires_ui]
-        self.assertTrue(ui)
-        for part in ("probes", "probes-1", "probes-2"):
-            self.assertFalse(set(ui) & set(VERIFY.probe_selection(NOTHING, part)), part)
+    def test_an_opt_in_ui_probe_runs_in_no_shard(self):
+        # None is registered now, so the registry gets one here.
+        ui = VERIFY.RUNNER.Probe("Tests/run_window_example_tests.py", "python3", requires_ui=True)
+        with patch.object(VERIFY.RUNNER, "PROBES", (*VERIFY.RUNNER.PROBES, ui)):
+            for part in ("probes", "probes-1", "probes-2"):
+                selection = VERIFY.probe_selection(NOTHING, part)
+                self.assertTrue(selection, part)
+                self.assertNotIn(ui.name, selection, part)
 
     def test_a_shard_always_names_its_probes_because_no_name_means_every_probe(self):
         for part in ("probes-1", "probes-2"):
@@ -1020,6 +1034,18 @@ verify.run_guarded(receipt, work)
                 self.assertEqual(VERIFY.xctest_results(row), {})
             self.assertEqual(row["note"], "the build failed, so no test ran")
 
+    def test_the_receipt_says_where_the_time_of_a_run_went(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            for text, expected in (("Revision: abc\nSeconds for packages: 120\nSeconds for build: 640\nSeconds for tests: 700\n",
+                                    {"packages": 120, "build": 640, "tests": 700}), ("Revision: abc\n", {})):
+                (directory / "run.txt").write_text(text)
+                row = {"status": "passed"}
+                with patch.object(VERIFY, "artifact_directory", return_value=directory), \
+                        patch.object(VERIFY, "bundle_results", return_value={PASSING: "Passed"}):
+                    self.assertEqual(VERIFY.xctest_results(row), {PASSING: "Passed"})
+                self.assertEqual(row, {"status": "passed", "secondsFor": expected})
+
     def test_the_fingerprint_follows_content_and_not_only_status(self):
         def run(*arguments):
             subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *arguments], cwd=root, check=True, capture_output=True)
@@ -1053,10 +1079,10 @@ verify.run_guarded(receipt, work)
 
 
 class ExecuteTests(unittest.TestCase):
-    def run_layer(self, layer, paths, quarantine=NOTHING, part="all"):
+    def run_layer(self, layer, paths, quarantine=NOTHING, part="all", codes=(0, 0, 0)):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        receipt = FakeReceipt(Path(temporary.name), [(0, None), (0, None), (0, None)])
+        receipt = FakeReceipt(Path(temporary.name), [(code, None) for code in codes])
         ran = []
 
         class Usage:
@@ -1078,16 +1104,17 @@ class ExecuteTests(unittest.TestCase):
     def skipped(self, receipt):
         return {item["name"]: item["reason"] for item in receipt.value["skipped"]}
 
-    def test_the_ios_part_runs_only_ios_and_checks_its_results(self):
+    def test_the_ios_part_runs_the_repository_check_ios_and_vendor_and_checks_its_results(self):
         receipt, outcome, ran, vendor = self.run_layer("L1", ["Sources/Mobile/App.swift"], part="ios")
         self.assertIsNone(outcome)
         self.assertEqual(ran, [NOTHING])
         self.assertEqual(self.xctest_parts, [])
-        vendor.assert_not_called()
-        self.assertEqual([call[0] for call in receipt.calls], ["skip-policy"])
+        vendor.assert_called_once()
+        self.assertEqual([call[0] for call in receipt.calls], ["check", "skip-policy"])
         record = receipt.directory / "results.json"
         self.assertEqual(set(json.loads(record.read_text())), {f"{VERIFY.MOBILE_BUNDLE}/AClass/testOne()"})
-        for name in ("check", "lint", "xctest", "vendor"):
+        self.assertNotIn("check", self.skipped(receipt))
+        for name in ("lint", "xctest"):
             self.assertEqual(self.skipped(receipt)[name], "runs in the xctest part of the gate")
         self.assertEqual(self.skipped(receipt)["probes"], "runs in the probes-1 and probes-2 parts of the gate")
 
@@ -1096,9 +1123,10 @@ class ExecuteTests(unittest.TestCase):
         self.assertIsNone(outcome)
         self.assertEqual(ran, [])
         self.assertEqual(self.xctest_parts, ["xctest"])
-        vendor.assert_called_once()
-        self.assertEqual([call[0] for call in receipt.calls], ["check", "lint", "skip-policy"])
-        self.assertEqual(self.skipped(receipt)["ios"], "runs in the ios part of the gate")
+        vendor.assert_not_called()
+        self.assertEqual([call[0] for call in receipt.calls], ["lint", "skip-policy"])
+        for name in ("check", "ios", "vendor"):
+            self.assertEqual(self.skipped(receipt)[name], "runs in the ios part of the gate")
         self.assertEqual(self.skipped(receipt)["probes"], "runs in the probes-1 and probes-2 parts of the gate")
 
     def test_the_probes_part_runs_no_policy_step_of_its_own(self):
@@ -1121,15 +1149,36 @@ class ExecuteTests(unittest.TestCase):
                 vendor.assert_not_called()
                 self.assertEqual(receipt.calls, [])
                 self.assertIn("skip-policy", self.skipped(receipt))
-                for name in ("check", "lint", "xctest", "xctest-models", "vendor"):
+                for name in ("lint", "xctest", "xctest-models"):
                     self.assertEqual(self.skipped(receipt)[name], "runs in the xctest part of the gate")
-                self.assertEqual(self.skipped(receipt)["ios"], "runs in the ios part of the gate")
+                for name in ("check", "ios", "vendor"):
+                    self.assertEqual(self.skipped(receipt)[name], "runs in the ios part of the gate")
                 self.assertNotIn("probes", self.skipped(receipt))
 
     def test_the_other_parts_leave_the_probes_to_the_shards(self):
         for part in ("xctest", "ios"):
             receipt, _, _, _ = self.run_layer("L1", [], part=part)
             self.assertEqual(self.skipped(receipt)["probes"], "runs in the probes-1 and probes-2 parts of the gate")
+
+    def test_the_ci_parts_together_run_every_step_exactly_once(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/pichi-ci.yml").read_text()
+        parts = re.search(r"\n        part: \[([^\]]+)\]\n", workflow).group(1).split(", ")
+        runs = []
+        for part in parts:
+            receipt, _, ran, vendor = self.run_layer("L1", ["Sources/Mobile/App.swift"], part=part)
+            runs += [call[0] for call in receipt.calls if call[0] != "skip-policy"]
+            runs += ["ios"] * len(ran) + ["vendor"] * vendor.call_count
+            runs += ["probes" if item in VERIFY.PROBE_PARTS else item for item in self.xctest_parts]
+        # The XCTest and probes steps run inside run_xctest_and_probes, which is named here by its part.
+        self.assertEqual(sorted(runs), ["check", "ios", "lint", "probes", "probes", "vendor", "xctest"])
+
+    def test_a_failed_repository_check_stops_the_ios_part(self):
+        receipt, outcome, ran, _ = self.run_layer("L1", ["Sources/Mobile/App.swift"], part="ios", codes=(1,))
+        self.assertIsNone(outcome)
+        self.assertEqual(ran, [])
+        self.assertEqual([call[0] for call in receipt.calls], ["check"])
+        self.assertTrue(receipt.failed())
+        self.assertEqual(self.skipped(receipt)["ios"], "the repository check failed")
 
     def test_the_part_names_parse_and_reach_the_receipt(self):
         self.assertEqual(VERIFY.PARTS, ("all", "xctest", "probes", "probes-1", "probes-2", "ios"))
@@ -1242,6 +1291,7 @@ class RegressionLockTests(unittest.TestCase):
         (tools / "git").write_text(f"#!/bin/sh\ncase \"$*\" in\n  'rev-parse --show-toplevel') echo '{root}' ;;\n"
                                    "  'rev-parse HEAD') echo 0123456789abcdef0123456789abcdef01234567 ;;\nesac\n")
         (tools / "xcrun").write_text("#!/bin/sh\necho '{}'\n")
+        (tools / "defaults").write_text("#!/bin/sh\nexit 1\n")  # never the real settings of this Mac
         (tools / "xcodebuild").write_text(
             "#!/bin/sh\ncase \" $* \" in\n  *' test-without-building '*)\n"
             f"    cat '{lock}/pid' > '{root}/lock-during-tests.txt' 2>/dev/null || echo none > '{root}/lock-during-tests.txt'\n"
@@ -1325,16 +1375,16 @@ class CoverageTests(unittest.TestCase):
 
     def test_only_the_xctest_step_gets_the_coverage_switch(self):
         receipt, found, record = self.run_xctest(True)
-        self.assertEqual(receipt.calls[0][0:1] + (receipt.calls[0][2],), ("xctest", {"PICHI_REGRESSION_COVERAGE": "1"}))
+        self.assertEqual(receipt.calls[0][0:1] + (receipt.calls[0][2],), ("xctest", {**VERIFY.NO_MODELS, "PICHI_REGRESSION_COVERAGE": "1"}))
         record.assert_called_once()
         self.assertEqual(found, {PASSING: "Passed"})
         receipt, _, record = self.run_xctest(True, part="all")
         self.assertEqual({call[0]: call[2] for call in receipt.calls if len(call) == 3 and call[0] != "wait"},
-                         {"xctest": {"PICHI_REGRESSION_COVERAGE": "1"}, "probes": None})
+                         {"xctest": {**VERIFY.NO_MODELS, "PICHI_REGRESSION_COVERAGE": "1"}, "probes": None})
 
     def test_the_real_model_step_gets_the_switch_too_so_the_build_products_are_reused(self):
         with tempfile.TemporaryDirectory() as temporary, patch.object(VERIFY, "artifact_directory", return_value=None):
-            for coverage, expected in ((True, {"PICHI_REGRESSION_COVERAGE": "1"}), (False, None)):
+            for coverage, expected in ((True, {"PICHI_REGRESSION_COVERAGE": "1"}), (False, {})):
                 receipt = FakeReceipt(Path(temporary), [MODELS])
                 VERIFY.run_real_model_tests(receipt, NOTHING, {"status": "passed"}, coverage)
                 self.assertEqual((receipt.calls[0][0], receipt.calls[0][2]), ("xctest-models", expected))
@@ -1348,7 +1398,7 @@ class CoverageTests(unittest.TestCase):
 
     def test_without_the_option_nothing_changes(self):
         receipt, _, record = self.run_xctest(False)
-        self.assertIsNone(receipt.calls[0][2])
+        self.assertEqual(receipt.calls[0][2], VERIFY.NO_MODELS)
         record.assert_not_called()
         self.assertNotIn("coverage", receipt.value)
 

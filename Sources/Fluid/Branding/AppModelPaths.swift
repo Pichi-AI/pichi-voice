@@ -9,3 +9,8 @@ nonisolated enum AppModelPaths {
     }
 }
 #endif
+
+/// The library's folder also holds FluidVoice's copies of these models. Removing a model here must not remove them.
+nonisolated extension CohereV2SpeechModelCatalog {
+    static func defaultModelsDirectory() -> URL? { AppBrand.modelsDirectory }
+}

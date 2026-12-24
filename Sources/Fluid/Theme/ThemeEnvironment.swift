@@ -20,7 +20,7 @@ extension View {
         let themed = self.font(theme.typography.inheritedFont)
         .foregroundStyle(theme.palette.primaryText)
         .environment(\.theme, theme)
-        .buttonStyle(FluidOutlinedButtonStyle())
+        .buttonStyle(FluidActionStyle())
         if let variant = theme.variant {
             themed.environment(\.colorScheme, theme.palette.nativeColorScheme(fallback: variant))
         } else {

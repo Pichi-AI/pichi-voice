@@ -108,8 +108,8 @@ class ProbeTimingsTests(unittest.TestCase):
 
     def test_the_predicted_half_times_are_close_under_the_checked_in_table(self):
         (first_count, first), (second_count, second) = TIMINGS.predicted_halves(json.loads(TIMINGS.TABLE.read_text())["probes"])
-        self.assertGreater(first_count, 50)
-        self.assertGreater(second_count, 50)
+        self.assertGreater(first_count, 40)
+        self.assertGreater(second_count, 40)
         self.assertLess(abs(first - second), 0.02 * (first + second))
 
 

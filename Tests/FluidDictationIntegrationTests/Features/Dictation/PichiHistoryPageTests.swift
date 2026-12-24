@@ -134,15 +134,16 @@ final class PichiHistoryPageTests: XCTestCase {
 
         // Only the list column is clicked: its scroll view starts at the window's leading edge, while the detail
         // pane, whose buttons open the issue page and copy text, starts right of it. Inside a row the leading edge
-        // is the row's select button, away from the copy and report buttons on its trailing side. The first row is
-        // already selected, so only a click on the second one changes the selection.
+        // is the row's select button, away from the copy and report buttons on its trailing side: also the room before
+        // its words, which the fill of the selected row covers. The first row is already selected, so only a click on
+        // the second one changes the selection.
         let list = try XCTUnwrap(self.all(NSScrollView.self, in: host)
             .filter { $0.convert($0.bounds, to: host).minX < 40 && !$0.isHiddenOrHasHiddenAncestor }
             .max { $0.bounds.height < $1.bounds.height }, "The notes are listed in a scroll view")
         let listFrame = list.convert(list.bounds, to: host)
         XCTAssertLessThanOrEqual(listFrame.maxX, 481, "The scroll view is the list column, not the detail pane")
         guard listFrame.maxX <= 481 else { return }
-        let x = listFrame.minX + 40
+        let x = listFrame.minX + 14
         for offset in stride(from: 20.0, to: min(listFrame.height - 10, 400), by: 20) where store.selectedEntryID != older {
             let y = host.isFlipped ? listFrame.minY + offset : listFrame.maxY - offset
             try self.click(NSPoint(x: x, y: y), in: window, host: host)

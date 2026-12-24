@@ -1,20 +1,20 @@
 import AppKit
 import SwiftUI
 
-// The production label receives already-localized titles. Synthetic row data
-// exercises both alphabets without app services or installed navigation state.
-struct SidebarItem: Hashable, Identifiable {
+// Rows get titles that are already translated. Invented rows cover both alphabets without the app's services
+// or its saved navigation state.
+struct SidebarRowItem: Hashable, Identifiable {
     let id: Int
     let title: String
     let systemImage: String
 }
 
 enum NativeSidebarContrastTests {
-    enum Family: String { case main, settings }
+    enum Family: String { case main, settings, search }
     @MainActor final class State: ObservableObject {
-        @Published var selection: SidebarItem?
+        @Published var selection: SidebarRowItem?
         @Published var theme: AppTheme
-        let items: [SidebarItem]
+        let items: [SidebarRowItem]
         init(theme: AppTheme, russian: Bool, family: Family) {
             self.theme = theme
             self.items = [
@@ -29,21 +29,35 @@ enum NativeSidebarContrastTests {
         var frames: [Int: CGRect] = [:]
     }
 
-    /// The production row label and style in the production sidebar column, as both row families build them.
+    /// The rows of the app, of Settings and of the search results in the sidebar column, as each list builds them.
     private struct Host: View {
         @ObservedObject var state: State
+        let family: Family
         let frames: RowFrames
+
+        @ViewBuilder private func row(_ item: SidebarRowItem) -> some View {
+            let isSelected = self.state.selection == item
+            switch self.family {
+            case .main:
+                Button {
+                    self.state.selection = item
+                } label: {
+                    MainSidebarLabel(title: item.title, systemImage: item.systemImage, isCollapsed: false, isSelected: isSelected)
+                }
+                .buttonStyle(MainSidebarButtonStyle(isSelected: isSelected))
+            case .settings:
+                ProductionSettingsSidebarRowFixture(section: item, isSelected: isSelected) { self.state.selection = item }
+            case .search:
+                ProductionSearchResultRowFixture(hit: .init(id: item.id, target: item.id, title: item.title, snippet: item.title),
+                                                 cursor: .constant(isSelected ? item.id : nil)) { self.state.selection = item }
+            }
+        }
+
         var body: some View {
             HStack(spacing: 0) {
                 VStack(spacing: 4) {
                     ForEach(self.state.items) { item in
-                        let isSelected = self.state.selection == item
-                        Button {
-                            self.state.selection = item
-                        } label: {
-                            MainSidebarLabel(title: item.title, systemImage: item.systemImage, isCollapsed: false, isSelected: isSelected)
-                        }
-                        .buttonStyle(MainSidebarButtonStyle(isSelected: isSelected))
+                        self.row(item)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("sidebar")) } action: { self.frames.frames[item.id] = $0 }
                     }
                 }
@@ -85,7 +99,8 @@ enum NativeSidebarContrastTests {
     }
 
     /// Opaque pixels drawn in the text ink right of the icon, and in the icon ink within it. A row label has
-    /// 10 points of padding, a 20-point icon and 8 points of spacing before its title.
+    /// 10 points of padding, a 20-point icon and 8 points of spacing before its title. A search result has no icon;
+    /// there the start of its second line has the icon's ink.
     @MainActor private static func inkCounts(_ bitmap: NSBitmapImageRep, ink: Color, iconInk: Color) -> (text: Int, icon: Int) {
         let image = bitmap.cgImage!
         var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
@@ -132,10 +147,10 @@ enum NativeSidebarContrastTests {
                 let package = try BrandPackage.decode(BrandPackage(profile: profile, theme: BrandTheme(light: palette, dark: palette), style: style).encoded())
                 let theme = AppTheme.adaptive(accent: Color(hex: profile.accentLight)!, colorScheme: app, package: package)
                 for russian in [false, true] {
-                    for family: Family in [.main, .settings] {
+                    for family: Family in [.main, .settings, .search] {
                         let state = State(theme: theme, russian: russian, family: family)
                         let frames = RowFrames()
-                        let controller = NSHostingController(rootView: Host(state: state, frames: frames))
+                        let controller = NSHostingController(rootView: Host(state: state, family: family, frames: frames))
                         let window = FixedScaleSnapshot.Window(contentRect: NSRect(x: 0, y: 0, width: 700, height: 350),
                                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
                         window.isReleasedWhenClosed = false
@@ -169,7 +184,7 @@ enum NativeSidebarContrastTests {
                 }
             }
         }
-        print("Sidebar rows: \(checks) actual MainSidebarLabel selected/unselected row ink checks; opposite app/window appearances, RU/EN and shared font designs")
+        print("Sidebar rows: \(checks) selected and plain rows of the app, Settings and the search results draw their ink; opposite app and window appearances, RU/EN and shared font designs")
         let foregrounds = ["primaryText": "#767676", "secondaryText": "#949494", "tertiaryText": "#949494",
                            "warning": "#949494", "success": "#949494", "accentForeground": "#FFFFFF"]
         var marginalValues = Dictionary(uniqueKeysWithValues: BrandPalette.tokens.map { ($0, "#FFFFFF") })
@@ -189,6 +204,24 @@ enum NativeSidebarContrastTests {
                 requiredContrast: 4.5, expectedSurface: theme.palette.elevatedCardBackground)
         }
         print("Sidebar marginal palette: 2 actual hover/pressed rendering checks with validated opaque surfaces")
-        print("SKIP: native focus, pointer, AX interaction and visible sidebar material contrast require parent frozen-app screenshots")
+        // The sidebar and the title bar are one solid color of the palette. Titles and icons sit right on it, and a
+        // selected row sits on the accent.
+        var surfaceChecks = 0
+        for (brand, path) in UIContrastTests.packages {
+            let package = try BrandPackage.decode(Data(contentsOf: URL(fileURLWithPath: path)))
+            for scheme: ColorScheme in [.light, .dark] {
+                let accent = Color(hex: scheme == .dark ? package.profile.accentDark : package.profile.accentLight)!
+                let palette = AppTheme.adaptive(accent: accent, colorScheme: scheme, package: package).palette
+                for (part, ink, surface, required) in [("title", palette.primaryText, palette.sidebarBackground, 4.5),
+                                                       ("icon", palette.secondaryText, palette.sidebarBackground, 3.0),
+                                                       ("selected title", palette.accentForeground, palette.accent, 4.5)] {
+                    let contrast = UIContrastTests.contrast(UIContrastTests.components(ink), UIContrastTests.components(surface))
+                    precondition(contrast >= required, "\(brand) \(scheme): the sidebar's \(part) has only \(contrast):1")
+                    surfaceChecks += 1
+                }
+            }
+        }
+        print("Sidebar colors: \(surfaceChecks) inks of the shipped and example brands keep their contrast")
+        print("SKIP: keyboard focus, pointer and accessibility actions need the running app")
     }
 }

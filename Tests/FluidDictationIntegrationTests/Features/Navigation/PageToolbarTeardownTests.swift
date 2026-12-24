@@ -31,7 +31,8 @@ final class PageToolbarTeardownTests: XCTestCase {
                 FluidPageToolbarActions(store: self.store, page: self.navigation.page)
                 AppPageHost(
                     page: self.navigation.page,
-                    inputs: AppPageInputs(colorScheme: .light, accentColor: .brand, accessibilityEnabled: true, isSettingsPresented: false),
+                    inputs: AppPageInputs(colorScheme: .light, accentColor: .brand, customAccentColorHex: nil, accessibilityEnabled: true,
+                                          isSettingsPresented: false),
                     prewarmPages: [], canPrewarm: { false }
                 ) { page, _ in AnyView(PageToolbarTeardownTests.page(page, self.store)) }
             }

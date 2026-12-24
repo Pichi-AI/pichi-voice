@@ -56,6 +56,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
     // MARK: - Result canvas
 
     func testResultCanvasOffersUnknownParagraphsASpeakerAndEditsAKnownOne() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
         let session = self.sessionWithAnUnknownLastParagraph()
         let ada = try XCTUnwrap(session.speakers.first)
         let grace = try XCTUnwrap(session.speakers.last)
@@ -91,29 +92,25 @@ final class PichiMeetingCanvasUITests: XCTestCase {
             // then a new one. Choosing a speaker reassigns that paragraph alone.
             let unknownText = try XCTUnwrap(self.paragraphField(unknown.text, in: host))
             let unknownFrame = host.frameInWindow(unknownText)
+            // The buttons of a paragraph appear with the pointer on it.
+            let assign = AppLocalization.text("Assign speaker to unknown paragraph")
             host.movePointer(to: host.center(of: unknownText))
+            await host.settle(timeout: 1) { !host.centers(ofControlsLabelled: assign).isEmpty }
+            let menus = host.centers(ofControlsLabelled: assign)
+            XCTAssertEqual(menus.count, 1, "dark \(dark): one speaker menu, for the unknown paragraph\n\(host.dump())")
+            let menu = try XCTUnwrap(menus.first)
+            XCTAssertTrue(menu.y > unknownFrame.maxY && menu.y < unknownFrame.maxY + 44, "dark \(dark): \(menu) above \(unknownFrame)")
+            let titles = host.chooseFromMenu(at: menu) { items in items.firstIndex { $0.title == grace.displayName } } ?? []
+            XCTAssertTrue(titles.contains(ada.displayName) && titles.contains(grace.displayName), "\(titles)")
+            XCTAssertEqual(titles.count, 3, "Both speakers and a new one: \(titles)")
+            XCTAssertEqual(reassigned.map(\.0), [[unknown.id]], "Only the unknown paragraph is reassigned")
+            XCTAssertEqual(reassigned.map(\.1), [grace.id])
+            let knownText = try XCTUnwrap(self.paragraphField(first.text, in: host))
+            let knownFrame = host.frameInWindow(knownText)
+            host.movePointer(to: host.center(of: knownText))
             await host.settle(timeout: 0.3)
-            let rowMenus = host.popUpButtons().filter { popUp in
-                let frame = host.frameInWindow(popUp)
-                return popUp.pullsDown && frame.minY > unknownFrame.maxY && frame.minY < unknownFrame.maxY + 44
-            }
-            if !(rowMenus.isEmpty && PichiMeetingUIHost.menusMayBeDrawnInSwiftUI) {
-                XCTAssertEqual(rowMenus.count, 1, "dark \(dark): one speaker menu, for the unknown paragraph\n\(host.dump())")
-                let menu = try XCTUnwrap(rowMenus.first)
-                let titles = host.chooseFromMenu(at: host.center(of: menu)) { items in
-                    items.firstIndex { $0.title == grace.displayName }
-                } ?? []
-                XCTAssertTrue(titles.contains(ada.displayName) && titles.contains(grace.displayName), "\(titles)")
-                XCTAssertEqual(titles.count, 3, "Both speakers and a new one: \(titles)")
-                XCTAssertEqual(reassigned.map(\.0), [[unknown.id]], "Only the unknown paragraph is reassigned")
-                XCTAssertEqual(reassigned.map(\.1), [grace.id])
-            }
-            let knownMenus = host.popUpButtons().filter { popUp in
-                guard let field = self.paragraphField(first.text, in: host) else { return false }
-                let frame = host.frameInWindow(popUp), text = host.frameInWindow(field)
-                return popUp.pullsDown && frame.minY > text.maxY && frame.minY < text.maxY + 44
-            }
-            XCTAssertTrue(knownMenus.isEmpty, "dark \(dark): a paragraph with a speaker has no speaker menu")
+            XCTAssertFalse(host.centers(ofControlsLabelled: assign).contains { $0.y > knownFrame.maxY && $0.y < knownFrame.maxY + 44 },
+                           "dark \(dark): a paragraph with a speaker has no speaker menu")
 
             // A word is corrected where it stands. The rest of its stored line stays.
             let field = try await host.openCorrection(of: "Hello", in: try XCTUnwrap(host.transcript(showing: first.text)))
@@ -157,6 +154,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
     }
 
     func testTheRenameDialogOfAPageTakesNoEmptyTitle() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
         let session = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Planning", state: .completed))
         var renamed: [String] = []
         let watchdog = PichiModalWatchdog()
@@ -173,7 +171,8 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         }
         XCTAssertTrue(shown, host.dump())
         // The "More" menu ends the row of the title. It is drawn without a pop-up button.
-        let more = NSPoint(x: host.view.bounds.width - 59, y: host.view.bounds.height - 42)
+        let menus = host.centers(ofControlsLabelled: AppLocalization.text("More transcript actions"))
+        let more = try XCTUnwrap(menus.first, host.dump())
         let title = AppLocalization.text("Rename meeting…")
         let items = host.chooseFromMenu(at: more) { items in items.firstIndex { $0.title == title } }
         if items == nil, PichiMeetingUIHost.menusMayBeDrawnInSwiftUI { throw XCTSkip("This system draws the menu without AppKit") }
@@ -581,7 +580,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
     }
 
     /// The field was opened right after Stop and nothing typed yet. It waits for the first key while the pages replace
-    /// each other, each with its own form of the default name, and shows the automatic title instead of hiding it.
+    /// each other, and shows the automatic title instead of hiding it.
     func testAnUntouchedTitleFieldFollowsTheTitleOfEveryPage() async throws {
         let profile = try PichiMeetingGuestProfile(composingAccount: true)
         defer { profile.restore() }
@@ -589,12 +588,12 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         var session = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Meeting, 22 Dec, 04:46", state: .processing))
         session.defaultTitleBase = "Meeting"
         let shown = session.displayTitle
-        XCTAssertNotEqual(shown, session.title, "The next pages name the meeting without its date")
+        XCTAssertNotEqual(shown, session.title, "Every page names the meeting without its date")
         let page = TitlePage(.stopping(session: session, trackHealth: [:], liveTranscript: .empty))
         let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
         defer { host.close() }
         await host.settle()
-        _ = try await self.openTitleField(showing: "Meeting, 22 Dec, 04:46", in: host)
+        _ = try await self.openTitleField(showing: shown, in: host)
 
         page.state = .processing(session: session, stage: .transcribing)
         let waits = await host.settle(timeout: 2) {
@@ -615,6 +614,63 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         let closed = await host.settle(timeout: 2) { host.textView(showing: "Budget review", editable: true) == nil }
         XCTAssertTrue(closed, "Return closes the field\n\(host.dump())")
         XCTAssertEqual(page.renamed, [], "Return leaves the automatic title as it is")
+    }
+
+    /// The title written from the transcript arrives seconds after the result is on screen. What a person has typed by
+    /// then stays, also when saving that title locks the field for a moment, and Return names the meeting with it.
+    func testATitleBeingTypedStaysWhenTheGeneratedTitleArrives() async throws {
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        var session = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Meeting", state: .completed))
+        session.defaultTitleBase = "Meeting"
+        var named = session
+        XCTAssertTrue(named.applyGeneratedTitle("Budget review"))
+        for locksTheField in [false, true] {
+            let page = TitlePage(.result(session))
+            let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
+            defer { host.close() }
+            await host.settle()
+            try host.type("Plan", into: try await self.openTitleField(showing: "Meeting", in: host))
+            await host.settle(timeout: 0.2)
+
+            if locksTheField {
+                page.canRename = false
+                await host.settle(timeout: 0.3)
+            }
+            page.state = .result(named)
+            await host.settle(timeout: 0.3)
+            page.canRename = true
+            try await self.typeOn(" for Ada", after: "Plan", in: host)
+            host.pressReturn()
+            await host.settle(timeout: 1) { !page.renamed.isEmpty }
+            XCTAssertEqual(page.renamed, ["Budget review: Plan for Ada"], "locks \(locksTheField)")
+        }
+    }
+
+    func testAnUntouchedTitleFieldTakesTheGeneratedTitle() async throws {
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        var session = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Meeting", state: .completed))
+        session.defaultTitleBase = "Meeting"
+        let page = TitlePage(.result(session))
+        let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 1000, height: 800))
+        defer { host.close() }
+        await host.settle()
+        _ = try await self.openTitleField(showing: "Meeting", in: host)
+
+        XCTAssertTrue(session.applyGeneratedTitle("Budget review"))
+        page.state = .result(session)
+        let waits = await host.settle(timeout: 2) {
+            let editor = host.window.firstResponder as? NSTextView
+            return editor?.string == "Budget review" && editor?.selectedRange() == NSRange(location: 0, length: 13)
+        }
+        XCTAssertTrue(waits, "The first key replaces the new title too\n\(host.dump())")
+        host.pressReturn()
+        await host.settle(timeout: 0.5)
+        XCTAssertEqual(page.renamed, [], "Return leaves the generated title as it is")
+        XCTAssertNil(host.textView(showing: "Budget review", editable: true), "Return closed the field")
     }
 
     /// One click on the title, or on the pencil beside it, renames a meeting on every page after Stop, as during its
@@ -697,6 +753,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
     }
 
     func testSpeakerSheetNamesASpeakerFromTheInviteAndPlaysItsQuote() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
         // Playback reads from the profile that is current when it is made.
         let profile = try PichiMeetingGuestProfile()
         defer { profile.restore() }
@@ -744,16 +801,12 @@ final class PichiMeetingCanvasUITests: XCTestCase {
             playback.stop()
 
             // The invite's people, others by name and then you, fill the name in one choice.
-            let rowMenus = host.popUpButtons().filter { abs(host.frameInWindow($0).midY - fieldFrame.midY) < 20 }
-                .sorted { host.frameInWindow($0).minX < host.frameInWindow($1).minX }
-            if rowMenus.isEmpty && PichiMeetingUIHost.menusMayBeDrawnInSwiftUI { continue }
-            // The row also has a merge menu; the invite menu is the one offering the invite's people.
-            var titles: [String] = []
-            for popUp in rowMenus where !titles.contains("Linus") {
-                titles = host.chooseFromMenu(at: host.center(of: popUp)) { items in
-                    items.firstIndex { $0.title == "Linus" }
-                } ?? []
-            }
+            let shownName = first.shownName(language: AppLocalization.language)
+            let menus = host.centers(ofControlsLabelled: AppLocalization.format("Choose a name for %@ from the invite", shownName))
+            XCTAssertEqual(menus.count, 1, "dark \(dark): one invite menu for the first speaker\n\(host.dump())")
+            let menu = try XCTUnwrap(menus.first)
+            XCTAssertEqual(menu.y, fieldFrame.midY, accuracy: 20, "dark \(dark): the menu sits beside the name")
+            let titles = host.chooseFromMenu(at: menu) { items in items.firstIndex { $0.title == "Linus" } } ?? []
             XCTAssertEqual(titles.count, 3, "dark \(dark): the invite menu lists its three people: \(titles)\n\(host.dump())")
             XCTAssertEqual(Array(titles.prefix(2)), ["Grace", "Linus"], "Other people first, by name")
             XCTAssertTrue(titles.last?.hasPrefix("Me") == true, "You come last, under your own name: \(titles)")

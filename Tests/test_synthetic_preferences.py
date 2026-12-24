@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the synthetic preferences helper and the one-time cleanup in a temporary folder.
+"""Exercise the synthetic preferences helper and both cleanups in a temporary folder.
 
 A fake `defaults` stands in for cfprefsd: a domain the probe removed stays pending and
 its empty plist lands later, unless `defaults delete` or `defaults read` flushes it.
@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -157,6 +158,19 @@ class Sandbox:
         return path.read_text().splitlines() if path.exists() else []
 
 
+class FakeClock:
+    """Stands in for the time module of the helper: a wait costs nothing and runs what macOS does meanwhile."""
+
+    def __init__(self, during_wait=lambda: None):
+        self.now, self.waits, self.during_wait = 0.0, [], during_wait
+        self.module = types.SimpleNamespace(sleep=self.sleep, monotonic=lambda: self.now)
+
+    def sleep(self, seconds):
+        self.now += seconds
+        self.waits.append(seconds)
+        self.during_wait()
+
+
 class SandboxTestCase(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="synthetic-preferences-")
@@ -172,8 +186,11 @@ class SandboxTestCase(unittest.TestCase):
 
 
 class NamePatternTests(unittest.TestCase):
-    def test_the_fake_writes_the_empty_plist_cfprefsd_writes(self):
-        self.assertEqual(len(EMPTY), cleaner.EMPTY_PLIST_SIZE)
+    def test_the_empty_plist_is_the_one_cfprefsd_writes(self):
+        # Read from ~/Library/Preferences on macOS 26.6 after a test removed its domain.
+        written = "62706c6973743030d0080000000000000101000000000000000100000000000000000000000000000009"
+        self.assertEqual(helper.EMPTY_PLIST.hex(), written)
+        self.assertEqual(EMPTY, helper.EMPTY_PLIST)
 
     def test_every_probe_shape_is_owned(self):
         for name in (
@@ -256,11 +273,28 @@ class RunTests(SandboxTestCase):
         status, stderr = self.run_helper(self.box.probe(listed=listed, write_listed=listed[:2]),
                                          base=None, manifest=manifest)
         self.assertEqual(status, 0, stderr)
-        # A listed domain the probe never wrote is checked but has no file to remove.
+        # A listed domain the probe never wrote has no file, so it costs no `defaults` call.
         self.assertIn("checked 3 domain(s), removed 2 file(s), 0 problem(s)", stderr)
+        self.assertEqual(self.box.calls(), [f"{verb} {name}" for verb in ("delete", "read") for name in listed[:2]])
         self.box.settle()
         self.assertEqual(self.box.names(), [user.name])
         self.assertEqual(user.read_bytes(), b"user value")
+
+    def test_many_domains_wait_for_cfprefsd_instead_of_flushing_it(self):
+        for count, calls, waits in ((2, 4, []), (3, 0, [helper.SETTLE_SECONDS])):
+            with self.subTest(domains=count):
+                box = Sandbox(Path(tempfile.mkdtemp(dir=self.box.root)))
+                clock = FakeClock(box.settle)
+                with mock.patch.object(helper, "FLUSH_LIMIT", 2), mock.patch.object(helper, "time", clock.module), \
+                        contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    status = helper.run(box.probe(suffixes=[f"suite-{index}" for index in range(count)]),
+                                        namespace_base="account.synthetic.", folder=box.folder,
+                                        defaults_command=box.defaults())
+                self.assertEqual(status, 0, stderr.getvalue())
+                self.assertIn(f"removed {count} file(s), 0 problem(s)", stderr.getvalue())
+                self.assertEqual((len(box.calls()), clock.waits), (calls, waits))
+                box.settle()
+                self.assertEqual(box.names(), [])
 
     def test_a_failing_probe_is_cleaned_and_keeps_its_status(self):
         status, stderr = self.run_helper(self.box.probe(suffixes=["legacy-harness"], exit=3),
@@ -402,12 +436,120 @@ class CommandLineTests(unittest.TestCase):
 
     def test_invalid_invocations_are_rejected(self):
         for argv in ([], ["--namespace", "account.synthetic."], ["--", "probe"],
-                     ["--namespace", "com.apple.", "--", "probe"]):
+                     ["--namespace", "com.apple.", "--", "probe"], ["--empty-since", "marker", "--", "probe"],
+                     ["--empty-since", "marker", "--namespace", "account.synthetic."],
+                     ["--folder", "folder", "--namespace", "account.synthetic.", "--", "probe"]):
             with self.subTest(argv=argv), mock.patch.object(helper, "run") as run, \
+                    mock.patch.object(helper, "remove_empty_since") as remove, \
                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
                 helper.main(argv)
             self.assertEqual(raised.exception.code, 2)
             run.assert_not_called()
+            remove.assert_not_called()
+
+
+class EmptySinceTests(SandboxTestCase):
+    """The cleanup after XCTest: names tell nothing about the owner, so only a file without values may go."""
+
+    def setUp(self):
+        super().setUp()
+        self.marker = self.box.root / "tests-start"
+        self.marker.touch()
+        self.start = self.marker.stat().st_mtime
+
+    def file(self, name, data=EMPTY, age=-1):
+        path = self.box.write(name, data)
+        os.utime(path, (self.start - age, self.start - age))
+        return path.name
+
+    def sweep(self, clock=None):
+        clock = clock or FakeClock()
+        with mock.patch.object(helper, "time", clock.module), \
+                mock.patch.object(helper, "run_defaults", side_effect=AssertionError("defaults was called")), \
+                contextlib.redirect_stdout(io.StringIO()) as stdout:
+            status = helper.main(["--empty-since", str(self.marker), "--folder", str(self.box.folder)])
+        self.assertEqual(status, 0)
+        return stdout.getvalue(), clock.waits
+
+    def test_only_empty_files_of_one_use_names_written_since_the_marker_go(self):
+        for name in (f"MeetingLocationTests.{UUID_A}", f"EditModeConsent-{UUID_A}-A", UUID_B, f"brand-tests-{UUID_A.lower()}",
+                     f"ai.pichi.voice.regression.debug.private-profile.{HASH_A}", f"ai.pichi.fluidserve-fixture.{UUID_A}"):
+            self.file(name)
+        kept = [self.file(f"MeetingLocationTests.{UUID_B}", age=1),  # an earlier run's
+                self.file("MeetingLocationTests"), self.file(f"MeetingLocationTests.{UUID_A[:-1]}"),
+                *(self.file(f"{vendor}.example.flags.{UUID_A}") for vendor in ("com", "org", "net", "io")),
+                self.file("ai.pichi.voice"),
+                self.file(f"ai.pichi.voice.private-profile.{HASH_A}"),
+                self.file(f"ai.pichi.voice.debug.private-profile.{HASH_A}"),
+                self.file(f"local.voice.unbundled.private-profile.{HASH_A}")]
+        target = self.box.root / "outside.plist"
+        target.write_bytes(EMPTY)
+        (self.box.folder / f"Linked.{UUID_A}.plist").symlink_to(target)
+        os.link(target, self.box.folder / f"Linked.{UUID_B}.plist")
+        kept += [f"Linked.{UUID_A}.plist", f"Linked.{UUID_B}.plist"]
+        lock = self.box.folder / f"MeetingLocationTests.{UUID_A}.plist.lockfile"
+        lock.write_bytes(EMPTY)
+        output, waits = self.sweep()
+        self.assertEqual(output, "Preference files written during the tests: removed 6, kept 0 that hold values.\n")
+        self.assertEqual(waits, [])
+        self.assertEqual(self.box.names(), sorted([*kept, lock.name]))
+
+    def test_a_suite_cleared_at_the_very_end_is_waited_for(self):
+        name = f"MeetingLocationTests.{UUID_A}"
+        self.file(name, b"bplist00 synthetic value")
+        self.box.pending.write_text(json.dumps([name]))
+        clock = FakeClock()
+        clock.during_wait = lambda: self.box.settle() if len(clock.waits) == 3 else None
+        output, waits = self.sweep(clock)
+        self.assertIn("removed 1, kept 0 that hold values.", output)
+        self.assertEqual(waits, [1, 1, 1])
+        self.assertEqual(self.box.names(), [])
+
+    def test_a_file_with_values_stays_after_a_bounded_wait_and_is_named_by_shape(self):
+        value = b"v" * len(EMPTY)  # the size of an empty file does not make it one
+        kept = [self.file(f"Order.{UUID_A}", value), self.file(f"Order.{UUID_B}", b"bplist00 synthetic value")]
+        self.file(f"MeetingLocationTests.{UUID_A}")
+        output, waits = self.sweep()
+        self.assertIn("removed 1, kept 2 that hold values (2 Order.<UUID>).", output)
+        self.assertEqual(sum(waits), helper.SETTLE_SECONDS)
+        self.assertEqual(self.box.names(), sorted(kept))
+
+    def test_the_inherited_suites_nobody_clears_go_without_a_wait(self):
+        self.file(f"AutomaticDictionarySuggestionPolicyTests.{UUID_A}", b"bplist00 synthetic value")
+        old = self.file(f"AutomaticDictionarySuggestionPolicyTests.{UUID_B}", b"bplist00 synthetic value", age=1)
+        output, waits = self.sweep()
+        self.assertIn("removed 1, kept 0 that hold values.", output)
+        self.assertEqual((waits, self.box.names()), ([], [old]))
+
+    def test_a_file_that_gets_values_while_the_others_are_removed_stays(self):
+        first, second = sorted(self.box.folder / self.file(f"MeetingLocationTests.{uuid}") for uuid in (UUID_A, UUID_B))
+        is_empty = helper.is_empty
+
+        def look(path):
+            if path == second and not first.exists():
+                second.write_bytes(b"bplist00 synthetic value")  # its test still runs
+            return is_empty(path)
+
+        with mock.patch.object(helper, "is_empty", side_effect=look):
+            output, _ = self.sweep()
+        self.assertIn("removed 1, kept 1 that hold values (1 MeetingLocationTests.<UUID>).", output)
+        self.assertEqual(self.box.names(), [second.name])
+
+    def test_a_file_another_cleanup_takes_first_is_neither_an_error_nor_waited_for(self):
+        name = f"MeetingLocationTests.{UUID_A}"
+        self.file(name)
+        with mock.patch.object(Path, "unlink", side_effect=FileNotFoundError):
+            output, _ = self.sweep()
+        self.assertIn("removed 0, kept 0 that hold values.", output)
+        path = self.box.folder / self.file(name, b"bplist00 synthetic value")
+        output, waits = self.sweep(FakeClock(path.unlink))
+        self.assertIn("removed 0, kept 0 that hold values.", output)
+        self.assertEqual(waits, [1])
+        path = self.box.folder / self.file(name)
+        looks = iter([lambda: True, path.unlink])  # it goes between the last two looks
+        with mock.patch.object(helper, "is_empty", side_effect=lambda _: next(looks)()):
+            output, _ = self.sweep()
+        self.assertIn("removed 0, kept 0 that hold values.", output)
 
 
 class OneTimeCleanupTests(SandboxTestCase):
@@ -419,12 +561,14 @@ class OneTimeCleanupTests(SandboxTestCase):
         os.utime(path, (moment, moment))
         return path
 
-    def run_cleaner(self, *argv, lock=None, defaults=None):
+    def run_cleaner(self, *argv, lock=None):
         stdout, stderr = io.StringIO(), io.StringIO()
         lock = lock or self.box.root / "missing.lock"
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            status = cleaner.main(["--lock", str(lock), *argv], folder=self.box.folder,
-                                  defaults_command=defaults or self.box.defaults(), now=self.NOW)
+        # Thousands of `defaults` calls exhausted cfprefsd once, so this cleanup makes none and never waits.
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), \
+                mock.patch.object(cleaner.helper, "run_defaults", side_effect=AssertionError("defaults was called")), \
+                mock.patch.object(cleaner.helper.time, "sleep", side_effect=AssertionError("the cleanup waited")):
+            status = cleaner.main(["--lock", str(lock), *argv], folder=self.box.folder, now=self.NOW)
         return status, stdout.getvalue(), stderr.getvalue()
 
     def populate(self):
@@ -442,7 +586,6 @@ class OneTimeCleanupTests(SandboxTestCase):
         status, stdout, _ = self.run_cleaner()
         self.assertEqual(status, 0)
         self.assertEqual(self.box.names(), before)
-        self.assertEqual(self.box.calls(), [])
         self.assertRegex(stdout, r"\n +2  \(2 empty\) .* synthetic-private-settings-<UUID>\.private-profile\.<H64>\n")
         self.assertRegex(stdout, r"\n +1  \(0 empty\) .* account\.synthetic\.<UUID>\n")
         self.assertIn("Total: 5 files, 4 older than 1 h.", stdout)
@@ -450,21 +593,38 @@ class OneTimeCleanupTests(SandboxTestCase):
         self.assertIn("Run again with --delete", stdout)
 
     def test_delete_removes_only_old_matching_files(self):
-        _, young, kept = self.populate()
-        status, stdout, stderr = self.run_cleaner("--delete")
+        old, young, kept = self.populate()
+        profile = old.pop()
+        with mock.patch.object(cleaner.helper, "FLUSH_LIMIT", 1):  # the limit is for files that may still be pending
+            status, stdout, stderr = self.run_cleaner("--delete")
         self.assertEqual(status, 0, stderr)
-        self.assertIn("Removed 4 of 4 files.", stdout)
-        self.box.settle()
-        self.assertEqual(self.box.names(), sorted(path.name for path in [young, *kept]))
+        self.assertIn("Kept: 1 profiles of unbundled builds, see --include-unbundled.", stdout)
+        self.assertIn("Removed 3 of 3 files.", stdout)
+        self.assertEqual(self.box.names(), sorted(path.name for path in [profile, young, *kept]))
         self.assertEqual(kept[1].read_bytes(), b"x")
 
-    def test_delete_reports_domains_it_could_not_check(self):
-        self.populate()
-        status, stdout, stderr = self.run_cleaner("--delete", defaults=[str(self.box.root / "no-such-defaults")])
+    def test_profiles_of_unbundled_builds_go_only_on_request(self):
+        _, young, kept = self.populate()
+        status, stdout, stderr = self.run_cleaner("--delete", "--include-unbundled")
+        self.assertEqual(status, 0, stderr)
+        self.assertNotIn("see --include-unbundled", stdout)
+        self.assertIn("Removed 4 of 4 files.", stdout)
+        self.assertEqual(self.box.names(), sorted(path.name for path in [young, *kept]))
+
+    def test_no_age_option_reaches_files_cfprefsd_may_still_hold(self):
+        settled = self.entry(f"synthetic.file-operation.{UUID_A}", (helper.SETTLE_SECONDS + 1) / 3600)
+        fresh = self.entry(f"synthetic.file-operation.{UUID_B}", (helper.SETTLE_SECONDS - 1) / 3600)
+        status, stdout, _ = self.run_cleaner("--delete", "--min-age-hours", "0")
+        self.assertEqual((status, settled.exists(), fresh.exists()), (0, False, True), stdout)
+
+    def test_delete_reports_a_file_it_could_not_remove(self):
+        name = f"synthetic.file-operation.{UUID_A}"
+        self.entry(name, 48)
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError("not allowed")):
+            status, stdout, stderr = self.run_cleaner("--delete")
         self.assertEqual(status, 1)
-        self.assertIn("Removed 0 of 4 files.", stdout)
-        self.assertEqual(stderr.count("Not removed: "), 4)
-        self.assertEqual(stderr.count("could not be checked: defaults did not read it back"), 4)
+        self.assertIn("Removed 0 of 1 files.", stdout)
+        self.assertIn(f"Not removed: {name}.plist is still in ", stderr)
 
     def test_delete_waits_for_a_regression_run(self):
         self.populate()
@@ -476,7 +636,6 @@ class OneTimeCleanupTests(SandboxTestCase):
         self.assertEqual(status, 2)
         self.assertIn(f"process {os.getpid()}", stderr)
         self.assertEqual(self.box.names(), before)
-        self.assertEqual(self.box.calls(), [])
 
     def test_a_lock_without_a_live_owner_does_not_block(self):
         lock = self.box.root / "regression.lock"

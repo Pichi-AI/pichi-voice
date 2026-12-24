@@ -13,7 +13,20 @@ struct MeetingHomeActions {
     let rename: (MeetingSessionID, String) -> Void
     let recordAgain: (MeetingSession) -> Void
     let openIntegrations: () -> Void
-    let openSettings: () -> Void
+    /// Nil where this macOS has no on-device model.
+    var autoGenerateTitle: ((MeetingSessionID) -> Void)? = nil
+}
+
+extension EditableTitleMenuAction {
+    /// Shown wherever Rename is offered for a finished meeting.
+    static func autoGenerateTitle(isGenerating: Bool, isEnabled: Bool, action: @escaping () -> Void) -> Self {
+        Self(
+            title: AppLocalization.text(isGenerating ? "Generating title…" : "Auto-generate title"),
+            systemImage: "apple.intelligence",
+            isEnabled: isEnabled && !isGenerating,
+            action: action
+        )
+    }
 }
 
 struct MeetingHomeList: View {
@@ -32,6 +45,7 @@ struct MeetingHomeList: View {
     var canRetry: Bool? = nil
     /// What a meeting still being finished is doing; nil for every other meeting.
     var activityText: ((MeetingSessionID) -> String?)? = nil
+    var titlesBeingGenerated: Set<MeetingSessionID> = []
     /// Grows with every recording that starts.
     var recordingsBegun = 0
     /// Pichi: hears what was searched for when a meeting opens, so that its transcript leads there.
@@ -41,7 +55,7 @@ struct MeetingHomeList: View {
     @State private var renameDraft = ""
     @State private var searchText = ""
     @State private var transcriptSearch = MeetingListSearch.Found()
-    @StateObject private var calendarConnection = MeetingCalendarConnection()
+    @ObservedObject private var calendarConnection = MeetingCalendarConnection.shared
 
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
@@ -78,9 +92,13 @@ struct MeetingHomeList: View {
     }
 
     private static func dayLabel(for date: Date, calendar: Calendar) -> String {
-        if calendar.isDateInToday(date) { return AppLocalization.text("Today") }
-        if calendar.isDateInYesterday(date) { return AppLocalization.text("Yesterday") }
-        return date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(AppLocalization.locale))
+        let day = Date.FormatStyle.dateTime.month(.abbreviated).day().locale(AppLocalization.locale)
+        if calendar.isDateInToday(date) { return AppLocalization.format("Today, %@", date.formatted(day)) }
+        if calendar.isDateInYesterday(date) { return AppLocalization.format("Yesterday, %@", date.formatted(day)) }
+        if calendar.isDate(date, equalTo: Date(), toGranularity: .year) {
+            return date.formatted(day.weekday(.abbreviated))
+        }
+        return date.formatted(day.weekday(.abbreviated).year())
     }
 
     var body: some View {
@@ -88,7 +106,7 @@ struct MeetingHomeList: View {
             self.header
             self.content
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .fluidPageColumn()
         .background(self.theme.palette.contentBackground)
         // Behind a page the list is disabled, its alert with it, and an alert nobody can close blocks the window.
         // A row's menu that was open when the page came can still ask for one.
@@ -128,19 +146,16 @@ struct MeetingHomeList: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
-            self.titleRow
             MeetingCalendarConnectBanner(connection: self.calendarConnection)
-            self.searchField
+            // Sits right above the list it searches.
+            self.controlRow
                 .meetingTranscriptSearch(self.searchText, in: self.sessions, found: self.$transcriptSearch)
             if let actionErrorMessage, !actionErrorMessage.isEmpty {
-                Label(actionErrorMessage, systemImage: "exclamationmark.triangle.fill")
-                    .font(self.theme.typography.bodySmall)
-                    .foregroundStyle(self.theme.palette.warning)
-                    .fixedSize(horizontal: false, vertical: true)
+                FluidWarningLabel(actionErrorMessage)
             }
             if let historyErrorMessage, !self.sessions.isEmpty {
                 Text(historyErrorMessage)
-                    .font(.caption)
+                    .font(.fluidSystem(.caption))
                     .foregroundStyle(.secondary)
             }
         }
@@ -154,52 +169,23 @@ struct MeetingHomeList: View {
         }
     }
 
-    private var titleRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
-            MeetingDocumentTitle(title: AppLocalization.text("Meetings"))
-            Text("\(self.sessions.count)")
-                .font(self.theme.typography.badge)
-                .foregroundStyle(self.theme.palette.secondaryText)
-            Spacer()
-            FluidGlassControlGroup {
-                HStack(spacing: self.theme.metrics.spacing.sm) {
-                    Button(action: self.actions.startRecording) {
-                        Label("Start recording", systemImage: "record.circle")
-                    }
-                    .meetingGlassAction(prominent: true, spacious: true)
-                    .disabled(!self.canStartRecording)
-                    .keyboardShortcut("n", modifiers: .command)
-
-                    Button(action: self.actions.openSettings) {
-                        Label(AppBrand.text("FluidMeet settings"), systemImage: "gearshape")
-                            .foregroundStyle(self.theme.palette.primaryText)
-                    }
-                    .labelStyle(.iconOnly)
-                    .meetingGlassAction(circular: true)
-                    .help(AppBrand.text("FluidMeet settings"))
-                    .accessibilityHint("Change the saved recording application, microphone, and meeting defaults")
-                }
+    private var controlRow: some View {
+        FluidListHeader(
+            searchText: self.$searchText,
+            total: self.sessions.count,
+            itemName: "meeting",
+            itemsName: "meetings",
+            searchLeads: true
+        ) {
+            Button(action: self.actions.startRecording) {
+                Label("Start recording", systemImage: "record.circle")
             }
-            .fixedSize()
+            .fluidAction(.primary)
+            .disabled(!self.canStartRecording)
+            .keyboardShortcut("n", modifiers: .command)
         }
-    }
-
-    private var searchField: some View {
-        HStack(spacing: self.theme.metrics.spacing.sm) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search meetings", text: self.$searchText).textFieldStyle(.plain)
-                .background(DictationTextTarget())
-            if !self.searchText.isEmpty {
-                Button { self.searchText = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .meetingHoverFeedback()
-                .accessibilityLabel("Clear meeting search")
-            }
-        }
-        .padding(self.theme.metrics.spacing.md)
-        .fluidDropdownSurface()
+        // Pichi: the search field takes dictated text.
+        .background(DictationTextTarget())
     }
 
     @ViewBuilder
@@ -239,12 +225,12 @@ struct MeetingHomeList: View {
                         ForEach(group.sessions, content: self.row(for:))
                     } header: {
                         Text(group.key)
-                            .font(self.theme.typography.caption)
-                            .foregroundStyle(self.theme.palette.secondaryText)
+                            .fluidText(.sectionLabel)
+                            .foregroundStyle(self.theme.look.tertiaryText)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, self.rowOutset)
-                            .padding(.top, self.theme.metrics.spacing.lg)
-                            .padding(.bottom, self.theme.metrics.spacing.xs)
+                            .padding(.top, self.theme.metrics.spacing.xl)
+                            .padding(.bottom, self.theme.metrics.spacing.sm)
                     }
                 }
             }
@@ -267,12 +253,15 @@ struct MeetingHomeList: View {
             onRetry: { self.actions.retry(session.id) },
             onRename: { self.actions.rename(session.id, $0) },
             onRecordAgain: { self.actions.recordAgain(session) },
+            autoGenerateTitle: self.autoGenerateTitleAction(for: session),
             menu: { AnyView(self.contextMenu(for: session)) }
         )
         .contextMenu { self.contextMenu(for: session) }
         .overlay(alignment: .topTrailing) {
             Menu { self.contextMenu(for: session) } label: {
+                // Pichi: the name stands on the symbol. On the menu macOS 27 tells it only after the symbol's own "More".
                 Image(systemName: "ellipsis")
+                    .accessibilityLabel("Actions for \(session.displayTitle)")
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
@@ -280,9 +269,16 @@ struct MeetingHomeList: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .meetingHoverFeedback()
-            .accessibilityLabel("Actions for \(session.displayTitle)")
             .padding(self.theme.metrics.spacing.sm)
         }
+    }
+
+    private func autoGenerateTitleAction(for session: MeetingSession) -> EditableTitleMenuAction? {
+        guard let autoGenerateTitle = self.actions.autoGenerateTitle, session.state == .completed else { return nil }
+        return .autoGenerateTitle(
+            isGenerating: self.titlesBeingGenerated.contains(session.id),
+            isEnabled: self.isQuiescent
+        ) { autoGenerateTitle(session.id) }
     }
 
     @ViewBuilder
@@ -292,6 +288,9 @@ struct MeetingHomeList: View {
             self.renameSessionID = session.id
         }
         .disabled(!self.isRenameEnabled(session.id))
+        if let autoGenerateTitle = self.autoGenerateTitleAction(for: session) {
+            autoGenerateTitle.button
+        }
         Divider()
         if session.offersTranscriptionRetry {
             Button("Retry Transcription", systemImage: "arrow.clockwise") {
@@ -345,7 +344,8 @@ private struct MeetingHomeRow: View {
     let onRetry: () -> Void
     let onRename: (String) -> Void
     let onRecordAgain: () -> Void
-    /// The title has a menu of its own, with Rename alone, which would open in place of the row's.
+    var autoGenerateTitle: EditableTitleMenuAction? = nil
+    /// The title has a short menu of its own, which would open in place of the row's.
     let menu: () -> AnyView
 
     @Environment(\.theme) private var theme
@@ -356,12 +356,13 @@ private struct MeetingHomeRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             Button(action: self.onSelect) {
-                HStack(alignment: .top, spacing: self.theme.metrics.spacing.md) {
+                HStack(alignment: .center, spacing: self.theme.metrics.spacing.md) {
                     self.tile
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
+                        // The day heading and the time line already say when it was.
                         Text(self.text.title)
-                            .font(self.theme.typography.bodyStrong)
-                            .foregroundStyle(self.theme.palette.primaryText)
+                            .fluidText(.rowTitle)
+                            .foregroundStyle(self.theme.look.text)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                             .padding(.trailing, self.theme.metrics.spacing.xxl)
@@ -388,17 +389,19 @@ private struct MeetingHomeRow: View {
             // The button's label replaces its children's, so the notes icon is announced here.
             .accessibilityLabel(self.text.accessibilityLabel(status: self.statusText, source: self.sourceName))
             .contextMenu { self.menu() }
-            .editableTitle(self.text.title, id: self.text.editableTitleID, enabled: self.canRename ?? self.isQuiescent, onRename: self.onRename)
+            .editableTitle(
+                self.text.title,
+                id: self.text.editableTitleID, enabled: self.canRename ?? self.isQuiescent,
+                menuAction: self.autoGenerateTitle,
+                onRename: self.onRename
+            )
             if let actionLabel {
                 Button(actionLabel, action: self.performAction)
-                    .buttonStyle(.borderless)
-                    .meetingHoverFeedback()
-                    .font(self.theme.typography.captionStrong)
-                    .foregroundStyle(self.actionColor)
+                    .fluidAction()
                     .disabled(!self.isActionEnabled)
                     .accessibilityLabel(self.actionAccessibilityLabel ?? actionLabel)
                     .accessibilityIdentifier("meeting.history.action.\(self.session.id)")
-                    .padding(.leading, 18 + self.theme.metrics.spacing.md * 2)
+                    .padding(.leading, Self.tileSize + self.theme.metrics.spacing.md * 2)
                     .padding(.bottom, self.theme.metrics.spacing.sm)
             }
         }
@@ -416,17 +419,17 @@ private struct MeetingHomeRow: View {
         .accessibilityElement(children: .contain)
     }
 
+    private static let tileSize: CGFloat = 36
+
+    /// A meeting still being finished shows progress in place of its icon.
     @ViewBuilder
     private var tile: some View {
         if self.activityText != nil {
             ProgressView()
                 .controlSize(.small)
-                .frame(width: 18, height: 22)
+                .frame(width: Self.tileSize, height: Self.tileSize)
         } else {
-            Image(systemName: self.tileIcon)
-                .font(self.theme.typography.bodySmall)
-                .foregroundStyle(self.tileIconColor)
-                .frame(width: 18, height: 22)
+            FluidGlyphTile(systemImage: self.tileIcon, size: Self.tileSize)
         }
     }
 
@@ -434,7 +437,7 @@ private struct MeetingHomeRow: View {
         HStack(spacing: self.theme.metrics.spacing.xs) {
             ForEach(Array(self.secondaryTextParts.enumerated()), id: \.offset) { index, part in
                 if index > 0 {
-                    Text("·").foregroundStyle(self.theme.palette.tertiaryText)
+                    Text("·").foregroundStyle(self.theme.look.tertiaryText)
                 }
                 Text(part)
             }
@@ -444,8 +447,8 @@ private struct MeetingHomeRow: View {
                     .help("Has notes")
             }
         }
-        .font(self.theme.typography.caption)
-        .foregroundStyle(self.theme.palette.secondaryText)
+        .fluidText(.body)
+        .foregroundStyle(self.theme.look.secondaryText)
         .lineLimit(1)
     }
 
@@ -465,12 +468,7 @@ private struct MeetingHomeRow: View {
         if let activityText { return [self.timeText, activityText] }
         switch self.session.state {
         case .completed:
-            var parts = [self.timeText, Self.durationText(self.session.duration)]
-            let speakers = self.session.readableSpeakers.count
-            if speakers > 0 {
-                parts.append(speakers == 1 ? AppLocalization.text("1 speaker") : AppLocalization.format("%lld speakers", speakers))
-            }
-            return parts
+            return [self.timeText] + MeetingHomeRowText.lengthAndSpeakers(of: self.session)
         case .interrupted:
             return [self.timeText, AppLocalization.text("Interrupted")]
         case .failed:
@@ -493,17 +491,12 @@ private struct MeetingHomeRow: View {
         self.session.offersTranscriptionRetry ? AppLocalization.text("Retry transcription") : nil
     }
 
-    private var actionColor: Color {
-        self.session.state == .interrupted ? self.theme.palette.warning : self.theme.palette.accent
-    }
-
     private var rowBackground: Color {
-        if self.isHovered && self.isEnabled { return self.theme.palette.primaryText.opacity(0.06) }
-        return .clear
+        FluidInteractionVisuals.fill(self.theme.palette, isHovered: self.isHovered && self.isEnabled)
     }
 
     private var sourceName: String {
-        self.session.captureSourceName
+        self.session.mode == .inRoom ? AppLocalization.text("In-room") : self.session.captureSourceName
     }
 
     private var statusText: String {
@@ -519,22 +512,10 @@ private struct MeetingHomeRow: View {
 
     private var tileIcon: String {
         switch self.session.state {
-        case .interrupted: "exclamationmark.triangle.fill"
+        case .interrupted: "exclamationmark.triangle"
         case .failed: "xmark.circle"
         default: "doc.text"
         }
-    }
-
-    private var tileIconColor: Color {
-        switch self.session.state {
-        case .interrupted: self.theme.palette.warning
-        case .failed: Color(nsColor: .systemRed)
-        default: self.theme.palette.secondaryText
-        }
-    }
-
-    private static func durationText(_ duration: TimeInterval) -> String {
-        MeetingHomeRowText.durationText(duration)
     }
 }
 
@@ -558,14 +539,11 @@ struct MeetingHomeRowText: Equatable {
         [self.title, status, source, self.location, self.notesMarker].compactMap { $0 }.joined(separator: ", ")
     }
 
-    /// Whole minutes in the interface language, at least one, with hours from an hour on.
-    /// The meeting list and the Dashboard show a meeting's length the same way.
-    static func durationText(_ duration: TimeInterval, language: PichiInterfaceLanguage = AppLocalization.language) -> String {
-        let totalMinutes = max(0, Int(duration / 60))
-        if totalMinutes >= 60 {
-            return AppLocalization.format("%lldh %lldm", language: language, bundle: .main, arguments: [totalMinutes / 60, totalMinutes % 60])
-        }
-        return AppLocalization.format("%lldm", language: language, bundle: .main, arguments: [max(1, totalMinutes)])
+    /// What a finished row says after its start time. FluidVoice 1.6.14 left these two out of its list.
+    static func lengthAndSpeakers(of session: MeetingSession, language: PichiInterfaceLanguage = AppLocalization.language) -> [String] {
+        let speakers = session.readableSpeakers.count
+        return [MeetingTimeText.duration(session.duration, language: language)]
+            + (speakers > 0 ? [AppLocalization.format("%lld speakers", language: language, bundle: .main, arguments: [speakers])] : [])
     }
 }
 

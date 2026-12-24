@@ -29,6 +29,14 @@ ONBOARDING_NAMED_COPY = re.compile(r'\b(?:skipTitle|continueTitle|title)\s*:\s*(
 # Do not apply this to stored model/provider/prompt descriptors, whose fields are user data.
 SETTINGS_NAMED_COPY = re.compile(r'\b(?:title|description|footnote)\s*:\s*("(?:[^"\\]|\\.)*")')
 
+# The parent's shared rows, groups, banners, chips and menus translate the words they are given, so a literal there
+# is a UI key in any file. Log lines and errors of services also use `message:`, so only the banner's one counts.
+SHARED_CONTROL = re.compile(r'\b(?:FluidSettings(?:Row|Group)|FluidGroupHeader|FluidNavigationRow|FluidNoticeBanner|FluidFactRow|FluidMenuItem|FluidListHeader|FluidChip|FluidStatusLabel|MeetingCalendarCard|ModelsCard(?:Info)?)\(')
+SHARED_CONTROL_COPY = re.compile(r'\b(?:title|description|footnote|hint|detail|error|status|text|placeholder|accessibilityLabel|searchAccessibilityLabel)\s*:\s*("(?:[^"\\]|\\.)*")')
+BANNER_COPY = re.compile(r'\bFluidNoticeBanner\([^{]*?\bmessage\s*:\s*("(?:[^"\\]|\\.)*")')
+# A list header builds its search prompt from the names of its items.
+LIST_ITEM_NAMES = re.compile(r'\bitemName:\s*"([^"\\]+)",\s*itemsName:\s*"([^"\\]+)"')
+
 
 def settings_copy_source(path):
     return path.name in {'SettingsView.swift', 'AISettingsView+AdvancedSettings.swift'}
@@ -197,16 +205,25 @@ def missing_literal_keys(strings, source_root=None):
         patterns = [EXPLICIT, NATIVE_COPY]
         if onboarding_copy_source(path):
             patterns.append(ONBOARDING_NAMED_COPY)
-        if settings_copy_source(path):
+        if SHARED_CONTROL.search(source):
+            patterns += [SHARED_CONTROL_COPY, BANNER_COPY]
+        elif settings_copy_source(path):
             patterns.append(SETTINGS_NAMED_COPY)
+        found = []
         for match in (match for pattern in patterns for match in pattern.finditer(source)):
             try:
                 # Swift interpolation and multiline/raw literals require Xcode's compiler extraction.
                 key = json.loads(match.group(1))
             except json.JSONDecodeError:
                 continue
-            if key.strip() and key not in strings:
-                line = source.count('\n', 0, match.start()) + 1
+            if key.strip():
+                found.append((key, match.start()))
+        for match in LIST_ITEM_NAMES.finditer(source):
+            item, items = match.groups()
+            found.extend((key, match.start()) for key in (f'Search {items}', f'Search %@ {item}', f'Search %@ {items}'))
+        for key, position in found:
+            if key not in strings:
+                line = source.count('\n', 0, position) + 1
                 relative = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path.relative_to(source_root)
                 missing[key].append(f'{relative}:{line}')
     return missing

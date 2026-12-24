@@ -46,6 +46,20 @@ final class DictationContextSecureInputTests: XCTestCase {
         XCTAssertEqual(secure.reads, [])
     }
 
+    /// The event tap does not see keys while a password field has the focus, so a message spoken to an app that
+    /// reuses one field for every chat is inserted without pressing Send.
+    func testSpokenSendForgetsWhatItSawOnceSecureInputWasOn() {
+        PichiSecureInput.stateForTesting.withLock { $0 = false }
+        let monitor = SecureInputMonitor()
+        let startedAt = monitor.start(enabled: true, isRecording: true)
+        defer { monitor.stop(startedAt: startedAt) }
+        XCTAssertNotNil(monitor.clearSince())
+        PichiSecureInput.stateForTesting.withLock { $0 = true }
+        XCTAssertNil(monitor.clearSince())
+        PichiSecureInput.stateForTesting.withLock { $0 = false }
+        XCTAssertGreaterThan(monitor.clearSince() ?? 0, startedAt, "Only what came after the password field counts")
+    }
+
     func testMacOSIsAskedWhenNoTestChoseAState() {
         XCTAssertEqual(FluidVoice_Debug.IsSecureEventInputEnabled(), Carbon.IsSecureEventInputEnabled())
     }

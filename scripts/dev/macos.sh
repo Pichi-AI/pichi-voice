@@ -112,6 +112,12 @@ if [[ "$pichi_action" == "regression" ]]; then
         fi
     }
     pichi_check_homes_root
+    # PICHI_REGRESSION_HOME_SEED=<folder> puts the content of the folder into the new home, for example the models of
+    # scripts/dev/speech-models.py, which the tests would otherwise download.
+    if [[ -n "${PICHI_REGRESSION_HOME_SEED:-}" && ! -d "$PICHI_REGRESSION_HOME_SEED" ]]; then
+        printf 'PICHI_REGRESSION_HOME_SEED is not a folder: %s\n' "$PICHI_REGRESSION_HOME_SEED" >&2
+        exit 1
+    fi
     # Remove one run-owned home, and nothing else: the target must be a single folder directly under the homes
     # root, which was checked above to be an absolute path that is neither / nor the home folder.
     pichi_remove_home() {
@@ -156,6 +162,13 @@ if [[ "$pichi_action" == "regression" ]]; then
             | tee "$pichi_run/summary.txt"
         exit "$pichi_build_status"
     fi
+    # Where the time of a run goes. verify copies these lines into its receipt, which GitHub prints for a green run too.
+    # Xcode writes the state of the packages when it has fetched them, and leaves the file alone when nothing was missing.
+    pichi_build_start="$(date -r "$pichi_run/build-start" +%s)"
+    pichi_packages_ready="$(date -r "$pichi_root/.build/SourcePackages/workspace-state.json" +%s 2>/dev/null || printf 0)"
+    if (( pichi_packages_ready < pichi_build_start )); then pichi_packages_ready="$pichi_build_start"; fi
+    printf 'Seconds for packages: %s\nSeconds for build: %s\n' "$((pichi_packages_ready - pichi_build_start))" \
+        "$(($(date +%s) - pichi_packages_ready))" >> "$pichi_run/run.txt"
     # Each run gets its own home, outside the worktree (see above), so Application Support, Caches and model
     # folders start empty and nothing a run downloads or writes reaches the shared regression identity.
     # PICHI_REGRESSION_SHARED_HOME=1 keeps the shared identity for a deliberate real-model replay.
@@ -213,16 +226,36 @@ if [[ "$pichi_action" == "regression" ]]; then
         mkdir -p "$pichi_homes_root"
         printf '%s\n' "$$" > "$pichi_test_home.owner"
         mkdir -p "$pichi_test_home/Library/Application Support" "$pichi_test_home/Library/Caches"
+        if [[ -n "${PICHI_REGRESSION_HOME_SEED:-}" ]]; then
+            cp -R "$PICHI_REGRESSION_HOME_SEED/." "$pichi_test_home/"
+            printf 'Test home filled from %s\n' "$PICHI_REGRESSION_HOME_SEED" >> "$pichi_run/run.txt"
+        fi
+        # Settings do not follow CFFIXED_USER_HOME: every run of every worktree shares one domain. Empty it, so that a
+        # run starts as on a new GitHub machine and a value that an interrupted run left cannot fail this one. Only the
+        # shared lock keeps other runs away from the domain, so a run with a lock of its own leaves it alone.
+        if [[ -z "${PICHI_REGRESSION_LOCK:-}" ]]; then
+            defaults delete ai.pichi.voice.regression.debug > /dev/null 2>&1 || true
+        fi
     fi
     printf 'Regression lock taken after %s s of waiting.\n' "$pichi_lock_waited" >> "$pichi_run/run.txt"
+    touch "$pichi_run/tests-start"
     pichi_test_status=0
+    pichi_test_start="$SECONDS"
     xcodebuild -xctestrun "$pichi_xctestrun" -destination "$pichi_destination" \
         -derivedDataPath "$pichi_derived_data" \
         -resultBundlePath "$pichi_run/tests.xcresult" -parallel-testing-enabled NO \
         ${pichi_coverage_args[@]+"${pichi_coverage_args[@]}"} \
         "${pichi_test_args[@]}" test-without-building 2>&1 | tee "$pichi_run/test.log" \
         || pichi_test_status=$?
+    # Tests leave an empty file in ~/Library/Preferences for every settings suite they clear, hundreds in a full run
+    # (docs/development/testing.md). They go before the lock, so that the next run's files are not among them. The
+    # outcome is noted in run.txt and never changes the result of the run.
+    python3 -S Tests/Support/synthetic_preferences.py --empty-since "$pichi_run/tests-start" \
+        ${PICHI_REGRESSION_PREFERENCES:+--folder "$PICHI_REGRESSION_PREFERENCES"} >> "$pichi_run/run.txt" 2>&1 || true
+    # The next run may take the lock at once, so from here on an interruption must leave it alone.
+    trap 'pichi_remove_home "$pichi_test_home"' EXIT
     rm -rf "$pichi_lock"
+    printf 'Seconds for tests: %s\n' "$((SECONDS - pichi_test_start))" >> "$pichi_run/run.txt"
     if [[ -n "$pichi_test_home" ]]; then
         printf 'Test home held %s before removal.\n' "$(du -sh "$pichi_test_home" 2>/dev/null | cut -f1)" >> "$pichi_run/run.txt"
         pichi_remove_home "$pichi_test_home"

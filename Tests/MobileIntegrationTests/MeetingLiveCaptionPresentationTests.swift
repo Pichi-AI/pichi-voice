@@ -799,7 +799,7 @@ final class MeetingLiveCaptionNativeScrollTests: XCTestCase {
         let executor = TranscriptionExecutor()
         let work = Task { try await executor.runBlocking { probe.run() } }
         do {
-            let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+            let deadline = ContinuousClock.now.advanced(by: .seconds(90))
             while !probe.hasEntered, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
             XCTAssertTrue(probe.hasEntered)
             XCTAssertFalse(probe.hasFinished)
@@ -1059,9 +1059,11 @@ final class MeetingLiveCaptionNativeScrollTests: XCTestCase {
         abs(bottomOffset(scroll) - scroll.contentOffset.y) < 4
     }
 
+    /// The limit only ends a hang: the loop returns once the condition has held for 0.3 s with unchanged geometry,
+    /// and the shared CI runner can stand still for a minute.
     private func settle(_ host: CaptionNativeHost, _ reason: String,
                         predicate: () -> Bool) async throws {
-        let deadline = ProcessInfo.processInfo.systemUptime + 5
+        let deadline = ProcessInfo.processInfo.systemUptime + 90
         var previous: [NativeScrollGeometry]?
         var stableSince: TimeInterval?
         while ProcessInfo.processInfo.systemUptime < deadline {

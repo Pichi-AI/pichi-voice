@@ -38,18 +38,15 @@ struct EditModeLocalModelRow: View {
     @ViewBuilder private func status(for model: PrivateAIRegisteredModel) -> some View {
         if self.controller.downloading {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
-                ProgressView(value: self.controller.fraction)
+                FluidProgressBar(fraction: self.controller.fraction)
                     .frame(maxWidth: 220)
                 Text(AppLocalization.format("Downloading %@%%", String(Int(self.controller.fraction * 100))))
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
-                    .monospacedDigit()
+                    .fluidMonospacedDigit()
             }
         } else if let error = self.controller.error {
-            Text(error)
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.warning)
-                .fixedSize(horizontal: false, vertical: true)
+            FluidWarningLabel(error)
         } else if self.controller.installed {
             Text("Downloaded · On this Mac")
                 .font(self.theme.typography.caption)
@@ -68,7 +65,7 @@ struct EditModeLocalModelRow: View {
                 guard PrivateProfileStorage.isReadable(self.profile) else { return }
                 self.controller.cancelDownload()
             }
-                .fluidGlassAction()
+            .fluidAction()
         } else if self.controller.installed {
             Button("Remove") {
                 self.pendingDeletion = ModelDeletionRequest(modelName: ModelDisplayName.forID(model.id)) {
@@ -76,14 +73,14 @@ struct EditModeLocalModelRow: View {
                     self.controller.remove()
                 }
             }
-                .fluidGlassAction()
-                .disabled(self.controller.removing)
+            .fluidAction(.destructive)
+            .disabled(self.controller.removing)
         } else {
             Button(self.downloadTitle(for: model)) {
                 guard PrivateProfileStorage.isReadable(self.profile) else { return }
                 self.controller.download()
             }
-                .fluidGlassAction(prominent: true)
+            .fluidAction(.primary)
         }
     }
 
@@ -114,7 +111,7 @@ struct EditModeScreenContextSettings: View {
                     Button(AppLocalization.text(self.permission.requiresSettings ? "Open System Settings" : "Allow Screen Capture")) {
                         self.beginScreenPermissionRequest()
                     }
-                    .fluidGlassAction()
+                    .fluidAction()
                     .disabled(self.permission.isRequesting)
                 }
                 Toggle("Read my screen", isOn: self.enabledBinding)

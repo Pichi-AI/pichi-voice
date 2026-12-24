@@ -153,6 +153,8 @@ struct PrivateAIRegisteredModel: Codable, Hashable, Identifiable {
     var recommendedMemoryGB: Int?
     var artifact: PrivateAIModelArtifact
     var presentation: PrivateAIModelPresentation? = nil
+    /// Language codes the model is trained for, from the model registry; empty when it lists none.
+    var supportedLanguageIDs: [String] = []
 
     var canDownload: Bool {
         self.artifact.downloadURL != nil && self.artifact.sha256?.isEmpty == false
@@ -292,6 +294,12 @@ protocol PrivateAIIntegrationProviding: Sendable {
     /// True when the model was trained to read the text before the cursor
     /// and on screen, so dictation only captures them for that model.
     func readsDictationContext(model: String) -> Bool
+    /// Formatting controls can work without reading the cursor or screen.
+    func offersCleanupStyles(model: String) -> Bool
+    /// Whether the model's installed copy writes a dictation up as an email (greeting, paragraphs, sign-off).
+    func writesEmail(model: String) -> Bool
+    /// Whether the model's current release brings email writing, installed or not.
+    func offersEmail(model: String) -> Bool
     func status(for runtime: PrivateAIIntegrationService.RuntimeConfiguration) async -> PrivateAIStatus
     func loadedModelState() async -> PrivateAIIntegrationService.LoadedModelState?
     func residencySnapshot() async throws -> MeetingResidentModel?
@@ -299,6 +307,12 @@ protocol PrivateAIIntegrationProviding: Sendable {
     func loadModel(_ model: PrivateAIRegisteredModel) async throws -> PrivateAIStatus
     func verifyModel(_ model: PrivateAIRegisteredModel) async throws -> PrivateAIStatus
     func prewarmDictation() async
+    /// Wakes an already-loaded local model's GPU state asynchronously when dictation stops.
+    func prepareDictationForStop() async
+    /// Pins an already-loaded local model's Metal residency set without running GPU compute.
+    func holdDictationResidency() async
+    /// Feeds growing ASR partials so long dictations prefill incrementally while speaking.
+    func prewarmDictationPartial(_ partialText: String) async
     func unloadCachedRuntime(reason: String) async
     func withUnloadedRuntime(reason: String, operation: @Sendable () throws -> Void) async throws
     func shutdownForTermination() async
@@ -368,7 +382,19 @@ extension PrivateAIIntegrationProviding {
 
     func restoreResidency(_: MeetingResidentModel) async throws {}
 
+    func offersCleanupStyles(model: String) -> Bool {
+        self.readsDictationContext(model: model)
+    }
+
     func readsDictationContext(model _: String) -> Bool {
+        false
+    }
+
+    func writesEmail(model _: String) -> Bool {
+        false
+    }
+
+    func offersEmail(model _: String) -> Bool {
         false
     }
 
@@ -407,6 +433,12 @@ extension PrivateAIIntegrationProviding {
     /// (the local FluidIntelligence bridge) override this to load and prime the
     /// dictation runtime ahead of the first request.
     func prewarmDictation() async {}
+
+    func prepareDictationForStop() async {}
+
+    func holdDictationResidency() async {}
+
+    func prewarmDictationPartial(_: String) async {}
 
     func shutdownForTermination() async {
         await self.unloadCachedRuntime(reason: "termination")
@@ -509,6 +541,8 @@ enum PrivateFeatures {
 }
 
 enum PrivateAIModelRegistry {
+    nonisolated static let featuredCleanupID = "fluid-1.2-splash"
+
     nonisolated static var defaultModelID: String {
         PrivateAIProviderFeature.shared.defaultModelID
     }

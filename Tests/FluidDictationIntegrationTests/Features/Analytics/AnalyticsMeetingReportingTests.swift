@@ -215,9 +215,26 @@ final class AnalyticsMeetingReportingTests: XCTestCase {
             meetingApp: "zoom", captureMode: .onlineCall, duration: .underOneMinute, outcome: .completed,
             stage: .completed, trigger: .afterRecording), at: firstDay)
 
-        try database.purgeDetailedAnalytics()
+        try database.purgeAll()
 
         XCTAssertEqual(try outbox.events().map(\.name), [])
+    }
+
+    func testMeetingEventsFollowTheDetailedSwitch() async throws {
+        let reports = try AnalyticsTestReports()
+        let write: @Sendable (AnalyticsDatabase, Date) throws -> Void = { database, date in
+            try database.recordMeetingPromptClosed(
+                AnalyticsMeetingPrompt(meetingApp: "zoom", detection: .app, kind: .record, outcome: .dismissed), at: date)
+        }
+        let detailed = try reports.context(.detailed)
+        try await reports.core(.daily).recordMeetingEvent(write, context: reports.context(.daily))
+        try await reports.core(.detailed).recordMeetingEvent(write, context: detailed)
+        XCTAssertEqual(try reports.queued(.daily), [], "The daily report never carries meetings")
+        XCTAssertEqual(try reports.queued(.detailed), [AnalyticsEvent.meetingPromptClosed.rawValue])
+
+        try await reports.setEnabled(false, for: .detailed)
+        try await reports.core(.detailed).recordMeetingEvent(write, context: detailed)
+        XCTAssertEqual(try reports.queued(.detailed), [])
     }
 
     private func prompt(tier: MeetingDetectionTier, cta: MeetingAutoDetector.PromptCTA, moduleID: String?) -> MeetingAutoDetector.PromptRequest {

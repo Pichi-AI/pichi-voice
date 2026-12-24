@@ -1,10 +1,13 @@
 import AppKit
 import Combine
+import EventKit
 import SwiftUI
 
 /// Apple Calendar access and the connect action, shared by Settings and the home page prompt.
 @MainActor
 final class MeetingCalendarConnection: ObservableObject {
+    static let shared = MeetingCalendarConnection()
+    private var refreshGeneration = 0
     @Published private(set) var access: MeetingCalendarAccess = .notDetermined
     @Published private(set) var calendars: [MeetingCalendarSource] = []
     @Published private(set) var isConnecting = false
@@ -46,13 +49,17 @@ final class MeetingCalendarConnection: ObservableObject {
     }
 
     func refresh() async {
+        self.refreshGeneration &+= 1
+        let generation = self.refreshGeneration
         let provider = self.provider
         let snapshot = await Task.detached(priority: .utility) {
             (provider.access(), provider.calendars())
         }.value
-        self.access = snapshot.0
-        self.calendars = snapshot.1
-        self.hasLoaded = true
+        guard generation == self.refreshGeneration else { return }
+        // Pichi: the list of meetings asks on every visit, and the same answer again would build the whole list once more.
+        if self.access != snapshot.0 { self.access = snapshot.0 }
+        if self.calendars != snapshot.1 { self.calendars = snapshot.1 }
+        if !self.hasLoaded { self.hasLoaded = true }
     }
 
     func openPrivacySettings() {
@@ -68,60 +75,226 @@ struct MeetingCalendarConnectBanner: View {
     @ObservedObject var connection: MeetingCalendarConnection
     @Environment(\.theme) private var theme
 
+    @State private var showsProviders = false
+
     static func isShown(connection: MeetingCalendarConnection, settings: SettingsStore = .shared) -> Bool {
         connection.hasLoaded && !connection.isConnected
             && (!settings.meetingCalendarPromptDismissed || connection.isBlockedByPermission)
     }
 
     var body: some View {
-        if Self.isShown(connection: self.connection, settings: self.settings) {
-            HStack(alignment: .top, spacing: self.theme.metrics.spacing.md) {
-                Image(systemName: "calendar.badge.exclamationmark")
-                    .font(.title3)
-                    .foregroundStyle(self.theme.palette.warning)
-                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
-                    Text("Apple Calendar isn't connected")
-                        .font(self.theme.typography.bodyStrong)
-                    Text(self.detail)
-                        .font(self.theme.typography.bodySmall)
-                        .foregroundStyle(self.theme.palette.secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if self.connection.access == .denied {
-                        Button("Open Calendar Privacy Settings", systemImage: "arrow.up.right") {
-                            self.connection.openPrivacySettings()
-                        }
-                        .meetingGlassAction()
-                    } else {
-                        Button("Connect Apple Calendar", systemImage: "calendar") {
-                            Task { await self.connection.connect() }
-                        }
-                        .meetingGlassAction(prominent: true)
-                        .disabled(self.connection.isConnecting)
+        if self.connection.isConnected {
+            MeetingNextCalendarCard(excluded: self.settings.meetingCalendarDisabledIDs)
+        } else if Self.isShown(connection: self.connection, settings: self.settings) {
+            MeetingCalendarCard(title: AppLocalization.text("Next meeting"), detail: AppLocalization.text("See your next meeting and match recordings to invites.")) {
+                HStack(spacing: self.theme.metrics.spacing.sm) {
+                    Button("Connect") { self.showsProviders = true }
+                        .fluidAction()
+                        .accessibilityHint("Choose a calendar provider")
+                    if !self.connection.isBlockedByPermission {
+                        FluidCloseButton(title: "Dismiss calendar prompt") { self.settings.meetingCalendarPromptDismissed = true }
                     }
-                }
-                Spacer(minLength: 0)
-                if !self.connection.isBlockedByPermission {
-                    Button {
-                        self.settings.meetingCalendarPromptDismissed = true
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .meetingHoverFeedback()
-                    .accessibilityLabel("Dismiss calendar prompt")
                 }
             }
-            .padding(self.theme.metrics.spacing.md)
-            .fluidDropdownSurface()
             .accessibilityIdentifier("meeting-calendar-connect-banner")
+            .fluidPopup(isPresented: self.$showsProviders, size: .fitted) {
+                MeetingCalendarProviderSheet(connection: self.connection)
+            }
         }
+    }
+}
+
+struct MeetingCalendarProviderSheet: View {
+    @ObservedObject var connection: MeetingCalendarConnection
+    @Environment(\.fluidPopupClose) private var dismiss
+    @Environment(\.theme) private var theme
+    @State private var connectionFailed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+            HStack {
+                Text("Connect a calendar")
+                    .fluidText(.detailTitle)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                FluidCloseButton(title: "Close calendar chooser") { self.dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .help("Close")
+            }
+
+            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+                Text("Example meeting prompt")
+                    .fluidText(.label)
+                    .foregroundStyle(self.theme.look.secondaryText)
+                MeetingDetectionPromptExample()
+            }
+
+            FluidSettingsGroup {
+                FluidSettingsRow(
+                    title: "Apple Calendar",
+                    icon: Image("AppleCalendar"),
+                    description: self.connection.access == .denied ? "Allow calendar access in macOS Privacy settings." : nil,
+                    error: self.connectionFailed ? "Couldn’t connect. Try again." : nil
+                ) {
+                    Button(AppLocalization.text(self.appleActionTitle)) { self.chooseApple() }
+                        .fluidAction(.primary)
+                        .disabled(self.connection.isConnecting)
+                        .accessibilityHint("Connect Apple Calendar on this Mac")
+                }
+                self.upcomingProvider("Google Calendar", icon: Image("GoogleCalendar"))
+                self.upcomingProvider("Outlook", icon: Image("MicrosoftOutlook"))
+            }
+        }
+        .frame(width: MeetingDetectionPromptController.panelSize.width)
+        .padding(self.theme.metrics.spacing.xl)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(self.theme.look.sheet)
+    }
+
+    private func upcomingProvider(_ name: String, icon: Image) -> some View {
+        FluidSettingsRow(title: name, icon: icon) {
+            Text("Coming soon").fluidText(.label).foregroundStyle(self.theme.look.secondaryText)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var appleActionTitle: String {
+        if self.connection.isConnecting { return "Connecting…" }
+        return self.connection.access == .denied ? "Open Settings" : "Connect"
+    }
+
+    private func chooseApple() {
+        self.connectionFailed = false
+        if self.connection.access == .denied {
+            self.connection.openPrivacySettings()
+            return
+        }
+        Task {
+            await self.connection.connect()
+            if self.connection.isConnected {
+                self.dismiss()
+            } else {
+                self.connectionFailed = self.connection.access != .denied
+            }
+        }
+    }
+}
+
+/// Keep the EventKit store alive while this view is open to receive changes from Calendar.
+private actor NextMeetingReader {
+    private lazy var store = EKEventStore()
+
+    func read(from now: Date, until end: Date, excluding ids: Set<String>) -> MeetingInviteSummary? {
+        guard !Task.isCancelled else { return nil }
+        return EventKitMeetingCalendarProvider.next(in: self.store, from: now, until: end, excluding: ids)
+    }
+}
+
+private struct MeetingNextCalendarCard: View {
+    let excluded: Set<String>
+    @State private var reader = NextMeetingReader()
+    @State private var invite: MeetingInviteSummary?
+    @State private var loadedFor: Request?
+    /// The day the card was last read, so "Tomorrow" turns into "Today" at midnight.
+    @State private var today = Calendar.current.startOfDay(for: Date())
+    @State private var revision = 0
+
+    private struct Request: Equatable {
+        let excluded: Set<String>
+        let revision: Int
+    }
+
+    var body: some View {
+        MeetingNextMeetingContent(invite: self.invite, today: self.today, isLoading: self.loadedFor?.excluded != self.excluded)
+            .onReceive(
+                NotificationCenter.default.publisher(for: .EKEventStoreChanged)
+                    .merge(with: NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
+                    .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
+            ) { _ in self.revision &+= 1 }
+            .task(id: Request(excluded: self.excluded, revision: self.revision)) {
+                let calendar = Calendar.current
+                let now = Date()
+                let day = calendar.startOfDay(for: now)
+                guard let end = calendar.date(byAdding: .day, value: 7, to: day),
+                      let midnight = calendar.date(byAdding: .day, value: 1, to: day) else { return }
+                let next = await self.reader.read(from: now, until: end, excluding: self.excluded)
+                guard !Task.isCancelled else { return }
+                self.invite = next
+                self.today = day
+                self.loadedFor = Request(excluded: self.excluded, revision: self.revision)
+                let nextChange = min(midnight, next?.start ?? midnight)
+                do {
+                    try await Task.sleep(for: .seconds(max(0, nextChange.timeIntervalSinceNow)))
+                    try Task.checkCancellation()
+                    self.revision &+= 1
+                } catch {}
+            }
+    }
+}
+
+struct MeetingNextMeetingContent: View {
+    let invite: MeetingInviteSummary?
+    let today: Date
+    let isLoading: Bool
+
+    var body: some View {
+        MeetingCalendarCard(title: self.title, detail: self.detail)
+            .accessibilityElement(children: .combine)
+    }
+
+    private var title: String {
+        if self.isLoading { return AppLocalization.text("Next meeting") }
+        return self.invite?.title ?? AppLocalization.text("No upcoming meetings")
     }
 
     private var detail: String {
-        if self.connection.access == .denied {
-            return AppLocalization.text("Calendar access is off. Turn it on in Privacy settings.")
+        if self.isLoading { return AppLocalization.text("Checking your calendar…") }
+        guard let invite else { return AppLocalization.text("Nothing scheduled in the next seven days.") }
+        let time = (invite.start..<invite.end).formatted(Date.IntervalFormatStyle(date: .omitted, time: .shortened, locale: AppLocalization.locale))
+        return AppLocalization.format("Next meeting · %@, %@", Self.dayLabel(for: invite.start, today: self.today), time)
+    }
+
+    /// Meetings are at most six days away, so a weekday alone is never ambiguous.
+    static func dayLabel(for date: Date, today: Date, calendar: Calendar = .current) -> String {
+        if calendar.isDate(date, inSameDayAs: today) { return AppLocalization.text("Today") }
+        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: today), calendar.isDate(date, inSameDayAs: tomorrow) { return AppLocalization.text("Tomorrow") }
+        return date.formatted(Date.FormatStyle(locale: AppLocalization.locale, capitalizationContext: .beginningOfSentence).weekday(.wide))
+    }
+}
+
+/// Shaped like the meeting rows below it: a tile, a title, and one quiet line. Every state is the
+/// same height, so the list doesn't jump when the calendar loads.
+private struct MeetingCalendarCard<Accessory: View>: View {
+    let title: String
+    let detail: String
+    @ViewBuilder var accessory: () -> Accessory
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        FluidSurfaceCard(padding: self.theme.metrics.spacing.md) {
+            HStack(spacing: self.theme.metrics.spacing.md) {
+                FluidGlyphTile(systemImage: "calendar", size: 36)
+                VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
+                    Text(self.title)
+                        .fluidText(.rowTitle)
+                        .foregroundStyle(self.theme.look.text)
+                        .lineLimit(2)
+                        .help(self.title)
+                    Text(self.detail)
+                        .fluidText(.body)
+                        .foregroundStyle(self.theme.look.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                self.accessory()
+            }
         }
-        return AppLocalization.text("Name meetings and speakers from your calendar.")
+    }
+
+}
+
+private extension MeetingCalendarCard where Accessory == EmptyView {
+    init(title: String, detail: String) {
+        self.init(title: title, detail: detail) { EmptyView() }
     }
 }

@@ -16,8 +16,7 @@ final class MeetingInterruptedNotificationTests: XCTestCase {
         let interrupted = try XCTUnwrap(content(.unexpected))
         XCTAssertEqual(interrupted.title, AppLocalization.text("Meeting recording was interrupted"))
         XCTAssertFalse(interrupted.body.isEmpty)
-        XCTAssertEqual(interrupted.userInfo[NotificationService.UserInfoKey.kind] as? String,
-                       NotificationService.Kind.meetingRecordingInterrupted)
+        XCTAssertEqual(NotificationService.Payload(userInfo: interrupted.userInfo), .meetingRecordingInterrupted)
         XCTAssertNil(content(.stopped), "The person pressed Stop")
         XCTAssertNil(content(.stopFailed), "The person pressed Stop and sees the result in the window")
     }

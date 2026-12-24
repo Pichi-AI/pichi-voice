@@ -7,6 +7,7 @@ final class DashboardRecommendationsController: ObservableObject {
         let speech: SettingsStore.SpeechModel
         let language: String?
         let cleanupID: String
+        let cleanupLanguage: String
         let backend: String
         let prompt: SettingsStore.DictationPromptSelection
         let verification: PrivateAIProviderPromptFormat.VerificationInput
@@ -14,6 +15,7 @@ final class DashboardRecommendationsController: ObservableObject {
 
         init(settings: SettingsStore) {
             self.speech = settings.selectedSpeechModel
+            self.cleanupLanguage = VoiceEngineLanguageCatalog.preferredLanguageID(settings: settings)
             self.language = DashboardModelRecommendationPolicy.speechLanguage(settings: settings)
             let stored = settings.defaults.string(forKey: PrivateAIIntegrationService.selectedModelDefaultsKey) ?? PrivateAIModelRegistry.defaultModelID
             self.verification = PrivateAIProviderPromptFormat.VerificationInput(settings: settings)
@@ -57,23 +59,42 @@ final class DashboardRecommendationsController: ObservableObject {
         let hardware = await PrivateAIMacHardware.current()
         guard !Task.isCancelled else { return }
         var result: [DashboardModelRecommendation] = []
-        if let model = DashboardModelRecommendationPolicy.speechModel(
-            memoryBytes: hardware.memoryBytes, language: selection.language, available: SettingsStore.SpeechModel.availableModels
-        ), DashboardModelRecommendationPolicy.shouldSuggestSpeech(targetID: model.id, selectedID: selection.speech.id, dismissedID: self.dismissals.modelID(for: .speech)) {
+        let available = SettingsStore.SpeechModel.availableModels
+        var speechModels: [SettingsStore.SpeechModel] = []
+        if DashboardModelRecommendationPolicy.canFeatureCohere(
+            memoryBytes: hardware.memoryBytes, language: selection.language, available: available
+        ) {
+            speechModels.append(.cohereV2)
+        }
+        if let match = DashboardModelRecommendationPolicy.speechModel(memoryBytes: hardware.memoryBytes, language: selection.language, available: available) {
+            speechModels.append(match)
+        }
+        for model in speechModels where DashboardModelRecommendationPolicy.shouldSuggestSpeech(
+            targetID: model.id, selectedID: selection.speech.id, dismissedID: self.dismissals.dismissedID(for: .speech, targetID: model.id)
+        ) {
             result.append(DashboardModelRecommendation(
                 kind: .speech,
                 modelID: model.id,
                 name: model.humanReadableName,
                 detail: Self.speechDetail(for: model, languageID: selection.language),
-                downloadSize: model.downloadSize,
+                downloadSize: SpeechModelInstallationSnapshot.shared.downloadSize(for: model),
                 installed: false,
                 languageID: selection.language
             ))
         }
-        if let cleanupID = PrivateAIModelRegistry.recommendedModelID(for: .dictation, on: hardware),
-           CPUArchitecture.isAppleSilicon, PrivateAIProviderFeature.shared.isAvailable,
-           let model = PrivateAIModelRegistry.model(id: cleanupID), model.isEnabled, model.canDownload,
-           hardware.memoryBytes >= UInt64(max(0, model.recommendedMemoryGB ?? 8)) * 1024 * 1024 * 1024
+        let canUseCleanup = CPUArchitecture.isAppleSilicon && PrivateAIProviderFeature.shared.isAvailable
+        let featuredID = PrivateAIModelRegistry.featuredCleanupID
+        if canUseCleanup, let preview = DashboardModelRecommendationPolicy.cleanupPreview(
+            model: PrivateAIModelRegistry.model(id: featuredID),
+            memoryBytes: hardware.memoryBytes,
+            language: selection.cleanupLanguage,
+            selectedID: selection.cleanupID,
+            dismissedID: self.dismissals.dismissedID(for: .cleanup, targetID: featuredID)
+        ) {
+            result.insert(preview, at: 0)
+        } else if canUseCleanup, let cleanupID = PrivateAIModelRegistry.recommendedModelID(for: .dictation, on: hardware),
+                  let model = PrivateAIModelRegistry.model(id: cleanupID), model.isEnabled, model.canDownload,
+                  hardware.memoryBytes >= UInt64(max(0, model.recommendedMemoryGB ?? 8)) * 1024 * 1024 * 1024
         {
             let (installed, selectedReady) = await Task.detached(priority: .utility) {
                 (
@@ -86,7 +107,7 @@ final class DashboardRecommendationsController: ObservableObject {
                 selectedID: selection.cleanupID,
                 enabled: selection.usesPrivateAI,
                 ready: selectedReady,
-                dismissedID: self.dismissals.modelID(for: .cleanup)
+                dismissedID: self.dismissals.dismissedID(for: .cleanup, targetID: model.id)
             ) {
                 result.append(DashboardModelRecommendation(
                     kind: .cleanup,
@@ -99,11 +120,13 @@ final class DashboardRecommendationsController: ObservableObject {
             }
         }
         guard !Task.isCancelled, !self.operation.isBusy, revision == self.refreshRevision, selection == Selection(settings: self.settings) else { return }
-        self.recommendations = result
+        self.recommendations = result.filter { self.dismissals.dismissedID(for: $0.kind, targetID: $0.modelID) == nil }
     }
 
     static func speechDetail(for model: SettingsStore.SpeechModel, languageID: String?) -> String {
         switch model {
+        case .cohereV2:
+            return AppLocalization.text("Dictate in 14 languages with automatic language detection on your Mac.")
         case .fluidParakeetPro:
             return AppLocalization.text("Our most accurate speech model, running privately on your Mac.")
         case .fluidParakeetMini:
@@ -127,6 +150,11 @@ final class DashboardRecommendationsController: ObservableObject {
     func use(_ recommendation: DashboardModelRecommendation) {
         guard !self.actionsBlocked, self.recommendations.contains(recommendation) else { return }
         let selection = Selection(settings: self.settings)
+        if recommendation.isCleanupPreview {
+            guard selection.cleanupLanguage == recommendation.languageID, selection.cleanupID != recommendation.modelID else { return }
+            AppNavigationRouter.shared.request(.previewCleanupModel(recommendation.modelID))
+            return
+        }
         guard recommendation.kind != .speech || selection.language == recommendation.languageID else { return }
         self.operation.start(
             id: recommendation.id,
@@ -193,6 +221,10 @@ final class DashboardRecommendationsController: ObservableObject {
         reset: () -> Void, prepare: () async throws -> Void
     ) async throws {
         let previous = settings.selectedSpeechModel
+        let previousCohereLanguage = settings.selectedCohereV2Language
+        let boundLanguage = VoiceEngineLanguageCatalog.boundLanguageID(settings: settings)
+        let cohereLanguage: SettingsStore.CohereV2Language? = model == .cohereV2 ? (boundLanguage.flatMap(SettingsStore.CohereV2Language.init(rawValue:)) ?? .auto) : nil
+        if let cohereLanguage { settings.selectedCohereV2Language = cohereLanguage }
         let previousLanguage = settings.selectedWhisperLanguageCode
         let whisperLanguage = model.isWhisperModel ? languageID.flatMap(VoiceEngineLanguageCatalog.whisperLanguageCode(for:)) : nil
         if let whisperLanguage { settings.selectedWhisperLanguageCode = whisperLanguage }
@@ -204,6 +236,9 @@ final class DashboardRecommendationsController: ObservableObject {
             if settings.selectedSpeechModel == model {
                 if let whisperLanguage, settings.selectedWhisperLanguageCode == whisperLanguage {
                     settings.selectedWhisperLanguageCode = previousLanguage
+                }
+                if let cohereLanguage, settings.selectedCohereV2Language == cohereLanguage {
+                    settings.selectedCohereV2Language = previousCohereLanguage
                 }
                 settings.selectedSpeechModel = previous
                 reset()

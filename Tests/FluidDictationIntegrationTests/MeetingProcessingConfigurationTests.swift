@@ -76,20 +76,23 @@ final class MeetingProcessingConfigurationTests: XCTestCase {
         XCTAssertFalse(normal.identityFingerprint.contains("speakerProcessing"))
     }
 
-    func testRecordingWithoutSpeakerLabelsSnapshotsStreamingFromPreferences() throws {
+    /// On 23 December a meeting was saved without speakers: a test tool had stored "off", which no page of the Mac
+    /// app shows or changes.
+    func testAStoredOffDoesNotTakeTheSpeakersFromARecording() throws {
         let suite = "TranscriptOnlyPreferences.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
-        settings.meetingSpeakerLabelsEnabled = false
+        defaults.set(false, forKey: SettingsStore.Keys.meetingSpeakerLabelsEnabled)
+        XCTAssertTrue(settings.meetingSpeakerLabelsEnabled)
         let configured = settings.applyingMeetingRecordingPreferences(to: MeetingCaptureConfiguration(mode: .inRoom,
             title: "Synthetic", microphone: .init(captureDeviceID: "fixture", displayName: "Fixture")))
-        XCTAssertEqual(configured.speakerLabelsEnabled, false)
+        XCTAssertEqual(configured.speakerLabelsEnabled, true)
         XCTAssertEqual(configured.effectiveSpeakerProcessingMode, .streaming)
         let session = MeetingSession(configuration: configured,
             timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil))
         XCTAssertEqual(session.effectiveSpeakerProcessingMode, .streaming)
-        XCTAssertEqual(session.speakerLabelsEnabled, false)
+        XCTAssertEqual(session.speakerLabelsEnabled, true)
     }
 
     func testCaptureAndSessionSnapshotSpeakerModeAndMigrateMissingField() throws {
