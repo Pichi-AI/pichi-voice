@@ -64,9 +64,16 @@ final class PichiAccountPageStatesTests: XCTestCase {
             await self.server.give(workspaces: ["Продажи", "Поддержка"])
             _ = try await account.authorizedAccess(for: XCTUnwrap(account.context))
             await self.expect("Выберите рабочее пространство", in: host)
-            await host.settle(timeout: 5) { account.isSignInAvailable }
-            let menu = try XCTUnwrap(AccessibilityTree.menus(under: host.view).first { $0.name == "Выберите рабочее пространство" }?.menu)
-            let frame = host.window.convertFromScreen(AccessibilityTree.frame(of: menu))
+            // The page follows the account a moment later: the menu is switched on, and lines above it come and go.
+            @MainActor func menu() -> NSObject? { AccessibilityTree.menus(under: host.view).first { $0.name == "Выберите рабочее пространство" }?.menu }
+            var frame = NSRect.zero
+            let isReady = await host.settle(timeout: 5) {
+                guard account.isSignInAvailable, let menu = menu(), AccessibilityTree.isEnabled(menu) == true else { return false }
+                defer { frame = AccessibilityTree.frame(of: menu) }
+                return frame == AccessibilityTree.frame(of: menu)
+            }
+            XCTAssertTrue(isReady, host.dump())
+            frame = host.window.convertFromScreen(frame)
             let offered = host.chooseFromMenu(at: NSPoint(x: frame.midX, y: frame.midY)) { $0.firstIndex { $0.title == "Поддержка" } }
             XCTAssertEqual(offered, ["Ромашка", "Продажи", "Поддержка"])
             await self.expect("Ромашка / Поддержка", in: host)
