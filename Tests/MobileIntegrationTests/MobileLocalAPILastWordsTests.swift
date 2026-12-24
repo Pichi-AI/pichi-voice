@@ -161,9 +161,14 @@ final class MobileLocalAPILastWordsTests: XCTestCase {
             sound = session.audioTracks.flatMap(\.chunks).filter { $0.finalizationState == .finalized }.map { $0.captureAnalysisAsset?.frameCount }
             return try Visit.words("\(Self.said) \(Self.lastWords)", in: session)
         }
+        // Held, so the text cannot be finished before the link has its answer.
+        next.fixture.processing.hold = true
         let answer = try await next.stop(id)
         XCTAssertEqual(answer["status"], "stopping")
-        let received = try await next.read(id).toTheEnd()
+        try await waitUntil { next.fixture.processing.isWaiting }
+        let app = next.read(id)
+        next.fixture.processing.finish()
+        let received = try await app.toTheEnd()
         XCTAssertEqual(sound, [24_000], "every frame that was written")
         XCTAssertEqual(received.text, "\(Self.said) \(Self.lastWords)")
         XCTAssertEqual(received.end?["complete"] as? Bool, true)
