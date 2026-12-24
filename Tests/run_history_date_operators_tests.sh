@@ -55,6 +55,12 @@ if imports "$task_test_dir/history.o"; then
     echo "FAIL: history imports Foundation Date >= / <= symbols missing on early macOS 27.2 betas" >&2
     exit 1
 fi
+# The SDK declares these operators from 27.2 on. An older one, as on GitHub's runner, compiles the comparison in place.
+sdk_version=$(xcrun --sdk macosx --show-sdk-version)
+if [ "$(printf '%s\n' 27.2 "$sdk_version" | sort -V | head -n 1)" != 27.2 ]; then
+    echo "PASS: history does not import Foundation Date >= / <= symbols; SDK $sdk_version does not have them"
+    exit 0
+fi
 # The check itself has to notice such a comparison, or a renamed symbol would pass unseen.
 printf 'import Foundation\npublic func late(_ a: Date, _ b: Date) -> Bool { a >= b }\n' > "$task_test_dir/late.swift"
 xcrun swiftc -O -parse-as-library -emit-object "$task_test_dir/late.swift" -o "$task_test_dir/late.o"
