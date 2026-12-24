@@ -24,11 +24,14 @@ enum MeetingCallSpeakerNamer {
     ) -> Int {
         guard let origin = self.origin(of: session), let seen = timelines.timeline(from: origin, to: origin + session.duration) else { return 0 }
         let userKeys = Set(userNames.map { SettingsStore.meetingZoomNameKey($0) })
-        let timeline = seen.recognizingUser { userKeys.contains(SettingsStore.meetingZoomNameKey($0)) }
+        let namesOfOthers = self.namesHeardOnlyFromCall(in: session, by: seen)
+        let timeline = seen.recognizingUser {
+            userKeys.contains(SettingsStore.meetingZoomNameKey($0)) && !namesOfOthers.contains($0)
+        }
+        let isNameRejected = seen.ownNames.isEmpty && namesOfOthers.contains { userKeys.contains(SettingsStore.meetingZoomNameKey($0)) }
         let heard = session.transcriptSegments.filter { !$0.isEcho }
         let segments = Dictionary(grouping: heard.filter { $0.speakerID != nil }, by: \.speakerID)
-        let heardOn = self.voiceTracks(in: session)
-        let tracks = Dictionary(session.speakers.map { ($0.id, heardOn[$0.id] ?? $0.trackKind) }, uniquingKeysWith: { first, _ in first })
+        let tracks = self.speakerTracks(in: session)
         let voices = session.speakers.indices.filter {
             let speaker = session.speakers[$0]
             guard speaker.mergedIntoSpeakerID == nil, !speaker.isLocalUser, segments[speaker.id] != nil else { return false }
@@ -92,9 +95,35 @@ enum MeetingCallSpeakerNamer {
             details.append("call_split v\(voice.number) people=\(result.people) moved=\(result.moved) kept=\(result.kept)")
         }
         logger("call_names voices=\(voices.count) named=\(named) turns=\(timeline.turns.count) own=\(!timeline.ownNames.isEmpty) you=\(marksUser) "
-            + "speakers=\(session.speakers.count) segments=\(heard.count) unassigned=\(heard.filter { $0.speakerID == nil }.count)")
+            + "speakers=\(session.speakers.count) segments=\(heard.count) unassigned=\(heard.filter { $0.speakerID == nil }.count)"
+            + (isNameRejected ? " saved_name_rejected=true" : ""))
         details.prefix(12).forEach(logger)
         return named
+    }
+
+    static func namesHeardOnlyFromCall(in session: MeetingSession, by timeline: MeetingCallSpeakerTimeline) -> Set<String> {
+        guard let origin = self.origin(of: session) else { return [] }
+        let tracks = self.speakerTracks(in: session)
+        let segments = Dictionary(grouping: session.transcriptSegments.filter { !$0.isEcho && $0.speakerID != nil }, by: \.speakerID)
+        var fromCall = Set<String>()
+        var fromMicrophone = Set<String>()
+        for speaker in session.activeSpeakers {
+            let spoken = (segments[speaker.id] ?? []).map {
+                (start: origin + $0.start.seconds, end: origin + $0.end.seconds)
+            }
+            guard let name = self.match(for: spoken, in: timeline).name else { continue }
+            if tracks[speaker.id] == .applicationAudio, !speaker.isLocalUser {
+                fromCall.insert(name)
+            } else {
+                fromMicrophone.insert(name)
+            }
+        }
+        return fromCall.subtracting(fromMicrophone)
+    }
+
+    private static func speakerTracks(in session: MeetingSession) -> [SessionSpeakerID: MeetingAudioTrackKind] {
+        let heardOn = self.voiceTracks(in: session)
+        return Dictionary(session.speakers.map { ($0.id, heardOn[$0.id] ?? $0.trackKind) }, uniquingKeysWith: { first, _ in first })
     }
 
     private static func userVoice(

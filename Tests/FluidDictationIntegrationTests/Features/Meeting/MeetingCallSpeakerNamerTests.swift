@@ -150,6 +150,32 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         XCTAssertFalse(other.speakers.contains(where: \.isLocalUser), "Somebody else was marked while this voice spoke")
     }
 
+    func testNamesakeHeardFromTheCallIsNotTheUser() {
+        for showsUser in [true, false] {
+            var session = self.session([(self.first, 5, 15), (self.second, 16, 26)])
+            session.speakers[0].isLocalUser = false
+            session.speakers[1].trackKind = .microphone
+            var timeline = MeetingCallSpeakerTimeline(startedAt: 100, showsUser: showsUser)
+            timeline.addTurn("Имя А", from: 116, to: 127)
+            XCTAssertEqual(self.apply(to: &session, timeline, userNames: ["Имя А"]), 1)
+            XCTAssertEqual(session.speakers[2].displayName, "Имя А")
+            XCTAssertFalse(session.speakers.contains(where: \.isLocalUser))
+            XCTAssertTrue(self.logs.contains { $0.hasSuffix(" saved_name_rejected=true") })
+            self.logs = []
+        }
+    }
+
+    func testSavedNameIsKeptWhenTheMicrophoneSpeaksUnderItToo() {
+        var session = self.session([(self.first, 5, 15), (self.second, 5, 15)])
+        session.speakers[0].isLocalUser = false
+        session.speakers[1].trackKind = .microphone
+        var timeline = MeetingCallSpeakerTimeline(startedAt: 100)
+        timeline.addTurn("Имя А", from: 105, to: 116)
+        XCTAssertEqual(self.apply(to: &session, timeline, userNames: ["Имя А"]), 0)
+        XCTAssertEqual(session.speakers.map(\.isLocalUser), [false, true, false])
+        XCTAssertFalse(self.logs.contains { $0.contains("saved_name_rejected") })
+    }
+
     func testSavedNameTellsTheOtherPersonWhenBothTilesLookAlike() {
         let tiles = [MeetingCallSpeakerTile(name: "Имя А"), MeetingCallSpeakerTile(name: "Имя Б")]
         var timeline = MeetingCallSpeakerTimeline(startedAt: 100, showsUser: false)

@@ -148,6 +148,49 @@ final class MeetingZoomSpeakerNamerTests: XCTestCase {
         XCTAssertTrue(self.logs.contains("call_user you=false microphone_voices=1"))
     }
 
+    func testNamesakeHeardFromTheCallGetsTheirNameAndIsNotTheUser() throws {
+        let settings = try self.settings(ownNames: ["Имя Б"])
+        var session = self.callOfThree()
+        self.apply(to: &session, settings: settings, moments: self.moments)
+        XCTAssertEqual(session.speakers.map(\.displayName), ["Speaker 1", "Имя Б", "Имя В"])
+        XCTAssertTrue(self.logs.contains { $0.hasPrefix("zoom_names ") && $0.hasSuffix(" saved_name_rejected=true") })
+        XCTAssertFalse(self.logs.joined().contains("Имя"))
+    }
+
+    func testNamesakeInACallOfTwoLeavesTheOtherVoiceUnnamed() throws {
+        let settings = try self.settings(ownNames: ["Имя Б"])
+        var session = self.callOfThree()
+        session.transcriptSegments.removeLast()
+        self.rosters = MeetingZoomCallRosterStore()
+        self.rosters.add(MeetingZoomCallRoster(
+            startedAt: session.startedAt,
+            endedAt: session.startedAt.addingTimeInterval(30),
+            names: ["Имя А", "Имя Б"],
+            largestCount: 2,
+            moments: [MeetingZoomSpeakingMoment(start: 110, end: 120, framed: nil, openMicrophones: ["Имя Б"])]
+        ))
+        let outcome = MeetingZoomSpeakerNamer.applyNames(to: &session, settings: settings, rosters: self.rosters) { self.logs.append($0) }
+        XCTAssertEqual(outcome, .ownNameUnknown)
+        XCTAssertEqual(session.speakers.map(\.displayName), ["Speaker 1", "Speaker 2", "Speaker 3"])
+    }
+
+    func testNameSeenAsTheUsersInTheCallIsNotRejected() throws {
+        let settings = try self.settings()
+        var session = self.callOfThree()
+        self.rosters = MeetingZoomCallRosterStore()
+        self.rosters.add(MeetingZoomCallRoster(
+            startedAt: session.startedAt,
+            endedAt: session.startedAt.addingTimeInterval(30),
+            names: ["Имя А", "Имя Б", "Имя В"],
+            largestCount: 3,
+            ownNames: ["Имя Б"],
+            moments: self.moments
+        ))
+        MeetingZoomSpeakerNamer.applyNames(to: &session, settings: settings, rosters: self.rosters) { self.logs.append($0) }
+        XCTAssertEqual(session.speakers.map(\.displayName), ["Speaker 1", "Speaker 2", "Имя В"])
+        XCTAssertFalse(self.logs.contains { $0.contains("saved_name_rejected") })
+    }
+
     func testVoiceFromTheUsersMicrophoneNeverGetsAnothersName() throws {
         let settings = try self.settings(ownNames: ["Имя А"])
         var session = self.callOfThree()
