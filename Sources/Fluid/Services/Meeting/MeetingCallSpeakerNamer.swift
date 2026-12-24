@@ -31,6 +31,7 @@ enum MeetingCallSpeakerNamer {
         }
         var named = 0
         var details: [String] = []
+        var ownVoice: (id: SessionSpeakerID, best: TimeInterval)?
         for (number, index) in voices.enumerated() {
             let speaker = session.speakers[index]
             let spoken = (segments[speaker.id] ?? []).map {
@@ -47,10 +48,20 @@ enum MeetingCallSpeakerNamer {
                 self.assign(name, source: self.source, to: index, in: &session)
                 named += 1
             }
+            if outcome == .ownName, speaker.trackKind == .microphone, match.best > ownVoice?.best ?? 0 {
+                ownVoice = (id: speaker.id, best: match.best)
+            }
             details.append("call_voice v\(number + 1) track=\(speaker.trackKind.rawValue) outcome=\(outcome.rawValue) "
                 + "spoken=\(Int(match.spoken)) marked=\(Int(match.marked)) best=\(Int(match.best))")
         }
-        logger("call_names voices=\(voices.count) named=\(named) turns=\(timeline.turns.count) own=\(!timeline.ownNames.isEmpty) "
+        var marksUser = false
+        if let ownVoice, !session.activeSpeakers.contains(where: \.isLocalUser) {
+            marksUser = (try? session.setLocalUserSpeaker(
+                id: ownVoice.id,
+                speakerNameFormat: AppLocalization.text("Speaker %lld")
+            )) != nil
+        }
+        logger("call_names voices=\(voices.count) named=\(named) turns=\(timeline.turns.count) own=\(!timeline.ownNames.isEmpty) you=\(marksUser) "
             + "speakers=\(session.speakers.count) segments=\(heard.count) unassigned=\(heard.filter { $0.speakerID == nil }.count)")
         details.prefix(12).forEach(logger)
         return named
@@ -97,9 +108,7 @@ enum MeetingCallSpeakerNamer {
         }
         let marked = totals.values.reduce(0, +)
         let outcome: Outcome
-        if timeline.ownNames.contains(best.key) {
-            outcome = .ownName
-        } else if timeline.sharedNames.contains(best.key) {
+        if timeline.sharedNames.contains(best.key) {
             outcome = .sharedName
         } else if best.value < self.minimumSeconds {
             outcome = .tooShort
@@ -107,6 +116,8 @@ enum MeetingCallSpeakerNamer {
             outcome = .severalPeople
         } else if best.value < self.minimumCoverage * duration {
             outcome = .lowCoverage
+        } else if timeline.ownNames.contains(best.key) {
+            outcome = .ownName
         } else {
             outcome = .named
         }

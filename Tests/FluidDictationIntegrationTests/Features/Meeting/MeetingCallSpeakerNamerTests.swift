@@ -16,7 +16,7 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         XCTAssertEqual(session.speakers[1].identityCandidates.first?.source, MeetingCallSpeakerNamer.source)
         XCTAssertEqual(session.speakers[1].usesCustomDisplayName, true)
         XCTAssertEqual(self.logs, [
-            "call_names voices=2 named=2 turns=4 own=true speakers=3 segments=4 unassigned=0",
+            "call_names voices=2 named=2 turns=4 own=true you=false speakers=3 segments=4 unassigned=0",
             "call_voice v1 track=applicationAudio outcome=named spoken=8 marked=8 best=8",
             "call_voice v2 track=applicationAudio outcome=named spoken=5 marked=5 best=5",
         ])
@@ -49,6 +49,40 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         XCTAssertEqual(self.apply(to: &session, [("Имя Б", 5, 15), ("Имя А", 16, 26)], own: "Имя А"), 1)
         XCTAssertEqual(session.speakers.map(\.displayName), ["Speaker 1", "Имя Б", "Speaker 3"])
         XCTAssertEqual(self.logs.last, "call_voice v2 track=microphone outcome=own_name spoken=10 marked=10 best=10")
+    }
+
+    func testVoiceOfTheUsersTileBecomesTheUser() {
+        var session = self.session([(self.first, 5, 15), (self.second, 16, 26)])
+        session.speakers[0].isLocalUser = false
+        session.speakers[1].trackKind = .microphone
+        session.speakers[2].trackKind = .microphone
+        XCTAssertEqual(self.apply(to: &session, [("Имя А", 5, 15), ("Имя Б", 16, 26)], own: "Имя А"), 1)
+        XCTAssertEqual(session.speakers.map(\.isLocalUser), [false, true, false])
+        XCTAssertNotEqual(session.speakers[1].displayName, "Имя А")
+        XCTAssertNotEqual(session.speakers[1].usesCustomDisplayName, true)
+        XCTAssertEqual(session.speakers[2].displayName, "Имя Б")
+    }
+
+    func testDoubtfulVoiceIsNotTakenForTheUser() {
+        let cases: [(String, MeetingAudioTrackKind, [(String, Double, Double)])] = [
+            ("too short", .microphone, [("Имя А", 5, 7)]),
+            ("shared with another person", .microphone, [("Имя А", 5, 10), ("Имя Б", 10, 15)]),
+            ("sound of the call itself", .applicationAudio, [("Имя А", 5, 15)]),
+        ]
+        for (label, track, turns) in cases {
+            var session = self.session([(self.first, 5, 15)])
+            session.speakers[0].isLocalUser = false
+            session.speakers[1].trackKind = track
+            XCTAssertEqual(self.apply(to: &session, turns, own: "Имя А"), 0, label)
+            XCTAssertFalse(session.speakers.contains(where: \.isLocalUser), label)
+        }
+    }
+
+    func testAlreadyKnownUserIsNotReplaced() {
+        var session = self.session([(self.owner, 0, 4), (self.first, 5, 15)])
+        session.speakers[1].trackKind = .microphone
+        XCTAssertEqual(self.apply(to: &session, [("Имя А", 5, 15)], own: "Имя А"), 0)
+        XCTAssertEqual(session.speakers.map(\.isLocalUser), [true, false, false])
     }
 
     func testMicrophoneVoiceStaysUnnamedWhenTheUsersTileIsUnknown() {
