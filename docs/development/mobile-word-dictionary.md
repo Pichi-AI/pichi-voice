@@ -210,8 +210,9 @@ A new row follows these rules:
 - The name is written the way its owner writes it in running text: Т-Банк, ВкусВилл, Wildberries. Capital letters of a
   logo alone are left out. A slang word is written the way people write it most: `мерж`, `ресерч`, `фидбэк`.
 - A variant is always replaced. An ordinary word, a town or a person's name is no variant, unless it follows a telling
-  word in parentheses: `(в) телеге` is Telegram, and `на телеге` is a cart. The exceptions are a few words that office talk
-  hardly uses in their first meaning, such as `хром`, `питон` and `сонет`. A distortion that recognition writes is one only when it is no word of its own.
+  word in parentheses: `(в) телеге` is Telegram and `на телеге` a cart, `(в) хроме` is Chrome and `добавили хром` a metal.
+  The exceptions are a few words that people who turn the dictionary on hardly use in their first meaning, such as `докер`,
+  `андроид` and `озон`. A distortion that recognition writes is one only when it is no word of its own.
 - Nothing is added that was not said: `тимс` is Teams, and Microsoft Teams is a row of its own.
 - Letters read one by one, such as `эс эм эм`, are not listed. Recognition writes them as letters.
 - A right word that a new row would change gets a row without variants.

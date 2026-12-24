@@ -57,6 +57,19 @@ final class WordDictionaryNamesTests: XCTestCase {
         ] { XCTAssertEqual(corrector.corrected(text), right) }
     }
 
+    /// Chrome, Python, Opus, Sonnet and Safari are heard as ordinary Russian words, which stay unless the word before tells.
+    func testMetalSnakeAndPoemAreNoPrograms() throws {
+        let corrector = try Self.dictionary.get()
+        for text in [
+            "В сплав добавили хром", "Прочитал сонет Шекспира", "Написал новый опус", "В зоопарке живёт питон",
+            "Поехали на сафари", "Были в сафари-парке",
+        ] { XCTAssertEqual(corrector.corrected(text), text) }
+        for (text, right) in [
+            "открой в хроме и в сафари": "открой в Chrome и в Safari", "настройки хрома": "настройки Chrome", "гугл хром": "Google Chrome",
+            "скрипт на питоне": "скрипт на Python", "запусти на опусе": "запусти на Opus", "клод опус или клод сонет": "Claude Opus или Claude Sonnet",
+        ] { XCTAssertEqual(corrector.corrected(text), right) }
+    }
+
     /// A short name in a list keeps the ends of longer words from being joined: with the buses ПАЗ in it "0 паз" was no Нольпаза.
     func testANameFromTheListsBreaksNoWordOfThePerson() throws {
         let corrector = try WordDictionaryCorrector(words: [.init(text: "Нольпаза")], before: Self.dictionary.get())

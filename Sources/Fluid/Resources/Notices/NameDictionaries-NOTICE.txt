@@ -1,7 +1,7 @@
 Company and office dictionaries: sources and attribution
 
 The dictionary "Companies and Brands (Russia)" lists 849 names, and the
-dictionary "Office Slang (Russian)" lists 942 names of programs and
+dictionary "Office Slang (Russian)" lists 943 names of programs and
 words of office talk, with the ways they are said in Russian. They are a
 spelling aid for speech recognition. They do not state that a company,
 product or service exists, is sold or is available anywhere, and they
