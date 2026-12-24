@@ -1,0 +1,380 @@
+openapi: 3.1.0
+info:
+  title: Pichi Voice Local API
+  version: "1"
+  description: |
+    Живая расшифровка текущей записи Pichi Voice на этом же iPhone или iPad.
+
+    Запись начинают и заканчивают ссылками, а не HTTP:
+    `pichivoice://v1/session/start` и `pichivoice://v1/session/stop`.
+    Ответ на старт приносит номер записи, порт и `session_token`: ключ, который открывает
+    по HTTP только эту запись. Постоянный `token` нужен только в ссылках, сервер его не принимает.
+    По HTTP читают текст. Два запроса ничего не читают: сигнал `POST /v1/sessions/{id}/keepalive`
+    для записей, начатых с параметром `keepalive_s`, и `POST /v1/sessions/{id}/received`,
+    когда весь текст получен. После него ключ записи больше не работает.
+
+    Сервер отвечает только на 127.0.0.1, пока идёт запись и ещё 5 секунд после неё.
+    В остальное время соединения нет.
+    Запросы с заголовком Origin (веб-страницы, WKWebView) получают 403.
+servers:
+  - url: http://127.0.0.1:{port}
+    description: Pichi Voice на этом устройстве
+    variables:
+      port:
+        default: "47733"
+        description: Порт из ответа на ссылку старта. Отправляйте ключ записи только на него, соседние порты может занимать чужое приложение.
+        enum: ["47733", "47734", "47735", "47736", "47737", "47738", "47739", "47740"]
+security:
+  - session_token: []
+tags:
+  - name: Transcript
+  - name: Status
+  - name: Keep alive
+  - name: Receipt
+paths:
+  /v1/status:
+    get:
+      operationId: getStatus
+      tags: [Status]
+      summary: Get status
+      description: Идёт ли ещё запись, к которой относится ключ. Нужен, например, после перезапуска вашего приложения.
+      responses:
+        "200":
+          description: Состояние Pichi Voice
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+              example:
+                active_session_id: 5C3B7C0E-1F6B-4E59-9C7B-2F0A1D7E4A11
+                api: 1
+                build: "39"
+                external_id: V-1042
+                keepalive_s: 300
+                platform: ios
+                port: 47733
+                recording: true
+                version: "1.0"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "413": { $ref: "#/components/responses/RequestTooLarge" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/sessions/{id}/transcript:
+    get:
+      operationId: getTranscript
+      tags: [Transcript]
+      summary: Get transcript
+      description: |
+        Без `after` возвращает весь текст записи. С `after` только фразы, изменившиеся после этого номера.
+        С `wait` ответ придёт с первым изменением или когда время выйдет.
+      parameters:
+        - { $ref: "#/components/parameters/SessionID" }
+        - name: after
+          in: query
+          description: Номер из `next_after` прошлого ответа.
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: wait
+          in: query
+          description: Сколько секунд ждать изменений. Больше 25 считается как 25.
+          schema: { type: integer, minimum: 0, maximum: 25, default: 0 }
+      responses:
+        "200":
+          description: Текст записи
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transcript" }
+              example:
+                degraded: false
+                duration_s: 12.4
+                external_id: V-1042
+                next_after: 4
+                partial: { id: A1F0C3D2-1B2C-4D3E-9F4A-5B6C7D8E9F03, rev: 2, text: "Расскажите, как" }
+                session_id: 5C3B7C0E-1F6B-4E59-9C7B-2F0A1D7E4A11
+                state: recording
+                utterances:
+                  - { end: 4.9, id: 8E0B6B0C-52F5-4B0A-9B3E-6E0C6B1D2F01, seq: 3, start: 2.5, text: "Сколько это стоит и есть ли скидка?" }
+                  - { end: 8.3, id: 0D9C6B1E-7A55-4E1F-8E0E-3A2B1C4D5E02, seq: 4, start: 6.1, text: "Да, при заказе от десяти штук." }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "413": { $ref: "#/components/responses/RequestTooLarge" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/sessions/{id}/events:
+    get:
+      operationId: streamEvents
+      tags: [Transcript]
+      summary: Stream events
+      description: |
+        Server-Sent Events. Каждое событие: строка `event:` с именем и строка `data:` с JSON.
+        События `state`, `utterance` и `stopped` нумеруются строкой `id:`, она равна `seq`.
+        `partial` и `ping` приходят без номера. После подключения Pichi сразу присылает
+        текущий черновик, а если он уже закончился, пустой.
+
+        Имя события и схема данных: `state` StateEvent, `partial` Partial, `utterance` Utterance,
+        `stopped` StoppedEvent, `ping` пустой объект, если 15 секунд не было других событий.
+        После `stopped` поток закрывается.
+      parameters:
+        - { $ref: "#/components/parameters/SessionID" }
+        - name: Last-Event-ID
+          in: header
+          description: Последний полученный номер. Pichi пришлёт всё, что было после него.
+          schema: { type: integer, minimum: 0 }
+        - name: after
+          in: query
+          description: То же самое, если заголовок задать нельзя. Заголовок важнее.
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: Поток событий до конца записи
+          content:
+            text/event-stream:
+              schema: { type: string }
+              example: |
+                id: 2
+                event: state
+                data: {"degraded":false,"seq":2,"session_id":"5C3B7C0E-1F6B-4E59-9C7B-2F0A1D7E4A11","state":"recording"}
+
+                event: partial
+                data: {"id":"A1F0C3D2-1B2C-4D3E-9F4A-5B6C7D8E9F03","rev":1,"text":"Сколько это"}
+
+                id: 3
+                event: utterance
+                data: {"end":4.9,"id":"8E0B6B0C-52F5-4B0A-9B3E-6E0C6B1D2F01","seq":3,"start":2.5,"text":"Сколько это стоит и есть ли скидка?"}
+
+                event: partial
+                data: {"id":"A1F0C3D2-1B2C-4D3E-9F4A-5B6C7D8E9F03","rev":2,"text":""}
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "413": { $ref: "#/components/responses/RequestTooLarge" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/sessions/{id}/keepalive:
+    post:
+      operationId: keepAlive
+      tags: [Keep alive]
+      summary: Keep alive
+      description: |
+        Нужен, только если в ссылке старта был `keepalive_s` и он вернулся в ответе.
+        Каждый принятый сигнал начинает отсчёт заново. Если за `keepalive_s` секунд сигнала не было,
+        Pichi сам заканчивает запись и сохраняет её. Чтение текста и открытый поток сигналом не считаются.
+        Тело не нужно.
+      parameters:
+        - { $ref: "#/components/parameters/SessionID" }
+      responses:
+        "200":
+          description: Сигнал принят
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KeepAlive" }
+              example: { keepalive_s: 300, session_id: 5C3B7C0E-1F6B-4E59-9C7B-2F0A1D7E4A11, state: recording }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "409": { $ref: "#/components/responses/KeepAliveOff" }
+        "413": { $ref: "#/components/responses/RequestTooLarge" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/sessions/{id}/received:
+    post:
+      operationId: confirmReceipt
+      tags: [Receipt]
+      summary: Confirm receipt
+      description: |
+        Последний запрос записи: ваше приложение получило весь текст.
+        Ключ записи сразу перестаёт работать, а её текст исчезает из памяти сервера. Сама запись остаётся в Pichi.
+        Тело не нужно.
+      parameters:
+        - { $ref: "#/components/parameters/SessionID" }
+        - name: after
+          in: query
+          required: true
+          description: Последний полученный номер, `next_after` или `seq` события `stopped`.
+          schema: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: Получение подтверждено
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Received" }
+              example: { session_id: 5C3B7C0E-1F6B-4E59-9C7B-2F0A1D7E4A11, state: stopped }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "409": { $ref: "#/components/responses/NotAllReceived" }
+        "413": { $ref: "#/components/responses/RequestTooLarge" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+components:
+  securitySchemes:
+    session_token:
+      type: http
+      scheme: bearer
+      description: Ключ одной записи, `session_token` из ответа на ссылку старта. Постоянный `token` сервер не принимает.
+  parameters:
+    SessionID:
+      name: id
+      in: path
+      required: true
+      description: "`session_id` из ответа на ссылку старта или слово `current`: запись, к которой относится ключ."
+      schema:
+        type: string
+        examples: [current, 5C3B7C0E-1F6B-4E59-9C7B-2F0A1D7E4A11]
+  responses:
+    BadRequest:
+      description: "Запрос не разобрать: это не HTTP или неверный адрес"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: bad_request, error: Malformed request. }
+    Unauthorized:
+      description: "Нет ключа записи, он неверный или больше не действует: получение подтверждено, запись забыта или доступ отключён"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: unauthorized, error: The session_token of a recording is required. }
+    Forbidden:
+      description: Запрос с веб-страницы (заголовок Origin) или с чужим Host
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: forbidden, error: Browser requests are not allowed. }
+    NotFound:
+      description: "Номер не от той записи, к которой относится ключ. На сигнал keep-alive так отвечает и запись, которая уже закончилась"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: not_found, error: Not found. }
+    MethodNotAllowed:
+      description: "Неверный метод: сигнал keep-alive и подтверждение отправляют через POST, всё остальное читают через GET"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: method_not_allowed, error: Method not allowed. }
+    KeepAliveOff:
+      description: Режим keep-alive для этой записи не включён
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: keepalive_off, error: This app did not start the recording with keepalive_s. }
+    NotAllReceived:
+      description: "Запись ещё не закончилась, или после указанного номера есть новый текст"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: not_all_received, error: "The recording goes on, or `after` is not its last number." }
+    RequestTooLarge:
+      description: Запрос больше 16 КБ
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: request_too_large, error: Request too large. }
+    Unavailable:
+      description: Pichi ещё не готов
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: unavailable, error: Pichi Voice is not ready. }
+  schemas:
+    Status:
+      type: object
+      required: [active_session_id, api, build, external_id, keepalive_s, platform, port, recording, version]
+      properties:
+        recording: { type: boolean, description: Идёт ли эта запись прямо сейчас }
+        active_session_id: { type: [string, "null"], format: uuid, description: "Номер записи, пока она не закончилась" }
+        external_id:
+          type: [string, "null"]
+          maxLength: 200
+          description: Ваш идентификатор из ссылки старта. null, если вы его не передали
+        keepalive_s:
+          type: [integer, "null"]
+          minimum: 10
+          maximum: 3600
+          description: Срок keep-alive в секундах. null, если режим не включён
+        platform: { type: string, const: ios, description: На iPhone и iPad всегда ios }
+        port: { type: [integer, "null"], description: "Порт, на котором отвечает сервер" }
+        api: { type: integer, const: 1, description: Версия API }
+        version: { type: string, description: Версия Pichi Voice }
+        build: { type: string, description: Сборка Pichi Voice }
+    Transcript:
+      type: object
+      required: [degraded, duration_s, external_id, next_after, partial, session_id, state, utterances]
+      properties:
+        session_id: { type: string, format: uuid }
+        external_id:
+          type: [string, "null"]
+          maxLength: 200
+          description: Ваш идентификатор из ссылки старта. null, если вы его не передали
+        state: { $ref: "#/components/schemas/State" }
+        degraded: { type: boolean, description: "Запись идёт с неполадкой, о которой Pichi предупреждает на своём экране, или стоит на паузе из-за звонка или Siri" }
+        duration_s: { type: number, description: Длина записи на этот момент в секундах }
+        next_after: { type: integer, description: Передайте в after следующего запроса }
+        partial:
+          description: Черновик фразы, которую сейчас говорят
+          oneOf:
+            - { $ref: "#/components/schemas/Partial" }
+            - { type: "null" }
+        utterances:
+          type: array
+          description: Готовые фразы по времени
+          items: { $ref: "#/components/schemas/Utterance" }
+    Utterance:
+      type: object
+      required: [seq, id, text, start, end]
+      properties:
+        seq: { type: integer, description: "Номер изменения, только растёт" }
+        id: { type: string, format: uuid, description: "Номер фразы. Тот же id снова значит, что фраза исправлена" }
+        text: { type: string, description: "Текст фразы. Пустая строка значит, что фразу нужно убрать" }
+        start: { type: number, description: Начало фразы в секундах от начала записи }
+        end: { type: number, description: Конец фразы в секундах от начала записи }
+    Partial:
+      type: object
+      required: [id, rev, text]
+      properties:
+        id: { type: string, format: uuid }
+        rev: { type: integer, description: Растёт с каждым изменением черновика }
+        text: { type: string, description: "Черновик. Пустая строка значит, что он закончился" }
+    StateEvent:
+      type: object
+      required: [seq, session_id, state, degraded]
+      properties:
+        seq: { type: integer }
+        session_id: { type: string, format: uuid }
+        state: { $ref: "#/components/schemas/State" }
+        degraded: { type: boolean, description: "Запись идёт с неполадкой, о которой Pichi предупреждает на своём экране, или стоит на паузе из-за звонка или Siri" }
+    StoppedEvent:
+      type: object
+      required: [seq, session_id, state, duration_s]
+      properties:
+        seq: { type: integer }
+        session_id: { type: string, format: uuid }
+        state: { type: string, enum: [stopped, interrupted, failed] }
+        duration_s: { type: number, description: Длина записи в секундах }
+    KeepAlive:
+      type: object
+      required: [keepalive_s, session_id, state]
+      properties:
+        session_id: { type: string, format: uuid }
+        state: { type: string, enum: [recording, stopping], description: "stopping значит, что запись уже заканчивается" }
+        keepalive_s: { type: integer, minimum: 10, maximum: 3600, description: "Срок, который сейчас действует" }
+    Received:
+      type: object
+      required: [session_id, state]
+      properties:
+        session_id: { type: string, format: uuid }
+        state: { type: string, enum: [stopped, interrupted, failed] }
+    State:
+      type: string
+      enum: [starting, recording, stopping, stopped, interrupted, failed]
+    Error:
+      type: object
+      required: [error, code]
+      properties:
+        error: { type: string, description: Текст для разработчика }
+        code: { type: string, enum: [bad_request, unauthorized, forbidden, not_found, method_not_allowed, keepalive_off, not_all_received, request_too_large, unavailable] }

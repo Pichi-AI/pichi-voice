@@ -304,6 +304,81 @@ final class MobileKioskRecordingTests: XCTestCase {
         }
     }
 
+    /// The Local API uses this same start and stop: what the caller said about the recording is
+    /// stored with it, and the next start follows a completed one without a visit to Pichi's own screen.
+    func testLocalAPIRecordsThroughTheSameStartAndStop() async throws {
+        let fixture = try Fixture(usesRequestedTitle: true)
+        addTeardownBlock { await fixture.cleanup() }
+        let visible = MobilePrivatePublicationContext(profile: PrivateProfileSnapshot(id: "synthetic", context: nil,
+            generation: UUID(), rootDirectory: fixture.root, legacyRootDirectory: fixture.root, isReadable: true),
+            projectionRevision: UUID())
+        let recording = MobileLocalAPICoordinatorRecording(coordinator: fixture.coordinator, required: fixture.required,
+            privacyActivation: fixture.privacy, settings: fixture.settings,
+            publications: MobilePrivatePublicationTasks(capture: { visible }, validate: { $0 == visible }))
+        let named = MobileLocalAPI.RecordingDetails(title: "Встреча 1", location: "Офис, этаж 3", externalID: "42/7")
+        var ids: [UUID] = []
+        for (details, silence) in [(named, nil), (.init(), 300)] {
+            let id = try await recording.start(details)
+            ids.append(id)
+            XCTAssertEqual(recording.state, .recording(id))
+            XCTAssertEqual(recording.activeSessionID, id)
+            try await recording.stop(expiredKeepAliveSeconds: silence)
+            XCTAssertEqual(recording.state, .completed(id))
+        }
+        let saved = try await fixture.store.loadAll()
+        XCTAssertEqual(Set(saved.map(\.id)), Set(ids), "the previous recording stays in the list")
+        let first = try XCTUnwrap(saved.first { $0.id == ids[0] }), second = try XCTUnwrap(saved.first { $0.id == ids[1] })
+        XCTAssertEqual(first.title, "Встреча 1")
+        XCTAssertEqual(first.locationName, "Офис, этаж 3")
+        XCTAssertEqual(first.savedLocationLabel(language: .russian), "Офис, этаж 3")
+        XCTAssertEqual(first.externalID, "42/7")
+        XCTAssertNil(first.defaultTitleBase, "a title from the caller is the recording's own name")
+        XCTAssertNil(second.locationName)
+        XCTAssertNil(second.externalID)
+        XCTAssertNotNil(second.defaultTitleBase, "without a title Pichi uses its own")
+        XCTAssertNil(first.expiredKeepAliveNotice, "it was stopped")
+        XCTAssertEqual(second.expiredKeepAliveSeconds, 300, "it ended because its app went silent")
+        let notice = try XCTUnwrap(second.expiredKeepAliveNotice)
+        XCTAssertFalse(notice.contains("localAPI"), "both languages have the text")
+        XCTAssertTrue(notice.contains("5"), notice)
+    }
+
+    /// The next visit begins while the last one is still transcribed: the Local API makes room as the Record button does.
+    func testLocalAPIStartsWhileThePreviousIsTranscribed() async throws {
+        let fixture = try Fixture()
+        addTeardownBlock { await fixture.cleanup() }
+        let visible = MobilePrivatePublicationContext(profile: PrivateProfileSnapshot(id: "synthetic", context: nil,
+            generation: UUID(), rootDirectory: fixture.root, legacyRootDirectory: fixture.root, isReadable: true),
+            projectionRevision: UUID())
+        let recording = MobileLocalAPICoordinatorRecording(coordinator: fixture.coordinator, required: fixture.required,
+            privacyActivation: fixture.privacy, settings: fixture.settings,
+            publications: MobilePrivatePublicationTasks(capture: { visible }, validate: { $0 == visible }))
+        XCTAssertTrue(recording.canStartNewRecording)
+        let first = try await recording.start(.init(externalID: "visit-1"))
+        XCTAssertFalse(recording.canStartNewRecording, "one recording at a time")
+        fixture.processing.hold = true
+        let stop = Task { try await recording.stop(expiredKeepAliveSeconds: nil) }
+        defer { fixture.processing.finish() }
+        try await waitForProcessing(fixture)
+        XCTAssertTrue(recording.canStartNewRecording)
+
+        let second = try await recording.start(.init(externalID: "visit-2"))
+        XCTAssertNotEqual(second, first)
+        XCTAssertEqual(recording.state, .recording(second))
+        XCTAssertEqual(recording.activeSessionExternalID, "visit-2")
+        try await stop.value
+        fixture.processing.finish()
+        try await recording.stop(expiredKeepAliveSeconds: nil)
+        var saved: MeetingSession?
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        while saved?.state != .completed, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+            saved = try await fixture.store.load(id: first)
+        }
+        XCTAssertEqual(saved?.state, .completed, "The first transcription continues by itself")
+        XCTAssertEqual(saved?.externalID, "visit-1")
+    }
+
     // Generous deadlines: the shared CI runner is several times slower than a Mac. The loops end as soon as
     // the condition holds, and the assertions after them are unchanged.
     private func waitForProcessing(_ fixture: Fixture) async throws {
@@ -368,7 +443,7 @@ final class MobileKioskRecordingTests: XCTestCase {
         let privacy: MobilePrivacyActivation
         let access = MobileKioskAccess(storage: MemoryCredentialStore())
 
-        init(failPreparation: Bool = false,
+        init(failPreparation: Bool = false, usesRequestedTitle: Bool = false,
              afterSpeechPreparation: @escaping @MainActor () -> Void = {}) throws {
             root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
             defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -387,7 +462,14 @@ final class MobileKioskRecordingTests: XCTestCase {
                 speakerLabelsEnabled: false, transcriptionBackendID: MeetingBackendID.legacyCompatibility.rawValue)
             coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: processing,
                 audioArbiter: arbiter, settings: settings,
-                defaultConfigurationResolver: { _, _ in configuration }, processingLogger: { _ in })
+                defaultConfigurationResolver: { _, title in
+                    guard usesRequestedTitle else { return configuration }
+                    // As the app's own resolver: the requested title, with a time added to a default one.
+                    var requested = configuration
+                    requested.title = title
+                    requested.timestampDefaultTitle = true
+                    return requested
+                }, processingLogger: { _ in })
             let artifact = MeetingNemotronModelArtifact(packageURL: root.appendingPathComponent("invented-artifact"),
                 totalByteCount: 1, fileCount: 1, manifestSHA256: "synthetic", entryMetadataSHA256: "synthetic")
             let speakerStore = MeetingDiarizationModelStore(supportsOwnerVoiceVerification: false,

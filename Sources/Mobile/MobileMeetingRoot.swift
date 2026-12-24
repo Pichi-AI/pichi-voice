@@ -871,6 +871,11 @@ struct MobileMeetingRoot: View {
                                     .fixedSize(horizontal: false, vertical: true)
                                     .accessibilityIdentifier("transcript.location")
                             }
+                            if let reason = session.expiredKeepAliveNotice {
+                                Text(reason)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityIdentifier("transcript.endReason")
+                            }
                         }.font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
                     }
                     if let cloudPublication {
@@ -1290,10 +1295,12 @@ struct MobileMeetingRoot: View {
     }
 
     /// The recording as its page shows it. A corrected word stands there before it is saved, and nobody sends out
-    /// what the screen no longer shows.
+    /// what the screen no longer shows. The words hear of another change, such as a new name of a participant, only with
+    /// the next reading of the text, so the newer recording counts.
     static func saved(_ session: MeetingSession, with words: MobileTranscriptWords?) async -> MeetingSession {
         guard let words, words.isText(of: session) else { return session }
-        return await words.settle()
+        let corrected = await words.settle()
+        return corrected.updatedAt > session.updatedAt ? corrected : session
     }
 
     private func copyTranscript(_ session: MeetingSession) {
@@ -1400,18 +1407,7 @@ private final class MobilePrivatePresentationState: ObservableObject, PrivatePro
     private var observers = Set<AnyCancellable>()
 
     init(profiles: PrivateProfileService = .shared) {
-        publications = MobilePrivatePublicationTasks(capture: {
-            let profile = PrivateProfileStorage.current
-            guard profiles.isPrivateDataVisible, !profiles.isTransitioning,
-                  PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(profile) else { return nil }
-            return .init(profile: profile, projectionRevision: profiles.projectionRevision)
-        }, validate: { context in
-            profiles.isPrivateDataVisible && !profiles.isTransitioning
-                && profiles.projectionRevision == context.projectionRevision
-                && PrivateProfileStorage.acceptsNewWork
-                && PrivateProfileStorage.current == context.profile
-                && PrivateProfileStorage.isReadable(context.profile)
-        })
+        publications = .visibleProfile(profiles)
         profiles.register(self)
         profiles.$isPrivateDataVisible.dropFirst().sink { [weak self] visible in
             if !visible { self?.invalidate() }

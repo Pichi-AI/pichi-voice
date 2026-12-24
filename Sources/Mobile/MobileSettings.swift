@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// Settings routes belong to the Settings stack, rather than to the selected app section.
 enum MobileSettingsDestination: Hashable {
-    case recording, participants, models, dictionary, privacy, account, kiosk, licenses
+    case recording, participants, models, dictionary, privacy, connectedApps, account, kiosk, licenses
     case words(MobileWordList)
 }
 
@@ -66,6 +66,13 @@ struct MobileSettingsRoot: View {
                                 summary: AppLocalization.text("Audio storage, cleanup and encryption"), systemImage: "hand.raised.fill")
                         }
                     }.accessibilityIdentifier("settings.privacy")
+                    if AppServices.shared.localAPI != nil {
+                        NavigationLink(value: MobileSettingsDestination.connectedApps) {
+                            MobileSettingsRowLabel(AppLocalization.text("localAPI.settings.title", defaultValue: "Connected apps"),
+                                summary: AppLocalization.text("localAPI.settings.summary", defaultValue: "Apps that read live transcripts"),
+                                systemImage: "link")
+                        }.accessibilityIdentifier("settings.connectedApps")
+                    }
                 }
                 Section {
                     Picker(selection: $settings.interfaceLanguage) {
@@ -140,6 +147,8 @@ struct MobileSettingsRoot: View {
                     case .privacy:
                         MobilePrivacySettings(activation: privacyActivation, accountSession: accountSession,
                             cloudPublication: cloudPublication, cloudInteraction: cloudInteraction)
+                    case .connectedApps:
+                        if let bridge = AppServices.shared.localAPI { MobileLocalAPISettings(bridge: bridge) }
                     case .kiosk:
                         MobileKioskSettings(access: .shared,
                             canEnable: canReplaySetup && !privateProfile.isTransitioning
