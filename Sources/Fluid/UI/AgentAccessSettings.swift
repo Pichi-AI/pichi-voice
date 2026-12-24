@@ -5,15 +5,18 @@ struct AgentAccessSettings: View {
     @ObservedObject private var settings: SettingsStore
     private let agents: AgentPluginListModel?
     private let isPrivateProfile: Bool
+    private let startLocalAPI: @MainActor () -> Void
 
     init(
         settings: SettingsStore = .shared,
         agents: AgentPluginListModel? = nil,
-        isPrivateProfile: Bool = !PrivateProfileStorage.current.isGuest
+        isPrivateProfile: Bool = !PrivateProfileStorage.current.isGuest,
+        startLocalAPI: @escaping @MainActor () -> Void = { LocalAPIServer.shared.start() }
     ) {
         self.settings = settings
         self.agents = agents
         self.isPrivateProfile = isPrivateProfile
+        self.startLocalAPI = startLocalAPI
     }
 
     var body: some View {
@@ -36,7 +39,7 @@ struct AgentAccessSettings: View {
                     ) {
                         Button("Turn on") {
                             self.settings.localAPIEnabled = true
-                            LocalAPIServer.shared.start()
+                            self.startLocalAPI()
                         }
                         .fluidAction()
                         .accessibilityIdentifier("agent-access-local-api")

@@ -107,17 +107,39 @@ final class FileTranscriptionAPIController: LocalAPIRouteHandler {
             data = request.body
             name = request.headers["x-filename"] ?? "audio.wav"
         }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("fluidvoice-api-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let file = folder.appendingPathComponent(Self.safeName(name), isDirectory: false)
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try data.write(to: file, options: .atomic)
-        } catch {
+        let file: URL
+        do { file = try await Self.stage(data, named: name) } catch {
             throw Failure(message: "The uploaded audio could not be stored for transcription.", status: 500)
         }
         // The file is removed right after, so the history must not point back at it.
-        return try await self.reply(for: file, origin: origin, remembersSource: false)
+        do {
+            let reply = try await self.reply(for: file, origin: origin, remembersSource: false)
+            await Self.discard(file)
+            return reply
+        } catch {
+            await Self.discard(file)
+            throw error
+        }
+    }
+
+    /// Writes an upload to its own temporary folder. A large body is written off the main actor.
+    private nonisolated static func stage(_ data: Data, named name: String) async throws -> URL {
+        try await Task.detached(priority: .userInitiated) {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("fluidvoice-api-\(UUID().uuidString)", isDirectory: true)
+            let file = folder.appendingPathComponent(Self.safeName(name), isDirectory: false)
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try data.write(to: file, options: .atomic)
+            } catch {
+                try? FileManager.default.removeItem(at: folder)
+                throw error
+            }
+            return file
+        }.value
+    }
+
+    private nonisolated static func discard(_ file: URL) async {
+        await Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }.value
     }
 
     private func reply(for file: URL, origin: FileTranscriptionOrigin, remembersSource: Bool) async throws -> Reply {
@@ -158,10 +180,17 @@ final class FileTranscriptionAPIController: LocalAPIRouteHandler {
     }
 
     /// The name of an uploaded file, kept for the history but never able to leave the temporary folder.
-    static func safeName(_ name: String) -> String {
+    nonisolated static func safeName(_ name: String) -> String {
         let last = (name as NSString).lastPathComponent
         let cleaned = String(last.unicodeScalars.filter { $0.value >= 32 && $0 != "/" && $0 != ":" }.map(Character.init))
             .trimmingCharacters(in: .whitespaces)
-        return cleaned.isEmpty || cleaned == "." || cleaned == ".." ? "audio.wav" : String(cleaned.prefix(120))
+        guard !cleaned.isEmpty, cleaned != ".", cleaned != ".." else { return "audio.wav" }
+        let limit = 120
+        guard cleaned.count > limit else { return cleaned }
+        // A long name is shortened in the stem: the extension decides which formats are accepted.
+        let ext = (cleaned as NSString).pathExtension
+        guard !ext.isEmpty, ext.count < 16 else { return String(cleaned.prefix(limit)) }
+        let stem = (cleaned as NSString).deletingPathExtension
+        return String(stem.prefix(limit - ext.count - 1)) + "." + ext
     }
 }

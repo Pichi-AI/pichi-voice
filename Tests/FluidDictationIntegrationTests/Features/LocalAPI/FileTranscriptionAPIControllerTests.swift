@@ -119,6 +119,13 @@ final class FileTranscriptionAPIControllerTests: XCTestCase {
             XCTAssertEqual(FileTranscriptionAPIController.safeName(bad), "audio.wav", "\(bad.debugDescription)")
         }
         XCTAssertLessThanOrEqual(FileTranscriptionAPIController.safeName(String(repeating: "n", count: 400) + ".wav").count, 120)
+        // A long name is shortened in the stem, so the format that decides what is accepted survives.
+        for ext in ["wav", "m4a", "mp4"] {
+            let shortened = FileTranscriptionAPIController.safeName(String(repeating: "a", count: 121) + "." + ext)
+            XCTAssertEqual((shortened as NSString).pathExtension, ext, shortened)
+            XCTAssertEqual(shortened.count, 120)
+        }
+        XCTAssertEqual(FileTranscriptionAPIController.safeName(String(repeating: "я", count: 300)).count, 120, "A name without an extension is cut as before")
     }
 
     func testAPathThatIsNotAReadableFileIsRefusedWithAReason() async throws {
