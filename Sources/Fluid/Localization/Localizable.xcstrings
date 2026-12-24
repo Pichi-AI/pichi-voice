@@ -90962,23 +90962,6 @@
           }
         }
       }
-    },
-    "Turn on": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Turn on"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Включить"
-          }
-        }
-      }
     }
   },
   "version": "1.0"
