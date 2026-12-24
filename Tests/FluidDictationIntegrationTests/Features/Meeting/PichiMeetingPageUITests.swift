@@ -483,8 +483,10 @@ final class PichiMeetingPageUITests: XCTestCase {
         await host.settle(timeout: 3) { host.correctionField == nil && host.transcript(showing: "Vera asked for the new plan.") != nil }
         XCTAssertEqual(host.transcript(showing: "Vera asked for the new plan.")?.searchedRanges, [], host.dump())
 
-        // Nobody has searched the next recording for these words.
-        XCTAssertTrue(host.keyEquivalent("n", keyCode: 45))
+        // Nobody has searched the next recording for these words. The correction is shown before it is saved, and a new
+        // recording waits for the save.
+        let isOffered = await host.settle(timeout: 3) { host.keyEquivalent("n", keyCode: 45) }
+        XCTAssertTrue(isOffered, host.dump())
         await host.settle(timeout: 2) { self.isShowingSetup(host) }
         fixture.processing.spoken = ["This is the budget."]
         let (_, stop) = try await self.recordAndStop(fixture, title: "Next call")
