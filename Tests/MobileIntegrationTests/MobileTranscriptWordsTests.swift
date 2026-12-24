@@ -548,7 +548,11 @@ final class MobileTranscriptWordsTests: XCTestCase {
     }
 
     /// The page lets go of the text as soon as the account begins to change, while the correction is still on its way.
-    func testAChangeOfTheAccountWaitsForTheCorrection() async throws {
+    func testAChangeOfTheAccountWaitsForTheCorrection() async throws { try await self.changeAccount(isTyped: false) }
+
+    func testAChangeOfTheAccountTakesTheWordBeingTyped() async throws { try await self.changeAccount(isTyped: true) }
+
+    private func changeAccount(isTyped: Bool) async throws {
         let previous = PrivateProfileStorage.current, wasAdmitted = PrivateProfileStorage.acceptsNewWork
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("MobileTranscriptWordsTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -568,7 +572,17 @@ final class MobileTranscriptWordsTests: XCTestCase {
         var words: MobileTranscriptWords? = MobileTranscriptWords(
             fixture.words.paragraphs, of: fixture.session, coordinator: fixture.coordinator, dictionary: fixture.dictionary, profiles: profiles
         ) { _ in }
-        try words?.correct("Пичи", at: fixture.place(of: "Пичи", in: 0), of: fixture.words.paragraphs[0].id, to: "Pichi")
+        let place = try fixture.place(of: "Пичи", in: 0), id = fixture.words.paragraphs[0].id
+        if isTyped {
+            // The text on the page keeps the words until the keyboard is gone.
+            let page = try XCTUnwrap(words)
+            page.endEditing = {
+                page.endEditing = nil
+                page.correct("Пичи", at: place, of: id, to: "Pichi")
+            }
+        } else {
+            words?.correct("Пичи", at: place, of: id, to: "Pichi")
+        }
         words = nil
 
         let identity = AccountIdentity(issuer: "https://synthetic.invalid", subject: UUID().uuidString, internalUserID: "synthetic")

@@ -48,7 +48,9 @@ import Foundation
     @Published private(set) var paragraphs: [Paragraph]
     @Published var notice: Notice?
     /// A word is being typed, so the next touch only ends that.
-    var isEditing = false
+    var isEditing: Bool { self.endEditing != nil }
+    /// Saves the word that is being typed. The text that holds it sets this for as long.
+    var endEditing: (() -> Void)?
 
     private(set) var session: MeetingSession
     private var saved: [Paragraph]
@@ -439,10 +441,14 @@ import Foundation
     }
 }
 
-/// A correction asked for just before the account changes is a word learned and a text saved. Both belong to the
-/// profile that is still open, so they are finished, or taken back together, before it closes.
+/// A correction made just before the account changes, even one still being typed, is a word learned and a text saved.
+/// Both belong to the profile that is still open, so they are finished, or taken back together, before it closes.
 extension MobileTranscriptWords: PrivateProfileTransitionSaving {
-    func saveBeforePrivateProfileTransition() async { await self.settle() }
+    func saveBeforePrivateProfileTransition() async {
+        self.endEditing?()
+        await self.settle()
+    }
+
     func prepareForPrivateProfileTransition() async throws { await self.settle() }
 }
 

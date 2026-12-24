@@ -247,6 +247,19 @@ final class MobileTranscriptTextTests: XCTestCase {
         let saved = try await fixture.savedTexts()
         XCTAssertEqual(saved, ["Откройте Pichi сегодня."])
     }
+
+    /// Another window may change the account while this one still shows the keyboard.
+    func testAChangeOfTheAccountSavesTheWordBeingTyped() async throws {
+        let fixture = try await MobileWordFixture("Откройте Пичи сегодня.", for: self), stage = try Stage(fixture)
+        defer { stage.close() }
+        try stage.view.rewrite(fixture.place(of: "Пичи", in: 0))
+        stage.view.textView.insertText("Pichi")
+        await fixture.words.saveBeforePrivateProfileTransition()
+        let saved = try await fixture.savedTexts()
+        XCTAssertEqual(saved, ["Откройте Pichi сегодня."])
+        XCTAssertNil(stage.view.editing)
+        XCTAssertFalse(fixture.words.isEditing)
+    }
 }
 
 /// The first paragraph of a recording in a window of its own.
