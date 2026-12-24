@@ -145,7 +145,8 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         var other = self.session([(self.first, 5, 15)])
         other.speakers[0].isLocalUser = false
         other.speakers[1].trackKind = .microphone
-        XCTAssertEqual(self.apply(to: &other, timeline, userNames: ["Имя Б"]), 0)
+        XCTAssertEqual(self.apply(to: &other, timeline, userNames: ["Имя Б"]), 1)
+        XCTAssertEqual(other.speakers[1].displayName, "Имя А")
         XCTAssertFalse(other.speakers.contains(where: \.isLocalUser), "Somebody else was marked while this voice spoke")
     }
 
