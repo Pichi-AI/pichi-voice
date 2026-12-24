@@ -131,6 +131,38 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         XCTAssertFalse(self.logs.joined().contains("Имя"))
     }
 
+    func testSavedNameOfTheUserMarksTheirVoiceAndIsNotGivenToOthers() {
+        var session = self.session([(self.first, 5, 15), (self.second, 16, 26)])
+        session.speakers[0].isLocalUser = false
+        session.speakers[1].trackKind = .microphone
+        var timeline = MeetingCallSpeakerTimeline(startedAt: 100, showsUser: false)
+        timeline.addTurn("Имя А", from: 105, to: 116)
+        timeline.addTurn("Имя Б", from: 116, to: 127)
+        XCTAssertEqual(self.apply(to: &session, timeline, userNames: ["имя  а"]), 1)
+        XCTAssertEqual(session.speakers.map(\.isLocalUser), [false, true, false])
+        XCTAssertEqual(session.speakers[2].displayName, "Имя Б")
+
+        var other = self.session([(self.first, 5, 15)])
+        other.speakers[0].isLocalUser = false
+        other.speakers[1].trackKind = .microphone
+        XCTAssertEqual(self.apply(to: &other, timeline, userNames: ["Имя Б"]), 0)
+        XCTAssertFalse(other.speakers.contains(where: \.isLocalUser), "Somebody else was marked while this voice spoke")
+    }
+
+    func testSavedNameTellsTheOtherPersonWhenBothTilesLookAlike() {
+        let tiles = [MeetingCallSpeakerTile(name: "Имя А"), MeetingCallSpeakerTile(name: "Имя Б")]
+        var timeline = MeetingCallSpeakerTimeline(startedAt: 100, showsUser: false)
+        for time in 101...130 { timeline.add(tiles, at: Double(time)) }
+        for (names, expected) in [(["Имя А"], "Имя Б"), (["Имя Я"], "Speaker 3"), ([], "Speaker 3"), (["Имя А", "Имя Б"], "Speaker 3")] {
+            var session = self.session([(self.first, 5, 15), (self.second, 16, 26)])
+            session.speakers[0].isLocalUser = false
+            session.speakers[1].trackKind = .microphone
+            _ = self.apply(to: &session, timeline, userNames: names)
+            XCTAssertEqual(session.speakers[2].displayName, expected, "\(names.count)")
+            XCTAssertEqual(session.speakers[1].isLocalUser, expected == "Имя Б", "\(names.count)")
+        }
+    }
+
     private func callOfTwo() -> MeetingCallSpeakerTimeline {
         var timeline = MeetingCallSpeakerTimeline(startedAt: 100, showsUser: false)
         let tiles = [MeetingCallSpeakerTile(name: "Имя Б", isOnlyOther: true), MeetingCallSpeakerTile(isOwn: true)]
@@ -138,10 +170,10 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         return timeline
     }
 
-    private func apply(to session: inout MeetingSession, _ timeline: MeetingCallSpeakerTimeline) -> Int {
+    private func apply(to session: inout MeetingSession, _ timeline: MeetingCallSpeakerTimeline, userNames: [String] = []) -> Int {
         let store = MeetingCallSpeakerTimelineStore()
         store.add(timeline)
-        return MeetingCallSpeakerNamer.applyTimeline(to: &session, timelines: store) { self.logs.append($0) }
+        return MeetingCallSpeakerNamer.applyTimeline(to: &session, timelines: store, userNames: userNames) { self.logs.append($0) }
     }
 
     func testVoiceSharedByPeopleIsSplitByTheirTiles() {

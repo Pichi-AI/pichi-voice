@@ -12,16 +12,19 @@ enum MeetingCallSpeakerNamer {
 
     static func applyNames(to session: inout MeetingSession, settings: SettingsStore) {
         MeetingZoomSpeakerNamer.applyNames(to: &session, settings: settings)
-        self.applyTimeline(to: &session)
+        self.applyTimeline(to: &session, userNames: settings.meetingZoomOwnNames)
     }
 
     @discardableResult
     static func applyTimeline(
         to session: inout MeetingSession,
         timelines: MeetingCallSpeakerTimelineStore = .shared,
+        userNames: [String] = [],
         logger: (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingCallSpeakerNamer") }
     ) -> Int {
-        guard let origin = self.origin(of: session), let timeline = timelines.timeline(from: origin, to: origin + session.duration) else { return 0 }
+        guard let origin = self.origin(of: session), let seen = timelines.timeline(from: origin, to: origin + session.duration) else { return 0 }
+        let userKeys = Set(userNames.map { SettingsStore.meetingZoomNameKey($0) })
+        let timeline = seen.recognizingUser { userKeys.contains(SettingsStore.meetingZoomNameKey($0)) }
         let heard = session.transcriptSegments.filter { !$0.isEcho }
         let segments = Dictionary(grouping: heard.filter { $0.speakerID != nil }, by: \.speakerID)
         let heardOn = self.voiceTracks(in: session)
@@ -102,7 +105,7 @@ enum MeetingCallSpeakerNamer {
         origin: TimeInterval,
         in session: MeetingSession
     ) -> (id: SessionSpeakerID, match: Match)? {
-        let alone = voices.filter { voice in voice.match.name.map { !remoteNames.contains($0) } ?? false }
+        let alone = voices.filter { voice in timeline.ownNames.isEmpty && (voice.match.name.map { !remoteNames.contains($0) } ?? false) }
         if let user = alone.max(by: { $0.match.best < $1.match.best }) { return user }
         guard voices.count == 1, voices[0].match.outcome == .notMarked,
               self.speaksInCallOfTwo(voices[0].id, origin: origin, timeline: timeline, tracks: tracks, in: session)

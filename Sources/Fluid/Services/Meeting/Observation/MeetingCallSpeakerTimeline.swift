@@ -8,6 +8,12 @@ nonisolated struct MeetingCallSpeakerTimeline: Equatable, Sendable {
         var end: TimeInterval
     }
 
+    struct Pair: Equatable, Sendable {
+        let names: Set<String>
+        let start: TimeInterval
+        let end: TimeInterval
+    }
+
     static let maximumTurns = 20_000
     static let maximumSampleGap = 2.0
 
@@ -15,6 +21,7 @@ nonisolated struct MeetingCallSpeakerTimeline: Equatable, Sendable {
     private(set) var endedAt: TimeInterval
     private(set) var turns: [Turn] = []
     private(set) var pairTurns: [Turn] = []
+    private(set) var undecidedPairs: [Pair] = []
     private(set) var ownNames: Set<String> = []
     private(set) var sharedNames: Set<String> = []
     private(set) var coversOnlyCallAudio = false
@@ -52,7 +59,21 @@ nonisolated struct MeetingCallSpeakerTimeline: Equatable, Sendable {
 
     func forCallAudio(without userName: String? = nil) -> Self {
         var result = self
-        result.turns = (self.turns.filter { $0.name != userName } + self.pairTurns).sorted { $0.start < $1.start }
+        let hidden = (self.showsUser ? [] : self.ownNames).union(userName.map { [$0] } ?? [])
+        result.turns = (self.turns.filter { !hidden.contains($0.name) } + self.pairTurns).sorted { $0.start < $1.start }
+        return result
+    }
+
+    func recognizingUser(_ isUser: (String) -> Bool) -> Self {
+        guard self.ownNames.isEmpty else { return self }
+        var result = self
+        let names = self.undecidedPairs.reduce(into: Set(self.turns.map(\.name))) { $0.formUnion($1.names) }
+        result.ownNames = names.filter(isUser)
+        for pair in self.undecidedPairs {
+            let others = pair.names.subtracting(result.ownNames)
+            guard others.count == 1, let other = others.first else { continue }
+            Self.extend(&result.pairTurns, with: Turn(name: other, start: pair.start, end: pair.end))
+        }
         return result
     }
 
@@ -66,6 +87,8 @@ nonisolated struct MeetingCallSpeakerTimeline: Equatable, Sendable {
         guard time - previous <= Self.maximumSampleGap else { return }
         if time > previous, let other = tiles.first(where: \.isOnlyOther)?.name {
             Self.extend(&self.pairTurns, with: Turn(name: other, start: previous, end: time))
+        } else if time > previous, !self.showsUser, tiles.count == 2, Set(names).count == 2, self.undecidedPairs.count < Self.maximumTurns {
+            self.undecidedPairs.append(Pair(names: Set(names), start: previous, end: time))
         }
         let speaking = tiles.filter(\.isSpeaking)
         guard speaking.count == 1, let name = speaking[0].name else { return }
@@ -79,6 +102,7 @@ nonisolated struct MeetingCallSpeakerTimeline: Equatable, Sendable {
         result.ownNames = self.ownNames.union(other.ownNames)
         result.sharedNames = self.sharedNames.union(other.sharedNames)
         result.pairTurns = (self.pairTurns + other.pairTurns).sorted { $0.start < $1.start }
+        result.undecidedPairs = self.undecidedPairs + other.undecidedPairs
         result.showsUser = self.showsUser && other.showsUser
         result.coversOnlyCallAudio = self.coversOnlyCallAudio || other.coversOnlyCallAudio
         return result
