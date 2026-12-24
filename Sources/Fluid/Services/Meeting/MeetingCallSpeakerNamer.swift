@@ -94,6 +94,13 @@ enum MeetingCallSpeakerNamer {
             named += result.people
             details.append("call_split v\(voice.number) people=\(result.people) moved=\(result.moved) kept=\(result.kept)")
         }
+        if !timeline.ownNames.isEmpty || !timeline.pairTurns.isEmpty || timeline.coversOnlyCallAudio,
+           let user = session.speakers.firstIndex(where: { $0.isLocalUser && $0.mergedIntoSpeakerID == nil }) {
+            let source = timeline.pairTurns.isEmpty ? timeline : timeline.forCallAudio()
+            let result = self.split(user, by: source, origin: origin, onlyCallAudio: true, in: &session)
+            named += result.people
+            if result.moved > 0 { details.insert("call_split you people=\(result.people) moved=\(result.moved) kept=\(result.kept)", at: 0) }
+        }
         logger("call_names voices=\(voices.count) named=\(named) turns=\(timeline.turns.count) own=\(!timeline.ownNames.isEmpty) you=\(marksUser) "
             + "speakers=\(session.speakers.count) segments=\(heard.count) unassigned=\(heard.filter { $0.speakerID == nil }.count)"
             + (isNameRejected ? " saved_name_rejected=true" : ""))
@@ -277,12 +284,14 @@ enum MeetingCallSpeakerNamer {
 
     private static func speaker(
         of part: (start: TimeInterval, end: TimeInterval),
-        in timeline: MeetingCallSpeakerTimeline
+        in timeline: MeetingCallSpeakerTimeline,
+        allowsDelay: Bool
     ) -> String? {
         let totals = self.overlaps(part, in: timeline)
         if let best = totals.max(by: { $0.value < $1.value }), best.value > 0 {
             return best.value >= self.minimumShare * totals.values.reduce(0, +) ? best.key : nil
         }
+        guard allowsDelay else { return nil }
         // The call page marks a person a moment after they start talking.
         let next = self.firstTurn(endingAfter: part.end, in: timeline)
         guard next < timeline.turns.count, timeline.turns[next].start - part.end <= self.markerDelay else { return nil }
@@ -293,12 +302,15 @@ enum MeetingCallSpeakerNamer {
         _ index: Int,
         by timeline: MeetingCallSpeakerTimeline,
         origin: TimeInterval,
+        onlyCallAudio: Bool = false,
         in session: inout MeetingSession
     ) -> (people: Int, moved: Int, kept: Int) {
         let voice = session.speakers[index]
+        let callTracks = Set(session.audioTracks.filter { $0.kind == .applicationAudio }.map(\.id))
         let words = session.transcriptSegments.indices.filter {
             let segment = session.transcriptSegments[$0]
             return segment.speakerID == voice.id && !segment.isEcho && segment.isUserSpeakerAssigned != true
+                && (!onlyCallAudio || callTracks.contains(segment.sourceTrackID))
         }.sorted { session.transcriptSegments[$0].start.seconds < session.transcriptSegments[$1].start.seconds }
         let times = words.map { word in
             let segment = session.transcriptSegments[word]
@@ -315,9 +327,9 @@ enum MeetingCallSpeakerNamer {
         var names = [String?](repeating: nil, count: words.count)
         for phrase in phrases {
             let whole = (start: times[phrase.lowerBound].start, end: times[phrase.upperBound - 1].end)
-            let common = self.speaker(of: whole, in: timeline)
+            let common = self.speaker(of: whole, in: timeline, allowsDelay: !onlyCallAudio)
             for position in phrase {
-                names[position] = common ?? self.speaker(of: times[position], in: timeline)
+                names[position] = common ?? self.speaker(of: times[position], in: timeline, allowsDelay: !onlyCallAudio)
             }
         }
         var totals: [String: TimeInterval] = [:]
@@ -341,7 +353,7 @@ enum MeetingCallSpeakerNamer {
                         id: id,
                         displayName: name,
                         diarizationClusterID: nil,
-                        trackKind: voice.trackKind,
+                        trackKind: onlyCallAudio ? .applicationAudio : voice.trackKind,
                         isLocalUser: false,
                         identityCandidates: []
                     ))

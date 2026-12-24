@@ -217,6 +217,34 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         XCTAssertFalse(self.logs.contains { $0.contains("Имя") })
     }
 
+    func testWordsFromTheCallUnderAnotherTileAreNotTheUsers() {
+        var session = self.session(self.words(self.owner, 5..<10) + self.words(self.owner, 11..<16) + self.words(self.owner, 17..<21))
+        self.placeOnTracks(&session) { (5..<10).contains($0) ? .microphone : .applicationAudio }
+        let turns = [("Имя А", 5.0, 10.0), ("Имя Б", 11.0, 16.0), ("Имя В", 17.0, 21.0)]
+        XCTAssertEqual(self.apply(to: &session, turns, own: "Имя А"), 2)
+        XCTAssertEqual(
+            self.spokenNames(session),
+            Array(repeating: "Speaker 1", count: 5) + Array(repeating: "Имя Б", count: 5) + Array(repeating: "Имя В", count: 4)
+        )
+        XCTAssertEqual(session.speakers.filter(\.isLocalUser).map(\.id), [self.owner])
+        XCTAssertEqual(session.speakers.suffix(2).map(\.trackKind), [.applicationAudio, .applicationAudio])
+        XCTAssertEqual(self.logs.last, "call_split you people=2 moved=9 kept=0")
+    }
+
+    func testUserKeepsTheirWordsFromTheMicrophoneAndUnderTheirOwnTile() {
+        let cases: [(String, MeetingAudioTrackKind, String, String?)] = [
+            ("microphone under another tile", .microphone, "Имя Б", "Имя А"),
+            ("call audio under their own tile", .applicationAudio, "Имя А", "Имя А"),
+            ("nobody knows which tile is theirs", .applicationAudio, "Имя Б", nil),
+        ]
+        for (label, kind, name, own) in cases {
+            var session = self.session(self.words(self.owner, 5..<15))
+            self.placeOnTracks(&session) { _ in kind }
+            XCTAssertEqual(self.apply(to: &session, [(name, 5, 15)], own: own), 0, label)
+            XCTAssertEqual(self.spokenNames(session), Array(repeating: "Speaker 1", count: 10), label)
+        }
+    }
+
     func testMostlyOnePersonsVoiceStillGivesTheOtherPersonTheirWords() {
         var session = self.session(self.words(self.first, 5..<17) + self.words(self.first, 18..<22))
         XCTAssertEqual(self.apply(to: &session, [("Имя Б", 5, 17), ("Имя В", 18, 22)], own: "Имя А"), 2)
@@ -274,6 +302,17 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
 
     private func words(_ speaker: UUID, _ seconds: Range<Int64>) -> [(UUID, Int64, Int64)] {
         seconds.map { (speaker, $0, $0 + 1) }
+    }
+
+    private func placeOnTracks(_ session: inout MeetingSession, _ kind: (Int) -> MeetingAudioTrackKind) {
+        let microphone = PichiMeetingUICoordinators.microphoneTrack()
+        var application = PichiMeetingUICoordinators.microphoneTrack()
+        application.kind = .applicationAudio
+        session.audioTracks = [microphone, application]
+        for index in session.transcriptSegments.indices {
+            let second = Int(session.transcriptSegments[index].start.seconds)
+            session.transcriptSegments[index].sourceTrackID = kind(second) == .microphone ? microphone.id : application.id
+        }
     }
 
     private func spokenNames(_ session: MeetingSession) -> [String?] {
