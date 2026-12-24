@@ -57,16 +57,17 @@ final class WordDictionaryNamesTests: XCTestCase {
         ] { XCTAssertEqual(corrector.corrected(text), right) }
     }
 
-    /// Chrome, Python, Opus, Sonnet and Safari are heard as ordinary Russian words, which stay unless the word before tells.
+    /// Some programs are heard as ordinary Russian words, which stay unless the word before tells.
     func testMetalSnakeAndPoemAreNoPrograms() throws {
         let corrector = try Self.dictionary.get()
         for text in [
             "В сплав добавили хром", "Прочитал сонет Шекспира", "Написал новый опус", "В зоопарке живёт питон",
-            "Поехали на сафари", "Были в сафари-парке",
+            "Поехали на сафари", "Были в сафари-парке", "Поставь тильду перед именем файла", "Освоил новую асану",
         ] { XCTAssertEqual(corrector.corrected(text), text) }
         for (text, right) in [
             "открой в хроме и в сафари": "открой в Chrome и в Safari", "настройки хрома": "настройки Chrome", "гугл хром": "Google Chrome",
             "скрипт на питоне": "скрипт на Python", "запусти на опусе": "запусти на Opus", "клод опус или клод сонет": "Claude Opus или Claude Sonnet",
+            "сайт на тильде": "сайт на Tilda", "задача в асане": "задача в Asana", "запусти в докере": "запусти в Docker",
         ] { XCTAssertEqual(corrector.corrected(text), right) }
     }
 

@@ -212,7 +212,8 @@ A new row follows these rules:
 - A variant is always replaced. An ordinary word, a town or a person's name is no variant, unless it follows a telling
   word in parentheses: `(в) телеге` is Telegram and `на телеге` a cart, `(в) хроме` is Chrome and `добавили хром` a metal.
   The exceptions are a few words that people who turn the dictionary on hardly use in their first meaning, such as `докер`,
-  `андроид` and `озон`. A distortion that recognition writes is one only when it is no word of its own.
+  `андроид` and `озон`: they are said without a telling word so often that asking for one would lose most of them.
+  A distortion that recognition writes is one only when it is no word of its own.
 - Nothing is added that was not said: `тимс` is Teams, and Microsoft Teams is a row of its own.
 - Letters read one by one, such as `эс эм эм`, are not listed. Recognition writes them as letters.
 - A right word that a new row would change gets a row without variants.
