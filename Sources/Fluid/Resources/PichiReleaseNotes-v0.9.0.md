@@ -14,6 +14,7 @@ A calmer, more compact window, sound from any word of a recording, and AI agents
 - **Your corrections are remembered.** Correct a word in dictated text, and Pichi Voice saves it to your dictionary. Where the program allows it, the same word is corrected in the rest of the text.
 - **Search leads to the word.** Open what you found, and the text opens where the words were said, with the words marked.
 - **Summaries work in the background.** Dictate, read other meetings and change pages while a meeting summary is being written.
+- **Rate a recording.** When the transcript of a meeting is ready, Pichi Voice asks how the recording turned out. Only pressing Send sends your answer: the rating, your comment if you wrote one, the call service, the app version and the platform. It goes anonymously, without the recording or the transcript.
 - **Your year out loud.** From December 15 to January 14, Stats shows your year in dictations, once there are enough of them.
 - Some bugs were fixed.
 
@@ -39,6 +40,7 @@ The app is signed with Developer ID and notarized by Apple. Corresponding source
 - **Исправления запоминаются.** Исправьте слово в продиктованном тексте, и Pichi Voice сохранит его в словарь. Если программа позволяет, такие же слова в этом тексте тоже исправятся.
 - **Поиск ведёт к слову.** Откройте найденное, и текст откроется там, где эти слова прозвучали, а сами слова будут отмечены.
 - **Итоги готовятся в фоне.** Диктуйте, читайте другие встречи и открывайте любые страницы, пока готовятся итоги встречи.
+- **Оценка записи.** Когда расшифровка встречи готова, Pichi Voice спрашивает, как получилась запись. Ответ уходит, только если нажать «Отправить»: оценка, ваш комментарий, если вы его написали, сервис звонка, версия приложения и платформа. Он анонимный, без записи и расшифровки.
 - **Ваш год вслух.** С 15 декабря по 14 января в «Статистике» есть итоги года по вашим диктовкам, если их набралось достаточно.
 - Исправлены некоторые ошибки.
 
@@ -50,6 +52,6 @@ The app is signed with Developer ID and notarized by Apple. Corresponding source
 
 ---
 
-**Changes / Изменения:** #289, #290, #292, #294
+**Changes / Изменения:** #281, #286, #289, #290, #292, #294
 
 **Source / Исходный код:** [v0.9.0](https://github.com/Pichi-AI/pichi-voice/tree/v0.9.0)
