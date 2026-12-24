@@ -53,6 +53,34 @@ nonisolated struct SpeakerTranscriptGap: Codable, Equatable {
 }
 
 /// Result of a transcription operation
+/// Who started a file transcription that was not made on the Files page. The history shows it,
+/// so the user can tell which files an agent or a script had transcribed.
+nonisolated enum FileTranscriptionOrigin: String, Codable, CaseIterable, Sendable {
+    /// An AI agent, through its plugin for Pichi Voice.
+    case agent
+    /// The `pv` command or another script on this Mac.
+    case cli
+    /// Any other program that uses the local API.
+    case api
+
+    /// The label the history shows, and the words a person would use for it.
+    var title: String {
+        switch self {
+        case .agent: AppLocalization.text("AI agent")
+        case .cli: AppLocalization.text("Command line")
+        case .api: AppLocalization.text("Local API")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .agent: "sparkles"
+        case .cli: "terminal"
+        case .api: "arrow.left.arrow.right"
+        }
+    }
+}
+
 nonisolated struct TranscriptionResult: Identifiable, Codable {
     let id: UUID
     let text: String
@@ -71,6 +99,8 @@ nonisolated struct TranscriptionResult: Identifiable, Codable {
     var sourceBookmark: Data?
     /// Pichi: `TranscriptWordTimes` of the text, or of each speaker's part in turn. Not exported.
     var wordTimes: [String] = []
+    /// Pichi: who asked for the transcription when it was not made on the Files page. Not exported.
+    var origin: FileTranscriptionOrigin?
 
     init(
         id: UUID = UUID(),
@@ -82,8 +112,10 @@ nonisolated struct TranscriptionResult: Identifiable, Codable {
         timestamp: Date = Date(),
         speakerSegments: [SpeakerTranscriptSegment] = [],
         speakerLabelingNotice: String? = nil,
-        speakerLabelingGaps: [SpeakerTranscriptGap] = []
+        speakerLabelingGaps: [SpeakerTranscriptGap] = [],
+        origin: FileTranscriptionOrigin? = nil
     ) {
+        self.origin = origin
         self.id = id
         self.text = text
         self.confidence = confidence

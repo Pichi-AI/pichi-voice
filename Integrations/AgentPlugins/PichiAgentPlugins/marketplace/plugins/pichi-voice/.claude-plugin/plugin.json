@@ -1,7 +1,7 @@
 {
   "name": "pichi-voice",
-  "version": "1.0.0",
-  "description": "Read the meetings, file transcripts and dictations that Pichi Voice keeps on this Mac.",
+  "version": "1.1.0",
+  "description": "Read the meetings, file transcripts and dictations that Pichi Voice keeps on this Mac, and turn audio and video files into text.",
   "author": {
     "name": "Pichi AI",
     "url": "https://pichi.ai"
@@ -12,6 +12,10 @@
     "meetings",
     "transcripts",
     "dictation",
+    "transcription",
+    "audio",
+    "video",
+    "voice messages",
     "local",
     "macos"
   ],

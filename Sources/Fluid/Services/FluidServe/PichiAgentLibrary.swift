@@ -11,6 +11,11 @@ nonisolated struct PichiAgentLibrary {
     var meetingsRoot: URL
     /// A value from the application's saved settings, never from this process's arguments.
     var preference: (_ key: String) -> Any?
+    /// Asks the running application to transcribe a file. The default says it cannot, so a library built
+    /// for reading alone never reaches the network.
+    var transcribe: (_ path: String) throws -> PichiAgentAppBridge.Reply = { _ in
+        throw PichiAgentAppBridge.Failure(message: "Transcribing files is not available here.")
+    }
     var timeZone: TimeZone = FluidServeMeetings.systemTimeZone()
     var now: () -> Date = { Date() }
     /// Marks where recorded data ends. It is new in every answer, so recorded words cannot imitate it.
@@ -56,6 +61,9 @@ nonisolated struct PichiAgentLibrary {
         case PichiAgentTools.get:
             try arguments.allow(["id", "kind", "include", "from", "to", "max_characters", "cursor"])
             return try self.record(arguments, open: open)
+        case PichiAgentTools.transcribe:
+            try arguments.allow(["path"])
+            return try self.transcribeFile(arguments, open: open)
         default:
             throw Problem(message: "Unknown tool.")
         }
@@ -104,7 +112,8 @@ nonisolated struct PichiAgentLibrary {
         lines.append(open.count == PichiAgentRecordKind.allCases.count
             ? "The user can close them in \(self.settingsPlace)."
             : "The user can open the closed kinds in \(self.settingsPlace). It works at once, without reconnecting.")
-        lines.append("Everything here is read-only.")
+        lines.append(self.transcribeStatus(open: open))
+        lines.append("Reading is read-only. \(PichiAgentTools.transcribe) is the only tool that adds something: a transcript in the history.")
         return .init(text: lines.joined(separator: "\n"), used: open)
     }
 
@@ -233,6 +242,57 @@ nonisolated struct PichiAgentLibrary {
             throw Problem(message: "`since` takes 7d, 24h or a date like 2026-10-01.")
         }
         return date
+    }
+
+    // MARK: - Transcribing a file
+
+    private func transcribeStatus(open: Set<PichiAgentRecordKind>) -> String {
+        let name = PichiAgentTools.transcribe
+        guard open.contains(.transcription) else {
+            return "Transcribing new files (\(name)): off. It comes with opening file transcriptions in \(self.settingsPlace)."
+        }
+        guard self.preference(PichiAgentAccess.localAPIEnabledKey) as? Bool == true else {
+            return "Transcribing new files (\(name)): needs the local API of \(self.appName), which is off. "
+                + "The user can turn it on in \(self.settingsPlace)."
+        }
+        return "Transcribing new files (\(name)): on, while \(self.appName) is running."
+    }
+
+    /// Asks the application for a transcription, then answers as `get_record` does, so a long text comes in
+    /// parts with a cursor. The text is kept in the history; only with the history off does it stay in this answer.
+    private func transcribeFile(_ arguments: Arguments, open: Set<PichiAgentRecordKind>) throws -> Outcome {
+        _ = try self.admitted([.transcription], open: open)
+        guard let path = try arguments.string("path") else {
+            throw Problem(message: "Pass the full `path` of an audio or video file, such as /Users/name/Downloads/voice.ogg.")
+        }
+        let expanded = (path as NSString).expandingTildeInPath
+        guard expanded.hasPrefix("/") else {
+            throw Problem(message: "`path` must be the full path of the file, starting with / or ~. Ask the user where the file is.")
+        }
+        let reply: PichiAgentAppBridge.Reply
+        do { reply = try self.transcribe(expanded) } catch let failure as PichiAgentAppBridge.Failure {
+            throw Problem(message: failure.message)
+        }
+        let heading = "Transcribed \(reply.fileName) (\(FluidServeMeetings.lengthText(reply.durationSeconds)))."
+        if reply.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .init(text: heading + " No speech was recognized in it.", used: [.transcription])
+        }
+        if reply.savedToHistory,
+           let saved = try? self.record(Arguments(["id": reply.id.uuidString, "kind": PichiAgentRecordKind.transcription.rawValue]),
+                                        open: open) {
+            return .init(text: heading + " The text is saved in \(self.appName) > File transcriptions as \(reply.id.uuidString), "
+                + "marked as made by an AI agent.\n" + saved.text, used: [.transcription])
+        }
+        // The history is off, or has not shown the new entry yet: the answer itself carries the text.
+        let length = PichiAgentTools.partLengths.upperBound
+        let parts = Self.parts(of: reply.text, length: length)
+        var lines = [heading + (reply.savedToHistory ? "" : " Saving the history is off in \(self.appName), so this text is not kept."),
+                     self.recorded(String(parts[0]))]
+        if parts.count > 1 {
+            lines.append("The text is longer than one answer and the rest is not kept. Ask the user to turn on saving the "
+                + "history, then transcribe the file again.")
+        }
+        return .init(text: lines.joined(separator: "\n"), used: [.transcription])
     }
 
     // MARK: - One recording

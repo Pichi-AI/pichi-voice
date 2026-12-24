@@ -160,15 +160,13 @@ struct FluidServeGroundedSummaryTests {
         defaults.set(true, forKey: key); CFPreferencesAppSynchronize(suiteName as CFString)
         let on = try run(["status", "--json"])
         check(on.0 == 0 && on.1.contains("\"meetings\" : 1"), "Isolated helper reads only its synthetic namespace")
-        let printed = try run(["skill"])
-        check(printed.0 == 0 && printed.1.contains(FluidServeSkill.marker(ownerBundleIdentifier: suiteName)), "CLI skill records its trusted bundle ownership")
-        check(!FluidServeSkill.isOurs(printed.1, ownerBundleIdentifier: "com.FluidApp.app"), "A foreign distribution never owns the skill")
-        check(printed.1.contains("Synthetic voice app"), "CLI uses enclosing display name")
-        // The former command name, linked beside the command the way the app bundle links it.
+        let removedSubcommand = try run(["skill"])
+        check(removedSubcommand.0 != 0 && !removedSubcommand.1.contains(FluidServeSkill.marker(ownerBundleIdentifier: suiteName)), "The helper no longer prints a skill: the plugin replaced it")
+        // The former command name, linked beside the command the way the app bundle links it, so skills installed earlier keep working.
         let formerName = tool.deletingLastPathComponent().appendingPathComponent("fv-serve")
         try manager.createSymbolicLink(atPath: formerName.path, withDestinationPath: FluidServeMeetings.toolName)
-        let viaFormerName = try run(["skill"], executable: formerName)
-        check(viaFormerName.0 == 0 && viaFormerName.1 == printed.1, "The former command name runs the same program and prints the new path")
+        let viaFormerName = try run(["status", "--json"], executable: formerName)
+        check(viaFormerName.0 == 0 && viaFormerName.1 == on.1, "The former command name runs the same program")
         let actual = try run(["meet", "summary", "latest"])
         check(actual.0 == 0 && actual.1.contains("Grounded fixture summary"), "Real helper serves actual grounded artifact")
         for option in ["--from", "--to"] {

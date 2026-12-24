@@ -31,6 +31,19 @@ struct AgentAccessSettings: View {
                     }
                 }
                 .disabled(self.isPrivateProfile)
+                if self.needsLocalAPI {
+                    Divider()
+                    FluidManagementRow(
+                        title: "Turn on the local API",
+                        detail: "Agents ask this app to transcribe a file through the local API on this Mac. It is off now."
+                    ) {
+                        Button("Turn on") {
+                            self.settings.localAPIEnabled = true
+                            LocalAPIServer.shared.start()
+                        }
+                        .accessibilityIdentifier("agent-access-local-api")
+                    }
+                }
                 Label(AppLocalization.text(self.notice), systemImage: "lock.fill")
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)
@@ -40,10 +53,15 @@ struct AgentAccessSettings: View {
         }
     }
 
+    /// File transcriptions are open to agents, so they may ask for a new file, which goes through the local API.
+    private var needsLocalAPI: Bool {
+        !self.isPrivateProfile && self.settings.isOpenToAgents(.transcription) && !self.settings.localAPIEnabled
+    }
+
     private var notice: String {
         if self.isPrivateProfile { return "Recordings of an account profile are never open to agents." }
         return PichiAgentRecordKind.allCases.contains(where: self.settings.isOpenToAgents)
-            ? "Agents can only read. What an agent reads is sent to its developer."
+            ? "Agents read only what you open. With file transcriptions open they can also ask this app to transcribe a file. What an agent reads is sent to its developer."
             : "Nothing is open yet: agents you connect can read only what you turn on here. What an agent reads is sent to its developer."
     }
 
@@ -57,7 +75,7 @@ struct AgentAccessSettings: View {
     static func text(for kind: PichiAgentRecordKind) -> (title: String, detail: String) {
         switch kind {
         case .meeting: ("Meetings", "Transcript, speakers, notes and summaries")
-        case .transcription: ("File transcriptions", "Text of the audio and video you transcribed")
+        case .transcription: ("File transcriptions", "Text of the audio and video you transcribed. Agents can also have a new file transcribed here")
         case .dictation: ("Dictations", "Final text, date and the app you dictated in")
         }
     }

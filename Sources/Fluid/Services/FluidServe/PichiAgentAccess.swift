@@ -8,6 +8,9 @@ import Foundation
 nonisolated enum PichiAgentAccess {
     static let transcriptionsKey = "PichiAgentTranscriptionAccessEnabled"
     static let dictationsKey = "PichiAgentDictationAccessEnabled"
+    /// The application's own local API switch and port. The helper reads them to know where to ask for a transcription.
+    static let localAPIEnabledKey = "LocalAPIEnabled"
+    static let localAPIPortKey = "LocalAPIPort"
 
     static func key(for kind: PichiAgentRecordKind) -> String {
         switch kind {

@@ -1,6 +1,8 @@
 import Darwin
 import Foundation
 
+/// Retiring the `pichimeet` skill that earlier builds wrote must touch only a file the app wrote itself,
+/// and must never follow a link, wait on a pipe or overwrite what somebody else put there.
 @main
 struct FluidServeSkillContainmentTests {
     static func main() throws {
@@ -11,7 +13,6 @@ struct FluidServeSkillContainmentTests {
         try manager.createDirectory(at: base, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: base) }
         let agent = FluidServeSkillInstaller.Agent.codex
-        let tool = "/synthetic/fixture/pichivoice"
         var checks = 0
         func check(_ value: Bool, _ reason: String) { precondition(value, reason); checks += 1 }
         func home(_ name: String) throws -> URL {
@@ -19,68 +20,41 @@ struct FluidServeSkillContainmentTests {
             try manager.createDirectory(at: url, withIntermediateDirectories: true)
             return url
         }
-        func refuses(_ home: URL) {
-            check(FluidServeSkillInstaller.status(for: agent, toolPath: tool, home: home) == .foreign, "Unsafe target must be foreign")
-            do { try FluidServeSkillInstaller.install(for: agent, toolPath: tool, home: home); preconditionFailure("Install overwrote an unsafe target") } catch { checks += 1 }
-            do { try FluidServeSkillInstaller.remove(for: agent, home: home); preconditionFailure("Remove changed an unsafe target") } catch { checks += 1 }
-            check(FluidServeSkillInstaller.migrateLegacySkills(toolPath: tool, home: home).isEmpty, "Migration never rewrites an unsafe target")
+        func ownedDocument(_ body: String) -> Data {
+            Data("---\nname: pichimeet\n---\n\(FluidServeSkillInstaller.marker)\n\n\(body)\n".utf8)
         }
+        func write(_ data: Data, name: String, in home: URL) throws -> URL {
+            let file = FluidServeSkillInstaller.skillFile(for: agent, home: home, name: name)
+            try manager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: file)
+            return file
+        }
+        func refuses(_ home: URL) {
+            do { try FluidServeSkillInstaller.remove(for: agent, home: home); preconditionFailure("Remove changed an unsafe target") } catch { checks += 1 }
+        }
+
+        // A skill the app wrote is taken away, and its bytes stay recoverable beside it.
         let valid = try home("valid")
-        try manager.createDirectory(at: valid.appendingPathComponent(".codex"), withIntermediateDirectories: true)
-        try FluidServeSkillInstaller.install(for: agent, toolPath: tool, home: valid)
-        let validFile = FluidServeSkillInstaller.skillFile(for: agent, home: valid)
-        check(FluidServeSkillInstaller.status(for: agent, toolPath: tool, home: valid) == .installed, "Valid installation remains available")
-        let first = try Data(contentsOf: validFile)
-        try FluidServeSkillInstaller.install(for: agent, toolPath: tool + "-moved", home: valid)
-        check(FluidServeSkillInstaller.status(for: agent, toolPath: tool + "-moved", home: valid) == .installed, "Owned update remains available")
-        check(try Data(contentsOf: validFile) != first, "Update writes the new canonical instruction document")
+        let owned = ownedDocument("Current text.")
+        let validFile = try write(owned, name: FluidServeSkillInstaller.skillName, in: valid)
         try FluidServeSkillInstaller.remove(for: agent, home: valid)
         check(!manager.fileExists(atPath: validFile.path), "Removal revokes the discoverable skill")
         let recoveries = try manager.contentsOfDirectory(at: validFile.deletingLastPathComponent(), includingPropertiesForKeys: nil)
-        check(recoveries.count == 2, "Update and removal retain recoverable entries")
-        let recoveryBytes = try recoveries.map { try Data(contentsOf: $0) }
-        check(recoveryBytes.contains(first), "Old document bytes are recoverable after update")
-        check(recoveryBytes.contains(Data(FluidServeSkillInstaller.skillDocument(toolPath: tool + "-moved").utf8)), "Removed document bytes are recoverable")
-        check(FluidServeSkillInstaller.status(for: agent, toolPath: tool, home: valid) == .notInstalled, "Recovery entries do not keep the skill installed")
+        check(recoveries.count == 1, "Removal retains one recoverable entry")
+        check(try Data(contentsOf: recoveries[0]) == owned, "Removed document bytes are recoverable")
         try FluidServeSkillInstaller.remove(for: agent, home: valid)
         checks += 1
 
-        // A skill this app wrote for the command's former name is rewritten through the same
-        // contained update, so the earlier document stays recoverable.
-        let legacy = try home("legacy")
-        try manager.createDirectory(at: legacy.appendingPathComponent(".codex"), withIntermediateDirectories: true)
-        let legacyTool = URL(fileURLWithPath: tool).deletingLastPathComponent()
-            .appendingPathComponent(FluidServeSkillInstaller.legacyToolName).path
-        try FluidServeSkillInstaller.install(for: agent, toolPath: legacyTool, home: legacy)
-        let legacyFile = FluidServeSkillInstaller.skillFile(for: agent, home: legacy)
-        let legacyBytes = try Data(contentsOf: legacyFile)
-        check(FluidServeSkillInstaller.migrateLegacySkills(toolPath: tool, home: legacy) == [agent], "A skill for the former name is migrated")
-        check(FluidServeSkillInstaller.status(for: agent, toolPath: tool, home: legacy) == .installed, "The migrated skill calls the current command")
-        let legacyEntries = try manager.contentsOfDirectory(at: legacyFile.deletingLastPathComponent(), includingPropertiesForKeys: nil)
-        check(try legacyEntries.map { try Data(contentsOf: $0) }.contains(legacyBytes), "The former document stays recoverable")
-        check(FluidServeSkillInstaller.migrateLegacySkills(toolPath: tool, home: legacy).isEmpty, "A migrated skill is not rewritten again")
-
-        // Ordinary entry-count limit bounds retained storage without deleting it.
-        let bounded = try home("bounded")
-        let boundedFile = FluidServeSkillInstaller.skillFile(for: agent, home: bounded)
-        try manager.createDirectory(at: boundedFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-        for index in 0..<(FluidServeSkillInstaller.maximumSkillEntries - 1) {
-            try Data("retained".utf8).write(to: boundedFile.deletingLastPathComponent().appendingPathComponent(".fluidserve-recovery-\(index)"))
-        }
-        try FluidServeSkillInstaller.install(for: agent, toolPath: tool, home: bounded)
-        let boundedBefore = try Data(contentsOf: boundedFile)
-        do { try FluidServeSkillInstaller.install(for: agent, toolPath: tool + "-new", home: bounded); preconditionFailure("Recovery limit was ignored") }
-        catch FluidServeSkillInstaller.InstallError.recoveryLimit { checks += 1 }
-        check(try Data(contentsOf: boundedFile) == boundedBefore, "Over-limit update keeps the active skill")
-        check(try manager.contentsOfDirectory(atPath: boundedFile.deletingLastPathComponent().path).count == FluidServeSkillInstaller.maximumSkillEntries, "No extra recovery is created beyond the entry budget")
-        try FluidServeSkillInstaller.remove(for: agent, home: bounded)
-        check(!manager.fileExists(atPath: boundedFile.path), "Removal remains available at the recovery limit")
-        check(try manager.contentsOfDirectory(atPath: boundedFile.deletingLastPathComponent().path).count == FluidServeSkillInstaller.maximumSkillEntries, "Removal retains all bounded entries")
+        // The copy an earlier build left under the old name goes with it.
+        let renamed = try home("renamed")
+        let oldFile = try write(ownedDocument("Old text."), name: FluidServeSkill.legacyName, in: renamed)
+        try FluidServeSkillInstaller.remove(for: agent, home: renamed)
+        check(!manager.fileExists(atPath: oldFile.path), "The skill under the old name is retired")
 
         let foreign = base.appendingPathComponent("foreign")
         try manager.createDirectory(at: foreign, withIntermediateDirectories: true)
         let foreignFile = foreign.appendingPathComponent("SKILL.md")
-        let foreignBytes = Data(FluidServeSkillInstaller.skillDocument(toolPath: "/foreign/pichivoice").utf8)
+        let foreignBytes = ownedDocument("Foreign text.")
         try foreignBytes.write(to: foreignFile)
         for (name, destination) in [("dangling-leaf", foreign.appendingPathComponent("missing.md")), ("symlink-leaf", foreignFile)] {
             let root = try home(name)

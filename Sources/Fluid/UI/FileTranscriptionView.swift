@@ -744,6 +744,9 @@ struct FileTranscriptionView: View {
                     .accessibilityLabel("Speaker labels")
                     .help("Speaker labels")
             }
+            if let origin = entry.requestedBy {
+                Label(AppLocalization.format("Transcribed by: %@", origin.title), systemImage: origin.symbol)
+            }
             if entry.isSessionOnly {
                 Label("Not saved: gone after you quit", systemImage: "clock.badge.xmark")
             }
