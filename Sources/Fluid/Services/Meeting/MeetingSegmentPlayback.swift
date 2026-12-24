@@ -257,7 +257,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                 self.pauseObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
                     Task { @MainActor [weak self] in
                         guard let self, self.requestID == requestID, self.progress.isPlaying, !self.isSeeking,
-                              self.player?.timeControlStatus == .paused else { return }
+                              let player = self.player, Self.isPaused(player.timeControlStatus, rate: player.rate) else { return }
                         self.progress.isPlaying = false
                         self.audioSession.deactivate()
                     }
@@ -286,6 +286,11 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                 player.play()
             }
         }
+    }
+
+    /// Right after `play()` the player can still name its old status for a moment. Its rate is never late.
+    nonisolated static func isPaused(_ status: AVPlayer.TimeControlStatus, rate: Float) -> Bool {
+        status == .paused && rate == 0
     }
 
     private func activateAudioSession() -> Bool {

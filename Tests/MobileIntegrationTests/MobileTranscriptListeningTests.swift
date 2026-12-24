@@ -212,11 +212,14 @@ final class MobileTranscriptListeningTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(page.scroll.contentOffset.y, 1500)
 
+        // Paused, so a slow machine does not reach the next paragraph before the page has come to rest.
+        if page.playback.progress.isPlaying { page.playback.togglePause() }
         page.playback.seek(to: 4.4)
         try await page.wait("the page to come back") { page.scroll.bounds.contains(page.views[0].frame) }
         // It still moves for a moment after that.
         try await page.wait("the top of the page") { page.scroll.contentOffset.y == 0 }
         page.following.isHeld = true
+        page.playback.togglePause()
         try await page.wait("the next paragraph again") { page.spoken(1) != nil }
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(page.scroll.contentOffset.y, 0, "A field that is typed into stays")

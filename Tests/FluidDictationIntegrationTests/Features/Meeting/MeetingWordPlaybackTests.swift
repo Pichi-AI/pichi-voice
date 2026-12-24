@@ -200,6 +200,29 @@ final class MeetingWordPlaybackTests: XCTestCase {
         XCTAssertFalse(playback.progress.isPlaying)
     }
 
+    func testOnlyAPlayerThatHasStoppedCountsAsPaused() async throws {
+        XCTAssertTrue(MeetingSegmentPlayback.isPaused(.paused, rate: 0))
+        XCTAssertFalse(MeetingSegmentPlayback.isPaused(.paused, rate: 1), "It plays already and says so a moment later")
+        XCTAssertFalse(MeetingSegmentPlayback.isPaused(.waitingToPlayAtSpecifiedRate, rate: 1))
+        XCTAssertFalse(MeetingSegmentPlayback.isPaused(.playing, rate: 1))
+
+        let directory = PichiMeetingUIFixtures.temporaryDirectory("MeetingWordPlaybackTests")
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let store = MeetingSessionStore(rootDirectory: directory)
+        let meeting = try await self.meeting(in: store)
+        let playback = MeetingSegmentPlayback(store: store)
+        defer { playback.stop() }
+        playback.play(session: meeting, segmentIDs: Array(meeting.transcriptSegments.map(\.id).prefix(8)), from: 1, isApproximate: false)
+        try await self.wait { !playback.isLoading }
+        let player = try XCTUnwrap(Mirror(reflecting: playback).children.first { $0.label == "player" }?.value as? AVPlayer)
+        try await self.wait { player.timeControlStatus == .playing }
+        XCTAssertTrue(playback.progress.isPlaying)
+        // As a call or unplugged headphones do.
+        player.pause()
+        try await self.wait { !playback.progress.isPlaying }
+        XCTAssertFalse(playback.progress.isPlaying)
+    }
+
     func testWhoeverTypesBeforeTheSoundIsThereHearsNothing() async throws {
         let directory = PichiMeetingUIFixtures.temporaryDirectory("MeetingWordPlaybackTests")
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
