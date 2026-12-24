@@ -89,7 +89,7 @@ struct MeetingOwnerVoiceSettingsContent: View {
                 .controlSize(.large)
                 #endif
                 #if os(macOS)
-                Divider()
+                FluidHairline()
                 MeetingZoomOwnNamesSettings()
                 #endif
             }

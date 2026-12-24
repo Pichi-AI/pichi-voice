@@ -26,17 +26,16 @@ struct MeetingZoomOwnNamesSettings: View {
                     Text(verbatim: name).font(self.theme.typography.body)
                     Spacer()
                     Button(AppLocalization.text("Remove")) { self.settings.removeMeetingZoomOwnName(name) }
-                        .buttonStyle(.bordered)
+                        .fluidAction()
                 }
             }
             if self.names.count < SettingsStore.maximumMeetingZoomOwnNames {
                 HStack(spacing: self.theme.metrics.spacing.sm) {
-                    TextField(AppLocalization.text("Name in Zoom"), text: self.$draft)
-                        .textFieldStyle(.roundedBorder)
+                    FluidTextField(AppLocalization.text("Name in Zoom"), text: self.$draft)
                         .onSubmit(self.add)
                         .accessibilityIdentifier("meetingZoomOwnNames.field")
                     Button(AppLocalization.text("Add"), action: self.add)
-                        .buttonStyle(.bordered)
+                        .fluidAction()
                         .disabled(self.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityIdentifier("meetingZoomOwnNames.add")
                 }
