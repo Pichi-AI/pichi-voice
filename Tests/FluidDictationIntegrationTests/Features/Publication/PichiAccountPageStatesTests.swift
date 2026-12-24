@@ -62,6 +62,7 @@ final class PichiAccountPageStatesTests: XCTestCase {
 
             // Somebody has. The page learns it with the next request to the server and lets them choose.
             await self.server.give(workspaces: ["Продажи", "Поддержка"])
+            await self.waitUntilSettled(in: host)
             _ = try await account.authorizedAccess(for: XCTUnwrap(account.context))
             await self.expect("Выберите рабочее пространство", in: host)
             // The page follows the account a moment later: the menu is switched on, and lines above it come and go.
@@ -81,6 +82,7 @@ final class PichiAccountPageStatesTests: XCTestCase {
 
             // The server ended the session: the page says so and offers every way on.
             await self.server.end()
+            await self.waitUntilSettled(in: host)
             do {
                 _ = try await account.authorizedAccess(for: XCTUnwrap(account.context))
                 XCTFail("The session is over")
@@ -99,6 +101,14 @@ final class PichiAccountPageStatesTests: XCTestCase {
             XCTAssertTrue(account.isSignInAvailable, "After the clean-up the person can sign in again")
             XCTAssertNil(account.presentationError)
         }
+    }
+
+    /// The page shows a new account or workspace a moment before the command behind it has ended. Until then the account
+    /// refuses requests as stale.
+    private func waitUntilSettled(in host: PichiMeetingUIHost, line: UInt = #line) async {
+        let account = self.flow.account
+        let isSettled = await host.settle(timeout: 5) { account.context.map(account.isCurrent) == true }
+        XCTAssertTrue(isSettled, "The account takes requests", line: line)
     }
 
     /// Presses a button once the page has finished what came before. Until then it is switched off.
