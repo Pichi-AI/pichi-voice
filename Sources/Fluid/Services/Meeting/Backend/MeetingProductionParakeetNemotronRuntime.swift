@@ -48,6 +48,25 @@ nonisolated enum MeetingParakeetNemotronRuntimeError: LocalizedError, Equatable 
 /// Scalar scheduling state contains no audio/text and resets with the frozen attempt identity.
 nonisolated struct MeetingPCMPreviewPacing {
     private(set) var permitsIntermediateObservations = true
+    private let judgedAudioSeconds: TimeInterval
+    private var recentAudio: TimeInterval
+    private var recentCompute: TimeInterval = 0
+
+    /// Zero judges every window by itself, as macOS does.
+    #if os(iOS)
+    static let platformJudgedAudioSeconds: TimeInterval = 10
+    #else
+    static let platformJudgedAudioSeconds: TimeInterval = 0
+    #endif
+
+    /// Speaker analysis runs about once in ten seconds, and its work is charged to whichever window is open then, often
+    /// a single second of silence. On iPhone and iPad the load is judged over ten seconds of sound: judged by that one
+    /// window alone it would take the live text away from the whole phrase that follows. A window of ten seconds or more
+    /// stands alone.
+    init(judgedAudioSeconds: TimeInterval = Self.platformJudgedAudioSeconds) {
+        self.judgedAudioSeconds = judgedAudioSeconds
+        self.recentAudio = judgedAudioSeconds
+    }
 
     static func shouldInfer(hasNewPCM: Bool, isFinal: Bool, permitsIntermediateObservations: Bool) -> Bool {
         (hasNewPCM && permitsIntermediateObservations) || (isFinal && !permitsIntermediateObservations)
@@ -61,9 +80,12 @@ nonisolated struct MeetingPCMPreviewPacing {
         // Match the compute hysteresis: shed repeated prefixes before the admission ceiling,
         // and restore them only after both processing and the charged queue have headroom.
         let pressure = maximumPendingFrames.map { Double(chargedPendingFrames) / Double($0) } ?? 0
-        if self.permitsIntermediateObservations, computeSeconds * 5 >= audioSeconds * 3 || pressure >= 0.6 {
+        let kept = self.judgedAudioSeconds > 0 ? max(0, 1 - audioSeconds / self.judgedAudioSeconds) : 0
+        self.recentAudio = self.recentAudio * kept + audioSeconds
+        self.recentCompute = self.recentCompute * kept + computeSeconds
+        if self.permitsIntermediateObservations, self.recentCompute * 5 >= self.recentAudio * 3 || pressure >= 0.6 {
             self.permitsIntermediateObservations = false
-        } else if !self.permitsIntermediateObservations, computeSeconds * 5 < audioSeconds * 2, pressure < 0.4 {
+        } else if !self.permitsIntermediateObservations, self.recentCompute * 5 < self.recentAudio * 2, pressure < 0.4 {
             self.permitsIntermediateObservations = true
         }
     }
@@ -427,10 +449,21 @@ private nonisolated struct PreparedParakeetASRSession: MeetingParakeetASRSession
     func allowsIntermediatePCMObservations() async -> Bool {
         #if os(iOS)
         // Background audio capture still requires canonical recognition. Avoid decoding
-        // speculative prefixes for an interface that cannot display their updates.
-        await MainActor.run { UIApplication.shared.applicationState != .background }
+        // speculative prefixes for an interface that cannot display their updates, unless
+        // another app reads them.
+        await MeetingLiveTextAudience.shared.wantsDrafts {
+            await MainActor.run { UIApplication.shared.applicationState != .background }
+        }
         #else
         true
+        #endif
+    }
+
+    func growingPhrasePolicy() async -> MeetingGrowingPhrasePolicy {
+        #if os(iOS)
+        .forDevice(isRead: MeetingLiveTextAudience.shared.isPresent(), thermalState: ProcessInfo.processInfo.thermalState)
+        #else
+        .wholePhrase
         #endif
     }
 
@@ -729,7 +762,8 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                                 as? any MeetingIncrementalNemotronDiarizerSession else {
                                 throw MeetingPCMInputError.unsupportedRuntime
                             }
-                            let session = MeetingPreparedStreamingRuntime(runtime: self, asr: sharedASR, diarizer: diarizer,
+                            let session = MeetingPreparedStreamingRuntime(runtime: self, asr: sharedASR,
+                                diarizer: MeetingDiarizerBesideRecognition.placed(diarizer, sharesInference: inferenceGate != nil),
                                 trackID: trackID, attemptID: attemptID, configuration: configuration,
                                 speakerNameFormat: self.pcmSpeakerNameFormat, collectOwnerEvidence: collectOwnerEvidence,
                                 useAdaptiveOwnerEvidence: adaptiveOwnerEvidence,
@@ -911,7 +945,9 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
     ) async throws -> MeetingParakeetPhaseResult {
         var samples: [Float] = []
         var output: MeetingParakeetEpochOutput?
+        var latest: MeetingParakeetEpochOutput?
         var inferredSampleCount = 0
+        var phrase = MeetingGrowingPhrase()
         var sealed = false
         while true {
             let waitStarted = timing.beginExclusion()
@@ -955,14 +991,16 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                 continue
             }
             let sessionAllowsObservations = await session.allowsIntermediatePCMObservations()
+            let phrasePolicy = await session.growingPhrasePolicy()
             try Task.checkCancellation()
             // Consume every delta regardless of optional observations. Lifecycle changes
             // cannot let an empty final marker reuse an older, shorter inferred prefix.
             // Subsecond PCM delivery serves VAD and the incremental diarizer. Buffered
             // providers re-decode a complete prefix, so do not repeat batch inference
             // on every such delivery. Final endpoints always bypass this cadence.
-            let previewIsDue = !window.usesPauseEndpoint || samples.count - inferredSampleCount >= 48_000
-            let shouldInfer = update.isFinal ? inferredSampleCount != samples.count
+            let previewIsDue = !window.usesPauseEndpoint || samples.count - inferredSampleCount >= phrase.samplesBeforeNextPass(phrasePolicy)
+            // The last draft may have covered all of the speech, but it heard only the end of it.
+            let shouldInfer = update.isFinal ? inferredSampleCount != samples.count || phrase.isDrafted
                 : previewIsDue && MeetingPCMPreviewPacing.shouldInfer(hasNewPCM: hasNewPCM, isFinal: false,
                     permitsIntermediateObservations: permitsIntermediateObservations && sessionAllowsObservations)
             if shouldInfer {
@@ -988,7 +1026,16 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                     recognized = (ASRTranscriptionResult(text: "", confidence: 0), [])
                     DebugLogger.shared.info("progressive_nonspeech_skip offset=\(offset) frames=\(samples.count) sealed=\(update.isFinal)", source: "MeetingPCMRuntime")
                 } else {
-                    recognized = try await session.transcribeWithTimings(samples)
+                    let draftStarted = timing.beginExclusion()
+                    recognized = try await phrase.recognize(samples, isFinal: update.isFinal, policy: phrasePolicy, draft: { draft in
+                        guard let preview, !draft.words.isEmpty else { return }
+                        try Task.checkCancellation()
+                        try await preview(self.pcmSpeechObservation(output: .init(epochID: epoch, text: draft.result.text,
+                            words: draft.words, sampleRate: 16_000, sampleCount: samples.count, spanSamples: []), epoch: epoch,
+                            offset: offset, duration: Double(samples.count) / 16_000, attemptID: attemptID, isFinal: false))
+                    }, with: { try await session.transcribeWithTimings($0) })
+                    // Drafts that rest in proportion to their own cost must not switch themselves off.
+                    if !update.isFinal, phrasePolicy.rest > 0 { timing.endExclusion(since: draftStarted) }
                 }
                 try Task.checkCancellation()
                 inferredSampleCount = samples.count
@@ -1025,17 +1072,23 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                 // hypothesis. Neither invalidates speech already accepted for
                 // a shorter prefix. Keep its original coverage and timings.
                 let hasSpeech = !observed.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                if hasSpeech || output == nil || output?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
+                let mayBeSaved = update.isFinal || !phrase.isDrafted
+                    && phrasePolicy.mayBeSaved(draftOf: samples.count, after: output?.sampleCount ?? 0)
+                latest = observed
+                if mayBeSaved, hasSpeech || output == nil || output?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
                     output = observed
                 }
-                if let preview, hasSpeech || output?.sampleCount == observed.sampleCount {
+                if let preview, hasSpeech || !mayBeSaved || output?.sampleCount == observed.sampleCount {
                     try await preview(self.pcmSpeechObservation(output: observed, epoch: epoch,
                         offset: offset, duration: Double(samples.count) / 16_000,
                         attemptID: attemptID, isFinal: update.isFinal))
                 }
-                DebugLogger.shared.info("progressive_speech offset=\(offset) frames=\(samples.count) sealed=\(update.isFinal)", source: "MeetingPCMRuntime")
+                DebugLogger.shared.info("progressive_speech offset=\(offset) frames=\(samples.count) sealed=\(update.isFinal) heardFrom=\(phrase.heardFrom) passMS=\(Int(phrase.lastPassSeconds * 1_000))", source: "MeetingPCMRuntime")
             }
             if update.isFinal {
+                // The last draft already heard the whole phrase, so it is the last pass.
+                if !shouldInfer, let latest, latest.sampleCount == samples.count, output == nil
+                    || !latest.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { output = latest }
                 // A final longer observation may reject its tail. Seal
                 // the retained accepted prefix at its own sample count,
                 // even when the final update brought additional PCM.

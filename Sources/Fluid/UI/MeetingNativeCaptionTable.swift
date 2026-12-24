@@ -145,10 +145,14 @@ struct MeetingNativeCaptionTable: UIViewRepresentable {
         private func isActive(_ index: Int) -> Bool { index == tailIndex || items[index].id == .pending }
 
         fileprivate func update(_ next: MeetingNativeCaptionTable, table: Table) {
-            guard !applying, table.window != nil, table.bounds.width > 0 else {
+            // Nobody sees the table in the background, and laying out every new word there takes
+            // processor time from the recording. The newest state waits for the app to return.
+            guard !applying, table.window != nil, table.bounds.width > 0,
+                  next.environment.scenePhase != .background else {
                 queuedInput = next
                 return
             }
+            queuedInput = nil
             let previous = input
             let widthChanged = measuredWidth != table.bounds.width
             measuredWidth = table.bounds.width

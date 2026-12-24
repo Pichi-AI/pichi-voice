@@ -1,0 +1,1696 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Pichi Voice Local API</title>
+<meta name="claude:search" content="Интерактивная документация Pichi Voice Local API для iPhone и iPad: ссылки начала и конца записи, живой поток и расшифровка по HTTP на 127.0.0.1, ошибки, лимиты, примеры на Swift, React Native и cURL. В песочнице можно пройти весь путь записи прямо в браузере. API reference, developer docs.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+:root{color-scheme:light;--bg:#F7F6F4;--card:#FFFFFF;--ink:#0E0C0A;--ink2:#2E2824;--mut:#726860;--line:#ECEAE6;--line2:#D8D3CD;
+--or:#FF7555;--ord:#E5573A;--ort:#C2402A;--orbg:#FFF1ED;--pu:#6749C1;--pubg:#F3F0FF;--gr:#116634;--grbg:#E8F6EE;--er:#C0281A;--erbg:#FCECEA;
+--dk:#0E0C0A;--dk2:#1E1A17;--dkl:rgba(255,255,255,.12);--dkm:rgba(255,255,255,.62);
+--sans:'Onest','Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;--mono:'JetBrains Mono',ui-monospace,Menlo,monospace;
+--focus:0 0 0 3px rgba(103,73,193,.35)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:84px;-webkit-text-size-adjust:100%}html.smooth{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.62 var(--sans);-webkit-font-smoothing:antialiased;overflow-x:clip}
+h1,h2,h3,p,ul,ol,dl,dd,figure,pre{margin:0;padding:0}
+h1{font-size:clamp(34px,3.7vw,54px);font-weight:400;line-height:1.06;letter-spacing:-.03em;text-wrap:balance}
+h2{font-size:clamp(28px,2.7vw,38px);font-weight:400;line-height:1.12;letter-spacing:-.025em}
+h3{font-size:18px;font-weight:500;line-height:1.35;letter-spacing:-.01em;margin-top:32px}
+a{color:var(--pu);text-decoration:none}a:hover{text-decoration:underline}
+code{font:500 .9em/1.5 var(--mono);overflow-wrap:anywhere}
+p code,li code,td code,dd code{background:#EFEDE9;padding:1px 5px}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:none;box-shadow:var(--focus)}
+.acc{color:var(--ord)}.mut{color:var(--mut)}
+
+.top{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:16px;height:64px;padding:0 max(20px,calc((100vw - 1480px)/2));background:rgba(247,246,244,.94);backdrop-filter:blur(16px);border-bottom:1px solid var(--line)}
+.mark{font-size:20px;font-weight:600;letter-spacing:-.02em;color:var(--pu)}.mark b{color:var(--or);font-weight:600}.mark:hover{text-decoration:none}
+.prod{font-size:15px;white-space:nowrap}.ver{font-size:12px;font-weight:500;padding:3px 9px;border:1px solid var(--line2);border-radius:99px;white-space:nowrap}
+.find{position:relative;flex:1;max-width:420px;margin-left:auto}
+.find input{width:100%;height:40px;padding:0 14px;border:1px solid var(--line2);background:var(--card);border-radius:0;font-size:15px;text-overflow:ellipsis}
+.find input:focus{outline:none;border-color:var(--pu);box-shadow:var(--focus)}
+.hits{position:absolute;top:46px;left:0;right:0;max-height:min(60vh,440px);overflow:auto;background:var(--card);border:1px solid var(--line2);box-shadow:0 16px 56px rgba(14,12,10,.14);list-style:none}
+.hits a{display:block;padding:9px 14px;color:var(--ink);border-bottom:1px solid var(--line);font-size:14px;line-height:1.4}
+.hits a:hover,.hits a:focus{background:var(--pubg);text-decoration:none}.hits small{display:block;color:var(--mut);font-size:13px}
+.btn,.btn2{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:0 18px;border-radius:11px;font-size:15px;font-weight:600;white-space:nowrap;border:1px solid transparent}
+.btn{color:#fff;background:linear-gradient(180deg,#4D4AB8,#36338C);border-color:#322F86;box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 10px 20px -12px rgba(45,40,90,.55)}
+.btn:hover{background:linear-gradient(180deg,#5754C4,#3A3796)}
+.btn2{background:linear-gradient(180deg,#fff,#F7F3EC);border-color:#E0D9CC}.btn2:hover{border-color:#C9BFAE}
+.btn:disabled,.btn2:disabled{opacity:.42;cursor:default}
+
+.shell{display:grid;grid-template-columns:232px minmax(0,1fr);max-width:1480px;margin:0 auto;padding:0 20px;gap:40px}
+nav{position:sticky;top:64px;align-self:start;max-height:calc(100vh - 64px);overflow:auto;padding:28px 0 40px;font-size:15px}
+nav b{display:block;margin:22px 0 6px 13px;font-size:12px;font-weight:600;color:var(--mut)}nav b:first-child{margin-top:0}
+nav a{display:flex;align-items:center;gap:8px;padding:6px 10px 6px 12px;color:var(--ink2);border-left:2px solid var(--line)}
+nav a:hover{color:var(--pu);text-decoration:none}nav a.on{color:var(--pu);border-left-color:var(--pu);font-weight:500;background:var(--pubg)}
+.m{font:500 11px/1 var(--mono);padding:4px 6px;margin-left:auto}.m.g{color:var(--gr);background:var(--grbg)}.m.l{color:var(--ort);background:var(--orbg)}.m.po{color:var(--ink);background:var(--line2)}
+
+section{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,31rem);gap:28px 56px;padding:56px 0;border-top:1px solid var(--line)}
+section.hero{border-top:0;padding-top:44px;align-items:center}
+section.one{grid-template-columns:minmax(0,1fr)}
+section>div>p{max-width:68ch;margin-top:14px;color:var(--ink2)}
+.lead{font-size:18px;line-height:1.6}
+.side{position:sticky;top:88px;align-self:start;display:grid;gap:14px}.hero .side{position:static}
+@media(min-width:1181px) and (min-height:760px){#quickstart>div:first-child{position:sticky;top:88px;align-self:start}}
+ul.b,ol.b{margin-top:14px;padding-left:20px;max-width:68ch;color:var(--ink2)}.b li{margin-top:8px}.b li::marker{color:var(--ord)}
+.path{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:14px;font:500 15px/1.5 var(--mono);overflow-wrap:anywhere}.path .m{margin:0}
+
+.ps{margin-top:12px;border-top:1px solid var(--line)}
+.p{display:grid;grid-template-columns:minmax(0,13rem) minmax(0,1fr);gap:4px 20px;padding:13px 0;border-bottom:1px solid var(--line)}
+.p dt code{font-size:14px;color:var(--ink);overflow-wrap:anywhere}.p dt span{display:block;font-size:13px;color:var(--mut)}.p dt em{font-style:normal;color:var(--ort);font-size:13px}
+.p dd{font-size:15px;line-height:1.55;color:var(--ink2)}
+
+table{width:100%;border-collapse:collapse;margin-top:14px;font-size:15px;line-height:1.5}
+th{font-weight:600;font-size:13px;color:var(--mut);text-align:left}th,td{padding:11px 16px 11px 0;border-bottom:1px solid var(--line);vertical-align:top}
+td:first-child{width:34%}td:last-child,th:last-child{padding-right:0}
+
+.cb{background:var(--dk);color:#F2F0ED}
+.cb figcaption{display:flex;align-items:center;gap:4px;padding:8px 8px 8px 12px;border-bottom:1px solid var(--dkl);font-size:13px;color:var(--dkm)}
+.cb .cap{padding:6px 4px;color:#fff}.tabs{display:flex;flex-wrap:wrap;gap:2px}
+.tabs button{background:none;border:0;padding:6px 10px;color:var(--dkm);font-size:13px;border-radius:8px}.tabs button[aria-selected=true]{background:#2E2824;color:#fff}.tabs button:hover{color:#fff}
+.copy{margin-left:auto;background:none;border:1px solid var(--dkl);color:var(--dkm);border-radius:8px;padding:5px 10px;font-size:13px;white-space:nowrap}.copy:hover{color:#fff;border-color:var(--dkm)}
+pre{overflow-x:auto;padding:16px;font:400 13px/1.62 var(--mono);tab-size:2;white-space:pre}pre.wrap{white-space:pre-wrap;overflow-wrap:anywhere}
+pre i{font-style:normal}.k{color:#A78FFF}.s{color:#8FD9A8}.n{color:#FF9E85}.c{color:#A39B92}
+
+.seq{background:var(--dk);color:#fff;padding:22px 22px 26px}
+.seq>div:first-child{display:flex;justify-content:space-between;font-size:14px;font-weight:500}
+.seq>div:first-child span{padding:7px 14px;border:1px solid var(--dkl);background:var(--dk2)}
+.lane{position:relative;margin:0 60px;padding:8px 0 4px;border:solid var(--dkl);border-width:0 1px;display:grid;gap:16px}
+.lane a{display:block;color:#fff;font-size:14px;line-height:1.4;padding:0 14px}.lane a:hover{text-decoration:none}.lane a:hover code{text-decoration:underline}
+.lane code{display:block;font-size:12.5px;color:#FF9E85;overflow-wrap:anywhere}.lane small{display:block;font-size:13px;color:var(--dkm)}
+.lane u{display:block;position:relative;height:1px;margin:7px -14px 0;background:rgba(255,255,255,.5)}
+.lane u::after{content:"";position:absolute;top:-4px;right:0;border:solid transparent;border-width:4.5px 0 4.5px 8px;border-left-color:#fff}
+.lane .r u::after{right:auto;left:0;border-width:4.5px 8px 4.5px 0;border-color:transparent #fff transparent transparent}
+
+.vals{margin-top:26px;padding:18px 20px 20px;background:var(--card);border:1px solid var(--line)}
+.vals p{font-size:14px;color:var(--mut);margin-bottom:12px}
+.f{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}.f label{font-size:13px;font-weight:500;color:var(--ink2)}.f label:first-child{grid-column:1/-1}
+.f input,.row input{display:block;width:100%;height:44px;margin-top:4px;padding:0 12px;border:1px solid var(--line2);border-radius:0;background:var(--card);font-size:16px}
+.f input:focus,.row input:focus{outline:none;border-color:var(--pu);box-shadow:var(--focus)}
+.f input[aria-invalid=true]{border-color:var(--er)}.bad{grid-column:1/-1;font-size:14px;color:var(--er)}.bad:empty{display:none}
+
+.stage{display:grid;place-items:center;padding:34px 20px;background:#DDD8D1}
+.alert{width:min(100%,316px);padding:14px;color:#000;background:#EAE9ED;border-radius:34px;text-align:left;font-family:-apple-system,BlinkMacSystemFont,var(--sans);box-shadow:0 16px 40px rgba(14,12,10,.2)}
+.alert div{padding:14px 16px 12px}.alert strong{display:block;font-size:17px;line-height:22px;font-weight:600;overflow-wrap:anywhere}.alert span{display:block;margin-top:5px;font-size:15px;line-height:20px;color:#6A6A70;overflow-wrap:anywhere}
+.alert button{display:block;width:100%;min-height:48px;margin-top:8px;padding:6px 14px;border:0;border-radius:24px;background:#CFCDD4;color:#000;font-size:17px;line-height:1.25;font-weight:500}.alert button:hover{background:#C3C1C9}
+.stage small{margin-top:12px;font-size:13px;color:var(--ink2);text-align:center}
+
+.box{display:grid;grid-template-columns:minmax(0,21rem) minmax(0,1fr);gap:0;margin-top:24px;border:1px solid var(--line2);background:var(--card)}
+.ctl{padding:22px;border-right:1px solid var(--line2);display:grid;gap:18px;align-content:start}
+.ctl .grp{display:grid;gap:8px}.ctl b{font-size:14px;font-weight:600}.ctl p{font-size:14px;color:var(--mut);line-height:1.5}
+.row{display:flex;gap:10px;align-items:end}.row label{flex:1;font-size:13px;font-weight:500}.ctl .btn,.ctl .btn2{min-height:44px;width:100%}
+.stat{display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--bg);font-size:14px;line-height:1.4}.dot{flex:none;width:10px;height:10px;border-radius:50%;background:#B8B1A8}.dot.rec{background:#C0281A}
+.con{display:flex;flex-direction:column;background:var(--dk);color:#F2F0ED;height:600px}
+.con header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--dkl);font-size:13px;color:var(--dkm)}
+#log{flex:1;overflow:auto;padding:14px;font:400 12.5px/1.6 var(--mono)}
+#log div{padding:7px 0 7px 12px;border-left:2px solid transparent;white-space:pre-wrap;overflow-wrap:anywhere}#log b{display:block;font:500 12px/1.5 var(--sans);color:var(--dkm)}
+#log .o{border-color:#A78FFF}#log .i{border-color:#FF9E85}#log .e{border-color:#4AAD72}#log .h{border-color:#FFB454;color:#FFB454}#log .t{color:var(--dkm)}
+.con .stage{flex:1;background:#2E2824}.con .stage small{color:var(--dkm)}
+[hidden]{display:none!important}
+.note{margin-top:18px;padding:14px 16px;background:var(--orbg);font-size:15px;line-height:1.55;max-width:72ch}
+footer{padding:36px 0 64px;border-top:1px solid var(--line);font-size:14px;color:var(--mut)}
+.flash{animation:fl 1.6s ease-out}@keyframes fl{0%,40%{background:var(--pubg)}}
+.pr{display:none}
+
+@media(max-width:1180px){section{grid-template-columns:minmax(0,1fr)}.side{position:static}.shell{gap:32px;grid-template-columns:208px minmax(0,1fr)}.box{grid-template-columns:minmax(0,1fr)}.ctl{border-right:0;border-bottom:1px solid var(--line2)}.con{height:520px}}
+@media(max-width:860px){html{scroll-padding-top:124px}.top{height:60px;gap:10px;padding:0 16px}.prod,.ver,#yaml{display:none}
+.shell{display:block;padding:0 16px}nav{position:sticky;top:60px;z-index:10;display:flex;gap:4px;margin:0 -16px;padding:8px 16px;background:var(--bg);border-bottom:1px solid var(--line);overflow-x:auto;white-space:nowrap}nav b,nav .m{display:none}
+nav a{flex:none;border:0;padding:8px 12px}section{padding:40px 0}.p{grid-template-columns:minmax(0,1fr)}.f{grid-template-columns:minmax(0,1fr)}.lane{margin:0 28px}
+table,tbody,tr,td{display:block}thead{display:none}tr{padding:10px 0;border-bottom:1px solid var(--line)}td,td:first-child{width:auto;padding:2px 0;border:0}}
+@media(prefers-reduced-motion:reduce){html.smooth{scroll-behavior:auto}.flash{animation:none}}
+
+@page{size:A4;margin:17mm 15mm 18mm;@bottom-left{content:"pichi.ai · Voice Local API · API 1";font:8.5pt 'Onest',sans-serif;color:#726860}@bottom-right{content:counter(page);font:8.5pt 'Onest',sans-serif;color:#726860}}
+@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{background:#fff;font-size:10.2pt;line-height:1.5}.top,nav,.vals,.box,.copy,.tabs,.find,.scr{display:none!important}.pr{display:block}
+.shell{display:block;max-width:none;padding:0}section{display:block;padding:16pt 0 7pt;break-inside:auto}section.hero{padding:0;min-height:0}section.pg{break-before:page;border-top:0;padding-top:0}
+h1{font-size:30pt}h2{font-size:21pt;break-after:avoid}h3{font-size:12pt;break-after:avoid;margin-top:16pt}.lead{font-size:11.5pt}.logo{margin-bottom:14pt;font-size:15pt}ul.b,ol.b{margin-top:8pt}.b li{margin-top:3.5pt}.path{break-after:avoid}h2+p,.path+p{break-before:avoid}
+.side{position:static;display:block;margin-top:11pt}.cb,.seq,.stage{margin-top:8pt}.seq,.stage{break-inside:avoid}.cb pre[hidden]{display:block!important}.cb figcaption{display:none}
+.cb{background:none}.cb pre{background:var(--dk);break-inside:avoid;box-decoration-break:clone;-webkit-box-decoration-break:clone}.cb pre+pre{margin-top:4pt}.cb pre.long{break-inside:auto;font-size:7.3pt;line-height:1.42}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:7.7pt;line-height:1.5;padding:7pt 10pt}pre::before{content:attr(data-l);display:block;font:500 8pt/1.7 var(--sans);color:#B8B1A8}
+.p,tr,.note{break-inside:avoid}.p{padding:5.5pt 0;grid-template-columns:125pt minmax(0,1fr)}.p dd,table{font-size:9.8pt}.stage{padding:12pt;zoom:.8}
+table{display:table}thead{display:table-header-group}tbody{display:table-row-group}tr{display:table-row;border:0}td,th{display:table-cell;padding:3.8pt 14pt 3.8pt 0;border-bottom:1px solid var(--line)}td:first-child{width:34%;padding:3.8pt 14pt 3.8pt 0;border-bottom:1px solid var(--line)}
+.toc{margin-top:10pt;columns:4;column-gap:12pt;font-size:9pt;line-height:1.3}.toc a{display:block;padding:2pt 0;color:var(--ink2)}
+.seq{padding:12pt 14pt 14pt}.lane{gap:6pt}
+a{color:inherit}footer{display:none}p.pr{font-size:9pt;color:var(--ink2);margin-top:8pt}}
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="#overview">pichi<b>.ai</b></a><span class="prod">Voice Local API</span><span class="ver">API 1</span>
+  <div class="find"><input id="find" type="search" placeholder="Найти параметр, событие, ошибку" aria-label="Поиск по документации" autocomplete="off"><ul class="hits" id="hits" hidden></ul></div>
+  <button class="btn2" id="yaml" type="button">OpenAPI</button>
+  <button class="btn" id="pdf" type="button" title="Откроется печать: выберите «Сохранить как PDF»">Сохранить в PDF</button>
+</header>
+
+<div class="shell">
+<nav id="nav" aria-label="Разделы">
+  <b>Get started</b>
+  <a href="#overview">Overview</a><a href="#quickstart">Quickstart</a><a href="#access">Access and token</a><a href="#sandbox">Sandbox</a>
+  <b>Recording</b>
+  <a href="#start">Start recording <span class="m l">URL</span></a><a href="#stop">Stop recording <span class="m l">URL</span></a><a href="#keepalive">Keep alive <span class="m po">POST</span></a>
+  <b>Transcript</b>
+  <a href="#http">HTTP connection</a><a href="#events">Stream events <span class="m g">GET</span></a><a href="#transcript">Get transcript <span class="m g">GET</span></a><a href="#status">Get status <span class="m g">GET</span></a><a href="#received">Confirm receipt <span class="m po">POST</span></a><a href="#text">Utterances and partial</a>
+  <b>Reference</b>
+  <a href="#lifetime">Server lifetime</a><a href="#errors">Errors</a><a href="#limits">Security and limits</a><a href="#checklist">Checklist</a>
+</nav>
+
+<main>
+<section class="hero" id="overview">
+  <div>
+    <div class="pr logo mark">pichi<b>.ai</b></div>
+    <h1>Запись и расшифровка Pichi&nbsp;Voice <span class="acc">в&nbsp;вашем приложении</span></h1>
+    <p class="lead">Ваше приложение начинает и заканчивает запись по ссылке, а живой текст читает по HTTP с этого же iPhone или iPad. Интернет не нужен: Pichi Voice распознаёт речь на устройстве.</p>
+    <ul class="b">
+      <li><b>Ссылки управляют записью.</b> В iOS включить микрофон может только приложение на экране. Поэтому Pichi выходит вперёд, начинает запись и возвращает пользователя к вам.</li>
+      <li><b>HTTP отдаёт текст.</b> Пока идёт запись, Pichi отвечает на <code>127.0.0.1</code>: потоком событий или обычными запросами.</li>
+      <li><b>Смысл остаётся у вас.</b> Pichi не разбирает, какое приложение его вызвало и зачем. Ключевые слова, подсказки и отчёты живут в вашем приложении.</li>
+    </ul>
+    <div class="vals" id="vals">
+      <p>Подставьте свои значения: ссылки, код и ответы на всей странице соберутся с ними.</p>
+      <div class="f">
+        <label for="v-return">return_url<input id="v-return" value="myapp://pichi" spellcheck="false" autocapitalize="off"></label>
+        <label for="v-title">title<input id="v-title" value="Встреча 22 декабря"></label>
+        <label for="v-location">location<input id="v-location" value="Офис, переговорная 3"></label>
+        <label for="v-external">external_id<input id="v-external" value="V-1042" spellcheck="false"></label>
+        <label for="v-keepalive">keepalive_s, по желанию<input id="v-keepalive" inputmode="numeric" placeholder="например 300"></label>
+        <div class="bad" id="bad" role="status"></div>
+      </div>
+    </div>
+  </div>
+  <div class="side">
+    <div class="seq" aria-label="Порядок обмена">
+      <div><span>Ваше приложение</span><span>Pichi Voice</span></div>
+      <div class="lane">
+        <a href="#start">Начать запись<code>pichivoice://v1/session/start</code><small>title, location, external_id</small><u></u></a>
+        <a class="r" href="#access">Запись идёт, пользователь снова у вас<code id="s-ok"></code><small>session_id, port, session_token, в первый раз token</small><u></u></a>
+        <a href="#events">Читать текст<code>GET http://127.0.0.1:47733/v1/…</code><small>Authorization: Bearer session_token</small><u></u></a>
+        <a class="r" href="#text">Живой текст, пока человек говорит<code>partial · utterance · state</code><u></u></a>
+        <a href="#stop">Закончить запись<code>pichivoice://v1/session/stop</code><small>token, session_id</small><u></u></a>
+        <a class="r" href="#stop">Микрофон выключен<code id="s-end"></code><u></u></a>
+      </div>
+    </div>
+  </div>
+  <div class="pr toc" id="toc"></div>
+</section>
+
+<section id="quickstart" class="pg">
+  <div>
+    <h2 data-ru="Быстрый старт">Quickstart</h2>
+    <p>Регистрировать приложение заранее не нужно. Пять шагов:</p>
+    <ol class="b">
+      <li><b>Info.plist.</b> Добавьте свою схему ссылок, <code>pichivoice</code> в список запрашиваемых схем и доступ к локальному адресу.</li>
+      <li><b>Старт.</b> Откройте <code>pichivoice://v1/session/start</code> с вашим <code>return_url</code>. В первый раз Pichi спросит пользователя и вернёт <code>token</code>. Сохраните его в Keychain.</li>
+      <li><b>Чтение.</b> Возьмите из ответа <code>port</code>, <code>session_id</code> и <code>session_token</code> и подключитесь к потоку. Если поток неудобен, повторяйте <code>GET /transcript</code> с <code>wait=25</code>.</li>
+      <li><b>Стоп.</b> Откройте <code>pichivoice://v1/session/stop</code>. Когда микрофон выключится, Pichi вернёт пользователя к вам.</li>
+      <li><b>Подтверждение.</b> Дочитайте текст до конца записи и отправьте <a href="#received"><code>POST /received</code></a>. Ключ этой записи сразу перестанет работать.</li>
+    </ol>
+    <p>Проверить, установлен ли Pichi Voice: <code>UIApplication.shared.canOpenURL</code> со ссылкой <code>pichivoice://</code>.</p>
+    <p class="note">Для проверки без устройства соберите Pichi Voice для симулятора из репозитория <a href="https://github.com/Pichi-AI/pichi-voice">Pichi-AI/pichi-voice</a>.</p>
+  </div>
+  <div class="side"><figure class="cb" data-cb="plist"></figure><figure class="cb" data-cb="client"></figure></div>
+</section>
+
+<section id="access">
+  <div>
+    <h2 data-ru="Разрешение и токен">Access and token</h2>
+    <p>Доступ даёт пользователь, один раз. При первом старте Pichi показывает вопрос со схемой вашего <code>return_url</code>: других надёжных сведений о вызывающем приложении iOS не даёт.</p>
+    <ul class="b">
+      <li>После «Разрешить и начать запись» Pichi начинает запись и добавляет в ответ <code>token</code>. Он приходит только в этом ответе, поэтому сразу сохраните его в Keychain.</li>
+      <li>Со второго старта передавайте <code>token</code>, и вопроса не будет.</li>
+      <li>Токен действует в ссылках с <code>return_url</code> той же схемы и в том профиле Pichi, где его выдали. С другой схемой старт спросит пользователя, а стоп ответит <code>unauthorized</code>.</li>
+      <li>Пользователь отключает приложение в Pichi: Настройки, раздел «Подключённые приложения». Токен сразу перестаёт действовать, а следующий старт спросит снова и выдаст новый.</li>
+      <li>Если Pichi выдал новый токен, прежний токен этой схемы больше не действует.</li>
+    </ul>
+    <h3 data-ru="Два ключа">Two keys</h3>
+    <ul class="b">
+      <li><code>token</code> постоянный и нужен только в ссылках старта и стопа. По HTTP его не отправляйте: сервер его не примет.</li>
+      <li><code>session_token</code> приходит в ответе на каждый старт и открывает по HTTP только эту запись. Он перестаёт работать, когда вы <a href="#received">подтвердили</a>, что получили весь текст, а без подтверждения вместе с текстом записи.</li>
+      <li>Запись, которую пользователь начал сам в Pichi, по HTTP недоступна: ключа к ней нет ни у кого.</li>
+    </ul>
+  </div>
+  <div class="side"><div class="stage"><div class="alert" aria-label="Вопрос Pichi Voice"><div><strong class="q-title"></strong><span class="q-text"></span></div><button type="button" tabindex="-1">Разрешить и начать запись</button><button type="button" tabindex="-1">Не разрешать</button></div><small>Вопрос Pichi на iPhone с iOS 27</small></div></div>
+</section>
+
+<section id="sandbox" class="one scr">
+  <div>
+    <h2 data-ru="Песочница">Sandbox</h2>
+    <p>Полный путь записи в браузере: ссылки, вопрос, поток и запросы. Это имитация с теми же правилами и форматами. Настоящий сервер работает только на iPhone и iPad и запросы с веб-страниц отклоняет.</p>
+    <div class="box">
+      <div class="ctl">
+        <div class="stat"><span class="dot" id="dot"></span><span id="sim-state">Pichi не записывает, сервер выключен</span></div>
+        <div class="grp"><b>1. Ссылки</b><button class="btn" id="sim-start" type="button">Start recording</button><button class="btn2" id="sim-stop" type="button" disabled>Stop recording</button></div>
+        <div class="grp"><b>2. HTTP</b>
+          <div class="row"><label for="sim-after">after<input id="sim-after" inputmode="numeric" value="0"></label><button class="btn2" id="sim-get" type="button" style="width:auto">GET transcript</button></div>
+          <button class="btn2" id="sim-status" type="button">GET status</button>
+          <button class="btn2" id="sim-signal" type="button">POST keepalive</button>
+          <button class="btn2" id="sim-received" type="button">POST received</button>
+          <p>Сигнал нужен, если в полях вверху страницы задан <code>keepalive_s</code>. Поставьте там 10 и не подавайте сигнал: Pichi сам закончит запись.</p></div>
+        <div class="grp"><b>3. Ваше приложение</b><div class="row"><label for="sim-word">Искать в тексте<input id="sim-word" value="скидк"></label></div><p>Как только слово появится в черновике или во фразе, приложение может показать подсказку.</p></div>
+        <div class="grp"><b>4. Пользователь</b><button class="btn2" id="sim-hand" type="button" disabled>Закончить запись в самом Pichi</button><button class="btn2" id="sim-revoke" type="button" disabled>Отключить приложение в Настройках</button></div>
+      </div>
+      <div class="con">
+        <header><span>Обмен между приложениями</span><button class="copy" id="sim-clear" type="button">Очистить</button></header>
+        <div class="stage" id="sim-ask" hidden><div class="alert" role="alertdialog" aria-label="Вопрос Pichi Voice"><div><strong class="q-title"></strong><span class="q-text"></span></div><button type="button" id="sim-yes">Разрешить и начать запись</button><button type="button" id="sim-no">Не разрешать</button></div><small>Первый старт: Pichi спрашивает пользователя</small></div>
+        <div id="log" aria-live="off"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="start" class="pg">
+  <div>
+    <h2 data-ru="Начать запись">Start recording</h2>
+    <div class="path"><span class="m l">URL</span>pichivoice://v1/session/start</div>
+    <p>Выводит Pichi на экран, начинает запись так же, как кнопка «Начать запись» в самом Pichi, и открывает ваш <code>return_url</code> с ответом.</p>
+    <h3 data-ru="Параметры">Parameters</h3>
+    <dl class="ps">
+      <div class="p"><dt><code>return_url</code><span>URL · <em>обязательный</em></span></dt><dd>Адрес в вашей схеме, куда Pichi вернёт ответ. Ваши параметры в нём сохранятся. Веб-адреса, браузеры и системные схемы не принимаются. До 2048 байт, схема до 100.</dd></div>
+      <div class="p"><dt><code>token</code><span>строка · <em>со второго старта</em></span></dt><dd>Токен из первого ответа. Если его нет, он повреждён или отключён, Pichi спросит пользователя.</dd></div>
+      <div class="p"><dt><code>title</code><span>строка, до 200 символов</span></dt><dd>Название записи в Pichi. Без него Pichi назовёт запись сам.</dd></div>
+      <div class="p"><dt><code>location</code><span>строка, до 200 символов</span></dt><dd>Место записи текстом. Pichi показывает его у записи и для неё не определяет геопозицию устройства.</dd></div>
+      <div class="p"><dt><code>external_id</code><span>строка, до 200 символов</span></dt><dd>Ваш идентификатор. Pichi его не разбирает, хранит вместе с записью и возвращает по HTTP только вашему приложению.</dd></div>
+      <div class="p"><dt><code>keepalive_s</code><span>целое число от 10 до 3600</span></dt><dd>Включает <a href="#keepalive">keep-alive</a>: через сколько секунд без сигнала вашего приложения Pichi сам закончит запись. Без этого параметра запись ждёт стопа.</dd></div>
+    </dl>
+    <p>Кодируйте каждое значение через percent-encoding. Пробелы по краям <code>title</code> и <code>location</code> отбрасываются, пустое значение считается непереданным. Управляющие символы, например перенос строки, не принимаются. Незнакомые параметры Pichi пропускает.</p>
+    <h3 data-ru="Ответ в return_url">Response in return_url</h3>
+    <dl class="ps">
+      <div class="p"><dt><code>status</code></dt><dd><code>recording</code>: запись идёт. <code>denied</code>: пользователь не разрешил. <code>error</code>: смотрите <code>reason</code>.</dd></div>
+      <div class="p"><dt><code>session_id</code><span>UUID</span></dt><dd>Номер записи. Нужен для HTTP и для ссылки стопа.</dd></div>
+      <div class="p"><dt><code>port</code><span>число</span></dt><dd>Порт сервера, от 47733 до 47740. Поля нет, если все эти порты заняты: запись идёт, но читать её нельзя.</dd></div>
+      <div class="p"><dt><code>session_token</code><span>строка</span></dt><dd>Ключ этой записи для HTTP. Поля нет, если нет порта. Храните его и порт, пока не получите весь текст.</dd></div>
+      <div class="p"><dt><code>keepalive_s</code><span>число</span></dt><dd>Есть, только если режим <a href="#keepalive">keep-alive</a> включён.</dd></div>
+      <div class="p"><dt><code>token</code><span>строка</span></dt><dd>Только если пользователь разрешил доступ сейчас. Приходит и вместе с ошибкой, если доступ дан, а запись не началась.</dd></div>
+      <div class="p"><dt><code>reason</code><span>строка</span></dt><dd>Причина ошибки, <a href="#errors">список ниже</a>.</dd></div>
+    </dl>
+    <h3 data-ru="Как принять ответ">Handling the response</h3>
+    <p>Ответ может прийти и в открытое приложение, и при холодном запуске: пока на экране был Pichi, iOS могла выгрузить ваше приложение.</p>
+    <p>Ссылку вашей схемы может открыть любое приложение на устройстве, в том числе с поддельным <code>port</code>, чтобы получать ваши запросы. Поэтому добавляйте в <code>return_url</code> одноразовый номер, например <code>?rid=…</code>, и принимайте только ответ с ним.</p>
+    <h3 data-ru="Повторный старт">Repeated start</h3>
+    <p>Если повторить ссылку с тем же токеном и тем же <code>external_id</code>, пока эта запись идёт, Pichi вернёт тот же <code>session_id</code> и тот же <code>session_token</code>. Поэтому старт можно безопасно повторять, а для <a href="#keepalive">keep-alive</a> такой повтор считается сигналом. Без <code>external_id</code> или во время чужой записи ответ будет <code>busy</code>, без вопроса пользователю.</p>
+  </div>
+  <div class="side"><figure class="cb" data-cb="start"></figure><figure class="cb" data-cb="startAnswer"></figure><figure class="cb" data-cb="receive"></figure></div>
+</section>
+
+<section id="stop">
+  <div>
+    <h2 data-ru="Закончить запись">Stop recording</h2>
+    <div class="path"><span class="m l">URL</span>pichivoice://v1/session/stop</div>
+    <p>Выключает микрофон и возвращает пользователя в ваше приложение. Когда открывается <code>return_url</code> со <code>stopped</code>, запись звука уже закончена.</p>
+    <h3 data-ru="Параметры">Parameters</h3>
+    <dl class="ps">
+      <div class="p"><dt><code>token</code><span>строка · <em>обязательный</em></span></dt><dd>Токен вашего приложения.</dd></div>
+      <div class="p"><dt><code>return_url</code><span>URL · <em>обязательный</em></span></dt><dd>Адрес в той же схеме, для которой выдан токен.</dd></div>
+      <div class="p"><dt><code>session_id</code><span>UUID</span></dt><dd>Какую запись закончить. Без него Pichi заканчивает текущую.</dd></div>
+    </dl>
+    <h3 data-ru="Ответ в return_url">Response in return_url</h3>
+    <dl class="ps">
+      <div class="p"><dt><code>status</code></dt><dd><code>stopped</code>: запись звука закончена. <code>stopping</code>: это заняло больше 5 секунд, конец придёт событием <code>stopped</code>. <code>error</code>: смотрите <code>reason</code>.</dd></div>
+      <div class="p"><dt><code>session_id</code><span>UUID</span></dt><dd>Номер записи.</dd></div>
+    </dl>
+    <p>Передавайте <code>session_id</code> всегда, когда он есть. Тогда ответ будет <code>stopped</code>, даже если запись уже закончил сам пользователь. Без него ответ в этом случае <code>not_recording</code>. После перезапуска Pichi старых номеров не помнит и тоже отвечает <code>not_recording</code>.</p>
+    <p>После стопа Pichi ещё дорабатывает текст у себя. Новый старт этого не ждёт: доработка продолжится после новой записи. Только в первые секунды, пока звук сохраняется, старт может ответить <code>busy</code>. Если в Pichi выключено «Сохранять аудиозаписи», звука для доработки не остаётся, и старт отвечает <code>busy</code>, пока текст не готов.</p>
+  </div>
+  <div class="side"><figure class="cb" data-cb="stop"></figure><figure class="cb" data-cb="stopAnswer"></figure></div>
+</section>
+
+<section id="keepalive">
+  <div>
+    <h2 data-ru="Keep-alive">Keep alive</h2>
+    <div class="path"><span class="m po">POST</span>/v1/sessions/{id}/keepalive</div>
+    <p>Необязательный режим. Запись ведёт Pichi, поэтому она идёт и тогда, когда ваше приложение закрыли. С keep-alive Pichi заметит, что вашего приложения нет, и сам закончит запись.</p>
+    <ol class="b">
+      <li>Передайте в ссылке старта <code>keepalive_s</code>: через сколько секунд без сигнала закончить запись.</li>
+      <li>Проверьте, что <code>keepalive_s</code> есть и в ответе. Если его нет, режим не включён и запись ждёт стопа.</li>
+      <li>Пока запись нужна, подавайте сигнал этим запросом. Каждый принятый сигнал начинает отсчёт заново.</li>
+    </ol>
+    <p>Отсчёт начинается, когда запись уже идёт и Pichi открыл ваш <code>return_url</code>: вопрос пользователю и загрузка модели в срок не входят. Тело запросу не нужно.</p>
+    <p class="note">Задавайте срок не меньше нескольких минут. В фоне и на заблокированном экране iOS приостанавливает ваше приложение, и сигнал не уходит. Советуем 300 секунд, сигнал раз в 60 секунд и ещё один сразу после возвращения на экран.</p>
+    <h3 data-ru="Параметры">Parameters</h3>
+    <dl class="ps">
+      <div class="p"><dt><code>id</code><span>в пути · <em>обязательный</em></span></dt><dd><code>session_id</code> или <code>current</code>.</dd></div>
+    </dl>
+    <h3 data-ru="Ответ">Response</h3>
+    <dl class="ps">
+      <div class="p"><dt><code>keepalive_s</code><span>число</span></dt><dd>Срок, который сейчас действует.</dd></div>
+      <div class="p"><dt><code>state</code><span>строка</span></dt><dd><code>recording</code> или <code>stopping</code>, если запись уже заканчивается.</dd></div>
+      <div class="p"><dt><code>session_id</code><span>UUID</span></dt><dd>Номер записи.</dd></div>
+    </dl>
+    <p>404: запись уже закончилась. 409 <code>keepalive_off</code>: режим не включён. После этих ответов сигналы больше не нужны.</p>
+    <p>Если Pichi не отвечает, сигналы не прекращайте. Сервер мог закрыться на время, например в ограниченном режиме, а когда он вернётся, отсчёт пойдёт снова. Повторите несколько раз через 2 секунды, потом с обычным интервалом, пока запись вам нужна.</p>
+    <h3 data-ru="Что считается сигналом">What counts as a signal</h3>
+    <p>Этот запрос и повтор ссылки старта с тем же токеном и <code>external_id</code>. Если в повторе есть <code>keepalive_s</code>, действует новый срок, если нет, остаётся прежний. Чтение текста, запрос с <code>wait</code> и открытый поток отсчёт не продлевают.</p>
+    <h3 data-ru="Когда срок вышел">When the time is up</h3>
+    <p>Pichi заканчивает запись так же, как по ссылке стопа: звук и текст сохранены, в поток приходит <code>stopped</code>. Ваше приложение при этом не открывается. На странице записи в Pichi видно, почему она закончилась.</p>
+    <p>Если сигнал не мог дойти из-за самого Pichi, запись не заканчивается. Пока сервер перезапускается или закрыт ограниченным режимом, отсчёт стоит, а потом начинается с полного срока. Так же, если iOS на время приостановила сам Pichi.</p>
+    <p>Когда пользователь отключил ваше приложение, скрыл данные Pichi или сменил профиль, режим выключается, а запись продолжается, пока её не остановят.</p>
+  </div>
+  <div class="side"><figure class="cb" data-cb="keepalive"></figure><figure class="cb" data-cb="keepaliveAnswer"></figure></div>
+</section>
+
+<section id="http" class="pg">
+  <div>
+    <h2 data-ru="Подключение по HTTP">HTTP connection</h2>
+    <p>Сервер отвечает на том же устройстве, пока идёт запись. По HTTP читают текст, а начинают и заканчивают запись только ссылки.</p>
+    <dl class="ps">
+      <div class="p"><dt>Адрес</dt><dd><code>http://127.0.0.1:{port}</code>. Порт приходит в ответе на старт и не меняется, пока идёт запись. Pichi занимает первый свободный от 47733 до 47740.</dd></div>
+      <div class="p"><dt>Доступ</dt><dd>Заголовок <code>Authorization: Bearer {session_token}</code> в каждом запросе. Ключ открывает только свою запись.</dd></div>
+      <div class="p"><dt>Метод</dt><dd><code>GET</code>, а сигнал <a href="#keepalive">keep-alive</a> и <a href="#received">подтверждение</a> отправляют через <code>POST</code>. Одно соединение обслуживает один запрос.</dd></div>
+      <div class="p"><dt>Формат</dt><dd>JSON в UTF-8. Время в секундах от начала записи, с точностью до миллисекунды.</dd></div>
+      <div class="p"><dt>Номер записи</dt><dd><code>session_id</code> из ответа на старт или слово <code>current</code>: запись, к которой относится ключ.</dd></div>
+    </dl>
+    <h3 data-ru="Если никто не отвечает">When nothing answers</h3>
+    <p>Повторяйте запрос на тот же порт около 10 секунд. Если ответа нет, запись закончилась или пользователь отключил доступ: скажите ему об этом и предложите открыть Pichi. Только сигналы <a href="#keepalive">keep-alive</a> подавайте и дальше.</p>
+    <p>Другие порты не перебирайте. Там может слушать чужое приложение, и вместе с запросом оно получит ключ записи.</p>
+    <p class="note">Веб-страница и код внутри <code>WKWebView</code> к серверу не подключатся: запросы с заголовком <code>Origin</code> получают 403. Читайте API из нативного кода и передавайте текст в веб-слой сами.</p>
+  </div>
+  <div class="side"><figure class="cb" data-cb="request"></figure></div>
+</section>
+
+<section id="events">
+  <div>
+    <h2 data-ru="Живой поток">Stream events</h2>
+    <div class="path"><span class="m g">GET</span>/v1/sessions/{id}/events</div>
+    <p>Server-Sent Events. Самый быстрый способ получать текст: черновик приходит, пока человек ещё говорит.</p>
+    <h3 data-ru="Параметры">Parameters</h3>
+    <dl class="ps">
+      <div class="p"><dt><code>id</code><span>в пути · <em>обязательный</em></span></dt><dd><code>session_id</code> или <code>current</code>.</dd></div>
+      <div class="p"><dt><code>Last-Event-ID</code><span>заголовок</span></dt><dd>После обрыва: последний полученный номер. Pichi пришлёт все нумерованные события после него.</dd></div>
+      <div class="p"><dt><code>after</code><span>в запросе, число</span></dt><dd>То же самое, если заголовок задать нельзя.</dd></div>
+    </dl>
+    <h3 data-ru="События">Events</h3>
+    <dl class="ps">
+      <div class="p"><dt><code>state</code><span>с номером</span></dt><dd>Состояние записи: <code>seq</code>, <code>session_id</code>, <code>state</code>, <code>degraded</code>. <code>degraded: true</code> значит, что запись идёт с неполадкой, о которой Pichi предупреждает на своём экране, или стоит на паузе из-за звонка или Siri и потом продолжится сама.</dd></div>
+      <div class="p"><dt><code>partial</code><span>без номера</span></dt><dd>Черновик текущей фразы: <code>id</code>, <code>rev</code>, <code>text</code>. Пустой <code>text</code>: черновик закончился.</dd></div>
+      <div class="p"><dt><code>utterance</code><span>с номером</span></dt><dd>Готовая фраза: <code>seq</code>, <code>id</code>, <code>text</code>, <code>start</code>, <code>end</code>. Тот же <code>id</code> снова: фраза исправлена.</dd></div>
+      <div class="p"><dt><code>stopped</code><span>с номером</span></dt><dd>Запись закончилась: <code>seq</code>, <code>session_id</code>, <code>state</code>, <code>duration_s</code>. Последнее событие, после него поток закрывается.</dd></div>
+      <div class="p"><dt><code>ping</code><span>без номера</span></dt><dd>Каждые 15 секунд, если других событий нет.</dd></div>
+    </dl>
+    <h3 data-ru="Если поток прервался">Reconnecting</h3>
+    <p>Подключитесь снова через 2 секунды с <code>Last-Event-ID</code>. Черновики не нумеруются: после подключения Pichi сразу присылает текущий, а если он уже закончился, пустой. Поток закрывается и тогда, когда пользователь отключил любое из подключённых приложений или сменил профиль Pichi.</p>
+    <p>Прекратите повторы после события <code>stopped</code>, ответа 401 или 404, а также если соединения нет несколько раз подряд: сервер уже выключен. В фоне iOS приостанавливает ваше приложение. Когда оно вернётся на экран, подключитесь снова.</p>
+  </div>
+  <div class="side"><figure class="cb" data-cb="events"></figure><figure class="cb" data-cb="eventsAnswer"></figure></div>
+</section>
+
+<section id="transcript">
+  <div>
+    <h2 data-ru="Расшифровка">Get transcript</h2>
+    <div class="path"><span class="m g">GET</span>/v1/sessions/{id}/transcript</div>
+    <p>Весь текст текущей записи или только то, что изменилось. С <code>wait</code> это самый простой способ следить за записью: один запрос за другим, без потока.</p>
+    <h3 data-ru="Параметры">Parameters</h3>
+    <dl class="ps">
+      <div class="p"><dt><code>id</code><span>в пути · <em>обязательный</em></span></dt><dd><code>session_id</code> или <code>current</code>.</dd></div>
+      <div class="p"><dt><code>after</code><span>в запросе, число</span></dt><dd>Вернуть фразы, изменившиеся после этого номера. Без параметра придёт весь текст.</dd></div>
+      <div class="p"><dt><code>wait</code><span>в запросе, секунды, до 25</span></dt><dd>Не отвечать, пока ничего не изменилось. Ответ придёт с первым новым словом или когда время выйдет.</dd></div>
+    </dl>
+    <h3 data-ru="Ответ">Response</h3>
+    <dl class="ps">
+      <div class="p"><dt><code>next_after</code><span>число</span></dt><dd>Передайте его в <code>after</code> следующего запроса.</dd></div>
+      <div class="p"><dt><code>state</code><span>строка</span></dt><dd><code>starting</code>, <code>recording</code>, <code>stopping</code>, затем <code>stopped</code>, <code>interrupted</code> или <code>failed</code>.</dd></div>
+      <div class="p"><dt><code>degraded</code><span>да или нет</span></dt><dd>Запись идёт с неполадкой, о которой Pichi предупреждает на своём экране. Во время звонка или Siri тоже <code>true</code>: запись стоит на паузе и потом продолжается сама.</dd></div>
+      <div class="p"><dt><code>utterances</code><span>массив</span></dt><dd>Готовые фразы по времени: <code>seq</code>, <code>id</code>, <code>text</code>, <code>start</code>, <code>end</code>.</dd></div>
+      <div class="p"><dt><code>partial</code><span>объект или null</span></dt><dd>Черновик фразы, которую сейчас говорят: <code>id</code>, <code>rev</code>, <code>text</code>.</dd></div>
+      <div class="p"><dt><code>external_id</code><span>строка или null</span></dt><dd>Ваш идентификатор из ссылки старта. <code>null</code>, если вы его не передали.</dd></div>
+      <div class="p"><dt><code>duration_s</code><span>число</span></dt><dd>Длина записи на этот момент.</dd></div>
+      <div class="p"><dt><code>session_id</code><span>UUID</span></dt><dd>Номер записи.</dd></div>
+    </dl>
+  </div>
+  <div class="side"><figure class="cb" data-cb="transcript"></figure><figure class="cb" data-cb="transcriptAnswer"></figure></div>
+</section>
+
+<section id="status">
+  <div>
+    <h2 data-ru="Состояние">Get status</h2>
+    <div class="path"><span class="m g">GET</span>/v1/status</div>
+    <p>Идёт ли ещё запись, к которой относится ключ. Пригодится, когда ваше приложение перезапустилось посреди записи. Для этого храните порт и ключ, пока не получили весь текст. Если они потерялись, повторите ссылку старта с тем же <code>external_id</code>.</p>
+    <h3 data-ru="Ответ">Response</h3>
+    <dl class="ps">
+      <div class="p"><dt><code>recording</code><span>да или нет</span></dt><dd>Идёт ли эта запись прямо сейчас. О других записях сервер не сообщает.</dd></div>
+      <div class="p"><dt><code>active_session_id</code><span>UUID или null</span></dt><dd>Номер записи, пока она не закончилась.</dd></div>
+      <div class="p"><dt><code>external_id</code><span>строка или null</span></dt><dd>Ваш идентификатор. <code>null</code>, если запись закончилась или вы его не передали.</dd></div>
+      <div class="p"><dt><code>keepalive_s</code><span>число или null</span></dt><dd>Срок <a href="#keepalive">keep-alive</a>. <code>null</code>, если режим не включён.</dd></div>
+      <div class="p"><dt><code>platform</code><span>строка</span></dt><dd>На iPhone и iPad всегда <code>ios</code>.</dd></div>
+      <div class="p"><dt><code>port</code><span>число</span></dt><dd>Порт, на котором отвечает сервер.</dd></div>
+      <div class="p"><dt><code>api</code><span>число</span></dt><dd>Версия API, сейчас 1.</dd></div>
+      <div class="p"><dt><code>version</code>, <code>build</code><span>строки</span></dt><dd>Версия и сборка Pichi Voice.</dd></div>
+    </dl>
+  </div>
+  <div class="side"><figure class="cb" data-cb="status"></figure><figure class="cb" data-cb="statusAnswer"></figure></div>
+</section>
+
+<section id="received">
+  <div>
+    <h2 data-ru="Подтвердить получение">Confirm receipt</h2>
+    <div class="path"><span class="m po">POST</span>/v1/sessions/{id}/received</div>
+    <p>Последний запрос записи: ваше приложение получило весь текст. Ключ этой записи сразу перестаёт работать, а её текст исчезает из памяти сервера. Сама запись остаётся в Pichi.</p>
+    <h3 data-ru="Параметры">Parameters</h3>
+    <dl class="ps">
+      <div class="p"><dt><code>id</code><span>в пути · <em>обязательный</em></span></dt><dd><code>session_id</code> или <code>current</code>.</dd></div>
+      <div class="p"><dt><code>after</code><span>в запросе, число · <em>обязательный</em></span></dt><dd>Последний полученный номер: <code>next_after</code> из ответа с конечным <code>state</code> или <code>seq</code> события <code>stopped</code>.</dd></div>
+    </dl>
+    <h3 data-ru="Ответ">Response</h3>
+    <dl class="ps">
+      <div class="p"><dt><code>session_id</code><span>UUID</span></dt><dd>Номер записи.</dd></div>
+      <div class="p"><dt><code>state</code><span>строка</span></dt><dd><code>stopped</code>, <code>interrupted</code> или <code>failed</code>.</dd></div>
+    </dl>
+    <p>409 <code>not_all_received</code>: запись ещё не закончилась, или после вашего номера есть новый текст. Дочитайте и повторите. 401 после подтверждения значит, что оно уже принято: если ответ потерялся, повторять запрос больше не нужно.</p>
+  </div>
+  <div class="side"><figure class="cb" data-cb="received"></figure><figure class="cb" data-cb="receivedAnswer"></figure></div>
+</section>
+
+<section id="text">
+  <div>
+    <h2 data-ru="Фразы и черновик">Utterances and partial</h2>
+    <p>Pichi распознаёт речь по словам и объединяет их во фразы. Фраза заканчивается точкой, вопросом или восклицанием, паузой в 1 секунду или примерно на 240 символах.</p>
+    <table>
+      <thead><tr><th>Что пришло</th><th>Что сделать</th></tr></thead>
+      <tbody>
+        <tr><td><code>partial</code></td><td>Показать как печатающийся текст. <code>rev</code> растёт с каждым изменением. Ключевые слова ищите уже здесь: так подсказка появится, пока человек говорит.</td></tr>
+        <tr><td><code>utterance</code> с новым <code>id</code></td><td>Добавить фразу и считать черновик законченным. Фраза часто забирает только начало черновика: следующий <code>partial</code> начинается с его остатка. Не считайте эти слова сказанными ещё раз.</td></tr>
+        <tr><td><code>utterance</code> с известным <code>id</code></td><td>Заменить текст фразы: слово исправлено или к фразе добавились слова.</td></tr>
+        <tr><td><code>utterance</code> с пустым <code>text</code></td><td>Убрать фразу. Так Pichi забирает слова назад: например, убирает имя, когда включена защита личных данных. Прежний текст после этого не приходит ни в одном ответе.</td></tr>
+      </tbody>
+    </table>
+    <p>Слова, которые к концу записи остались в черновике, приходят готовой фразой перед событием <code>stopped</code>. Потом Pichi дорабатывает полный текст у себя, через API он не приходит.</p>
+    <p>Иногда запись идёт, а живого текста нет или он перестаёт приходить, обычно вместе с <code>degraded: true</code>. Не ждите текст бесконечно и покажите это пользователю.</p>
+    <h3 data-ru="Состояния записи">Recording states</h3>
+    <table>
+      <thead><tr><th>state</th><th>Смысл</th></tr></thead>
+      <tbody>
+        <tr><td><code>starting</code></td><td>Pichi готовит запись.</td></tr>
+        <tr><td><code>recording</code></td><td>Запись идёт.</td></tr>
+        <tr><td><code>stopping</code></td><td>Микрофон выключается.</td></tr>
+        <tr><td><code>stopped</code></td><td>Запись закончена.</td></tr>
+        <tr><td><code>interrupted</code></td><td>Запись прервалась: микрофон отключился и не вернулся или не удалось записать звук. Звонок и Siri запись не прерывают.</td></tr>
+        <tr><td><code>failed</code></td><td>Запись не удалось начать.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="side"><figure class="cb" data-cb="apply"></figure></div>
+</section>
+
+<section id="lifetime" class="one">
+  <div>
+    <h2 data-ru="Когда сервер отвечает">Server lifetime</h2>
+    <p>Сервер живёт вместе с записью. Начать запись по HTTP нельзя, поэтому порт и ключ записи приходят в ответе на ссылку.</p>
+    <table>
+      <thead><tr><th>Ситуация</th><th>Что происходит</th></tr></thead>
+      <tbody>
+        <tr><td>Запись идёт, на экране ваше приложение</td><td>Отвечает. Pichi продолжает запись в фоне.</td></tr>
+        <tr><td>Ваше приложение закрыли, запись идёт</td><td>Отвечает. После перезапуска продолжайте с сохранёнными портом и ключом или повторите ссылку старта. Если включён <a href="#keepalive">keep-alive</a> и вы не вернулись за заданный срок, Pichi сам закончит запись.</td></tr>
+        <tr><td>Запись закончилась</td><td>Отвечает ещё 5 секунд, чтобы вы дочитали последние фразы и <a href="#received">подтвердили получение</a>. После подтверждения ключ не работает сразу, без него вместе с сервером. Потом сервер выключается, и соединения нет. Если к этому времени идёт новая запись, прежний ключ получит 401.</td></tr>
+        <tr><td>Pichi открыт, записи нет</td><td>Соединения нет.</td></tr>
+        <tr><td>Pichi закрыт</td><td>Соединения нет. Ссылка старта запустит Pichi, и сервер включится вместе с записью.</td></tr>
+        <tr><td>Запись начал сам пользователь или другое приложение</td><td>401: ключа к такой записи у вас нет.</td></tr>
+        <tr><td>Пользователь отключил ваше приложение</td><td>401. Если других подключённых приложений нет, сервер выключается и соединения не будет. Так же после удаления и новой установки Pichi: доступ нужно разрешить заново.</td></tr>
+        <tr><td>В Pichi включён ограниченный режим</td><td>Соединения нет. В этом режиме расшифровки открываются только с паролем администратора, поэтому другим приложениям они тоже недоступны. Запись, начатая в этом режиме, остаётся закрытой, даже если его выключили до её конца.</td></tr>
+        <tr><td>Прошлые записи</td><td>Через этот API недоступны, их хранит сам Pichi.</td></tr>
+      </tbody>
+    </table>
+    <p class="note">Первый текст приходит через 2-3 секунды после начала записи: Pichi загружает модель распознавания, а запись в это время уже идёт. Дальше слово появляется в черновике в среднем через 1,4 секунды после того, как его сказали, а 90% слов - в пределах 2 секунд. Это замер на iPad Pro 2017 года.</p>
+  </div>
+</section>
+
+<section id="errors" class="one">
+  <div>
+    <h2 data-ru="Ошибки">Errors</h2>
+    <h3 data-ru="Ссылки: status=error и reason">Links: status=error and reason</h3>
+    <table>
+      <thead><tr><th>reason</th><th>Что случилось и что делать</th></tr></thead>
+      <tbody>
+        <tr><td><code>busy</code></td><td>Идёт другая запись, или Pichi ещё сохраняет прошлую. Повторите через пару секунд.</td></tr>
+        <tr><td><code>unauthorized</code></td><td>Только для стопа: токен неверный, отключён или выдан для другой схемы.</td></tr>
+        <tr><td><code>not_recording</code></td><td>Только для стопа: сейчас ничего не записывается, или <code>session_id</code> не от этой записи.</td></tr>
+        <tr><td><code>microphone_denied</code></td><td>У Pichi нет доступа к микрофону. Его включают в Настройках iOS.</td></tr>
+        <tr><td><code>setup_required</code></td><td>Не закончена первая настройка Pichi. Попросите пользователя открыть Pichi.</td></tr>
+        <tr><td><code>restricted_mode</code></td><td>В Pichi включён ограниченный режим: другие приложения не могут начать, закончить и читать запись. Доступ сохраняется и снова заработает, когда режим выключат.</td></tr>
+        <tr><td><code>unavailable</code></td><td>Данные Pichi сейчас скрыты или меняется профиль. Попросите пользователя открыть Pichi и повторите.</td></tr>
+        <tr><td><code>start_failed</code></td><td>Запись не началась, например не готова модель распознавания. Повторите.</td></tr>
+        <tr><td><code>storage_failed</code></td><td>Доступ не сохранился в Keychain. Повторите.</td></tr>
+        <tr><td><code>invalid_title</code>, <code>invalid_location</code>, <code>invalid_external_id</code>, <code>invalid_session_id</code></td><td>Значение слишком длинное, содержит управляющие символы или это не UUID.</td></tr>
+        <tr><td><code>invalid_keepalive_s</code></td><td>Срок keep-alive должен быть целым числом от 10 до 3600.</td></tr>
+        <tr><td><code>unknown_command</code></td><td>Такой ссылки нет. Проверьте путь.</td></tr>
+      </tbody>
+    </table>
+    <p>Ссылку без годного <code>return_url</code> Pichi оставляет без ответа: отвечать некуда. Поэтому ограничьте ожидание по времени, для первого старта с запасом на вопрос пользователю.</p>
+    <h3 data-ru="HTTP: код и JSON">HTTP: status code and JSON</h3>
+    <table>
+      <thead><tr><th>Код</th><th>Что случилось</th></tr></thead>
+      <tbody>
+        <tr><td>Нет соединения</td><td>Запись не идёт, и с конца прошлой прошло больше 5 секунд, в Pichi не осталось подключённых приложений или включён ограниченный режим.</td></tr>
+        <tr><td>401 <code>unauthorized</code></td><td>Нет ключа записи, он неверный или больше не действует: получение подтверждено, запись забыта или пользователь отключил доступ. Постоянный <code>token</code> здесь тоже даёт 401.</td></tr>
+        <tr><td>404 <code>not_found</code></td><td>Номер не от той записи, к которой относится ключ. На сигнал keep-alive так отвечает и запись, которая уже закончилась.</td></tr>
+        <tr><td>405 <code>method_not_allowed</code></td><td>Неверный метод: сигнал keep-alive и подтверждение отправляют через <code>POST</code>, всё остальное читают через <code>GET</code>.</td></tr>
+        <tr><td>409 <code>keepalive_off</code></td><td>Режим <a href="#keepalive">keep-alive</a> для этой записи не включён. Сигналы не нужны.</td></tr>
+        <tr><td>409 <code>not_all_received</code></td><td><a href="#received">Подтверждение</a> пришло раньше времени: запись ещё не закончилась, или есть текст после вашего номера.</td></tr>
+        <tr><td>503 <code>unavailable</code></td><td>Pichi ещё не готов.</td></tr>
+        <tr><td>400 <code>bad_request</code></td><td>Запрос не разобрать: это не HTTP или неверный адрес.</td></tr>
+        <tr><td>403 <code>forbidden</code></td><td>Запрос пришёл с веб-страницы (есть заголовок <code>Origin</code>) или <code>Host</code> не совпадает с адресом сервера.</td></tr>
+        <tr><td>413 <code>request_too_large</code></td><td>Запрос больше 16 КБ.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="limits" class="one">
+  <div>
+    <h2 data-ru="Безопасность и лимиты">Security and limits</h2>
+    <ul class="b">
+      <li>Сервер слушает только <code>127.0.0.1</code>. С другого устройства и из сети к нему не подключиться.</li>
+      <li>Токен содержит 256 случайных бит. Pichi хранит только его SHA-256 в Keychain этого устройства и по HTTP токен не выдаёт и не принимает.</li>
+      <li>У каждой записи свой ключ для HTTP. Он хранится только в памяти Pichi, к другим записям не подходит и не даёт ни начать, ни закончить запись. Даже если ключ попадёт к чужому приложению, постоянный доступ оно не получит.</li>
+      <li>По HTTP нельзя начать, остановить, переименовать запись или получить список записей.</li>
+      <li>Локальный API ничего не отправляет в интернет. Облачные функции Pichi, если пользователь их включил, от API не зависят.</li>
+      <li>iOS не сообщает Pichi, какое приложение открыло ссылку, а одну схему могут заявить несколько приложений. Поэтому вопрос показывает схему, а решает пользователь. Выбирайте приметную схему, например с названием вашей компании.</li>
+      <li>Любая программа на устройстве, у которой есть ключ записи, может читать её текст, пока ключ действует. Держите токен и ключ в Keychain, не пишите их в журналы.</li>
+    </ul>
+    <table>
+      <thead><tr><th>Лимит</th><th>Значение</th></tr></thead>
+      <tbody>
+        <tr><td>Одновременных записей</td><td>1</td></tr>
+        <tr><td>Открытых соединений</td><td>32. Если заняты все, место уступает то, которое дольше всех не прислало запрос</td></tr>
+        <tr><td>Размер запроса</td><td>16 КБ</td></tr>
+        <tr><td>Время на отправку запроса</td><td>10 секунд, потом соединение закрывается</td></tr>
+        <tr><td>Ожидание <code>wait</code></td><td>25 секунд</td></tr>
+        <tr><td><code>title</code>, <code>location</code>, <code>external_id</code></td><td>по 200 символов</td></tr>
+        <tr><td>Срок <code>keepalive_s</code></td><td>от 10 до 3600 секунд</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="checklist" class="one">
+  <div>
+    <h2 data-ru="Чек-лист">Checklist</h2>
+    <h3 data-ru="Перед выпуском">Before release</h3>
+    <ul class="b">
+      <li>Токен лежит в Keychain, передаётся только в ссылках и не попадает в журналы. По HTTP уходит только ключ записи и только на порт из ответа Pichi.</li>
+      <li>Приложение дочитывает текст до конца записи и отправляет <a href="#received">подтверждение</a>.</li>
+      <li>Ответ на ссылку принимается и после холодного запуска вашего приложения, но только с вашим одноразовым номером.</li>
+      <li>Одноразовый номер каждого старта хранится до ответа, даже если пользователь нажал старт ещё раз: первый токен приходит только один раз.</li>
+      <li>Отказ пользователя, <code>busy</code> и отсутствие ответа показаны понятным сообщением.</li>
+      <li>Фраза с известным <code>id</code> заменяет старую, с пустым текстом исчезает.</li>
+      <li>После обрыва и после возвращения из фона поток продолжается с <code>Last-Event-ID</code>. Если Pichi молчит около 10 секунд, пользователь об этом знает.</li>
+      <li>Если живого текста нет, пользователь видит, что запись всё равно идёт.</li>
+      <li>Пока нужны подсказки, ваше приложение не даёт экрану погаснуть: на заблокированном устройстве iOS приостанавливает его, а запись в Pichi продолжается.</li>
+      <li>Если приложение остаётся в фоне дольше 10 секунд, оно закрывает поток событий, а вернувшись, открывает его снова с <code>Last-Event-ID</code>: пока запись идёт, пропущенные фразы придут. Если она закончилась больше 5 секунд назад, они есть только в Pichi, и об этом стоит сказать пользователю. Пока поток открыт, Pichi считает, что текст читают, и распознаёт речь в полную силу. Переход по ссылке в Pichi занимает 1-2 секунды, ради него поток закрывать не нужно.</li>
+      <li>Если вы включаете <a href="#keepalive">keep-alive</a>: приложение проверяет <code>keepalive_s</code> в ответе, подаёт сигнал несколько раз за срок и сразу после возвращения на экран, не прекращает, пока Pichi не отвечает, и заканчивает вместе с записью.</li>
+      <li>Когда пользователь отключил доступ, приложение забывает токен и предлагает начать запись снова.</li>
+    </ul>
+    <h3 data-ru="Проверка на симуляторе">Testing on a simulator</h3>
+    <p>В симуляторе iOS адрес <code>127.0.0.1</code> общий с Mac, поэтому запросы удобно пробовать через cURL: подставьте в <code>PORT</code> и <code>KEY</code> значения из ответа на старт. Порт 47733 там принадлежит Pichi Voice для Mac, и сборки для симулятора начинают с 47734.</p>
+  </div>
+</section>
+
+<footer>Документ описывает API 1 для Pichi Voice на iPhone и iPad. Все имена и значения в примерах вымышлены.</footer>
+</main>
+</div>
+
+<script type="application/yaml" id="openapi">
+openapi: 3.1.0
+info:
+  title: Pichi Voice Local API
+  version: "1"
+  description: |
+    Живая расшифровка текущей записи Pichi Voice на этом же iPhone или iPad.
+
+    Запись начинают и заканчивают ссылками, а не HTTP:
+    `pichivoice://v1/session/start` и `pichivoice://v1/session/stop`.
+    Ответ на старт приносит номер записи, порт и `session_token`: ключ, который открывает
+    по HTTP только эту запись. Постоянный `token` нужен только в ссылках, сервер его не принимает.
+    По HTTP читают текст. Два запроса ничего не читают: сигнал `POST /v1/sessions/{id}/keepalive`
+    для записей, начатых с параметром `keepalive_s`, и `POST /v1/sessions/{id}/received`,
+    когда весь текст получен. После него ключ записи больше не работает.
+
+    Сервер отвечает только на 127.0.0.1, пока идёт запись и ещё 5 секунд после неё.
+    В остальное время соединения нет.
+    Запросы с заголовком Origin (веб-страницы, WKWebView) получают 403.
+servers:
+  - url: http://127.0.0.1:{port}
+    description: Pichi Voice на этом устройстве
+    variables:
+      port:
+        default: "47733"
+        description: Порт из ответа на ссылку старта. Отправляйте ключ записи только на него, соседние порты может занимать чужое приложение.
+        enum: ["47733", "47734", "47735", "47736", "47737", "47738", "47739", "47740"]
+security:
+  - session_token: []
+tags:
+  - name: Transcript
+  - name: Status
+  - name: Keep alive
+  - name: Receipt
+paths:
+  /v1/status:
+    get:
+      operationId: getStatus
+      tags: [Status]
+      summary: Get status
+      description: Идёт ли ещё запись, к которой относится ключ. Нужен, например, после перезапуска вашего приложения.
+      responses:
+        "200":
+          description: Состояние Pichi Voice
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
+              example:
+                active_session_id: 5C3B7C0E-1F6B-4E59-9C7B-2F0A1D7E4A11
+                api: 1
+                build: "39"
+                external_id: V-1042
+                keepalive_s: 300
+                platform: ios
+                port: 47733
+                recording: true
+                version: "1.0"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "413": { $ref: "#/components/responses/RequestTooLarge" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/sessions/{id}/transcript:
+    get:
+      operationId: getTranscript
+      tags: [Transcript]
+      summary: Get transcript
+      description: |
+        Без `after` возвращает весь текст записи. С `after` только фразы, изменившиеся после этого номера.
+        С `wait` ответ придёт с первым изменением или когда время выйдет.
+      parameters:
+        - { $ref: "#/components/parameters/SessionID" }
+        - name: after
+          in: query
+          description: Номер из `next_after` прошлого ответа.
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: wait
+          in: query
+          description: Сколько секунд ждать изменений. Больше 25 считается как 25.
+          schema: { type: integer, minimum: 0, maximum: 25, default: 0 }
+      responses:
+        "200":
+          description: Текст записи
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Transcript" }
+              example:
+                degraded: false
+                duration_s: 12.4
+                external_id: V-1042
+                next_after: 4
+                partial: { id: A1F0C3D2-1B2C-4D3E-9F4A-5B6C7D8E9F03, rev: 2, text: "Расскажите, как" }
+                session_id: 5C3B7C0E-1F6B-4E59-9C7B-2F0A1D7E4A11
+                state: recording
+                utterances:
+                  - { end: 4.9, id: 8E0B6B0C-52F5-4B0A-9B3E-6E0C6B1D2F01, seq: 3, start: 2.5, text: "Сколько это стоит и есть ли скидка?" }
+                  - { end: 8.3, id: 0D9C6B1E-7A55-4E1F-8E0E-3A2B1C4D5E02, seq: 4, start: 6.1, text: "Да, при заказе от десяти штук." }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "413": { $ref: "#/components/responses/RequestTooLarge" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/sessions/{id}/events:
+    get:
+      operationId: streamEvents
+      tags: [Transcript]
+      summary: Stream events
+      description: |
+        Server-Sent Events. Каждое событие: строка `event:` с именем и строка `data:` с JSON.
+        События `state`, `utterance` и `stopped` нумеруются строкой `id:`, она равна `seq`.
+        `partial` и `ping` приходят без номера. После подключения Pichi сразу присылает
+        текущий черновик, а если он уже закончился, пустой.
+
+        Имя события и схема данных: `state` StateEvent, `partial` Partial, `utterance` Utterance,
+        `stopped` StoppedEvent, `ping` пустой объект, если 15 секунд не было других событий.
+        После `stopped` поток закрывается.
+      parameters:
+        - { $ref: "#/components/parameters/SessionID" }
+        - name: Last-Event-ID
+          in: header
+          description: Последний полученный номер. Pichi пришлёт всё, что было после него.
+          schema: { type: integer, minimum: 0 }
+        - name: after
+          in: query
+          description: То же самое, если заголовок задать нельзя. Заголовок важнее.
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: Поток событий до конца записи
+          content:
+            text/event-stream:
+              schema: { type: string }
+              example: |
+                id: 2
+                event: state
+                data: {"degraded":false,"seq":2,"session_id":"5C3B7C0E-1F6B-4E59-9C7B-2F0A1D7E4A11","state":"recording"}
+
+                event: partial
+                data: {"id":"A1F0C3D2-1B2C-4D3E-9F4A-5B6C7D8E9F03","rev":1,"text":"Сколько это"}
+
+                id: 3
+                event: utterance
+                data: {"end":4.9,"id":"8E0B6B0C-52F5-4B0A-9B3E-6E0C6B1D2F01","seq":3,"start":2.5,"text":"Сколько это стоит и есть ли скидка?"}
+
+                event: partial
+                data: {"id":"A1F0C3D2-1B2C-4D3E-9F4A-5B6C7D8E9F03","rev":2,"text":""}
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "413": { $ref: "#/components/responses/RequestTooLarge" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/sessions/{id}/keepalive:
+    post:
+      operationId: keepAlive
+      tags: [Keep alive]
+      summary: Keep alive
+      description: |
+        Нужен, только если в ссылке старта был `keepalive_s` и он вернулся в ответе.
+        Каждый принятый сигнал начинает отсчёт заново. Если за `keepalive_s` секунд сигнала не было,
+        Pichi сам заканчивает запись и сохраняет её. Чтение текста и открытый поток сигналом не считаются.
+        Тело не нужно.
+      parameters:
+        - { $ref: "#/components/parameters/SessionID" }
+      responses:
+        "200":
+          description: Сигнал принят
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KeepAlive" }
+              example: { keepalive_s: 300, session_id: 5C3B7C0E-1F6B-4E59-9C7B-2F0A1D7E4A11, state: recording }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "409": { $ref: "#/components/responses/KeepAliveOff" }
+        "413": { $ref: "#/components/responses/RequestTooLarge" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /v1/sessions/{id}/received:
+    post:
+      operationId: confirmReceipt
+      tags: [Receipt]
+      summary: Confirm receipt
+      description: |
+        Последний запрос записи: ваше приложение получило весь текст.
+        Ключ записи сразу перестаёт работать, а её текст исчезает из памяти сервера. Сама запись остаётся в Pichi.
+        Тело не нужно.
+      parameters:
+        - { $ref: "#/components/parameters/SessionID" }
+        - name: after
+          in: query
+          required: true
+          description: Последний полученный номер, `next_after` или `seq` события `stopped`.
+          schema: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: Получение подтверждено
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Received" }
+              example: { session_id: 5C3B7C0E-1F6B-4E59-9C7B-2F0A1D7E4A11, state: stopped }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "405": { $ref: "#/components/responses/MethodNotAllowed" }
+        "409": { $ref: "#/components/responses/NotAllReceived" }
+        "413": { $ref: "#/components/responses/RequestTooLarge" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+components:
+  securitySchemes:
+    session_token:
+      type: http
+      scheme: bearer
+      description: Ключ одной записи, `session_token` из ответа на ссылку старта. Постоянный `token` сервер не принимает.
+  parameters:
+    SessionID:
+      name: id
+      in: path
+      required: true
+      description: "`session_id` из ответа на ссылку старта или слово `current`: запись, к которой относится ключ."
+      schema:
+        type: string
+        examples: [current, 5C3B7C0E-1F6B-4E59-9C7B-2F0A1D7E4A11]
+  responses:
+    BadRequest:
+      description: "Запрос не разобрать: это не HTTP или неверный адрес"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: bad_request, error: Malformed request. }
+    Unauthorized:
+      description: "Нет ключа записи, он неверный или больше не действует: получение подтверждено, запись забыта или доступ отключён"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: unauthorized, error: The session_token of a recording is required. }
+    Forbidden:
+      description: Запрос с веб-страницы (заголовок Origin) или с чужим Host
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: forbidden, error: Browser requests are not allowed. }
+    NotFound:
+      description: "Номер не от той записи, к которой относится ключ. На сигнал keep-alive так отвечает и запись, которая уже закончилась"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: not_found, error: Not found. }
+    MethodNotAllowed:
+      description: "Неверный метод: сигнал keep-alive и подтверждение отправляют через POST, всё остальное читают через GET"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: method_not_allowed, error: Method not allowed. }
+    KeepAliveOff:
+      description: Режим keep-alive для этой записи не включён
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: keepalive_off, error: This app did not start the recording with keepalive_s. }
+    NotAllReceived:
+      description: "Запись ещё не закончилась, или после указанного номера есть новый текст"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: not_all_received, error: "The recording goes on, or `after` is not its last number." }
+    RequestTooLarge:
+      description: Запрос больше 16 КБ
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: request_too_large, error: Request too large. }
+    Unavailable:
+      description: Pichi ещё не готов
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { code: unavailable, error: Pichi Voice is not ready. }
+  schemas:
+    Status:
+      type: object
+      required: [active_session_id, api, build, external_id, keepalive_s, platform, port, recording, version]
+      properties:
+        recording: { type: boolean, description: Идёт ли эта запись прямо сейчас }
+        active_session_id: { type: [string, "null"], format: uuid, description: "Номер записи, пока она не закончилась" }
+        external_id:
+          type: [string, "null"]
+          maxLength: 200
+          description: Ваш идентификатор из ссылки старта. null, если вы его не передали
+        keepalive_s:
+          type: [integer, "null"]
+          minimum: 10
+          maximum: 3600
+          description: Срок keep-alive в секундах. null, если режим не включён
+        platform: { type: string, const: ios, description: На iPhone и iPad всегда ios }
+        port: { type: [integer, "null"], description: "Порт, на котором отвечает сервер" }
+        api: { type: integer, const: 1, description: Версия API }
+        version: { type: string, description: Версия Pichi Voice }
+        build: { type: string, description: Сборка Pichi Voice }
+    Transcript:
+      type: object
+      required: [degraded, duration_s, external_id, next_after, partial, session_id, state, utterances]
+      properties:
+        session_id: { type: string, format: uuid }
+        external_id:
+          type: [string, "null"]
+          maxLength: 200
+          description: Ваш идентификатор из ссылки старта. null, если вы его не передали
+        state: { $ref: "#/components/schemas/State" }
+        degraded: { type: boolean, description: "Запись идёт с неполадкой, о которой Pichi предупреждает на своём экране, или стоит на паузе из-за звонка или Siri" }
+        duration_s: { type: number, description: Длина записи на этот момент в секундах }
+        next_after: { type: integer, description: Передайте в after следующего запроса }
+        partial:
+          description: Черновик фразы, которую сейчас говорят
+          oneOf:
+            - { $ref: "#/components/schemas/Partial" }
+            - { type: "null" }
+        utterances:
+          type: array
+          description: Готовые фразы по времени
+          items: { $ref: "#/components/schemas/Utterance" }
+    Utterance:
+      type: object
+      required: [seq, id, text, start, end]
+      properties:
+        seq: { type: integer, description: "Номер изменения, только растёт" }
+        id: { type: string, format: uuid, description: "Номер фразы. Тот же id снова значит, что фраза исправлена" }
+        text: { type: string, description: "Текст фразы. Пустая строка значит, что фразу нужно убрать" }
+        start: { type: number, description: Начало фразы в секундах от начала записи }
+        end: { type: number, description: Конец фразы в секундах от начала записи }
+    Partial:
+      type: object
+      required: [id, rev, text]
+      properties:
+        id: { type: string, format: uuid }
+        rev: { type: integer, description: Растёт с каждым изменением черновика }
+        text: { type: string, description: "Черновик. Пустая строка значит, что он закончился" }
+    StateEvent:
+      type: object
+      required: [seq, session_id, state, degraded]
+      properties:
+        seq: { type: integer }
+        session_id: { type: string, format: uuid }
+        state: { $ref: "#/components/schemas/State" }
+        degraded: { type: boolean, description: "Запись идёт с неполадкой, о которой Pichi предупреждает на своём экране, или стоит на паузе из-за звонка или Siri" }
+    StoppedEvent:
+      type: object
+      required: [seq, session_id, state, duration_s]
+      properties:
+        seq: { type: integer }
+        session_id: { type: string, format: uuid }
+        state: { type: string, enum: [stopped, interrupted, failed] }
+        duration_s: { type: number, description: Длина записи в секундах }
+    KeepAlive:
+      type: object
+      required: [keepalive_s, session_id, state]
+      properties:
+        session_id: { type: string, format: uuid }
+        state: { type: string, enum: [recording, stopping], description: "stopping значит, что запись уже заканчивается" }
+        keepalive_s: { type: integer, minimum: 10, maximum: 3600, description: "Срок, который сейчас действует" }
+    Received:
+      type: object
+      required: [session_id, state]
+      properties:
+        session_id: { type: string, format: uuid }
+        state: { type: string, enum: [stopped, interrupted, failed] }
+    State:
+      type: string
+      enum: [starting, recording, stopping, stopped, interrupted, failed]
+    Error:
+      type: object
+      required: [error, code]
+      properties:
+        error: { type: string, description: Текст для разработчика }
+        code: { type: string, enum: [bad_request, unauthorized, forbidden, not_found, method_not_allowed, keepalive_off, not_all_received, request_too_large, unavailable] }
+</script>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const SID = '5C3B7C0E-1F6B-4E59-9C7B-2F0A1D7E4A11';
+const PORT = 47733;
+const fields = { return_url: 'v-return', title: 'v-title', location: 'v-location', external_id: 'v-external', keepalive_s: 'v-keepalive' };
+const v = {};
+
+// Те же правила, что в Pichi: схема своя, текст без управляющих символов, до 200 знаков.
+const refused = /^(https?|file|data|javascript|about|blob|ftp|wss?|tel|telprompt|sms|mailto|webcal|maps|shortcuts|workflow|x-web-search|app-settings|app-prefs|prefs|pichivoice|.*https?|(itms|facetime|x-safari|googlechrome|firefox|microsoft-edge|brave|opera|yandexbrowser).*)$/;
+const schemeOf = (url) => (/^([a-z][a-z0-9+.-]*):/i.exec(url) || [, ''])[1].toLowerCase();
+function readValues() {
+  for (const name in fields) v[name] = name === 'external_id' ? $(fields[name]).value : $(fields[name]).value.trim();
+  const scheme = schemeOf(v.return_url);
+  const wrong = [];
+  const mark = (name, bad, text) => { $(fields[name]).setAttribute('aria-invalid', bad); if (bad) wrong.push(text); };
+  mark('return_url', !scheme || refused.test(scheme) || /\s/.test(v.return_url), 'return_url: нужна ссылка в схеме вашего приложения, например myapp://pichi. Без неё Pichi не ответит.');
+  for (const name of ['title', 'location', 'external_id']) mark(name, [...v[name]].length > 200, name + ': не больше 200 символов, иначе reason=invalid_' + name + '.');
+  mark('keepalive_s', v.keepalive_s && !(/^\d+$/.test(v.keepalive_s) && v.keepalive_s >= 10 && v.keepalive_s <= 3600), 'keepalive_s: целое число от 10 до 3600, иначе reason=invalid_keepalive_s.');
+  $('bad').textContent = wrong.join(' ');
+  v.scheme = scheme || 'myapp';
+}
+
+const enc = encodeURIComponent;
+const pairs = (list) => list.filter((p) => p[1]).map((p, i) => '  ' + (i ? '&' : '?') + p[0] + '=' + (p[1] === '<token>' ? p[1] : enc(p[1]))).join('\n');
+const callback = (list) => (v.return_url || 'myapp://pichi') + '\n' + list.map((p, i) => '  ' + (i || v.return_url.includes('?') ? '&' : '?') + p[0] + '=' + p[1]).join('\n');
+const sw = (s) => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+const js = (s) => "'" + String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+const json = (o) => JSON.stringify(o, null, 2);
+const ext = () => v.external_id || null;
+const keep = () => Number(v.keepalive_s) || null;
+const early = { code: 'not_all_received', error: 'The recording goes on, or `after` is not its last number.' };
+const KEY = 'q7V2mZ0cX9bN4sK1tR8yW5uE3iO6pA_dF-gH2jL0kM4';
+const off = { code: 'keepalive_off', error: 'This app did not start the recording with keepalive_s.' };
+const gone = { code: 'not_found', error: 'Not found.' };
+
+function swiftLink(name, items) {
+  const rows = items.filter((p) => p[1]).map((p) => '  .init(name: "' + p[0] + '", value: ' + p[1] + '),');
+  return 'var link = URLComponents(string: "pichivoice://v1/session/' + name + '")!\nlink.queryItems = [\n' + rows.join('\n') + '\n]\nUIApplication.shared.open(link.url!)';
+}
+function rnLink(name, items) {
+  const rows = items.filter((p) => p[1]).map((p) => '  ' + p[0] + ': ' + p[1] + ',');
+  return 'const params = {\n' + rows.join('\n') + '\n};\nconst query = Object.entries(params)\n  .filter(([, value]) => value)\n  .map(([name, value]) => `${name}=${encodeURIComponent(value)}`)\n  .join(\'&\');\nawait Linking.openURL(`pichivoice://v1/session/' + name + '?${query}`);';
+}
+// Обратная ссылка с одноразовым номером: по нему приложение узнаёт ответ на свою ссылку.
+const ridURL = () => (v.return_url || 'myapp://pichi') + (v.return_url.includes('?') ? '&' : '?') + 'rid=';
+const swRid = () => sw(ridURL()).slice(0, -1) + '\\(rid)"';
+const jsRid = () => '`' + ridURL().replace(/[\\`$]/g, '\\$&') + '${rid}`';
+const startItems = (quote, token, back) => [['return_url', back || quote(v.return_url)], ['token', token], ['title', v.title && quote(v.title)], ['location', v.location && quote(v.location)], ['external_id', v.external_id && quote(v.external_id)], ['keepalive_s', v.keepalive_s && quote(v.keepalive_s)]];
+const curl = (path, option = '-N') => '# PORT и KEY (session_token) из ответа на старт\ncurl ' + option + ' "http://127.0.0.1:$PORT' + path + '" \\\n  -H "Authorization: Bearer $KEY"';
+const phrase = (seq, id, text, start, end) => ({ end, id, seq, start, text });
+const U1 = '8E0B6B0C-52F5-4B0A-9B3E-6E0C6B1D2F01', U2 = '0D9C6B1E-7A55-4E1F-8E0E-3A2B1C4D5E02', P1 = 'A1F0C3D2-1B2C-4D3E-9F4A-5B6C7D8E9F03';
+const unauthorized = () => json({ code: 'unauthorized', error: 'The session_token of a recording is required.' });
+
+// Все примеры страницы: [подпись, язык, текст]. Значения подставляются из полей вверху.
+const blocks = {
+  plist: () => [['Info.plist', 'xml', `<key>LSApplicationQueriesSchemes</key>
+<array><string>pichivoice</string></array>
+
+<key>CFBundleURLTypes</key>
+<array><dict>
+  <key>CFBundleURLSchemes</key>
+  <array><string>${v.scheme}</string></array>
+</dict></array>
+
+<key>NSAppTransportSecurity</key>
+<dict><key>NSAllowsLocalNetworking</key><true/></dict>`]],
+  client: () => [['Swift', 'swift', `import SwiftUI
+
+/// Начать, читать и закончить. Это упрощённый образец:
+/// в нём нет переподключения и разбора кодов HTTP.
+@MainActor final class PichiClient: ObservableObject {
+  @Published var phrases: [Phrase] = []
+  @Published var draft = ""
+  @Published var problem: String?
+  private var token = Keychain.load("pichi")   // ваша обёртка
+  private var session: String?
+  private var reading: Task<Void, Never>?
+
+  struct Phrase: Decodable, Identifiable {
+    let id: String, text: String, start: Double
+  }
+  struct Draft: Decodable { let text: String }
+  struct Last: Decodable { let seq: Int }
+
+  /// Номера ссылок без ответа. Переживают перезапуск приложения, и их может быть несколько:
+  /// после двух нажатий «Начать» токен придёт только в одном из ответов.
+  private var waiting: [String] {
+    get { UserDefaults.standard.stringArray(forKey: "pichi-rids") ?? [] }
+    set { UserDefaults.standard.set(Array(newValue.suffix(20)), forKey: "pichi-rids") }
+  }
+
+  func start() {
+    open("start", ["title": ${sw(v.title)},
+                   "location": ${sw(v.location)},
+                   "external_id": ${sw(v.external_id)}])
+  }
+
+  func stop() { open("stop", ["session_id": session]) }
+
+  private func open(_ command: String, _ values: [String: String?]) {
+    let rid = UUID().uuidString   // по нему узнаём ответ на свою ссылку
+    waiting.append(rid)
+    var link = URLComponents(string: "pichivoice://v1/session/\\(command)")!
+    let own = ["return_url": ${swRid()}, "token": token]
+    link.queryItems = values.merging(own) { $1 }
+      .compactMap { name, value in value.map { URLQueryItem(name: name, value: $0) } }
+    UIApplication.shared.open(link.url!)
+  }
+
+  /// Вызовите из .onOpenURL { client.handle($0) }
+  func handle(_ url: URL) {
+    let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+    func answer(_ name: String) -> String? { items.first { $0.name == name }?.value }
+    guard let rid = answer("rid"), waiting.contains(rid) else { return }
+    waiting.removeAll { $0 == rid }
+    if let new = answer("token") { token = new; Keychain.save(new, "pichi") }
+    switch answer("status") {
+    case "denied": problem = "Пользователь не разрешил запись"
+    case "error": problem = answer("reason")
+    case "recording":
+      guard let port = answer("port"), let id = answer("session_id"), let key = answer("session_token") else { return }
+      if id != session { phrases = []; draft = "" }
+      (session, problem) = (id, nil)
+      reading?.cancel()
+      reading = Task { try? await read(port: port, id: id, key: key) }
+    default: break   // stopped, stopping
+    }
+  }
+
+  private func read(port: String, id: String, key: String) async throws {
+    let session = "http://127.0.0.1:\\(port)/v1/sessions/\\(id)"
+    var request = URLRequest(url: URL(string: session + "/events")!)
+    request.setValue("Bearer \\(key)", forHTTPHeaderField: "Authorization")
+    var event = ""
+    for try await line in try await URLSession.shared.bytes(for: request).0.lines {
+      if line.hasPrefix("event: ") { event = String(line.dropFirst(7)) }
+      guard line.hasPrefix("data: ") else { continue }
+      let data = Data(line.dropFirst(6).utf8)
+      if event == "partial" {
+        draft = try JSONDecoder().decode(Draft.self, from: data).text
+      } else if event == "utterance" {
+        let phrase = try JSONDecoder().decode(Phrase.self, from: data)
+        phrases.removeAll { $0.id == phrase.id }
+        if !phrase.text.isEmpty { phrases.append(phrase) }
+        phrases.sort { $0.start < $1.start }
+      } else if event == "stopped" {
+        // Весь текст получен: ключ этой записи больше не нужен
+        let last = try JSONDecoder().decode(Last.self, from: data).seq
+        request.url = URL(string: session + "/received?after=\\(last)")!
+        request.httpMethod = "POST"
+        _ = try await URLSession.shared.data(for: request)
+      }
+    }
+  }
+}`]],
+  start: () => [
+    ['Ссылка', 'url', 'pichivoice://v1/session/start\n' + pairs(startItems(String, '<token>'))],
+    ['Swift', 'swift', 'let rid = UUID().uuidString // сохраните до ответа\n// token: nil в первый раз\n' + swiftLink('start', startItems(sw, 'token', swRid()))],
+    ['React Native', 'js', 'const rid = uuid(); // случайный номер, сохраните до ответа\n// token: null в первый раз\n' + rnLink('start', startItems(js, 'token', jsRid()))]],
+  startAnswer: () => {
+    const ok = [['status', 'recording'], ['session_id', SID], ['port', PORT], ['session_token', KEY], ...(keep() ? [['keepalive_s', keep()]] : [])];
+    return [['Первый старт', 'url', callback([...ok, ['token', '<token>']])], ['Следующие', 'url', callback(ok)],
+      ['Отказ', 'url', callback([['status', 'denied']])], ['Ошибка', 'url', callback([['status', 'error'], ['reason', 'busy']])]];
+  },
+  receive: () => [['Swift', 'swift', `// SwiftUI: и открытое приложение, и холодный запуск
+ContentView().onOpenURL { client.handle($0) }
+
+// UIKit: приложение уже запущено
+func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+  contexts.forEach { client.handle($0.url) }
+}
+
+// UIKit: холодный запуск
+func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+           options: UIScene.ConnectionOptions) {
+  options.urlContexts.forEach { client.handle($0.url) }
+}`], ['React Native', 'js', `import { Linking } from 'react-native';
+
+function handle(url) {
+  const answer = {};
+  for (const pair of (url?.split('?')[1] ?? '').split('&')) {
+    const [name, value = ''] = pair.split('=');
+    answer[name] = decodeURIComponent(value);
+  }
+  if (!takeRid(answer.rid)) return; // не ответ на вашу ссылку: такого номера среди сохранённых нет
+  if (answer.token) saveToken(answer.token); // в Keychain
+  if (answer.status === 'recording') follow(answer.port, answer.session_id, answer.session_token);
+  if (answer.status === 'denied') show('Пользователь не разрешил запись');
+  if (answer.status === 'error') show(answer.reason);
+}
+
+Linking.getInitialURL().then(handle); // холодный запуск
+Linking.addEventListener('url', ({ url }) => handle(url));`]],
+  stop: () => [
+    ['Ссылка', 'url', 'pichivoice://v1/session/stop\n' + pairs([['return_url', v.return_url], ['token', '<token>'], ['session_id', SID]])],
+    ['Swift', 'swift', swiftLink('stop', [['return_url', swRid()], ['token', 'token'], ['session_id', 'sessionID']])],
+    ['React Native', 'js', rnLink('stop', [['return_url', jsRid()], ['token', 'token'], ['session_id', 'sessionId']])]],
+  stopAnswer: () => [['Готово', 'url', callback([['status', 'stopped'], ['session_id', SID]])], ['Ошибка', 'url', callback([['status', 'error'], ['reason', 'not_recording']])]],
+  keepalive: () => [['cURL', 'sh', curl('/v1/sessions/current/keepalive', '-X POST')],
+    ['Swift', 'swift', `/// Подаёт сигнал, пока запись нужна. Запустите после старта, отмените
+/// перед стопом. После возвращения на экран отмените прежнюю задачу
+/// и запустите снова. key: session_token, seconds: keepalive_s из ответа.
+func sendSignals(port: String, id: String, key: String, seconds: Int) async {
+  let url = URL(string: "http://127.0.0.1:\\(port)/v1/sessions/\\(id)/keepalive")!
+  var request = URLRequest(url: url)
+  request.httpMethod = "POST"
+  request.setValue("Bearer \\(key)", forHTTPHeaderField: "Authorization")
+  var misses = 0
+  while !Task.isCancelled {
+    let answer = try? await URLSession.shared.data(for: request).1 as? HTTPURLResponse
+    // Доступа, записи или режима больше нет: сигналы не нужны
+    if let code = answer?.statusCode, [401, 404, 409].contains(code) { return }
+    // Нет ответа: сервер Pichi мог закрыться на время. Пять быстрых
+    // повторов, потом обычный интервал
+    misses = answer == nil ? misses + 1 : 0
+    let pause = (1...5).contains(misses) ? 2 : min(60, seconds / 5)
+    try? await Task.sleep(for: .seconds(pause))
+  }
+}`],
+    ['React Native', 'js', `// Подаёт сигнал, пока запись нужна. Запустите после старта и снова
+// после возвращения на экран. key: session_token из ответа,
+// seconds: keepalive_s. Вернёт
+// функцию остановки: вызовите её перед стопом и перед новым запуском.
+function sendSignals(port, id, key, seconds) {
+  const url = \`http://127.0.0.1:\${port}/v1/sessions/\${id}/keepalive\`;
+  const headers = { Authorization: \`Bearer \${key}\` };
+  let misses = 0, timer = null, done = false;
+  const signal = async () => {
+    const res = await fetch(url, { method: 'POST', headers }).catch(() => null);
+    // Доступа, записи или режима больше нет: сигналы не нужны
+    if (done || (res && [401, 404, 409].includes(res.status))) return;
+    // Нет ответа: сервер Pichi мог закрыться на время. Пять быстрых
+    // повторов, потом обычный интервал
+    misses = res ? 0 : misses + 1;
+    const pause = misses >= 1 && misses <= 5 ? 2 : Math.min(60, seconds / 5);
+    timer = setTimeout(signal, pause * 1000);
+  };
+  signal();
+  return () => { done = true; clearTimeout(timer); };
+}`]],
+  keepaliveAnswer: () => [['200', 'json', json({ keepalive_s: keep() || 300, session_id: SID, state: 'recording' })], ['404', 'json', json(gone)], ['409', 'json', json(off)]],
+  request: () => [['Swift', 'swift', `/// port и key (session_token) из ответа на старт
+func pichiRequest(_ path: String) -> URLRequest {
+  var request = URLRequest(url: URL(string: "http://127.0.0.1:\\(port)\\(path)")!)
+  request.setValue("Bearer \\(key)", forHTTPHeaderField: "Authorization")
+  return request
+}
+
+let (data, response) = try await URLSession.shared.data(for: pichiRequest("/v1/status"))`],
+    ['React Native', 'js', `// port и key (session_token) из ответа на старт
+const response = await fetch(\`http://127.0.0.1:\${port}/v1/status\`, {
+  headers: { Authorization: \`Bearer \${key}\` },
+});
+const status = await response.json();`], ['cURL', 'sh', curl('/v1/status')]],
+  events: () => [['cURL', 'sh', curl('/v1/sessions/current/events')],
+    ['Swift', 'swift', `var request = URLRequest(url: url)
+request.setValue("Bearer \\(key)", forHTTPHeaderField: "Authorization")
+if let lastID { request.setValue(lastID, forHTTPHeaderField: "Last-Event-ID") }
+
+let (bytes, _) = try await URLSession.shared.bytes(for: request)
+var event = ""
+for try await line in bytes.lines {
+  if line.hasPrefix("id: ") { lastID = String(line.dropFirst(4)) }
+  if line.hasPrefix("event: ") { event = String(line.dropFirst(7)) }
+  if line.hasPrefix("data: ") { handle(event, Data(line.dropFirst(6).utf8)) }
+}`],
+    ['React Native', 'js', '// fetch в React Native не отдаёт поток по частям.\n// Читайте тот же текст запросом с wait, раздел «Расшифровка».']],
+  eventsAnswer: () => [['Поток', 'sse', [['state', 2, { degraded: false, seq: 2, session_id: SID, state: 'recording' }], ['partial', 0, { id: P1, rev: 1, text: 'Сколько это' }],
+      ['partial', 0, { id: P1, rev: 2, text: 'Сколько это стоит и есть ли' }], ['utterance', 3, phrase(3, U1, 'Сколько это стоит и есть ли скидка?', 2.5, 4.9)],
+      ['partial', 0, { id: P1, rev: 3, text: '' }], ['state', 4, { degraded: false, seq: 4, session_id: SID, state: 'stopping' }],
+      ['state', 5, { degraded: false, seq: 5, session_id: SID, state: 'stopped' }], ['stopped', 6, { duration_s: 41.2, seq: 6, session_id: SID, state: 'stopped' }]]
+      .map(([name, id, data]) => (id ? 'id: ' + id + '\n' : '') + 'event: ' + name + '\ndata: ' + JSON.stringify(data)).join('\n\n')], ['401', 'json', unauthorized()]],
+  transcript: () => [['cURL', 'sh', curl('/v1/sessions/current/transcript?after=0&wait=25')],
+    ['Swift', 'swift', `struct Phrase: Decodable { let id: String, text: String }
+struct Draft: Decodable { let text: String }
+struct Page: Decodable {
+  let state: String, next_after: Int, utterances: [Phrase], partial: Draft?
+}
+
+var after = 0, state = "recording", misses = 0
+while !["stopped", "interrupted", "failed"].contains(state) {
+  let url = URL(string: "http://127.0.0.1:\\(port)/v1/sessions/\\(id)"
+    + "/transcript?after=\\(after)&wait=25")!
+  var request = URLRequest(url: url)
+  request.setValue("Bearer \\(key)", forHTTPHeaderField: "Authorization")
+  guard let (data, response) = try? await URLSession.shared.data(for: request) else {
+    misses += 1
+    if misses == 6 { break }                 // 10 секунд тишины: Pichi больше не отвечает
+    try await Task.sleep(for: .seconds(2))   // обрыв: повторяем на тот же порт
+    continue
+  }
+  misses = 0
+  // 401: доступ отключён, 404: такой записи нет. Повторять незачем.
+  guard (response as? HTTPURLResponse)?.statusCode == 200 else { break }
+  let page = try JSONDecoder().decode(Page.self, from: data)
+  page.utterances.forEach(apply)
+  showDraft(page.partial?.text ?? "")
+  (after, state) = (page.next_after, page.state)
+}
+// Когда state конечный: POST /received с последним after`],
+    ['React Native', 'js', `const base = \`http://127.0.0.1:\${port}/v1/sessions/\${id}\`;
+const headers = { Authorization: \`Bearer \${key}\` };
+let after = 0, misses = 0;
+for (;;) {
+  const url = \`\${base}/transcript?after=\${after}&wait=25\`;
+  const res = await fetch(url, { headers }).catch(() => null);
+  if (!res) {
+    if (++misses === 6) break; // 10 секунд тишины: Pichi больше не отвечает
+    await new Promise((done) => setTimeout(done, 2000)); // обрыв: повторяем на тот же порт
+    continue;
+  }
+  misses = 0;
+  if (!res.ok) break; // 401: доступ отключён, 404: такой записи нет. Повторять незачем
+  const page = await res.json();
+  page.utterances.forEach(apply);
+  showDraft(page.partial?.text ?? '');
+  after = page.next_after;
+  if (['stopped', 'interrupted', 'failed'].includes(page.state)) {
+    // Весь текст получен: ключ этой записи больше не нужен
+    await fetch(\`\${base}/received?after=\${after}\`, { method: 'POST', headers });
+    break;
+  }
+}`]],
+  transcriptAnswer: () => [['200', 'json', json({ degraded: false, duration_s: 12.4, external_id: ext(), next_after: 4, partial: { id: P1, rev: 2, text: 'Расскажите, как' }, session_id: SID, state: 'recording',
+    utterances: [phrase(3, U1, 'Сколько это стоит и есть ли скидка?', 2.5, 4.9), phrase(4, U2, 'Да, при заказе от десяти штук.', 6.1, 8.3)] })],
+    ['401', 'json', unauthorized()], ['404', 'json', json(gone)]],
+  status: () => [['cURL', 'sh', curl('/v1/status')], ['Swift', 'swift', `struct Status: Decodable {
+  let recording: Bool, active_session_id: String?, external_id: String?
+}
+var request = URLRequest(url: URL(string: "http://127.0.0.1:\\(port)/v1/status")!)
+request.setValue("Bearer \\(key)", forHTTPHeaderField: "Authorization")
+let (data, _) = try await URLSession.shared.data(for: request)
+let status = try JSONDecoder().decode(Status.self, from: data)`],
+    ['React Native', 'js', `const res = await fetch(\`http://127.0.0.1:\${port}/v1/status\`, {
+  headers: { Authorization: \`Bearer \${key}\` },
+});
+const { recording, active_session_id, external_id } = await res.json();`]],
+  statusAnswer: () => [['Идёт запись', 'json', json({ active_session_id: SID, api: 1, build: '39', external_id: ext(), keepalive_s: keep(), platform: 'ios', port: PORT, recording: true, version: '1.0' })],
+    ['Запись закончилась', 'json', json({ active_session_id: null, api: 1, build: '39', external_id: null, keepalive_s: null, platform: 'ios', port: PORT, recording: false, version: '1.0' })]],
+  received: () => [['cURL', 'sh', curl('/v1/sessions/current/received?after=6', '-X POST')],
+    ['Swift', 'swift', `/// after: seq события stopped или next_after последнего ответа
+func confirm(port: String, id: String, key: String, after: Int) async throws {
+  let url = URL(string: "http://127.0.0.1:\\(port)/v1/sessions/\\(id)"
+    + "/received?after=\\(after)")!
+  var request = URLRequest(url: url)
+  request.httpMethod = "POST"
+  request.setValue("Bearer \\(key)", forHTTPHeaderField: "Authorization")
+  _ = try await URLSession.shared.data(for: request)
+}`],
+    ['React Native', 'js', `// after: next_after последнего ответа
+await fetch(\`http://127.0.0.1:\${port}/v1/sessions/\${id}/received?after=\${after}\`, {
+  method: 'POST',
+  headers: { Authorization: \`Bearer \${key}\` },
+});`]],
+  receivedAnswer: () => [['200', 'json', json({ session_id: SID, state: 'stopped' })], ['409', 'json', json(early)], ['401', 'json', unauthorized()]],
+  apply: () => [['Swift', 'swift', `var phrases: [String: Phrase] = [:]
+
+func apply(_ phrase: Phrase) {
+  // Новый id: добавить. Известный: заменить. Пустой текст: убрать.
+  phrases[phrase.id] = phrase.text.isEmpty ? nil : phrase
+}`], ['React Native', 'js', `const phrases = new Map();
+
+function apply(phrase) {
+  // Новый id: добавить. Известный: заменить. Пустой текст: убрать.
+  if (phrase.text) phrases.set(phrase.id, phrase);
+  else phrases.delete(phrase.id);
+}`]],
+};
+
+// Подсветка: один проход, каждый кусок экранируется отдельно.
+const rules = {
+  json: [[/"(?:[^"\\]|\\.)*"(?=\s*:)/, 'k'], [/"(?:[^"\\]|\\.)*"/, 's'], [/\b(?:true|false|null)\b|-?\b\d+(?:\.\d+)?\b/, 'n']],
+  swift: [[/\/\/.*/, 'c'], [/"(?:[^"\\]|\\.)*"/, 's'], [/\b(?:import|struct|class|func|var|let|if|else|guard|return|for|try|await|in|while|private|final|init|async|throws|nil|continue)\b|@\w+/, 'k'], [/\b\d+\b/, 'n']],
+  js: [[/\/\/.*/, 'c'], [/'(?:[^'\\]|\\.)*'|`[^`]*`/, 's'], [/\b(?:const|let|for|if|else|await|async|function|new|return|break)\b/, 'k'], [/\b\d+\b/, 'n']],
+  xml: [[/<[^>]+>/, 'c'], [/[^<>\s][^<>]*/, 's']],
+  url: [[/[?&][a-z_]+=/, 'k'], [/<token>/, 'n'], [/^\S+:\/\/\S*$/m, '']],
+  sh: [[/"[^"]*"/, 's'], [/(?:^|\s)-\w\b/, 'n']],
+  sse: [[/^(?:id|event):.*$/m, 'k'], [/"(?:[^"\\]|\\.)*"(?=\s*:)/, 'n'], [/"(?:[^"\\]|\\.)*"/, 's']],
+};
+function paint(text, lang) {
+  const set = rules[lang] || [];
+  if (!set.length) return esc(text);
+  const all = new RegExp(set.map((r) => '(' + r[0].source + ')').join('|'), 'gm');
+  let out = '', at = 0;
+  for (const m of text.matchAll(all)) {
+    const cls = set[m.slice(1, set.length + 1).findIndex((g) => g !== undefined)][1];
+    out += esc(text.slice(at, m.index)) + '<i class="' + cls + '">' + esc(m[0]) + '</i>';
+    at = m.index + m[0].length;
+  }
+  return out + esc(text.slice(at));
+}
+
+const chosen = {};
+let lang = 'Swift';
+try { lang = localStorage.getItem('pichi-docs-lang') || lang; } catch {}
+const languages = ['Swift', 'React Native', 'cURL', 'Ссылка'];
+function drawBlock(figure) {
+  const id = figure.dataset.cb, list = blocks[id]();
+  let on = chosen[id] ?? list.findIndex((b) => b[0] === lang);
+  if (on < 0) on = 0;
+  const tabs = list.length > 1 ? '<div class="tabs" role="tablist">' + list.map((b, i) => '<button type="button" role="tab" aria-selected="' + (i === on) + '" data-i="' + i + '">' + esc(b[0]) + '</button>').join('') + '</div>' : '<span class="cap">' + esc(list[0][0]) + '</span>';
+  figure.innerHTML = '<figcaption>' + tabs + '<button type="button" class="copy">Копировать</button></figcaption>' +
+    list.map((b, i) => '<pre data-l="' + esc(b[0]) + '" class="' + (b[1] === 'url' || b[1] === 'sse' ? 'wrap' : '') + (b[2].split('\n').length > 45 ? ' long' : '') + '"' + (i === on ? '' : ' hidden') + '><code>' + paint(b[2], b[1]) + '</code></pre>').join('');
+}
+const figures = [...document.querySelectorAll('.cb')];
+document.addEventListener('click', async (event) => {
+  const tab = event.target.closest('.tabs button'), copy = event.target.closest('.cb .copy');
+  if (tab) {
+    const figure = tab.closest('.cb'), label = tab.textContent;
+    if (languages.includes(label)) {
+      lang = label;
+      try { localStorage.setItem('pichi-docs-lang', lang); } catch {}
+      for (const key of Object.keys(chosen)) if (languages.includes(blocks[key]()[chosen[key]]?.[0])) delete chosen[key];
+      const has = (f) => blocks[f.dataset.cb]().some((b) => b[0] === label);
+      figures.filter(has).forEach(drawBlock);
+    } else { chosen[figure.dataset.cb] = Number(tab.dataset.i); drawBlock(figure); }
+  }
+  if (copy) {
+    const text = copy.closest('.cb').querySelector('pre:not([hidden])').textContent;
+    const url = /^\w+:\/\/\S*\n {2}[?&]/.test(text);
+    try { await navigator.clipboard.writeText(url ? text.replace(/\n {2}/g, '') : text); copy.textContent = 'Скопировано'; } catch { copy.textContent = 'Не удалось'; }
+    setTimeout(() => { copy.textContent = 'Копировать'; }, 1500);
+  }
+});
+
+function refresh() {
+  readValues();
+  figures.forEach(drawBlock);
+  $('s-ok').textContent = (v.return_url || 'myapp://pichi').split('?')[0] + '?status=recording';
+  $('s-end').textContent = (v.return_url || 'myapp://pichi').split('?')[0] + '?status=stopped';
+  document.querySelectorAll('.q-title').forEach((e) => { e.textContent = 'Разрешить приложению «' + v.scheme + '» записывать и читать расшифровку?'; });
+  document.querySelectorAll('.q-text').forEach((e) => { e.textContent = 'Приложение, которое открывает ссылки ' + v.scheme + '://, сможет начинать и останавливать запись и читать расшифровку текущей записи. Отключить его можно в настройках Pichi Voice, в разделе «Подключённые приложения».'; });
+}
+$('vals').addEventListener('input', refresh);
+refresh();
+
+// Песочница: те же ответы и порядок событий, что у сервера в Pichi.
+const sim = { grants: {}, log: null, timers: [], count: 0 };
+const script = [['Добрый день, давайте начнём.', 0.4], ['Сколько это стоит и есть ли скидка?', 1.4], ['Да, скидка есть при заказе от десяти штук.', 1.2], ['Хорошо, пришлите условия на почту.', 1.3]];
+const uuid = () => (self.crypto?.randomUUID?.() ?? '00000000-0000-4000-8000-000000000000'.replace(/0/g, () => Math.floor(Math.random() * 16).toString(16))).toUpperCase();
+const secret = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+const compact = (o) => JSON.stringify(o);
+function put(kind, title, text = '') {
+  const row = document.createElement('div');
+  row.className = kind;
+  const head = document.createElement('b');
+  head.textContent = title;
+  row.append(head, text);
+  const log = $('log'), end = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+  log.append(row);
+  while (log.childElementCount > 160) log.firstElementChild.remove();
+  if (end) log.scrollTop = log.scrollHeight;
+}
+const later = (seconds, run) => sim.timers.push(setTimeout(run, seconds * 1000));
+const shown = (list) => '\n' + list.filter((p) => p[1]).map((p, i) => '  ' + (i ? '&' : '?') + p[0] + '=' + (p[0] === 'token' ? p[1] : enc(p[1]))).join('\n');
+const answer = (list) => put('i', 'Pichi открывает ваш return_url', callback(list));
+const elapsed = () => Math.round((sim.log.ended ?? (performance.now() - sim.log.begun) / 1000) * 1000) / 1000;
+const show = (name, data) => put('e', 'Поток', (data.seq ? 'id: ' + data.seq + '\n' : '') + 'event: ' + name + '\ndata: ' + compact(data));
+function frame(name, data, numbered) {
+  const log = sim.log;
+  if (numbered) data = { ...data, seq: ++log.seq };
+  const sorted = Object.fromEntries(Object.keys(data).sort().map((k) => [k, data[k]]));
+  if (numbered) log.events.push([name, sorted]);
+  if (log.streaming) show(name, sorted);
+  return sorted;
+}
+function look(text, where) {
+  const word = $('sim-word').value.trim().toLowerCase();
+  if (!word || !text.toLowerCase().includes(word) || sim.log.found === sim.log.turn) return;
+  sim.log.found = sim.log.turn;
+  put('h', 'Ваше приложение', 'Нашли «' + word + '» ' + where + ': можно показать подсказку.');
+}
+function draw() {
+  const log = sim.log, live = !!log && !log.ended, scheme = v.scheme, served = Object.keys(sim.grants).length > 0;
+  $('dot').className = 'dot' + (live ? ' rec' : '');
+  $('sim-state').textContent = !log ? 'Pichi не записывает, сервер выключен'
+    : (live ? 'Запись идёт, ' : 'Запись закончена, ') + (!served ? 'но сервер выключен: подключённых приложений нет' : live ? 'сервер отвечает на порту ' + PORT : 'сервер отвечает ещё 5 секунд');
+  $('sim-stop').disabled = $('sim-hand').disabled = !live;
+  $('sim-revoke').disabled = !sim.grants[scheme];
+}
+function setState(state) { sim.log.state = state; frame('state', { degraded: false, session_id: sim.log.id, state }, true); }
+const kept = () => (sim.log.keepAlive ? [['keepalive_s', sim.log.keepAlive]] : []);
+/// Отсчёт keep-alive: каждый сигнал начинает его заново.
+function count() {
+  const log = sim.log;
+  clearTimeout(sim.silence);
+  if (!log?.keepAlive || log.state !== 'recording') return;
+  sim.silence = setTimeout(() => {
+    put('t', 'За ' + log.keepAlive + ' секунд сигнала не было', 'Pichi сам заканчивает запись. Обратной ссылки не будет: конец записи приходит в поток.');
+    finish(false);
+  }, log.keepAlive * 1000);
+}
+function record(token) {
+  sim.log = { id: uuid(), key: secret(), seq: 0, state: 'starting', begun: performance.now(), events: [], utterances: [], partial: null, owner: v.scheme, external: v.external_id || null, keepAlive: keep(), turn: 0, streaming: false };
+  setState('starting'); setState('recording');
+  answer([['status', 'recording'], ['session_id', sim.log.id], ['port', PORT], ['session_token', sim.log.key.slice(0, 6) + '…'], ...kept(), ...(token ? [['token', token]] : [])]);
+  count();
+  put('o', 'Ваше приложение подключается к потоку', 'GET http://127.0.0.1:' + PORT + '/v1/sessions/' + sim.log.id + '/events\nAuthorization: Bearer ' + sim.log.key.slice(0, 6) + '…');
+  sim.log.events.forEach(([name, data]) => show(name, data));
+  sim.log.streaming = true;
+  draw();
+  say(0);
+}
+function say(index) {
+  const log = sim.log;
+  if (index >= script.length) return;
+  const [text, pause] = script[index], words = text.split(' ');
+  later(pause, () => {
+    const id = uuid(), start = log.from = elapsed();
+    log.turn = index + 1;
+    words.forEach((_, i) => later(i * 0.3, () => {
+      log.partial = { id, rev: i + 1, text: words.slice(0, i + 1).join(' ') };
+      frame('partial', log.partial, false);
+      look(log.partial.text, 'в черновике');
+    }));
+    later(words.length * 0.3 + 0.4, () => {
+      log.utterances.push(frame('utterance', { id: uuid(), text, start, end: elapsed() }, true));
+      log.partial = null;
+      frame('partial', { id, rev: words.length + 1, text: '' }, false);
+      look(text, 'в готовой фразе');
+      say(index + 1);
+    });
+  });
+}
+function clearTimers() { sim.timers.forEach(clearTimeout); clearTimeout(sim.silence); sim.timers = []; }
+$('sim-start').onclick = () => {
+  if ($('bad').textContent) return put('t', 'Ссылка не отправлена', $('bad').textContent);
+  const token = sim.grants[v.scheme];
+  put('o', 'Ваше приложение открывает ссылку', 'pichivoice://v1/session/start' + shown([['return_url', v.return_url], ['token', token && token.slice(0, 6) + '…'], ['title', v.title], ['location', v.location], ['external_id', v.external_id], ['keepalive_s', v.keepalive_s]]));
+  if (sim.log && !sim.log.ended) {
+    const same = token && v.external_id && sim.log.owner === v.scheme && sim.log.external === v.external_id;
+    if (!same) return answer([['status', 'error'], ['reason', 'busy']]);
+    sim.log.keepAlive = keep() || sim.log.keepAlive;
+    count();
+    return answer([['status', 'recording'], ['session_id', sim.log.id], ['port', PORT], ['session_token', sim.log.key.slice(0, 6) + '…'], ...kept()]);
+  }
+  clearTimers(); sim.log = null;
+  if (token) return record();
+  $('sim-ask').hidden = false; $('log').hidden = true; $('sim-start').disabled = true;
+  if (innerWidth <= 1180) $('sim-ask').scrollIntoView({ block: 'center' });
+  $('sim-yes').focus({ preventScroll: true });
+};
+function closeAsk() { $('sim-ask').hidden = true; $('log').hidden = false; $('sim-start').disabled = false; }
+$('sim-no').onclick = () => { closeAsk(); answer([['status', 'denied']]); };
+$('sim-yes').onclick = () => {
+  closeAsk();
+  sim.grants[v.scheme] = secret();
+  put('t', 'Пользователь разрешил', 'Токен приходит один раз, приложение кладёт его в Keychain.');
+  record(sim.grants[v.scheme]);
+};
+$('sim-stop').onclick = () => {
+  const token = sim.grants[v.scheme];
+  put('o', 'Ваше приложение открывает ссылку', 'pichivoice://v1/session/stop' + shown([['return_url', v.return_url], ['token', token ? token.slice(0, 6) + '…' : ''], ['session_id', sim.log.id]]));
+  if (!token) return answer([['status', 'error'], ['reason', 'unauthorized']]);
+  finish(true);
+};
+$('sim-hand').onclick = () => {
+  put('t', 'Пользователь закончил запись в Pichi', sim.log.streaming ? 'Обратной ссылки не будет: конец записи приходит в поток.' : '');
+  finish(false);
+};
+function finish(byLink) {
+  const log = sim.log;
+  clearTimers();
+  $('sim-stop').disabled = $('sim-hand').disabled = true;
+  setState('stopping');
+  later(0.4, () => {
+    const draft = log.partial;
+    log.ended = elapsed(); log.partial = null;
+    if (draft) log.utterances.push(frame('utterance', { id: draft.id, text: draft.text, start: log.from, end: log.ended }, true));
+    setState('stopped');
+    if (draft) frame('partial', { id: draft.id, rev: draft.rev + 1, text: '' }, false);
+    frame('stopped', { duration_s: log.ended, session_id: log.id, state: 'stopped' }, true);
+    log.streaming = false;
+    if (byLink) answer([['status', 'stopped'], ['session_id', log.id]]);
+    draw();
+    later(5, () => { sim.log = null; put('t', 'Прошло 5 секунд', 'Сервер выключился, текст этой записи через API больше не доступен.'); draw(); });
+  });
+}
+$('sim-revoke').onclick = () => {
+  delete sim.grants[v.scheme];
+  put('t', 'Пользователь отключил ' + v.scheme, 'Поток закрыт. Следующий старт снова спросит разрешение.');
+  if (sim.log) sim.log.streaming = false;
+  if (sim.log?.owner === v.scheme) { sim.log.keepAlive = null; count(); }
+  draw();
+};
+function http(path, body, method = 'GET') {
+  const key = sim.log?.owner === v.scheme && sim.log.key;
+  put('o', 'Ваше приложение', method + ' ' + path + (key ? '\nAuthorization: Bearer ' + key.slice(0, 6) + '…' : ''));
+  if (!sim.log) return put('i', 'Нет соединения', 'Сервер включается вместе с записью. Начните запись ссылкой.');
+  if (!Object.keys(sim.grants).length) return put('i', 'Нет соединения', 'Подключённых приложений не осталось, и сервер выключился.');
+  if (!key || !sim.grants[v.scheme] || sim.log.received) return put('i', '401', unauthorized());
+  const [code, data] = body();
+  put('i', String(code), json(data));
+}
+$('sim-get').onclick = () => {
+  const after = Math.max(0, parseInt($('sim-after').value, 10) || 0);
+  http('/v1/sessions/current/transcript?after=' + after, () => {
+    const log = sim.log;
+    $('sim-after').value = log.seq;
+    return [200, { degraded: false, duration_s: elapsed(), external_id: log.owner === v.scheme ? log.external : null, next_after: log.seq, partial: log.partial, session_id: log.id, state: log.state, utterances: log.utterances.filter((u) => u.seq > after) }];
+  });
+};
+$('sim-status').onclick = () => http('/v1/status', () => {
+  const live = !sim.log.ended, own = live && sim.log.owner === v.scheme;
+  return [200, { active_session_id: live ? sim.log.id : null, api: 1, build: '39', external_id: own ? sim.log.external : null, keepalive_s: own ? sim.log.keepAlive : null, platform: 'ios', port: PORT, recording: live, version: '1.0' }];
+});
+$('sim-signal').onclick = () => http('/v1/sessions/current/keepalive', () => {
+  const log = sim.log;
+  if (log.ended) return [404, gone];
+  if (!log.keepAlive || log.owner !== v.scheme) return [409, off];
+  count();
+  return [200, { keepalive_s: log.keepAlive, session_id: log.id, state: log.state }];
+}, 'POST');
+$('sim-received').onclick = () => {
+  const after = parseInt($('sim-after').value, 10) || 0;
+  http('/v1/sessions/current/received?after=' + after, () => {
+    const log = sim.log;
+    if (!log.ended || after !== log.seq) return [409, early];
+    log.received = true;
+    return [200, { session_id: log.id, state: log.state }];
+  }, 'POST');
+};
+$('sim-clear').onclick = () => $('log').replaceChildren();
+$('vals').addEventListener('input', draw);
+put('t', 'Готово к работе', 'Нажмите «Start recording». Здесь появится всё, чем обмениваются приложения.');
+
+// Содержание для печати: песочницы на бумаге нет.
+document.querySelectorAll('section:not(.hero):not(.scr)').forEach((section) => {
+  const a = document.createElement('a');
+  a.href = '#' + section.id; a.textContent = section.querySelector('h2').textContent;
+  $('toc').append(a);
+});
+const about = document.createElement('p');
+about.className = 'pr'; about.textContent = document.querySelector('footer').textContent;
+$('toc').after(about);
+
+// Ссылка на раздел сразу открывает его, плавно прокручиваются только нажатия на самой странице.
+const opened = document.getElementById(location.hash.slice(1));
+if (opened) opened.scrollIntoView();
+const openedAt = scrollY;
+document.fonts.ready.then(() => {
+  if (opened && scrollY === openedAt) opened.scrollIntoView();
+  document.documentElement.classList.add('smooth');
+});
+
+// Навигация и поиск.
+const links = [...document.querySelectorAll('nav a')];
+const spy = new IntersectionObserver((entries) => {
+  for (const entry of entries) if (entry.isIntersecting) links.forEach((a) => {
+    const on = a.hash === '#' + entry.target.id;
+    if (on && !a.classList.contains('on') && innerWidth <= 860) $('nav').scrollTo({ left: a.offsetLeft - 40 });
+    a.classList.toggle('on', on);
+  });
+}, { rootMargin: '-90px 0px -70% 0px' });
+document.querySelectorAll('section[id]').forEach((s) => spy.observe(s));
+const index = [...document.querySelectorAll('section[id]')].flatMap((section) => {
+  const h2 = section.querySelector('h2'), title = h2 ? h2.textContent : 'Overview';
+  const said = (name, el) => (name + ' ' + (el?.dataset.ru || 'Обзор')).toLowerCase();
+  const rows = [...section.querySelectorAll('.p, tbody tr, h3')].map((row) => {
+    const head = row.matches('h3') ? row : row.firstElementChild;
+    const name = row.matches('.p') ? [...head.childNodes].filter((n) => n.nodeName !== 'SPAN').map((n) => n.textContent).join('') : head.textContent;
+    return { row, name, title, text: row.matches('h3') ? said(name, row) : row.textContent.toLowerCase() };
+  });
+  return [{ row: section, name: title, title: 'Раздел', text: said(title, h2) }, ...rows];
+});
+const hits = $('hits');
+$('find').addEventListener('input', () => {
+  const query = $('find').value.trim().toLowerCase();
+  const found = query.length < 2 ? [] : index.filter((x) => x.text.includes(query))
+    .sort((a, b) => b.name.toLowerCase().includes(query) - a.name.toLowerCase().includes(query)).slice(0, 12);
+  hits.replaceChildren(...found.map((x) => {
+    const li = document.createElement('li'), a = document.createElement('a'), small = document.createElement('small');
+    a.href = '#'; a.textContent = x.name; small.textContent = x.title; a.append(small);
+    a.onclick = (event) => {
+      event.preventDefault(); hits.hidden = true;
+      scrollTo({ top: x.row.getBoundingClientRect().top + scrollY - (innerWidth <= 860 ? 130 : 96) });
+      x.row.classList.remove('flash'); void x.row.offsetWidth; x.row.classList.add('flash');
+    };
+    li.append(a); return li;
+  }));
+  if (query.length >= 2 && !found.length) { const li = document.createElement('li'); li.style.padding = '10px 14px'; li.textContent = 'Ничего не нашлось'; hits.append(li); }
+  hits.hidden = query.length < 2;
+});
+$('find').addEventListener('keydown', (event) => { if (event.key === 'Enter') hits.querySelector('a')?.click(); if (event.key === 'Escape') hits.hidden = true; });
+document.addEventListener('click', (event) => { if (!event.target.closest('.find')) hits.hidden = true; });
+document.addEventListener('keydown', (event) => { if (event.key === '/' && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { event.preventDefault(); $('find').focus(); } });
+
+$('pdf').onclick = () => print();
+$('yaml').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([$('openapi').textContent.trim() + '\n'], { type: 'application/yaml' }));
+  a.download = 'pichi-local-api.openapi.yaml';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+}
+</script>
+</body>
+</html>
