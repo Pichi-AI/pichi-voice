@@ -57,6 +57,8 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
     private var cache: [String: CachedWindow] = [:]
     private var lastDiscovery: [String: Double] = [:]
     private var reportedFailures: Set<String> = []
+    private var lastCallWindow: String?
+    private var callWindowLines = 0
 
     func request(application: MeetingApplicationIdentity, boundWindowID: UInt32? = nil,
                  boundDocument: String? = nil, allowFocusedBrowserWindow: Bool = false, modules: MeetingCommunicationModuleSnapshot,
@@ -88,7 +90,11 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             self.reportFailure("window_count")
             return nil
         }
-        if descriptors.isEmpty { return [] }
+        let isRecording = boundWindowID != nil || allowFocusedBrowserWindow
+        if descriptors.isEmpty {
+            if isRecording { self.reportCallWindow("window_closed") }
+            return []
+        }
         do {
             var reader = MeetingMuteControlLocator.Reader()
             let app = AXUIElementCreateApplication(pid)
@@ -103,10 +109,11 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             }
             guard windows.count <= 16 else { self.reportFailure("ax_window_count"); return nil }
             var results: [MeetingCommunicationObservation] = []
+            var skipped = Set<String>()
             for window in windows {
                 guard let frame = try reader.frame(window),
                       let descriptor = MeetingMuteControlLocator.matchingWindow(processID: pid, frame: frame,
-                        title: try reader.string(window, kAXTitleAttribute as String), windows: descriptors) else { continue }
+                        title: try reader.string(window, kAXTitleAttribute as String), windows: descriptors) else { skipped.insert("window_unmatched"); continue }
                 let key = "\(pid):\(descriptor.windowID)"
                 var cached = self.cache[key]
                 if ProcessInfo.processInfo.systemUptime - (self.lastDiscovery[key] ?? -.infinity) >= 1 { cached = nil; self.cache[key] = nil }
@@ -117,15 +124,21 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                 }
                 if cached == nil {
                     let now = ProcessInfo.processInfo.systemUptime
-                    guard now - (self.lastDiscovery[key] ?? -.infinity) >= 1 else { continue }
+                    guard now - (self.lastDiscovery[key] ?? -.infinity) >= 1 else { skipped.insert("retry"); continue }
                     if self.lastDiscovery.count >= 64, self.lastDiscovery[key] == nil, let oldest = self.lastDiscovery.min(by: { $0.value < $1.value })?.key { self.lastDiscovery[oldest] = nil; self.cache[oldest] = nil }
                     self.lastDiscovery[key] = now
                     var areaPath: [AXUIElement]?, browserURL: String?
                     if browser {
-                        guard let path = try Hierarchy.outerDocument(in: window, reader: &reader), let area = path.last,
-                              let rawURL = try reader.documentURL(area), let document = Self.documentIdentity(rawURL),
+                        guard let path = try Hierarchy.outerDocument(in: window, reader: &reader), let area = path.last else {
+                            skipped.insert("no_single_page")
+                            continue
+                        }
+                        guard let rawURL = try reader.documentURL(area), let document = Self.documentIdentity(rawURL),
                               boundDocument == nil || boundDocument == document,
-                              candidates.contains(where: { $0.matches(bundleIdentifier: application.bundleIdentifier, documentURL: document) }) else { continue }
+                              candidates.contains(where: { $0.matches(bundleIdentifier: application.bundleIdentifier, documentURL: document) }) else {
+                            skipped.insert("other_page")
+                            continue
+                        }
                         areaPath = path
                         browserURL = rawURL
                     }
@@ -165,6 +178,11 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                     results.append(.init(snapshot: snapshot, evidence: evidence, acquiredAtHostTime: began, documentVersion: current.surface.documentVersion))
                 }
             }
+            if isRecording, !skipped.contains("retry") {
+                let inCall = results.contains { $0.evidence.callState == .inCall }
+                let reasons = skipped.union(results.isEmpty ? [] : ["no_call_controls"]).sorted().joined(separator: ",")
+                self.reportCallWindow(inCall ? "visible" : reasons.isEmpty ? "not_listed" : reasons, windows: windows.count, listed: listed.count)
+            }
             return results
         } catch {
             self.reportFailure("read_\(error)")
@@ -185,6 +203,14 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                          frame: frame, title: row[kCGWindowName as String] as? String)
         }
         return descriptors.count <= 512 ? descriptors : nil
+    }
+
+    private func reportCallWindow(_ code: String, windows: Int = 0, listed: Int = 0) {
+        let line = "call_window=\(code) windows=\(windows) listed=\(listed)"
+        guard line != self.lastCallWindow, self.callWindowLines < 300 else { return }
+        self.lastCallWindow = line
+        self.callWindowLines += 1
+        DebugLogger.shared.info("Meeting mute_observation \(line)", source: "MeetingCommunicationAXProbe")
     }
 
     private func reportFailure(_ code: String) {
