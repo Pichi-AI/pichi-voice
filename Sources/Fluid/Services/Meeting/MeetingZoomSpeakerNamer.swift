@@ -27,7 +27,10 @@ enum MeetingZoomSpeakerNamer {
             settings.addMeetingZoomOwnName(name)
         }
         let outcome = self.apply(roster, ownNames: settings.meetingZoomOwnNames + roster.ownNames, to: &session)
-        logger("zoom_names outcome=\(outcome.rawValue) people=\(roster.largestCount) own_name_detected=\(!roster.ownNames.isEmpty)")
+        let tracks = MeetingCallSpeakerNamer.voiceTracks(in: session)
+        let remote = tracks.values.filter { $0 == .applicationAudio }.count
+        logger("zoom_names outcome=\(outcome.rawValue) people=\(roster.largestCount) own_name_detected=\(!roster.ownNames.isEmpty) "
+            + "call_voices=\(remote) microphone_voices=\(tracks.count - remote)")
         return outcome
     }
 
@@ -41,7 +44,10 @@ enum MeetingZoomSpeakerNamer {
         let others = roster.names.filter { !own.contains(SettingsStore.meetingZoomNameKey($0)) }
         guard others.count == 1, let name = others.first else { return .ownNameUnknown }
         let spoken = Set(session.transcriptSegments.filter { !$0.isEcho }.compactMap(\.speakerID))
-        let voices = session.activeSpeakers.filter { spoken.contains($0.id) && $0.trackKind == .applicationAudio }
+        let tracks = MeetingCallSpeakerNamer.voiceTracks(in: session)
+        let voices = session.activeSpeakers.filter {
+            spoken.contains($0.id) && !$0.isLocalUser && (tracks[$0.id] ?? $0.trackKind) == .applicationAudio
+        }
         guard voices.count == 1, let index = session.speakers.firstIndex(where: { $0.id == voices[0].id }) else {
             return .notOneVoice
         }

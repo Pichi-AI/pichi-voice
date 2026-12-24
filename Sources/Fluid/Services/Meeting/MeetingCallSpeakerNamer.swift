@@ -32,6 +32,7 @@ enum MeetingCallSpeakerNamer {
             let speaker = session.speakers[$0]
             return speaker.mergedIntoSpeakerID == nil && !speaker.isLocalUser && segments[speaker.id] != nil
         }
+        let tracks = self.voiceTracks(in: session)
         var named = 0
         var details: [String] = []
         var mixedVoices: [(number: Int, index: Int)] = []
@@ -42,10 +43,11 @@ enum MeetingCallSpeakerNamer {
                 (start: origin + $0.start.seconds, end: origin + $0.end.seconds)
             }
             let match = self.match(for: spoken, in: timeline)
+            let track = tracks[speaker.id] ?? speaker.trackKind
             var outcome = match.outcome
             if !self.isUnnamed(speaker) {
                 outcome = .alreadyNamed
-            } else if speaker.trackKind == .microphone, timeline.ownNames.isEmpty {
+            } else if track == .microphone, timeline.ownNames.isEmpty {
                 outcome = .ownNameUnknown
             }
             if outcome == .named, let name = match.name {
@@ -54,10 +56,10 @@ enum MeetingCallSpeakerNamer {
             }
             let othersSpoke = outcome == .named && match.marked - match.best >= self.minimumSeconds
             if outcome == .severalPeople || othersSpoke { mixedVoices.append((number: number + 1, index: index)) }
-            if outcome == .ownName, speaker.trackKind == .microphone, match.best > ownVoice?.best ?? 0 {
+            if outcome == .ownName, track == .microphone, match.best > ownVoice?.best ?? 0 {
                 ownVoice = (id: speaker.id, best: match.best)
             }
-            details.append("call_voice v\(number + 1) track=\(speaker.trackKind.rawValue) outcome=\(outcome.rawValue) "
+            details.append("call_voice v\(number + 1) track=\(track.rawValue) outcome=\(outcome.rawValue) "
                 + "spoken=\(Int(match.spoken)) marked=\(Int(match.marked)) best=\(Int(match.best))")
         }
         var marksUser = false
@@ -234,6 +236,16 @@ enum MeetingCallSpeakerNamer {
             if session.reassignValidatedSegment(at: words[position], to: target) { moved += 1 }
         }
         return (people: people, moved: moved, kept: words.count - moved)
+    }
+
+    static func voiceTracks(in session: MeetingSession) -> [SessionSpeakerID: MeetingAudioTrackKind] {
+        let kinds = Dictionary(session.audioTracks.map { ($0.id, $0.kind) }, uniquingKeysWith: { first, _ in first })
+        var counts: [SessionSpeakerID: [MeetingAudioTrackKind: Int]] = [:]
+        for segment in session.transcriptSegments where !segment.isEcho {
+            guard let speakerID = segment.speakerID, let kind = kinds[segment.sourceTrackID] else { continue }
+            counts[speakerID, default: [:]][kind, default: 0] += 1
+        }
+        return counts.compactMapValues { $0.max { $0.value < $1.value }?.key }
     }
 
     static func isUnnamed(_ speaker: MeetingSessionSpeaker) -> Bool {

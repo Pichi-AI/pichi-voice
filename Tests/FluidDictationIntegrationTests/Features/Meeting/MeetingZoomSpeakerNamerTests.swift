@@ -24,7 +24,22 @@ final class MeetingZoomSpeakerNamerTests: XCTestCase {
         XCTAssertEqual(self.speaker(self.remote, in: session)?.identityCandidates.first?.source, MeetingZoomSpeakerNamer.oneOnOneSource)
         XCTAssertEqual(self.speaker(self.owner, in: session)?.displayName, "Speaker 1")
         XCTAssertEqual(self.speaker(self.owner, in: session)?.isLocalUser, true)
-        XCTAssertEqual(self.logs, ["zoom_names outcome=named people=2 own_name_detected=false"])
+        XCTAssertEqual(self.logs, ["zoom_names outcome=named people=2 own_name_detected=false call_voices=0 microphone_voices=0"])
+    }
+
+    func testOtherPersonIsFoundByTheTrackTheirWordsCameFrom() throws {
+        let microphone = PichiMeetingUICoordinators.microphoneTrack()
+        var application = PichiMeetingUICoordinators.microphoneTrack()
+        application.kind = .applicationAudio
+        var session = self.session()
+        session.audioTracks = [microphone, application]
+        session.speakers[0].isLocalUser = false
+        session.speakers[1].trackKind = .microphone
+        session.transcriptSegments = [self.segment(self.owner, track: microphone.id), self.segment(self.remote, track: application.id)]
+        let settings = try self.settings(ownNames: ["Имя А"])
+        XCTAssertEqual(self.apply(to: &session, settings: settings, names: ["Имя А", "Имя Б"]), .named)
+        XCTAssertEqual(session.speakers.map(\.displayName), ["Speaker 1", "Имя Б"])
+        XCTAssertEqual(self.logs, ["zoom_names outcome=named people=2 own_name_detected=false call_voices=1 microphone_voices=1"])
     }
 
     func testDetectedOwnNameIsUsedAndRemembered() throws {
