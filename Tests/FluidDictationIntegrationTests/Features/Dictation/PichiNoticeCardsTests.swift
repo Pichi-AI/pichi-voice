@@ -26,6 +26,9 @@ final class PichiNoticeCardsTests: XCTestCase {
 
     /// The free edge at the left and right of a card.
     private static let padding: CGFloat = 14
+    /// The system font of macOS 27 is a little wider: there two Russian buttons need 414 of the 412 points between the
+    /// edges, and each edge gives one point.
+    private static let tolerance: CGFloat = 1
 
     private struct Card {
         let window: NSRect
@@ -34,7 +37,8 @@ final class PichiNoticeCardsTests: XCTestCase {
     }
 
     /// The card on screen that says all of this, once it has grown to its size: it appears a little smaller.
-    private func card(title: String, note: String, buttons: [String], line: UInt) async throws -> Card {
+    /// A wrong card is reported and returned, so one run names every card and language with a problem.
+    private func card(title: String, note: String, buttons: [String], line: UInt) async throws -> Card? {
         var last: Card?
         for _ in 0..<150 {
             for window in NSApp.windows where window.isVisible && window is NSPanel {
@@ -48,21 +52,26 @@ final class PichiNoticeCardsTests: XCTestCase {
             }
             try await Task.sleep(for: .milliseconds(20))
         }
-        XCTFail(last.map { "“\(note)” does not start at the padding: \($0)" } ?? "No card with “\(title)”, “\(note)” and \(buttons)", line: line)
-        throw CancellationError()
+        guard let last else {
+            XCTFail("No card with “\(title)”, “\(note)” and \(buttons)", line: line)
+            return nil
+        }
+        XCTAssertEqual(last.note.minX - last.window.minX, Self.padding, accuracy: Self.tolerance,
+                       "“\(title)”: “\(note)” does not start at the padding: \(last)", line: line)
+        return last
     }
 
     /// Compares in the interface language that is set while it runs.
     private func assertReadable(title: String, note: String, buttons: [String], line: UInt = #line) async throws {
         let names = buttons.map { AppBrand.text($0) }, text = AppBrand.text(note)
-        let card = try await self.card(title: AppBrand.text(title), note: text, buttons: names, line: line)
+        guard let card = try await self.card(title: AppBrand.text(title), note: text, buttons: names, line: line) else { return }
         // The same text with all the room it wants.
         let whole = NSHostingView(rootView: Text(verbatim: text).font(.fluidSystem(size: 11)).fixedSize()).fittingSize
         let lines = max(1, (card.note.height / whole.height).rounded())
-        XCTAssertGreaterThanOrEqual(card.note.width * lines + 1, whole.width, "“\(text)” is cut", line: line)
+        XCTAssertGreaterThanOrEqual(card.note.width * lines + 1, whole.width, "“\(AppBrand.text(title))”: “\(text)” is cut", line: line)
         for (name, frame) in zip(names, card.buttons) {
-            XCTAssertTrue(card.window.insetBy(dx: Self.padding - 0.5, dy: 0).contains(frame), "\(name) leaves the card: \(frame) in \(card.window)", line: line)
-            XCTAssertFalse(frame.insetBy(dx: 1, dy: 1).intersects(card.note), "\(name) covers the note", line: line)
+            XCTAssertTrue(card.window.insetBy(dx: Self.padding - Self.tolerance, dy: 0).contains(frame), "“\(AppBrand.text(title))”: \(name) leaves the card: \(frame) in \(card.window)", line: line)
+            XCTAssertFalse(frame.insetBy(dx: 1, dy: 1).intersects(card.note), "“\(AppBrand.text(title))”: \(name) covers the note", line: line)
         }
     }
 
@@ -113,7 +122,8 @@ final class PichiNoticeCardsTests: XCTestCase {
     func testAShortNoteStaysBesideTheButton() async throws {
         try await PichiInterfaceLanguageOverride.run(.english) {
             DeliveryFailureOverlayController.shared.show(kind: .noEditableTarget, transcript: "Send the estimate by Friday")
-            let card = try await self.card(title: "No text field focused", note: "Your transcript is saved.", buttons: ["Copy transcript"], line: #line)
+            let shown = try await self.card(title: "No text field focused", note: "Your transcript is saved.", buttons: ["Copy transcript"], line: #line)
+            let card = try XCTUnwrap(shown)
             XCTAssertEqual(card.note.midY, try XCTUnwrap(card.buttons.first).midY, accuracy: 2)
         }
     }

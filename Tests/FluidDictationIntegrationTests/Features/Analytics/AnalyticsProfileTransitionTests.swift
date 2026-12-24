@@ -86,7 +86,10 @@ final class AnalyticsProfileTransitionTests: XCTestCase {
         XCTAssertTrue(isDone)
         await service.suspendForProfileTransition()
         XCTAssertFalse(isCrashStored)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path), "No database is created")
+        // Switching a report off keeps its request in a file here until the cleanup. The folder may stay, but empty.
+        let isFolder = FileManager.default.fileExists(atPath: folder.path)
+        let left = isFolder ? try FileManager.default.subpathsOfDirectory(atPath: folder.path) : []
+        XCTAssertEqual(left, [], "No database, none of its side files and no request is left")
     }
 
     /// An upload that gets no answer must not hold up a sign-out. Its report stays with the old profile.
