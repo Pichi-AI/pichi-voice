@@ -10,6 +10,11 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
     /// timestamp only without a recording clock context. No production capture supplies one now
     /// (tests do); it is not a future-time allowance for other PCM.
     static let maximumAcquisitionDivergenceSeconds: Double = 0.020
+    /// Echo-cancelled sound runs behind its stamp: 8 ms measured with the bundled canceller, 12 ms until
+    /// the end of a sound has faded. After an unmute its first packets could hold sound from before.
+    static let echoCancellerHistorySeconds: Double = 0.020
+    /// Longer than the canceller can hold a packet back while it waits for the speaker sound.
+    private static let echoCancellerInputSeconds: Double = 1
     private static let acquisitionAttachmentKey = "ai.pichi.voice.microphoneAcquisitionInterval" as CFString
 
     private final class AcquisitionInterval: NSObject {
@@ -104,6 +109,7 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
     private var deliveredBuffers = 0
     private var rejectedBuffers = 0
     private var lossHandler: (@Sendable () -> Void)?
+    private var echoCancellerInputs: [(end: UInt64, lead: UInt64)] = []
     private var lastLossAt: UInt64?
     /// Only immutable, previously confirmed acquisition intervals survive a negative/ordinary
     /// stop. Retiring old intervals denies their late output rather than allowing a broad prefix.
@@ -186,6 +192,19 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
         self.lock.withLock { self.lossHandler = report }
     }
 
+    /// Call with each microphone packet that goes to the echo canceller before this gate. A stamp may run
+    /// ahead of the delivery (see `submit`), which can no longer be seen when the canceller's output arrives.
+    func noteEchoCancellerInput(_ sampleBuffer: CMSampleBuffer) {
+        let now = self.hostTime()
+        guard let metadata = self.metadata(sampleBuffer) else { return }
+        let lead = metadata.end > now ? min(metadata.end - now, self.quarantineTicks) : 0
+        let kept = Self.ticks(Self.echoCancellerInputSeconds)
+        self.lock.withLock {
+            self.echoCancellerInputs.removeAll { $0.end > now + kept || now - min(now, $0.end) > kept }
+            self.echoCancellerInputs.append((metadata.end, lead))
+        }
+    }
+
     /// Call from the adapter's existing non-real-time sample queue. The small PCM block is copied
     /// only after a bounded reservation; retaining an arbitrary system backing allocation is avoided.
     /// False means a mute, a loss reported to `onLostAudio`, or a stamp before the end of audio already
@@ -194,8 +213,10 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
     /// `acquisitionHostTime` has no production caller (tests only); without a recording clock context
     /// it must lie within the 20 ms bound above. PCM without that evidence keeps the strict
     /// canonical-clock admission path; its timestamps are never relaxed.
+    /// `fromEchoCanceller` marks sound that was processed before admission: it counts as captured earlier
+    /// than its stamp, by the canceller's delay and by the lead of the packets it was made from.
     @discardableResult
-    func submit(_ sampleBuffer: CMSampleBuffer, acquisitionHostTime: UInt64? = nil,
+    func submit(_ sampleBuffer: CMSampleBuffer, acquisitionHostTime: UInt64? = nil, fromEchoCanceller: Bool = false,
                 deliveryQueue: DispatchQueue, delivery: @escaping @Sendable (CMSampleBuffer) -> Void) -> Bool {
         let now = self.hostTime()
         var reportLoss: (@Sendable () -> Void)?
@@ -215,6 +236,10 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
             metadata.end = now
         }
         let item: Item? = self.lock.withLock {
+            if fromEchoCanceller {
+                let history = Self.ticks(Self.echoCancellerHistorySeconds) + (self.echoCancellerInputs.map(\.lead).max() ?? 0)
+                metadata.start -= min(metadata.start, history)
+            }
             guard self.intakeOpenLocked, let epochStart = self.epochStart,
                   self.startsInEpochLocked(metadata, epochStart: epochStart),
                   // Independent CoreMedia scale conversions can differ by one native host tick

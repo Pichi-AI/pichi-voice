@@ -100,7 +100,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             recordingClock.map { (track.kind, $0.source(track.id)) }
         })
         let privacyGate = configuration.mode.capturesComputerAudio
-            ? MeetingMicrophonePrivacyGate(configuration: .init(admissionPolicy: .latchedTransitions),
+            ? MeetingMicrophonePrivacyGate(configuration: .init(admissionPolicy: .latchedTransitions, maximumQueuedBuffers: 512),
                                           clockContext: clockContexts[.microphone]) : nil
         let muteMonitor: MeetingCallMicrophoneObservation?
         let microphoneControl = privacyGate.map { gate in
@@ -210,9 +210,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             else { throw MeetingCaptureError.applicationNotSelected }
 
             let outputRoute = Self.currentOutputRouteSnapshot()
-            // Direct AEC's short render history cannot align a quarantined microphone.
-            // Use the existing VPIO path; a SCK fallback retains honest unfiltered metadata.
-            let preferDirectAEC3 = privacyGate == nil && MeetingDirectAEC3Gate.enabled()
+            let preferDirectAEC3 = MeetingDirectAEC3Gate.enabled()
             let decision = MeetingCapturePathDecider.decide(
                 mode: configuration.mode,
                 microphone: configuration.microphone,
@@ -1218,11 +1216,24 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
             return
         }
         if outputType == .microphone, !privacyPassed, let privacyGate = self.privacyGate {
+            // Echo cancellation needs the microphone together with the speaker sound, so it runs before
+            // the gate's delay. What it returns takes the gate through MeetingAECPrivacyAdmission.
+            if case .active = aecState, let pipeline {
+                pipeline.consumeCapture(self.microphonePCMNormalizer.normalize(sampleBuffer), stream: streamToken)
+                return
+            }
+            // A route change or a terminal failure turns the state raw before the canceller is detached.
+            // What it still holds is older than this packet and has to enter the gate first.
+            if case .raw = aecState { pipeline?.retireForEchoChange(retainOnly: true) }
             privacyGate.submit(sampleBuffer, deliveryQueue: self.callbackQueue) { [weak self, weak stream] approved in
                 guard let stream else { return }
                 self?.consumeStreamSample(stream, sampleBuffer: approved, outputType: .microphone,
                     privacyPassed: true, expectedGeneration: streamToken.generation,
                     clockPassed: clockPassed, drainingOwnedClock: drainingOwnedClock)
+            }
+            if case .armed = aecState {
+                self.validateArmedCallback(self.microphonePCMNormalizer.normalize(sampleBuffer), kind: .capture,
+                    stream: stream, token: streamToken)
             }
             return
         }
@@ -1246,7 +1257,7 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
         case .microphone:
             let sampleBuffer = self.microphonePCMNormalizer.normalize(sampleBuffer)
             self.comparisonProbe?.offer(sampleBuffer, stage: .microphoneInput, producerEpoch: streamToken.generation)
-            switch aecState {
+            switch privacyPassed ? .raw : aecState {
             case .active:
                 pipeline?.consumeCapture(sampleBuffer, stream: streamToken)
             case .armed:
@@ -1496,7 +1507,7 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
 
     private func installAECForSupportedSpeaker(revision: UInt64) async throws {
         // Release must never construct or install direct AEC3; Debug honours the kill switch.
-        guard Self.directAEC3Available, self.privacyGate == nil else { return }
+        guard Self.directAEC3Available else { return }
         // Construction is bound to one precise producer: object identity, stream generation, and
         // the route revision that authorized it. Everything below re-checks that exact triple.
         let reserved = self.stateLock.withLock { () -> (ownership: MeetingCaptureStreamOwnership, token: UInt64)? in
@@ -1535,6 +1546,9 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
             }
             let candidate = MeetingAECPipeline(
                 processor: processor, committer: committer,
+                privacyAdmission: self.privacyGate.map {
+                    self.makeAECPrivacyAdmission(gate: $0, committer: committer, ownership: reserved.ownership)
+                },
                 diagnosticObserver: self.comparisonProbe.map { probe in
                     { frame, output, statistics in probe.recordAECFrame(frame, output: output, statistics: statistics) }
                 }
@@ -1572,6 +1586,40 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
             else { return }
             _ = self.aecActivation.armReadyCandidate()
         }
+    }
+
+    private func makeAECPrivacyAdmission(
+        gate: MeetingMicrophonePrivacyGate, committer: MeetingAECOutputCommitter, ownership: MeetingCaptureStreamOwnership
+    ) -> MeetingAECPrivacyAdmission {
+        let producer = MeetingAECStreamToken(generation: ownership.streamGeneration, identity: ownership.streamIdentity)
+        return MeetingAECPrivacyAdmission(
+            gate: gate, deliveryQueue: self.callbackQueue,
+            isCurrent: { [weak self] in self?.microphoneCommitter === committer },
+            deliverRetired: { [weak self] sample in
+                guard let self else { return committer.retainPendingCapture(sample, unfiltered: true) }
+                self.deliverRetiredEchoOutput(sample, committer: committer, producer: producer)
+            },
+            inputObserver: self.comparisonProbe.map { probe in
+                { sample in probe.offer(sample, stage: .microphoneInput, producerEpoch: producer.generation) }
+            }
+        )
+    }
+
+    /// The route or the stream changed while the gate held this packet.
+    private func deliverRetiredEchoOutput(
+        _ sample: CMSampleBuffer, committer: MeetingAECOutputCommitter, producer: MeetingAECStreamToken
+    ) {
+        // Echo labels can no longer be stored; the sound still is.
+        if self.stateLock.withLock({ self.routeSafetyPersistenceFailed }) {
+            _ = self.microphoneWriter.enqueue(sample, producerEpoch: producer.generation)
+            return
+        }
+        let wasCovered = committer.liveCoverageInterruption == nil
+        let current = self.ownedMicrophoneCommitter(producer: producer)?.0
+        MeetingAECPrivacyAdmission.keepAfterRouteChange(sample, current: current, retired: committer)
+        guard current == nil else { return }
+        if wasCovered { self.reportLiveCoverage(of: committer) }
+        self.retainRetiredCommitterIfPending(committer)
     }
 
     /// Must be called with `stateLock` held. Pointer identity alone can repeat after a dealloc, so

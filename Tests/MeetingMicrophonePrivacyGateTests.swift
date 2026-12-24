@@ -166,6 +166,7 @@ private enum Fixture {
             try await self.latchedQuotaDoesNotInventMute(checks)
             try await self.onlyLostAudioIsReported(checks)
             try await self.stampsAheadOfTheirDelivery(checks)
+            try await self.echoCancelledSoundIsOlderThanItsStamp(checks)
             print("MeetingMicrophonePrivacyGate: \(checks.count) assertions passed; synthetic PCM only, no hardware or files")
         } catch { fputs("\(error.localizedDescription)\n", stderr); exit(1) }
     }
@@ -254,6 +255,43 @@ private enum Fixture {
         gate.setAdmitted(false, observedAtHostTime: clock.now())
         clock.set(1_006.1); gate.setAdmitted(true, observedAtHostTime: clock.now())
         try checks.require(submit(9, endingAt: 1_006.12, at: 1_006.13), "an earlier lead moved later PCM across an unmute")
+        await gate.stop()
+    }
+
+    /// The echo canceller runs before the gate: its output still holds sound from before its stamp.
+    static func echoCancelledSoundIsOlderThanItsStamp(_ checks: Checks) async throws {
+        let clock = HostClock(), sink = Sink(), reports = Counter()
+        let context = try MeetingRecordingClock(timebase: .init(startedHostTime: 1_000_000_000_000, machTimebaseNumerator: 1,
+            machTimebaseDenominator: 1, firstPresentationTime: nil, recordingTimePolicy: .hostMonotonicV1)).source(UUID())
+        let gate = MeetingMicrophonePrivacyGate(clockContext: context, hostTime: { clock.now() }, automaticWatchdog: false)
+        gate.onLostAudio { reports.increment() }
+        func packet(_ marker: Float, endingAt end: Double) throws -> CMSampleBuffer {
+            let time = { CMTime(seconds: $0, preferredTimescale: 1_000_000_000) }
+            let mapping = try context.mapping(frameCount: 80, start: time(end - 0.01), end: time(end), discontinuityBefore: false)
+            return try context.timedCopy(Fixture.sample(marker, at: end - 0.01), mapping: mapping, producerEpoch: 1)
+        }
+        func submit(_ marker: Float, endingAt end: Double, at now: Double) throws -> Bool {
+            clock.set(now)
+            return try gate.submit(packet(marker, endingAt: end), fromEchoCanceller: true, deliveryQueue: sink.queue) { sink.receive($0) }
+        }
+        clock.set(1_000.1); gate.setAdmitted(true, observedAtHostTime: clock.now())
+        try checks.require(!submit(1, endingAt: 1_000.125, at: 1_000.13), "sound held since before the unmute admitted")
+        try checks.require(submit(2, endingAt: 1_000.135, at: 1_000.14), "sound captured after the unmute lost")
+        clock.set(1_001.2); gate.checkFreshnessAndDrain(); sink.joined()
+        try checks.require(sink.snapshot.0 == [2], "echo-cancelled sound left the quarantine wrongly")
+
+        // The canceller got this sound 30 ms before its stamp said it was captured and returned it later.
+        gate.setAdmitted(false, observedAtHostTime: clock.now())
+        clock.set(1_001.28); gate.noteEchoCancellerInput(try packet(0, endingAt: 1_001.31))
+        clock.set(1_001.281); gate.setAdmitted(true, observedAtHostTime: clock.now())
+        try checks.require(!submit(3, endingAt: 1_001.32, at: 1_001.34), "the lead of the canceller's input ignored")
+        try checks.require(submit(4, endingAt: 1_001.35, at: 1_001.36), "sound after the lead lost")
+        // The lead of an old packet is forgotten.
+        clock.set(1_003); gate.noteEchoCancellerInput(try packet(0, endingAt: 1_002.99))
+        gate.setAdmitted(false, observedAtHostTime: clock.now())
+        clock.set(1_003.001); gate.setAdmitted(true, observedAtHostTime: clock.now())
+        try checks.require(submit(5, endingAt: 1_003.035, at: 1_003.04), "an earlier lead moved later sound across an unmute")
+        try checks.require(reports.value == 0, "a mute reported as lost audio")
         await gate.stop()
     }
 
