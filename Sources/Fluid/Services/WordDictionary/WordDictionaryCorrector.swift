@@ -73,13 +73,32 @@ nonisolated struct WordDictionaryCorrector: Sendable {
                 continue
             }
             let range = tokens[position].range.lowerBound..<tokens[position + found.count - 1].range.upperBound
-            let listed = self.decided(found.text, found.word), place = Correction(range: range, text: listed.text, in: text[end...]).range
+            var listed = self.decided(found.text, found.word)
+            listed.text = self.withoutRest(listed.text, of: listed.word, before: tokens[(position + found.count)...], after: range, in: text)
+            let place = Correction(range: range, text: listed.text, in: text[end...]).range
             let correction = Correction(range: place, text: Self.capitalized(listed.text, like: text[place]), word: listed.word)
             if !correction.isMade(in: text), !Self.isAddress(correction, in: text), !Self.isCaseForm(correction, in: text) { corrections.append(correction) }
             end = correction.range.upperBound
             position = tokens[position...].firstIndex { $0.range.lowerBound >= end } ?? tokens.count
         }
         return corrections
+    }
+
+    /// A short way to say a name whose other words follow already is only its beginning: "юникредит" in "юникредит банках"
+    /// is "ЮниКредит" and no "ЮниКредит Банк".
+    private func withoutRest(_ text: String, of word: Int, before next: ArraySlice<Token>, after range: Range<String.Index>, in source: String) -> String {
+        let written = text.split(separator: " "), listed = self.words[word].text.split(separator: " ").map(String.init)
+        // A name with signs takes in what stands beside it already.
+        guard written.count > 1, written.count == listed.count, !Correction.hasSign(text[...]) else { return text }
+        let rest = (1..<listed.count).first { start in
+            var end = range.upperBound
+            return next.count >= listed.count - start && zip(listed[start...], next).allSatisfy { part, token in
+                defer { end = token.range.upperBound }
+                return Self.isLink(source[end..<token.range.lowerBound], " -")
+                    && (token.spelling == WordDictionaryIndex.folded(part) || WordForms.isForm(token.spelling, of: part))
+            }
+        }
+        return rest.map { written[..<$0].joined(separator: " ") } ?? text
     }
 
     // MARK: - Lists
@@ -297,7 +316,7 @@ nonisolated struct WordDictionaryCorrector: Sendable {
         for (place, list) in self.lists.enumerated() {
             guard let position = list.placed[phrase]?.first(where: { $0.before == before.spelling })?.word else { continue }
             let word = list.start + position
-            if self.isKept(spelling, from: word, in: place) { return nil }
+            if self.isKept(spelling, from: word, in: place) || self.hasRule(for: heard, before: place) { return nil }
             if list.index.form(phrase)?.word == position { return self.listed(phrase, as: written) }
             // "Перекрёсток" loses a vowel: "в Перекрёстке".
             let listed = self.words[word].text
@@ -314,6 +333,28 @@ nonisolated struct WordDictionaryCorrector: Sendable {
         let changed = Self.phrase(spelling).split(separator: " ").filter { !written.contains($0) }.map(String.init) + [spelling]
         let same = self.first(word)
         return self.lists[..<place].contains { list in changed.contains { list.index.position(ofForm: $0).map { list.start + $0 != same } ?? false } }
+    }
+
+    /// Whether an earlier list writes something else for a part of a name that was heard right: the person who wants "особом" for
+    /// "детском" gets it in "в детском мире" too.
+    private func hasRule(for heard: ArraySlice<Token>, before place: Int) -> Bool {
+        guard self.lists[..<place].contains(where: { !$0.heard.isEmpty }) else { return false }
+        return heard.indices.contains { first in
+            var phrase = ""
+            return heard[first...].contains { token in
+                phrase += (phrase.isEmpty ? "" : " ") + Self.phrase(token.spelling)
+                return self.lists[..<place].contains { list in
+                    list.heard[phrase].map { Self.phrase(WordDictionaryIndex.folded(self.words[list.start + $0].text)) != phrase } ?? false
+                }
+            }
+        }
+    }
+
+    /// Whether a phrase is a listed name itself and a rule for one of its words comes first.
+    private func isRuled(_ phrase: String, _ word: Int, as heard: ArraySlice<Token>) -> Bool {
+        guard heard.count > 1, Self.phrase(WordDictionaryIndex.folded(self.words[word].text)) == Self.phrase(phrase),
+              let place = self.lists.lastIndex(where: { $0.start <= word }) else { return false }
+        return self.hasRule(for: heard, before: place)
     }
 
     private func isHeardRight(_ spelling: String) -> Bool { self.lists.contains { $0.index.isHeardRight(spelling) } }
@@ -407,7 +448,8 @@ nonisolated struct WordDictionaryCorrector: Sendable {
             && Self.isLinked(tokens[position - 1], tokens[position], by: " ", in: text) ? tokens[position - 1] : nil
         for (count, phrase) in phrases.enumerated().reversed() {
             // The person's own "Дом.РФ" is no mishearing of a "ДОМ.РФ" that another list holds.
-            if let word = self.word(heardAs: phrase), count > 0 || word < tokens[position].name?.word ?? .max {
+            if let word = self.word(heardAs: phrase), count > 0 || word < tokens[position].name?.word ?? .max,
+               !self.isRuled(phrase, word, as: tokens[position...position + count]) {
                 // "И венты" are "ивенты" heard in two parts, and no single "ивент".
                 let parted = count > 0 ? self.listed(phrase.replacingOccurrences(of: " ", with: "")) : nil
                 return (parted.flatMap { $0.word == word ? $0.text : nil } ?? self.words[word].text, word, count + 1)
@@ -579,13 +621,14 @@ nonisolated struct WordDictionaryCorrector: Sendable {
     /// are missing: "в детском мире".
     private func name(at position: Int, in tokens: [Token], of text: String) -> (text: String, word: Int, count: Int)? {
         var found: (text: String, word: Int, count: Int)?
-        for list in self.lists where !list.names.isEmpty {
+        for (place, list) in self.lists.enumerated() where !list.names.isEmpty {
             var stem = Substring(tokens[position].spelling)
             for _ in 0...WordForms.longestEnding where !stem.isEmpty {
                 for name in list.names[String(stem)] ?? [] where name.parts.count > found?.count ?? 0 && position + name.parts.count <= tokens.count {
                     let heard = tokens[position..<position + name.parts.count]
                     guard let said = name.text(for: heard, in: text),
-                          heard.indices.dropFirst().allSatisfy({ Self.isLinked(tokens[$0 - 1], tokens[$0], by: " ", in: text) }) else { continue }
+                          heard.indices.dropFirst().allSatisfy({ Self.isLinked(tokens[$0 - 1], tokens[$0], by: " ", in: text) }),
+                          !self.hasRule(for: heard, before: place) else { continue }
                     found = (said, list.start + name.word, heard.count)
                 }
                 stem = stem.dropLast()
@@ -611,17 +654,20 @@ nonisolated struct WordDictionaryCorrector: Sendable {
     }
 
     /// Whether an address is right as it stands: "hr@mail.ru" names no "HR", "https://asp.net" no ".NET", and Latin letters
-    /// stay there for a word that the person writes in Russian ones ("info@lumeko.example", "github.com/lumeko").
+    /// stay there for a word that the person writes in Russian ones ("info@lumeko.example", "github.com/lumeko"). So does a
+    /// Russian letter among them: "DNС.ru" is another address than "DNS.ru".
     private static func isAddress(_ correction: Correction, in text: String) -> Bool {
         func letters(_ text: some StringProtocol) -> String { WordDictionaryIndex.folded(text).filter { $0.isLetter || $0.isNumber } }
         let place = correction.range, before = text[..<place.lowerBound].suffix(500), after = text[place.upperBound...].prefix(500)
-        let isOtherScript = text[place].allSatisfy { $0.isASCII || !$0.isLetter } && correction.text.contains { $0.isLetter && !$0.isASCII }
-        guard isOtherScript || letters(text[place]) == letters(correction.text) else { return false }
+        func isOther(_ letter: Character) -> Bool { !letter.isASCII && letter.isLetter }
+        let written = text[place], isMixed = written.split { !$0.isLetter }.contains { $0.contains(where: isOther) && !$0.allSatisfy(isOther) }
+        let isRewritten = isMixed || !written.contains(where: isOther) && correction.text.contains(where: isOther)
+        guard isRewritten || letters(written) == letters(correction.text) else { return false }
         let start = before[(before.lastIndex(where: \.isWhitespace) ?? before.startIndex)...], end = after.prefix { !$0.isWhitespace }
         if ["@", "://", "www."].contains(where: (start + end).lowercased().contains) { return true }
-        guard isOtherScript else { return false }
+        guard isRewritten else { return false }
         // Only a dot inside the word is its own: "apteca.ru" is a listed way to hear "Аптека.ру".
-        let word = text[place].replacingOccurrences(of: "[A-Za-z0-9](.*[A-Za-z0-9])?", with: "aa", options: .regularExpression)
+        let word = isMixed ? "aa" : written.replacingOccurrences(of: "[A-Za-z0-9](.*[A-Za-z0-9])?", with: "aa", options: .regularExpression)
         return "\(start)\(word)\(end)".range(of: "[A-Za-z0-9][.][0-9]{0,2}[A-Za-z]", options: .regularExpression) != nil
     }
 

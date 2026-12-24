@@ -818,6 +818,40 @@ final class WordDictionaryCorrectorTests: XCTestCase {
         XCTAssertEqual(self.corrected("Пьёт aмлодипин"), "Пьёт амлодипин")
     }
 
+    /// A Russian letter in an address makes it another address, so it is not for a dictionary to change.
+    func testAnAddressKeepsItsLettersOfBothAlphabets() {
+        let corrector = WordDictionaryCorrector(words: [.init(text: "DNS", heardAs: ["днс"]), .init(text: "Zoom", heardAs: ["зум"])])
+        let mixed = "DN" + "С"
+        for text in ["user@\(mixed).ru", "https://\(mixed).ru/path", "www.\(mixed).ru", "\(mixed).ru", "https://Zoom" + "е.ru/j"] {
+            XCTAssertEqual(corrector.corrected(text), text)
+        }
+        XCTAssertEqual(corrector.corrected("Настрой \(mixed)."), "Настрой DNS.", "Outside an address the word is found as before")
+    }
+
+    func testAPersonsRuleForAWordAppliesInsideAReadyMadeName() {
+        let ready = WordDictionaryCorrector(words: [.init(text: "Детский мир"), .init(text: "Русский Стандарт", heardAs: ["(в) русском стандарте"])])
+        let own = WordDictionaryCorrector(words: [.init(text: "особом", heardAs: ["детском", "детский"]), .init(text: "ГОСТе", heardAs: ["стандарте"])], before: ready)
+        XCTAssertEqual(ready.corrected("в детском мире"), "в Детском мире")
+        XCTAssertEqual(own.corrected("в детском мире"), "в особом мире")
+        XCTAssertEqual(own.corrected("это детский мир"), "это особом мир")
+        XCTAssertEqual(ready.corrected("в русском стандарте"), "в Русском Стандарте")
+        XCTAssertEqual(own.corrected("в русском стандарте"), "в русском ГОСТе")
+        // A rule that only gives the same word its capital letter stands in no name's way.
+        let capital = WordDictionaryCorrector(words: [.init(text: "Мир", heardAs: ["мир"])], before: ready)
+        XCTAssertEqual(capital.corrected("это детский мир"), "это Детский мир")
+    }
+
+    func testAShortNameIsNotCompletedWhenItsRestFollows() {
+        let corrector = WordDictionaryCorrector(words: [.init(text: "ЮниКредит Банк", heardAs: ["юникредит"])])
+        for (text, right) in [
+            ("счёт в юникредит", "счёт в ЮниКредит Банк"), ("в юникредит банке", "в ЮниКредит Банке"), ("юникредит, банк", "ЮниКредит Банк, банк"),
+            ("в юникредит банках", "в ЮниКредит банках"), ("Клиенты в ЮниКредит Банках", "Клиенты в ЮниКредит Банках"), ("в юникредитах", "в ЮниКредит Банках"),
+        ] {
+            XCTAssertEqual(corrector.corrected(text), right)
+            XCTAssertEqual(corrector.corrected(right), right, "Nothing is left to correct")
+        }
+    }
+
     /// There is no list of English words, so one of them has to sound just like the word of a ready-made dictionary.
     func testReadyMadeDictionariesLeaveOtherLatinWordsAlone() {
         let corrector = self.corrector(own: ["Аспенити"], before: ["Аккузид", "Аллегра", "аспирин", "Перфектил", "аспарт"])

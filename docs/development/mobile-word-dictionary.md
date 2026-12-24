@@ -52,7 +52,8 @@ says nothing about capital ones, so `МРТ` stays for a listed `мрт`. A name
 Ефремцевой` is right for a listed Нина Ефремцева. The letter `ё` comes back from the list, also in `Соловьев` with a
 capital letter, and is never taken away. A word of the person's own
 is always right and wins over a ready-made one, also in its spelling: with SLACK and СберБанк among the person's words `слак`
-becomes SLACK and `в сбер банке` becomes `в СберБанке`. Labels that cleanup leaves, such as `[ИМЯ]`, are never touched.
+becomes SLACK and `в сбер банке` becomes `в СберБанке`. A rule of the person for one word applies inside a ready-made name
+that was heard right as well: whoever has `особом` for `детском` gets `в особом мире` and not `в Детском мире`. Labels that cleanup leaves, such as `[ИМЯ]`, are never touched.
 
 A name may hold signs that were not heard: `.NET` for `net`, `Booking.com` for `booking`. Where the signs, and the words that go
 with them, stand beside the heard word already, they belong to the place and are not written twice, so a text corrected twice
@@ -63,7 +64,11 @@ A listed name with signs between its parts is one word: `mymeet.ai` holds no AI,
 the text, its letters become those of the list (`booking.COM`, Booking.com), but the quotes of a listed `«Дом.РФ»` are not
 added unless the list says that it is heard without them. An address takes neither the letter case nor the signs of a listed
 word: `hr@mail.ru` and `www.ozon.ru` stay, though HR and Ozon are listed. It keeps its Latin letters as well: `lumeko.example`
-stays for a person whose own word is Лумеко.
+stays for a person whose own word is Лумеко. A Russian letter among Latin ones stays there too, because it makes another
+address.
+
+A short way to say a name is not completed where the rest of the name follows: `юникредит` is ЮниКредит Банк, and
+`юникредит банках` becomes `ЮниКредит банках`.
 
 Recognition writes some names in digits and letters of its own choice:
 
