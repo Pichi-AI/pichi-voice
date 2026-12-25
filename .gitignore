@@ -308,6 +308,7 @@ builds/
 !/docs/development/mobile-first-run-setup.md
 !/docs/development/pichi-private-profile-api.md
 !/docs/development/mobile-meetings.md
+!/docs/development/mobile-word-dictionary.md
 !/docs/development/ipad-demo-install-via-mac.md
 !/docs/development/ipad-demo-testflight.md
 !/docs/development/mobile-testflight-packaging.md

@@ -4,28 +4,6 @@ import XCTest
 
 @MainActor
 final class MeetingAgentLocalizationTests: XCTestCase {
-    func testEachSkillStateUsesTheCompiledCatalogAndKeepsItsSemanticPresentation() {
-        let states: [(FluidServeSkillInstaller.Status?, String, String)] = [
-            (nil, "Checking…", "Проверка…"),
-            (.agentNotFound, "Not on this Mac", "Нет на этом Mac"),
-            (.notInstalled, "Not added", "Навык не добавлен"),
-            (.installed, "Skill added", "Навык добавлен"),
-            (.needsUpdate, "Needs update", "Нужно обновить"),
-            (.foreign, "Another pichimeet skill is already there", "Здесь уже есть другой навык pichimeet"),
-        ]
-        for (status, englishTitle, russianTitle) in states {
-            let english = MeetingAgentIntegrations.state(for: status, language: .english)
-            let russian = MeetingAgentIntegrations.state(for: status, language: .russian)
-            XCTAssertEqual(english.title, englishTitle)
-            XCTAssertEqual(russian.title, russianTitle)
-            XCTAssertEqual(english.symbol, russian.symbol)
-            XCTAssertEqual(english.tone, russian.tone)
-        }
-        let russianTitles = states.map { MeetingAgentIntegrations.state(for: $0.0, language: .russian).title }
-        XCTAssertEqual(Set(russianTitles).count, states.count)
-        XCTAssertTrue(russianTitles.last?.contains("pichimeet") == true, "The skill identifier remains data")
-    }
-
     func testBrowserMeetingLabelsTranslateOnlyTheSurroundingCopy() {
         let service = "Meeting"
         let browser = "Settings"

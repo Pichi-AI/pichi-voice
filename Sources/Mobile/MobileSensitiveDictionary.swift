@@ -19,15 +19,17 @@ struct MobileSensitiveDictionarySettings: View {
         dictionarySection
         Section {
             ForEach(SensitiveBusinessGroupCatalog.groups) { group in
+                let isEnabled = settings.sensitiveBusinessGroupIDs.contains(group.id)
                 NavigationLink {
                     MobileSensitiveBusinessGroupSettings(group: group)
                 } label: {
-                    VStack(alignment: .leading, spacing: theme.metrics.spacing.xs) {
+                    HStack {
                         Text(AppLocalization.text(group.titleKey))
-                        Text(AppLocalization.text(settings.sensitiveBusinessGroupIDs.contains(group.id) ? "Enabled" : "Off"))
-                            .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
+                        Spacer()
+                        if isEnabled { Image(systemName: "checkmark").foregroundStyle(theme.palette.accentText).accessibilityHidden(true) }
                     }
                 }.accessibilityIdentifier("privacy.groups.\(group.id)")
+                    .accessibilityValue(AppLocalization.text(isEnabled ? "Enabled" : "Off"))
             }
         } header: {
             Text(AppLocalization.text("Expression groups"))

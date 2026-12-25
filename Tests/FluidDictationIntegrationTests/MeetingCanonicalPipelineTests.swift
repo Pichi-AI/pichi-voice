@@ -311,7 +311,8 @@ final class MeetingCanonicalPipelineTests: XCTestCase {
         observer: any MeetingChunkAudioObserving,
         echoProvider: (any MeetingUnitEchoVerdictProviding)? = nil,
         probe: ((MeetingResultSidecarReference) -> Void)? = nil,
-        dictionaryEntriesProvider: @escaping @MainActor () -> [SettingsStore.CustomDictionaryEntry] = { [] }
+        dictionaryEntriesProvider: @escaping @MainActor () -> [SettingsStore.CustomDictionaryEntry] = { [] },
+        wordCorrectionProvider: @escaping @MainActor () -> MeetingProcessingPipeline.WordCorrection? = { nil }
     ) -> MeetingProcessingPipeline {
         let registry = MeetingTranscriptionBackendRegistry(defaultBackendID: Self.canonicalBackendID)
         registry.register(Self.canonicalBackendID) { _ in backend }
@@ -327,7 +328,8 @@ final class MeetingCanonicalPipelineTests: XCTestCase {
             chunkObserver: observer,
             echoVerdictProvider: echoProvider,
             canonicalSidecarVerifiedProbe: probe,
-            dictionaryEntriesProvider: dictionaryEntriesProvider
+            dictionaryEntriesProvider: dictionaryEntriesProvider,
+            wordCorrectionProvider: wordCorrectionProvider
         )
     }
 
@@ -478,6 +480,39 @@ final class MeetingCanonicalPipelineTests: XCTestCase {
         XCTAssertEqual(redo.segments.map(\.text), ["New Name costs $20"])
         XCTAssertEqual(redo.coverageGaps, first.coverageGaps)
         XCTAssertEqual(redo.isComplete, first.isComplete)
+    }
+
+    func testWordDictionaryRestoresAWordAndLeavesTheEvidenceAsItWasHeard() async throws {
+        let fixture = self.makeInRoomFixture()
+        let directory = try self.makeTempSessionDirectory()
+        var words: [WordDictionaryFile.Word] = [.init(text: "Spacefast", heardAs: ["space fest"])]
+        var reads = 0
+        let backend = CanonicalFixtureBackend { plan, manifest in
+            words = [.init(text: "Changed later", heardAs: ["space fest"])]
+            return self.standardBundle(plan: plan, manifest: manifest, text: "space fest costs twenty dollars")
+        }
+        let pipeline = self.makeCanonicalPipeline(
+            backend: backend,
+            observer: FixtureObserver(results: [
+                MeetingAnalysisChunkKey(trackID: fixture.track.id, chunkID: fixture.chunk.id): self.makeObserved(fixture.chunk, duration: 10),
+            ]),
+            wordCorrectionProvider: {
+                reads += 1
+                let corrector = WordDictionaryCorrector(words: words)
+                return { turns, _ in
+                    turns.map { WordRowEdits.rows($0.rows, readAs: $0.text, applying: corrector.corrections(in: $0.text, isRussian: false)) }
+                }
+            }
+        )
+        let result = try await pipeline.process(session: fixture.session, sessionDirectory: directory, progress: { _ in })
+        XCTAssertEqual(result.segments.map(\.text), ["Spacefast costs $20"], "The dictionary of the beginning, after the numbers")
+        XCTAssertEqual(result.segments.map(\.heardText), ["space fest costs $20"])
+        XCTAssertEqual(reads, 1)
+        let reference = try XCTUnwrap(result.resultSidecarReference)
+        let sidecar = try MeetingResultSidecarStore(sessionDirectory: directory).read(
+            expectedAttemptID: result.attempt.id, expectedBackendID: Self.canonicalBackendID, reference: reference
+        )
+        XCTAssertEqual(sidecar.units.map(\.text), ["space fest costs twenty dollars"])
     }
 
     func testCanonicalFormattingUsesTheRequestedTranscriptionLanguage() async throws {

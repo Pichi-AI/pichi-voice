@@ -52,7 +52,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor \
     Sources/Fluid/Persistence/ProtectedDataAccessError.swift Sources/Fluid/Account/AccountLegacySessionStore.swift \
     Sources/Fluid/Account/AccountSessionService.swift Sources/Fluid/Account/PrivateProfileStorage.swift \
     Sources/Fluid/Account/PrivateProfileService.swift Sources/Fluid/Account/PrivateProfileMeetingStore.swift \
-    Sources/Fluid/Services/Meeting/MeetingAudioAsset.swift \
+    Sources/Fluid/Services/Meeting/MeetingAudioAsset.swift Sources/Fluid/Services/Meeting/MeetingCompactAudio.swift \
     Sources/Fluid/Services/Meeting/MeetingPersistedMetadata.swift \
     Sources/Fluid/Services/Meeting/MeetingModels.swift \
     Sources/Fluid/Services/Meeting/MeetingTitleGeneration.swift \

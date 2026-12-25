@@ -75,6 +75,7 @@ ios = pathlib.Path('Sources/Fluid/Services/Meeting/Platform/IOSMeetingCaptureEng
 stop_probe = pathlib.Path('Tests/Support/MeetingCaptureStopProbe.swift').read_text()
 stop_probe = stop_probe.replace('// PRODUCTION_CAPTURE_ERROR', declaration(contract, 'nonisolated enum MeetingCaptureError:'))
 stop_probe = stop_probe.replace('// PRODUCTION_CAPTURE_CONTINUITY', declaration(contract, 'final nonisolated class MeetingCaptureContinuityState:'))
+stop_probe = stop_probe.replace('// PRODUCTION_AUDIO_SAVED', declaration(ios, 'extension Notification.Name {'))
 stop_probe = stop_probe.replace('// PRODUCTION_IOS_STOP', declaration(ios, 'func stop(sessionID:'))
 stop_probe = stop_probe.replace('// PRODUCTION_DESKTOP_STOP', declaration(engine, 'func stop(sessionID:'))
 coordinator = pathlib.Path('Sources/Fluid/Services/Meeting/MeetingSessionCoordinator.swift').read_text()

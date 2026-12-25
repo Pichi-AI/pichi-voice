@@ -1429,6 +1429,11 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
     private let usesRecordingBackendPin: Bool
     private let hasFixedBackend: Bool
     let dictionaryEntriesProvider: @MainActor () -> [SettingsStore.CustomDictionaryEntry]
+    /// Restores the right spelling in all spoken turns of a recording: the rows of each and the text they
+    /// read as. Returns the rows of every turn with corrected words, nil for one that stays as it is.
+    typealias WordCorrection = @Sendable (_ turns: [(rows: [String], text: String)], _ languageCode: String) -> [[String]?]
+    /// Nil keeps every word as recognized, which is what the Mac app does.
+    private let wordCorrectionProvider: @MainActor () -> WordCorrection?
     private let preferredASRModelProvider: @MainActor () async throws -> SettingsStore.SpeechModel
     /// Canonical path only: observes chunk files for the analysis manifest. `nil` uses the real
     /// filesystem observer; tests inject fixture observations instead of writing audio.
@@ -1470,6 +1475,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         diarizationSupported: @escaping @MainActor () -> Bool = { CPUArchitecture.isAppleSilicon },
         canonicalSidecarVerifiedProbe: ((MeetingResultSidecarReference) -> Void)? = nil,
         dictionaryEntriesProvider: (@MainActor () -> [SettingsStore.CustomDictionaryEntry])? = nil,
+        wordCorrectionProvider: @escaping @MainActor () -> WordCorrection? = { nil },
         preferredASRModelProvider: (@MainActor () async throws -> SettingsStore.SpeechModel)? = nil
     ) {
         let settings = settings ?? SettingsStore.shared
@@ -1480,6 +1486,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         self.hasFixedBackend = backendID != nil || backendIDProvider != nil
         self.preferredASRModelProvider = preferredASRModelProvider ?? { settings.selectedSpeechModel }
         self.dictionaryEntriesProvider = dictionaryEntriesProvider ?? { settings.customDictionaryEntries }
+        self.wordCorrectionProvider = wordCorrectionProvider
         self.managesModelResidency = managesModelResidency
         self.serializationGate = serializationGate
         self.chunkObserver = chunkObserver
@@ -1595,6 +1602,8 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         sessionDirectory: URL,
         progress: @escaping @MainActor (MeetingProcessingStage) -> Void
     ) async throws -> MeetingProcessingResult {
+        // Read once, so one recording never mixes two dictionaries.
+        let correctingWords = self.wordCorrectionProvider()
         if session.audioStorageMode == .memoryOnly || self.memoryAttempts[session.id] != nil {
             // Freeze final-only formatting before Stop joins the PCM owner. Live recognition,
             // its protected journal and terminal acknowledgement retain their existing path.
@@ -1622,7 +1631,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
                     coverageGaps: completed.coverageGaps.isEmpty
                         ? session.transcriptCoverageGaps ?? [] : completed.coverageGaps,
                     configuration: configuration, redactor: redactor, privacyIdentity: privacyIdentity,
-                    privacyRuleHits: ruleHits?.recordedHits() ?? []
+                    privacyRuleHits: ruleHits?.recordedHits() ?? [], correctingWords: correctingWords
                 )
             }
             if self.managesModelResidency, redactor != nil {
@@ -1851,10 +1860,11 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
                     processed.segments = try await Self.normalizedPublicationSegments(
                         processed.segments, speakers: processed.speakers, session: session,
                         coverageGaps: processed.coverageGaps, configuration: request.configuration,
-                        redactor: nil, privacyIdentity: nil
+                        redactor: nil, privacyIdentity: nil, correctingWords: correctingWords
                     )
                 case .canonicalEvidence:
-                    processed = try await self.processCanonicalAttempt(plan: plan, backend: backend, redactor: attemptRedactor, progress: progress)
+                    processed = try await self.processCanonicalAttempt(plan: plan, backend: backend, redactor: attemptRedactor,
+                                                                      correctingWords: correctingWords, progress: progress)
                 }
                 if self.managesModelResidency, summaryProvider != nil {
                     processed.postProcessing = await MeetingPostProcessingRegistry.shared.process(
@@ -1920,7 +1930,8 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         configuration: MeetingFinalProcessingConfiguration,
         redactor: (any TranscriptTextRedacting)?,
         privacyIdentity: String?,
-        privacyRuleHits: [MeetingPrivacyRuleHit] = []
+        privacyRuleHits: [MeetingPrivacyRuleHit] = [],
+        correctingWords: WordCorrection? = nil
     ) async throws -> [MeetingTranscriptSegment] {
         try Task.checkCancellation()
         if configuration.customDictionaryRewritingEnabled, configuration.customDictionaryEntries.isEmpty {
@@ -1953,9 +1964,30 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
                 let texts = try Self.projectNormalizedText(turn.text, onto: members)
                 for (member, text) in zip(members, texts) { replacements[member.id] = text }
             }
+            var recognized: [MeetingTranscriptSegmentID: String] = [:]
+            if let correctingWords {
+                let turns = groups.map { members in
+                    members.map { member in
+                        var row = member
+                        row.text = replacements[member.id] ?? member.text
+                        return row
+                    }
+                }
+                let corrected = correctingWords(
+                    turns.map { ($0.map(\.text), MeetingTranscriptExporter.DisplayParagraph(segments: $0).text) }, configuration.languageCode
+                )
+                for (rows, texts) in zip(turns, corrected) {
+                    for (row, text) in zip(rows, texts ?? []) where row.text != text {
+                        replacements[row.id] = text
+                        recognized[row.id] = row.text
+                    }
+                }
+                try Task.checkCancellation()
+            }
             return segments.map { segment in
                 var copy = segment
                 if let text = replacements[segment.id] { copy.text = text }
+                if let text = recognized[segment.id] { copy.heardText = text }
                 return copy
             }
         }
@@ -2122,6 +2154,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         plan: MeetingBackendPlan,
         backend: any MeetingTranscriptionBackend,
         redactor: (any TranscriptTextRedacting)?,
+        correctingWords: WordCorrection?,
         progress: @escaping @MainActor (MeetingProcessingStage) -> Void
     ) async throws -> MeetingProcessingResult {
         let request = plan.request
@@ -2189,7 +2222,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             Self.mergeCanonicalSegments(formattingAssembly.segments), speakers: formattingAssembly.speakers,
             session: request.session, coverageGaps: formattingAssembly.coverageGaps.map(Self.productCoverageGap),
             configuration: request.configuration, redactor: redactor,
-            privacyIdentity: request.privacyFingerprint
+            privacyIdentity: request.privacyFingerprint, correctingWords: correctingWords
         )
         let assembly: MeetingAssemblyResult
         if request.session.piiRedactionEnabled == true {
@@ -2233,6 +2266,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             var updated = segment
             if let formatted = formattedByID[segment.id] {
                 updated.text = formatted.text
+                updated.heardText = formatted.heardText
                 updated.containsPrivacyReplacement = formatted.containsPrivacyReplacement
             }
             if !assembly.isComplete { updated.completeness = .incompleteTrack }

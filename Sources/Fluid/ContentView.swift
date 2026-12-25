@@ -210,7 +210,7 @@ struct ContentView: View {
     }
 
     @EnvironmentObject private var appServices: AppServices
-    @StateObject private var meetingHistorySnapshot = MeetingHistorySnapshot()
+    @StateObject private var meetingHistorySnapshot = MeetingHistorySnapshot(store: MeetingSessionStore.shared)
     @State private var requestedMeetingRoute: MeetingRoute?
     @State private var meetingSummaryToResume: MeetingSessionID?
     @StateObject private var mouseTracker = MousePositionTracker()

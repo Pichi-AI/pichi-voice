@@ -60,7 +60,7 @@ def package(source_dir):
                 "longDescription": source["longDescription"],
                 "developerName": source["author"]["name"],
                 "category": source["category"],
-                "capabilities": ["Read"],
+                "capabilities": ["Read", "Write"],
                 "websiteURL": source["homepage"],
                 "defaultPrompt": source["defaultPrompt"],
                 "composerIcon": "./assets/icon.png",

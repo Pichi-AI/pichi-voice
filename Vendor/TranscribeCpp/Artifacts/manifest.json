@@ -23,8 +23,8 @@
     "-DTRANSCRIBE_ENABLE_VALIDATION_HOOKS=OFF"
   ],
   "cmake_version": "cmake version 3.31.10\n\nCMake suite maintained and supported by Kitware (kitware.com/cmake).",
-  "xcode_version": "Xcode 27.0\nBuild version 27A266a",
-  "native_tests": "transcribe_api_smoke and transcribe_encoder_features_unit passed",
+  "xcode_version": "Xcode 27.2\nBuild version 27B52",
+  "native_tests": "transcribe_api_smoke and transcribe_encoder_features_unit and transcribe_ctc_scores_unit passed",
   "new_feature_platform": "macOS arm64; CPU and Metal compiled; embedded shaders",
   "legacy_platforms": "macOS x86_64 and original iOS simulator code retained",
   "legacy_intel_unsigned_sha256": "5a1acef0e8bd0f5a295dace3cec6ab88aefa92d3060dbba02a736523e8500d11",
@@ -42,7 +42,7 @@
       "ios-arm64_x86_64-simulator/CTranscribe.framework/_CodeSignature/CodeResources": "a54eb7ebd0505fc6cb6cfe7003e97f3348f440647b92bc591a963bc13ae8188d"
     }
   },
-  "macos_framework_sha256": "5c7e102a19d4e8690add492402181d88e462bb5e191fbe7cdd5cc048829a8b10",
+  "macos_framework_sha256": "c7a88ef61511d65adaeddb26e281854ce111a7513bbd085226b7ab9e00771f20",
   "self_contained_dependencies": [
     "@rpath/CTranscribe.framework/Versions/Current/CTranscribe",
     "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
@@ -63,8 +63,8 @@
   ],
   "sdk_version": "0.1.2-pichi.encoder1",
   "artifact": "TranscribeCpp.xcframework.zip",
-  "artifact_sha256": "41979fb6cad649e3a65b1867414eb2601fd0d6e3d32e54f03d661330b69cbfcb",
-  "actual_model_probes": "macOS arm64 CPU and Metal passed; 1s synthetic audio,25framesx768,40ms; owned copy/generation/clear validated",
+  "artifact_sha256": "73b93fd16488e568d748cf131fd45ca79883234362dc9d112e973c055b15d8e4",
+  "actual_model_probes": "macOS arm64 CPU and Metal passed; 1s synthetic audio,25framesx768,40ms; owned copy/generation/clear validated; CTC frame scores and vocabulary read with GigaAM v3 Q8 on CPU",
   "license_files": [
     "LICENSE",
     "LICENSE.ggml",
@@ -93,18 +93,27 @@
     ],
     "cmake_version": "cmake version 3.31.10",
     "xcode_version": "Xcode 27.2\nBuild version 27B52",
-    "native_tests": "transcribe_api_smoke and transcribe_cpu_products_unit passed with and without dot product instructions, transcribe_metal_on_demand_unit passed with Metal",
+    "native_tests": "transcribe_api_smoke and transcribe_cpu_products_unit and transcribe_ctc_scores_unit passed with and without dot product instructions, transcribe_metal_on_demand_unit passed with Metal",
     "files": {
-      "ios-arm64/CTranscribe.framework/CTranscribe": "c527ed691e972d8d2d979f04e7a4f6604fd31677a0805d6523cac147dd132167",
+      "ios-arm64/CTranscribe.framework/CTranscribe": "ab90d49ee4deb7b348842f50c0db2548b66924d9b6c5199d3264a2009133ac0a",
       "ios-arm64/CTranscribe.framework/Headers/extensions.h": "bcf31fe33c369fac978677d053cf3b0a73150e4244b1b8864f4cba3b00f94eb5",
       "ios-arm64/CTranscribe.framework/Headers/moonshine_streaming.h": "fe67db1635f2c15059d88f54095f6c14c6ae315e09f9a1d447d0f075f5de5e20",
       "ios-arm64/CTranscribe.framework/Headers/parakeet.h": "969a8d124ae837cdff3038f22a1a6037f5a68d5f906a4cf731154cb756b3b132",
-      "ios-arm64/CTranscribe.framework/Headers/transcribe.h": "ffb753050d6d28ce4127dd226ce18d26fdc7356bb4b1687f3d5c6849f476b245",
+      "ios-arm64/CTranscribe.framework/Headers/transcribe.h": "57550845a6fdc62d3739a367423df5e604d657e0784d3acbf1ef795d8f47e1e9",
       "ios-arm64/CTranscribe.framework/Headers/voxtral_realtime.h": "4ebc4a2278de261528efcc78def78526d3d1d449c1189417321c38e69b7e0fb6",
       "ios-arm64/CTranscribe.framework/Headers/whisper.h": "1edaab9c696f534eaa2b84c32d2f897795e10061b81f04d70a00301d23e9ede5",
       "ios-arm64/CTranscribe.framework/Info.plist": "54aed51ab584f0f89987564ea34fd5d7a7ce23abb3215fa2a27dea719c92c8b2",
       "ios-arm64/CTranscribe.framework/Modules/module.modulemap": "d738d17e347c1efa780141f2dc3dead61aa53624d4378df10f123bcfbedfbd31",
-      "ios-arm64/CTranscribe.framework/_CodeSignature/CodeResources": "b28aedcc2da75d4144178a7fad52df21f93484592548dedb4fe0ad86a29ffcf2"
+      "ios-arm64/CTranscribe.framework/_CodeSignature/CodeResources": "34d3ebd9bf3151707638d26d5855373072855f3cc879f48197aa07e4f48826a8"
     }
-  }
+  },
+  "ctc_scores": {
+    "patch_sha256": "c98d224c839287c2d91e9a90202871d13738d10631edea28c2a2e8da0219fcc9",
+    "exports": [
+      "transcribe_ctc_scores_api_version",
+      "transcribe_get_ctc_log_probs",
+      "transcribe_model_token_piece"
+    ]
+  },
+  "clang_version": "Apple clang version 21.0.0 (clang-2100.4.1.1)\nTarget: arm64-apple-darwin25.6.0\nThread model: posix\nInstalledDir: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin"
 }

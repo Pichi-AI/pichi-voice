@@ -39,6 +39,7 @@ nonisolated enum MeetingListSearch {
         for session in sessions where !session.isLocalContentConcealed {
             guard !Task.isCancelled else { break }
             if session.notes?.localizedStandardContains(query) == true
+                || session.transcriptDigest?.text.localizedStandardContains(query) == true
                 || session.transcriptSegments.contains(where: { !$0.isEcho && $0.text.localizedStandardContains(query) }) {
                 matches.insert(session.id)
             }

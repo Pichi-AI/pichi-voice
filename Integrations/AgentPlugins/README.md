@@ -1,6 +1,6 @@
 # Plugins for AI agents
 
-One plugin connects an agent to the recordings of Pichi Voice. It holds the skill `recordings` (how to search, read and cite) and starts the read-only server `pichivoice mcp` from inside the app. What an agent may read is decided in the app, Settings > AI Agents; the plugin has no permissions of its own.
+One plugin connects an agent to the recordings of Pichi Voice. It holds the skill `recordings` (how to search, read and cite) and starts the server `pichivoice mcp` from inside the app. The server reads recordings, and its one other tool, `transcribe_file`, asks the app to transcribe an audio or video file and keep it in the file history. What an agent may read is decided in the app, Settings > AI Agents; the plugin has no permissions of its own.
 
 | Path | What it is |
 | --- | --- |

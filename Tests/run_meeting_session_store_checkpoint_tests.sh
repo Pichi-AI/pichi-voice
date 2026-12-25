@@ -83,7 +83,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor -O 
     -D PICHI_MEETING_MODELS_STANDALONE \
     -module-cache-path "$task_test_dir/module-cache" \
     Sources/Fluid/Localization/AppLocalization.swift \
-    Sources/Fluid/Services/Meeting/MeetingAudioAsset.swift \
+    Sources/Fluid/Services/Meeting/MeetingAudioAsset.swift Sources/Fluid/Services/Meeting/MeetingCompactAudio.swift \
     Sources/Fluid/Services/Meeting/MeetingPersistedMetadata.swift \
     Sources/Fluid/Services/Meeting/MeetingModels.swift \
     Sources/Fluid/Services/Meeting/MeetingTitleGeneration.swift \

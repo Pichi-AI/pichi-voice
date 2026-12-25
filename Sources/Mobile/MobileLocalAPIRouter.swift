@@ -105,7 +105,7 @@ final class MobileLocalAPIRouter: MobileLocalAPIRouting {
                 "X-Accel-Buffering": "no",
             ], stream: stream.asyncStream)
         case let .keepAlive(id):
-            guard let log = resolve(id, own: own), !log.state.isEnded else { return notFound() }
+            guard let log = resolve(id, own: own), !log.state.isEnded, !log.isFinishing else { return notFound() }
             guard let seconds = host.keepAlive(log.id, by: reader) else {
                 return MobileLocalAPI.failure("keepalive_off", "This app did not start the recording with keepalive_s.", status: 409)
             }
@@ -113,8 +113,8 @@ final class MobileLocalAPIRouter: MobileLocalAPIRouting {
                 sessionID: log.id, state: log.state.rawValue, keepAliveSeconds: seconds)))
         case let .received(id):
             guard let log = resolve(id, own: own) else { return notFound() }
-            guard log.state.isEnded, let after = request.query["after"].flatMap({ UInt64($0) }), after == log.lastSeq else {
-                return MobileLocalAPI.failure("not_all_received", "The recording goes on, or `after` is not its last number.", status: 409)
+            guard log.state.isEnded, log.isComplete, let after = request.query["after"].flatMap({ UInt64($0) }), after == log.lastSeq else {
+                return MobileLocalAPI.failure("not_all_received", "The text is not complete yet, or `after` is not its last number.", status: 409)
             }
             host.received(log.id, by: reader)
             return MobileLocalAPI.json(MobileLocalAPI.encode(ReceivedBody(sessionID: log.id, state: log.state.rawValue)))
@@ -179,7 +179,7 @@ final class MobileLocalAPIRouter: MobileLocalAPIRouting {
         }
         guard host.sessions.contains(log) else { return notFound() }
         let duration = MobileLocalAPI.seconds(log.duration(liveElapsed: host.liveElapsed(for: log.id)))
-        var body = Data("{\"degraded\":\(log.isDegraded),\"duration_s\":\(duration),\"external_id\":".utf8)
+        var body = Data("{\"complete\":\(log.isComplete),\"degraded\":\(log.isDegraded),\"duration_s\":\(duration),\"external_id\":".utf8)
         body.append(log.externalID(for: reader).map { MobileLocalAPI.encode($0) } ?? Data("null".utf8))
         body.append(Data(",\"next_after\":\(log.lastSeq),\"partial\":".utf8))
         if let partial = log.partial {

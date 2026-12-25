@@ -37568,6 +37568,23 @@
         }
       }
     },
+    "Pause playback": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause playback"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приостановить воспроизведение"
+          }
+        }
+      }
+    },
     "Pause recording": {
       "extractionState": "manual",
       "localizations": {
@@ -61252,6 +61269,91 @@
         }
       }
     },
+    "about.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "About"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "О приложении"
+          }
+        }
+      }
+    },
+    "about.version": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Версия"
+          }
+        }
+      }
+    },
+    "about.system": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Система"
+          }
+        }
+      }
+    },
+    "about.device": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Устройство"
+          }
+        }
+      }
+    },
+    "about.copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy details"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скопировать сведения"
+          }
+        }
+      }
+    },
     "account.action.cancelSignIn": {
       "extractionState": "manual",
       "localizations": {
@@ -64465,6 +64567,509 @@
           "stringUnit": {
             "state": "translated",
             "value": "диктовок за день"
+          }
+        }
+      }
+    },
+    "dictionary.summary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Names, brands and terms"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Имена, бренды и термины"
+          }
+        }
+      }
+    },
+    "dictionary.ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready-made dictionaries"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Готовые словари"
+          }
+        }
+      }
+    },
+    "dictionary.companies": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Companies and Brands (Russia)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Компании и бренды РФ"
+          }
+        }
+      },
+      "comment": "Name of the built-in dictionary of companies and brands known in Russia."
+    },
+    "dictionary.medicine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Medicine (Russian)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Медицина"
+          }
+        }
+      },
+      "comment": "Name of the built-in dictionary of medicines and clinical terms."
+    },
+    "dictionary.office": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Office Slang (Russian)"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Офисный сленг"
+          }
+        }
+      },
+      "comment": "Name of the built-in dictionary of work apps and office words."
+    },
+    "dictionary.load": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Load from File…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загрузить из файла…"
+          }
+        }
+      }
+    },
+    "dictionary.load.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text or CSV, one word per line."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Текст или CSV, по одному слову в строке."
+          }
+        }
+      }
+    },
+    "dictionary.load.unreadable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file could not be read. It has to be text with one word per line. With a second column, the first line has to be word,heard_as."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось прочитать файл. Нужен текст, по одному слову в строке. Если есть второй столбец, первая строка должна быть word,heard_as."
+          }
+        }
+      }
+    },
+    "dictionary.load.tooLarge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The dictionary is too large. It can hold up to 20,000 words."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Словарь слишком большой. Можно загрузить до 20 000 слов."
+          }
+        }
+      }
+    },
+    "dictionary.own": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "My words"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Мои слова"
+          }
+        }
+      }
+    },
+    "dictionary.own.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Correct a word in a transcript and it will appear here."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исправьте слово в расшифровке, и оно появится здесь."
+          }
+        }
+      }
+    },
+    "dictionary.word.invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a word or phrase of up to 80 characters."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Введите слово или фразу до 80 символов."
+          }
+        }
+      }
+    },
+    "transcript.word.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Names and words are recognized automatically and may not be exact. Tap any of them to fix it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Имена и слова распознаны автоматически, поэтому возможны ошибки. Нажмите на любое, чтобы исправить."
+          }
+        }
+      }
+    },
+    "transcript.word.hint.words": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Words are recognized automatically and may not be exact. Tap a word to fix it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Слова распознаны автоматически, поэтому возможны ошибки. Нажмите на слово, чтобы исправить его."
+          }
+        }
+      }
+    },
+    "transcript.word.correct": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Correct"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исправить"
+          }
+        }
+      },
+      "comment": "Menu command at a word of a transcript: opens the word for typing."
+    },
+    "transcript.word.restore": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Back to “%@”"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вернуть «%@»"
+          }
+        }
+      },
+      "comment": "Menu command at a corrected word: puts the recognized wording back."
+    },
+    "transcript.word.corrected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Corrected"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исправлено"
+          }
+        }
+      }
+    },
+    "transcript.word.places": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld place"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld places"
+                }
+              }
+            }
+          }
+        },
+        "ru": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld место"
+                }
+              },
+              "few": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld места"
+                }
+              },
+              "many": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld мест"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld мест"
+                }
+              }
+            }
+          }
+        }
+      },
+      "comment": "How many places of a transcript changed. Follows a short text and a middle dot."
+    },
+    "transcript.word.hidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hidden by data cleanup"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скрыто очисткой данных"
+          }
+        }
+      },
+      "comment": "The corrected word is private, so cleanup replaced it."
+    },
+    "transcript.word.others": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Correct %lld more"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исправить ещё %lld"
+          }
+        }
+      }
+    },
+    "transcript.word.enable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn On “%@”"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включить «%@»"
+          }
+        }
+      },
+      "comment": "Turns on a ready-made dictionary that knows the corrected word."
+    },
+    "transcript.word.enabled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” is on"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включён словарь «%@»"
+          }
+        }
+      }
+    },
+    "transcript.word.all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Correct with Dictionary"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исправить по словарю"
+          }
+        }
+      }
+    },
+    "transcript.word.nothing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing to correct"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нечего исправлять"
+          }
+        }
+      }
+    },
+    "transcript.word.undo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отменить"
+          }
+        }
+      }
+    },
+    "transcript.word.busy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can correct words when the recording or transcription ends."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исправить можно, когда закончится запись или расшифровка."
+          }
+        }
+      }
+    },
+    "transcript.word.changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording has changed. Try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись изменилась, попробуйте ещё раз."
           }
         }
       }
@@ -71788,13 +72393,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The app that opens %1$@:// links will be able to start and stop recording and read the transcript of the current recording. To remove its access, open Settings > Connected apps in %2$@."
+            "value": "The app that opens %1$@:// links will be able to start and stop recording and read the transcript of a recording it started itself, until it has all of it. To remove its access, open Settings > Connected apps in %2$@."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Приложение, которое открывает ссылки %1$@://, сможет начинать и останавливать запись и читать расшифровку текущей записи. Отключить его можно в настройках %2$@, в разделе «Подключённые приложения»."
+            "value": "Приложение, которое открывает ссылки %1$@://, сможет начинать и останавливать запись и читать расшифровку записи, которую начало само, пока не получит её целиком. Отключить его можно в настройках %2$@, в разделе «Подключённые приложения»."
           }
         }
       }
@@ -71829,6 +72434,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Не разрешать"
+          }
+        }
+      }
+    },
+    "localAPI.link.starting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting the recording"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Начинаю запись"
+          }
+        }
+      }
+    },
+    "localAPI.link.stopping": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finishing the recording"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Завершаю запись"
           }
         }
       }
@@ -71907,13 +72546,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connected apps on this device can start and stop recording and read the live transcript while a recording runs. %@ delivers it over a connection that never leaves the device."
+            "value": "Connected apps on this device can start and stop recording. An app reads the transcript only of a recording it started itself, until it has all of it. %@ delivers the text over a connection that never leaves the device."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Подключённые приложения на этом устройстве могут начинать и останавливать запись и читать расшифровку, пока запись идёт. %@ отдаёт её по соединению, которое не выходит за пределы устройства."
+            "value": "Подключённые приложения на этом устройстве могут начинать и останавливать запись. Расшифровку приложение читает только у записи, которую начало само, пока не получит её целиком. %@ отдаёт текст по соединению, которое не выходит за пределы устройства."
           }
         }
       }
@@ -83418,23 +84057,6 @@
         }
       }
     },
-    "Speaker labels are automatic and may not be exact. Tap a name to fix it.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Speaker labels are automatic and may not be exact. Tap a name to fix it."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Участники определяются автоматически, поэтому возможны ошибки. Нажмите на имя, чтобы исправить его."
-          }
-        }
-      }
-    },
     "Speaker labels need an Apple silicon Mac.": {
       "extractionState": "manual",
       "localizations": {
@@ -85407,19 +86029,19 @@
         }
       }
     },
-    "Text of the audio and video you transcribed": {
+    "Text of the audio and video you transcribed. Agents can also have a new file transcribed here": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Text of the audio and video you transcribed"
+            "value": "Text of the audio and video you transcribed. Agents can also have a new file transcribed here"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Текст аудио и видео, которые вы расшифровали"
+            "value": "Текст аудио и видео, которые вы расшифровали. Агенты также могут попросить расшифровать новый файл"
           }
         }
       }
@@ -85458,19 +86080,19 @@
         }
       }
     },
-    "Agents can only read. What an agent reads is sent to its developer.": {
+    "Agents read only what you open. With file transcriptions open they can also ask this app to transcribe a file. What an agent reads is sent to its developer.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agents can only read. What an agent reads is sent to its developer."
+            "value": "Agents read only what you open. With file transcriptions open they can also ask this app to transcribe a file. What an agent reads is sent to its developer."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Агенты могут только читать. Прочитанное отправляется разработчику агента."
+            "value": "Агенты читают только то, что вы открыли. Если открыты расшифровки файлов, они ещё могут попросить приложение расшифровать файл. Прочитанное отправляется разработчику агента."
           }
         }
       }
@@ -90908,6 +91530,108 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ваша оценка готовой встречи: хорошо или плохо, комментарий, если вы его напишете, и сервис звонка."
+          }
+        }
+      }
+    },
+    "AI agent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI agent"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ИИ-агент"
+          }
+        }
+      }
+    },
+    "Command line": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Command line"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Командная строка"
+          }
+        }
+      }
+    },
+    "Local API": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local API"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Локальный API"
+          }
+        }
+      }
+    },
+    "Transcribed by: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcribed by: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Расшифровал: %@"
+          }
+        }
+      }
+    },
+    "Turn on the local API": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on the local API"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включить локальный API"
+          }
+        }
+      }
+    },
+    "Agents ask this app to transcribe a file through its local API. Turning it on opens the whole local API to every program on this Mac, which can then also read your dictation history and meetings. It is off now.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agents ask this app to transcribe a file through its local API. Turning it on opens the whole local API to every program on this Mac, which can then also read your dictation history and meetings. It is off now."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агенты просят приложение расшифровать файл через его локальный API. Если включить его, весь локальный API откроется для любых программ на этом Mac, и они смогут читать историю диктовок и встречи. Сейчас он выключен."
           }
         }
       }

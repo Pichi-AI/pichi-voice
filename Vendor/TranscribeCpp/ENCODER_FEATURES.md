@@ -96,7 +96,7 @@ retain their normal ownership and cancellation behavior.
 Apple CI linkage contract: static transcribe and ggml archives are force-loaded
 into one dynamic framework, with embedded Metal shaders. No external ggml dylib,
 second model, debug dump or `DYLD_LIBRARY_PATH` is needed. It pins the source
-commit and verifies the exact patch through a separate temporary Git index.
+commit and verifies the exact patches through a separate temporary Git index.
 The official v0.1.2 input ZIP must match SHA256
 `4092276cd295860ae9637a2913cf2d8747f39d454bb7fb3c79d6af9f858a4bb8`.
 
@@ -110,7 +110,9 @@ python3 Vendor/TranscribeCpp/scripts/build-encoder-sdk.py \
 
 The output directory must not exist. Add `--cmake /absolute/path/to/cmake`
 when CMake is not on PATH. Xcode, its Metal toolchain and an Apple Silicon Mac
-are required. The script builds and runs the two model-free native ABI tests,
+are required. The script also applies `ctc-scores-v1.patch` (see
+[UPSTREAM.md](UPSTREAM.md#ctc-frame-scores)), builds and runs the three
+model-free native ABI tests,
 validates the packaged framework with a dynamic-link smoke, verifies its
 exports/system-only dependencies and prints the SwiftPM archive checksum.
 Inputs and toolchain are recorded for repeatable builds; timestamps and signing

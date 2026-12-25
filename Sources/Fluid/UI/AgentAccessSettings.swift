@@ -5,15 +5,18 @@ struct AgentAccessSettings: View {
     @ObservedObject private var settings: SettingsStore
     private let agents: AgentPluginListModel?
     private let isPrivateProfile: Bool
+    private let startLocalAPI: @MainActor () -> Void
 
     init(
         settings: SettingsStore = .shared,
         agents: AgentPluginListModel? = nil,
-        isPrivateProfile: Bool = !PrivateProfileStorage.current.isGuest
+        isPrivateProfile: Bool = !PrivateProfileStorage.current.isGuest,
+        startLocalAPI: @escaping @MainActor () -> Void = { LocalAPIServer.shared.start() }
     ) {
         self.settings = settings
         self.agents = agents
         self.isPrivateProfile = isPrivateProfile
+        self.startLocalAPI = startLocalAPI
     }
 
     var body: some View {
@@ -29,15 +32,33 @@ struct AgentAccessSettings: View {
                     }
                 }
                 .disabled(self.isPrivateProfile)
+                if self.needsLocalAPI {
+                    FluidSettingsRow(
+                        title: "Turn on the local API",
+                        description: "Agents ask this app to transcribe a file through its local API. Turning it on opens the whole local API to every program on this Mac, which can then also read your dictation history and meetings. It is off now."
+                    ) {
+                        Button("Turn on") {
+                            self.settings.localAPIEnabled = true
+                            self.startLocalAPI()
+                        }
+                        .fluidAction()
+                        .accessibilityIdentifier("agent-access-local-api")
+                    }
+                }
             }
             AgentPluginList(model: self.agents)
         }
     }
 
+    /// File transcriptions are open to agents, so they may ask for a new file, which goes through the local API.
+    private var needsLocalAPI: Bool {
+        !self.isPrivateProfile && self.settings.isOpenToAgents(.transcription) && !self.settings.localAPIEnabled
+    }
+
     private var notice: String {
         if self.isPrivateProfile { return "Recordings of an account profile are never open to agents." }
         return PichiAgentRecordKind.allCases.contains(where: self.settings.isOpenToAgents)
-            ? "Agents can only read. What an agent reads is sent to its developer."
+            ? "Agents read only what you open. With file transcriptions open they can also ask this app to transcribe a file. What an agent reads is sent to its developer."
             : "Nothing is open yet: agents you connect can read only what you turn on here. What an agent reads is sent to its developer."
     }
 
@@ -51,7 +72,7 @@ struct AgentAccessSettings: View {
     static func text(for kind: PichiAgentRecordKind) -> (title: String, detail: String) {
         switch kind {
         case .meeting: ("Meetings", "Transcript, speakers, notes and summaries")
-        case .transcription: ("File transcriptions", "Text of the audio and video you transcribed")
+        case .transcription: ("File transcriptions", "Text of the audio and video you transcribed. Agents can also have a new file transcribed here")
         case .dictation: ("Dictations", "Final text, date and the app you dictated in")
         }
     }

@@ -94,7 +94,8 @@ nonisolated extension MeetingPCMSinkError: LocalizedError {
 /// decoded-frame/format re-verification — that is this protocol's only durability boundary. A
 /// crash, sink failure, or cancellation at any point before `finalize()` returns success must be
 /// treated by the caller as an unfinalized/failed chunk, never as a partially-durable one; this
-/// protocol makes no partial-recovery claim.
+/// protocol makes no partial-recovery claim. After a killed process only the recovery scan of the next
+/// launch may take the open file, and only once it has verified the container by itself.
 nonisolated protocol MeetingAudioChunkSink: AnyObject, Sendable {
     /// The owned staging path selected by `begin`, when available. This is recorded in the
     /// durability ledger so recovery can identify the exact partial artifact for this chunk.

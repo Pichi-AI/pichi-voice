@@ -27,6 +27,34 @@ final class GigaAMNativeEmissionTests: XCTestCase {
         }
     }
 
+    func testTheEngineVocabularyIsItsPinnedPiecesWithTheBlankLast() {
+        let pieces = ["<unk>"] + (1..<256).map { "p\($0)" } + ["<blank>"]
+        let vocabulary = GigaAMGGUFInference.vocabulary(pieces: pieces)
+        XCTAssertEqual(vocabulary?.tokens, pieces)
+        XCTAssertEqual(vocabulary?.blankID, 256)
+        XCTAssertEqual(vocabulary?.unknownID, 0)
+        XCTAssertEqual(vocabulary?.subword, true)
+        XCTAssertNil(GigaAMGGUFInference.vocabulary(pieces: Array(pieces.dropLast())))
+        XCTAssertNil(GigaAMGGUFInference.vocabulary(pieces: nil))
+    }
+
+    /// The substitute pieces above cannot show what the pinned file really stores.
+    func testThePinnedModelHandsOutWhatRestoringLostWordStartsNeeds() throws {
+        guard let path = ProcessInfo.processInfo.environment["PICHI_GIGAAM_Q8_MODEL_DIR"] else {
+            throw XCTSkip("Set a verified local Q8 GGUF path to check the pinned vocabulary.")
+        }
+        #if !arch(arm64)
+        throw XCTSkip("The Intel slice of the engine is the official one and keeps its text.")
+        #else
+        let model = GigaAMModelCatalog.downloadableModel
+        let inference = GigaAMGGUFInference(modelURL: URL(fileURLWithPath: path).appendingPathComponent(model.modelFile),
+                                            modelSHA256: model.modelSHA256)
+        try inference.load(gpu: false)
+        defer { inference.unload() }
+        XCTAssertTrue(inference.restoresLostBoundaries)
+        #endif
+    }
+
     func testUnavailableProbabilityDoesNotDropTextOrInventHighConfidence() throws {
         let words = try GigaAMCTC.words(emissions: [
             .init(piece: "▁Ё", start: 0.04, end: 0.08, confidence: .nan),

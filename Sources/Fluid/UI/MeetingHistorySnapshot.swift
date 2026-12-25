@@ -2,6 +2,8 @@ import Combine
 import Foundation
 
 /// Owned by the window, so leaving FluidMeet does not discard its last loaded history.
+/// Pichi: with a `read` only the open meeting, and one whose correction is still being saved, has its transcript here.
+/// The others are `MeetingSession.listed` values.
 @MainActor
 final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionParticipant {
     /// An edit just confirmed is part of its meeting here before the save ends.
@@ -17,6 +19,11 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
     @Published private(set) var errorMessage: String?
     @Published private(set) var hasLoaded = false
     private let load: @Sendable () async throws -> [MeetingSession]
+    private let read: (@Sendable (MeetingSessionID) async throws -> MeetingSession?)?
+    private var openedID: MeetingSessionID?
+    /// The open meeting whose transcript could not be read.
+    @Published private(set) var unreadableID: MeetingSessionID?
+    private var reading: (id: MeetingSessionID, task: Task<Void, Never>)?
     /// A list that shows encrypted meetings as locked rows keeps them; others never receive them.
     private let keepsConcealed: Bool
     private var refreshTask: Task<Void, Never>?
@@ -27,21 +34,107 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
     private var loadedAt: Date?
     private var postponedRefresh: Task<Void, Never>?
 
-    init(keepsConcealed: Bool = false, load: @escaping @Sendable () async throws -> [MeetingSession] = {
-        try await MeetingSessionStore.shared.loadHistory()
-    }, now: @escaping () -> Date = { Date() },
+    init(keepsConcealed: Bool = false, load: @escaping @Sendable () async throws -> [MeetingSession],
+         read: (@Sendable (MeetingSessionID) async throws -> MeetingSession?)? = nil, now: @escaping () -> Date = { Date() },
     pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.keepsConcealed = keepsConcealed
         self.now = now
         self.pause = pause
         self.load = load
+        self.read = read
         PrivateProfileService.shared.register(self)
+    }
+
+    convenience init(store: any MeetingSessionStoring) {
+        self.init(load: { try await store.loadHistoryList() }, read: { try await store.loadTranscript(id: $0) })
+    }
+
+    // MARK: - The transcript of the open meeting
+
+    /// The page shows the listed meeting at once and its transcript when it is read. Nil lets the last one go.
+    func open(_ id: MeetingSessionID?) {
+        guard self.read != nil, PrivateProfileStorage.isReadable(self.profile) else { return }
+        guard id != self.openedID else { return }
+        self.openedID = id
+        self.unreadableID = nil
+        self.releaseTranscripts()
+        self.readOpened()
+    }
+
+    func readOpenedAgain() {
+        self.unreadableID = nil
+        self.readOpened()
+    }
+
+    /// The whole meeting, as the list shows it, for a file made from the list.
+    func withTranscript(_ session: MeetingSession) async throws -> MeetingSession {
+        guard session.needsTranscript else { return session }
+        guard let stored = try await self.read?(session.id), !stored.isLocalContentConcealed,
+              (stored.profileOwnership ?? .guest) == (session.profileOwnership ?? .guest) else { throw MeetingDomainError.transcriptNotLoaded }
+        return self.edited(stored)
+    }
+
+    /// A correction is taken back or refused by what stood in the transcript, so that stays until the save ends.
+    private func keepsTranscript(of id: MeetingSessionID) -> Bool { id == self.openedID || self.isSavingCorrections(of: id) }
+
+    private func releaseTranscripts() {
+        guard self.read != nil else { return }
+        for index in self.saved.indices where !self.saved[index].transcriptSegments.isEmpty && !self.keepsTranscript(of: self.saved[index].id) {
+            self.saved[index] = self.saved[index].listed
+        }
+    }
+
+    private func readOpened() {
+        let previous = self.reading
+        guard let read, let id = self.openedID, self.saved.contains(where: { $0.id == id && $0.needsTranscript }) else {
+            previous?.task.cancel()
+            return
+        }
+        guard previous?.id != id || previous?.task.isCancelled == true else { return }
+        previous?.task.cancel()
+        let task = Task { @MainActor in
+            // Opening one meeting after another reads the last one, not all of them.
+            await previous?.task.value
+            guard !Task.isCancelled else { return }
+            let session = try? await read(id)
+            guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile) else { return }
+            self.reading = nil
+            // A save that ended meanwhile has brought the newer meeting.
+            guard self.openedID == id, let index = self.saved.firstIndex(where: { $0.id == id && $0.needsTranscript }) else { return }
+            guard let session, self.keepsConcealed || !session.isLocalContentConcealed else {
+                self.unreadableID = id
+                return
+            }
+            let isOlder = session.updatedAt < self.saved[index].updatedAt
+            self.saved[index] = session
+            self.unreadableID = nil
+            if isOlder { await self.refresh() }
+        }
+        self.reading = (id, task)
+    }
+
+    /// The list as it was loaded, with the transcripts that stay. One that is another meeting on the disk now is read
+    /// before the page changes; one that nobody has read yet does not hold up the list.
+    private func withKeptTranscripts(_ sessions: [MeetingSession]) async -> [MeetingSession] {
+        guard let read else { return sessions }
+        let kept = { (listed: MeetingSession) in
+            listed.needsTranscript && self.keepsTranscript(of: listed.id)
+                ? self.saved.first { $0.id == listed.id && !$0.needsTranscript } : nil
+        }
+        var changed: [MeetingSessionID: MeetingSession] = [:]
+        for listed in sessions {
+            guard let shown = kept(listed), shown.listed != listed, let session = try? await read(listed.id),
+                  self.keepsConcealed || !session.isLocalContentConcealed else { continue }
+            changed[listed.id] = session
+        }
+        return sessions.map { changed[$0.id] ?? kept($0) ?? $0 }
     }
 
     /// The coordinator returns this value only after its store commit succeeds.
     /// Corrections do not require decoding every other meeting before updating UI.
     func applyCommitted(_ session: MeetingSession) {
         guard PrivateProfileStorage.isReadable(self.profile) else { return }
+        let session = self.read == nil || self.keepsTranscript(of: session.id) ? session : session.listed
         guard self.keepsConcealed || !session.isLocalContentConcealed else {
             self.saved.removeAll { $0.id == session.id }
             self.errorMessage = nil; self.hasLoaded = true
@@ -54,6 +147,7 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
             self.saved.append(session)
             self.saved.sort { $0.startedAt > $1.startedAt }
         }
+        if self.unreadableID == session.id { self.unreadableID = nil }
         self.errorMessage = nil
         self.hasLoaded = true
         // An older in-flight disk read cannot overwrite the committed local value.
@@ -91,7 +185,8 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
             if let last, last.session == session { return last.edited }
             var edited = session
             try self.change(&edited)
-            self.last = (session, edited)
+            // Taking an edit back needs the transcript it was made in.
+            if !session.needsTranscript { self.last = (session, edited) }
             return edited
         }
 
@@ -154,6 +249,7 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
 
     private func show(_ edit: TypedEdit, in session: MeetingSession) throws -> TypedEdit? {
         guard PrivateProfileStorage.isReadable(self.profile) else { return nil }
+        guard !session.needsTranscript else { throw MeetingDomainError.transcriptNotLoaded }
         _ = try edit.edited(session)
         self.typedEdits.append(edit)
         return edit
@@ -191,6 +287,7 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
     /// The save never started, or it ended.
     func dropEdit(_ edit: TypedEdit) {
         if let index = self.typedEdits.firstIndex(where: { $0 === edit }) { self.typedEdits.remove(at: index) }
+        if edit.id != self.openedID { self.releaseTranscripts() }
     }
 
     // MARK: - Titles
@@ -255,10 +352,16 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
                     let sessions = try await self.load()
                     guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile) else { break }
                     guard !self.refreshRequested else { continue }
-                    self.saved = self.keepsConcealed ? sessions : sessions.filter { !$0.isLocalContentConcealed }
+                    let shown = await self.withKeptTranscripts(self.keepsConcealed ? sessions : sessions.filter { !$0.isLocalContentConcealed })
+                    guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile) else { break }
+                    guard !self.refreshRequested else { continue }
+                    self.saved = shown
                     self.loadedAt = startedAt
                     self.errorMessage = nil
                     self.hasLoaded = true
+                    // The page may have moved on during the reads.
+                    self.releaseTranscripts()
+                    self.readOpened()
                 } catch {
                     guard !Task.isCancelled, PrivateProfileStorage.isReadable(self.profile) else { break }
                     guard !self.refreshRequested else { continue }
@@ -275,8 +378,11 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
     func prepareForPrivateProfileTransition() async throws {
         refreshRequested = false
         postponedRefresh?.cancel(); postponedRefresh = nil; loadedAt = nil
-        let task = refreshTask; task?.cancel()
+        openedID = nil
+        let task = refreshTask, read = reading?.task
+        task?.cancel(); read?.cancel()
         await task?.value
-        refreshTask = nil; saved = []; typedEdits = []; errorMessage = nil; hasLoaded = false
+        await read?.value
+        refreshTask = nil; reading = nil; unreadableID = nil; saved = []; typedEdits = []; errorMessage = nil; hasLoaded = false
     }
 }

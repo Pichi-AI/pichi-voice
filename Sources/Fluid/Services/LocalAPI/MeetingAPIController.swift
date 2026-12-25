@@ -49,7 +49,7 @@ struct MeetingAPIController: LocalAPIRouteHandler {
 
     private func listMeetings(_ request: LocalAPI.Request) async -> LocalAPI.Response {
         do {
-            let sessions = try await self.store.loadAll()
+            let sessions = try await self.store.loadHistoryList()
             let items = sessions.prefix(LocalAPI.boundedLimit(from: request)).map { session in
                 MeetingItem(
                     id: session.id,
@@ -61,7 +61,7 @@ struct MeetingAPIController: LocalAPIRouteHandler {
                     languageCode: session.languageCode,
                     applicationAudioScope: session.mode == .onlineCall ? session.effectiveApplicationAudioScope : nil,
                     durationSeconds: session.duration,
-                    segmentCount: session.transcriptSegments.count,
+                    segmentCount: session.segmentCount,
                     transcriptIsComplete: session.transcriptIsComplete,
                     hasNotes: session.notes != nil
                 )

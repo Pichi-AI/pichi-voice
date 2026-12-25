@@ -20,7 +20,6 @@ nonisolated enum FluidServeCommand {
       \(FluidServeMeetings.toolName) meet summary <id|latest> [--style NAME]
       \(FluidServeMeetings.toolName) meet search [--since 7d|24h|YYYY-MM-DD] [--limit N] [--] text
       \(FluidServeMeetings.toolName) status [--json]
-      \(FluidServeMeetings.toolName) skill          (prints the skill file for a coding agent)
       \(FluidServeMeetings.toolName) mcp            (serves meetings, file transcriptions and dictations to an AI agent)
 
     An id is the first column of `meet list`; its first characters are enough.
@@ -43,9 +42,6 @@ nonisolated enum FluidServeCommand {
         switch area {
         case "help", "--help", "-h":
             return Result(output: self.usage, exitCode: 0)
-        case "skill":
-            // Instructions only, no meeting data, so it answers whatever the switch says.
-            return Result(output: FluidServeSkill.document(toolPath: toolPath, ownerBundleIdentifier: ownerBundleIdentifier, appName: appName).trimmingCharacters(in: .newlines), exitCode: 0)
         case "status":
             guard let accessEnabled else {
                 let message = FluidServeMeetings.ReadError.accessUnavailable.localizedDescription

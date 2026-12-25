@@ -10,7 +10,7 @@ final class MobileNavigationUITests: XCTestCase {
 
     override func setUpWithError() throws {
         let syntheticLiveCaptionReview = name.contains("testFastManualReturnToCaptionBottomRestoresFollowing")
-            || name.contains("testCaptureSourceHeaderInBothLanguagesAndThemes")
+            || name.contains("testLiveParagraphsDoNotNameTheOnlySource")
         #if !targetEnvironment(simulator)
         if syntheticLiveCaptionReview {
             throw XCTSkip("Synthetic live-caption presentation is simulator-only")
@@ -560,13 +560,13 @@ final class MobileNavigationUITests: XCTestCase {
                         "The saved real meeting must contain actual readable transcript paragraphs")
             mark("transcript_paragraph_observed")
             capture("production-08-saved-paragraph")
-            let more = app.buttons["transcript.more"]
-            for step in 0..<4 where !more.isHittable {
+            let share = app.buttons["transcript.share"]
+            for step in 0..<4 where !share.isHittable {
                 transcript.swipeDown()
                 capture("production-09-return-to-actions-\(step)")
             }
-            try require(more.isHittable && more.isEnabled, "The completed transcript actions must be available")
-            more.tap()
+            try require(share.isHittable && share.isEnabled, "The completed transcript actions must be available")
+            share.tap()
             capture("production-10-export-menu")
             let export = app.buttons["transcript.exportProtected"]
             try require(export.waitForExistence(timeout: 5) && export.isEnabled && export.isHittable,
@@ -581,13 +581,13 @@ final class MobileNavigationUITests: XCTestCase {
             if let saveExportName {
                 mark("native_files_save_requested")
                 try saveProtectedExportToOwnedFiles(filename: saveExportName)
-                try require(activityList.waitForNonExistence(timeout: 15) && more.isHittable,
+                try require(activityList.waitForNonExistence(timeout: 15) && share.isHittable,
                             "Native Files Save must return to the same completed transcript")
                 mark("native_files_saved")
                 print("[PRODUCTION_UI_SMOKE] native_files_saved")
                 capture("production-11-native-files-saved")
                 // Preserve the existing share cancellation check after real Save.
-                more.tap()
+                share.tap()
                 try require(export.waitForExistence(timeout: 5) && export.isHittable,
                             "The completed meeting must remain exportable after native Files Save")
                 export.tap()
@@ -602,7 +602,7 @@ final class MobileNavigationUITests: XCTestCase {
             try require(close.waitForExistence(timeout: 5) && close.isHittable,
                         "The native share sheet must expose its Cancel/Close action")
             close.tap()
-            try require(activityList.waitForNonExistence(timeout: 10) && more.isHittable,
+            try require(activityList.waitForNonExistence(timeout: 10) && share.isHittable,
                         "Cancelling protected export must return to the same completed transcript")
             mark("native_activity_cancelled")
             capture("production-12-export-cancelled")
@@ -706,13 +706,13 @@ final class MobileNavigationUITests: XCTestCase {
             scrollTo(edit); edit.tap()
             XCTAssertTrue(app.textViews["privacy.groups.illicit-remuneration.expressions"].waitForExistence(timeout: 5))
             capture("sensitive-\(revision)-\(language)-\(appearance)-group-editor")
-            app.buttons["privacy.groups.illicit-remuneration.cancel"].tap()
-            // Exercise the actual shared settings service, then restore this owned fixture.
+            let cancel = app.buttons["privacy.groups.illicit-remuneration.cancel"]
+            cancel.tap()
+            XCTAssertTrue(cancel.waitForNonExistence(timeout: 5), "A tap is lost while the editor is still closing")
+            // Exercise the actual shared settings service.
             let old = enabled.value as? String
             try tapNativeSwitch("privacy.groups.illicit-remuneration.enabled")
             XCTAssertNotEqual(enabled.value as? String, old)
-            try tapNativeSwitch("privacy.groups.illicit-remuneration.enabled")
-            XCTAssertEqual(enabled.value as? String, old)
             // Start this destination from its root. The iPad has a separate
             // sidebar button before its Back control in the accessibility tree.
             app.terminate(); app.launch()
@@ -724,6 +724,15 @@ final class MobileNavigationUITests: XCTestCase {
             XCTAssertFalse(app.buttons["privacy.topics.open"].exists)
             XCTAssertFalse(app.buttons["privacy.topics.import"].exists)
             capture("sensitive-\(revision)-\(language)-\(appearance)-automatic-policy")
+            // The list marks the groups that are on. Then restore this owned fixture.
+            scrollTo(group)
+            let (on, off) = language == "ru" ? ("Включено", "Выключено") : ("Enabled", "Off")
+            XCTAssertEqual(group.value as? String, old == "1" ? off : on)
+            capture("sensitive-\(revision)-\(language)-\(appearance)-group-changed")
+            group.tap()
+            XCTAssertTrue(enabled.waitForExistence(timeout: 5))
+            try tapNativeSwitch("privacy.groups.illicit-remuneration.enabled")
+            XCTAssertEqual(enabled.value as? String, old)
         }
         app.terminate()
         #endif
@@ -880,21 +889,21 @@ final class MobileNavigationUITests: XCTestCase {
         }
         openNavigation("settings", title: "Settings")
         XCTAssertTrue(app.descendants(matching: .any)["settings.root"].firstMatch.waitForExistence(timeout: 5))
-        // The root's last footer explains Replay onboarding and ends the scrollable list.
-        let lastFooter = app.staticTexts["Your recordings, models and voice profile are kept."].firstMatch
+        // About ends the scrollable list.
+        let lastRow = app.buttons["settings.about"].firstMatch
         if app.tabBars.firstMatch.exists {
             let scroll = app.collectionViews.firstMatch.exists ? app.collectionViews.firstMatch : app.tables.firstMatch
-            for step in 0..<4 where !lastFooter.exists || !app.windows.firstMatch.frame.contains(lastFooter.frame)
-                || !lastFooter.frame.intersection(app.tabBars.firstMatch.frame).isEmpty {
+            for step in 0..<4 where !lastRow.exists || !app.windows.firstMatch.frame.contains(lastRow.frame)
+                || !lastRow.frame.intersection(app.tabBars.firstMatch.frame).isEmpty {
                 XCTAssertTrue(scroll.isHittable)
                 scroll.swipeUp()
-                capture("03-settings-footer-scroll-\(step)")
+                capture("03-settings-last-row-scroll-\(step)")
             }
-            XCTAssertTrue(lastFooter.isHittable)
-            XCTAssertTrue(app.windows.firstMatch.frame.contains(lastFooter.frame),
-                          "The complete last footer must remain inside the visible application window")
-            XCTAssertTrue(lastFooter.frame.intersection(app.tabBars.firstMatch.frame).isEmpty,
-                          "Normal scrolling must expose the complete last footer above the floating tab bar")
+            XCTAssertTrue(lastRow.isHittable)
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(lastRow.frame),
+                          "The complete last row must remain inside the visible application window")
+            XCTAssertTrue(lastRow.frame.intersection(app.tabBars.firstMatch.frame).isEmpty,
+                          "Normal scrolling must expose the complete last row above the floating tab bar")
             // A landscape phone shows only part of the root: return to the top, then move the list
             // in short drags until the Privacy row is clear of both bars. A swipe overshoots it.
             let privacy = app.buttons["settings.privacy"]
@@ -1011,7 +1020,7 @@ final class MobileNavigationUITests: XCTestCase {
         #endif
     }
 
-    func testCaptureSourceHeaderInBothLanguagesAndThemes() throws {
+    func testLiveParagraphsDoNotNameTheOnlySource() throws {
         #if !targetEnvironment(simulator)
         throw XCTSkip("Synthetic live-caption presentation is simulator-only")
         #else
@@ -1022,14 +1031,13 @@ final class MobileNavigationUITests: XCTestCase {
             app.launch()
             let viewport = app.tables["meeting.liveTranscript.viewport"]
             XCTAssertTrue(viewport.waitForExistence(timeout: 10))
-            let header = app.descendants(matching: .any).matching(NSPredicate(
-                format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@", "meeting.liveParagraph.", source + ",")).firstMatch
-            for _ in 0..<20 where !header.exists || !header.isHittable || header.frame.minY < viewport.frame.minY {
-                viewport.swipeDown(velocity: .fast)
-            }
-            XCTAssertTrue(header.exists && header.isHittable, "The actual live source header must be visible")
-            XCTAssertGreaterThanOrEqual(header.frame.minY, viewport.frame.minY)
-            capture("source-header-\(language)-\(appearance)")
+            let paragraphs = app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier BEGINSWITH %@", "meeting.liveParagraph."))
+            XCTAssertTrue(paragraphs.firstMatch.waitForExistence(timeout: 10), "Live paragraphs must be visible")
+            // iPhone and iPad record the microphone only, so no paragraph names it.
+            XCTAssertFalse(paragraphs.matching(NSPredicate(
+                format: "label BEGINSWITH %@ OR label CONTAINS %@", source + ",", "· " + source)).firstMatch.exists)
+            capture("live-paragraphs-\(language)-\(appearance)")
         }
         #endif
     }
@@ -1439,10 +1447,10 @@ final class MobileNavigationUITests: XCTestCase {
             let meeting = app.buttons["history.session.\(fixtureID)"]
             try requireFixture(meeting, timeout: 5, seen: &fixtureSeen, "Stage the approved protected synthetic fixture")
             meeting.tap()
-            let more = app.buttons["transcript.more"]
-            XCTAssertTrue(more.waitForExistence(timeout: 5))
+            let share = app.buttons["transcript.share"]
+            XCTAssertTrue(share.waitForExistence(timeout: 5))
             capture("protected-export-\(language)-transcript")
-            more.tap()
+            share.tap()
             let export = app.buttons["transcript.exportProtected"]
             XCTAssertTrue(export.waitForExistence(timeout: 5))
             XCTAssertTrue(export.isEnabled)
@@ -1462,9 +1470,9 @@ final class MobileNavigationUITests: XCTestCase {
             let closeShare = app.buttons["header.closeButton"]
             XCTAssertTrue(closeShare.waitForExistence(timeout: 5))
             closeShare.tap()
-            XCTAssertTrue(more.waitForExistence(timeout: 5), "Cancel must return to the original transcript")
+            XCTAssertTrue(share.waitForExistence(timeout: 5), "Cancel must return to the original transcript")
             capture("protected-export-\(language)-cancelled")
-            more.tap()
+            share.tap()
             XCTAssertTrue(export.waitForExistence(timeout: 5))
             export.tap()
             XCTAssertTrue(activityList.waitForExistence(timeout: 10), "A cancelled share must be immediately reusable")
@@ -1494,8 +1502,8 @@ final class MobileNavigationUITests: XCTestCase {
                 cancel.tap()
                 capture("protected-export-files-picker-cancelled")
                 if activityList.exists { closeShare.tap() }
-                XCTAssertTrue(more.waitForExistence(timeout: 5))
-                more.tap()
+                XCTAssertTrue(share.waitForExistence(timeout: 5))
+                share.tap()
                 XCTAssertTrue(export.waitForExistence(timeout: 5))
                 export.tap()
                 XCTAssertTrue(activityList.waitForExistence(timeout: 10))
@@ -1513,7 +1521,7 @@ final class MobileNavigationUITests: XCTestCase {
                 capture("protected-export-files-save-ready")
                 save.tap()
                 XCTAssertTrue(activityList.waitForNonExistence(timeout: 10), "Saving must dismiss native sharing")
-                XCTAssertTrue(more.isHittable, "A completed share must return control to the transcript")
+                XCTAssertTrue(share.isHittable, "A completed share must return control to the transcript")
                 capture("protected-export-files-saved")
             }
         }
@@ -1574,10 +1582,13 @@ final class MobileNavigationUITests: XCTestCase {
             try revealParagraphAboveNavigation(paragraph, step: "legacy-attribution-\(language)-portrait")
             XCTAssertFalse(participantControl(labelled: ["Неизвестный участник", "Unknown speaker"]).exists)
             capture("legacy-attribution-\(language)-portrait-merged")
-            app.buttons["transcript.edit.\(firstID)"].tap()
-            XCTAssertTrue(app.descendants(matching: .any)["transcript.edit.fragments"].firstMatch.waitForExistence(timeout: 5))
+            label.tap()
+            let changeSpeaker = app.buttons["transcript.participant.changeSpeaker"]
+            XCTAssertTrue(changeSpeaker.waitForExistence(timeout: 5))
+            changeSpeaker.tap()
+            XCTAssertTrue(app.buttons["transcript.reassign.whole"].waitForExistence(timeout: 5))
             for fragment in 1...3 {
-                XCTAssertTrue(app.descendants(matching: .any)["transcript.edit.fragment.00000000-0000-0000-0000-20261017000\(fragment)"].firstMatch.exists,
+                XCTAssertTrue(app.descendants(matching: .any)["transcript.reassign.fragment.00000000-0000-0000-0000-20261017000\(fragment)"].firstMatch.exists,
                               "Reading grouping must preserve every independently correctable original member")
             }
             capture("legacy-attribution-\(language)-original-members")
@@ -1898,7 +1909,8 @@ final class MobileNavigationUITests: XCTestCase {
                 capture("participant-correction-\(language)-\(step)-saved")
             }
             func undo(step: String) throws {
-                try revealParagraphAboveNavigation(app.buttons["transcript.more"], step: "participant-correction-\(language)-\(step)-reveal-menu")
+                // The menu sits in the top bar and needs no scrolling.
+                XCTAssertTrue(app.buttons["transcript.more"].waitForExistence(timeout: 5))
                 app.buttons["transcript.more"].tap()
                 capture("participant-correction-\(language)-\(step)-menu")
                 let control = app.buttons["transcript.undo"]
@@ -2167,6 +2179,9 @@ final class MobileNavigationUITests: XCTestCase {
         _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(value: false), object: nil)], timeout: 8)
         stop.tap()
         XCTAssertTrue(app.descendants(matching: .any)["meeting.transcript"].firstMatch.waitForExistence(timeout: 300))
+        // The page shows the recognized text while the recording is still finalized. Closed then, it comes back as interrupted.
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 30))
+        XCTAssertTrue(app.descendants(matching: .any)["meeting.processing"].firstMatch.waitForNonExistence(timeout: 120))
         capture("recovery-start-03-new-transcript")
         app.terminate()
         app.launch()

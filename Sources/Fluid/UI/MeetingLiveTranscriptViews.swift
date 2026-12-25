@@ -72,13 +72,16 @@ extension MeetingLiveBubbleComposer.Row {
         self.captionLabel(language: AppLocalization.language)
     }
 
-    func captionLabel(language: PichiInterfaceLanguage) -> String {
+    /// `namesSource` says which of two capture sources spoke. With one source it is left out, and a row
+    /// with no identified participant then has nothing to say.
+    func captionLabel(language: PichiInterfaceLanguage, namesSource: Bool = true) -> String {
         // Capture provenance is available even when no participant has been identified.
-        let source = AppLocalization.text(self.speaker == .you ? "Microphone" : "Meeting audio",
-            language: language, bundle: .main)
-        guard self.hasReadableParticipant, let participant else { return source }
-        return MeetingTranscriptExporter.timestampText(self.readingTurnStart) + " "
-            + MeetingTranscriptExporter.speakerLabel(for: participant, language: language) + " · " + source
+        let source = namesSource ? AppLocalization.text(self.speaker == .you ? "Microphone" : "Meeting audio",
+            language: language, bundle: .main) : nil
+        guard self.hasReadableParticipant, let participant else { return source ?? "" }
+        let turn = MeetingTranscriptExporter.timestampText(self.readingTurnStart) + " "
+            + MeetingTranscriptExporter.speakerLabel(for: participant, language: language)
+        return [turn, source].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -332,14 +335,30 @@ struct MeetingLiveParagraphRow: View, Equatable {
     let interfaceLanguageID: String
     var isTail = false
     var pending: MeetingPendingSpeechSnapshot = .empty
+    /// iPhone and iPad record the microphone only, so naming it on every turn says nothing.
+    var namesSource = MeetingLiveParagraphRow.recordsTwoSources
     @Environment(\.theme) private var theme
     @Environment(\.colorScheme) private var colorScheme
+
+    #if os(iOS)
+    static let recordsTwoSources = false
+    #else
+    static let recordsTwoSources = true
+    #endif
+
+    /// iPhone and iPad give finished text the same line spacing, so it reads alike after Stop.
+    static let lineSpacing: CGFloat = 5
 
     static func == (lhs: MeetingLiveParagraphRow, rhs: MeetingLiveParagraphRow) -> Bool {
         lhs.paragraph == rhs.paragraph
             && lhs.hidesPartialFromAccessibility == rhs.hidesPartialFromAccessibility
             && lhs.interfaceLanguageID == rhs.interfaceLanguageID
             && lhs.isTail == rhs.isTail && lhs.pending == rhs.pending
+            && lhs.namesSource == rhs.namesSource
+    }
+
+    private var label: String {
+        self.paragraph.rows[0].captionLabel(language: AppLocalization.language, namesSource: self.namesSource)
     }
 
     private var flowingText: Text {
@@ -354,14 +373,29 @@ struct MeetingLiveParagraphRow: View, Equatable {
         return Text(text)
     }
 
+    /// On iPhone and iPad the name takes the height of a finished paragraph's header, which holds
+    /// buttons under a finger.
+    #if os(iOS)
+    private static let headerHeight: CGFloat? = 44
+    private static let headerSpacing: CGFloat = 0
+    private var textPadding: CGFloat { 0 }
+    #else
+    private static let headerHeight: CGFloat? = nil
+    private static let headerSpacing: CGFloat = 4
+    private var textPadding: CGFloat { self.theme.metrics.spacing.sm }
+    #endif
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Self.headerSpacing) {
             if self.paragraph.showsLabel {
-                Text(self.paragraph.captionLabel)
+                // The line is kept while there are no words for it, so the text stays put when the
+                // draft phrase gets its time and name.
+                Text(self.label.isEmpty ? " " : self.label)
                     .font(self.theme.typography.captionStrong)
                     .foregroundStyle(MeetingSpeakerPalette.labelColor(forSpeakerIndex: self.paragraph.participant?.participantIndex,
                         theme: self.theme, colorScheme: self.colorScheme))
                     .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: Self.headerHeight, alignment: .leading)
             }
             Group {
                 if self.isTail {
@@ -371,15 +405,15 @@ struct MeetingLiveParagraphRow: View, Equatable {
                 }
             }
                 .font(self.theme.typography.body)
-                .lineSpacing(5)
+                .lineSpacing(Self.lineSpacing)
                 .fixedSize(horizontal: false, vertical: true)
                 .transaction { $0.animation = nil }
-                .padding(.vertical, self.theme.metrics.spacing.sm)
+                .padding(.vertical, self.textPadding)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([
-            self.paragraph.showsLabel ? self.paragraph.captionLabel : nil,
+            self.paragraph.showsLabel ? self.label : nil,
             self.paragraph.text(includingPartials: !self.hidesPartialFromAccessibility),
             self.pending.tokens.isEmpty ? nil : AppLocalization.text("Audio captured, waiting for transcription"),
         ].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))

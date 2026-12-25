@@ -1,0 +1,385 @@
+diff --git a/include/transcribe.h b/include/transcribe.h
+index c79b02e..bdb83e2 100644
+--- a/include/transcribe.h
++++ b/include/transcribe.h
+@@ -2389,6 +2389,31 @@ TRANSCRIBE_API transcribe_status transcribe_get_token(const struct transcribe_se
+                                                       int                               i,
+                                                       struct transcribe_token *         out);
+ 
++/*
++ * Frame scores of a CTC head (added by Pichi; resolve the symbols when the
++ * binary may lack them). The scores are the log-softmax values the greedy
++ * decoder read in the last successful single run of this session: frames x
++ * classes, row-major, one frame per encoder step, the blank is the last
++ * class. They stay until the next run or stream; a batch run keeps none.
++ *
++ * transcribe_get_ctc_log_probs: a NULL destination with capacity 0 reads the
++ * shape only. Capacity counts floats. INVALID_ARG without a successful
++ * result, NOT_IMPLEMENTED when the model keeps no CTC scores, INPUT_TOO_LONG
++ * for a destination that is too small. The caller must not run the same
++ * session meanwhile.
++ *
++ * transcribe_model_token_piece: the tokenizer entry `id` as the model stores
++ * it, or NULL outside the vocabulary or without a tokenizer. Borrowed; it
++ * lives as long as the model.
++ */
++TRANSCRIBE_API uint32_t     transcribe_ctc_scores_api_version(void);
++TRANSCRIBE_API int32_t      transcribe_get_ctc_log_probs(const struct transcribe_session * session,
++                                                         uint32_t *                        frame_count,
++                                                         uint32_t *                        class_count,
++                                                         float *                           destination,
++                                                         uint64_t                          capacity_elements);
++TRANSCRIBE_API const char * transcribe_model_token_piece(const struct transcribe_model * model, int32_t id);
++
+ /* ----------------------------------------------------------------------- */
+ /* Batch result accessors                                                  */
+ /* ----------------------------------------------------------------------- */
+diff --git a/src/arch/gigaam/decoder.cpp b/src/arch/gigaam/decoder.cpp
+index 6c464f6..0c711e6 100644
+--- a/src/arch/gigaam/decoder.cpp
++++ b/src/arch/gigaam/decoder.cpp
+@@ -351,9 +351,13 @@ transcribe_status decode_ctc_greedy(const HostDecoderWeights & host,
+                                     const float *              encoded,
+                                     int                        T_enc,
+                                     std::vector<int> &         out_tokens,
+-                                    std::vector<int> &         out_frames) {
++                                    std::vector<int> &         out_frames,
++                                    std::vector<float> *       out_log_probs) {
+     out_tokens.clear();
+     out_frames.clear();
++    if (out_log_probs != nullptr) {
++        out_log_probs->clear();
++    }
+ 
+     const int d_model   = hp.enc_d_model;
+     const int n_classes = hp.head_n_classes;
+@@ -434,6 +438,9 @@ transcribe_status decode_ctc_greedy(const HostDecoderWeights & host,
+         out_frames.push_back(t);
+     }
+ 
++    if (out_log_probs != nullptr) {
++        *out_log_probs = std::move(logits);
++    }
+     return TRANSCRIBE_OK;
+ }
+ 
+diff --git a/src/arch/gigaam/decoder.h b/src/arch/gigaam/decoder.h
+index 13316c8..0bae87f 100644
+--- a/src/arch/gigaam/decoder.h
++++ b/src/arch/gigaam/decoder.h
+@@ -60,12 +60,14 @@ transcribe_status decode_rnnt_greedy(const HostDecoderWeights & host,
+ // per-frame linear projection (logits = W @ frame + b), followed by
+ // log_softmax along the class axis. Dumps `ctc.logits.raw` (pre
+ // log_softmax) and `ctc.log_probs` (post) when debug dumps are enabled.
+-// Greedy collapse: drop runs of the same class, then drop blanks.
++// Greedy collapse: drop runs of the same class, then drop blanks. A non-NULL
++// `out_log_probs` receives the [T_enc, n_classes] values the collapse read.
+ transcribe_status decode_ctc_greedy(const HostDecoderWeights & host,
+                                     const GigaamHParams &      hp,
+                                     const float *              encoded,
+                                     int                        T_enc,
+                                     std::vector<int> &         out_tokens,
+-                                    std::vector<int> &         out_frames);
++                                    std::vector<int> &         out_frames,
++                                    std::vector<float> *       out_log_probs = nullptr);
+ 
+ }  // namespace transcribe::gigaam
+diff --git a/src/arch/gigaam/model.cpp b/src/arch/gigaam/model.cpp
+index 1935db8..1b49c52 100644
+--- a/src/arch/gigaam/model.cpp
++++ b/src/arch/gigaam/model.cpp
+@@ -274,10 +274,15 @@ transcribe_status decode_and_populate(GigaamSession * gc,
+             return st;
+         }
+     } else {  // CTC
+-        if (auto st = decode_ctc_greedy(gm->host_decoder, gm->hparams, encoded, T_enc, tokens, frames);
++        // Only a single run keeps its frame scores (see transcribe.h).
++        if (auto st = decode_ctc_greedy(gm->host_decoder, gm->hparams, encoded, T_enc, tokens, frames,
++                                        utt_index < 0 ? &gc->ctc_log_probs : nullptr);
+             st != TRANSCRIBE_OK) {
+             return st;
+         }
++        if (utt_index < 0) {
++            gc->ctc_classes = gm->hparams.head_n_classes;
++        }
+     }
+     gc->t_decode_us = ggml_time_us() - t_dec_start;
+ 
+diff --git a/src/transcribe-model.cpp b/src/transcribe-model.cpp
+index 8900a3e..488d0c8 100644
+--- a/src/transcribe-model.cpp
++++ b/src/transcribe-model.cpp
+@@ -37,6 +37,8 @@ void transcribe_session::clear_result() {
+     stream_tentative_text.clear();
+     stream_raw_tentative_start_bytes = 0;
+     stream_raw_history.clear();
++    ctc_log_probs.clear();
++    ctc_classes = 0;
+ }
+ 
+ void transcribe_model::set_languages(std::vector<std::string> langs) {
+diff --git a/src/transcribe-session.h b/src/transcribe-session.h
+index 7d769ea..bb4b661 100644
+--- a/src/transcribe-session.h
++++ b/src/transcribe-session.h
+@@ -120,6 +120,12 @@ struct transcribe_session {
+     std::vector<SegmentEntry> segments;
+     std::string               full_text;
+ 
++    // Per-frame CTC log-probabilities of the last single run, [frames,
++    // ctc_classes] row-major, for families that decode a CTC head on the
++    // host. Emptied with the result; a batch run keeps none.
++    std::vector<float> ctc_log_probs;
++    int                ctc_classes = 0;
++
+     // Offline batch results (transcribe_run_batch). The scratch fields
+     // above are the single "current result" slot every run() writes into
+     // and the single-shot accessors read; batch_results is a separate
+diff --git a/src/transcribe.cpp b/src/transcribe.cpp
+index 6e25481..dc15218 100644
+--- a/src/transcribe.cpp
++++ b/src/transcribe.cpp
+@@ -2201,6 +2201,9 @@ void restore_scratch_from_result(transcribe_session * s, const transcribe_sessio
+     s->detected_language = rs.detected_language;
+     s->result_kind       = rs.result_kind;
+     s->has_result        = rs.has_result;
++    // The scores left in the scratch slot belong to the last utterance.
++    s->ctc_log_probs.clear();
++    s->ctc_classes = 0;
+ }
+ 
+ }  // namespace
+@@ -2726,6 +2729,52 @@ extern "C" transcribe_status transcribe_get_token(const struct transcribe_sessio
+     return TRANSCRIBE_OK;
+ }
+ 
++// CTC frame scores (nothrow by construction: no allocation).
++
++extern "C" uint32_t transcribe_ctc_scores_api_version(void) {
++    return 1;
++}
++
++extern "C" int32_t transcribe_get_ctc_log_probs(const struct transcribe_session * session,
++                                                uint32_t *                        frame_count,
++                                                uint32_t *                        class_count,
++                                                float *                           destination,
++                                                uint64_t                          capacity_elements) {
++    if (frame_count != nullptr) {
++        *frame_count = 0;
++    }
++    if (class_count != nullptr) {
++        *class_count = 0;
++    }
++    if (session == nullptr || frame_count == nullptr || class_count == nullptr ||
++        (destination == nullptr && capacity_elements != 0) || !session->has_result || session->was_aborted ||
++        session->was_truncated) {
++        return TRANSCRIBE_ERR_INVALID_ARG;
++    }
++    const size_t count   = session->ctc_log_probs.size();
++    const size_t classes = session->ctc_classes > 0 ? static_cast<size_t>(session->ctc_classes) : 0;
++    if (count == 0 || classes == 0 || count % classes != 0) {
++        return TRANSCRIBE_ERR_NOT_IMPLEMENTED;
++    }
++    if (destination != nullptr) {
++        if (capacity_elements < count) {
++            return TRANSCRIBE_ERR_INPUT_TOO_LONG;
++        }
++        std::memcpy(destination, session->ctc_log_probs.data(), count * sizeof(float));
++    }
++    *frame_count = static_cast<uint32_t>(count / classes);
++    *class_count = static_cast<uint32_t>(classes);
++    return TRANSCRIBE_OK;
++}
++
++extern "C" const char * transcribe_model_token_piece(const struct transcribe_model * model, int32_t id) {
++    const transcribe::Tokenizer * tokenizer = model == nullptr ? nullptr : model->tokenizer();
++    if (tokenizer == nullptr || id < 0 || id >= tokenizer->n_tokens()) {
++        return nullptr;
++    }
++    return tokenizer->token(id).c_str();
++}
++
+ // Batch result accessors
+ //
+ // These index session->batch_results when a batch run populated it, and
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index b47386c..09c75d2 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -221,6 +221,23 @@ transcribe_apply_warnings(transcribe_run_dispatch_unit)
+ add_test(NAME transcribe_run_dispatch_unit
+     COMMAND transcribe_run_dispatch_unit)
+ 
++# -----------------------------------------------------------------------------
++# CTC frame scores and token pieces (added by Pichi)
++# -----------------------------------------------------------------------------
++
++add_executable(transcribe_ctc_scores_unit
++    ctc_scores_unit.cpp)
++
++target_link_libraries(transcribe_ctc_scores_unit PRIVATE transcribe ggml)
++
++target_include_directories(transcribe_ctc_scores_unit PRIVATE
++    ${CMAKE_SOURCE_DIR}/src)
++
++transcribe_apply_warnings(transcribe_ctc_scores_unit)
++
++add_test(NAME transcribe_ctc_scores_unit
++    COMMAND transcribe_ctc_scores_unit)
++
+ # -----------------------------------------------------------------------------
+ # Dispatcher-level streaming entry-point behavior
+ # -----------------------------------------------------------------------------
+diff --git a/tests/ctc_scores_unit.cpp b/tests/ctc_scores_unit.cpp
+new file mode 100644
+index 0000000..3c083ba
+--- /dev/null
++++ b/tests/ctc_scores_unit.cpp
+@@ -0,0 +1,147 @@
++// CTC frame scores (added by Pichi): the greedy collapse hands out the values
++// it read, the session keeps them for a successful single run only, and the
++// tokenizer pieces can be read by id.
++
++#include "arch/gigaam/decoder.h"
++#include "arch/gigaam/weights.h"
++#include "transcribe-arch.h"
++#include "transcribe-model.h"
++#include "transcribe-session.h"
++#include "transcribe-tokenizer.h"
++#include "transcribe.h"
++#ifdef NDEBUG
++#    undef NDEBUG
++#endif
++#include <cassert>
++#include <cmath>
++#include <cstddef>
++#include <string>
++#include <utility>
++#include <vector>
++
++namespace {
++
++bool fail_run    = false;
++bool keep_scores = true;
++
++transcribe_status run(transcribe_session * s, const float *, int, const transcribe_run_params *) {
++    if (fail_run) {
++        return TRANSCRIBE_ERR_BACKEND;
++    }
++    s->has_result = true;
++    if (keep_scores) {
++        s->ctc_log_probs = { -0.1f, -2.0f, -3.0f, -2.5f, -0.2f, -3.5f };
++        s->ctc_classes   = 3;
++    }
++    return TRANSCRIBE_OK;
++}
++
++struct Model final : transcribe_model {
++    transcribe::Tokenizer tok;
++
++    const transcribe::Tokenizer * tokenizer() const override { return &tok; }
++};
++
++// The iPhone and iPad slice reads the head weights by columns, the others by rows.
++template <typename Weights>
++auto set_columns(Weights & host, size_t outputs, size_t inputs, int) -> decltype(host.ctc_w_columns, void()) {
++    host.ctc_w_columns.resize(outputs * inputs);
++    for (size_t i = 0; i < outputs; ++i) {
++        for (size_t j = 0; j < inputs; ++j) {
++            host.ctc_w_columns[j * outputs + i] = host.ctc_w[i * inputs + j];
++        }
++    }
++}
++
++template <typename Weights> void set_columns(Weights &, size_t, size_t, long) {}
++
++void greedy_collapse_hands_out_its_frames() {
++    transcribe::gigaam::GigaamHParams hp{};
++    hp.enc_d_model    = 2;
++    hp.head_n_classes = 3;  // the blank is class 2
++    transcribe::gigaam::HostDecoderWeights host;
++    host.ctc_w = { 2, 0, 0, 2, 0, 0 };
++    host.ctc_b = { 0, 0, 1 };
++    set_columns(host, 3, 2, 0);
++    const float encoded[] = { 1, 0, 1, 0, 0, 0, 0, 1 };  // class 0 twice, blank, class 1
++
++    std::vector<int>   tokens, frames;
++    std::vector<float> scores(1, 7.0f);
++    assert(transcribe::gigaam::decode_ctc_greedy(host, hp, encoded, 4, tokens, frames, &scores) == TRANSCRIBE_OK);
++    assert((tokens == std::vector<int>{ 0, 1 }) && (frames == std::vector<int>{ 0, 3 }));
++    assert(scores.size() == 12);
++    for (size_t t = 0; t < 4; ++t) {
++        const double sum = std::exp(scores[t * 3]) + std::exp(scores[t * 3 + 1]) + std::exp(scores[t * 3 + 2]);
++        assert(std::fabs(sum - 1.0) < 1e-5);
++    }
++    assert(std::fabs(scores[0] - (2.0 - std::log(std::exp(2.0) + 1.0 + std::exp(1.0)))) < 1e-5);
++    assert(scores[11] < scores[10]);  // frame 3: class 1 over the blank
++
++    std::vector<int> again, again_frames;
++    assert(transcribe::gigaam::decode_ctc_greedy(host, hp, encoded, 4, again, again_frames) == TRANSCRIBE_OK);
++    assert(again == tokens && again_frames == frames);
++}
++
++void session_keeps_the_scores_of_a_single_run() {
++    transcribe::Arch arch{};
++    arch.name = "synthetic-ctc";
++    arch.run  = run;
++    Model model;
++    model.arch = &arch;
++    transcribe_session session;
++    session.model = &model;
++
++    uint32_t frames = 9, classes = 9;
++    float    destination[6] = {};
++    auto     query          = [&](float * out = nullptr, uint64_t capacity = 0) {
++        return transcribe_get_ctc_log_probs(&session, &frames, &classes, out, capacity);
++    };
++    float pcm = 0;
++    assert(transcribe_ctc_scores_api_version() == 1);
++    assert(query() == TRANSCRIBE_ERR_INVALID_ARG && frames == 0 && classes == 0);
++    assert(transcribe_run(&session, &pcm, 1, nullptr) == TRANSCRIBE_OK);
++    assert(query() == TRANSCRIBE_OK && frames == 2 && classes == 3);
++    assert(query(destination, 5) == TRANSCRIBE_ERR_INPUT_TOO_LONG);
++    assert(query(destination, 6) == TRANSCRIBE_OK && destination[4] == -0.2f && frames == 2);
++    assert(query(nullptr, 6) == TRANSCRIBE_ERR_INVALID_ARG);
++    assert(transcribe_get_ctc_log_probs(nullptr, &frames, &classes, nullptr, 0) == TRANSCRIBE_ERR_INVALID_ARG);
++    assert(transcribe_get_ctc_log_probs(&session, nullptr, &classes, nullptr, 0) == TRANSCRIBE_ERR_INVALID_ARG);
++
++    // After a batch the scratch slot shows utterance 0, whose scores are gone.
++    const float * inputs[]  = { &pcm, &pcm };
++    int           lengths[] = { 1, 1 };
++    assert(transcribe_run_batch(&session, inputs, lengths, 2, nullptr) == TRANSCRIBE_OK);
++    assert(query() == TRANSCRIBE_ERR_NOT_IMPLEMENTED && frames == 0);
++
++    // A failed run drops the previous scores.
++    assert(transcribe_run(&session, &pcm, 1, nullptr) == TRANSCRIBE_OK);
++    fail_run = true;
++    assert(transcribe_run(&session, &pcm, 1, nullptr) == TRANSCRIBE_ERR_BACKEND);
++    assert(query() == TRANSCRIBE_ERR_INVALID_ARG);
++
++    // A family without a CTC head keeps none.
++    fail_run    = false;
++    keep_scores = false;
++    assert(transcribe_run(&session, &pcm, 1, nullptr) == TRANSCRIBE_OK);
++    assert(query() == TRANSCRIBE_ERR_NOT_IMPLEMENTED);
++}
++
++void token_pieces_are_read_by_id() {
++    Model model;
++    assert(model.tok.load_decode_only_raw_bytes({ "<unk>", "\xE2\x96\x81\xD0\xB4\xD0\xB0" }) == TRANSCRIBE_OK);
++    assert(std::string(transcribe_model_token_piece(&model, 1)) == "\xE2\x96\x81\xD0\xB4\xD0\xB0");
++    assert(transcribe_model_token_piece(&model, 2) == nullptr);
++    assert(transcribe_model_token_piece(&model, -1) == nullptr);
++    assert(transcribe_model_token_piece(nullptr, 0) == nullptr);
++    transcribe_model without_tokenizer;
++    assert(transcribe_model_token_piece(&without_tokenizer, 0) == nullptr);
++}
++
++}  // namespace
++
++int main() {
++    greedy_collapse_hands_out_its_frames();
++    session_keeps_the_scores_of_a_single_run();
++    token_pieces_are_read_by_id();
++    return 0;
++}

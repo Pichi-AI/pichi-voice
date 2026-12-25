@@ -40,6 +40,39 @@ nonisolated enum MeetingTranscriptPrivacyPolicy {
         return copy
     }
 
+    /// Checks only the rows whose words were corrected, each read with what was said around it on the
+    /// same track. A row around them changes only when the correction shows that it holds something
+    /// private, such as the rest of a phone number. All others keep the protection they were published with.
+    static func redactedRows(_ corrected: Set<MeetingTranscriptSegmentID>, of session: MeetingSession,
+                             using redactor: any TranscriptTextRedacting) async throws -> MeetingSession {
+        let rows = session.transcriptSegments
+        var copy = session
+        for track in Dictionary(grouping: rows.indices, by: { rows[$0].sourceTrackID }).values {
+            let ordered = track.sorted { (rows[$0].start, $0) < (rows[$1].start, $1) }
+            var read = IndexSet()
+            for place in ordered.indices where corrected.contains(rows[ordered[place]].id) {
+                read.insert(place)
+                for step in [-1, 1] {
+                    var length = 0, near = place + step
+                    while ordered.indices.contains(near), length < MeetingTranscriptPrivacyContext.maximumContextUTF16 {
+                        read.insert(near)
+                        length += rows[ordered[near]].text.utf16.count + 1
+                        near += step
+                    }
+                }
+            }
+            // Distant places are read apart: joined, they would form phrases that nobody said.
+            for places in read.rangeView {
+                let indices = ordered[places]
+                let checked = try await self.redactedSegments(indices.map { rows[$0] }, using: redactor)
+                for (index, row) in zip(indices, checked.segments) where corrected.contains(row.id) || checked.spans[row.id] != nil {
+                    copy.transcriptSegments[index] = row
+                }
+            }
+        }
+        return copy
+    }
+
     static func redactedBatch(_ batch: MeetingPCMTranscriptBatch, using redactor: any TranscriptTextRedacting,
                               contextPrefixes: [MeetingAudioTrackID: String] = [:],
                               provisionalPreviewID: UUID? = nil,
@@ -215,6 +248,7 @@ nonisolated enum MeetingTranscriptPrivacyPolicy {
             for index in ordered {
                 copy[index].text = projected.canonical[index] ?? segments[index].text
                 copy[index].originalText = nil
+                copy[index].forgetHeardText()
                 if let redactions = projected.redactions[index], !redactions.isEmpty {
                     copy[index].containsPrivacyReplacement = true
                     spans[segments[index].id] = redactions
@@ -970,6 +1004,7 @@ actor MeetingTranscriptPrivacyContext {
                 copy.text = try MeetingTranscriptPrivacyPolicy.stablePrefix(in: copy.text, utf16Count: admittedCount)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 copy.originalText = nil
+                copy.heardText = nil
                 if !copy.text.isEmpty {
                     admitted.append(copy)
                     if admittedCount == count {
@@ -1092,7 +1127,7 @@ actor MeetingTranscriptPrivacyContext {
                                          textFollows: true)
         prefix = Self.suffix(([context] + published.map(\.text)).filter { !$0.isEmpty }.joined(separator: " "))
         self.ruleHitPieces = Self.aligned(pieces, in: prefix).map(\.piece)
-        pending = tail.map { segment in var copy = segment; copy.originalText = nil; return copy }
+        pending = tail.map { segment in var copy = segment; copy.originalText = nil; copy.heardText = nil; return copy }
         pendingIsComplete = combined.isComplete
         trackID = currentTrack; lastEnd = last.end
         if safe.livePreview != lastSafePreview { lastSafePreviewIdentity = nil }

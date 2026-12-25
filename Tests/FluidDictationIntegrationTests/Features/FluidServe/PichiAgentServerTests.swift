@@ -32,11 +32,16 @@ final class PichiAgentServerTests: XCTestCase {
         XCTAssertEqual(try self.errorCode(of: "tools/list", ["_meta": metadata.merging(["io.modelcontextprotocol/protocolVersion": "2030-01-01"]) { $1 }]), -32022)
     }
 
-    func testToolsAreListedAsReadOnlyWithClosedSchemas() throws {
+    func testOnlyTheTranscribingToolIsOfferedAsOneThatChangesSomething() throws {
         let tools = try XCTUnwrap(self.result(of: "tools/list")["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.compactMap { $0["name"] as? String }, ["get_status", "list_records", "get_record", "search_records"])
+        XCTAssertEqual(tools.compactMap { $0["name"] as? String }, ["get_status", "list_records", "get_record", "transcribe_file", "search_records"])
         for tool in tools {
-            XCTAssertEqual((tool["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, true)
+            let annotations = try XCTUnwrap(tool["annotations"] as? [String: Any])
+            let changes = tool["name"] as? String == "transcribe_file"
+            XCTAssertEqual(annotations["readOnlyHint"] as? Bool, !changes, "\(tool["name"] ?? "")")
+            XCTAssertEqual(annotations["idempotentHint"] as? Bool, !changes, "\(tool["name"] ?? "")")
+            XCTAssertEqual(annotations["destructiveHint"] as? Bool, false, "Nothing is ever deleted or overwritten")
+            XCTAssertEqual(annotations["openWorldHint"] as? Bool, false)
             XCTAssertEqual((tool["inputSchema"] as? [String: Any])?["additionalProperties"] as? Bool, false)
         }
     }

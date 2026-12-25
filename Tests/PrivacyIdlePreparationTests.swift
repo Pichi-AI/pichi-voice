@@ -74,8 +74,15 @@ private actor ReadinessSnapshotGate {
     var isRecording = false
     var isProcessing = false
     var isQuiescent = true
+    private(set) var sweeps = 0
     func ensureRestored() async { await restore.wait() }
-    func sweepExpiredAudio() async {}
+    func sweepExpiredAudio() async { sweeps += 1 }
+}
+/// The words a recording corrects with, read before the first one starts.
+@MainActor final class IdleSceneWordDictionaryProbe {
+    private(set) var reads = 0
+    var active: IdleSceneWordDictionaryProbe { self }
+    func prepared() async -> Int { reads += 1; return reads }
 }
 @MainActor final class IdleScenePrivacyActivationProbe {
     var restores = 0
@@ -83,7 +90,15 @@ private actor ReadinessSnapshotGate {
 }
 @MainActor final class IdleSceneRequiredResourcesProbe {
     var requests = 0
-    func prepare(modelID: String) async throws { requests += 1 }
+    /// Set while the look at the model files takes its time.
+    var check: IdleSceneRestoreProbe?
+    private(set) var isPreparing = false
+    func prepare(modelID: String) async throws {
+        requests += 1
+        isPreparing = true
+        await check?.wait()
+        isPreparing = false
+    }
 }
 @MainActor final class IdleSceneCloudProbe {
     var sceneEvents: [Bool] = []
@@ -124,7 +139,10 @@ nonisolated final class MeetingTimelineTrace: Sendable {
 /// The Local API answers other apps differently while Pichi is off the screen.
 @MainActor final class IdleSceneLocalAPIProbe {
     private(set) var sceneEvents: [Bool] = []
+    /// Set while a link of another app is being answered.
+    var link: IdleSceneRestoreProbe?
     func setSceneActive(_ active: Bool) { sceneEvents.append(active) }
+    func waitForLinks() async { await link?.wait(); link = nil }
 }
 @MainActor final class IdleSceneHostProbe {
     let meetingSessionCoordinator = IdleSceneCoordinatorProbe()
@@ -136,6 +154,10 @@ nonisolated final class MeetingTimelineTrace: Sendable {
     let meetingModelResidency = IdleSceneResidencyProbe()
     let transcriptPrivacy = IdleScenePrivacyProbe()
     let settings = IdleSceneSettingsProbe()
+    let words = IdleSceneWordDictionaryProbe()
+    var wordDictionary: () -> IdleSceneWordDictionaryProbe { { self.words } }
+    var launchChores: Task<Void, Never>?
+    var owesModelCheck = false
     var requiredPreparationTask: Task<Void, Never>?
     var isUIReady = false
     var hasRestoredInitialState = false
@@ -143,13 +165,14 @@ nonisolated final class MeetingTimelineTrace: Sendable {
     var accountRestorationAllowed = true
     var isSceneActive = false
     var preparations = 0
-    var isPreparingIdleResources = false
+    var releases = 0
+    var isPreparingIdleResources: Bool { requiredResources.isPreparing }
     var idleResourceRevision = UUID()
     var lastIdleDecision: [String: String]?
     lazy var controller = MeetingIdlePreparationController<UUID>(prepare: { [weak self] in
         await MainActor.run { self?.preparations += 1 }
         return UUID()
-    }, release: { _ in })
+    }, release: { [weak self] _ in await MainActor.run { self?.releases += 1 } })
     var idlePreparation: MeetingIdlePreparationController<UUID> { controller }
     // Authentication and encrypted persistence are independent tested services.
     // This explicit boundary controls only whether they admitted private startup.
@@ -214,8 +237,73 @@ struct PrivacyIdlePreparationTests {
                   "the Local API learns of the screen together with the cloud owner")
             check(host.hasRestoredAccount && host.cloudPublication?.sceneEvents == [true],
                 "The actual scene callback retains account readiness and notifies the cloud boundary")
+            await host.launchChores?.value
             await host.requiredPreparationTask?.value
+            check(host.words.reads == 1 && host.meetingSessionCoordinator.sweeps == 1 && host.requiredResources.requests == 1
+                && host.preparations == 1, "The chores of a launch run once and repeat no preparation")
             await host.controller.shutdown()
+        }
+        // A link of another app that opened Pichi goes ahead of everything a launch can do later.
+        do {
+            let host = IdleSceneHostProbe(), link = IdleSceneRestoreProbe()
+            host.localAPI?.link = link
+            await host.setSceneActive(true)
+            let initial = Task { await host.signalUIReady() }
+            await until { await MainActor.run { host.meetingSessionCoordinator.restore.entered } }
+            host.meetingSessionCoordinator.restore.finish()
+            await initial.value
+            await until { await MainActor.run { link.entered } }
+            await settle()
+            check(host.hasRestoredInitialState && host.words.reads == 0 && host.meetingSessionCoordinator.sweeps == 0
+                && host.requiredResources.requests == 0, "The history, the words and the models wait for the link")
+            link.finish()
+            await host.launchChores?.value
+            await host.requiredPreparationTask?.value
+            check(host.words.reads == 1 && host.meetingSessionCoordinator.sweeps == 1 && host.requiredResources.requests == 1,
+                "The chores follow once the link is answered")
+            await host.controller.shutdown()
+        }
+        // The look at the model files counts as other work on the model and lets a prepared one go.
+        // Prepared before it, the model would be loaded twice at every ordinary launch.
+        do {
+            let host = IdleSceneHostProbe(), files = IdleSceneRestoreProbe()
+            host.requiredResources.check = files
+            await host.setSceneActive(true)
+            let initial = Task { await host.signalUIReady() }
+            await until { await MainActor.run { host.meetingSessionCoordinator.restore.entered } }
+            host.meetingSessionCoordinator.restore.finish()
+            await initial.value
+            await until { await MainActor.run { files.entered } }
+            // The stores report every step of the look, and each report asks for the preparation again.
+            await host.setSceneActive(true)
+            await settle()
+            check(host.preparations == 0, "Nothing is prepared before a launch has looked at the model files")
+            files.finish()
+            await host.requiredPreparationTask?.value
+            await until { await MainActor.run { host.preparations == 1 } }
+            await host.setSceneActive(true)
+            await settle()
+            check(host.preparations == 1 && host.releases == 0, "The model is prepared once, right after that look")
+            await host.controller.shutdown()
+        }
+        // A launch that never gets to its look, because another profile was opened, must not hold the next one.
+        do {
+            let host = IdleSceneHostProbe(), link = IdleSceneRestoreProbe()
+            host.localAPI?.link = link
+            await host.setSceneActive(true)
+            let initial = Task { await host.signalUIReady() }
+            await until { await MainActor.run { host.meetingSessionCoordinator.restore.entered } }
+            host.meetingSessionCoordinator.restore.finish()
+            await initial.value
+            await until { await MainActor.run { link.entered } }
+            PrivateProfileStorage.select(try PrivateProfileStorage.proposed(context: nil, generation: UUID()))
+            link.finish()
+            await host.launchChores?.value
+            check(host.requiredResources.requests == 0, "The chores of a closed profile end")
+            await until { await MainActor.run { host.preparations == 1 } }
+            check(host.preparations == 1, "The next profile gets its prepared model")
+            await host.controller.shutdown()
+            PrivateProfileStorage.select(originalProfile)
         }
         // Private startup must stay closed if account restoration is unavailable.
         do {
@@ -225,7 +313,7 @@ struct PrivacyIdlePreparationTests {
             await host.signalUIReady()
             await settle()
             check(!host.meetingSessionCoordinator.restore.entered && !host.hasRestoredInitialState
-                && host.preparations == 0 && host.requiredResources.requests == 0,
+                && host.preparations == 0 && host.launchChores == nil && host.requiredResources.requests == 0,
                 "Unrestored account cannot read meetings or start model preparation")
             await host.controller.shutdown()
         }
@@ -249,6 +337,7 @@ struct PrivacyIdlePreparationTests {
             await until { await MainActor.run { host.meetingSessionCoordinator.restore.entered } }
             host.meetingSessionCoordinator.restore.finish()
             await initial.value
+            await host.launchChores?.value
             await host.requiredPreparationTask?.value
             await settle()
             check(host.hasRestoredInitialState && host.preparations == 0,
@@ -502,6 +591,6 @@ struct PrivacyIdlePreparationTests {
             await controller.update(state); await settle()
             check(attempts == 2, "Shutdown cannot restart optional preparation")
         }
-        print("Privacy idle preparation tests passed: \(assertions) assertions across 21 ownership/lifecycle scenarios")
+        print("Privacy idle preparation tests passed: \(assertions) assertions across 24 ownership/lifecycle scenarios")
     }
 }

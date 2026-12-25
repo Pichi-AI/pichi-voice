@@ -46,6 +46,14 @@ nonisolated enum MeetingPCMStoragePolicy {
         return protectedPCM + self.materializationHeadroomBytes + self.stagingHeadroomBytes
     }
 
+    /// Pichi: iPhone and iPad record one 16 kHz track. An hour of it, its working copy for the
+    /// transcript and the staging reserve take about 1 GB, less than half of the Mac's floor.
+    static func requiredFreeBytesForMobileCapture(duration: TimeInterval = Self.defaultMeetingDuration) -> Int64 {
+        guard duration.isFinite, duration > 0 else { return self.stagingHeadroomBytes }
+        let pcm = 16_000 * self.bytesPerSample * Int64(ceil(duration))
+        return Int64(ceil(Double(pcm) * self.safetyMultiplier)) + pcm + self.stagingHeadroomBytes
+    }
+
     static func requiredFreeSpaceDescription(trackCount: Int) -> String {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file

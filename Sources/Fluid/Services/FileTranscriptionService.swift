@@ -179,7 +179,16 @@ nonisolated enum SpeakerLabeledTranscriptionPolicy {
 @MainActor
 final class FileTranscriptionService: ObservableObject, PrivateProfileTransitionParticipant {
     private let privateOperations = PrivateProfileOperationOwner()
+    /// One call's cancellation and what the call asked for: who started it, and whether the history
+    /// may point back at the file. A file that an upload left in a temporary folder is gone afterwards.
     private final nonisolated class CallerCancellation: @unchecked Sendable {
+        let origin: FileTranscriptionOrigin?
+        let remembersSource: Bool
+        init(origin: FileTranscriptionOrigin?, remembersSource: Bool) {
+            self.origin = origin
+            self.remembersSource = remembersSource
+        }
+
         private let lock = NSLock()
         private var canceled = false
         var isCanceled: Bool { self.lock.withLock { self.canceled } }
@@ -319,8 +328,14 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
     /// Transcribe an audio or video file
     /// - Parameters:
     ///   - fileURL: URL to the audio/video file
-    func transcribeFile(_ fileURL: URL) async throws -> TranscriptionResult {
-        let callerCancellation = CallerCancellation()
+    ///   - origin: Who asked, when it was not the Files page. The history shows it.
+    ///   - remembersSource: False for a file that will be removed right after, so the history keeps no link to it.
+    func transcribeFile(
+        _ fileURL: URL,
+        origin: FileTranscriptionOrigin? = nil,
+        remembersSource: Bool = true
+    ) async throws -> TranscriptionResult {
+        let callerCancellation = CallerCancellation(origin: origin, remembersSource: remembersSource)
         do {
             return try await withTaskCancellationHandler {
                 try await self.privateOperations.perform {
@@ -343,7 +358,9 @@ final class FileTranscriptionService: ObservableObject, PrivateProfileTransition
                           callerCancellation: CallerCancellation) throws -> TranscriptionResult {
         var result = result
         // Its size tells it later from another file saved under the same name.
-        result.sourceBookmark = try? self.currentFileURL?.bookmarkData(includingResourceValuesForKeys: [.fileSizeKey])
+        result.sourceBookmark = callerCancellation.remembersSource
+            ? try? self.currentFileURL?.bookmarkData(includingResourceValuesForKeys: [.fileSizeKey]) : nil
+        result.origin = callerCancellation.origin
         // Explicit visible cancellation discards output. A provider already completing after
         // logout may commit only through its original hidden-profile write capability. A quit leaves the
         // profile readable and retires this service, so text that was already finished is saved then too.

@@ -680,9 +680,14 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         else { throw MeetingCaptureError.unsupportedAudioFormat }
 
         let channelCount = Int(asbd.mChannelsPerFrame)
-        let sequence = self.nextChunkSequence
-        self.nextChunkSequence += 1
-        let stem = String(format: "%06d", sequence)
+        // The number is taken only once the file holds sound, so a refused file leaves no gap.
+        // A name that already exists is passed over instead of failing on it for every packet.
+        var sequence = self.nextChunkSequence
+        var stem = String(format: "%06d", sequence)
+        while FileManager.default.fileExists(atPath: self.trackDirectory.appendingPathComponent("\(stem).caf").path) {
+            sequence += 1
+            stem = String(format: "%06d", sequence)
+        }
         let format = MeetingAudioFormat(
             codec: "lpcm-f32",
             sampleRate: asbd.mSampleRate,
@@ -742,6 +747,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         // Hashing, fsync, ledger and index writes are owned by the coalescing journal.
         try? self.writeCheckpoint(for: &chunk)
         guard chunk.framesWritten > 0 else { chunk.sink.cancel(); return }
+        self.nextChunkSequence = chunk.sequence + 1
         let mapping = (try? chunk.clockMapping?.compacted()) ?? chunk.clockMapping
         let partial = chunk.sink.partialRelativeFilePath ?? chunk.relativeFinalPath
         let record = MeetingAudioChunk(id: chunk.id, sequence: chunk.sequence, relativeFilePath: chunk.relativeFinalPath,

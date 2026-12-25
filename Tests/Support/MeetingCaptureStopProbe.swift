@@ -16,6 +16,22 @@ struct MeetingCaptureStopResult: Sendable {
 }
 // PRODUCTION_CAPTURE_ERROR
 // PRODUCTION_CAPTURE_CONTINUITY
+// PRODUCTION_AUDIO_SAVED
+
+/// How often the end of a recording's sound was announced.
+final class MeetingAudioSavedCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+    private var observer: NSObjectProtocol?
+    init(_ id: MeetingSessionID) {
+        observer = NotificationCenter.default.addObserver(forName: .pichiMeetingAudioSaved, object: nil, queue: nil) { [weak self] in
+            guard let self, $0.object as? MeetingSessionID == id else { return }
+            self.lock.withLock { self.calls += 1 }
+        }
+    }
+    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+    var count: Int { lock.withLock { calls } }
+}
 
 actor MeetingCaptureStopLatch {
     private var entered = false
@@ -255,13 +271,18 @@ extension MeetingCapturePCMTransportTests {
                 let consumer = MeetingCaptureStopConsumerProbe(gate: consumerGate, failure: failure == "consumer")
                 let ios = MeetingIOSCaptureStopProbe(id: id, runtime: runtime, consumer: consumer, retained: platform == "ios-retained")
                 let desktop = try MeetingDesktopCaptureStopProbe(id: id, runtime: runtime, consumer: consumer)
+                let saved = MeetingAudioSavedCounter(id)
                 let first = Task { try await platform == "desktop" ? desktop.stop(sessionID: id) : ios.stop(sessionID: id) }
                 try await entered(runtimeGate)
                 // Stop must still join an admitted audio runtime before timestamping its result.
                 let runtimeHeldAt = Date()
+                try require(saved.count == 0, "The sound is not announced as saved while the microphone still runs")
                 await runtimeGate.release()
                 try await entered(consumerGate)
                 let modelTailBegan = Date()
+                // An app that asked for the stop gets the person back here, before the model tail.
+                let announced = platform == "ios-retained" && failure != "runtime" ? 1 : 0
+                try require(saved.count == announced, "Saved sound is announced once, only with a file and a clean stop")
                 let second = Task { try await platform == "desktop" ? desktop.stop(sessionID: id) : ios.stop(sessionID: id) }
                 first.cancel() // A canceled waiter must not cancel or skip the shared owned tail.
                 try await Task.sleep(nanoseconds: 30_000_000)
@@ -297,6 +318,7 @@ extension MeetingCapturePCMTransportTests {
                 try require(boundaries[0] >= runtimeHeldAt && boundaries[0] >= runtime.snapshot.1!
                     && boundaries[0] <= modelTailBegan && boundaries[0] < modelTailReleasedAt,
                     "Stop time follows joined audio and excludes delayed model finalization, including partial failures")
+                try require(saved.count == announced, "A second Stop waiter announces nothing")
                 try require(runtime.snapshot.0 == 1 && consumer.count == 1,
                     "Stop joins the audio runtime and final model tail exactly once")
                 try require(await platform == "desktop" ? desktop.isIdle : ios.isIdle,

@@ -211,6 +211,34 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         }
     }
 
+    func testFilesForAgentsLeadTheCardsBeforeTheMainRecentFeatures() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v0.9.1", withExtension: "md"))
+        let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
+                                                             displayVersion: "0.9.1", tag: "v0.9.1"))
+        for language in ["en", "ru"] {
+            let locale = Locale(identifier: language)
+            let cards = release.features(for: locale)
+            XCTAssertEqual(cards.map(\.preview), [.agentAccess, .wordPlayback, .newLook])
+            XCTAssertEqual(cards.map(\.destination), [.agents, .meetings, nil])
+            XCTAssertFalse(cards.contains { $0.title.characters.isEmpty || $0.detail.characters.isEmpty })
+            let bullets = release.notes(for: locale).filter { $0.kind == .bullet }.map { String($0.text.characters) }
+            XCTAssertTrue(bullets[3].contains(AppLocalization.text("AI Agents", locale: locale)), "\(language): the text names the page as the app does")
+        }
+    }
+
+    func testSmallerRecordingsLeadTheCardsOfTheirRelease() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v0.9.2", withExtension: "md"))
+        let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
+                                                             displayVersion: "0.9.2", tag: "v0.9.2"))
+        XCTAssertTrue(release.illustratesEveryCard)
+        for language in ["en", "ru"] {
+            let cards = release.features(for: Locale(identifier: language))
+            XCTAssertEqual(cards.map(\.preview), [.compactRecordings, .agentAccess, .wordPlayback])
+            XCTAssertEqual(cards.map(\.destination), [.meetings, .agents, .meetings])
+            XCTAssertFalse(cards.contains { $0.title.characters.isEmpty || $0.detail.characters.isEmpty })
+        }
+    }
+
     func testReleaseWithoutCardEntriesShowsTextOnlyWithoutButtons() throws {
         let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
         let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "9.9.9"))
@@ -227,7 +255,8 @@ final class PichiReleaseHighlightsTests: XCTestCase {
         let markdown = self.markdown.replacingOccurrences(of: "Calls respect **mute**.", with: "**Call audio.** Calls respect mute.")
         let content = try XCTUnwrap(ReleaseHighlightsContent(markdown: markdown, displayVersion: "0.5.3"))
         for kind in [ReleaseHighlightsContent.Preview.savedRecording, .callDetection, .meetingList, .transcriptPages, .browserCalls,
-                     .meetingSearch, .meetingNotes, .calendarNames, .meeting, .privacy, .wordPlayback, .savedCorrection, .agentAccess, .newLook] {
+                     .meetingSearch, .meetingNotes, .calendarNames, .meeting, .privacy, .wordPlayback, .savedCorrection, .agentAccess, .newLook,
+                     .compactRecordings] {
             for language in ["en", "ru"] {
                 let preview = ReleaseFeaturePreview(kind: kind, content: content)
                     .frame(width: 240, height: 156)
@@ -281,7 +310,7 @@ final class PichiReleaseHighlightsTests: XCTestCase {
     /// Russian, so the cards either fit or scroll. Nothing is cut.
     func testShippedCardsFitOrScrollInBothLanguagesAndAppearances() throws {
         func scrolls(_ view: NSView) -> Bool { view is NSScrollView || view.subviews.contains(where: scrolls) }
-        for version in ["0.7.0", "0.7.1", "0.8.0", "0.9.0"] {
+        for version in ["0.7.0", "0.7.1", "0.8.0", "0.9.0", "0.9.1", "0.9.2"] {
             let url = try XCTUnwrap(Bundle.main.url(forResource: "PichiReleaseNotes-v\(version)", withExtension: "md"))
             let release = try XCTUnwrap(ReleaseHighlightsContent(markdown: try String(contentsOf: url, encoding: .utf8),
                                                                  displayVersion: version, tag: "v\(version)"))

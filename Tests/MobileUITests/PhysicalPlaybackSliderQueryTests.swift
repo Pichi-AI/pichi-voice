@@ -3,31 +3,31 @@ import XCTest
 
 final class PhysicalPlaybackSliderQueryTests: XCTestCase {
     func testExactEnglishAndRussianNativeLabelsAreRecognized() {
-        for label in ["Audio chunk position", "Позиция в аудиофрагменте"] {
+        for label in ["Recording position", "Позиция воспроизведения"] {
             XCTAssertTrue(PhysicalPlaybackSliderQuery.predicate.evaluate(with: ["label": label]))
             XCTAssertTrue(PhysicalPlaybackSliderQuery.isUniqueOwnedMatch(paragraphCount: 1, sliderCount: matches([label])))
         }
     }
 
     func testUnknownPartialAndChangedCaseLabelsAreNotAdopted() {
-        for label in ["", "Audio", "audio chunk position", "Audio chunk position ",
-                      "Audio chunk position elsewhere", "Позиция", "Позиция в аудиофрагменте "] {
+        for label in ["", "Recording", "recording position", "Recording position ",
+                      "Recording position elsewhere", "Позиция", "Позиция воспроизведения "] {
             XCTAssertFalse(PhysicalPlaybackSliderQuery.predicate.evaluate(with: ["label": label]))
             XCTAssertFalse(PhysicalPlaybackSliderQuery.isUniqueOwnedMatch(paragraphCount: 1, sliderCount: matches([label])))
         }
-        XCTAssertFalse(PhysicalPlaybackSliderQuery.predicate.evaluate(with: ["identifier": "Audio chunk position"]))
+        XCTAssertFalse(PhysicalPlaybackSliderQuery.predicate.evaluate(with: ["identifier": "Recording position"]))
     }
 
     func testUnrelatedControlsDoNotHideTheSingleOwnedSlider() {
-        let controls = ["Recording volume", "Позиция в аудиофрагменте", "Another setting"]
+        let controls = ["Recording volume", "Позиция воспроизведения", "Another setting"]
         XCTAssertEqual(matches(controls), 1)
         XCTAssertTrue(PhysicalPlaybackSliderQuery.isUniqueOwnedMatch(paragraphCount: 1, sliderCount: matches(controls)))
     }
 
     func testDuplicateOrMixedLocaleSlidersRemainAmbiguous() {
-        for controls in [["Audio chunk position", "Audio chunk position"],
-                         ["Позиция в аудиофрагменте", "Позиция в аудиофрагменте"],
-                         ["Audio chunk position", "Позиция в аудиофрагменте"]] {
+        for controls in [["Recording position", "Recording position"],
+                         ["Позиция воспроизведения", "Позиция воспроизведения"],
+                         ["Recording position", "Позиция воспроизведения"]] {
             XCTAssertEqual(matches(controls), 2)
             XCTAssertFalse(PhysicalPlaybackSliderQuery.isUniqueOwnedMatch(paragraphCount: 1, sliderCount: matches(controls)))
         }
@@ -47,8 +47,8 @@ final class PhysicalPlaybackSliderQueryTests: XCTestCase {
 
     func testPreexistingPlayerGuardRecognizesEitherLocaleAndNeverTreatsDuplicatesAsAbsent() {
         XCTAssertEqual(matches(["Unrelated setting"]), 0)
-        for controls in [["Audio chunk position"], ["Позиция в аудиофрагменте"],
-                         ["Audio chunk position", "Позиция в аудиофрагменте"]] {
+        for controls in [["Recording position"], ["Позиция воспроизведения"],
+                         ["Recording position", "Позиция воспроизведения"]] {
             XCTAssertGreaterThan(matches(controls), 0, "The no-existing-player admission must reject these controls")
         }
     }

@@ -11,9 +11,10 @@ extension MobileLocalAPIEnvironment {
         return MobileLocalAPIEnvironment(
             waitUntilReady: { [weak services] in
                 // A link can launch the app; it waits for the account restore the UI starts.
-                for _ in 0..<150 {
+                // Every step of this pause is added to the time the person spends outside their app.
+                for _ in 0..<1500 {
                     guard let services, !services.hasRestoredAccount else { return }
-                    try? await Task.sleep(for: .milliseconds(100))
+                    try? await Task.sleep(for: .milliseconds(10))
                 }
             },
             visibleProfileID: {
@@ -40,28 +41,8 @@ extension MobileLocalAPIEnvironment {
                 #endif
                 return AVAudioApplication.shared.recordPermission == .denied
             },
-            beginBackgroundActivity: { name in
-                let activity = MobileBackgroundActivity(name: name)
-                return { activity.end() }
-            })
-    }
-}
-
-/// One UIKit background task, ended exactly once by its owner or by the system's expiration.
-@MainActor
-private final class MobileBackgroundActivity {
-    private var identifier = UIBackgroundTaskIdentifier.invalid
-
-    init(name: String) {
-        identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
-            Task { @MainActor in self?.end() }
-        }
-    }
-
-    func end() {
-        guard identifier != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(identifier)
-        identifier = .invalid
+            isInFront: { UIApplication.shared.applicationState != .background },
+            beginBackgroundActivity: { MobileBackgroundTime.shared.hold($0, timeIsUp: $1) })
     }
 }
 

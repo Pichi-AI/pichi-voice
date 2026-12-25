@@ -8,9 +8,13 @@ final class GigaAMGGUFInference {
     private let modelSHA256: String
     private var model: Model?
     private var session: Session?
+    /// Set when the engine hands out its frame scores, for lost word boundaries.
+    private var vocabulary: GigaAMVocabulary?
     private(set) var usesGPU = false
     var isLoaded: Bool { self.session != nil }
     var supportsEncoderFeatures: Bool { self.session?.supportsEncoderFeatureSnapshots == true }
+    /// Whether the loaded engine hands out what restoring a lost word start needs.
+    var restoresLostBoundaries: Bool { self.vocabulary != nil }
 
     init(modelURL: URL, modelSHA256: String) {
         self.modelURL = modelURL
@@ -43,6 +47,7 @@ final class GigaAMGGUFInference {
             try Task.checkCancellation()
             self.model = model
             self.session = session
+            self.vocabulary = Self.vocabulary(pieces: model.tokenPieces)
             self.usesGPU = gpu
         }
     }
@@ -52,11 +57,19 @@ final class GigaAMGGUFInference {
             self.session?.clearCancellationToken()
             self.session = nil
             self.model = nil
+            self.vocabulary = nil
             self.usesGPU = false
         }
     }
 
     struct Output { let words: [GigaAMWordTiming]; let encoderFeatures: EncoderFeatureSnapshot? }
+
+    /// The pinned model's tokenizer: 256 pieces and the CTC blank as its last entry.
+    static func vocabulary(pieces: [String]?) -> GigaAMVocabulary? {
+        guard let pieces, pieces.count == 257 else { return nil }
+        return GigaAMVocabulary(tokens: pieces, blankID: 256,
+                                unknownID: pieces.firstIndex(of: "<unk>"), subword: true)
+    }
 
     private func compute<Result>(_ pass: () throws -> Result) throws -> Result {
         #if os(iOS)
@@ -104,13 +117,23 @@ final class GigaAMGGUFInference {
             if cancellationToken?.isCancelled == true { throw CancellationError() }
             guard result.timestampKind == .token,
                   result.tokens.count <= (pcm.count + 639) / 640 + 1 else { throw GigaAMError.invalidOutput }
-            let emissions = try result.tokens.compactMap { token -> GigaAMCTCEmission? in
+            let tokens = try result.tokens.compactMap { token -> GigaAMCTC.EngineToken? in
                 guard token.id >= 0, token.id <= 256, token.t0Ms >= 0, token.t1Ms >= token.t0Ms else {
                     throw GigaAMError.invalidOutput
                 }
                 if token.id == 0 || token.id == 256 { return nil }
-                return GigaAMCTCEmission(piece: token.text, start: Double(token.t0Ms) / 1_000,
-                                         end: Double(token.t1Ms) / 1_000, confidence: token.p)
+                return GigaAMCTC.EngineToken(id: Int(token.id), startFrame: Int(token.t0Ms) / 40,
+                    emission: GigaAMCTCEmission(piece: token.text, start: Double(token.t0Ms) / 1_000,
+                                                end: Double(token.t1Ms) / 1_000, confidence: token.p))
+            }
+            // An engine without frame scores keeps its text as it is.
+            let emissions: [GigaAMCTCEmission]
+            if let vocabulary = self.vocabulary, let scores = try? session.ctcScores(),
+               scores.classCount == vocabulary.tokens.count {
+                emissions = GigaAMCTC.restoringLostBoundaries(in: tokens, logProbabilities: scores.logProbabilities,
+                                                              vocabulary: vocabulary)
+            } else {
+                emissions = tokens.map(\.emission)
             }
             let words = try GigaAMCTC.words(emissions: emissions, subword: true,
                                            audioDuration: Double(samples.count) / 16_000)

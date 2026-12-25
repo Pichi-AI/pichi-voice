@@ -81,6 +81,46 @@ final class PichiAgentAccessTests: XCTestCase {
         }
     }
 
+    // MARK: - Turning on the local API for file transcriptions
+
+    private func pressTurnOn(started: inout Int, open: Bool, privateProfile: Bool, apiOn: Bool) async throws -> (shown: Bool, texts: Set<String>) {
+        self.settings.setOpenToAgents(.transcription, open)
+        self.settings.localAPIEnabled = apiOn
+        var count = 0
+        let page = self.host(AgentAccessSettings(settings: self.settings, agents: try self.agents(), isPrivateProfile: privateProfile,
+                                                 startLocalAPI: { count += 1 }))
+        await self.settle(page) { !AccessibilityTree.switches(under: page).isEmpty }
+        let button = AccessibilityTree.element("agent-access-local-api", under: page)
+        let texts = AccessibilityTree.texts(under: page)
+        if let button { AccessibilityTree.press(button) }
+        await self.settle(page, attempts: 20) { false }
+        started = count
+        return (button != nil, texts)
+    }
+
+    func testTheLocalAPIIsOfferedOnlyWhenFileTranscriptionsAreOpenAndItIsOff() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        var started = 0
+        let offered = try await self.pressTurnOn(started: &started, open: true, privateProfile: false, apiOn: false)
+        XCTAssertTrue(offered.shown)
+        XCTAssertEqual(started, 1, "Pressing the button starts the server once")
+        XCTAssertTrue(self.settings.localAPIEnabled, "and remembers the choice")
+        XCTAssertTrue(offered.texts.contains { $0.contains("opens the whole local API") },
+                      "The row says what it opens")
+        self.settings.localAPIEnabled = false
+
+        for (open, privateProfile, apiOn, why) in [(false, false, false, "file transcriptions closed"),
+                                                   (true, true, false, "an account profile"),
+                                                   (true, false, true, "the API is already on")] {
+            self.defaults.removePersistentDomain(forName: self.suite)
+            var count = 0
+            let page = try await self.pressTurnOn(started: &count, open: open, privateProfile: privateProfile, apiOn: apiOn)
+            XCTAssertFalse(page.shown, why)
+            XCTAssertEqual(count, 0, why)
+            XCTAssertEqual(self.settings.localAPIEnabled, apiOn, why)
+        }
+    }
+
     func testAnAccountProfileCannotBeOpened() async throws {
         PichiHostedAccessibility.turnOn(for: self)
         self.settings.setOpenToAgents(.dictation, true)

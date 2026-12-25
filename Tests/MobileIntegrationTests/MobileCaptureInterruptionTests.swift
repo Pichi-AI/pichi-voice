@@ -547,6 +547,161 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertEqual(consumer.rejected, 0)
     }
 
+    /// An app that asked for the stop gets the person back once the sound is on disk, not once
+    /// the rest of the text is recognized. Without a file there is no sound to announce.
+    func testTheSavedSoundIsAnnouncedWhileTheTextIsStillFinished() async throws {
+        for storage in [MeetingAudioStorageMode.retainedFiles, .memoryOnly] {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CaptureInterruption-\(UUID())")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let input = FakeAudioInput(), consumer = HeldConsumer(), announced = AnnouncedRecordings()
+            let observer = NotificationCenter.default.addObserver(forName: .pichiMeetingAudioSaved, object: nil,
+                queue: nil) { announced.add($0.object as? UUID) }
+            defer { NotificationCenter.default.removeObserver(observer) }
+            let capture = IOSMeetingCaptureEngine(audioInput: input, notifications: NotificationCenter(),
+                                                  memoryConsumerFactory: { _, _, _, _ in consumer })
+            let configuration = MeetingCaptureConfiguration(mode: .inRoom, title: "Synthetic visit",
+                microphone: .init(captureDeviceID: "synthetic-input", displayName: "Synthetic input"),
+                audioStorageMode: storage, speakerLabelsEnabled: true, speakerProcessingMode: .streaming)
+            let session = MeetingSession(configuration: configuration, timebase: .init(startedHostTime: 0,
+                machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil))
+            _ = try await capture.start(session: session, configuration: configuration,
+                sessionDirectory: directory, eventHandler: { _ in })
+            input.deliver(at: 1_000)
+            let stop = Task { try await capture.stop(sessionID: session.id) }
+            try await self.wait { consumer.isFinishing }
+            XCTAssertEqual(announced.ids, storage == .retainedFiles ? [session.id] : [])
+            consumer.release()
+            let result = try await stop.value
+            XCTAssertEqual(result.tracks.first?.chunks.count, storage == .retainedFiles ? 1 : 0)
+        }
+    }
+
+    func testAMicrophonePreparedAheadIsTheOneThatRecords() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CaptureInterruption-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let input = FakeAudioInput()
+        let capture = IOSMeetingCaptureEngine(audioInput: input, notifications: NotificationCenter())
+        let (session, configuration) = Self.visit()
+
+        await capture.prepareInput(sessionID: session.id, configuration: configuration)
+        _ = try await capture.start(session: session, configuration: configuration,
+            sessionDirectory: directory, eventHandler: { _ in })
+        input.deliver(at: 1_000)
+
+        XCTAssertEqual(input.calls, ["prepare", "start"])
+        // Nothing to give back once the recording owns it.
+        await capture.discardPreparedInput(sessionID: session.id)
+        XCTAssertEqual(input.shutdowns, 0)
+        let result = try await capture.stop(sessionID: session.id)
+        XCTAssertEqual(result.tracks.first?.chunks.count, 1)
+        XCTAssertEqual(input.calls, ["prepare", "start", "suspend", "shutdown"])
+    }
+
+    func testAPreparedMicrophoneThatIsNotUsedIsGivenBack() async throws {
+        let (session, configuration) = Self.visit()
+        for ending in ["discard", "quit", "failed start"] {
+            let input = FakeAudioInput()
+            let capture = IOSMeetingCaptureEngine(audioInput: input, notifications: NotificationCenter())
+            await capture.prepareInput(sessionID: session.id, configuration: configuration)
+            // Another meeting's start giving up leaves this one's microphone alone.
+            await capture.discardPreparedInput(sessionID: UUID())
+            switch ending {
+            case "discard": await capture.discardPreparedInput(sessionID: session.id)
+            case "quit": await capture.shutdownForTermination()
+            default:
+                // Its folder is gone, so the start fails before it reaches the microphone.
+                do {
+                    _ = try await capture.start(session: session, configuration: configuration,
+                        sessionDirectory: URL(fileURLWithPath: "/nonexistent-\(UUID())"), eventHandler: { _ in })
+                    XCTFail("A recording without a folder started")
+                } catch {}
+            }
+            XCTAssertEqual(input.calls, ["prepare", "shutdown"], ending)
+        }
+    }
+
+    func testTheCoordinatorPreparesTheMicrophoneAndGivesItBackWhenTheStartFails() async throws {
+        let rig = try CoordinatorRig()
+        try await rig.coordinator.startRecording(configuration: rig.configuration)
+        XCTAssertEqual(rig.input.calls, ["prepare", "start"])
+        await rig.cleanup()
+
+        let broken = try CoordinatorRig()
+        // The meetings folder is a file, so the meeting cannot be written.
+        try FileManager.default.createDirectory(at: broken.root, withIntermediateDirectories: true)
+        try Data().write(to: broken.root.appendingPathComponent("meetings"))
+        do {
+            try await broken.coordinator.startRecording(configuration: broken.configuration)
+            XCTFail("A meeting that cannot be written started")
+        } catch {}
+        XCTAssertEqual(broken.input.calls, ["prepare", "shutdown"])
+        await broken.cleanup()
+    }
+
+    /// Nothing listens to a prepared input, and a restart of the media services keeps its route.
+    func testAMediaServicesRestartBeforeTheStartGivesThePreparedMicrophoneANewEngine() async throws {
+        for name in [AVAudioSession.mediaServicesWereResetNotification,
+                     AVAudioSession.mediaServicesWereLostNotification, nil] {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CaptureInterruption-\(UUID())")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let (session, configuration) = Self.visit()
+            let input = FakeAudioInput()
+            let notifications = NotificationCenter()
+            let capture = IOSMeetingCaptureEngine(audioInput: input, notifications: notifications)
+
+            await capture.prepareInput(sessionID: session.id, configuration: configuration)
+            if let name { notifications.post(name: name, object: nil) }
+            _ = try await capture.start(session: session, configuration: configuration,
+                sessionDirectory: directory, eventHandler: { _ in })
+
+            XCTAssertEqual(input.calls, name == nil ? ["prepare", "start"] : ["prepare", "rebuild", "start"],
+                           name?.rawValue ?? "no restart")
+            _ = try await capture.stop(sessionID: session.id)
+        }
+    }
+
+    func testAStartThatFailsOrIsCancelledAfterTakingThePreparedMicrophoneGivesItBack() async throws {
+        for cancelled in [false, true] {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CaptureInterruption-\(UUID())")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let (session, configuration) = Self.visit()
+            let input = FakeAudioInput()
+            let capture = IOSMeetingCaptureEngine(audioInput: input, notifications: NotificationCenter())
+            let starting = DispatchSemaphore(value: 0), proceed = DispatchSemaphore(value: 0)
+            if cancelled {
+                input.whileStarting { starting.signal(); proceed.wait() }
+            } else {
+                input.failStarts(1)
+            }
+            await capture.prepareInput(sessionID: session.id, configuration: configuration)
+
+            let start = Task {
+                try await capture.start(session: session, configuration: configuration,
+                    sessionDirectory: directory, eventHandler: { _ in })
+            }
+            if cancelled {
+                while starting.wait(timeout: .now()) != .success { try await Task.sleep(for: .milliseconds(10)) }
+                start.cancel()
+                proceed.signal()
+            }
+            do { _ = try await start.value; XCTFail("A recording started") } catch {}
+
+            XCTAssertEqual(input.calls, ["prepare", "start", "suspend", "shutdown"], cancelled ? "cancelled" : "refused")
+        }
+    }
+
+    private static func visit() -> (MeetingSession, MeetingCaptureConfiguration) {
+        let configuration = MeetingCaptureConfiguration(mode: .inRoom, title: "Synthetic visit",
+            microphone: .init(captureDeviceID: "synthetic-input", displayName: "Synthetic input"),
+            audioStorageMode: .retainedFiles, speakerLabelsEnabled: false)
+        return (MeetingSession(configuration: configuration, timebase: .init(startedHostTime: 0,
+            machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil)), configuration)
+    }
+
     /// The coordinator shuts capture down after a failed Stop too, and the app keeps running.
     func testTheNextRecordingStartsAfterCaptureWasShutDown() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("CaptureInterruption-\(UUID())")
@@ -728,9 +883,11 @@ private nonisolated final class FakeAudioInput: IOSMeetingAudioInput, @unchecked
         var onBuffer: (@Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void)?
         var running = false
         var starts = 0, suspends = 0, rebuilds = 0, shutdowns = 0
+        var calls: [String] = []
         var failingStarts = 0
         var failingStartDelivery: Double?
         var failsShutdown = false
+        var whileStarting: (@Sendable () -> Void)?
     }
     private struct Failure: Error {}
 
@@ -738,6 +895,7 @@ private nonisolated final class FakeAudioInput: IOSMeetingAudioInput, @unchecked
     private let lock = NSLock()
     private var state = State()
 
+    var calls: [String] { lock.withLock { state.calls } }
     var starts: Int { lock.withLock { state.starts } }
     var suspends: Int { lock.withLock { state.suspends } }
     var rebuilds: Int { lock.withLock { state.rebuilds } }
@@ -751,28 +909,33 @@ private nonisolated final class FakeAudioInput: IOSMeetingAudioInput, @unchecked
         lock.withLock { state.failingStarts = count; state.failingStartDelivery = seconds }
     }
     func failShutdown() { lock.withLock { state.failsShutdown = true } }
+    func whileStarting(_ body: @escaping @Sendable () -> Void) { lock.withLock { state.whileStarting = body } }
     func stopEngine() { lock.withLock { state.running = false } }
 
     func start(onBuffer: @escaping @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void) throws {
         let (fails, delivery): (Bool, Double?) = lock.withLock {
             state.starts += 1
+            state.calls.append("start")
             state.onBuffer = onBuffer
             guard state.failingStarts > 0 else { state.running = true; return (false, nil) }
             state.failingStarts -= 1
             return (true, state.failingStartDelivery)
         }
+        lock.withLock { state.whileStarting }?()
         guard fails else { return }
         if let delivery { deliver(at: delivery) }
         throw Failure()
     }
 
-    func suspend() { lock.withLock { state.running = false; state.suspends += 1 } }
-    func rebuild() { lock.withLock { state.rebuilds += 1 } }
+    func prepare() throws { lock.withLock { state.calls.append("prepare") } }
+    func suspend() { lock.withLock { state.running = false; state.suspends += 1; state.calls.append("suspend") } }
+    func rebuild() { lock.withLock { state.rebuilds += 1; state.calls.append("rebuild") } }
 
     func shutdown() throws {
         try lock.withLock {
             state.running = false
             state.shutdowns += 1
+            state.calls.append("shutdown")
             if state.failsShutdown { throw Failure() }
         }
     }
@@ -824,6 +987,29 @@ private nonisolated final class TimelineConsumer: MeetingMemoryAudioConsuming, @
     }
 
     func finish() async throws {}
+}
+
+private nonisolated final class HeldConsumer: MeetingMemoryAudioConsuming, @unchecked Sendable {
+    private let lock = NSLock()
+    private var finishing = false
+    private var released = false
+
+    var isFinishing: Bool { lock.withLock { finishing } }
+    func release() { lock.withLock { released = true } }
+    func enqueue(_ sampleBuffer: CMSampleBuffer) -> Bool { true }
+
+    func finish() async throws {
+        lock.withLock { finishing = true }
+        while !lock.withLock({ released }) { try await Task.sleep(for: .milliseconds(10)) }
+    }
+}
+
+private nonisolated final class AnnouncedRecordings: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [UUID] = []
+
+    var ids: [UUID] { lock.withLock { values } }
+    func add(_ id: UUID?) { lock.withLock { if let id { values.append(id) } } }
 }
 
 private nonisolated final class EventLog: @unchecked Sendable {

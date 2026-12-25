@@ -47,6 +47,16 @@ final class MobileLocalAPIGrantStoreTests: XCTestCase {
         XCTAssertEqual(try MobileLocalAPIKeychainGrantStore(namespace: namespace + ".other").loadAll(), [])
     }
 
+    /// Access saved by an earlier build names no recordings; it is read as it is and can hold them from now on.
+    func testAccessFromAnEarlierBuildIsStillRead() throws {
+        let earlier = Data(#"{"createdAt":"2026-12-22T00:00:00Z","profileID":"guest","returnScheme":"myapp","tokenSHA256":"00"}"#.utf8)
+        var access = try MobileLocalAPI.decoder.decode(MobileLocalAPI.Grant.self, from: earlier)
+        XCTAssertNil(access.recordings)
+        XCTAssertEqual(MobileLocalAPI.encode(access), earlier)
+        access.recordings = [UUID(), UUID()]
+        XCTAssertEqual(try MobileLocalAPI.decoder.decode(MobileLocalAPI.Grant.self, from: MobileLocalAPI.encode(access)), access)
+    }
+
     func testAccessGivenToAnEarlierInstallationIsForgottenBeforeTheFirstSetupEnds() throws {
         let name = "MobileLocalAPIGrantStoreTests.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))

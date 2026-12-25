@@ -526,7 +526,7 @@ private extension View {
                                search: TranscriptSearch? = nil, page: Binding<Int> = .constant(0),
                                into projection: Binding<MeetingResultTranscriptProjection?>) -> some View {
         self.task(id: isEditing ? nil : source) {
-            guard !isEditing, projection.wrappedValue?.source != source else { return }
+            guard !isEditing, !session.needsTranscript, projection.wrappedValue?.source != source else { return }
             if projection.wrappedValue?.isVersion(of: source) != true { projection.wrappedValue = nil }
             do {
                 let rows = try await MeetingResultTranscriptProjection.make(for: session)
@@ -672,6 +672,9 @@ struct MeetingResultCanvas: View {
                 }
 
                 switch self.documentSection {
+                case .summary where self.session.needsTranscript:
+                    // A summary is compared with the transcript it was written from.
+                    MeetingTranscriptReadingNotice()
                 case .summary:
                     MeetingSummaryWorkflowView(session: self.session, asrService: self.summaryASRService,
                                                isQuiescent: self.isAvailable && MeetingSummaryActivityCoordinator.shared.selectionLock == nil)
@@ -704,7 +707,10 @@ struct MeetingResultCanvas: View {
                                     // Cancels the stack spacing so the note stays attached to the strip, as before pinning.
                                     .padding(.top, -self.theme.metrics.spacing.xxl)
                             }
-                            if reading == nil {
+                            if self.session.needsTranscript {
+                                MeetingTranscriptReadingNotice()
+                                    .padding(.vertical, self.theme.metrics.spacing.sm)
+                            } else if reading == nil {
                                 if let saved = MeetingStoredTranscriptRows(session: self.session) {
                                     saved
                                 } else {
@@ -1188,7 +1194,7 @@ struct MeetingResultCanvas: View {
     var isRenameEnabled: Bool { self.canRename ?? self.isQuiescent }
     /// Nothing else is working on this meeting right now.
     private var isAvailable: Bool { self.canEdit ?? self.isQuiescent }
-    var isEditEnabled: Bool { self.isAvailable && !self.isWaiting && !self.isBeingSummarized }
+    var isEditEnabled: Bool { self.isAvailable && !self.isWaiting && !self.isBeingSummarized && !self.session.needsTranscript }
     /// A correction would outdate the summary while it is written. Reading and listening go on.
     private var isBeingSummarized: Bool {
         let templates = self.appServices.meetingSummaryGeneration
@@ -1459,6 +1465,8 @@ struct MeetingFailureCanvas: View {
             }
             if let savedTranscript {
                 savedTranscript
+            } else if self.session?.needsTranscript == true {
+                MeetingTranscriptReadingNotice()
             }
         }
     }

@@ -88,12 +88,15 @@ The products themselves are not bit-identical: single precision weights and
 activations replace activations rounded to eight bits, so a word can change in
 either direction. Compare the text as well as the time after every change.
 
-`scripts/build-ios-slice.py` clones the pinned source, applies the patch, runs
-the tests on the Mac with the instruction set of the device slice (as a newer and
-as an older processor, and with Metal), builds the device library, checks that it
-exports the same symbols and needs the same system libraries as the official one,
-and replaces only that binary, its signature and the notice in the checked-in
-archive. All other entries are copied as they are.
+`scripts/build-ios-slice.py` clones the pinned source, applies this patch and
+`ctc-scores-v1.patch`, runs the tests on the Mac with the instruction set of the
+device slice (as a newer and as an older processor, and with Metal), builds the
+device library, checks that it exports what the replaced slice did plus the CTC
+scores and needs the same system libraries, and replaces only that binary, its
+public header, its signature and the notice in the checked-in archive. All other
+entries are copied as they are. With `--mac` it also rebuilds the Mac arm64 slice
+with the encoder and CTC patches and the tests of both, keeps the official Intel
+code (checked by its digest) and needs no official archive.
 
 ```sh
 python3 Vendor/TranscribeCpp/scripts/build-ios-slice.py \
@@ -102,6 +105,30 @@ python3 Vendor/TranscribeCpp/scripts/build-ios-slice.py \
   --cmake /absolute/path/to/cmake
 ```
 
+Add `--mac` when the Mac slice has to change too, as for a new CTC patch. Clean
+clones of the pinned commit already at `ios-cpu-source` and `mac-source` in the
+work directory are used instead of cloning.
+
 Put `TranscribeCpp.xcframework.zip` and `manifest.json` from the output into
 `Artifacts/`; `scripts/dev/check-transcribe-sdk.py` checks both. When upstream
 offers kernels that are chosen at run time inside one library, drop the patch.
+
+## CTC frame scores
+
+The CTC head of GigaAM scores every vocabulary piece on every 40 ms frame and the
+engine keeps only the best one. In dense speech the first piece of a word after a
+punctuation mark can narrowly lose to the blank in two frames, and the text reads
+"62 года.ринимает". `PichiGigaAM` restores the piece from the scores of the other
+pieces, so the engine has to hand them out. `Patches/ctc-scores-v1.patch` applies
+on top of the patch of either slice and adds
+
+- `transcribe_get_ctc_log_probs`: the log probabilities of the last successful
+  single run, frames by classes, row major. A batch keeps none.
+- `transcribe_model_token_piece`: the text of a vocabulary piece by its number.
+- `transcribe_ctc_scores_api_version`, for a caller that looks up the functions
+  while it runs.
+
+Only the GigaAM CTC head fills the scores. The Intel Mac and simulator slices are
+the official ones and lack the functions, so the wrapper looks them up at run time
+and the text stays as before there. `tests/ctc_scores_unit.cpp`, added by the
+patch, checks the greedy collapse, the getter and the pieces.

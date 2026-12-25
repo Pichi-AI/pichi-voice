@@ -61,7 +61,11 @@ final class MobileUniversalTitleUITests: XCTestCase {
                 let detailPlace = app.descendants(matching: .any).matching(identifier: "transcript.location").firstMatch
                 XCTAssertEqual(detailPlace.label, expectedPlace)
                 XCTAssertEqual(detailTitle.frame.minX, detailStart.frame.minX, accuracy: 1)
-                XCTAssertEqual(detailTitle.frame.minX, detailPlace.frame.minX, accuracy: 1)
+                if abs(detailPlace.frame.midY - detailStart.frame.midY) < 2 {
+                    XCTAssertGreaterThan(detailPlace.frame.minX, detailStart.frame.maxX, "The place follows on the same line")
+                } else {
+                    XCTAssertEqual(detailTitle.frame.minX, detailPlace.frame.minX, accuracy: 1)
+                }
                 capture(app, "title-detail-\(language)-\(appearance)-\(revision.prefix(8))")
                 app.terminate()
             }

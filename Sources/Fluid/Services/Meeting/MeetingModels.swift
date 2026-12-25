@@ -355,6 +355,9 @@ nonisolated struct MeetingCaptureConfiguration: Codable, Equatable {
     var locationName: String? = nil
     /// That app's own reference to the recording; never interpreted.
     var externalID: String? = nil
+    /// False for a start from such an app: the person is on the way back to it, so Pichi asks
+    /// for nothing. Nil asks for location access when a recording needs it, as the Record button does.
+    var mayAskForLocationAccess: Bool? = nil
 
     init(
         mode: MeetingCaptureMode,
@@ -637,8 +640,21 @@ nonisolated struct MeetingAudioChunk: Codable, Identifiable, Equatable {
         return issues
     }
 
+    /// The verified AAC copy that has taken the place of the captured file. The capture's own size and
+    /// hash stay recorded beside it: saved results are bound to them.
+    var compactAudio: MeetingAudioAsset? {
+        guard self.finalizationState == .finalized, let capture = self.captureAnalysisAsset, capture.presence == .evicted,
+              let copy = self.playbackArchiveAsset, copy.role == .playbackArchive, copy.encoding == .aacLCM4AV1,
+              copy.presence == .ready, copy.validationIssues().isEmpty,
+              let source = capture.sha256, copy.sourceAssetSHA256 == source, copy.frameCount == capture.frameCount,
+              copy.sampleRate == capture.sampleRate, copy.channelCount == capture.channelCount else { return nil }
+        return copy
+    }
+
+    var storedRelativeFilePath: String { self.compactAudio?.relativeFilePath ?? self.relativeFilePath }
+
     func fileURL(relativeTo sessionDirectory: URL) -> URL {
-        sessionDirectory.appendingPathComponent(self.relativeFilePath, isDirectory: false)
+        sessionDirectory.appendingPathComponent(self.storedRelativeFilePath, isDirectory: false)
     }
 }
 
@@ -1195,6 +1211,13 @@ nonisolated struct MeetingTranscriptNativeTiming: Codable, Equatable {
     let end: TimeInterval
 }
 
+/// One row of a word correction. The expected text tells whether the row still reads as it did.
+nonisolated struct MeetingTranscriptWordEdit: Equatable, Sendable {
+    let segmentID: MeetingTranscriptSegmentID
+    let expectedText: String
+    let text: String
+}
+
 nonisolated struct MeetingTranscriptSegment: Codable, Identifiable, Equatable {
     var id: MeetingTranscriptSegmentID
     var start: MeetingMediaTime
@@ -1204,6 +1227,11 @@ nonisolated struct MeetingTranscriptSegment: Codable, Identifiable, Equatable {
     var text: String
     /// The initial ASR wording is retained when a user corrects this turn.
     var originalText: String? = nil
+    /// The recognized wording of a turn where only words were corrected, by the dictionary or by the
+    /// user. Unlike an edited turn it keeps its speaker evidence, so reading stays as it was. Empty when
+    /// cleanup removed the wording of a row that a correction had left without words.
+    /// Optional so existing archives decode.
+    var heardText: String? = nil
     /// Durable manual provenance: privacy intentionally removes originalText, while automatic
     /// speaker patches also increment revision. Neither can erase this reading boundary.
     /// Optional so existing archives decode without inventing a correction history.
@@ -1248,7 +1276,8 @@ nonisolated struct MeetingTranscriptSegment: Codable, Identifiable, Equatable {
         }
     }
 
-    var hasLexicalContent: Bool { Self.textContainsLexicalContent(self.text) }
+    /// A corrected word is the same speech, also when it became a sign or left its row empty for a longer word before.
+    var hasLexicalContent: Bool { self.heardText == "" || Self.textContainsLexicalContent(self.heardText ?? self.text) }
 
     var hasReadableContent: Bool {
         self.hasLexicalContent || (self.containsPrivacyReplacement == true && !self.text.isEmpty)
@@ -1256,6 +1285,19 @@ nonisolated struct MeetingTranscriptSegment: Codable, Identifiable, Equatable {
 
     var isEcho: Bool {
         self.isLikelyEcho == true
+    }
+
+    /// Corrects words of the row and keeps the recognized wording for as long as it differs.
+    mutating func correctWords(_ text: String) {
+        guard text != self.text else { return }
+        let heard = self.heardText ?? self.text
+        self.text = text
+        self.heardText = heard == text && !heard.isEmpty ? nil : heard
+    }
+
+    /// Cleanup keeps no recognized wording, only the fact that a row without a letter, such as "%", held words.
+    mutating func forgetHeardText() {
+        self.heardText = self.heardText != nil && !Self.textContainsLexicalContent(self.text) ? "" : nil
     }
 }
 
@@ -1291,6 +1333,9 @@ nonisolated struct MeetingRetentionState: Codable, Equatable {
     var audioDeletedAt: Date?
     var meetingDeletedAt: Date?
     var retainAudioUntil: Date?
+    /// Set when the recording starts: its sound is kept compact once the transcript is ready.
+    /// Nil for a recording made before that, which stays as it was captured.
+    var compactsAudio: Bool? = nil
 }
 
 /// Applied retroactively from the CURRENT global setting — deliberate: there is no per-session
@@ -1340,6 +1385,25 @@ nonisolated struct MeetingLocation: Codable, Equatable {
     var horizontalAccuracy: Double
     var capturedAt: Date
     var addresses: [String: String]
+    /// Interface languages whose address was found after the recording. Nil for what its start saved.
+    var laterAddressLanguages: [String]? = nil
+
+    /// False when the address is empty or the language already has one.
+    mutating func addLaterAddress(_ address: String, for language: PichiInterfaceLanguage) -> Bool {
+        guard self.address(for: language) == nil,
+              !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        self.addresses[language.rawValue] = address
+        self.laterAddressLanguages = (self.laterAddressLanguages ?? []) + [language.rawValue]
+        return true
+    }
+
+    /// The place as the recording's start saved it: an address found later is no edit of the recording.
+    var asRecorded: MeetingLocation {
+        var place = self
+        for language in self.laterAddressLanguages ?? [] { place.addresses[language] = nil }
+        place.laterAddressLanguages = nil
+        return place
+    }
 
     func address(for language: PichiInterfaceLanguage) -> String? {
         let value = self.addresses[language.rawValue] ?? self.addresses[language.languageCode]
@@ -1349,7 +1413,22 @@ nonisolated struct MeetingLocation: Codable, Equatable {
 
 @MainActor
 protocol MeetingLocationResolving: AnyObject {
+    /// Whether a lookup can run without asking the person for access first.
+    var hasLocationAccess: Bool { get }
     func locate(startedAt: Date, languages: [PichiInterfaceLanguage]) async -> MeetingLocation?
+    /// The same lookup, reporting the position as soon as it is accepted and again with each
+    /// address, so that a Stop while an address is awaited does not lose it.
+    func locate(startedAt: Date, languages: [PichiInterfaceLanguage],
+                progress: @escaping @MainActor (MeetingLocation) -> Void) async -> MeetingLocation?
+}
+
+extension MeetingLocationResolving {
+    var hasLocationAccess: Bool { true }
+
+    func locate(startedAt: Date, languages: [PichiInterfaceLanguage],
+                progress: @escaping @MainActor (MeetingLocation) -> Void) async -> MeetingLocation? {
+        await self.locate(startedAt: startedAt, languages: languages)
+    }
 }
 
 nonisolated extension MeetingSessionSpeaker {
@@ -1440,6 +1519,32 @@ nonisolated struct MeetingAutomaticTitle: Codable, Equatable {
         self.previousDefaultTitleBase = previousDefaultTitleBase
         self.languageCode = languageCode
     }
+}
+
+/// Pichi: what a list of meetings needs from a transcript it does not hold. A meeting that carries this instead of its
+/// words cannot be written anywhere, because coding it always fails: the whole transcript on the disk would be lost.
+nonisolated struct MeetingTranscriptDigest: Codable, Equatable, Sendable {
+    /// Stands between two segments, so a search never finds words across them. Nobody types it.
+    static let separator = "\u{1E}"
+
+    let segmentCount: Int
+    /// Anything to copy or export: a segment that is not an echo.
+    let hasText: Bool
+    /// The words a search looks at.
+    let text: String
+    /// As the segments name them, before merged speakers are followed.
+    let heardSpeakerIDs: Set<SessionSpeakerID>
+
+    init(_ segments: [MeetingTranscriptSegment]) {
+        let shown = segments.filter { !$0.isEcho }
+        self.segmentCount = segments.count
+        self.hasText = !shown.isEmpty
+        self.text = shown.lazy.map(\.text).joined(separator: Self.separator)
+        self.heardSpeakerIDs = Set(shown.lazy.filter(\.hasReadableContent).compactMap(\.speakerID))
+    }
+
+    init(from _: any Decoder) throws { throw MeetingDomainError.transcriptNotLoaded }
+    func encode(to _: any Encoder) throws { throw MeetingDomainError.transcriptNotLoaded }
 }
 
 nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
@@ -1537,6 +1642,23 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     /// Set when the transcript named a meeting that still had its automatic name.
     /// Optional so sessions saved before generated titles still decode.
     var generatedTitle: MeetingGeneratedTitle? = nil
+    /// Present only while this value holds no transcript, see `listed`. Never in a file.
+    private(set) var transcriptDigest: MeetingTranscriptDigest? = nil
+
+    /// The meeting for a list, without the segments of its transcript. One that has none loses nothing and stays whole.
+    var listed: MeetingSession {
+        guard !self.transcriptSegments.isEmpty else { return self }
+        var listed = self
+        listed.transcriptDigest = MeetingTranscriptDigest(self.transcriptSegments)
+        listed.transcriptSegments = []
+        return listed
+    }
+
+    /// The transcript is on the disk and not in this value.
+    var needsTranscript: Bool { self.transcriptDigest != nil }
+    var segmentCount: Int { self.transcriptDigest?.segmentCount ?? self.transcriptSegments.count }
+    /// Something other than echoes to copy, export or read.
+    var hasTextToExport: Bool { self.transcriptDigest?.hasText ?? self.transcriptSegments.contains { !$0.isEcho } }
 
     /// What a default title adds after its base: the start date and time.
     static func defaultTitleStamp(_ startedAt: Date) -> String {
@@ -1697,11 +1819,15 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         // A finished meeting keeps every word as a segment, and each row of the list asks for its speakers:
         // stop at the word that settles the last one, and read a word only for a speaker still unsettled.
         var unheard = Set(self.speakers.filter { $0.mergedIntoSpeakerID == nil && !isAlwaysVisible($0) }.map(\.id))
+        let resolved: (SessionSpeakerID) -> SessionSpeakerID = { heard in
+            var id = heard, visited = Set<SessionSpeakerID>()
+            while let target = aliases[id], visited.insert(id).inserted { id = target }
+            return id
+        }
+        for id in self.transcriptDigest?.heardSpeakerIDs ?? [] { unheard.remove(resolved(id)) }
         for segment in self.transcriptSegments {
             if unheard.isEmpty { break }
-            guard var id = segment.speakerID else { continue }
-            var visited = Set<SessionSpeakerID>()
-            while let target = aliases[id], visited.insert(id).inserted { id = target }
+            guard let speakerID = segment.speakerID, case let id = resolved(speakerID) else { continue }
             if unheard.contains(id), !segment.isEcho, segment.hasReadableContent { unheard.remove(id) }
         }
         return self.speakers.filter { $0.mergedIntoSpeakerID == nil && (isAlwaysVisible($0) || !unheard.contains($0.id)) }
@@ -1882,6 +2008,7 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     }
 
     func validateForPersistence() throws {
+        guard !self.needsTranscript else { throw MeetingDomainError.transcriptNotLoaded }
         guard self.schemaVersion > 0,
               self.schemaVersion <= Self.currentSchemaVersion
         else {
@@ -1924,8 +2051,12 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
 
         var chunkIDs = Set<MeetingAudioChunkID>()
         for track in self.audioTracks {
+            // Numbers name files, so they only have to rise. A gap is a file that is not there,
+            // and it must not make the rest of the recording impossible to save or open.
             let sequences = track.chunks.map(\.sequence)
-            guard sequences == Array(0..<sequences.count) else {
+            guard sequences.allSatisfy({ $0 >= 0 }),
+                  zip(sequences, sequences.dropFirst()).allSatisfy({ $0.0 < $0.1 })
+            else {
                 throw MeetingModelValidationError.invalidChunkSequence
             }
             if let format = track.format,
@@ -2055,6 +2186,7 @@ nonisolated enum MeetingDomainError: LocalizedError, Equatable {
     case emptyMeetingTitle
     case emptyTranscriptText
     case staleTranscriptEdit
+    case transcriptNotLoaded
 
     var errorDescription: String? {
         switch self {
@@ -2078,6 +2210,8 @@ nonisolated enum MeetingDomainError: LocalizedError, Equatable {
             return AppLocalization.text("This paragraph changed while you were editing. Reopen it and try again.")
         case .emptyMeetingTitle:
             return AppLocalization.text("Meeting title cannot be empty.")
+        case .transcriptNotLoaded:
+            return AppLocalization.text("The completed transcript could not be loaded.")
         }
     }
 }
@@ -2309,7 +2443,8 @@ nonisolated extension MeetingSession {
                 segment.speakerAttribution = nil
                 segment.attributionState = .assigned
             }
-            segment.originalText = segment.originalText ?? segment.text
+            segment.originalText = segment.originalText ?? segment.heardText ?? segment.text
+            segment.heardText = nil
             segment.isUserTextEdited = true
             segment.text = text
             segment.revision += 1

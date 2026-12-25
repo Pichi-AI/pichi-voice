@@ -50,6 +50,13 @@ UTF-8 bytes, native interpretations at 64, generated forms at 512, and output at
 65,536 bytes. Long tokens and non-Russian scripts return `nil` for exact matching.
 Callers may impose smaller admission budgets.
 
+`RussianLexicon().kind(of:)` only reports whether the dictionary lists a spelling in any
+form, and whether as an ordinary word or only with capital letters, as a name. It builds no
+paradigm, takes about a microsecond and throws on a native failure, so that a failure is
+never read as an unknown word. `hasLongerWord(beginningWith:)` tells whether any listed word goes on
+after the given letters. It walks a part of the dictionary, from microseconds for a rare beginning to
+milliseconds for a common one, so callers ask it about single words only.
+
 Ambiguous spellings include all dictionary interpretations. This intentionally
 favours coverage over contextual disambiguation. Morphology does not establish
 that a word is sensitive, find synonyms, or distinguish meanings such as a

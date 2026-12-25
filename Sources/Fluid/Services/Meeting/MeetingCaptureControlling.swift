@@ -8,6 +8,12 @@ nonisolated protocol MeetingCaptureControlling: Sendable {
     /// the exclusive ASR meeting lease.
     func preflightPermissions() async throws
 
+    /// Optional: gets the microphone ready, without opening a file or taking sound, while the rest of
+    /// a start goes on. That meeting's `start` uses it; a start that ends without one gives it back
+    /// with `discardPreparedInput`.
+    func prepareInput(sessionID: MeetingSessionID, configuration: MeetingCaptureConfiguration) async
+    func discardPreparedInput(sessionID: MeetingSessionID) async
+
     func start(
         session: MeetingSession,
         configuration: MeetingCaptureConfiguration,
@@ -25,6 +31,8 @@ nonisolated protocol MeetingCaptureControlling: Sendable {
 
 nonisolated extension MeetingCaptureControlling {
     var recordingTimePolicy: MeetingRecordingTimePolicy? { nil }
+    func prepareInput(sessionID: MeetingSessionID, configuration: MeetingCaptureConfiguration) async {}
+    func discardPreparedInput(sessionID: MeetingSessionID) async {}
 }
 
 #if os(macOS)

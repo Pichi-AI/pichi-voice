@@ -164,10 +164,10 @@ private final nonisolated class MeetingPCMConversionRun {
         guard attributes[.type] as? FileAttributeType == .typeRegular else {
             throw MeetingEpochMaterializationError.fileMissing(spanID: span.id)
         }
-        guard (attributes[.size] as? NSNumber)?.int64Value == span.storedByteCount else {
+        guard (attributes[.size] as? NSNumber)?.int64Value == span.storedFile.byteCount else {
             throw MeetingEpochMaterializationError.byteCountChanged(spanID: span.id)
         }
-        guard MeetingChunkPathConfinement.sha256Hex(contentsOf: url) == span.storedSHA256.lowercased() else {
+        guard MeetingChunkPathConfinement.sha256Hex(contentsOf: url) == span.storedFile.sha256.lowercased() else {
             try Task.checkCancellation()
             throw MeetingEpochMaterializationError.hashChanged(spanID: span.id)
         }
@@ -183,7 +183,7 @@ private final nonisolated class MeetingPCMConversionRun {
                 }
                 let url: URL
                 do { url = try MeetingChunkPathConfinement.containedURL(sessionDirectory: self.directory,
-                                                                        relativePath: span.chunk.relativeFilePath) }
+                                                                        relativePath: span.storedFile.path) }
                 catch { throw MeetingEpochMaterializationError.pathRejected(spanID: span.id) }
                 try self.verify(span, url: url)
                 let file = try AVAudioFile(forReading: url)

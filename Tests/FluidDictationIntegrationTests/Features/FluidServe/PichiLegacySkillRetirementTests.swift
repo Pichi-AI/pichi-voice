@@ -5,7 +5,7 @@ import XCTest
 
 /// Earlier builds wrote the meeting skill under the name `fluidmeet`. Until that copy is retired an agent
 /// finds two skills that answer to meetings, so a copy of ours that cannot be retired must stay visible:
-/// the press is reported as failed, the row keeps offering the update, and a later press finishes it.
+/// the removal is reported as failed, the copy stays, and a later removal finishes it.
 @MainActor
 final class PichiLegacySkillRetirementTests: XCTestCase {
     private let agent = FluidServeSkillInstaller.Agent.claudeCode
@@ -38,109 +38,36 @@ final class PichiLegacySkillRetirementTests: XCTestCase {
         XCTAssertEqual(chmod(self.legacyFolder, 0o755), 0)
     }
 
-    private var status: FluidServeSkillInstaller.Status {
-        FluidServeSkillInstaller.status(for: self.agent, toolPath: self.tool, home: self.home)
-    }
-
     private var currentSkillExists: Bool {
         FileManager.default.fileExists(atPath: FluidServeSkillInstaller.skillFile(for: self.agent, home: self.home).path)
     }
 
-    func testAnUpdateThatCannotRetireTheOldCopyIsReportedAndStaysOnOffer() throws {
-        self.lockLegacyFolder()
-        XCTAssertThrowsError(try FluidServeSkillInstaller.install(for: self.agent, toolPath: self.tool, home: self.home)) {
-            XCTAssertEqual($0 as? FluidServeSkillInstaller.InstallError, .legacySkillRemains(self.legacy.path))
-            XCTAssertTrue($0.localizedDescription.contains(self.legacy.path), "The message names the copy that is still there")
-        }
-        XCTAssertTrue(self.currentSkillExists, "The new skill is in place")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: self.legacy.path), "The old copy is untouched")
-        XCTAssertEqual(self.status, .needsUpdate, "Two copies answer to meetings, so the row is not done")
-
-        self.unlockLegacyFolder()
-        try FluidServeSkillInstaller.install(for: self.agent, toolPath: self.tool, home: self.home)
-        XCTAssertEqual(self.status, .installed)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: self.legacy.path))
-    }
-
     func testARemovalThatCannotRetireTheOldCopyIsReported() throws {
+        try FluidServeSkillInstaller.install(for: self.agent, toolPath: self.tool, home: self.home)
         self.lockLegacyFolder()
         XCTAssertThrowsError(try FluidServeSkillInstaller.remove(for: self.agent, home: self.home)) {
             XCTAssertEqual($0 as? FluidServeSkillInstaller.InstallError, .legacySkillRemains(self.legacy.path))
+            XCTAssertTrue($0.localizedDescription.contains(self.legacy.path), "The message names the copy that is still there")
         }
-        XCTAssertEqual(self.status, .needsUpdate, "An agent still finds the old copy")
+        XCTAssertFalse(self.currentSkillExists, "The current skill was taken away first")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: self.legacy.path), "The old copy is untouched")
 
         self.unlockLegacyFolder()
         try FluidServeSkillInstaller.remove(for: self.agent, home: self.home)
-        XCTAssertEqual(self.status, .notInstalled)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: self.legacy.path))
     }
 
-    private final class Sharing {
-        var value: Bool
-        init(_ value: Bool) { self.value = value }
+    /// A copy under the old name that is not exactly as an earlier build wrote it was changed by a person, so it stays.
+    func testRetiringLeavesACopyThatIsNotAsTheAppWroteIt() throws {
+        XCTAssertEqual(AgentPluginLegacySkill.retire(for: self.agent, home: self.home), self.legacy.path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: self.legacy.path))
     }
 
-    private func settingsModel(_ sharing: Sharing) throws -> FluidServeSettingsModel {
-        let tool = URL(fileURLWithPath: self.tool)
-        return FluidServeSettingsModel(
-            home: try XCTUnwrap(self.home), toolURL: { tool }, selfCheck: { _ in .working(meetings: 0) }, copyToClipboard: { _ in true },
-            isSharing: { sharing.value }, setSharing: { sharing.value = $0 },
-            isOtherAgentsShared: { false }, setOtherAgentsShared: { _ in }
-        )
-    }
-
-    /// The settings row and the installer together: what the user reads after each press.
-    func testTheSettingsRowShowsTheFailureAndConfirmsTheNextPress() async throws {
-        let sharing = Sharing(true)
-        let model = try self.settingsModel(sharing)
-        await model.refresh()
-        XCTAssertEqual(model.statuses[self.agent], .needsUpdate)
-
-        self.lockLegacyFolder()
-        await model.install(self.agent)
-        XCTAssertEqual(model.statuses[self.agent], .needsUpdate)
-        XCTAssertNil(model.notices[self.agent], "An unfinished update is not confirmed")
-        XCTAssertEqual(model.issue, FluidServeSkillInstaller.InstallError.legacySkillRemains(self.legacy.path).localizedDescription)
-        XCTAssertTrue(sharing.value, "A failed update does not change who may read meetings")
-
-        self.unlockLegacyFolder()
-        await model.install(self.agent)
-        XCTAssertEqual(model.statuses[self.agent], .installed)
-        XCTAssertEqual(model.notices[self.agent], .updated)
-        XCTAssertNil(model.issue)
-    }
-
-    /// The new skill works at once, so an agent that was just added must not be told that access is off.
-    func testAnAgentAddedBesideTheOldCopyMayReadMeetings() async throws {
-        let sharing = Sharing(false)
-        let model = try self.settingsModel(sharing)
-        self.lockLegacyFolder()
-
-        await model.install(self.agent)
-
-        XCTAssertTrue(self.currentSkillExists)
-        XCTAssertTrue(sharing.value)
-        XCTAssertEqual(model.check, .working(meetings: 0), "The page checks the command once meetings are shared")
-        XCTAssertEqual(model.issue, FluidServeSkillInstaller.InstallError.legacySkillRemains(self.legacy.path).localizedDescription)
-        XCTAssertNil(model.notices[self.agent])
-    }
-
-    func testAnUnfinishedRemovalOrAFailedWriteNeverStartsSharing() async throws {
-        let sharing = Sharing(false)
-        let model = try self.settingsModel(sharing)
-        self.lockLegacyFolder()
-        await model.remove(self.agent)
-        XCTAssertNotNil(model.issue)
-        XCTAssertFalse(sharing.value, "Asking for removal is never a reason to share")
-
-        let current = FluidServeSkillInstaller.skillFile(for: self.agent, home: self.home)
-        let folder = current.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Data("---\nname: pichimeet\n---\n\(FluidServeSkillInstaller.marker)\n\nOutdated text.\n".utf8).write(to: current)
-        XCTAssertEqual(chmod(folder.path, 0o555), 0)
-        defer { _ = chmod(folder.path, 0o755) }
-        await model.install(self.agent)
-        XCTAssertEqual(model.issue, FluidServeSkillInstaller.InstallError.foreignSkill(current.path).localizedDescription)
-        XCTAssertEqual(model.statuses[self.agent], .needsUpdate)
-        XCTAssertFalse(sharing.value, "The new skill was not written, so nothing was added")
+    /// One exactly as the app wrote it goes, under either name.
+    func testRetiringTakesACopyExactlyAsTheAppWroteIt() throws {
+        try FileManager.default.removeItem(at: self.legacy)
+        try FluidServeSkillInstaller.install(for: self.agent, toolPath: self.tool, home: self.home)
+        XCTAssertNil(AgentPluginLegacySkill.retire(for: self.agent, home: self.home))
+        XCTAssertFalse(self.currentSkillExists)
     }
 }
