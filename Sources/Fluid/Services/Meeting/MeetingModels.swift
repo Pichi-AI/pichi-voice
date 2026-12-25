@@ -1658,7 +1658,7 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     var needsTranscript: Bool { self.transcriptDigest != nil }
     var segmentCount: Int { self.transcriptDigest?.segmentCount ?? self.transcriptSegments.count }
     /// Something other than echoes to copy, export or read.
-    var hasTranscriptText: Bool { self.transcriptDigest?.hasText ?? self.transcriptSegments.contains { !$0.isEcho } }
+    var hasTextToExport: Bool { self.transcriptDigest?.hasText ?? self.transcriptSegments.contains { !$0.isEcho } }
 
     /// What a default title adds after its base: the start date and time.
     static func defaultTitleStamp(_ startedAt: Date) -> String {

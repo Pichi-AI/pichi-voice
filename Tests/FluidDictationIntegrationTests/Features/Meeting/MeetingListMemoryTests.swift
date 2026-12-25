@@ -72,14 +72,14 @@ final class MeetingListMemoryTests: XCTestCase {
         XCTAssertEqual(listed.transcriptSegments, [])
         XCTAssertEqual(listed.listed, listed)
         XCTAssertEqual(listed.segmentCount, 3)
-        XCTAssertEqual(listed.hasTranscriptText, meeting.hasTranscriptText)
+        XCTAssertEqual(listed.hasTextToExport, meeting.hasTextToExport)
         XCTAssertEqual(listed.readableSpeakers, meeting.readableSpeakers)
         XCTAssertEqual(listed.duration, meeting.duration)
 
         // Only echoes: nothing to copy, though there are segments.
         for index in meeting.transcriptSegments.indices { meeting.transcriptSegments[index].isLikelyEcho = true }
-        XCTAssertFalse(meeting.hasTranscriptText)
-        XCTAssertFalse(meeting.listed.hasTranscriptText)
+        XCTAssertFalse(meeting.hasTextToExport)
+        XCTAssertFalse(meeting.listed.hasTextToExport)
         XCTAssertEqual(meeting.listed.readableSpeakers, meeting.readableSpeakers)
 
         // A meeting without a transcript has nothing to read.

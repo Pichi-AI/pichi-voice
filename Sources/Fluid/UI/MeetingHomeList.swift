@@ -309,11 +309,11 @@ struct MeetingHomeList: View {
         Button("Export Transcript (Text)…", systemImage: "doc.text") {
             self.actions.exportTranscript(session, .text)
         }
-        .disabled(!session.hasTranscriptText)
+        .disabled(!session.hasTextToExport)
         Button("Export Transcript (Markdown)…", systemImage: "doc.richtext") {
             self.actions.exportTranscript(session, .markdown)
         }
-        .disabled(!session.hasTranscriptText)
+        .disabled(!session.hasTextToExport)
         Button("Export Transcript (JSON)…", systemImage: "curlybraces") {
             self.actions.exportTranscript(session, .json)
         }
