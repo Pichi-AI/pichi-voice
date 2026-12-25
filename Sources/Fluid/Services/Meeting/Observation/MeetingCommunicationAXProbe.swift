@@ -135,16 +135,14 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                     let depth = registrations.map(\.browserControlDepth).max() ?? 16
                     let connected = matching.flatMap { $0.descriptor.callRules.connected }
                     var callControls: [Hierarchy.Control] = [], otherControls: [Hierarchy.Control] = []
-                    var surface = try Hierarchy.surface(prefix: areaPath ?? [window], browserURL: browserURL, browserDepth: depth, reader: &reader) { item, reader in
+                    let found = try Hierarchy.surface(prefix: areaPath ?? [window], browserURL: browserURL, browserDepth: depth, reader: &reader) { item, reader in
                         guard let element = item.path.last else { return false }
                         let value = try self.control(element, ancestors: item.ancestors, reader: &reader)
                         guard selectors.contains(where: { $0.matches(value) }) else { return false }
                         if connected.contains(where: { $0.matches(value) }) { callControls.append(item) } else { otherControls.append(item) }
                         return true
                     }
-                    if registrations.contains(where: \.readsControlsNearLeaveButton), callControls.count == 1 {
-                        surface = surface?.keeping(callControls + Hierarchy.closest(to: callControls[0], among: otherControls))
-                    }
+                    let surface = found.map { Self.ownControls(in: $0, call: callControls, other: otherControls, registrations: registrations) }
                     guard let surface else { self.reportFailure("controls"); return nil }
                     cached = CachedWindow(window: window, areaPath: areaPath, surface: surface)
                     if self.cache.count >= 32, let oldest = self.cache.keys.first { self.cache[oldest] = nil; self.lastDiscovery[oldest] = nil }
@@ -170,6 +168,16 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             self.reportFailure("read_\(error)")
             return nil
         }
+    }
+
+    static func ownControls<Element: Equatable>(
+        in surface: MeetingCommunicationAXHierarchy<Element>.Surface,
+        call: [MeetingCommunicationAXHierarchy<Element>.Control],
+        other: [MeetingCommunicationAXHierarchy<Element>.Control],
+        registrations: [MeetingCommunicationModuleRegistration]
+    ) -> MeetingCommunicationAXHierarchy<Element>.Surface {
+        guard registrations.contains(where: \.readsControlsNearLeaveButton), call.count == 1 else { return surface }
+        return surface.keeping(call + MeetingCommunicationAXHierarchy.closest(to: call[0], among: other))
     }
 
     static func windowDescriptors(_ records: [[String: Any]], application: MeetingApplicationIdentity, processID: Int32,

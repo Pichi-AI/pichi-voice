@@ -91,15 +91,23 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
             "tools": ["buttonMic"],
             "panel": ["buttonPeerMic"],
         ], urls: ["frameCall": self.room])
-        let controls = try XCTUnwrap(self.surface(&tree)).controls
+        let surface = try XCTUnwrap(self.surface(&tree))
+        let controls = surface.controls
         let leave = try XCTUnwrap(controls.first { $0.path.last == "buttonLeave" })
         let others = controls.filter { $0.path.last != "buttonLeave" }
         XCTAssertEqual(others.count, 3)
-        XCTAssertEqual(Hierarchy.closest(to: leave, among: others).compactMap(\.path.last), ["buttonMic"])
+        func kept(_ module: String, call: [Hierarchy.Control]) throws -> [String] {
+            let registration = try XCTUnwrap(MeetingCommunicationModuleHost.snapshot.registration(id: module))
+            let own = MeetingCommunicationAXProbe.ownControls(in: surface, call: call, other: others, registrations: [registration])
+            XCTAssertEqual(own.documentVersion, surface.documentVersion)
+            return own.controls.compactMap(\.path.last).sorted()
+        }
+        let everything = ["buttonLeave", "buttonMic", "buttonPeerMic", "buttonSidebarMic"]
+        XCTAssertEqual(try kept("yandex-telemost", call: [leave]), ["buttonLeave", "buttonMic"])
+        XCTAssertEqual(try kept("yandex-telemost", call: []), everything)
+        XCTAssertEqual(try kept("yandex-telemost", call: [leave, leave]), everything)
+        XCTAssertEqual(try kept("google-meet", call: [leave]), everything)
         XCTAssertTrue(Hierarchy.closest(to: leave, among: []).isEmpty)
-        let telemost = MeetingCommunicationModuleHost.snapshot.registration(id: "yandex-telemost")
-        XCTAssertEqual(telemost?.readsControlsNearLeaveButton, true)
-        XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.registration(id: "google-meet")?.readsControlsNearLeaveButton, false)
     }
 
     func testNestedControlsBelongToOneRoomAndKeepOuterDocument() throws {
