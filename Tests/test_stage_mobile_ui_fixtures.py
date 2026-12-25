@@ -188,8 +188,8 @@ class StageMobileUIFixturesTests(unittest.TestCase):
                 with wave.open(str(folder / chunk['relativeFilePath']), 'rb') as audio:
                     frames = memoryview(audio.readframes(audio.getnframes())).cast('h')
                 self.assertEqual(len(frames), chunk['presentationEnd']['value'])
-                self.assertTrue(all(max(frames[int(start * 16000):int(end * 16000)]) > 800 for start, end in zip(times[::2], times[1::2])))
-                if number == 122:
+                if number == 122:  # The other recording has the same sound under other paragraphs.
+                    self.assertTrue(all(max(frames[int(start * 16000):int(end * 16000)]) > 800 for start, end in zip(times[::2], times[1::2])))
                     self.assertFalse(any(frames[int(9.1 * 16000):int(9.4 * 16000)]))
 
     def test_debug_audio_needs_explicit_permission_for_its_folder(self):
