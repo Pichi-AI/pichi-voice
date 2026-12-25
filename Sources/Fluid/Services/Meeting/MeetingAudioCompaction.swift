@@ -1,5 +1,8 @@
 @preconcurrency import AVFoundation
 import Foundation
+#if os(macOS)
+import IOKit.ps
+#endif
 
 /// Pichi: while someone holds one, the captured files of that recording stay on disk.
 final nonisolated class MeetingAudioReading: @unchecked Sendable {
@@ -242,12 +245,14 @@ nonisolated enum MeetingAudioCompactor {
 }
 
 /// Pichi: keeps finished recordings small, one after another, while nothing records or transcribes.
+/// On the Mac it then has the file system compress the recognition results.
 /// The list comes from the retention sweep, which reads the history at launch and after each recording.
 @MainActor
 final class MeetingAudioCompaction {
     /// The missing part of a transcript may be asked for again soon, and the uncompressed sound serves that best.
     static let incompleteDelay: TimeInterval = 24 * 60 * 60
 
+    private let capturesAtOnce = 50
     private let store: any MeetingSessionStoring
     private let isAllowed: @MainActor () -> Bool
     /// Nothing else works on this recording.
@@ -255,10 +260,19 @@ final class MeetingAudioCompaction {
     private let saved: @MainActor (MeetingSession) -> Void
     private let rest: @Sendable (Duration) async throws -> Void
     private let retryDelay: Duration
-    private var wanted: [MeetingSession] = []
+    /// The Mac also compacts recordings made before this existed.
+    private let includesEarlier: Bool
+    private let compressResults: @Sendable (URL) async -> Void
+    /// Only what is needed to find a recording again: a history with its transcripts takes hundreds of megabytes.
+    private struct Waiting { let id: MeetingSessionID, startedAt: Date, owner: MeetingProfileOwnership? }
+    private var wanted: [Waiting] = []
+    /// Finished meetings whose result files were not looked at since the app started.
+    private var withResults: [Waiting] = []
     private var finished: Set<MeetingSessionID> = []
+    private var lookedAt: Set<MeetingSessionID> = []
     private var work: Task<Void, Never>?
     private var fileWork: Task<FileResult, any Error>?
+    private var resultWork: Task<Void, Never>?
     private var current: MeetingSessionID?
 
     private struct FileResult: Sendable {
@@ -273,7 +287,9 @@ final class MeetingAudioCompaction {
         saved: @escaping @MainActor (MeetingSession) -> Void,
         // iPadOS ends an app in the background whose thread works more than 60% of 15 seconds.
         rest: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0 * 1.5) },
-        retryDelay: Duration = .seconds(5)
+        retryDelay: Duration = .seconds(5),
+        includesEarlier: Bool = false,
+        compressResults: @escaping @Sendable (URL) async -> Void = { await MeetingResultFileCompression.compressResults(in: $0) }
     ) {
         self.store = store
         self.isAllowed = isAllowed
@@ -281,10 +297,12 @@ final class MeetingAudioCompaction {
         self.saved = saved
         self.rest = rest
         self.retryDelay = retryDelay
+        self.includesEarlier = includesEarlier
+        self.compressResults = compressResults
     }
 
-    static func wants(_ session: MeetingSession, now: Date = Date()) -> Bool {
-        guard session.retention.compactsAudio == true, session.retention.audioDeletedAt == nil, session.state == .completed,
+    static func wants(_ session: MeetingSession, includesEarlier: Bool = false, now: Date = Date()) -> Bool {
+        guard session.retention.compactsAudio ?? includesEarlier, session.retention.audioDeletedAt == nil, session.state == .completed,
               session.audioTracks.contains(where: { !$0.chunks.isEmpty }) else { return false }
         return !session.hasIncompleteTranscriptCoverage
             || now.timeIntervalSince(session.endedAt ?? session.startedAt) >= self.incompleteDelay
@@ -292,13 +310,33 @@ final class MeetingAudioCompaction {
 
     var isWorking: Bool { self.work != nil }
 
-    func consider(_ sessions: [MeetingSession]) {
-        self.wanted = sessions.filter { !self.finished.contains($0.id) && Self.wants($0) }.sorted { $0.startedAt > $1.startedAt }
+    #if os(macOS)
+    /// The first pass over a large history takes a while, so it waits for the charger and for a cool Mac.
+    static func hasPower(_ heat: ProcessInfo.ThermalState, onBattery: Bool) -> Bool {
+        !onBattery && (heat == .nominal || heat == .fair)
+    }
+
+    static var isOnBattery: Bool {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() else { return false }
+        return source as String == kIOPSBatteryPowerValue
+    }
+    #endif
+
+    func consider(_ sessions: [MeetingSession], keepsSound: Bool = true) {
+        self.wanted = self.waiting(sessions.filter { keepsSound && !self.finished.contains($0.id) && Self.wants($0, includesEarlier: self.includesEarlier) })
+        #if os(macOS)
+        self.withResults = self.waiting(sessions.filter { !self.lookedAt.contains($0.id) && $0.state == .completed && $0.resultSidecarReference != nil })
+        #endif
         self.run()
     }
 
+    private func waiting(_ sessions: [MeetingSession]) -> [Waiting] {
+        sessions.map { Waiting(id: $0.id, startedAt: $0.startedAt, owner: $0.profileOwnership) }.sorted { $0.startedAt > $1.startedAt }
+    }
+
     private func run() {
-        guard self.work == nil, !self.wanted.isEmpty else { return }
+        guard self.work == nil, !self.wanted.isEmpty || !self.withResults.isEmpty else { return }
         self.work = Task { @MainActor [weak self] in
             while !Task.isCancelled, let delay = await self?.step() { try? await Task.sleep(for: delay) }
             self?.work = nil
@@ -306,11 +344,15 @@ final class MeetingAudioCompaction {
     }
 
     /// A recording is starting. The file in work is made again after it.
-    func interrupt() { self.fileWork?.cancel() }
+    func interrupt() {
+        self.fileWork?.cancel()
+        self.resultWork?.cancel()
+    }
 
     /// Joins the work on this recording before its files are deleted. The others go on.
     func remove(_ id: MeetingSessionID) async {
         self.wanted.removeAll { $0.id == id }
+        self.withResults.removeAll { $0.id == id }
         guard self.current == id else { return }
         await self.stopWork()
         self.run()
@@ -319,7 +361,9 @@ final class MeetingAudioCompaction {
     /// The profile is being left or the app is ending.
     func forget() async {
         self.wanted = []
+        self.withResults = []
         self.finished = []
+        self.lookedAt = []
         await self.stopWork()
     }
 
@@ -331,32 +375,68 @@ final class MeetingAudioCompaction {
 
     /// Works on the next recording and returns how long to wait before looking again, nil when nothing is left.
     private func step() async -> Duration? {
-        guard let next = self.wanted.first else { return nil }
+        guard let next = self.wanted.first else { return await self.compressNextResults() }
         guard self.isAllowed() else { return self.retryDelay }
-        guard self.isFree(next.id) else { return self.postpone(next) }
-        self.current = next.id
-        defer { self.current = nil }
-        do {
-            guard try await self.compact(next) else { return self.postpone(next) }
-            self.finished.insert(next.id)
-        } catch {
-            if error is CancellationError { return self.postpone(next) }
-            DebugLogger.shared.warning("Recording \(next.id) stays uncompressed: \(error)", source: "MeetingAudioCompaction")
+        guard await self.compactNext(next) else {
+            let delay = self.postpone(next)
+            guard !Task.isCancelled else { return nil }
+            // A recording that stays open does not hold up the results of all the others.
+            return await self.compressNextResults() ?? delay
         }
         self.wanted.removeAll { $0.id == next.id }
         return .zero
     }
 
+    /// False when this recording has to be looked at again later.
+    private func compactNext(_ next: Waiting) async -> Bool {
+        guard self.isFree(next.id) else { return false }
+        self.current = next.id
+        defer { self.current = nil }
+        do {
+            guard try await self.compact(next) else { return false }
+            self.finished.insert(next.id)
+        } catch {
+            if error is CancellationError { return false }
+            DebugLogger.shared.warning("Recording \(next.id) stays uncompressed: \(error)", source: "MeetingAudioCompaction")
+        }
+        return true
+    }
+
+    /// Result files never change once written, so only a deletion has to wait for this.
+    private func compressNextResults() async -> Duration? {
+        guard let next = self.withResults.first else { return nil }
+        guard self.isAllowed(), self.isFree(next.id) else {
+            self.withResults.append(self.withResults.removeFirst())
+            return self.retryDelay
+        }
+        self.current = next.id
+        defer { self.current = nil }
+        if let directory = try? await self.directory(of: next.id, owner: next.owner) {
+            // Something may have started or ended while the folder was looked up.
+            guard !Task.isCancelled, self.isAllowed() else { return self.retryDelay }
+            let compressResults = self.compressResults
+            let resultWork = Task { await compressResults(directory) }
+            self.resultWork = resultWork
+            await withTaskCancellationHandler { await resultWork.value } onCancel: { resultWork.cancel() }
+            self.resultWork = nil
+            guard !resultWork.isCancelled else { return self.retryDelay }
+        }
+        guard !Task.isCancelled else { return nil }
+        self.lookedAt.insert(next.id)
+        self.withResults.removeAll { $0.id == next.id }
+        return .zero
+    }
+
     /// One recording that is busy or being played does not hold up the others.
-    private func postpone(_ session: MeetingSession) -> Duration {
+    private func postpone(_ session: Waiting) -> Duration {
         if let index = self.wanted.firstIndex(where: { $0.id == session.id }) { self.wanted.append(self.wanted.remove(at: index)) }
         return self.retryDelay
     }
 
     /// False when the rest has to wait: a recording or transcription has begun, or someone reads the files.
-    private func compact(_ listed: MeetingSession) async throws -> Bool {
-        let id = listed.id, owner = listed.profileOwnership
-        guard let session = try await self.store.loadTranscript(id: id), Self.wants(session),
+    private func compact(_ listed: Waiting) async throws -> Bool {
+        let id = listed.id, owner = listed.owner
+        guard let session = try await self.store.loadTranscript(id: id), Self.wants(session, includesEarlier: self.includesEarlier),
               owner.map({ $0.matchesPersistedOwner(session.profileOwnership) }) ?? true,
               let directory = try await self.directory(of: id, owner: owner) else { return true }
         let rest = self.rest
@@ -387,10 +467,18 @@ final class MeetingAudioCompaction {
         guard result.leavesCaptures else { return true }
         guard let kept = try await self.store.loadTranscript(id: id) else { return true }
         try Task.checkCancellation()
-        // A player or an export that took the old paths finishes first. No suspension from these checks
-        // to the last file: whoever opens the recording next finds the copies.
-        guard self.isAllowed(), self.isFree(id), !MeetingAudioReading.isActive(id) else { return false }
-        for url in MeetingAudioCompactor.replacedCaptures(of: kept, in: directory, by: result.copies) { try FileManager.default.removeItem(at: url) }
+        let captures = await Task.detached(priority: .utility) {
+            MeetingAudioCompactor.replacedCaptures(of: kept, in: directory, by: result.copies)
+        }.value
+        // A long call has thousands of files, and the window must not wait for all of them at once.
+        for start in stride(from: 0, to: captures.count, by: self.capturesAtOnce) {
+            try Task.checkCancellation()
+            // A player or an export that took the old paths finishes first. No suspension from these checks
+            // to the last file of the group: whoever opens the recording next finds the copies.
+            guard self.isAllowed(), self.isFree(id), !MeetingAudioReading.isActive(id) else { return false }
+            for url in captures[start..<min(start + self.capturesAtOnce, captures.count)] { try FileManager.default.removeItem(at: url) }
+            await Task.yield()
+        }
         return true
     }
 
@@ -398,4 +486,65 @@ final class MeetingAudioCompaction {
         if let owner { return try await self.store.existingSessionDirectory(for: id, expectedOwnership: owner) }
         return try await self.store.existingSessionDirectory(for: id)
     }
+}
+
+/// Pichi: a recognition result is kept as text of up to hundreds of megabytes that nobody changes after it was
+/// written, and it shrinks about twenty times. The file system does the compression, so every reader, the
+/// recorded size and hash and earlier versions of the app see the same file.
+nonisolated enum MeetingResultFileCompression {
+    /// A smaller file saves less than the work costs. macOS leaves files over 512 MB as they are.
+    static let sizes = 1_000_000...500_000_000
+
+    static func compressResults(in directory: URL) async {
+        #if os(macOS)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in names where name.hasPrefix("result-") && name.hasSuffix(".sidecar.json") {
+            guard !Task.isCancelled else { return }
+            let url = directory.appendingPathComponent(name)
+            let work = Task.detached(priority: .utility) {
+                do { _ = try self.compress(url) } catch is CancellationError {} catch {
+                    DebugLogger.shared.warning("A result file stays uncompressed: \(error)", source: "MeetingResultFileCompression")
+                }
+            }
+            await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+        }
+        #endif
+    }
+
+    #if os(macOS)
+    static func isCompressed(_ url: URL) -> Bool {
+        var status = stat()
+        return lstat(url.path, &status) == 0 && status.st_flags & UInt32(UF_COMPRESSED) != 0
+    }
+
+    /// Replaces the file only by one with the same bytes. False when there was nothing to gain. A cancelled task ends
+    /// the tool at once, because a deletion or the end of the app waits for this.
+    static func compress(_ url: URL, tool: URL = URL(fileURLWithPath: "/usr/bin/ditto")) throws -> Bool {
+        var status = stat()
+        guard lstat(url.path, &status) == 0, status.st_mode & S_IFMT == S_IFREG, self.sizes.contains(Int(status.st_size)),
+              status.st_flags & UInt32(UF_COMPRESSED) == 0 else { return false }
+        let working = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).compress-tmp")
+        try? FileManager.default.removeItem(at: working)
+        defer { try? FileManager.default.removeItem(at: working) }
+        let process = Process()
+        process.executableURL = tool
+        process.arguments = ["--noclone", "--hfsCompression", url.path, working.path]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        while process.isRunning {
+            if Task.isCancelled { kill(process.processIdentifier, SIGKILL) }
+            usleep(20_000)
+        }
+        try Task.checkCancellation()
+        guard process.terminationStatus == 0 else { throw CocoaError(.fileWriteUnknown) }
+        guard self.isCompressed(working) else { return false }
+        guard FileManager.default.contentsEqual(atPath: url.path, andPath: working.path) else { throw CocoaError(.fileReadCorruptFile) }
+        try Task.checkCancellation()
+        let handle = try FileHandle(forReadingFrom: working)
+        defer { try? handle.close() }
+        guard fcntl(handle.fileDescriptor, F_FULLFSYNC) == 0, rename(working.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        return true
+    }
+    #endif
 }

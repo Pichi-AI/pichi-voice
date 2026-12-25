@@ -256,6 +256,53 @@ final class MeetingAudioCompactionTests: XCTestCase {
         XCTAssertTrue(wants { $0.transcriptIsComplete = false; $0.endedAt = Date(timeIntervalSinceNow: -25 * 3600) })
     }
 
+    /// The Mac: everything recorded before compact storage existed is compacted too.
+    func testEarlierRecordingsAreCompressedWhereThatIsWanted() async throws {
+        let recording = try await self.record(marked: false)
+        let session = try await self.stored(recording.id)
+        XCTAssertTrue(MeetingAudioCompaction.wants(session, includesEarlier: true))
+        var deleted = session
+        deleted.retention.audioDeletedAt = Date()
+        XCTAssertFalse(MeetingAudioCompaction.wants(deleted, includesEarlier: true))
+        let compaction = self.compaction(recording.store, includesEarlier: true)
+        compaction.consider([session])
+        await self.until { !compaction.isWorking }
+        await compaction.forget()
+        XCTAssertEqual(try self.soundFiles(recording), (0..<3).map { "00000\($0).m4a" })
+        self.assertTones(try await self.materialized(self.stored(recording.id), in: recording.directory))
+    }
+
+    /// The two tracks of a call on the Mac: 48 kHz stereo, which the smaller mobile files never have.
+    func testStereoSoundOfACallKeepsBothChannels() throws {
+        let rate = 48_000.0, frames = AVAudioFrameCount(3 * rate)
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+        buffer.frameLength = frames
+        for frame in 0..<Int(frames) {
+            buffer.floatChannelData?[0][frame] = Float(0.3 * sin(Double(frame) * 2 * .pi * 440 / rate))
+            buffer.floatChannelData?[1][frame] = Float(0.1 * sin(Double(frame) * 2 * .pi * 880 / rate))
+        }
+        let source = self.root.appendingPathComponent("call.caf")
+        try autoreleasepool { try AVAudioFile(forWriting: source, settings: format.settings).write(from: buffer) }
+        let size = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: source.path)[.size] as? NSNumber).int64Value
+        let capture = MeetingAudioAsset(role: .captureAnalysis, encoding: .linearPCMFloat32CAFV1, presence: .ready,
+                                        relativeFilePath: "call.caf", byteCount: size,
+                                        sha256: MeetingChunkPathConfinement.sha256Hex(contentsOf: source), sampleRate: rate,
+                                        channelCount: 2, frameCount: Int64(frames))
+        let copy = try MeetingAudioCompactor.encode(capture, in: self.root)
+        XCTAssertEqual(copy.channelCount, 2)
+        XCTAssertEqual(copy.frameCount, Int64(frames))
+        XCTAssertLessThan(copy.byteCount * 15, size)
+        let file = try AVAudioFile(forReading: self.root.appendingPathComponent(copy.relativeFilePath))
+        let read = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames))
+        try file.read(into: read)
+        func level(_ channel: Int) -> Float {
+            (24_000..<72_000).map { abs(read.floatChannelData?[channel][$0] ?? 0) }.max() ?? 0
+        }
+        XCTAssertEqual(level(0), 0.3, accuracy: 0.03)
+        XCTAssertEqual(level(1), 0.1, accuracy: 0.03)
+    }
+
     func testARecordingWithoutTheMarkKeepsItsFiles() async throws {
         let recording = try await self.record(marked: false)
         let files = try self.contents(recording)
@@ -326,6 +373,28 @@ final class MeetingAudioCompactionTests: XCTestCase {
         await self.compact(recording)
         let raw = try await recording.store.loadTranscript(id: recording.id)
         XCTAssertEqual(raw?.audioTracks[0].chunks.map(\.storedRelativeFilePath), (0..<3).map { "tracks/microphone/00000\($0).m4a" })
+    }
+
+    /// The same store: the title was read before the sound became compact and is saved after the old files are gone.
+    func testATitleSavedLateKeepsTheNewPlacesOfTheSound() async throws {
+        let recording = try await self.record()
+        let read = try await recording.store.loadTranscript(id: recording.id)
+        var old = try XCTUnwrap(read)
+        await self.compact(recording)
+        old.title = "A new title"
+        try await recording.store.save(old)
+
+        let raw = try await recording.store.loadTranscript(id: recording.id)
+        XCTAssertEqual(raw?.title, "A new title")
+        XCTAssertEqual(raw?.audioTracks[0].chunks.map(\.storedRelativeFilePath), (0..<3).map { "tracks/microphone/00000\($0).m4a" })
+        XCTAssertEqual(try self.soundFiles(recording), (0..<3).map { "00000\($0).m4a" }, "No second copy stays behind")
+
+        // Sound that the person deletes afterwards does not come back with a late save.
+        try await recording.store.deleteAudioFiles(for: recording.id)
+        old.retention.audioDeletedAt = Date()
+        try await recording.store.save(old)
+        let silent = try await recording.store.loadTranscript(id: recording.id)
+        XCTAssertNil(silent?.audioTracks[0].chunks.first?.compactAudio)
     }
 
     // MARK: - Beside other work
@@ -432,7 +501,7 @@ final class MeetingAudioCompactionTests: XCTestCase {
         await coordinator.shutdownForTermination()
     }
 
-    func testTheMacAndAnOldRecordingAreLeftAlone() async throws {
+    func testACoordinatorWithoutCompactStorageLeavesTheSoundAlone() async throws {
         let settings = try SettingsStore(defaults: XCTUnwrap(UserDefaults(suiteName: self.suite)))
         settings.meetingAudioRetentionPolicy = .never
         let recording = try await self.record()
@@ -443,6 +512,29 @@ final class MeetingAudioCompactionTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(try self.contents(recording), files)
         await coordinator.shutdownForTermination()
+    }
+
+    /// As the Mac app makes its coordinator: earlier recordings too, and only with power for it.
+    func testACoordinatorCompressesEarlierRecordingsOnlyWithPower() async throws {
+        let settings = try SettingsStore(defaults: XCTUnwrap(UserDefaults(suiteName: self.suite)))
+        settings.meetingAudioRetentionPolicy = .never
+        settings.meetingLocationEnabled = false
+        let recording = try await self.record(marked: false)
+        let files = try self.soundFiles(recording)
+        for hasPower in [false, true] {
+            let coordinator = MeetingSessionCoordinator(store: recording.store, capture: Capture(), processing: Processing(), audioArbiter: Arbiter(),
+                                                        settings: settings, keepsNewAudioCompact: true, compactsEarlierAudio: true,
+                                                        hasPowerForCompaction: { hasPower })
+            await coordinator.sweepExpiredAudio()
+            if hasPower {
+                await self.until(seconds: 20) { (try? self.soundFiles(recording)) == (0..<3).map { "00000\($0).m4a" } }
+            } else {
+                try await Task.sleep(for: .milliseconds(200))
+                XCTAssertEqual(try self.soundFiles(recording), files)
+            }
+            await coordinator.shutdownForTermination()
+        }
+        self.assertTones(try await self.materialized(self.stored(recording.id), in: recording.directory))
     }
 
     func testAnHourOnAPhoneNeedsAboutAGigabyteFree() {
@@ -531,9 +623,11 @@ final class MeetingAudioCompactionTests: XCTestCase {
 
     // MARK: - Checking
 
-    private func compaction(_ store: MeetingSessionStore, isAllowed: @escaping @MainActor () -> Bool = { true }) -> MeetingAudioCompaction {
+    private func compaction(_ store: MeetingSessionStore, isAllowed: @escaping @MainActor () -> Bool = { true },
+                            includesEarlier: Bool = false) -> MeetingAudioCompaction {
         MeetingAudioCompaction(store: store, isAllowed: isAllowed, isFree: { _ in true }, saved: { _ in },
-                               rest: { _ in try await Task.sleep(for: .milliseconds(20)) }, retryDelay: .milliseconds(20))
+                               rest: { _ in try await Task.sleep(for: .milliseconds(20)) }, retryDelay: .milliseconds(20),
+                               includesEarlier: includesEarlier)
     }
 
     /// Runs until the work has nothing left to do.

@@ -180,7 +180,7 @@ enum MeetingRetranscriptionLanguage {
     /// language, pending or failed. A later recovery attempt with no language must not hide that
     /// request, and an older failure must not replace a newer one.
     nonisolated static func failedAttemptLanguage(for session: MeetingSession) -> String? {
-        guard session.transcriptSegments.isEmpty,
+        guard session.segmentCount == 0,
               let language = session.processingAttempts.last(where: { $0.languageCode != nil })?.languageCode,
               canRetranscribe(selection: language, currentLanguageCode: session.languageCode)
         else { return nil }

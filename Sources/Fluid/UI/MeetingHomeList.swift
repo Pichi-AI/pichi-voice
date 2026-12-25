@@ -309,15 +309,15 @@ struct MeetingHomeList: View {
         Button("Export Transcript (Text)…", systemImage: "doc.text") {
             self.actions.exportTranscript(session, .text)
         }
-        .disabled(!session.transcriptSegments.contains(where: { !$0.isEcho }))
+        .disabled(!session.hasTextToExport)
         Button("Export Transcript (Markdown)…", systemImage: "doc.richtext") {
             self.actions.exportTranscript(session, .markdown)
         }
-        .disabled(!session.transcriptSegments.contains(where: { !$0.isEcho }))
+        .disabled(!session.hasTextToExport)
         Button("Export Transcript (JSON)…", systemImage: "curlybraces") {
             self.actions.exportTranscript(session, .json)
         }
-        .disabled(session.transcriptSegments.isEmpty)
+        .disabled(session.segmentCount == 0)
         if session.hasFinalizedAudio, session.retention.audioDeletedAt == nil, session.state == .completed {
             Button("Delete Audio (Keep Transcript)…", systemImage: "waveform.slash") {
                 self.actions.requestAudioDeletion(session.id)

@@ -1521,6 +1521,32 @@ nonisolated struct MeetingAutomaticTitle: Codable, Equatable {
     }
 }
 
+/// Pichi: what a list of meetings needs from a transcript it does not hold. A meeting that carries this instead of its
+/// words cannot be written anywhere, because coding it always fails: the whole transcript on the disk would be lost.
+nonisolated struct MeetingTranscriptDigest: Codable, Equatable, Sendable {
+    /// Stands between two segments, so a search never finds words across them. Nobody types it.
+    static let separator = "\u{1E}"
+
+    let segmentCount: Int
+    /// Anything to copy or export: a segment that is not an echo.
+    let hasText: Bool
+    /// The words a search looks at.
+    let text: String
+    /// As the segments name them, before merged speakers are followed.
+    let heardSpeakerIDs: Set<SessionSpeakerID>
+
+    init(_ segments: [MeetingTranscriptSegment]) {
+        let shown = segments.filter { !$0.isEcho }
+        self.segmentCount = segments.count
+        self.hasText = !shown.isEmpty
+        self.text = shown.lazy.map(\.text).joined(separator: Self.separator)
+        self.heardSpeakerIDs = Set(shown.lazy.filter(\.hasReadableContent).compactMap(\.speakerID))
+    }
+
+    init(from _: any Decoder) throws { throw MeetingDomainError.transcriptNotLoaded }
+    func encode(to _: any Encoder) throws { throw MeetingDomainError.transcriptNotLoaded }
+}
+
 nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     static let currentSchemaVersion = 1
 
@@ -1616,6 +1642,23 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     /// Set when the transcript named a meeting that still had its automatic name.
     /// Optional so sessions saved before generated titles still decode.
     var generatedTitle: MeetingGeneratedTitle? = nil
+    /// Present only while this value holds no transcript, see `listed`. Never in a file.
+    private(set) var transcriptDigest: MeetingTranscriptDigest? = nil
+
+    /// The meeting for a list, without the segments of its transcript. One that has none loses nothing and stays whole.
+    var listed: MeetingSession {
+        guard !self.transcriptSegments.isEmpty else { return self }
+        var listed = self
+        listed.transcriptDigest = MeetingTranscriptDigest(self.transcriptSegments)
+        listed.transcriptSegments = []
+        return listed
+    }
+
+    /// The transcript is on the disk and not in this value.
+    var needsTranscript: Bool { self.transcriptDigest != nil }
+    var segmentCount: Int { self.transcriptDigest?.segmentCount ?? self.transcriptSegments.count }
+    /// Something other than echoes to copy, export or read.
+    var hasTextToExport: Bool { self.transcriptDigest?.hasText ?? self.transcriptSegments.contains { !$0.isEcho } }
 
     /// What a default title adds after its base: the start date and time.
     static func defaultTitleStamp(_ startedAt: Date) -> String {
@@ -1776,11 +1819,15 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         // A finished meeting keeps every word as a segment, and each row of the list asks for its speakers:
         // stop at the word that settles the last one, and read a word only for a speaker still unsettled.
         var unheard = Set(self.speakers.filter { $0.mergedIntoSpeakerID == nil && !isAlwaysVisible($0) }.map(\.id))
+        let resolved: (SessionSpeakerID) -> SessionSpeakerID = { heard in
+            var id = heard, visited = Set<SessionSpeakerID>()
+            while let target = aliases[id], visited.insert(id).inserted { id = target }
+            return id
+        }
+        for id in self.transcriptDigest?.heardSpeakerIDs ?? [] { unheard.remove(resolved(id)) }
         for segment in self.transcriptSegments {
             if unheard.isEmpty { break }
-            guard var id = segment.speakerID else { continue }
-            var visited = Set<SessionSpeakerID>()
-            while let target = aliases[id], visited.insert(id).inserted { id = target }
+            guard let speakerID = segment.speakerID, case let id = resolved(speakerID) else { continue }
             if unheard.contains(id), !segment.isEcho, segment.hasReadableContent { unheard.remove(id) }
         }
         return self.speakers.filter { $0.mergedIntoSpeakerID == nil && (isAlwaysVisible($0) || !unheard.contains($0.id)) }
@@ -1961,6 +2008,7 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     }
 
     func validateForPersistence() throws {
+        guard !self.needsTranscript else { throw MeetingDomainError.transcriptNotLoaded }
         guard self.schemaVersion > 0,
               self.schemaVersion <= Self.currentSchemaVersion
         else {
@@ -2138,6 +2186,7 @@ nonisolated enum MeetingDomainError: LocalizedError, Equatable {
     case emptyMeetingTitle
     case emptyTranscriptText
     case staleTranscriptEdit
+    case transcriptNotLoaded
 
     var errorDescription: String? {
         switch self {
@@ -2161,6 +2210,8 @@ nonisolated enum MeetingDomainError: LocalizedError, Equatable {
             return AppLocalization.text("This paragraph changed while you were editing. Reopen it and try again.")
         case .emptyMeetingTitle:
             return AppLocalization.text("Meeting title cannot be empty.")
+        case .transcriptNotLoaded:
+            return AppLocalization.text("The completed transcript could not be loaded.")
         }
     }
 }

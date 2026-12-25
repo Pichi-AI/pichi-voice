@@ -38,7 +38,7 @@ struct FeedbackMeetingContext: Equatable {
     }
 
     static func loadToday() async -> Self? {
-        guard let sessions = try? await MeetingSessionStore.shared.loadHistory() else { return nil }
+        guard let sessions = try? await MeetingSessionStore.shared.loadHistoryList() else { return nil }
         return sessions
             .filter { Calendar.current.isDateInToday($0.startedAt) }
             .max { $0.startedAt < $1.startedAt }

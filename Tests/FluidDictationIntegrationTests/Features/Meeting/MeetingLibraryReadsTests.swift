@@ -24,15 +24,35 @@ final class MeetingLibraryReadsTests: XCTestCase {
         let store = MeetingSessionStore(rootDirectory: self.directory)
         let recoverable = try await store.loadRecoverable()
         XCTAssertTrue(recoverable.isEmpty)
-        let first = try await store.loadHistory()
+        let first = try await store.loadHistoryList()
         let swept = try await store.loadHistoryForMaintenance()
-        let shown = try await store.loadHistory()
+        let shown = try await store.loadHistoryList()
         XCTAssertEqual(Set(shown.map(\.id)), Set(meetings.map(\.id)))
         XCTAssertEqual(first, shown)
         XCTAssertEqual(swept, shown)
         let parsed = await store.parsedFilesForTesting
         XCTAssertEqual(parsed.filter { $0 == "index" }.count, 1, "The index is not parsed again for every meeting")
         XCTAssertEqual(parsed.filter { $0 != "index" }.sorted(), meetings.map(\.id.uuidString).sorted())
+    }
+
+    /// iPhone and iPad show whole meetings, so their store keeps them as before.
+    @MainActor
+    func testAStoreThatKeepsTranscriptsParsesEveryMeetingOnceForWholeReads() async throws {
+        let writer = MeetingSessionStore(rootDirectory: self.directory)
+        let meetings = (0..<3).map { PichiMeetingUIFixtures.withTranscript(self.meeting("Synthetic \($0)", hoursLater: Double($0))) }
+        for meeting in meetings { try await writer.create(meeting) }
+        let store = MeetingSessionStore(rootDirectory: self.directory, keepsTranscripts: true)
+        _ = try await store.loadRecoverable()
+        let first = try await store.loadHistory()
+        let swept = try await store.loadHistoryForMaintenance()
+        let shown = try await store.loadHistory()
+        XCTAssertEqual(first.map(\.transcriptSegments.count), [3, 3, 3])
+        XCTAssertEqual(swept, first)
+        XCTAssertEqual(shown, first)
+        let parsed = await store.parsedFilesForTesting.filter { $0 != "index" }
+        XCTAssertEqual(parsed.sorted(), meetings.map(\.id.uuidString).sorted())
+        let kept = await store.keptSegmentsForTesting
+        XCTAssertEqual(kept, 9)
     }
 
     func testAChangedFileIsParsedAgainAndADeletedMeetingIsGone() async throws {
@@ -42,13 +62,13 @@ final class MeetingLibraryReadsTests: XCTestCase {
         try await writer.create(changed)
         try await writer.create(kept)
         let store = MeetingSessionStore(rootDirectory: self.directory)
-        _ = try await store.loadHistory()
+        _ = try await store.loadHistoryList()
         let before = await store.parsedFilesForTesting.count
 
         // Another process, such as the command line tool, replaces one file behind this store.
         changed.title = "Behind"
         try await writer.save(changed)
-        let titles = try await store.loadHistory().map(\.title)
+        let titles = try await store.loadHistoryList().map(\.title)
         XCTAssertEqual(Set(titles), ["Behind", "Kept"], "The new file is read, not the remembered meeting")
         let parsed = await store.parsedFilesForTesting.dropFirst(before)
         XCTAssertEqual(Array(parsed), [changed.id.uuidString], "The untouched meeting is not parsed again")
@@ -58,7 +78,7 @@ final class MeetingLibraryReadsTests: XCTestCase {
         let own = try await store.loadTranscript(id: changed.id)
         XCTAssertEqual(own?.title, "Own save")
         try await store.delete(id: changed.id)
-        let remaining = try await store.loadHistory().map(\.id)
+        let remaining = try await store.loadHistoryList().map(\.id)
         XCTAssertEqual(remaining, [kept.id])
     }
 
@@ -69,7 +89,7 @@ final class MeetingLibraryReadsTests: XCTestCase {
         secret.requiresEncryptedPersistence = true
         try await store.create(secret)
         for _ in 0..<2 {
-            let history = try await store.loadHistory()
+            let history = try await store.loadHistoryList()
             XCTAssertEqual(history.map(\.id), [secret.id])
         }
         let parsed = await store.parsedFilesForTesting.filter { $0 != "index" }

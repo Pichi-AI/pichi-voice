@@ -599,7 +599,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             #else
             return false
             #endif
-        }()
+        }(),
+        compactsEarlierAudio: Bool = false,
+        hasPowerForCompaction: @escaping @MainActor () -> Bool = { true }
     ) {
         self.store = store
         self.persistence = MeetingSessionPersistenceQueue(
@@ -653,12 +655,15 @@ final class MeetingSessionCoordinator: ObservableObject {
         if keepsNewAudioCompact {
             self.audioCompaction = MeetingAudioCompaction(
                 store: store,
-                isAllowed: { [weak self] in self?.mayCompactAudio ?? false },
+                isAllowed: { [weak self] in (self?.mayCompactAudio ?? false) && hasPowerForCompaction() },
                 isFree: { [weak self] id in
                     guard let self, !self.isMutatingSession, !self.waitingProcessing.contains(id) else { return false }
                     return (try? self.assertSafeToMutate(sessionID: id)) != nil
                 },
-                saved: { [weak self] session in self?.refreshAudio(with: session) })
+                saved: { [weak self] session in self?.refreshAudio(with: session) },
+                // A Mac may stay on battery for hours, and nobody waits for this.
+                retryDelay: compactsEarlierAudio ? .seconds(60) : .seconds(5),
+                includesEarlier: compactsEarlierAudio)
         }
     }
 
@@ -2613,7 +2618,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             guard let self else { return }
             let sessionIDs: [MeetingSessionID]
             do {
-                sessionIDs = try await self.store.loadHistory()
+                sessionIDs = try await self.store.loadHistoryList()
                     .filter { $0.state == .completed && $0.canTakeGeneratedTitle && canName($0) }
                     .map(\.id)
             } catch {
@@ -2859,7 +2864,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             sessions = try await self.store.loadHistoryForMaintenance()
             self.addressBackfill?.consider(sessions)
             // Sound that this policy deletes in a moment is not worth compressing.
-            self.audioCompaction?.consider(self.settings.meetingAudioRetentionPolicy == .afterTranscription ? [] : sessions)
+            self.audioCompaction?.consider(sessions, keepsSound: self.settings.meetingAudioRetentionPolicy != .afterTranscription)
         } catch {
             self.finishRetentionRead()
             DebugLogger.shared.warning(

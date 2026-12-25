@@ -12,6 +12,7 @@ nonisolated enum MeetingProcessingCheckpoint { static let currentDiarizationFing
 nonisolated struct MeetingProcessingAttempt { let languageCode: String? }
 nonisolated struct MeetingSession {
     var transcriptSegments: [Int] = []
+    var segmentCount: Int { self.transcriptSegments.count }
     var processingAttempts: [MeetingProcessingAttempt] = []
     var languageCode = "en"
 }

@@ -18,7 +18,9 @@ nonisolated protocol MeetingSessionStoring: Sendable {
     func existingSessionDirectory(for id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws -> URL?
     func loadAll() async throws -> [MeetingSession]
     func loadHistory() async throws -> [MeetingSession]
-    /// Automatic cleanup uses only records governed by the selected profile's settings.
+    /// The same meetings for a list, each as its `listed` value: whoever keeps them keeps no transcript.
+    func loadHistoryList() async throws -> [MeetingSession]
+    /// Automatic cleanup uses only records governed by the selected profile's settings. They may be `listed` ones.
     func loadHistoryForMaintenance() async throws -> [MeetingSession]
     func loadTranscript(id: MeetingSessionID) async throws -> MeetingSession?
     func loadRecoverable() async throws -> [MeetingSession]
@@ -51,6 +53,10 @@ nonisolated extension MeetingSessionStoring {
 
     func loadHistory() async throws -> [MeetingSession] {
         try await self.loadAll()
+    }
+
+    func loadHistoryList() async throws -> [MeetingSession] {
+        try await self.loadHistory().map(\.listed)
     }
 
     func loadHistoryForMaintenance() async throws -> [MeetingSession] {
@@ -129,6 +135,8 @@ actor MeetingSessionStore: MeetingSessionStoring {
     private let rootDirectory: URL
     private let automaticTitleOwnership: MeetingProfileOwnership
     private let encoder: JSONEncoder
+    /// Pichi: the last recordings whose sound became compact, for a save that began before it.
+    private var latestCompactAudio: [(id: MeetingSessionID, copies: [MeetingAudioChunkID: MeetingAudioAsset])] = []
     private let decoder: JSONDecoder
     private var tombstonedIDs: Set<MeetingSessionID> = []
     private var encryptedSessionIDs: Set<MeetingSessionID> = []
@@ -137,6 +145,15 @@ actor MeetingSessionStore: MeetingSessionStoring {
     /// another. A file is parsed again only when it is another file on disk; the values share their
     /// storage with the history a window already holds. Decrypted sessions are never kept.
     private var parsedSessions: [MeetingSessionID: (file: FileSignature, session: MeetingSession)] = [:]
+    /// Pichi: transcripts are most of a long library. Without them all, `parsedSessions` has only the meeting read
+    /// last, so one action does not parse it twice, and the lists read these.
+    private var listedSessions: [MeetingSessionID: (file: FileSignature, session: MeetingSession)] = [:]
+    private let keepsTranscripts: Bool
+    #if os(macOS)
+    private static let keepsTranscriptsByDefault = false
+    #else
+    private static let keepsTranscriptsByDefault = true
+    #endif
     private var parsedIndex: (file: FileSignature, index: SessionIndex)?
 
     private struct FileSignature: Equatable {
@@ -155,6 +172,10 @@ actor MeetingSessionStore: MeetingSessionStoring {
 
     #if DEBUG
     private(set) var parsedFilesForTesting: [String] = []
+    var keptSegmentsForTesting: Int {
+        [self.parsedSessions, self.listedSessions].flatMap(\.values).reduce(0) { $0 + $1.session.transcriptSegments.count }
+    }
+
     /// XCTest launches the real app host as well as the fixture coordinators. Its startup
     /// maintenance must never see recordings belonging to the person running the tests.
     private static let testHostRoot: URL? = {
@@ -170,8 +191,9 @@ actor MeetingSessionStore: MeetingSessionStoring {
 
     init(rootDirectory: URL? = nil, fileManager: FileManager = .default,
          encryptionCipher: MeetingRecordingCipher? = nil,
-         automaticTitleOwnership: MeetingProfileOwnership = .guest) {
+         automaticTitleOwnership: MeetingProfileOwnership = .guest, keepsTranscripts: Bool? = nil) {
         self.automaticTitleOwnership = automaticTitleOwnership
+        self.keepsTranscripts = keepsTranscripts ?? Self.keepsTranscriptsByDefault
         self.encryptionCipher = encryptionCipher
         self.fileSystem = MeetingSessionFileSystem(manager: fileManager)
         #if DEBUG
@@ -302,7 +324,8 @@ actor MeetingSessionStore: MeetingSessionStoring {
         try self.addToIndex(session.id, encrypted: session.requiresEncryptedPersistence == true)
     }
 
-    func save(_ session: MeetingSession) throws {
+    func save(_ unchecked: MeetingSession) throws {
+        let session = self.keepingCompactAudio(unchecked)
         guard !self.tombstonedIDs.contains(session.id) else {
             throw MeetingSessionStoreError.sessionDeleted
         }
@@ -347,7 +370,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
     }
 
     func existingSessionDirectory(for id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws -> URL? {
-        guard let session = try self.readTranscript(id: id) else { return nil }
+        guard let session = try self.readListed(id: id) else { return nil }
         guard expectedOwnership.matchesPersistedOwner(session.profileOwnership) else {
             throw CocoaError(.fileReadNoPermission)
         }
@@ -374,8 +397,26 @@ actor MeetingSessionStore: MeetingSessionStoring {
                           expectedOwnership: MeetingProfileOwnership?) throws -> MeetingSession? {
         guard var session = try self.readTranscript(id: id), session.retention.audioDeletedAt == nil,
               expectedOwnership.map({ $0.matchesPersistedOwner(session.profileOwnership) }) ?? true else { return nil }
+        // Known before the save, so whoever read the recording earlier cannot bring the old places back.
+        self.latestCompactAudio.removeAll { $0.id == id }
+        self.latestCompactAudio.append((id, copies))
+        if self.latestCompactAudio.count > 3 { self.latestCompactAudio.removeFirst() }
         if session.keepCompactAudio(copies) { try self.save(session) }
         return session
+    }
+
+    /// Pichi: a title, a correction or a note may be saved from a copy that was read before the sound
+    /// became compact. It would name captured files that are gone or about to go.
+    private func keepingCompactAudio(_ session: MeetingSession) -> MeetingSession {
+        guard session.retention.audioDeletedAt == nil,
+              let copies = self.latestCompactAudio.last(where: { $0.id == session.id })?.copies else { return session }
+        let directory = self.sessionDirectoryURL(for: session.id)
+        var kept = session
+        _ = kept.keepCompactAudio(copies.filter { _, copy in
+            let attributes = try? self.fileSystem.manager.attributesOfItem(atPath: directory.appendingPathComponent(copy.relativeFilePath).path)
+            return (attributes?[.size] as? NSNumber)?.int64Value == copy.byteCount
+        })
+        return kept
     }
 
     private func readTranscript(id: MeetingSessionID) throws -> MeetingSession? {
@@ -386,6 +427,25 @@ actor MeetingSessionStore: MeetingSessionStoring {
         let timeline = self.migrateCanonicalTranscriptTimelineIfNeeded(session)
         if timeline != session { try self.writeSession(timeline) }
         return self.migrateAutomaticTitle(in: timeline)
+    }
+
+    /// The same read for a list or an owner check, which need no transcript. Whole where they are all kept.
+    private func readListed(id: MeetingSessionID) throws -> MeetingSession? {
+        guard !self.keepsTranscripts else { return try self.readTranscript(id: id) }
+        guard !self.tombstonedIDs.contains(id) else { return nil }
+        let url = self.sessionManifestURL(for: id)
+        // Taken before reading, as in `decodeSession`.
+        let signature = FileSignature(of: url)
+        if let signature, let listed = self.listedSessions[id], listed.file == signature, !self.requiresEncryption(for: id) {
+            return listed.session
+        }
+        self.listedSessions[id] = nil
+        guard let session = try self.readTranscript(id: id)?.listed else { return nil }
+        // A migration may have written the file just now; then it is parsed once more.
+        if session.requiresEncryptedPersistence != true, let signature, signature == FileSignature(of: url) {
+            self.listedSessions[id] = (signature, session)
+        }
+        return session
     }
 
     /// The actor serializes this one-record migration with renames and other manifest writes.
@@ -414,24 +474,39 @@ actor MeetingSessionStore: MeetingSessionStoring {
         }
     }
 
+    /// For an owner check. The transcript is there only where they are all kept.
+    func loadListed(id: MeetingSessionID) async throws -> MeetingSession? {
+        try self.readListed(id: id)
+    }
+
     func loadHistory() async throws -> [MeetingSession] {
-        try self.loadCatalog(reconcileAudio: false)
+        try self.loadCatalog { try self.readTranscript(id: $0) }
+    }
+
+    func loadHistoryList() async throws -> [MeetingSession] {
+        try self.loadCatalog { try self.readListed(id: $0)?.listed }
+    }
+
+    func loadHistoryForMaintenance() async throws -> [MeetingSession] {
+        try self.loadCatalog { try self.readListed(id: $0) }
     }
 
     func loadAll() throws -> [MeetingSession] {
-        try self.loadCatalog(reconcileAudio: true)
+        try self.loadCatalog { try self.load(id: $0) }
     }
 
-    private func loadCatalog(reconcileAudio: Bool) throws -> [MeetingSession] {
+    private func loadCatalog(_ read: (MeetingSessionID) throws -> MeetingSession?) throws -> [MeetingSession] {
         let allIDs = try self.catalogIDs()
 
         var sessions: [MeetingSession] = []
         var hadReadFailure = false
         sessions.reserveCapacity(allIDs.count)
+        // Reading them all must not leave the last one here instead of the meeting somebody has open.
+        let readLast = self.parsedSessions
+        defer { if !self.keepsTranscripts { self.parsedSessions = readLast } }
         for id in allIDs {
             do {
-                let session = try reconcileAudio ? self.load(id: id) : self.readTranscript(id: id)
-                if let session { sessions.append(session) }
+                if let session = try autoreleasepool(invoking: { try read(id) }) { sessions.append(session) }
             } catch {
                 hadReadFailure = true
                 DebugLogger.shared.error(
@@ -584,6 +659,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
     func delete(id: MeetingSessionID) throws {
         self.tombstonedIDs.insert(id)
         self.parsedSessions[id] = nil
+        self.listedSessions[id] = nil
         let directory = self.sessionDirectoryURL(for: id)
         if self.fileSystem.manager.fileExists(atPath: directory.path) {
             try self.fileSystem.manager.removeItem(at: directory)
@@ -659,6 +735,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         }
         // Ciphertext is complete before Foundation can create an atomic temporary file.
         self.parsedSessions[session.id] = nil
+        self.listedSessions[session.id] = nil
         try self.atomicPrivateWrite(data, to: self.sessionManifestURL(for: session.id))
         if encrypted { self.encryptedSessionIDs.insert(session.id) }
     }
@@ -681,6 +758,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         let session = try self.decoder.decode(MeetingSession.self, from: data)
         try session.validateForPersistence()
         try self.checkRecord(RecoveryFields(session), at: id, isEnvelope: isEnvelope)
+        if !self.keepsTranscripts { self.parsedSessions = [:] }
         if !isEnvelope, let signature { self.parsedSessions[id] = (signature, session) }
         return session
     }
