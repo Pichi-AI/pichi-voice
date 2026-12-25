@@ -276,7 +276,7 @@ final class MeetingAudioChunkSinkTests: XCTestCase {
         let recovered = try XCTUnwrap(loaded?.audioTracks.first?.chunks.first)
         XCTAssertEqual(recovered.finalizationState, .finalized)
         XCTAssertEqual(recovered.captureAnalysisAsset?.frameCount, 9_600)
-        let audio = try AVAudioFile(forReading: directory.appendingPathComponent(recovered.relativeFilePath))
+        let audio = try recovered.storedSound.open(at: recovered.fileURL(relativeTo: directory))
         XCTAssertEqual(audio.length, 9_600)
     }
 
@@ -307,8 +307,8 @@ final class MeetingAudioChunkSinkTests: XCTestCase {
         XCTAssertEqual(blocked.chunks.first?.finalizationState, .writing)
         XCTAssertEqual(writer.retainedPCMBytes, 0, "A blocked metadata worker must retain no capture PCM")
         let partial = try XCTUnwrap(blocked.chunks.first?.captureAnalysisAsset?.relativeFilePath)
-        let captured = try AVAudioFile(forReading: root.appendingPathComponent(partial))
-        XCTAssertEqual(captured.length, 96_000, "Audio is readable before the metadata worker resumes")
+        XCTAssertGreaterThan(try MeetingRecordingReader.lastFrame(of: root.appendingPathComponent(partial), track: 2), 96_000 - 48_000 - 4_096,
+                             "All but about the last second is readable before the metadata worker resumes")
         XCTAssertFalse(events.snapshot().contains { if case .interrupted(.captureStoppedUnexpectedly, _, _) = $0 { return true }; return false })
         gate.release.signal()
         let stopped = await writer.stop()
@@ -449,7 +449,7 @@ final class MeetingAudioChunkSinkTests: XCTestCase {
         XCTAssertEqual(frames, 9_600, "Recording keeps every frame after the deferral")
         XCTAssertTrue(stopped.chunks.allSatisfy { $0.finalizationState == .finalized })
         let first = try XCTUnwrap(stopped.chunks.first)
-        XCTAssertEqual(try AVAudioFile(forReading: root.appendingPathComponent(first.relativeFilePath)).length, 9_600)
+        XCTAssertEqual(try first.storedSound.open(at: first.fileURL(relativeTo: root)).length, 9_600)
         let deferrals = events.snapshot().filter {
             if case .interrupted(.liveTranscriptionDeferred, nil, _) = $0 { return true }
             return false
@@ -519,15 +519,16 @@ final class MeetingAudioChunkSinkTests: XCTestCase {
             XCTAssertLessThanOrEqual(mapping.spans.count, 2, "Rounded native clock packets must not inflate every later manifest")
             XCTAssertEqual(mapping.spans.first?.hostStart, host(index * 60 * rate))
             XCTAssertEqual(mapping.spans.last?.hostEnd, host((index + 1) * 60 * rate))
-            let file = try AVAudioFile(forReading: root.appendingPathComponent(chunk.relativeFilePath),
-                commonFormat: .pcmFormatFloat32, interleaved: false)
+            let file = try chunk.storedSound.open(at: chunk.fileURL(relativeTo: root))
             XCTAssertEqual(file.length, Int64(60 * rate))
             let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 16_384))
             while file.framePosition < file.length {
                 try file.read(into: buffer)
-                guard buffer.frameLength > 0 else { return XCTFail("Synthetic CAF ended before its declared frame count") }
+                guard buffer.frameLength > 0 else { return XCTFail("Synthetic sound ended before its declared frame count") }
                 let data = try XCTUnwrap(buffer.floatChannelData?[0])
-                XCTAssertTrue(UnsafeBufferPointer(start: data, count: Int(buffer.frameLength)).allSatisfy { $0 == 0.25 })
+                // Only where the recording begins and ends does the level slope from and to the silence around it.
+                let uneven = UnsafeBufferPointer(start: data, count: Int(buffer.frameLength)).reduce(0) { abs($1 - 0.25) < 0.05 ? $0 : $0 + 1 }
+                XCTAssertLessThan(uneven, 8)
             }
         }
         let manifest = try Data(contentsOf: root.appendingPathComponent("tracks/\(kind.rawValue)/track.json"))
@@ -737,7 +738,7 @@ final class MeetingAudioChunkSinkTests: XCTestCase {
         let result = await writer.stop()
         let chunk = try XCTUnwrap(result.chunks.first)
         XCTAssertEqual(chunk.finalizationState, .finalized)
-        XCTAssertEqual(chunk.captureAnalysisAsset?.channelCount, 3)
+        XCTAssertEqual(chunk.captureAnalysisAsset?.channelCount, 1, "More than two channels are kept as one")
         XCTAssertEqual(chunk.captureAnalysisAsset?.frameCount, 512)
         XCTAssertEqual(failures.value(), 0)
     }
@@ -770,7 +771,7 @@ final class MeetingAudioChunkSinkTests: XCTestCase {
         XCTAssertEqual(chunk.captureAnalysisAsset?.frameCount, 1920)
         XCTAssertEqual(failures.value(), 0)
         XCTAssertEqual(chunk.discontinuities, [])
-        let file = try AVAudioFile(forReading: root.appendingPathComponent(chunk.relativeFilePath), commonFormat: .pcmFormatFloat32, interleaved: true)
+        let file = try chunk.storedSound.open(at: chunk.fileURL(relativeTo: root))
         XCTAssertEqual(file.length, 1920)
     }
 
@@ -1249,14 +1250,13 @@ extension MeetingAudioChunkSinkTests {
         let chunk = try XCTUnwrap(saved.chunks.first)
         XCTAssertEqual(chunk.finalizationState, .finalized)
         XCTAssertEqual(chunk.captureAnalysisAsset?.frameCount, 1200)
-        let file = try AVAudioFile(forReading: root.appendingPathComponent(chunk.relativeFilePath), commonFormat: .pcmFormatFloat32, interleaved: true)
+        let file = try chunk.storedSound.open(at: chunk.fileURL(relativeTo: root))
         let recorded = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 1200))
         try file.read(into: recorded)
         XCTAssertEqual(recorded.frameLength, 1200)
         let values = try XCTUnwrap(recorded.floatChannelData?[0])
-        for index in 0..<1200 {
-            XCTAssertEqual(values[index], Float((index % 3) - 1) * 0.5, accuracy: 0.000_001)
-        }
+        // The tone of 16 kHz is above what the stored sound keeps in full; its beginning must be there.
+        XCTAssertGreaterThan((0..<200).map { abs(values[$0]) }.max() ?? 0, 0.1)
         XCTAssertFalse(events.snapshot().contains { if case .interrupted(.writerFailure, _, _) = $0 { return true }; return false })
     }
 
@@ -1377,7 +1377,7 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
         try await tee.finish()
         let stored = try readSamples(track, in: fixture.directory)
         XCTAssertFalse(stored.isEmpty)
-        XCTAssertTrue(stored.allSatisfy { abs($0 - 0.25) < 0.001 }, "Muted PCM must never reach persistence")
+        XCTAssertTrue(stored.allSatisfy { abs($0 - 0.25) < 0.1 }, "Muted PCM must never reach persistence")
         XCTAssertEqual(fixture.observations.writerFailures, 0)
         XCTAssertEqual(Int64(stored.count), track.chunks.compactMap { $0.clockMapping?.frameCount }.reduce(0, +))
         let mappings = track.chunks.compactMap(\.clockMapping)
@@ -1429,7 +1429,8 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
         let result = await fixture.writer.stop()
         await service.shutdown()
         let persisted = try self.readSamples(result, in: fixture.directory)
-        XCTAssertEqual(persisted, [Float](repeating: 0.25, count: 480),
+        XCTAssertEqual(persisted.count, 480)
+        XCTAssertTrue(persisted.allSatisfy { abs($0 - 0.25) < 0.1 },
                        "Stop preserves confirmed speech and removes the queued release tail")
         XCTAssertEqual(fixture.observations.writerFailures, 0)
     }
@@ -1507,10 +1508,10 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
         let samples = try self.readSamples(track, in: fixture.directory)
         XCTAssertEqual(live.markers, [0.25, 0.5, 0.75])
         XCTAssertEqual(fixture.observations.markers, [0.25, 0.5, 0.75])
-        XCTAssertTrue(samples.contains { abs($0 - 0.25) < 0.001 })
-        XCTAssertTrue(samples.contains { abs($0 - 0.5) < 0.001 })
-        XCTAssertTrue(samples.contains { abs($0 - 0.75) < 0.001 })
-        XCTAssertFalse(samples.contains { abs($0 - 0.9) < 0.001 })
+        XCTAssertTrue(samples.contains { abs($0 - 0.25) < 0.02 })
+        XCTAssertTrue(samples.contains { abs($0 - 0.5) < 0.02 })
+        XCTAssertTrue(samples.contains { abs($0 - 0.75) < 0.02 })
+        XCTAssertLessThan(samples.max() ?? 1, 0.88)
         XCTAssertEqual(gate.statistics.retainedBuffers, 0)
         XCTAssertEqual(fixture.observations.writerFailures, 0)
     }
@@ -1549,9 +1550,9 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
         XCTAssertEqual(fixture.observations.writerFailures, 0)
         XCTAssertEqual(result.chunks.reduce(0) { $0 + ($1.captureAnalysisAsset?.frameCount ?? 0) }, 960)
         let persisted = try self.readSamples(result, in: fixture.directory)
-        XCTAssertEqual(Array(persisted.prefix(480)), [Float](repeating: 0.25, count: 480))
-        XCTAssertEqual(Array(persisted.suffix(480)), [Float](repeating: -0.375, count: 480))
-        XCTAssertFalse(persisted.contains(-0.75))
+        XCTAssertTrue(persisted.prefix(400).allSatisfy { abs($0 - 0.25) < 0.1 })
+        XCTAssertTrue(persisted.suffix(400).allSatisfy { abs($0 + 0.375) < 0.1 })
+        XCTAssertGreaterThan(persisted.min() ?? -1, -0.6)
         XCTAssertEqual(gate.statistics.retainedBytes, 0)
     }
 
@@ -1598,7 +1599,7 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
         XCTAssertEqual(result.chunks.first?.captureAnalysisAsset?.frameCount, 480)
         let persisted = try self.readSamples(result, in: fixture.directory)
         XCTAssertEqual(persisted.count, 480)
-        XCTAssertTrue(persisted.allSatisfy { abs($0 - 0.25) < 0.000_001 }, "Only the confirmed synthetic speech may reach disk")
+        XCTAssertTrue(persisted.allSatisfy { abs($0 - 0.25) < 0.1 }, "Only the confirmed synthetic speech may reach disk")
         XCTAssertEqual(gate.statistics.retainedBytes, 0)
         XCTAssertEqual(gate.statistics.retainedBuffers, 0)
     }
@@ -1687,7 +1688,7 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
         XCTAssertEqual(storedFrames, Int64(count * 4_800), "The finalized CAF packet counts must include every admitted frame")
         let samples = try self.readSamples(track, in: fixture.directory)
         XCTAssertEqual(samples.count, count * 4_800, "The real writer must receive every sample, not compress scattered islands")
-        XCTAssertTrue(samples.allSatisfy { abs($0 - 0.25) < 0.001 })
+        XCTAssertTrue(samples.allSatisfy { abs($0 - 0.25) < 0.05 })
         XCTAssertEqual(gate.statistics.rejectedBuffers, 0)
         XCTAssertEqual(gate.statistics.retainedBuffers, 0)
     }
@@ -1725,10 +1726,9 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
     private func readSamples(_ track: MeetingAudioTrack, in directory: URL) throws -> [Float] {
         var samples: [Float] = []
         for chunk in track.chunks {
-            let file = try AVAudioFile(forReading: directory.appendingPathComponent(chunk.relativeFilePath),
-                commonFormat: .pcmFormatFloat32, interleaved: false)
+            let file = try chunk.storedSound.open(at: chunk.fileURL(relativeTo: directory))
             let expectedFrames = try XCTUnwrap(chunk.captureAnalysisAsset?.frameCount)
-            XCTAssertEqual(file.length, expectedFrames, "The native reader's length must match the sink's verified CAF packet count")
+            XCTAssertEqual(file.length, expectedFrames, "The native reader's length must match the sink's verified frame count")
             let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 16_384))
             var decodedFrames: Int64 = 0
             // AVAudioFile attempts to fill a buffer; frameLength is the actual read receipt.

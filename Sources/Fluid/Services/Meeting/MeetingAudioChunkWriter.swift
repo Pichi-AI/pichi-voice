@@ -48,6 +48,9 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
 
     private let queue: DispatchQueue
     private var journal: MeetingAudioRecordingJournal?
+    /// Pichi: the recording's one file, shared with the other sources of the same recording. Nil once this source left it,
+    /// and where that file cannot be used: then every chunk gets a file of its own, so the sound is kept in any case.
+    private var recording: MeetingRecordingStream?
     private var activeIntent: MeetingAudioChunkLedgerIntent?
     private var latestCheckpoint: MeetingAudioChunkLedgerCheckpoint?
     private var metadataRevision: UInt64 = 0
@@ -142,6 +145,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: NSNumber(value: Int16(0o700))]
         )
+        self.recording = MeetingRecordingStream.attach(sessionDirectory: sessionDirectory)
         self.nextChunkSequence = (track.chunks.map(\.sequence).max() ?? -1) + 1
         self.journal = MeetingAudioRecordingJournal(directory: sessionDirectory, hook: persistenceHook) { [weak self] chunks, error, completions in
             guard let self else { return }
@@ -156,6 +160,8 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         try? self.journal?.writeInitialHeader(track)
         self.publishJournal()
     }
+
+    deinit { self.leaveRecording() }
 
     @discardableResult
     func enqueue(
@@ -344,6 +350,8 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
                 self.stopWaiters.append(continuation)
                 self.queue.async { [self] in
                     self.scheduleActiveChunkFinalization()
+                    do { try self.recording?.finish(source: .init(self.track.kind)) }
+                    catch { self.reportWriterFailure(detail: "The end of the recording could not be written: \(error)") }
                     self.track.health.status = self.track.chunks.isEmpty ? .unavailable : .stopped
                     self.publishJournal(final: true) { _ in self.completeStop() }
                 }
@@ -694,8 +702,9 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
             channelCount: channelCount,
             bitRate: nil
         )
-        let sink = MeetingAudioFilePCMChunkSink(sessionDirectory: self.sessionDirectory, voiceMask: self.voiceMask)
-        let relativePath = "tracks/\(self.track.kind.rawValue)/\(stem).caf"
+        let sink: MeetingAudioChunkSink = self.recording.map { MeetingRecordingStreamSink(stream: $0, kind: self.track.kind, voiceMask: self.voiceMask) }
+            ?? MeetingAudioFilePCMChunkSink(sessionDirectory: self.sessionDirectory, voiceMask: self.voiceMask)
+        let relativePath = self.recording == nil ? "tracks/\(self.track.kind.rawValue)/\(stem).caf" : MeetingRecordingStreamSink.relativePath
         // Temporary, metadata-only diagnostics for the remote capture crash. This runs on
         // the writer queue once per chunk, never on the capture callback or UI thread.
         if DebugLogger.diagnosticsEnabled {
@@ -719,6 +728,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         self.activeIntent = MeetingAudioChunkLedgerIntent(chunkID: id, sequence: sequence,
             canonicalStart: Self.mediaTime(start), producerEpoch: producerEpoch, sourceFormat: format,
             partialRelativeFilePath: sink.partialRelativeFilePath ?? relativePath, createdAt: Date())
+        self.activeIntent.map(sink.describe)
         self.latestCheckpoint = nil
         self.track.format = format
         self.activeChunk = ActiveChunk(
@@ -748,14 +758,19 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         try? self.writeCheckpoint(for: &chunk)
         guard chunk.framesWritten > 0 else { chunk.sink.cancel(); return }
         self.nextChunkSequence = chunk.sequence + 1
-        let mapping = (try? chunk.clockMapping?.compacted()) ?? chunk.clockMapping
         let partial = chunk.sink.partialRelativeFilePath ?? chunk.relativeFinalPath
+        let asset = chunk.sink.storedAsset() ?? MeetingAudioAsset(role: .captureAnalysis,
+            encoding: .linearPCMFloat32CAFV1, presence: .partial, relativeFilePath: partial, byteCount: 0,
+            sampleRate: chunk.format.sampleRate, channelCount: chunk.format.channelCount, frameCount: chunk.framesWritten)
+        var mapping = (try? chunk.clockMapping?.compacted()) ?? chunk.clockMapping
+        if let captured = mapping, let count = asset.frameCount, count != captured.frameCount {
+            // The file keeps one sample rate for a source; the measured times now count its frames.
+            mapping = try? captured.sliced(frames: 0..<Double(captured.frameCount), outputFrameCount: count)
+        }
         let record = MeetingAudioChunk(id: chunk.id, sequence: chunk.sequence, relativeFilePath: chunk.relativeFinalPath,
             presentationStart: Self.mediaTime(chunk.start), presentationEnd: Self.mediaTime(chunk.end),
             discontinuities: chunk.discontinuities, sha256: "", byteCount: 0, finalizationState: .writing,
-            audioSchemaVersion: 2, captureAnalysisAsset: .init(role: .captureAnalysis,
-                encoding: .linearPCMFloat32CAFV1, presence: .partial, relativeFilePath: partial, byteCount: 0,
-                sampleRate: chunk.format.sampleRate, channelCount: chunk.format.channelCount, frameCount: chunk.framesWritten),
+            audioSchemaVersion: 2, captureAnalysisAsset: asset,
             clockMapping: mapping)
         do {
             let eras = (self.scheduledMetadata ?? self.track).captureEras ?? []
@@ -829,7 +844,16 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         self.emitHealthIfNeeded(force: true)
     }
 
+    /// The last source to leave gives the file its index. Without it the file is as readable as after a crash.
+    private func leaveRecording() {
+        guard let recording = self.recording else { return }
+        self.recording = nil
+        do { try recording.detach() }
+        catch { DebugLogger.shared.warning("The recording's file has no index yet: \(error)", source: "MeetingAudioChunkWriter") }
+    }
+
     private func completeStop() {
+        self.leaveRecording()
         self.track.chunks.sort { $0.sequence < $1.sequence }
         self.track.health.status = self.track.chunks.contains(where: { $0.finalizationState == .finalized })
             ? .stopped

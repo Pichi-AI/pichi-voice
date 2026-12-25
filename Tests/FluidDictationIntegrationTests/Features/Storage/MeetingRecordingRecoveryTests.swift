@@ -1,0 +1,191 @@
+@preconcurrency import AVFoundation
+import CoreMedia
+@testable import FluidVoice_Debug
+import Foundation
+import XCTest
+
+/// A call that is written into one compressed file by the real recorder: stopped, killed in the middle, and opened by
+/// the real store. The microphone holds one tone, the computer's sound another, so nobody can mix them up.
+final class MeetingRecordingRecoveryTests: XCTestCase {
+    private static let tones: [MeetingAudioTrackKind: Double] = [.microphone: 440, .applicationAudio: 1000]
+    private static let rate = 48_000
+
+    func testAStoppedCallIsOneOrdinaryFileWithBothSources() async throws {
+        let call = try await self.start(); defer { try? FileManager.default.removeItem(at: call.root) }
+        try await self.speak(call)
+        let stopped = [await call.computer.stop(), await call.microphone.stop()]
+        var session = call.session
+        session.state = .processing
+        session.audioTracks = stopped
+        try await call.store.save(session)
+
+        let loaded = try await MeetingSessionStore(rootDirectory: call.root).load(id: session.id)
+        let opened = try XCTUnwrap(loaded)
+        XCTAssertEqual(try self.soundFiles(in: call.directory), ["tracks/recording.mp4"])
+        try self.assertSound(of: opened, in: call.directory, endingAt: 10...10)
+        let manifest = try self.manifest(opened, in: call.directory)
+        for track in manifest.tracks {
+            for epoch in track.epochs {
+                let sound = try await MeetingEpochAudioMaterializer().materialize(epoch: epoch, track: track, manifest: manifest, sessionDirectory: call.directory)
+                XCTAssertGreaterThan(sound.samples.count, 3 * 16_000)
+                self.assertTone(sound.samples, rate: 16_000, of: track.kind)
+            }
+        }
+        // Any player of the system finds the same two tracks.
+        let asset = AVURLAsset(url: call.directory.appendingPathComponent("tracks/recording.mp4"))
+        let tracks = try await asset.loadTracks(withMediaType: .audio), duration = try await asset.load(.duration)
+        XCTAssertEqual(tracks.count, 2)
+        XCTAssertEqual(duration.seconds, 10, accuracy: 0.1)
+    }
+
+    /// Nothing is closed when a process is killed or the power goes. The second round loses every other file as well.
+    func testAKilledCallComesBackUpToItsLastSeconds() async throws {
+        for fileAlone in [false, true] {
+            let call = try await self.start(); defer { try? FileManager.default.removeItem(at: call.root) }
+            try await self.speak(call)
+            let left = call.root.appendingPathExtension("killed"); defer { try? FileManager.default.removeItem(at: left) }
+            try FileManager.default.copyItem(at: call.root, to: left)
+            let directory = left.appendingPathComponent(call.session.id.uuidString)
+            if fileAlone {
+                for path in ["chunk-ledger", "tracks/microphone", "tracks/applicationAudio"] {
+                    try? FileManager.default.removeItem(at: directory.appendingPathComponent(path))
+                }
+            }
+
+            let working = directory.appendingPathComponent(MeetingSoundFile.prefix + "left.caf")
+            try Data("left by the analysis".utf8).write(to: working)
+
+            let recovered = try await MeetingSessionStore(rootDirectory: left).loadRecoverable()
+            XCTAssertFalse(FileManager.default.fileExists(atPath: working.path))
+            let session = try XCTUnwrap(recovered.first)
+            try self.assertSound(of: session, in: directory, endingAt: 7.5...10)
+            XCTAssertTrue(try MeetingRecordingLibrary.open(MeetingRecordingStream.url(in: directory)).contents.isFinished)
+
+            let bytes = try Data(contentsOf: MeetingRecordingStream.url(in: directory))
+            let again = try await MeetingSessionStore(rootDirectory: left).load(id: session.id)
+            XCTAssertEqual(again?.audioTracks.map(\.chunks), session.audioTracks.map(\.chunks))
+            XCTAssertEqual(try Data(contentsOf: MeetingRecordingStream.url(in: directory)), bytes, "A recovered file is not written again")
+            _ = await call.computer.stop(); _ = await call.microphone.stop()
+        }
+    }
+
+    /// A recording is never refused because something else has the file's name.
+    func testAnotherFileUnderTheNameIsLeftAloneAndTheSoundIsKeptBesideIt() async throws {
+        let foreign = Data("not a recording".utf8)
+        let call = try await self.start(taken: foreign); defer { try? FileManager.default.removeItem(at: call.root) }
+        try await self.speak(call)
+        var session = call.session
+        session.audioTracks = [await call.computer.stop(), await call.microphone.stop()]
+        XCTAssertEqual(try Data(contentsOf: MeetingRecordingStream.url(in: call.directory)), foreign)
+        XCTAssertTrue(session.audioTracks.flatMap(\.chunks).allSatisfy { $0.relativeFilePath.hasSuffix(".caf") })
+        try self.assertSound(of: session, in: call.directory, endingAt: 10...10)
+    }
+
+    // MARK: Recording
+
+    private struct Call {
+        let root: URL, directory: URL
+        let store: MeetingSessionStore
+        let session: MeetingSession
+        let microphone: MeetingAudioChunkWriter, computer: MeetingAudioChunkWriter
+    }
+
+    private func start(taken: Data? = nil) async throws -> Call {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("OneFileCall-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: NSNumber(value: Int16(0o700))])
+        let store = MeetingSessionStore(rootDirectory: root)
+        var session = MeetingSession(id: UUID(), configuration: MeetingCaptureConfiguration(mode: .systemAudio, title: "Synthetic",
+            microphone: MeetingMicrophoneIdentity(captureDeviceID: "m", displayName: "M")),
+            timebase: MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil))
+        session.audioTracks = [MeetingAudioTrackKind.applicationAudio, .microphone].map {
+            MeetingAudioTrack(id: UUID(), kind: $0, sourceIdentifier: "s", sourceDisplayName: "S", format: nil, timebase: session.timebase,
+                              health: .waiting, chunks: [])
+        }
+        session.state = .recording
+        try await store.create(session)
+        let directory = try await store.sessionDirectory(for: session.id)
+        if let taken {
+            let url = MeetingRecordingStream.url(in: directory)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try taken.write(to: url)
+        }
+        let writers = try session.audioTracks.map {
+            try MeetingAudioChunkWriter(track: $0, sessionDirectory: directory, chunkDuration: 60, eventHandler: { _ in })
+        }
+        return Call(root: root, directory: directory, store: store, session: session, microphone: writers[1], computer: writers[0])
+    }
+
+    /// Ten seconds of a call. The microphone is away from the fourth second to the sixth.
+    private func speak(_ call: Call) async throws {
+        for tenth in 0..<100 {
+            XCTAssertTrue(try call.computer.enqueue(self.sample(tenth, .applicationAudio)))
+            if !(40..<60).contains(tenth) { XCTAssertTrue(try call.microphone.enqueue(self.sample(tenth, .microphone))) }
+            _ = await call.computer.snapshot(); _ = await call.microphone.snapshot()
+        }
+    }
+
+    private func sample(_ tenth: Int, _ kind: MeetingAudioTrackKind) throws -> CMSampleBuffer {
+        let frames = Self.rate / 10, start = tenth * frames, tone = Self.tones[kind] ?? 0
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(Self.rate), channels: 1, interleaved: false))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+        buffer.frameLength = AVAudioFrameCount(frames)
+        for frame in 0..<frames { buffer.floatChannelData?[0][frame] = Float(0.3 * sin(Double(start + frame) * 2 * .pi * tone / Double(Self.rate))) }
+        return try XCTUnwrap(meetingMicrophoneSynthesizeSampleBuffer(from: buffer, presentationTime: CMTime(value: Int64(start), timescale: CMTimeScale(Self.rate))))
+    }
+
+    // MARK: Checking
+
+    private func soundFiles(in directory: URL) throws -> [String] {
+        try FileManager.default.subpathsOfDirectory(atPath: directory.path).filter { ["mp4", "caf", "m4a"].contains(($0 as NSString).pathExtension) }.sorted()
+    }
+
+    private func assertSound(of session: MeetingSession, in directory: URL, endingAt end: ClosedRange<Double>, line: UInt = #line) throws {
+        XCTAssertEqual(Set(session.audioTracks.map(\.kind)), [.microphone, .applicationAudio], line: line)
+        for track in session.audioTracks {
+            XCTAssertEqual(track.chunks.map(\.sequence), track.kind == .microphone ? [0, 1] : [0], line: line)
+            XCTAssertEqual(track.chunks.map(\.presentationStart.seconds), track.kind == .microphone ? [0, 6] : [0], line: line)
+            if track.kind == .microphone { XCTAssertEqual(track.chunks.first?.presentationEnd.seconds ?? 0, 4, accuracy: 0.000_1, line: line) }
+            let last = try XCTUnwrap(track.chunks.last?.presentationEnd.seconds)
+            XCTAssertTrue((end.lowerBound - 0.000_1...end.upperBound + 0.000_1).contains(last), "\(track.kind) ends at \(last)", line: line)
+            for chunk in track.chunks {
+                XCTAssertEqual(chunk.finalizationState, .finalized, line: line)
+                let sound = chunk.storedSound, url = chunk.fileURL(relativeTo: directory)
+                XCTAssertEqual(sound.measured(at: url).sha256, sound.sha256, line: line)
+                let reader = try sound.open(at: url)
+                let seconds = chunk.presentationEnd.seconds - chunk.presentationStart.seconds
+                XCTAssertEqual(Double(reader.length) / Double(Self.rate), seconds, accuracy: 0.001, line: line)
+                let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: reader.processingFormat, frameCapacity: 16_384))
+                var samples: [Float] = []
+                while reader.framePosition < reader.length {
+                    try reader.read(into: buffer)
+                    guard buffer.frameLength > 0 else { break }
+                    samples += try UnsafeBufferPointer(start: XCTUnwrap(buffer.floatChannelData?[0]), count: Int(buffer.frameLength))
+                }
+                XCTAssertEqual(Int64(samples.count), reader.length, line: line)
+                self.assertTone(samples, rate: Double(Self.rate), of: track.kind, line: line)
+            }
+        }
+    }
+
+    /// Every tenth of a second holds the tone of its own source at its full height, and none of the other's.
+    private func assertTone(_ samples: [Float], rate: Double, of kind: MeetingAudioTrackKind, line: UInt = #line) {
+        let window = Int(rate / 10)
+        for start in stride(from: window, to: samples.count - 2 * window, by: window) {
+            for (other, tone) in Self.tones {
+                var real = 0.0, imaginary = 0.0
+                for index in 0..<window {
+                    let phase = Double(index) * 2 * .pi * tone / rate
+                    real += Double(samples[start + index]) * cos(phase); imaginary += Double(samples[start + index]) * sin(phase)
+                }
+                XCTAssertEqual(hypot(real, imaginary) / Double(window), other == kind ? 0.15 : 0, accuracy: 0.02, "\(other) at \(start)", line: line)
+            }
+        }
+    }
+
+    private func manifest(_ session: MeetingSession, in directory: URL) throws -> MeetingAnalysisManifest {
+        let request = MeetingBackendRequest(attemptID: UUID(), session: session, sessionDirectory: directory,
+                                            configuration: MeetingFinalProcessingConfiguration(languageCode: "en"))
+        return try MeetingAnalysisManifestBuilder(plan: MeetingBackendPlan(request: request, descriptor: MeetingParakeetNemotronBackend.descriptor),
+            observer: MeetingChunkAudioObserver(sessionDirectory: directory), analysisSampleRate: 16_000).build()
+    }
+}

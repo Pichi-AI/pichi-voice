@@ -11,7 +11,7 @@ This product requirement was explicitly confirmed on November 11, 2026.
 flowchart LR
     A[Native source] --> P[Mute and privacy admission]
     P --> W[Bounded PCM writer]
-    W --> C[Closed CAF with recovery capsule]
+    W --> C[One compressed file with its own recovery marks]
     C --> J[Coalescing journal worker]
     J --> I[Per-chunk recovery records and index]
     W --> T[Bounded optional transcription intake]
@@ -21,20 +21,22 @@ flowchart LR
     I --> Q[Saved-audio processing after Stop]
 ```
 
-The existing writer orders producers and measured clocks. It owns each live CAF
-handle. Only closing that handle and writing the bounded recovery capsule happen
-at a chunk boundary. Growing track JSON, hashing, full sync, journal writes and
+The sound of a recording is one compressed file, `tracks/recording.mp4`, written that way
+from the first second; [The recording file](recording-format.md) describes it. The existing
+writer orders producers and measured clocks. Only the bounded recovery capsule is written
+at a chunk boundary, into the same file. Growing track JSON, hashing, full sync, journal writes and
 indexing run outside the PCM queue. The journal retains one active snapshot and
 one coalesced successor. A complete compatibility manifest is written at Stop.
 
-Each CAF capsule contains the track identity, frame extent, measured clock and
+Each capsule contains the track identity, frame extent, measured clock and
 relevant capture eras. It contains no transcript, model weights or credentials.
-A file takes its number only once it holds sound, and a name already on disk is
-passed over. Numbers therefore only have to rise: a missing one never makes the
-rest of a track impossible to save or recover.
+A chunk takes its number only once it holds sound. Numbers only have to rise: a missing
+one never makes the rest of a track impossible to save or recover.
+If something that is not a recording has the file's name, it is left alone and every chunk
+gets an uncompressed CAF of its own, as recordings before 0.9.3 have.
 The per-chunk journal and the capsule provide independent recovery paths. Recovery
 confines paths, rejects symlinks, verifies format/frame count and hashes the actual
-file before publishing it as a ready asset. A metadata or verification failure
+sound on the disk before publishing it as a ready asset. A metadata or verification failure
 preserves the partial for a later attempt.
 
 Metadata receipts control live transcription admission. They do not hold PCM
@@ -80,21 +82,22 @@ the level reads `trackLevels`, and a view that shows time keeps its own clock.
 | The selected meeting app quits or relaunches, or several copies of it run | Continue the recording. Report the source lost and keep rebuilding the stream with backoff until one copy can be captured again; only the user's Stop ends the recording. Pichi does not take the parent's stop-and-transcribe when the app closes (FluidVoice #1363, owner's decision of 2026-12-11) | Nothing is transcribed early; once the stream is rebuilt the same recording continues |
 | On iPhone or iPad a call, Siri, an alarm, an audio-services reset or a changed audio device silences the microphone | Pause: close admission, finalize the chunk and show the pause on the recording screen and Live Activity. Restart the same microphone when the interruption ends, when the app is opened again, or right after the change, with about eight seconds of bounded retries; the next samples start a new chunk and writer epoch at their own host time. End the recording only when a restart definitely due in the foreground keeps failing; a background app keeps waiting. Stop during a pause succeeds. Voice enrollment needs one uninterrupted sample and still ends. A memory-only recording without streaming recognition also ends: its only audio owner cannot take a jump in time | The recording continues as one session with its gap. After a final failure transcribe the captured audio without waiting for Retry and say that the recording stopped, not that transcription was interrupted |
 | On iPhone or iPad the microphone sends nothing for a moment without any system notification | Keep recording: the next packet starts a new chunk and writer epoch at its own host time, and the epoch boundary stores the measured size of the hole. A clock that moved back is not a hole | Log the size. From 0.5 s mark live coverage incomplete once and count one dropped input of the track, so no later pass may call the transcript complete; a shorter hole keeps only its measured boundary |
-| Index and sidecar lost | Preserve CAF | Recover clock/frame facts from its bounded capsule |
-| The app is killed while it records | The open CAF keeps every packet written so far | The recovery scan of the next launch takes it into the recording: the chunk's journaled intent and last checkpoint give its place on the clock, the file its length. No other read does this, because the open file of a running recording looks the same. A missing number before it is counted as lost input. The recording is then offered as interrupted, like any other cut one |
-| A numbered file of a track is missing | Not applicable | Open and recover every other file under its own name, count the missing one as lost input and never claim complete coverage |
+| Index and sidecar lost | Preserve the recording file | Recover clock/frame facts from the marks inside it |
+| The app is killed while it records | The file keeps everything up to its last fragment: about the last two seconds can be missing, also when the power goes | The recovery scan of the next launch cuts off a torn end, takes the open chunk into the recording and finishes the file: the chunk's intent inside the file gives its place on the clock, the file its length. No other read does this, because the file of a running recording looks the same. A missing number before it is counted as lost input. The recording is then offered as interrupted, like any other cut one |
+| A numbered chunk of a track is missing | Not applicable | Open and recover every other file under its own name, count the missing one as lost input and never claim complete coverage |
 | User stops | Join capture and close files before waiting for retained live transcript saves | Healthy live mode finalizes without replay. Retained streaming that was deferred or shed an interval tries saved audio once. If recovery fails, keep the protected partial and offer retry |
 | A new recording starts while an earlier meeting is transcribed | Start as soon as the earlier capture is closed and the microphone is handed back; transcription never holds the microphone. Refuse only when the earlier audio cannot be transcribed again (no saved files) | Put the transcription aside with its saved audio and steps, show it as waiting, and continue it without a request after the new meeting is processed. Title and notes edits are written at once, not with the result. A continued transcription that fails keeps its audio until the person deals with that meeting; starting another recording is not an answer to a failure nobody saw. On iPhone and iPad a failed meeting, the one just stopped included, frees the queue at once; the Mac page shows the failure first and frees it when it is left. The queue lives in memory: after a relaunch the meeting offers Retry |
 
-### A finished recording is kept compact
+### Recordings before 0.9.3 are kept compact
 
-Uncompressed sound takes 230 MB an hour on iPhone and iPad, and about 1.8 GB on the Mac, where a
-call has a stereo and a mono track at 48 kHz. A new recording carries
-`retention.compactsAudio`; once its transcript is complete, or a day after its end when it
+They have an uncompressed file for every minute of each source, which `MeetingAudioCompaction` replaces.
+Recordings in one file have nothing to replace. Uncompressed sound takes 230 MB an hour on iPhone and iPad, and about 1.8 GB on the Mac, where a
+call has a stereo and a mono track at 48 kHz. Where a recording carries
+`retention.compactsAudio`, once its transcript is complete, or a day after its end when it
 is not, `MeetingAudioCompaction` keeps each file as AAC at 48 kbit/s per channel, about 23 MB an
 hour, or about 65 MB for a call on the Mac. The Mac also compacts its earlier recordings; on iPhone
 and iPad a recording without the mark stays as it was captured.
-Capture and the first transcription never see compressed sound.
+Their capture and first transcription never saw compressed sound.
 
 - One file at a time: encode beside the capture, read the copy back, compare its length and
   every second of its sound with the capture, sync, rename. Then write the per-chunk record, then the

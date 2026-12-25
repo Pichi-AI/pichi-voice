@@ -2624,19 +2624,16 @@ final class MobileMeetingEndToEndTests: XCTestCase {
             guard CombinedStreamingAudioInventory.onlyAllowed([url.path], retainedRoot: root) else {
                 throw NSError(domain: "RetainedStreamingAudioEscapesTestRoot", code: 1)
             }
-            let file = try FileHandle(forReadingFrom: url)
-            defer { try? file.close() }
-            var hasher = SHA256()
-            while let data = try file.read(upToCount: 65_536), !data.isEmpty { hasher.update(data: data) }
-            let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
-            XCTAssertEqual(digest, chunk.sha256)
-            XCTAssertEqual(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize.map(Int64.init), chunk.byteCount)
-            let audio = try AVAudioFile(forReading: url)
+            let found = chunk.storedSound.measured(at: url)
+            XCTAssertEqual(found.sha256, chunk.sha256)
+            XCTAssertEqual(found.byteCount, chunk.byteCount)
+            let audio = try chunk.storedSound.open(at: url)
             XCTAssertEqual(audio.processingFormat.sampleRate, 16_000)
             XCTAssertEqual(audio.processingFormat.channelCount, 1)
             frames += Int(audio.length)
-            guard digests[chunk.relativeFilePath] == nil else { throw NSError(domain: "RetainedStreamingDuplicateSourcePath", code: 1) }
-            digests[chunk.relativeFilePath] = digest
+            let place = "\(chunk.relativeFilePath) \(chunk.captureAnalysisAsset?.recordingTrack ?? 0) \(chunk.captureAnalysisAsset?.startFrame ?? 0)"
+            guard digests[place] == nil else { throw NSError(domain: "RetainedStreamingDuplicateSourcePath", code: 1) }
+            digests[place] = found.sha256
         }
         return (digests, frames)
     }

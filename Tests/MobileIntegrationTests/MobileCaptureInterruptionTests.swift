@@ -32,7 +32,7 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertEqual(second.discontinuities.map(\.kind), [.clockDiscontinuity])
         for chunk in track.chunks {
             XCTAssertEqual(chunk.finalizationState, .finalized)
-            let audio = try AVAudioFile(forReading: rig.directory.appendingPathComponent(chunk.relativeFilePath))
+            let audio = try chunk.storedSound.open(at: chunk.fileURL(relativeTo: rig.directory))
             XCTAssertEqual(audio.length, 16_000)
         }
         XCTAssertEqual(rig.input.shutdowns, 1)
@@ -279,7 +279,7 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         }
         let track = await rig.writer.stop()
         let chunk = try XCTUnwrap(track.chunks.first)
-        let audio = try AVAudioFile(forReading: rig.directory.appendingPathComponent(chunk.relativeFilePath))
+        let audio = try chunk.storedSound.open(at: chunk.fileURL(relativeTo: rig.directory))
         XCTAssertEqual(audio.length, 16_000)
     }
 
@@ -788,7 +788,7 @@ final class MobileCaptureInterruptionTests: XCTestCase {
 
         func recordedFrames(_ track: MeetingAudioTrack) throws -> AVAudioFramePosition {
             try track.chunks.reduce(0) {
-                $0 + (try AVAudioFile(forReading: directory.appendingPathComponent($1.relativeFilePath)).length)
+                $0 + (try $1.storedSound.open(at: $1.fileURL(relativeTo: directory)).length)
             }
         }
 

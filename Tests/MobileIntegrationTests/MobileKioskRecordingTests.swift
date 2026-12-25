@@ -72,7 +72,7 @@ final class MobileKioskRecordingTests: XCTestCase {
             let url = try XCTUnwrap(MeetingAudioPresentation.firstPlaybackURL(in: reloaded, directory: directory))
             let audio = try AVAudioFile(forReading: url)
             XCTAssertEqual(audio.processingFormat.sampleRate, 16_000)
-            XCTAssertEqual(audio.length, 24_000)
+            XCTAssertEqual(audio.length, 24_000, accuracy: 1_024, "Any player gets the whole recording, in packets of 1024 frames")
             let all = try await reloadedStore.loadAll()
             XCTAssertEqual(all.count, ordinal)
         }

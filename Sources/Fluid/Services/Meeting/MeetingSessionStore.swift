@@ -938,6 +938,13 @@ actor MeetingSessionStore: MeetingSessionStoring {
             ? [.applicationAudio, .microphone]
             : [.microphone]
         let sessionDirectory = self.sessionDirectoryURL(for: session.id)
+        if takesOpenCaptures {
+            MeetingSoundFile.removeLeftovers(in: sessionDirectory)
+            do { try MeetingRecordingStream.recover(sessionDirectory: sessionDirectory) }
+            catch {
+                DebugLogger.shared.warning("An interrupted recording file was left as it is: \(error)", source: "MeetingSessionStore")
+            }
+        }
 
         for kind in expectedKinds {
             let manifestURL = sessionDirectory
@@ -949,7 +956,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             }
             var recoveredTrack: MeetingAudioTrack?
             if header == nil, !session.audioTracks.contains(where: { $0.kind == kind }) {
-                let capsules = (try? MeetingAudioFilePCMChunkSink.readRecoveryCapsules(in: sessionDirectory, trackID: nil, kind: kind)) ?? []
+                let capsules = self.recoveryCapsules(in: sessionDirectory, trackID: nil, kind: kind)
                 let identities = Set(capsules.map(\.trackID))
                 if identities.count == 1, let capsule = capsules.first {
                     recoveredTrack = .init(id: capsule.trackID, kind: kind, sourceIdentifier: "recovered-capture",
@@ -967,7 +974,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             // The per-chunk journal survives a missing or stale index. Capture partials remain
             // owned recovery inputs until independently verified, never deleted as index debris.
             for chunk in (try? ledger.readCaptures(trackID: track.id, kind: kind)) ?? [] { byID[chunk.id] = chunk }
-            for capsule in (try? MeetingAudioFilePCMChunkSink.readRecoveryCapsules(in: sessionDirectory, trackID: track.id, kind: kind)) ?? [] {
+            for capsule in self.recoveryCapsules(in: sessionDirectory, trackID: track.id, kind: kind) {
                 let chunk = capsule.chunk
                 if byID[chunk.id]?.finalizationState != .finalized { byID[chunk.id] = chunk }
                 var eras = track.captureEras ?? []
@@ -976,9 +983,10 @@ actor MeetingSessionStore: MeetingSessionStoring {
             }
             if takesOpenCaptures {
                 var sequences = Set(byID.values.map(\.sequence))
-                for chunk in (try? MeetingAudioFilePCMChunkSink.readOpenCaptures(in: sessionDirectory, kind: kind, except: Set(byID.keys),
-                    usesHostClock: session.timebase.recordingTimePolicy == .hostMonotonicV1)) ?? []
-                    where sequences.insert(chunk.sequence).inserted {
+                let usesHostClock = session.timebase.recordingTimePolicy == .hostMonotonicV1
+                let open = ((try? MeetingRecordingReader.openParts(in: sessionDirectory, kind: kind, except: Set(byID.keys), usesHostClock: usesHostClock)) ?? [])
+                    + ((try? MeetingAudioFilePCMChunkSink.readOpenCaptures(in: sessionDirectory, kind: kind, except: Set(byID.keys), usesHostClock: usesHostClock)) ?? [])
+                for chunk in open where sequences.insert(chunk.sequence).inserted {
                     byID[chunk.id] = chunk
                 }
             }
@@ -986,12 +994,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 var chunk = input
                 if chunk.finalizationState == .writing, chunk.captureAnalysisAsset?.presence == .partial {
                     do {
-                        let recovered = try MeetingAudioFilePCMChunkSink.recoverClosedCapture(chunk, in: sessionDirectory)
-                        chunk.finalizationState = .finalized; chunk.sha256 = recovered.sha256; chunk.byteCount = recovered.byteCount
-                        chunk.captureAnalysisAsset = .init(role: .captureAnalysis, encoding: .linearPCMFloat32CAFV1,
-                            presence: .ready, relativeFilePath: recovered.relativeFilePath, byteCount: recovered.byteCount,
-                            sha256: recovered.sha256, sampleRate: recovered.sampleRate,
-                            channelCount: recovered.channelCount, frameCount: recovered.frameCount)
+                        chunk = try chunk.recovered(in: sessionDirectory, isRecovering: takesOpenCaptures)
                         try? ledger.writeCapture(.init(trackID: track.id, kind: kind, chunk: chunk))
                     } catch let error as MeetingPCMSinkError where error.isPermanentRecoveryRejection {
                         // Metadata that can never be recovered must not leave the chunk writing
@@ -1130,11 +1133,22 @@ actor MeetingSessionStore: MeetingSessionStoring {
         return reconciled
     }
 
+    /// Both ways a capture describes itself: in a file of its own, and in the recording's one file.
+    private func recoveryCapsules(in directory: URL, trackID: MeetingAudioTrackID?, kind: MeetingAudioTrackKind) -> [MeetingAudioRecoveryCapsule] {
+        ((try? MeetingAudioFilePCMChunkSink.readRecoveryCapsules(in: directory, trackID: trackID, kind: kind)) ?? [])
+            + ((try? MeetingRecordingReader.capsules(in: directory, trackID: trackID, kind: kind)) ?? [])
+    }
+
     private func assetMatchesDisk(_ asset: MeetingAudioAsset, sessionDirectory: URL) -> Bool {
         guard let url = self.confinedRegularAssetURL(
             relativePath: asset.relativeFilePath,
             sessionDirectory: sessionDirectory
-        ), let attributes = try? self.fileSystem.manager.attributesOfItem(atPath: url.path),
+        ) else { return false }
+        if let place = asset.recordingPlace {
+            let found = try? MeetingRecordingLibrary.extent(of: url, track: place.track, frames: place.frames)
+            return found?.byteCount == asset.byteCount && found?.sha256 == asset.sha256
+        }
+        guard let attributes = try? self.fileSystem.manager.attributesOfItem(atPath: url.path),
         let size = (attributes[.size] as? NSNumber)?.int64Value,
         size == asset.byteCount,
         size > 0,

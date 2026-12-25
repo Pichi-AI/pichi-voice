@@ -403,12 +403,12 @@ final class MeetingMicrophoneCaptureTests: XCTestCase {
 
         let chunk = try XCTUnwrap(track.chunks.first)
         XCTAssertEqual(track.format, MeetingAudioFormat(codec: "lpcm-f32", sampleRate: 48_000, channelCount: 1, bitRate: nil))
-        XCTAssertTrue(chunk.relativeFilePath.hasSuffix(".caf"))
+        XCTAssertEqual(chunk.relativeFilePath, "tracks/recording.mp4")
         XCTAssertFalse(chunk.relativeFilePath.hasSuffix(".m4a"))
         XCTAssertEqual(chunk.finalizationState, .finalized)
         XCTAssertEqual(chunk.audioSchemaVersion, 2)
         let asset = try XCTUnwrap(chunk.captureAnalysisAsset)
-        XCTAssertEqual(asset.encoding, .linearPCMFloat32CAFV1)
+        XCTAssertEqual(asset.encoding, .aacLCRecordingV1)
         XCTAssertEqual(asset.presence, .ready)
         XCTAssertEqual(asset.frameCount, 480)
         XCTAssertNil(chunk.playbackArchiveAsset)
@@ -1256,7 +1256,7 @@ extension MeetingMicrophoneCaptureTests {
         }
         XCTAssertEqual(finalizedFormats.count, 2)
         XCTAssertEqual(finalizedFormats[0].channelCount, 1)
-        XCTAssertEqual(finalizedFormats[1].channelCount, 2)
+        XCTAssertEqual(finalizedFormats[1].channelCount, 1, "The recording's one file keeps the format its source began with")
     }
 
     // MARK: - Transactional updateTrackMetadata

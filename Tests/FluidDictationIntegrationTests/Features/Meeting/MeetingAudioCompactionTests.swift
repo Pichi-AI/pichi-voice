@@ -584,8 +584,9 @@ final class MeetingAudioCompactionTests: XCTestCase {
     /// One closed file for every tone.
     fileprivate static func write(_ track: MeetingAudioTrack, into directory: URL, tones: [Double] = MeetingAudioCompactionTests.tones) async throws
         -> MeetingAudioTrack {
-        let writer = try MeetingAudioChunkWriter(track: track, sessionDirectory: directory, chunkDuration: 60,
-                                                 eventHandler: { _ in })
+        let writer = try MeetingAudioChunkWriter.withAFileForEachChunk(in: directory) {
+            try MeetingAudioChunkWriter(track: track, sessionDirectory: directory, chunkDuration: 60, eventHandler: { _ in })
+        }
         for (file, tone) in tones.enumerated() {
             for packet in 0..<(self.fileSeconds * 10) {
                 let start = (file * self.fileSeconds * 10 + packet) * 1_600
@@ -771,4 +772,17 @@ private final class Processing: MeetingProcessingControlling {
 private final class Arbiter: MeetingAudioActivityArbitrating {
     func acquireMeetingCapture() async throws -> MeetingAudioActivityLease { MeetingAudioActivityLease(id: UUID()) }
     func release(_ lease: MeetingAudioActivityLease) async {}
+}
+
+extension MeetingAudioChunkWriter {
+    /// Records as versions before 0.9.3 did, a file for every chunk. The recorder still does this by itself where
+    /// something else has the name of the recording's one file.
+    static func withAFileForEachChunk(in directory: URL, _ make: () throws -> MeetingAudioChunkWriter) throws -> MeetingAudioChunkWriter {
+        let taken = MeetingRecordingStream.url(in: directory)
+        try FileManager.default.createDirectory(at: taken.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: NSNumber(value: Int16(0o700))])
+        try Data("not a recording".utf8).write(to: taken)
+        defer { try? FileManager.default.removeItem(at: taken) }
+        return try make()
+    }
 }

@@ -39,7 +39,7 @@ final class MeetingChunkNumberHoleTests: XCTestCase {
 
         for track in stopped {
             XCTAssertEqual(track.chunks.map(\.sequence), [0, 1], track.kind.rawValue)
-            XCTAssertEqual(track.chunks.map(\.relativeFilePath), [0, 1].map { "tracks/\(track.kind.rawValue)/00000\($0).caf" })
+            XCTAssertEqual(track.chunks.map(\.relativeFilePath), ["tracks/recording.mp4", "tracks/recording.mp4"])
             XCTAssertEqual(track.health.droppedSampleCount, 1, "The refused packet is lost input: \(track.kind.rawValue)")
         }
         try await self.assertSavedAndLoaded(recording, stopped, framesPerTrack: 2 * self.frames)
@@ -66,7 +66,7 @@ final class MeetingChunkNumberHoleTests: XCTestCase {
         let writer = try recording.writer(.microphone)
         try await self.feed(writer, at: 0)
         try await self.feed(writer, at: 2, value: .nan)
-        try await self.feed(writer, at: 2.01)
+        for index in 201..<401 { try await self.feed(writer, at: Double(index) / 100) }
         _ = await writer.beginSplice()
         let killed = try await self.copyOfTheDisk(writer)
         _ = await writer.stop()
@@ -75,15 +75,17 @@ final class MeetingChunkNumberHoleTests: XCTestCase {
 
         let track = try XCTUnwrap(recovered.first?.audioTracks.first)
         XCTAssertEqual(track.chunks.map(\.sequence), [0, 1])
-        XCTAssertEqual(try self.savedFrames(track, in: killed, recording.session.id), 2 * self.frames)
+        let saved = try self.savedFrames(track, in: killed, recording.session.id)
+        XCTAssertGreaterThan(saved, 90 * self.frames, "A killed app loses little more than the last second")
+        XCTAssertLessThanOrEqual(saved, 201 * self.frames)
         XCTAssertEqual(track.health.droppedSampleCount, 1)
     }
 
     /// What an earlier build left after Stop: files 0 and 2, and no file 1.
     func testAnOlderRecordingWithAMissingNumberOpensWithAllItsSound() async throws {
         let recording = try await self.start(.systemAudio)
-        let microphone = try recording.writer(.microphone)
-        let computer = try recording.writer(.applicationAudio)
+        let microphone = try recording.writer(.microphone, fileForEachChunk: true)
+        let computer = try recording.writer(.applicationAudio, fileForEachChunk: true)
         for time in [0.0, 2, 4] { try await self.feed(microphone, at: time) }
         for time in [0.0, 2] { try await self.feed(computer, at: time) }
         _ = await computer.stop()
@@ -113,7 +115,7 @@ final class MeetingChunkNumberHoleTests: XCTestCase {
     /// The same left over by a kill: no manifest lists the closed files, only their own records do.
     func testAnOlderKilledRecordingWithAMissingNumberIsRecovered() async throws {
         let recording = try await self.start(.inRoom)
-        let writer = try recording.writer(.microphone)
+        let writer = try recording.writer(.microphone, fileForEachChunk: true)
         for time in [0.0, 2, 4] { try await self.feed(writer, at: time) }
         _ = await writer.beginSplice()
         let killed = try await self.copyOfTheDisk(writer)
@@ -133,7 +135,7 @@ final class MeetingChunkNumberHoleTests: XCTestCase {
     /// A file that is already on disk under the next name is left alone, and the recording goes on in the one after it.
     func testAnOccupiedFileNameDoesNotStopTheRecording() async throws {
         let recording = try await self.start(.inRoom)
-        let writer = try recording.writer(.microphone)
+        let writer = try recording.writer(.microphone, fileForEachChunk: true)
         let foreign = recording.directory.appendingPathComponent("tracks/microphone/000001.caf")
         try Data("not ours".utf8).write(to: foreign)
         try await self.feed(writer, at: 0)
@@ -177,14 +179,17 @@ final class MeetingChunkNumberHoleTests: XCTestCase {
         let session: MeetingSession
         let directory: URL
 
-        func writer(_ kind: MeetingAudioTrackKind, maskSavedVoices: Bool = false) throws -> MeetingAudioChunkWriter {
-            try MeetingAudioChunkWriter(
-                track: XCTUnwrap(self.session.audioTracks.first { $0.kind == kind }),
-                sessionDirectory: self.directory,
-                chunkDuration: 60,
-                eventHandler: { _ in },
-                maskSavedVoices: maskSavedVoices
-            )
+        func writer(_ kind: MeetingAudioTrackKind, maskSavedVoices: Bool = false, fileForEachChunk: Bool = false) throws -> MeetingAudioChunkWriter {
+            func make() throws -> MeetingAudioChunkWriter {
+                try MeetingAudioChunkWriter(
+                    track: XCTUnwrap(self.session.audioTracks.first { $0.kind == kind }),
+                    sessionDirectory: self.directory,
+                    chunkDuration: 60,
+                    eventHandler: { _ in },
+                    maskSavedVoices: maskSavedVoices
+                )
+            }
+            return try fileForEachChunk ? .withAFileForEachChunk(in: self.directory, make) : make()
         }
     }
 
@@ -278,7 +283,7 @@ final class MeetingChunkNumberHoleTests: XCTestCase {
         let directory = root.appendingPathComponent(id.uuidString)
         return try track.chunks.reduce(0) { total, chunk in
             XCTAssertEqual(chunk.finalizationState, .finalized)
-            return try total + Int(AVAudioFile(forReading: chunk.fileURL(relativeTo: directory)).length)
+            return try total + Int(chunk.storedSound.open(at: chunk.fileURL(relativeTo: directory)).length)
         }
     }
 

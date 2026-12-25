@@ -154,7 +154,7 @@ private final nonisolated class MeetingPCMConversionRun {
     var spanFrameCounts: [Int] = []
     var nativeSampleRate: Double { self.spans[0].observed.decoded.sampleRate }
     private var index = 0
-    private var source: (file: AVAudioFile, url: URL)?
+    private var source: (file: any MeetingSoundReading, url: URL)?
     private var spanEnd: AVAudioFramePosition?
 
     init(spans: [MeetingAnalysisSpan], directory: URL) { self.spans = spans; self.directory = directory }
@@ -164,10 +164,12 @@ private final nonisolated class MeetingPCMConversionRun {
         guard attributes[.type] as? FileAttributeType == .typeRegular else {
             throw MeetingEpochMaterializationError.fileMissing(spanID: span.id)
         }
-        guard (attributes[.size] as? NSNumber)?.int64Value == span.storedFile.byteCount else {
+        let found = span.storedFile.measured(at: url)
+        guard found.byteCount == span.storedFile.byteCount else {
+            try Task.checkCancellation()
             throw MeetingEpochMaterializationError.byteCountChanged(spanID: span.id)
         }
-        guard MeetingChunkPathConfinement.sha256Hex(contentsOf: url) == span.storedFile.sha256.lowercased() else {
+        guard found.sha256 == span.storedFile.sha256.lowercased() else {
             try Task.checkCancellation()
             throw MeetingEpochMaterializationError.hashChanged(spanID: span.id)
         }
@@ -178,7 +180,7 @@ private final nonisolated class MeetingPCMConversionRun {
             try Task.checkCancellation()
             let span = self.spans[self.index]
             if self.source == nil {
-                if let encoding = span.chunk.analysisEncoding, encoding != .linearPCMFloat32CAFV1 {
+                if let encoding = span.chunk.analysisEncoding, !encoding.isCapture {
                     throw MeetingEpochMaterializationError.unreadable(spanID: span.id)
                 }
                 let url: URL
@@ -186,7 +188,7 @@ private final nonisolated class MeetingPCMConversionRun {
                                                                         relativePath: span.storedFile.path) }
                 catch { throw MeetingEpochMaterializationError.pathRejected(spanID: span.id) }
                 try self.verify(span, url: url)
-                let file = try AVAudioFile(forReading: url)
+                let file = try span.storedFile.open(at: url)
                 let observed = span.observed.decoded
                 guard file.processingFormat.sampleRate == observed.sampleRate,
                       Int(file.processingFormat.channelCount) == observed.channelCount,
