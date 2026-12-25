@@ -60927,53 +60927,53 @@
         }
       }
     },
-    "Your name in Zoom": {
+    "Your name in calls": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your name in Zoom"
+            "value": "Your name in calls"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ваше имя в Zoom"
+            "value": "Ваше имя в звонках"
           }
         }
       }
     },
-    "Name in Zoom": {
+    "Name in the call": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Name in Zoom"
+            "value": "Name in the call"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Имя в Zoom"
+            "value": "Имя в звонке"
           }
         }
       }
     },
-    "The name other people see for you in Zoom. In a call of two, it tells the app which name belongs to the other person. The app can also add it by itself. It stays on this device.": {
+    "The name other people see for you in Zoom, Google Meet and Telemost. The app uses it to tell you apart from the people you talk to. The app can add your Zoom name by itself. The name stays on this device.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The name other people see for you in Zoom. In a call of two, it tells the app which name belongs to the other person. The app can also add it by itself. It stays on this device."
+            "value": "The name other people see for you in Zoom, Google Meet and Telemost. The app uses it to tell you apart from the people you talk to. The app can add your Zoom name by itself. The name stays on this device."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Имя, под которым вас видят в Zoom. В звонке на двоих по нему приложение понимает, какое имя принадлежит собеседнику. Приложение может добавить его и само. Имя хранится только на этом устройстве."
+            "value": "Имя, под которым вас видят другие в Zoom, Google Meet и Телемосте. По нему приложение отличает вас от собеседников. Имя из Zoom приложение может добавить само. Имя хранится только на этом устройстве."
           }
         }
       }
