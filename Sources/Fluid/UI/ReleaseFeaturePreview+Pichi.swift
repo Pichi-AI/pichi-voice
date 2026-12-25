@@ -19,6 +19,7 @@ struct PichiReleaseFeaturePreview: View {
         case .savedCorrection: self.savedCorrection
         case .agentAccess: self.agentAccess
         case .newLook: self.newLook
+        case .compactRecordings: self.compactRecordings
         default: EmptyView()
         }
     }
@@ -214,6 +215,21 @@ struct PichiReleaseFeaturePreview: View {
                     Text(self.text(kind)).font(.fluidSystem(size: 10))
                     Spacer(minLength: 0)
                     self.toggle(isOn: kind == "Meetings")
+                }
+            }
+        }
+    }
+
+    /// The same hour of a call before and after.
+    private var compactRecordings: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(self.text("Team sync"), systemImage: "waveform").font(.fluidSystem(size: 11, weight: .medium)).lineLimit(1)
+            ForEach([(bytes: Int64(1_800_000_000), width: 190.0, isNow: false), (bytes: 65_000_000, width: 12.0, isNow: true)], id: \.bytes) { size in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(size.bytes, format: .byteCount(style: .file)).font(.fluidSystem(size: 10, weight: .medium)).monospacedDigit()
+                        .foregroundStyle(size.isNow ? self.theme.look.text : self.theme.look.secondaryText)
+                    Capsule().fill(size.isNow ? AnyShapeStyle(self.theme.palette.accent) : AnyShapeStyle(self.theme.look.quietFill))
+                        .frame(width: size.width, height: 9)
                 }
             }
         }
