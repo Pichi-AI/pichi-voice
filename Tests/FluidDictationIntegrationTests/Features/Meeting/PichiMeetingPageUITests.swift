@@ -673,7 +673,13 @@ final class PichiMeetingPageUITests: XCTestCase {
         host.click(NSPoint(x: line.minX + 14, y: line.maxY + 20))
         let presented = await host.openedWindow()
         let sheet = try XCTUnwrap(presented, "A click on the name opens the speakers\n\(host.dump())")
-        let name = try XCTUnwrap(PichiMeetingUIHost.allDescendants(NSTextField.self, in: sheet.contentView).first { $0.isEditable && $0.stringValue == "Grace" })
+        // The window opens before its fields are there.
+        func nameField() -> NSTextField? {
+            sheet.contentView?.layoutSubtreeIfNeeded()
+            return PichiMeetingUIHost.allDescendants(NSTextField.self, in: sheet.contentView).first { $0.isEditable && $0.stringValue == "Grace" }
+        }
+        await host.settle(timeout: 2) { nameField() != nil }
+        let name = try XCTUnwrap(nameField(), "The speakers have fields for their names")
         try host.type("Grace Hopper", into: name)
         await host.settle(timeout: 0.2)
         XCTAssertTrue(host.keyEquivalent("\r", keyCode: 36, modifiers: [], in: sheet))

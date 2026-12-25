@@ -101,7 +101,10 @@ final class MobileTranscriptFollowing {
     }
 
     private static func reveal(_ place: CGRect, on page: UIScrollView) {
-        guard !self.isInSight(place, on: page), !page.isTracking else { return }
+        guard !page.isTracking else { return }
+        // A movement still under way leads to an earlier place, and away from this one even if it is in sight now.
+        if !page.isDecelerating { page.setContentOffset(page.contentOffset, animated: false) }
+        guard !self.isInSight(place, on: page) else { return }
         let inset = page.adjustedContentInset, sight = self.sight(of: page)
         // Near the top, so what follows can be read for a while before the page moves again.
         let top = place.minY - sight.height / 5 - inset.top

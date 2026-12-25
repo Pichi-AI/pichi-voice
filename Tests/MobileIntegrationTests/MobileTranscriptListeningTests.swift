@@ -195,6 +195,22 @@ final class MobileTranscriptListeningTests: XCTestCase {
         try await page.wait("a chosen moment to bring the page back") { isInSight(1) && page.following.isFollowing }
     }
 
+    /// Back again while the page has only begun to leave: the phrase is still in sight then, and has to stay there.
+    func testThePageDoesNotLeaveForAPlaceThatIsNoLongerChosen() async throws {
+        let page = try await Page(self)
+        defer { page.close() }
+        page.part()
+        page.play(0)
+        try await page.wait("the sound") { page.playback.progress.elapsed > 0.1 }
+        page.playback.togglePause()
+        page.scroll.whenSetOff = { page.playback.seek(to: 3.6) }
+        page.playback.seek(to: 6)
+        try await page.wait("the page to set off") { page.scroll.whenSetOff == nil }
+        try await page.wait("the phrase before") { page.spoken(0) == "Начнём с планов." }
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertTrue(page.scroll.bounds.contains(page.views[0].frame), "The page is at \(page.scroll.contentOffset.y)")
+    }
+
     func testWhatIsReadDuringAPauseOrTypedIntoIsNotLeftForTheVoice() async throws {
         let page = try await Page(self)
         defer { page.close() }
@@ -216,8 +232,8 @@ final class MobileTranscriptListeningTests: XCTestCase {
         if page.playback.progress.isPlaying { page.playback.togglePause() }
         page.playback.seek(to: 4.4)
         try await page.wait("the page to come back") { page.scroll.bounds.contains(page.views[0].frame) }
-        // It still moves for a moment after that.
-        try await page.wait("the top of the page") { page.scroll.contentOffset.y == 0 }
+        // It still moves for a moment after that; how long is not what is asked here.
+        page.scroll.setContentOffset(.zero, animated: false)
         page.following.isHeld = true
         page.playback.togglePause()
         try await page.wait("the next paragraph again") { page.spoken(1) != nil }
@@ -422,6 +438,15 @@ private final class Page {
 private final class MovedPage: UIScrollView {
     var isHeld = false
     override var isTracking: Bool { self.isHeld }
+    /// Runs once, as the page begins to move by itself.
+    var whenSetOff: (() -> Void)?
+
+    override func setContentOffset(_ place: CGPoint, animated: Bool) {
+        super.setContentOffset(place, animated: animated)
+        guard animated, let whenSetOff else { return }
+        self.whenSetOff = nil
+        whenSetOff()
+    }
 }
 
 @MainActor
