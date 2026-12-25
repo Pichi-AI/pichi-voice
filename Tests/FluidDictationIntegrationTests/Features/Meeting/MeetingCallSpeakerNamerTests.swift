@@ -326,7 +326,7 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
     func testUserWhoSpokeMostlyBeforeTheThirdJoinedIsRecognized() {
         let cases: [(String, Int64, Int64, [(String, Double, Double)])] = [
             ("a minute and a half under their tile", 600, 90, [("Имя А", 640, 730)]),
-            ("neither part is enough alone", 60, 39, [("Имя А", 640, 679)]),
+            ("neither part is enough alone", 30, 60, [("Имя А", 640, 670)]),
             ("a second under their tile", 600, 1, [("Имя А", 640, 641)]),
             ("a moment under another tile", 600, 2, [("Имя Б", 640.2, 640.8)]),
         ]
@@ -359,6 +359,15 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
     func testVoiceUnderAnotherTileAfterTheThirdJoinedIsNotTheUser() {
         for turns in [[("Имя Б", 640.0, 650.0)], [("Имя А", 640.0, 645.0), ("Имя В", 645.0, 650.0)]] {
             var session = self.session([(self.owner, 0, 600), (self.first, 600, 640), (self.owner, 640, 650)])
+            session.speakers[0].isLocalUser = false
+            _ = self.apply(to: &session, self.pairJoinedByAThird(at: 640, turns))
+            XCTAssertFalse(session.speakers.contains(where: \.isLocalUser), "\(turns.count)")
+        }
+    }
+
+    func testVoiceMostlyHeardWithoutAPairOrATileIsNotTheUser() {
+        for turns in [[], [("Имя А", 0.0, 20.0)]] {
+            var session = self.session([(self.owner, 0, 20), (self.owner, 640, 700)])
             session.speakers[0].isLocalUser = false
             _ = self.apply(to: &session, self.pairJoinedByAThird(at: 640, turns))
             XCTAssertFalse(session.speakers.contains(where: \.isLocalUser), "\(turns.count)")
