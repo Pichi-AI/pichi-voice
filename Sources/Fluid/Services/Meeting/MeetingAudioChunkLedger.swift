@@ -120,6 +120,25 @@ final nonisolated class MeetingAudioChunkLedgerStore: @unchecked Sendable {
         try self.writeImmutable(self.encode(intent), to: url, conflict: .conflictingIntent)
     }
 
+    /// The start of every chunk of the recording, of all its tracks, that is not `known` from another record.
+    func readIntents(except known: Set<MeetingAudioChunkID> = []) throws -> [MeetingAudioChunkLedgerIntent] {
+        let directory = self.sessionDirectory.appendingPathComponent(self.ledgerDirectoryName)
+        guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+        var info = stat()
+        guard lstat(directory.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else { throw MeetingAudioChunkLedgerError.pathRejected }
+        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        guard names.count <= 100_000 else { throw MeetingAudioChunkLedgerError.pathRejected }
+        return names.compactMap { name in
+            guard name.hasSuffix(".intent.json"), let id = UUID(uuidString: String(name.dropLast(".intent.json".count))),
+                  !known.contains(id) else { return nil }
+            let url = directory.appendingPathComponent(name)
+            var file = stat()
+            guard lstat(url.path, &file) == 0, (file.st_mode & S_IFMT) == S_IFREG, file.st_size <= 1024 * 1024,
+                  let intent = try? self.read(MeetingAudioChunkLedgerIntent.self, at: url), intent.chunkID == id else { return nil }
+            return intent
+        }
+    }
+
     func writeCheckpoint(_ checkpoint: MeetingAudioChunkLedgerCheckpoint, for chunkID: MeetingAudioChunkID) throws {
         guard checkpoint.chunkID == chunkID else { throw MeetingAudioChunkLedgerError.invalidChunkID }
         guard try self.readIntent(for: chunkID) != nil else {

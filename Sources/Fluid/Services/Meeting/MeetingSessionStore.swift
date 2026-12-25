@@ -31,6 +31,14 @@ nonisolated protocol MeetingSessionStoring: Sendable {
     /// transcript untouched. Idempotent — missing paths are not an error.
     func deleteAudioFiles(for id: MeetingSessionID) async throws
     func deleteAudioFiles(for id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws
+    /// Adds an address found after the recording and changes nothing else, not even `updatedAt`.
+    /// Returns the saved recording, or nil when it takes no address.
+    func addLocationAddress(_ address: String, language: PichiInterfaceLanguage, to id: MeetingSessionID,
+                            expectedOwnership: MeetingProfileOwnership?) async throws -> MeetingSession?
+    /// Names the compact copies that take the place of captured files and changes nothing else, not even
+    /// `updatedAt`. Returns the saved recording, or nil when it has no sound to keep any more.
+    func keepCompactAudio(_ copies: [MeetingAudioChunkID: MeetingAudioAsset], for id: MeetingSessionID,
+                          expectedOwnership: MeetingProfileOwnership?) async throws -> MeetingSession?
 }
 
 /// Test/custom stores retain their existing behavior unless they provide the lighter reads.
@@ -51,6 +59,23 @@ nonisolated extension MeetingSessionStoring {
 
     func loadTranscript(id: MeetingSessionID) async throws -> MeetingSession? {
         try await self.load(id: id)
+    }
+
+    func addLocationAddress(_ address: String, language: PichiInterfaceLanguage, to id: MeetingSessionID,
+                            expectedOwnership: MeetingProfileOwnership?) async throws -> MeetingSession? {
+        guard var session = try await self.loadTranscript(id: id),
+              expectedOwnership.map({ $0.matchesPersistedOwner(session.profileOwnership) }) ?? true,
+              session.location?.addLaterAddress(address, for: language) == true else { return nil }
+        try await self.save(session)
+        return session
+    }
+
+    func keepCompactAudio(_ copies: [MeetingAudioChunkID: MeetingAudioAsset], for id: MeetingSessionID,
+                          expectedOwnership: MeetingProfileOwnership?) async throws -> MeetingSession? {
+        guard var session = try await self.loadTranscript(id: id), session.retention.audioDeletedAt == nil,
+              expectedOwnership.map({ $0.matchesPersistedOwner(session.profileOwnership) }) ?? true else { return nil }
+        if session.keepCompactAudio(copies) { try await self.save(session) }
+        return session
     }
 
     func loadExistingSource(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws -> (session: MeetingSession, directory: URL)? {
@@ -294,11 +319,15 @@ actor MeetingSessionStore: MeetingSessionStoring {
     }
 
     func load(id: MeetingSessionID) throws -> MeetingSession? {
+        try self.load(id: id, takesOpenCaptures: false)
+    }
+
+    private func load(id: MeetingSessionID, takesOpenCaptures: Bool) throws -> MeetingSession? {
         guard !self.tombstonedIDs.contains(id) else { return nil }
         let url = self.sessionManifestURL(for: id)
         guard self.fileSystem.manager.fileExists(atPath: url.path) else { return nil }
         let session = try self.decodeSession(at: url)
-        let reconciled = try self.reconcileTrackManifests(in: session)
+        let reconciled = try self.reconcileTrackManifests(in: session, takesOpenCaptures: takesOpenCaptures)
         let timeline = self.migrateCanonicalTranscriptTimelineIfNeeded(reconciled)
         if timeline != session {
             try self.writeSession(timeline)
@@ -329,6 +358,24 @@ actor MeetingSessionStore: MeetingSessionStoring {
     /// keep using load(id:), which still reconciles and validates the requested recording.
     func loadTranscript(id: MeetingSessionID) async throws -> MeetingSession? {
         try self.readTranscript(id: id)
+    }
+
+    /// Reads and writes without a suspension, so no other save comes between them.
+    func addLocationAddress(_ address: String, language: PichiInterfaceLanguage, to id: MeetingSessionID,
+                            expectedOwnership: MeetingProfileOwnership?) throws -> MeetingSession? {
+        guard var session = try self.readTranscript(id: id),
+              expectedOwnership.map({ $0.matchesPersistedOwner(session.profileOwnership) }) ?? true,
+              session.location?.addLaterAddress(address, for: language) == true else { return nil }
+        try self.save(session)
+        return session
+    }
+
+    func keepCompactAudio(_ copies: [MeetingAudioChunkID: MeetingAudioAsset], for id: MeetingSessionID,
+                          expectedOwnership: MeetingProfileOwnership?) throws -> MeetingSession? {
+        guard var session = try self.readTranscript(id: id), session.retention.audioDeletedAt == nil,
+              expectedOwnership.map({ $0.matchesPersistedOwner(session.profileOwnership) }) ?? true else { return nil }
+        if session.keepCompactAudio(copies) { try self.save(session) }
+        return session
     }
 
     private func readTranscript(id: MeetingSessionID) throws -> MeetingSession? {
@@ -376,10 +423,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
     }
 
     private func loadCatalog(reconcileAudio: Bool) throws -> [MeetingSession] {
-        try self.prepareRootDirectory()
-        let indexedIDs = (try? self.readIndex().sessionIDs) ?? []
-        let discoveredIDs = try self.discoverSessionIDs()
-        let allIDs = Array(Set(indexedIDs).union(discoveredIDs))
+        let allIDs = try self.catalogIDs()
 
         var sessions: [MeetingSession] = []
         var hadReadFailure = false
@@ -404,40 +448,115 @@ actor MeetingSessionStore: MeetingSessionStoring {
         return sessions.sorted { $0.startedAt > $1.startedAt }
     }
 
+    private func catalogIDs() throws -> [MeetingSessionID] {
+        try self.prepareRootDirectory()
+        let indexedIDs = (try? self.readIndex().sessionIDs) ?? []
+        let discoveredIDs = try self.discoverSessionIDs()
+        return Array(Set(indexedIDs).union(discoveredIDs))
+    }
+
     func loadRecoverable() throws -> [MeetingSession] {
-        // Completed history must not make startup hash the whole audio library. Only the
-        // recordings that may actually be resumed need full audio reconciliation here.
+        // Completed history must not make startup hash the whole audio library, or even parse its
+        // transcripts. Only the recordings that may actually be resumed are loaded and reconciled.
         var recovered: [MeetingSession] = []
-        for candidate in try self.loadCatalog(reconcileAudio: false) where Self.needsRecoveryInspection(candidate) {
+        for id in try self.recoveryCandidateIDs() {
             do {
-                if let session = try self.load(id: candidate.id), Self.isRecoverable(session) {
+                // Recovery runs before anything records, so a file still open belongs to a process that was killed.
+                if let session = try self.load(id: id, takesOpenCaptures: true), Self.isRecoverable(session) {
                     recovered.append(session)
                 }
             } catch {
                 DebugLogger.shared.warning(
-                    "Could not inspect interrupted meeting \(candidate.id): \(error.localizedDescription)",
+                    "Could not inspect interrupted meeting \(id): \(error.localizedDescription)",
                     source: "MeetingSessionStore"
                 )
             }
         }
-        return recovered
+        return recovered.sorted { $0.startedAt > $1.startedAt }
     }
 
-    private static func needsRecoveryInspection(_ session: MeetingSession) -> Bool {
-        guard session.recoveryResolvedAt == nil, session.retention.audioDeletedAt == nil else { return false }
-        switch session.state {
+    /// The same files, key and ownership checks as a full read, decoding only what decides recovery.
+    private func recoveryCandidateIDs() throws -> [MeetingSessionID] {
+        var candidates: [MeetingSessionID] = []
+        var hadRecord = false
+        var hadReadFailure = false
+        for id in try self.catalogIDs() {
+            do {
+                guard let fields = try self.readRecoveryFields(id: id) else { continue }
+                hadRecord = true
+                if Self.needsRecoveryInspection(fields) { candidates.append(id) }
+            } catch {
+                hadReadFailure = true
+                DebugLogger.shared.error(
+                    "Failed to load meeting session \(id): \(error.localizedDescription)",
+                    source: "MeetingSessionStore"
+                )
+            }
+        }
+        guard hadRecord || !hadReadFailure else { throw MeetingSessionStoreError.historyUnavailable }
+        return candidates
+    }
+
+    private func readRecoveryFields(id: MeetingSessionID) throws -> RecoveryFields? {
+        guard !self.tombstonedIDs.contains(id) else { return nil }
+        let url = self.sessionManifestURL(for: id)
+        guard self.fileSystem.manager.fileExists(atPath: url.path) else { return nil }
+        if !self.requiresEncryption(for: id), let parsed = self.parsedSessions[id], parsed.file == FileSignature(of: url) {
+            return RecoveryFields(parsed.session)
+        }
+        let manifest = try self.manifestData(at: url, id: id)
+        let fields = try self.decoder.decode(RecoveryFields.self, from: manifest.data)
+        guard fields.schemaVersion > 0, fields.schemaVersion <= MeetingSession.currentSchemaVersion else {
+            throw MeetingModelValidationError.unsupportedSchema(fields.schemaVersion)
+        }
+        try self.checkRecord(fields, at: id, isEnvelope: manifest.isEnvelope)
+        return fields
+    }
+
+    /// What a record says about itself that recovery and the ownership checks look at.
+    private nonisolated struct RecoveryFields: Decodable {
+        nonisolated struct Failure: Decodable { var recoverable: Bool }
+
+        var schemaVersion: Int
+        var id: MeetingSessionID
+        var profileOwnership: MeetingProfileOwnership?
+        var audioStorageMode: MeetingAudioStorageMode?
+        var requiresEncryptedPersistence: Bool?
+        var state: MeetingSessionState
+        var endedAt: Date?
+        var recoveryResolvedAt: Date?
+        var retention: MeetingRetentionState
+        var failures: [Failure]
+
+        init(_ session: MeetingSession) {
+            self.schemaVersion = session.schemaVersion
+            self.id = session.id
+            self.profileOwnership = session.profileOwnership
+            self.audioStorageMode = session.audioStorageMode
+            self.requiresEncryptedPersistence = session.requiresEncryptedPersistence
+            self.state = session.state
+            self.endedAt = session.endedAt
+            self.recoveryResolvedAt = session.recoveryResolvedAt
+            self.retention = session.retention
+            self.failures = session.failures.map { Failure(recoverable: $0.recoverable) }
+        }
+    }
+
+    private static func needsRecoveryInspection(_ record: RecoveryFields) -> Bool {
+        guard record.recoveryResolvedAt == nil, record.retention.audioDeletedAt == nil else { return false }
+        switch record.state {
         case .preparing, .recording, .recordingDegraded, .stopping, .processing, .interrupted:
             return true
         case .failed:
             // A track manifest can contain finalized audio missing from session.json after a crash.
-            return session.failures.last?.recoverable == true && session.endedAt != nil
+            return record.failures.last?.recoverable == true && record.endedAt != nil
         case .completed:
             return false
         }
     }
 
     private static func isRecoverable(_ session: MeetingSession) -> Bool {
-        guard self.needsRecoveryInspection(session) else { return false }
+        guard self.needsRecoveryInspection(RecoveryFields(session)) else { return false }
         guard session.state == .failed else { return true }
         return session.audioTracks.contains { track in
             track.chunks.contains { $0.finalizationState == .finalized && $0.byteCount > 0 }
@@ -558,6 +677,17 @@ actor MeetingSessionStore: MeetingSessionStoring {
         #if DEBUG
         self.parsedFilesForTesting.append(id.uuidString)
         #endif
+        let (data, isEnvelope) = try self.manifestData(at: url, id: id)
+        let session = try self.decoder.decode(MeetingSession.self, from: data)
+        try session.validateForPersistence()
+        try self.checkRecord(RecoveryFields(session), at: id, isEnvelope: isEnvelope)
+        if !isEnvelope, let signature { self.parsedSessions[id] = (signature, session) }
+        return session
+    }
+
+    /// The bytes of one record, opened with the profile key when it is encrypted.
+    private func manifestData(at url: URL, id: MeetingSessionID) throws -> (data: Data, isEnvelope: Bool) {
+        let knownEncrypted = self.requiresEncryption(for: id)
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         let prefix = try file.read(upToCount: MeetingRecordingCipher.envelopePrefixBytes) ?? Data()
@@ -579,22 +709,21 @@ actor MeetingSessionStore: MeetingSessionStoring {
         } else {
             data = try Data(contentsOf: url, options: .mappedIfSafe)
         }
-        let session = try self.decoder.decode(MeetingSession.self, from: data)
-        try session.validateForPersistence()
-        guard session.id == id else { throw MeetingRecordingCipher.Failure.invalidConfiguration }
+        return (data, isEnvelope)
+    }
+
+    private func checkRecord(_ record: RecoveryFields, at id: MeetingSessionID, isEnvelope: Bool) throws {
+        guard record.id == id else { throw MeetingRecordingCipher.Failure.invalidConfiguration }
         if isEnvelope {
-            guard session.requiresEncryptedPersistence == true,
-                  session.audioStorageMode == .memoryOnly,
-                  session.profileOwnership?.profileID == self.encryptionCipher?.profileID else {
+            guard record.requiresEncryptedPersistence == true,
+                  record.audioStorageMode == .memoryOnly,
+                  record.profileOwnership?.profileID == self.encryptionCipher?.profileID else {
                 throw MeetingRecordingCipher.Failure.invalidConfiguration
             }
             self.encryptedSessionIDs.insert(id)
-        } else if session.requiresEncryptedPersistence == true {
+        } else if record.requiresEncryptedPersistence == true {
             throw MeetingRecordingCipher.Failure.invalidEnvelope
-        } else if let signature {
-            self.parsedSessions[id] = (signature, session)
         }
-        return session
     }
 
     /// Canonical sessions published before the explicit timeline-domain marker stored product
@@ -714,7 +843,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         return MeetingMediaTime(value: Int64(scaled.rounded()), timescale: timescale)
     }
 
-    private func reconcileTrackManifests(in inputSession: MeetingSession) throws -> MeetingSession {
+    private func reconcileTrackManifests(in inputSession: MeetingSession, takesOpenCaptures: Bool) throws -> MeetingSession {
         var session = inputSession
 
         // Audio was already deleted: never re-import a leftover tracks/ manifest from the crash
@@ -767,6 +896,14 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 for era in capsule.captureEras ?? [] where !eras.contains(where: { $0.startSeconds == era.startSeconds }) { eras.append(era) }
                 if !eras.isEmpty { track.captureEras = eras.sorted { $0.startSeconds < $1.startSeconds } }
             }
+            if takesOpenCaptures {
+                var sequences = Set(byID.values.map(\.sequence))
+                for chunk in (try? MeetingAudioFilePCMChunkSink.readOpenCaptures(in: sessionDirectory, kind: kind, except: Set(byID.keys),
+                    usesHostClock: session.timebase.recordingTimePolicy == .hostMonotonicV1)) ?? []
+                    where sequences.insert(chunk.sequence).inserted {
+                    byID[chunk.id] = chunk
+                }
+            }
             track.chunks = byID.values.map { input -> MeetingAudioChunk in
                 var chunk = input
                 if chunk.finalizationState == .writing, chunk.captureAnalysisAsset?.presence == .partial {
@@ -788,6 +925,12 @@ actor MeetingSessionStore: MeetingSessionStoring {
             }.sorted { $0.sequence < $1.sequence }
 
             var candidate = session
+            // A missing number is sound that is not in this recording. Count it as lost, so the
+            // transcript is never presented as complete.
+            if let last = track.chunks.last, last.sequence >= track.chunks.count {
+                track.health.droppedSampleCount = max(1, track.health.droppedSampleCount)
+                candidate.transcriptIsComplete = false
+            }
             if let index = candidate.audioTracks.firstIndex(where: { $0.kind == kind }) {
                 guard candidate.audioTracks[index].id == track.id else { continue }
                 candidate.audioTracks[index] = track
@@ -865,6 +1008,24 @@ actor MeetingSessionStore: MeetingSessionStoring {
             chunk.byteCount = 0
             chunk.finalizationState = .failed
             if var asset = chunk.captureAnalysisAsset, asset.presence == .ready { asset.presence = .failed; chunk.captureAnalysisAsset = asset }
+        }
+        if let compact = inputChunk.compactAudio {
+            // The capture was replaced by its verified compact copy, which is now the only sound.
+            // The chunk keeps the capture's own identity, so saved results still belong to it.
+            guard self.assetMatchesDisk(compact, sessionDirectory: sessionDirectory) else {
+                // The captured file is removed last, so it may still be there.
+                if var capture = inputChunk.captureAnalysisAsset, self.assetMatchesDisk(capture, sessionDirectory: sessionDirectory) {
+                    capture.presence = .ready
+                    var restored = inputChunk
+                    restored.captureAnalysisAsset = capture
+                    restored.playbackArchiveAsset = nil
+                    return restored
+                }
+                failed.playbackArchiveAsset?.presence = .failed
+                failCapture(&failed)
+                return failed
+            }
+            return inputChunk
         }
         guard let capture = inputChunk.captureAnalysisAsset,
               capture.role == .captureAnalysis,

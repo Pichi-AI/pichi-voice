@@ -213,7 +213,10 @@ final class MobileSetupUITests: XCTestCase {
         else { app.tabBars.buttons.matching(NSPredicate(format: "label IN %@", ["Настройки", "Settings"])).firstMatch.tap() }
         let replay = app.buttons["settings.replaySetup"]
         XCTAssertTrue(app.descendants(matching: .any)["settings.root"].firstMatch.waitForExistence(timeout: 10))
-        // Replay is the last row of the Settings root, below the fold on a phone.
+        // About is the last row of the Settings root, below the fold on a phone.
+        reveal("settings.about", in: app)
+        app.buttons["settings.about"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["settings.about.detail"].firstMatch.waitForExistence(timeout: 10))
         reveal("settings.replaySetup", in: app)
         XCTAssertTrue(replay.isEnabled, "Replay is available while no meeting is active")
         capture("replay-00-settings")

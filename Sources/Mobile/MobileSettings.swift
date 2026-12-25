@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// Settings routes belong to the Settings stack, rather than to the selected app section.
 enum MobileSettingsDestination: Hashable {
-    case recording, participants, models, dictionary, privacy, connectedApps, account, kiosk, licenses
+    case recording, participants, models, dictionary, privacy, connectedApps, account, kiosk, about, licenses
     case words(MobileWordList)
 }
 
@@ -94,35 +94,13 @@ struct MobileSettingsRoot: View {
                             summary: AppLocalization.text("Recording only, full access with a password"), systemImage: "lock.fill")
                     }.accessibilityIdentifier("settings.kiosk")
                 }
-                Section {
-                    Button {
-                        guard canReplaySetup, privateProfile.isPrivateDataVisible,
-                              !privateProfile.isTransitioning else { return }
-                        settings.resetMobileSetupProgress()
-                    } label: {
-                        MobileSettingsRowLabel(AppLocalization.text("Replay onboarding"), systemImage: "arrow.counterclockwise")
-                    }
-                    // A native row like the ones above: full-row touch and highlight, no box inside it.
-                    .buttonStyle(.automatic)
-                    .disabled(!canReplaySetup || privateProfile.isTransitioning)
-                    .accessibilityIdentifier("settings.replaySetup")
-                } footer: {
-                    MobileSettingsFooter(AppLocalization.text("Your recordings, models and voice profile are kept."))
-                }
             }
             Section {
-                NavigationLink(value: MobileSettingsDestination.licenses) {
-                    MobileSettingsRowLabel(AppLocalization.text("Licenses"),
-                        summary: AppLocalization.text("Components and model notices"), systemImage: "doc.text.magnifyingglass")
+                NavigationLink(value: MobileSettingsDestination.about) {
+                    MobileSettingsRowLabel(AppLocalization.text("about.title"),
+                        summary: AppLocalization.format("Version %@", MobileAppDetails.current.version), systemImage: "info.circle.fill")
                 }
-                .accessibilityIdentifier("settings.licenses")
-                if let privacyPolicyURL = AppBrand.privacyPolicyURL {
-                    Link(destination: privacyPolicyURL) {
-                        MobileSettingsRowLabel(AppLocalization.text("Privacy Policy"), systemImage: "doc.text.fill")
-                    }
-                    .buttonStyle(.automatic)
-                    .accessibilityIdentifier("settings.privacyPolicy")
-                }
+                .accessibilityIdentifier("settings.about")
             }
         }.listStyle(.insetGrouped).mobileSettingsPage().accessibilityIdentifier("settings.root")
             .navigationDestination(for: MobileSettingsDestination.self) { destination in
@@ -130,13 +108,15 @@ struct MobileSettingsRoot: View {
                     MobileAccountSettings(session: accountSession, interaction: accountInteraction,
                         cloudPublication: cloudPublication, cloudInteraction: cloudInteraction,
                         privacyActivation: privacyActivation)
+                } else if destination == .about {
+                    MobileAboutSettings(canReplaySetup: canReplaySetup)
                 } else if destination == .licenses {
                     MobileLicensesSettings()
                 } else if !privateProfile.isPrivateDataVisible {
                     Text(AppLocalization.text("account.profile.unavailable"))
                 } else {
                     switch destination {
-                    case .account, .licenses: EmptyView()
+                    case .account, .about, .licenses: EmptyView()
                     case .recording: MobileRecordingSettings(microphones: microphones)
                     case .participants:
                         MobileParticipantSettings(required: required,

@@ -8,9 +8,19 @@ enum MobileMeetingRecordingActions {
                                  privacyActivation: MobilePrivacyActivation,
                                  settings: SettingsStore = .shared,
                                  details: MobileLocalAPI.RecordingDetails = .init(),
+                                 waitsForModels: Bool = true,
+                                 mayAskForLocationAccess: Bool = true,
                                  canStart: @MainActor () -> Bool = { true }) async throws {
         guard !Task.isCancelled && canStart() else { throw CancellationError() }
-        try await required.prepare(modelID: settings.selectedSpeechModel.rawValue)
+        // A start link does not wait for the setup job when the models are on disk: it checks every
+        // file again, and the coordinator checks what this recording needs on its own.
+        if waitsForModels {
+            try await required.prepare(modelID: settings.selectedSpeechModel.rawValue)
+        } else if required.isPreparing {
+            // A preparation under way (the one of a launch) holds the models a recording takes: it is
+            // waited for, and with the models on disk its failure does not refuse the recording.
+            try? await required.prepare(modelID: settings.selectedSpeechModel.rawValue)
+        }
         guard !Task.isCancelled && canStart() else { throw CancellationError() }
         try await privacyActivation.waitUntilReadyIfRequested()
         guard !Task.isCancelled && canStart() else { throw CancellationError() }
@@ -21,6 +31,7 @@ enum MobileMeetingRecordingActions {
         if details.title != nil { configuration.timestampDefaultTitle = false }
         configuration.locationName = details.location
         configuration.externalID = details.externalID
+        if !mayAskForLocationAccess { configuration.mayAskForLocationAccess = false }
         guard !Task.isCancelled && canStart() else { throw CancellationError() }
         // A new meeting over an interrupted or failed one starts as Record Again: the old meeting
         // is resolved once capture runs, so its offer stops reopening, and stays if the start fails.

@@ -123,6 +123,12 @@ struct FileTranscriptionHomeList: View {
                             Image(systemName: "person.2")
                                 .accessibilityLabel("Speaker labels")
                         }
+                        if let origin = entry.requestedBy {
+                            Text("·")
+                            Label(origin.title, systemImage: origin.symbol)
+                                .labelStyle(.titleAndIcon)
+                                .help(AppLocalization.format("Transcribed by: %@", origin.title))
+                        }
                     }
                     .font(self.theme.typography.caption)
                     .foregroundStyle(self.theme.palette.secondaryText)

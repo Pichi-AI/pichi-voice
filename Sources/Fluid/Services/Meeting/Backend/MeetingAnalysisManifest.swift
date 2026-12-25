@@ -119,7 +119,7 @@ nonisolated struct MeetingHostClockMapping {
 
     init(chunk: MeetingAudioChunk) throws {
         guard let mapping = chunk.clockMapping, let asset = chunk.captureAnalysisAsset,
-              asset.role == .captureAnalysis, asset.presence == .ready,
+              asset.role == .captureAnalysis, asset.presence == .ready || chunk.compactAudio != nil,
               asset.encoding == .linearPCMFloat32CAFV1, asset.validationIssues().isEmpty,
               let assetFrames = asset.frameCount, assetFrames == mapping.frameCount,
               let sampleRate = asset.sampleRate, sampleRate.isFinite, sampleRate > 0 else { throw Failure.invalid }
@@ -289,6 +289,8 @@ nonisolated struct MeetingChunkObservedAudio: Codable, Equatable {
     let byteCount: Int64
     let sha256: String
     let decoded: MeetingChunkDecodedFacts
+    /// The compact file the samples were read from, when it has replaced the capture above.
+    var compactAudio: MeetingAudioAsset? = nil
 }
 
 // MARK: - Capture era identity
@@ -685,7 +687,7 @@ nonisolated struct MeetingAnalysisChunkIdentity: Codable, Equatable, Hashable {
         self.sequence = chunk.sequence
         self.clockMappingDigest = chunk.clockMapping?.identityFingerprint
         if let asset = chunk.captureAnalysisAsset,
-           asset.presence == .ready,
+           asset.presence == .ready || chunk.compactAudio != nil,
            asset.role == .captureAnalysis,
            asset.encoding == .linearPCMFloat32CAFV1
         {
@@ -866,6 +868,12 @@ nonisolated struct MeetingAnalysisSpan: Codable, Equatable, Identifiable {
 
     var storedSHA256: String {
         self.chunk.storedSHA256
+    }
+
+    /// The file that was read. It differs from the captured one when a compact copy has replaced that.
+    var storedFile: (path: String, byteCount: Int64, sha256: String) {
+        if let compact = self.observed.compactAudio { return (compact.relativeFilePath, compact.byteCount, compact.sha256 ?? "") }
+        return (self.chunk.relativeFilePath, self.storedByteCount, self.storedSHA256)
     }
 
     /// Stable across rebuilds of the same attempt: derived from identity and piece position, not

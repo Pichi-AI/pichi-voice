@@ -505,6 +505,49 @@ nonisolated extension MeetingAudioFilePCMChunkSink {
         return chunks
     }
 
+    /// The files a killed process was still writing. Their PCM is complete up to the last packet, but they have neither a
+    /// capsule nor a capture record, so their chunks are not among the `known` ones. The chunk's intent and last checkpoint
+    /// say where it belongs on the recording's clock, the file says how long it is. Without an intent nothing is guessed,
+    /// and no file is changed here. In the order of the recording; of two starts with one number the later comes first,
+    /// because the earlier one was given up without sound.
+    static func readOpenCaptures(in directory: URL, kind: MeetingAudioTrackKind, except known: Set<MeetingAudioChunkID>,
+                                 usesHostClock: Bool) throws -> [MeetingAudioChunk] {
+        let track = "tracks/\(kind.rawValue)"
+        try Self.rejectSymlink(directory); try Self.rejectSymlink(directory.appendingPathComponent(track))
+        let ledger = MeetingAudioChunkLedgerStore(sessionDirectory: directory)
+        let intents = try ledger.readIntents(except: known).sorted {
+            $0.sequence == $1.sequence ? $0.createdAt > $1.createdAt : $0.sequence < $1.sequence
+        }
+        return intents.compactMap { intent in
+            guard intent.partialRelativeFilePath.hasPrefix("\(track)/"), intent.sequence >= 0 else { return nil }
+            let final = "\(track)/\(String(format: "%06d", intent.sequence)).caf"
+            // It has its final name already if the launch that took it was killed too, before it could write that down.
+            guard let path = [final, intent.partialRelativeFilePath].first(where: { path in
+                var info = stat()
+                return lstat(directory.appendingPathComponent(path).path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
+            }) else { return nil }
+            let rate = intent.sourceFormat.sampleRate
+            guard rate.isFinite, rate > 0, intent.canonicalStart.timescale > 0,
+                  let frames = try? AVAudioFile(forReading: directory.appendingPathComponent(path)).length, frames > 0 else { return nil }
+            var (time, counted) = (intent.canonicalStart, Int64(0))
+            if let checkpoint = try? ledger.readCheckpoint(for: intent.chunkID), let last = checkpoint.lastCanonicalPTS,
+               checkpoint.writtenFrames <= frames, last > time {
+                (time, counted) = (last, checkpoint.writtenFrames)
+            }
+            let end = CMTime(value: time.value, timescale: time.timescale)
+                + CMTime(seconds: Double(frames - counted) / rate, preferredTimescale: 1_000_000_000)
+            let presentationEnd = MeetingMediaTime(value: end.value, timescale: end.timescale)
+            return MeetingAudioChunk(id: intent.chunkID, sequence: intent.sequence, relativeFilePath: final,
+                presentationStart: intent.canonicalStart, presentationEnd: presentationEnd,
+                discontinuities: [], sha256: "", byteCount: 0, finalizationState: .writing, audioSchemaVersion: 2,
+                captureAnalysisAsset: .init(role: .captureAnalysis, encoding: .linearPCMFloat32CAFV1, presence: .partial,
+                    relativeFilePath: intent.partialRelativeFilePath, byteCount: 0, sampleRate: rate,
+                    channelCount: intent.sourceFormat.channelCount, frameCount: frames),
+                clockMapping: usesHostClock ? .init(frameCount: frames, spans: [.init(frameStart: 0, frameEnd: Double(frames),
+                    hostStart: intent.canonicalStart, hostEnd: presentationEnd)]) : nil)
+        }
+    }
+
     /// Reopen a closed capture after an index failure or a process restart. The original PCM
     /// remains in place on every failure. Only a verified file is published as a ready asset.
     static func recoverClosedCapture(_ chunk: MeetingAudioChunk, in sessionDirectory: URL) throws -> MeetingPCMFinalization {

@@ -31,9 +31,10 @@ final class MobileWordCorrectionUITests: XCTestCase {
     }
 
     func testAWordIsChosenTypedRememberedAndTakenBack() {
-        self.launch()
+        // Another test of this install may already have corrected a word, which ends the hint.
+        self.launch(arguments: ["-MobileTranscriptWordHintSeen", "NO"])
         self.openRecording()
-        XCTAssertTrue(self.app.staticTexts["Имена и слова распознаны автоматически, поэтому возможны ошибки. Нажмите на любое, чтобы исправить."].exists)
+        XCTAssertTrue(self.app.staticTexts[self.wordHint].exists)
         self.capture("01-recording")
 
         // One tap on the word, one on the right spelling. The dictionary it comes from is still off.
@@ -105,6 +106,8 @@ final class MobileWordCorrectionUITests: XCTestCase {
         self.app.typeText("Pichi")
         self.place(of: "ксорелту", in: self.texts[0]).tap()
         XCTAssertTrue(self.paragraph("Пришлите в Pichi результаты анализов.").waitForExistence(timeout: 5), "The touch saves the word")
+        XCTAssertTrue(self.app.staticTexts[self.wordHint].waitForNonExistence(timeout: 5),
+                      "A first correction shows the gesture is known")
         XCTAssertFalse(correct.waitForExistence(timeout: 2), "The same touch opens no menu")
         XCTAssertFalse(self.app.keyboards.firstMatch.exists)
         self.capture("40-after-touch-outside")
@@ -225,6 +228,8 @@ final class MobileWordCorrectionUITests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    private let wordHint = "Имена и слова распознаны автоматически, поэтому возможны ошибки. Нажмите на любое, чтобы исправить."
 
     private func launch(language: String = "ru", appearance: String = "dark", arguments: [String] = []) {
         self.app.launchEnvironment["PICHI_UI_SAVED_MEETING_REVIEW"] = "1"

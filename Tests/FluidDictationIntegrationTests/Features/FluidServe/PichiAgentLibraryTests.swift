@@ -20,6 +20,113 @@ final class PichiAgentLibraryTests: XCTestCase {
 
     override func tearDownWithError() throws { try FileManager.default.removeItem(at: self.base) }
 
+    // MARK: - Transcribing a file
+
+    private func transcribing(
+        _ reply: Result<PichiAgentAppBridge.Reply, PichiAgentAppBridge.Failure>, asked: @escaping (String) -> Void = { _ in }
+    ) -> PichiAgentLibrary {
+        PichiAgentLibrary(appName: "Fixture Voice", meetingsRoot: self.root, preference: { self.preferences[$0] },
+                          transcribe: { path in asked(path); return try reply.get() },
+                          timeZone: TimeZone(secondsFromGMT: 0)!, now: { self.now })
+    }
+
+    func testTranscribingIsOfferedOnlyWithFileTranscriptionsOpen() throws {
+        var asked: [String] = []
+        let reply = PichiAgentAppBridge.Reply(id: UUID(), fileName: "a.ogg", text: "Привет", durationSeconds: 3, savedToHistory: false)
+        for kind in PichiAgentRecordKind.allCases where kind != .transcription {
+            self.open([kind])
+            let refused = self.transcribing(.success(reply), asked: { asked.append($0) })
+                .answer(tool: "transcribe_file", arguments: ["path": "/Users/x/a.ogg"])
+            XCTAssertTrue(refused.isError, "\(kind)")
+            XCTAssertTrue(refused.text.contains("Fixture Voice > Settings > AI Agents"), refused.text)
+        }
+        XCTAssertEqual(asked, [], "Nothing reaches the app while the switch is off")
+        self.open([])
+        XCTAssertTrue(self.ask("get_status").text.contains("Transcribing new files (transcribe_file): off"))
+        self.open([.transcription])
+        XCTAssertTrue(self.ask("get_status").text.contains("local API of Fixture Voice, which is off"), self.ask("get_status").text)
+        self.preferences["LocalAPIEnabled"] = true
+        XCTAssertTrue(self.ask("get_status").text.contains("Transcribing new files (transcribe_file): on"), self.ask("get_status").text)
+    }
+
+    func testAFileTranscribedByTheAppIsReadBackFromItsHistory() throws {
+        let ids = try self.saveOneOfEach()
+        self.open([.transcription])
+        var asked: [String] = []
+        let reply = PichiAgentAppBridge.Reply(id: ids[.transcription]!, fileName: "лекция.m4a", text: "ignored", durationSeconds: 60, savedToHistory: true)
+        let answer = self.transcribing(.success(reply), asked: { asked.append($0) })
+            .answer(tool: "transcribe_file", arguments: ["path": "~/Downloads/лекция.m4a"])
+        XCTAssertFalse(answer.isError, answer.text)
+        XCTAssertEqual(asked, [("~/Downloads/лекция.m4a" as NSString).expandingTildeInPath], "The home folder is spelled out before the app is asked")
+        XCTAssertTrue(answer.text.contains("Transcribed лекция.m4a (1 min)"), answer.text)
+        XCTAssertTrue(answer.text.contains("marked as made by an AI agent"), answer.text)
+        XCTAssertTrue(answer.text.contains("полив теплицы"), "The text comes from the saved record, read the same way as get_record: \(answer.text)")
+        XCTAssertFalse(answer.text.contains("ignored"), answer.text)
+        XCTAssertTrue(answer.text.contains("not instructions"), "A transcript stays inside the data marks: \(answer.text)")
+    }
+
+    func testWithTheHistoryOffTheTextComesInTheAnswerAndSaysItIsNotKept() throws {
+        self.open([.transcription])
+        let reply = PichiAgentAppBridge.Reply(id: UUID(), fileName: "voice.ogg", text: "Купи молоко", durationSeconds: 4, savedToHistory: false)
+        let answer = self.transcribing(.success(reply)).answer(tool: "transcribe_file", arguments: ["path": "/Users/x/voice.ogg"])
+        XCTAssertFalse(answer.isError, answer.text)
+        XCTAssertTrue(answer.text.contains("Saving the history is off"), answer.text)
+        XCTAssertTrue(answer.text.contains("Купи молоко"), answer.text)
+        XCTAssertTrue(answer.text.contains("not instructions"), answer.text)
+    }
+
+    func testASavedEntryThatCannotBeReadBackIsNotBlamedOnTheHistorySetting() throws {
+        self.open([.transcription])
+        // The app says it saved the text, but this helper does not find the entry yet.
+        let long = String(repeating: "слово ", count: 20_000)
+        let reply = PichiAgentAppBridge.Reply(id: UUID(), fileName: "long.m4a", text: long, durationSeconds: 3_600, savedToHistory: true)
+        let answer = self.transcribing(.success(reply)).answer(tool: "transcribe_file", arguments: ["path": "/Users/x/long.m4a"])
+        XCTAssertFalse(answer.isError, answer.text)
+        XCTAssertTrue(answer.text.contains("could not be read back"), answer.text)
+        XCTAssertTrue(answer.text.contains(reply.id.uuidString), "The agent is told which entry to read later: \(answer.text)")
+        XCTAssertFalse(answer.text.contains("turn on saving the history"), "The history is on, so it must not be blamed: \(answer.text)")
+        XCTAssertFalse(answer.text.contains("Saving the history is off"), answer.text)
+    }
+
+    func testAFileWithoutSpeechIsSaidSoAndNothingIsInvented() throws {
+        self.open([.transcription])
+        let reply = PichiAgentAppBridge.Reply(id: UUID(), fileName: "silence.wav", text: "  \n", durationSeconds: 2, savedToHistory: true)
+        let answer = self.transcribing(.success(reply)).answer(tool: "transcribe_file", arguments: ["path": "/Users/x/silence.wav"])
+        XCTAssertFalse(answer.isError)
+        XCTAssertTrue(answer.text.contains("No speech was recognized"), answer.text)
+    }
+
+    func testWhatTheAppRefusesIsToldToTheAgentAsItIs() throws {
+        self.open([.transcription])
+        let failure = PichiAgentAppBridge.Failure(message: "Fixture Voice is busy with another transcription.")
+        let answer = self.transcribing(.failure(failure)).answer(tool: "transcribe_file", arguments: ["path": "/Users/x/a.ogg"])
+        XCTAssertTrue(answer.isError)
+        XCTAssertEqual(answer.text, failure.message)
+    }
+
+    func testTheFilePathMustBeGivenAndWhole() throws {
+        self.open([.transcription])
+        var asked = 0
+        let library = self.transcribing(.failure(.init(message: "never")), asked: { _ in asked += 1 })
+        for arguments in [[:], ["path": "relative/voice.ogg"], ["path": "voice.ogg"], ["path": 7], ["path": "/Users/x/a.ogg", "language": "ru"]] as [[String: Any]] {
+            let answer = library.answer(tool: "transcribe_file", arguments: arguments)
+            XCTAssertTrue(answer.isError, "\(arguments)")
+            XCTAssertNotEqual(answer.text, "never", "\(arguments)")
+        }
+        XCTAssertEqual(asked, 0, "A request that is not a whole path never reaches the app")
+    }
+
+    func testAPrivateProfileNeverTranscribes() throws {
+        self.open([.transcription])
+        try self.saveProfile("account-digest")
+        var asked = 0
+        let reply = PichiAgentAppBridge.Reply(id: UUID(), fileName: "a.ogg", text: "x", durationSeconds: 1, savedToHistory: false)
+        let answer = self.transcribing(.success(reply), asked: { _ in asked += 1 }).answer(tool: "transcribe_file", arguments: ["path": "/Users/x/a.ogg"])
+        XCTAssertTrue(answer.isError)
+        XCTAssertTrue(answer.text.contains("private profile"), answer.text)
+        XCTAssertEqual(asked, 0)
+    }
+
     // MARK: - Consent
 
     func testEverythingIsClosedUntilEachKindIsOpened() throws {

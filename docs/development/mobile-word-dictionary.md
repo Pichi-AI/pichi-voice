@@ -12,6 +12,7 @@ code.
 | Place | Behaviour |
 | --- | --- |
 | A word in a transcript | A tap opens a menu beside the word, which stays in sight: up to three suggestions, **Correct** to type another spelling in place, and **Change Back to** when the word was corrected before |
+| A word while the recording plays | The phrase being heard is highlighted in the accent colour of the app. A tap plays from the tapped word instead of opening the menu; words are corrected once playback stops |
 | Several words | Native text selection, then **Correct** in the system menu |
 | After a correction | One line at the bottom for ten seconds: **Saved to Dictionary** when the app learned a word, otherwise **Corrected**, the number of places when there are several, **Undo** and at most one offer (correct the same word elsewhere, or turn on the dictionary that knows it). With VoiceOver or Switch Control a line that offers something stays until it is closed |
 | Corrected words | A dotted underline. The recognized word stays one tap away. Neighbours are separate places, also when they were corrected together |
@@ -127,8 +128,32 @@ Suggestions after a tap use the same comparison with wider limits and may come f
 because the person decides. They also include the names of the participants. A dictionary that is off offers
 only a word it would have written by itself. A form nobody listed or said is never offered.
 
-The step runs once, on the final text of a recording, before private data cleanup. Live captions show the
-text as recognized.
+The step runs once, on the final text of a recording, before private data cleanup. Pichi's own live captions
+show the text as recognized.
+
+## Live text for other apps
+
+An app that reads a recording through the [Local API](local-api-ios.md) gets its words written right at once: a
+hint for a doctor cannot wait for the end of the visit. `MobileLocalAPISessionLog` keeps the rows and the draft as
+they were heard and passes what it sends through `MobileWordDictionary.liveCorrection`.
+
+- A phrase is corrected as a whole, so a word that was split between two rows is found. The draft after it is
+  corrected by itself.
+- The last word of a draft may be only the beginning of one. It is written right at once when nothing else begins
+  like it: no Russian word, no word of the dictionaries and no listed mishearing. So `парацетам` waits for the next
+  word or a full stop, because парацетамол begins with it; otherwise the draft would show Пирацетам for a moment.
+- The dictionaries are read when the recording starts, and stay as they were then. Nothing waits for them: words
+  heard before that are sent once more, written right.
+- When the model chooses the language itself, the last twenty rows and the phrase tell whether it is Russian.
+- In a recording with private data cleanup live text stays as heard. Cleanup has already run on it, and a dictionary
+  could write a name right that cleanup had missed only because it was misheard. The final text is corrected first
+  and cleaned after that.
+
+One update may add 0.2 seconds at most, on the oldest supported tablet too. The correction runs in the update itself,
+so nothing can arrive late or out of order. With the medicine dictionary on, drafts growing to 60 words took at most
+0.8 ms of a Mac's time in ordinary and medical speech and 8 ms when no word was known. With 20,000 more words loaded, the
+most a file may hold, that was 28 ms (release build, December 2026).
+At the end of a recording the log says how many updates there were and how long the slowest one took, never the words.
 
 ## What a correction teaches
 
@@ -263,5 +288,6 @@ A dictionary is read and indexed once, off the main thread, when a recording or 
 | What | Where |
 | --- | --- |
 | Rules, file format, learning, saving, privacy, the ready-made dictionaries | `Tests/FluidDictationIntegrationTests/Features/Dictionary` |
+| Live text for other apps | `Tests/MobileIntegrationTests/MobileLocalAPITests.swift`, `MobileKioskRecordingTests.swift` |
 | Library, opened recording, text view | `Tests/MobileIntegrationTests/MobileWordDictionaryTests.swift`, `MobileTranscriptWordsTests.swift`, `MobileTranscriptTextTests.swift` |
 | The whole path on iPhone and iPad | `Tests/MobileUITests/MobileWordCorrectionUITests.swift` with the `word-correction` set of `scripts/dev/stage-mobile-ui-fixtures.py` |

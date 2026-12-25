@@ -117,6 +117,10 @@ nonisolated struct ReleaseHighlightsContent {
         case ("v0.9.0", 0): (.newLook, "Appearance", "", nil)
         case ("v0.9.0", 1): (.wordPlayback, "Transcript", "Open meetings", .meetings)
         case ("v0.9.0", 2): (.agentAccess, "AI Agents", "Open settings", .agents)
+        // 0.9.1 has one new feature, so main recent features fill the other two cards.
+        case ("v0.9.1", 0): (.agentAccess, "AI Agents", "Open settings", .agents)
+        case ("v0.9.1", 1): (.wordPlayback, "Transcript", "Open meetings", .meetings)
+        case ("v0.9.1", 2): (.newLook, "Appearance", "", nil)
         default: nil
         }
     }

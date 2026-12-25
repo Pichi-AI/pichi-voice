@@ -16,6 +16,8 @@ nonisolated struct PichiAgentServer {
         /// JSON Schema properties of the arguments. Unknown arguments are refused by the tool itself.
         var properties: [String: Any]
         var required: [String] = []
+        /// False for a tool that changes something, such as saving a transcription in the history.
+        var readOnly = true
     }
 
     struct Answer: Equatable {
@@ -159,8 +161,8 @@ nonisolated struct PichiAgentServer {
         if !tool.required.isEmpty { schema["required"] = tool.required }
         return [
             "name": tool.name, "title": tool.title, "description": tool.description, "inputSchema": schema,
-            "annotations": ["title": tool.title, "readOnlyHint": true, "destructiveHint": false,
-                            "idempotentHint": true, "openWorldHint": false],
+            "annotations": ["title": tool.title, "readOnlyHint": tool.readOnly, "destructiveHint": false,
+                            "idempotentHint": tool.readOnly, "openWorldHint": false],
         ]
     }
 

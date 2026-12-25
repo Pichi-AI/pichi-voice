@@ -1,7 +1,7 @@
 import Foundation
 
-/// What one recording looked like to the Local API: its state history and the live transcript
-/// it published while capture ran. In memory only, and forgotten soon after the recording ends.
+/// What one recording looked like to the Local API: its state history, the live transcript and, at
+/// the end, the text Pichi has saved. In memory only, and forgotten soon after the recording ends.
 @MainActor
 final class MobileLocalAPISessionLog {
     enum State: String, Sendable {
@@ -24,6 +24,8 @@ final class MobileLocalAPISessionLog {
     struct Partial: Equatable {
         let id: UUID
         var rev: Int
+        let heard: String
+        /// What clients see: the heard words as the person's dictionaries write them.
         var text: String
         let source: MeetingLiveSpeaker
         let start: Double
@@ -60,7 +62,8 @@ final class MobileLocalAPISessionLog {
         let sessionID: UUID
         let state: String
         let durationSeconds: Double
-        enum CodingKeys: String, CodingKey { case seq, sessionID = "session_id", state, durationSeconds = "duration_s" }
+        let complete: Bool
+        enum CodingKeys: String, CodingKey { case seq, sessionID = "session_id", state, durationSeconds = "duration_s", complete }
     }
 
     struct PartialBody: Encodable {
@@ -78,6 +81,10 @@ final class MobileLocalAPISessionLog {
     private var access: (app: MobileLocalAPI.Grant.ID, key: String)?
     private(set) var state: State = .starting
     private(set) var isDegraded = false
+    /// The microphone is off and Pichi writes the final text; clients read on until `stopped`.
+    private(set) var isFinishing = false
+    /// The text is final and the same as in the saved recording.
+    private(set) var isComplete = false
     private(set) var events: [Event] = []
     /// Never reused, also when an earlier event leaves the list.
     private(set) var lastSeq: UInt64 = 0
@@ -88,6 +95,9 @@ final class MobileLocalAPISessionLog {
     /// What clients last saw of each phrase, by phrase id.
     private var rendered: [UUID: Rendered] = [:]
     private var finalDuration: TimeInterval?
+    /// Rows and the draft stay as they were heard. Only what clients see goes through the dictionaries.
+    private var correction: MobileWordDictionary.LiveCorrection?
+    private var updates = (count: 0, slowest: Duration.zero)
 
     // Pichi finalizes speech as timed word-sized rows; its own captions join them into
     // paragraphs (`MeetingLiveCaptionParagraphs`). Clients get phrases instead: rows of one
@@ -112,9 +122,11 @@ final class MobileLocalAPISessionLog {
         var isComplete: Bool
     }
 
-    init(id: UUID, startedAt: Date) {
+    /// `seq`: the number that the first event comes after.
+    init(id: UUID, startedAt: Date, seq: UInt64 = 0) {
         self.id = id
         self.startedAt = startedAt
+        lastSeq = seq
     }
 
     func setExternalID(_ value: String, owner: MobileLocalAPI.Grant.ID) {
@@ -122,14 +134,15 @@ final class MobileLocalAPISessionLog {
         externalIDOwner = owner
     }
 
-    /// The key for this recording alone: made for the first app that starts or, after its end, asks for it; the same for
-    /// that app again, and none for any other.
+    /// The key for this recording alone: made for the app that began it, the same for it again, and none for any other.
     func openAccess(to app: MobileLocalAPI.Grant.ID) -> String? {
         if let access { return access.app == app ? access.key : nil }
         let key = MobileLocalAPI.makeToken()
         access = (app, key)
         return key
     }
+
+    func key(for app: MobileLocalAPI.Grant.ID) -> String? { access.flatMap { $0.app == app ? $0.key : nil } }
 
     func closeAccess(of app: MobileLocalAPI.Grant.ID) { if access?.app == app { access = nil } }
 
@@ -141,6 +154,12 @@ final class MobileLocalAPISessionLog {
     func externalID(for reader: MobileLocalAPI.Grant.ID) -> String? {
         externalIDOwner == reader ? externalID : nil
     }
+
+    /// Any app may end a recording, but how the text of another app's one comes to its end is not its business.
+    func isKnown(to app: MobileLocalAPI.Grant.ID) -> Bool { access == nil || access?.app == app }
+
+    /// Its app goes on with the same key.
+    func takeAccess(of earlier: MobileLocalAPISessionLog?) { access = earlier?.access }
 
     func duration(liveElapsed: TimeInterval?) -> TimeInterval {
         if let finalDuration { return finalDuration }
@@ -157,17 +176,53 @@ final class MobileLocalAPISessionLog {
     func transition(to state: State, degraded: Bool = false, duration: TimeInterval? = nil) -> Bool {
         guard !self.state.isEnded, state != self.state || degraded != isDegraded else { return false }
         if state.isEnded {
-            finalDuration = duration ?? max(0, Date().timeIntervalSince(startedAt))
+            finalDuration = duration ?? finalDuration ?? max(0, Date().timeIntervalSince(startedAt))
             finishPartial()
+            DebugLogger.shared.info("Live text: \(updates.count) updates, the slowest took "
+                + String(format: "%.1f ms", updates.slowest / .milliseconds(1)) + ", complete=\(isComplete)", source: "MobileLocalAPI")
         }
         self.state = state
         isDegraded = degraded
         append(.state) { StateBody(seq: $0, sessionID: self.id, state: state.rawValue, degraded: degraded) }
         if state.isEnded {
             append(.stopped) { StoppedBody(seq: $0, sessionID: self.id, state: state.rawValue,
-                                           durationSeconds: MobileLocalAPI.seconds(self.finalDuration ?? 0)) }
+                                           durationSeconds: MobileLocalAPI.seconds(self.finalDuration ?? 0),
+                                           complete: self.isComplete) }
         }
         return true
+    }
+
+    /// Capture has ended and Pichi writes the final text. The recording's length is known from here on.
+    func beginFinishing(duration: TimeInterval?) {
+        guard !state.isEnded, !isFinishing else { return }
+        transition(to: .stopping)
+        isFinishing = true
+        finalDuration = duration
+    }
+
+    /// The saved recording's own text takes the place of what was shown while it ran, so clients end
+    /// with the words that Pichi keeps. A phrase keeps its id, and only what differs is sent again.
+    func takeSavedText(_ saved: MeetingLiveTranscriptSnapshot, duration: TimeInterval, isFinal: Bool) {
+        guard !state.isEnded else { return }
+        finalDuration = duration
+        let continues = saved.utterances.contains { phraseOfRow[$0.id] != nil }
+        // Cut off before its words were saved: what clients have seen is all there is, and it stays.
+        guard isFinal || continues || rows.isEmpty else { return }
+        // These words are already written as the person's dictionaries want them.
+        if isFinal { correction = nil }
+        // A second pass over the sound gives every word a new id: its phrases are built from the beginning.
+        if !continues { openPhrase = nil }
+        var snapshot = saved
+        snapshot.partials = [:]
+        // The words of the draft are among the saved ones, unless recognition ended before them.
+        if !isFinal, let draft = partial, !saved.utterances.contains(where: { $0.end > draft.start }) {
+            snapshot.partials[draft.source] = .init(id: draft.id, text: draft.heard, start: draft.start, end: draft.end)
+        }
+        // What a finished text lacks was taken back; an unfinished one can lack words that were heard.
+        snapshot.revision = isFinal ? ingestedRevision + 1 : 0
+        ingest(snapshot)
+        for phrase in rendered.sorted(by: { $0.value.start < $1.value.start }).map(\.key) { publish(phrase) }
+        isComplete = isFinal
     }
 
     /// Diffs one live snapshot into events. Returns true when anything changed.
@@ -175,6 +230,8 @@ final class MobileLocalAPISessionLog {
     func ingest(_ snapshot: MeetingLiveTranscriptSnapshot) -> Bool {
         // The recorder resets its snapshot once capture has ended; what clients have seen stays.
         guard !state.isEnded, snapshot != .empty else { return false }
+        let start = ContinuousClock.now
+        defer { updates = (updates.count + 1, max(updates.slowest, ContinuousClock.now - start)) }
         var changed = false
         var touched: [UUID] = []
         let hasNewRows = snapshot.utterances != ingestedUtterances
@@ -208,10 +265,11 @@ final class MobileLocalAPISessionLog {
             .max { $0.value.start < $1.value.start }
         if let (source, live) = current {
             let text = live.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if partial?.id != live.id || partial?.text != text {
+            if partial?.id != live.id || partial?.heard != text {
                 // Some recognizers keep one preview id for the next phrase: its `rev` only grows.
                 let earlier = [partial, clearedPartial].compactMap { $0 }.first { $0.id == live.id }
-                partial = Partial(id: live.id, rev: (earlier?.rev ?? 0) + 1, text: text, source: source,
+                partial = Partial(id: live.id, rev: (earlier?.rev ?? 0) + 1, heard: text,
+                                  text: written(text, isUnfinished: true), source: source,
                                   start: MobileLocalAPI.seconds(live.start), end: live.end.map(MobileLocalAPI.seconds))
                 partialStamp += 1
                 changed = true
@@ -221,6 +279,27 @@ final class MobileLocalAPISessionLog {
             changed = true
         }
         return changed
+    }
+
+    /// The dictionaries are read while the recording already runs: what was heard before that is
+    /// sent once more, written right. Returns true when anything changed.
+    func write(with correction: @escaping MobileWordDictionary.LiveCorrection) -> Bool {
+        guard !state.isEnded else { return false }
+        self.correction = correction
+        var changed = false
+        for phrase in rendered.sorted(by: { $0.value.start < $1.value.start }).map(\.key) where publish(phrase) { changed = true }
+        if var draft = partial, case let text = written(draft.heard, isUnfinished: true), text != draft.text {
+            draft.text = text
+            draft.rev += 1
+            partial = draft
+            partialStamp += 1
+            changed = true
+        }
+        return changed
+    }
+
+    private func written(_ text: String, isUnfinished: Bool = false) -> String {
+        correction?(text, ingestedUtterances.suffix(20).map(\.text), isUnfinished) ?? text
     }
 
     /// Privacy cleanup can take back a row it has already shown; clients must lose it too. A snapshot
@@ -261,7 +340,7 @@ final class MobileLocalAPISessionLog {
     }
 
     /// The phrase as clients see it: its rows joined the way Pichi joins words for reading.
-    private func render(_ phrase: UUID) -> Rendered? {
+    private func render(_ phrase: UUID, isUnfinished: Bool) -> Rendered? {
         let members = (phraseRows[phrase] ?? []).compactMap { rows[$0] }
         guard let first = members.first else { return nil }
         var text = ""
@@ -270,7 +349,7 @@ final class MobileLocalAPISessionLog {
             text += MeetingTranscriptExporter.DisplayParagraph.separator(after: previous, before: member.text) + member.text
             previous = member.text
         }
-        return Rendered(text: text, source: first.source, start: members.map(\.start).min() ?? first.start,
+        return Rendered(text: written(text, isUnfinished: isUnfinished), source: first.source, start: members.map(\.start).min() ?? first.start,
                         end: members.map(\.end).max() ?? first.end)
     }
 
@@ -282,8 +361,8 @@ final class MobileLocalAPISessionLog {
 
     /// Appends the phrase's current text as an event. Returns false when clients already have it.
     @discardableResult
-    private func publish(_ phrase: UUID) -> Bool {
-        guard let value = render(phrase), rendered[phrase] != value else { return false }
+    private func publish(_ phrase: UUID, isUnfinished: Bool = false) -> Bool {
+        guard let value = render(phrase, isUnfinished: isUnfinished), rendered[phrase] != value else { return false }
         rendered[phrase] = value
         func body(_ seq: UInt64) -> UtteranceBody {
             UtteranceBody(seq: seq, id: phrase, text: value.text, start: value.start, end: value.end)
@@ -301,14 +380,14 @@ final class MobileLocalAPISessionLog {
         return true
     }
 
-    /// Live text ends together with capture, so the last words can still be a draft. Clients
-    /// keep them as a phrase.
+    /// Without a saved text to take, the last words can still be a draft, cut anywhere in a word.
+    /// Clients keep them as a phrase.
     private func finishPartial() {
         guard let draft = partial else { return }
         clearPartial()
         let end = draft.end ?? MobileLocalAPI.seconds(finalDuration ?? 0)
-        publish(place(Rendered(text: draft.text, source: draft.source, start: draft.start,
-                               end: max(draft.start, end)), id: draft.id))
+        publish(place(Rendered(text: draft.heard, source: draft.source, start: draft.start,
+                               end: max(draft.start, end)), id: draft.id), isUnfinished: true)
     }
 
     /// The current partial, or an empty one replacing the last when it ended.
@@ -369,14 +448,28 @@ final class MobileLocalAPISessionHub {
 
     @discardableResult
     func ensureLog(id: UUID, startedAt: Date) -> MobileLocalAPISessionLog {
-        if let existing = log(id) { return existing }
-        let created = MobileLocalAPISessionLog(id: id, startedAt: startedAt)
-        logs.append(created)
-        didChange()
-        return created
+        log(id) ?? add(.init(id: id, startedAt: startedAt))
     }
 
-    /// A late stop link is still answered, the text is gone.
+    /// An empty log for a recording that is read again, in place of what is left of its first one. An app
+    /// may go on from the last number it has seen, before a restart of Pichi as well: the clock, in
+    /// milliseconds, is always ahead of the events counted from it.
+    func reopen(_ id: UUID, startedAt: Date) -> MobileLocalAPISessionLog {
+        let earlier = log(id)
+        let seq = max(earlier?.lastSeq ?? 0, UInt64(max(0, Date().timeIntervalSince1970 * 1000)))
+        logs.removeAll { $0.id == id }
+        let reopened = MobileLocalAPISessionLog(id: id, startedAt: startedAt, seq: seq)
+        reopened.takeAccess(of: earlier)
+        return add(reopened)
+    }
+
+    private func add(_ log: MobileLocalAPISessionLog) -> MobileLocalAPISessionLog {
+        logs.append(log)
+        didChange()
+        return log
+    }
+
+    /// The person has deleted this recording, or its app has all of it: a late stop link is still answered, the text is gone.
     func forget(_ id: UUID) {
         logs.removeAll { $0.id == id }
         rememberEnded(id)

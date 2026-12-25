@@ -138,6 +138,9 @@ Sources/Fluid/Services/Meeting/MeetingEchoSignalScorer.swift
 Sources/Fluid/Services/Meeting/MeetingMicrophonePCMNormalizer.swift
 Sources/Fluid/Services/Meeting/MeetingModelResidencyCoordinator.swift
 Sources/Fluid/Services/Meeting/MeetingIdlePreparedResource.swift
+Sources/Fluid/Services/Meeting/MeetingLocationAddressBackfill.swift
+Sources/Fluid/Services/Meeting/MeetingAudioCompaction.swift
+Sources/Fluid/Services/Meeting/MeetingCompactAudio.swift
 Sources/Fluid/Services/Meeting/MeetingLocationService.swift
 Sources/Fluid/Services/Meeting/MeetingListSearch.swift
 Sources/Fluid/Services/Meeting/MeetingModels.swift

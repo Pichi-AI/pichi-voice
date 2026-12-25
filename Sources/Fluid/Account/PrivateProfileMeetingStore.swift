@@ -245,6 +245,24 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
         try await visibleCatalog(transcriptOnly: false)
     }
 
+    /// Only the recordings of the profile in front; a shared guest recording waits for guest mode.
+    func addLocationAddress(_ address: String, language: PichiInterfaceLanguage, to id: MeetingSessionID,
+                            expectedOwnership: MeetingProfileOwnership?) async throws -> MeetingSession? {
+        let profile = try readableProfile()
+        let saved = try await store(for: profile).addLocationAddress(address, language: language, to: id,
+                                                                     expectedOwnership: expectedOwnership)
+        try checkReadable(profile)
+        return saved
+    }
+
+    func keepCompactAudio(_ copies: [MeetingAudioChunkID: MeetingAudioAsset], for id: MeetingSessionID,
+                          expectedOwnership: MeetingProfileOwnership?) async throws -> MeetingSession? {
+        let profile = try readableProfile()
+        let saved = try await store(for: profile).keepCompactAudio(copies, for: id, expectedOwnership: expectedOwnership)
+        try checkReadable(profile)
+        return saved
+    }
+
     func loadHistoryForMaintenance() async throws -> [MeetingSession] {
         let profile = try readableProfile()
         let sessions = try await store(for: profile).loadHistory()

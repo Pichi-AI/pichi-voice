@@ -2,23 +2,64 @@ import Contacts
 import Combine
 import CoreLocation
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 
 /// Resolves one location at meeting start. Each attempt owns its native resources,
 /// so a late delegate callback cannot attach another meeting's location.
 @MainActor
-final class MeetingLocationService: NSObject, ObservableObject, MeetingLocationResolving, CLLocationManagerDelegate {
+final class MeetingLocationService: NSObject, ObservableObject, MeetingLocationResolving, MeetingAddressLooking,
+    CLLocationManagerDelegate {
     @Published private(set) var authorizationStatus: CLAuthorizationStatus
     @Published private(set) var isRequestingAuthorization = false
     private let authorizationManager: CLLocationManager
     private let settings: SettingsStore
+    private let makeManager: @MainActor () -> CLLocationManager
+    private let makeGeocoder: @MainActor () -> CLGeocoder
+    private let isOffScreen: @MainActor () -> Bool
+    private var screenObserver: AnyCancellable?
+    private var laterGeocoder: CLGeocoder?
 
-    init(settings: SettingsStore = .shared) {
+    init(settings: SettingsStore = .shared,
+         makeManager: @escaping @MainActor () -> CLLocationManager = { CLLocationManager() },
+         makeGeocoder: @escaping @MainActor () -> CLGeocoder = { CLGeocoder() },
+         isOffScreen: (@MainActor () -> Bool)? = nil,
+         notifications: NotificationCenter = .default) {
         self.settings = settings
-        let manager = CLLocationManager()
+        self.makeManager = makeManager
+        self.makeGeocoder = makeGeocoder
+        #if os(iOS)
+        self.isOffScreen = isOffScreen ?? { UIApplication.shared.applicationState == .background }
+        #else
+        self.isOffScreen = isOffScreen ?? { false }
+        #endif
+        let manager = makeManager()
         self.authorizationManager = manager
         self.authorizationStatus = manager.authorizationStatus
         super.init()
         manager.delegate = self
+        #if os(iOS)
+        self.screenObserver = notifications.publisher(for: UIApplication.didEnterBackgroundNotification)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.followUntilFirstFix() } }
+        #endif
+    }
+
+    var hasLocationAccess: Bool {
+        switch self.authorizationManager.authorizationStatus {
+        case .authorizedAlways, .authorizedWhenInUse: return true
+        default: return false
+        }
+    }
+
+    /// A single request answers only once it has the accuracy it asked for, which can take longer
+    /// than iOS serves an app that has left the screen (about ten seconds). A start link leaves
+    /// Pichi at once, so from then on the first usable fix of a continuous lookup is taken.
+    private func followUntilFirstFix() {
+        guard let attempt = self.attempt, attempt.location == nil, !attempt.followsUpdates,
+              self.hasLocationAccess else { return }
+        attempt.followsUpdates = true
+        attempt.manager.startUpdatingLocation()
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -43,13 +84,35 @@ final class MeetingLocationService: NSObject, ObservableObject, MeetingLocationR
 
     func cancelLocationLookup() {
         if let attempt = self.attempt { self.finish(id: attempt.id, result: nil) }
+        self.laterGeocoder?.cancelGeocode()
+    }
+
+    func address(latitude: Double, longitude: Double, language: PichiInterfaceLanguage) async throws -> String? {
+        try Task.checkCancellation()
+        let geocoder = self.makeGeocoder()
+        self.laterGeocoder = geocoder
+        defer { if self.laterGeocoder === geocoder { self.laterGeocoder = nil } }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String?, Error>) in
+                geocoder.reverseGeocodeLocation(CLLocation(latitude: latitude, longitude: longitude),
+                                                preferredLocale: language.locale) { placemarks, error in
+                    if let error, (error as? CLError)?.code != .geocodeFoundNoResult {
+                        continuation.resume(throwing: error)
+                    } else {
+                        continuation.resume(returning: placemarks?.first.flatMap(Self.compactAddress))
+                    }
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.laterGeocoder?.cancelGeocode() }
+        }
     }
     private final class Attempt {
         let id: UUID
         let startedAt: Date
         let languages: [PichiInterfaceLanguage]
         let manager: CLLocationManager
-        let geocoder = CLGeocoder()
+        let geocoder: CLGeocoder
         let continuation: CheckedContinuation<MeetingLocation?, Never>
         var timeout: Task<Void, Never>?
         var location: CLLocation?
@@ -58,17 +121,24 @@ final class MeetingLocationService: NSObject, ObservableObject, MeetingLocationR
         var locationRequestCount = 0
         var requestingLocation = false
         var requestedAuthorization = false
+        var followsUpdates = false
+        let progress: @MainActor (MeetingLocation) -> Void
 
         init(
             id: UUID,
             startedAt: Date,
             languages: [PichiInterfaceLanguage],
-            continuation: CheckedContinuation<MeetingLocation?, Never>
+            manager: CLLocationManager,
+            geocoder: CLGeocoder,
+            continuation: CheckedContinuation<MeetingLocation?, Never>,
+            progress: @escaping @MainActor (MeetingLocation) -> Void
         ) {
+            self.progress = progress
             self.id = id
             self.startedAt = startedAt
             self.languages = languages
-            self.manager = CLLocationManager()
+            self.manager = manager
+            self.geocoder = geocoder
             self.continuation = continuation
         }
 
@@ -87,6 +157,11 @@ final class MeetingLocationService: NSObject, ObservableObject, MeetingLocationR
     private var attempt: Attempt?
 
     func locate(startedAt: Date, languages: [PichiInterfaceLanguage]) async -> MeetingLocation? {
+        await self.locate(startedAt: startedAt, languages: languages, progress: { _ in })
+    }
+
+    func locate(startedAt: Date, languages: [PichiInterfaceLanguage],
+                progress: @escaping @MainActor (MeetingLocation) -> Void) async -> MeetingLocation? {
         guard Task.isCancelled == false else { return nil }
         // Historical sessions must never receive the device's current location.
         guard abs(startedAt.timeIntervalSinceNow) <= 30 else { return nil }
@@ -107,7 +182,10 @@ final class MeetingLocationService: NSObject, ObservableObject, MeetingLocationR
                     id: id,
                     startedAt: startedAt,
                     languages: uniqueLanguages,
-                    continuation: continuation
+                    manager: self.makeManager(),
+                    geocoder: self.makeGeocoder(),
+                    continuation: continuation,
+                    progress: progress
                 )
                 self.attempt = attempt
                 attempt.manager.delegate = self
@@ -149,11 +227,13 @@ final class MeetingLocationService: NSObject, ObservableObject, MeetingLocationR
         guard let location = locations.reversed().first(where: {
             Self.isUsable($0, startedAt: attempt.startedAt, now: Date())
         }) else {
-            self.requestLocation(for: attempt)
+            // A continuous lookup goes on by itself until a usable fix or the time limit.
+            if !attempt.followsUpdates { self.requestLocation(for: attempt) }
             return
         }
         attempt.location = location
         manager.stopUpdatingLocation()
+        if let result = attempt.result { attempt.progress(result) }
         self.resolveNextAddress(for: attempt)
     }
 
@@ -163,7 +243,7 @@ final class MeetingLocationService: NSObject, ObservableObject, MeetingLocationR
               attempt.location == nil else { return }
         attempt.requestingLocation = false
         if (error as? CLError)?.code == .locationUnknown {
-            self.requestLocation(for: attempt)
+            if !attempt.followsUpdates { self.requestLocation(for: attempt) }
         } else {
             self.finish(id: attempt.id, result: nil)
         }
@@ -173,7 +253,7 @@ final class MeetingLocationService: NSObject, ObservableObject, MeetingLocationR
         guard self.attempt?.id == attempt.id else { return }
         switch attempt.manager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse:
-            self.requestLocation(for: attempt)
+            if self.isOffScreen() { self.followUntilFirstFix() } else { self.requestLocation(for: attempt) }
         case .notDetermined:
             guard attempt.requestedAuthorization == false else { return }
             attempt.requestedAuthorization = true
@@ -188,6 +268,7 @@ final class MeetingLocationService: NSObject, ObservableObject, MeetingLocationR
     private func requestLocation(for attempt: Attempt) {
         guard self.attempt?.id == attempt.id,
               attempt.location == nil,
+              attempt.followsUpdates == false,
               attempt.requestingLocation == false else { return }
         // A stale or inaccurate first fix may be cached. Keep retries bounded.
         guard attempt.locationRequestCount < 3 else {
@@ -217,6 +298,7 @@ final class MeetingLocationService: NSObject, ObservableObject, MeetingLocationR
                       current.languageIndex == languageIndex else { return }
                 if let address {
                     current.addresses[language.rawValue] = address
+                    if let result = current.result { current.progress(result) }
                 }
                 current.languageIndex += 1
                 self.resolveNextAddress(for: current)

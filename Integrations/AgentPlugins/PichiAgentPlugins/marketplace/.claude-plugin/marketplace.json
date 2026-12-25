@@ -1,6 +1,6 @@
 {
   "name": "pichi-voice",
-  "description": "Read the meetings, file transcripts and dictations that Pichi Voice keeps on this Mac.",
+  "description": "Read the meetings, file transcripts and dictations that Pichi Voice keeps on this Mac, and turn audio and video files into text.",
   "owner": {
     "name": "Pichi AI",
     "url": "https://pichi.ai"
@@ -9,7 +9,7 @@
     {
       "name": "pichi-voice",
       "source": "./plugins/pichi-voice",
-      "description": "Read the meetings, file transcripts and dictations that Pichi Voice keeps on this Mac."
+      "description": "Read the meetings, file transcripts and dictations that Pichi Voice keeps on this Mac, and turn audio and video files into text."
     }
   ]
 }

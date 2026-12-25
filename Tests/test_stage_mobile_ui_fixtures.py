@@ -170,6 +170,21 @@ class StageMobileUIFixturesTests(unittest.TestCase):
                 self.assertEqual(len(audio), chunk['byteCount'])
                 self.assertEqual(hashlib.sha256(audio).hexdigest(), chunk['sha256'])
 
+    def test_listening_rows_stay_inside_their_sound(self):
+        self.stage('--set', 'listening')
+        for number in (122, 123):
+            with self.subTest(recording=number):
+                folder = self.session_file('SavedPlaybackMeeting.json').parent.parent / ('F0000000-0000-4000-8000-000000000%d' % number)
+                session = json.loads((folder / 'session.json').read_text())
+                self.assertEqual(session['id'], folder.name)
+                chunk = session['audioTracks'][0]['chunks'][0]
+                self.assertEqual(hashlib.sha256((folder / chunk['relativeFilePath']).read_bytes()).hexdigest(), chunk['sha256'])
+                rows = session['transcriptSegments']
+                self.assertEqual(len({row['id'] for row in rows}), len(rows))
+                times = [(row[edge]['value'] / row[edge]['timescale']) for row in rows for edge in ('start', 'end')]
+                self.assertEqual(times, sorted(times))
+                self.assertLessEqual(times[-1], chunk['presentationEnd']['value'] / chunk['presentationEnd']['timescale'])
+
     def test_debug_audio_needs_explicit_permission_for_its_folder(self):
         with self.assertRaises(SystemExit):
             self.stage('--set', 'debug-audio')

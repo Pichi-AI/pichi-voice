@@ -1,11 +1,17 @@
+import Combine
 import SwiftUI
 import UIKit
 
 /// The text of one paragraph. A tap on a word offers corrections beside it, and a word is rewritten in its
-/// place while the text around makes room.
+/// place while the text around makes room. While the recording plays, the phrase being said is marked and a
+/// tap on a word plays from there instead.
 struct MobileTranscriptText: UIViewRepresentable {
     let paragraph: MeetingTranscriptExporter.DisplayParagraph
     let words: MobileTranscriptWords
+    let playback: MeetingSegmentPlayback
+    let following: MobileTranscriptFollowing
+    /// Plays the recording from a moment.
+    let play: (Double) -> Void
     /// Opens the text for people who do not point at words.
     let edit: () -> Void
     @Environment(\.theme) private var theme
@@ -15,8 +21,9 @@ struct MobileTranscriptText: UIViewRepresentable {
 
     func updateUIView(_ view: MobileTranscriptTextView, context: Context) {
         view.opens(self.edit)
+        view.follows(self.playback, on: self.following, play: self.play)
         view.show(self.paragraph, in: .init(
-            font: self.theme.typography.nativeBodyFont(at: self.dynamicTypeSize), spacing: self.theme.metrics.spacing.xs,
+            font: self.theme.typography.nativeBodyFont(at: self.dynamicTypeSize), spacing: MeetingLiveParagraphRow.lineSpacing,
             radius: self.theme.metrics.corners.sm, text: self.theme.palette.primaryText, accent: self.theme.palette.accent
         ))
     }
@@ -58,6 +65,14 @@ final class MobileTranscriptTextView: UIView, UITextViewDelegate, UIGestureRecog
     private var paragraph: Paragraph
     private var style: Style?
     private let mark = WordMark()
+    /// The phrase being said while the recording plays, and where it was paused.
+    private(set) var spoken: NSRange? { didSet { if self.spoken != oldValue { self.showSpoken() } } }
+    private let spokenMark = WordMark()
+    private var phrases: MobileTranscriptPhrases?
+    private weak var playback: MeetingSegmentPlayback?
+    private var play: (Double) -> Void = { _ in }
+    private var changes: AnyCancellable?
+    private weak var following: MobileTranscriptFollowing?
     /// A touch that stops the page, clears a selection or ends editing does nothing more.
     private var isTouchSpent = false
     private var outsideTap: UITapGestureRecognizer?
@@ -70,6 +85,7 @@ final class MobileTranscriptTextView: UIView, UITextViewDelegate, UIGestureRecog
         super.init(frame: .zero)
         self.textView.delegate = self
         self.textView.cancel = { [weak self] in self?.finishEditing(saving: false) }
+        self.addSubview(self.spokenMark)
         self.addSubview(self.mark)
         self.addSubview(self.textView)
         let tap = UITapGestureRecognizer(target: self, action: #selector(self.tapped))
@@ -94,8 +110,64 @@ final class MobileTranscriptTextView: UIView, UITextViewDelegate, UIGestureRecog
 
     /// Without pointing at a word there is only the whole text to open.
     override func accessibilityActivate() -> Bool {
-        self.edit()
+        if self.isListening { self.listen(from: NSRange()) } else { self.edit() }
         return true
+    }
+
+    // MARK: - Listening
+
+    /// Follows the sound of the page.
+    func follows(_ playback: MeetingSegmentPlayback, on page: MobileTranscriptFollowing? = nil, play: @escaping (Double) -> Void) {
+        self.play = play
+        self.following = page
+        page?.add(self)
+        guard playback !== self.playback else { return }
+        self.playback = playback
+        let progress = playback.progress
+        // The values arrive before they are set, so they are read a moment later. A page that is being moved goes on following.
+        self.changes = Publishers.Merge4(
+            playback.$activeSegmentID.map { _ in }, playback.$isLoading.map { _ in }, progress.$elapsed.map { _ in }, progress.$isPlaying.map { _ in }
+        ).receive(on: DispatchQueue.main).sink { [weak self] in self?.follow() }
+    }
+
+    func follow() {
+        guard let playback, let active = playback.activeSegmentID, self.editing == nil,
+              self.holds(active),
+              // At its end nothing is being said any more.
+              playback.isLoading || playback.progress.isPlaying || playback.progress.elapsed < playback.progress.duration
+        else { return self.spoken = nil }
+        self.spoken = self.timed.place(at: playback.position ?? 0)
+    }
+
+    func holds(_ segment: MeetingTranscriptSegmentID) -> Bool {
+        self.paragraph.id == segment || self.paragraph.segments.contains { $0.id == segment }
+    }
+
+    /// Where the phrase being said stands on the page.
+    func spokenPlace(on page: UIScrollView) -> CGRect? {
+        guard let spoken, let first = self.rects(of: spoken).first else { return nil }
+        return self.convert(self.rects(of: spoken).reduce(first) { $0.union($1) }, to: page)
+    }
+
+    private var timed: MobileTranscriptPhrases {
+        if let phrases { return phrases }
+        let phrases = MobileTranscriptPhrases(self.paragraph)
+        self.phrases = phrases
+        return phrases
+    }
+
+    /// Words are corrected only while nothing plays.
+    private var isListening: Bool { self.playback.map { $0.isLoading || $0.progress.isPlaying } ?? false }
+
+    /// Plays from a word.
+    func listen(from place: NSRange) {
+        self.play(self.timed.time(of: place) ?? self.paragraph.firstSegment.start.seconds)
+    }
+
+    private func showSpoken() {
+        let rects = self.spoken.map(self.rects) ?? []
+        if !rects.isEmpty { self.spokenMark.cover(rects.map { $0.insetBy(dx: -3, dy: -1) }) }
+        self.spokenMark.alpha = rects.isEmpty ? 0 : 1
     }
 
     // MARK: - The text
@@ -129,8 +201,12 @@ final class MobileTranscriptTextView: UIView, UITextViewDelegate, UIGestureRecog
         }
         self.tintColor = UIColor(style.accent)
         self.mark.radius = style.radius
+        self.spokenMark.radius = style.radius
         self.accessibilityLabel = words.text
         self.marked = nil
+        self.phrases = nil
+        self.spoken = nil
+        defer { self.follow() }
         guard fading, self.window != nil else { return self.setText(text) }
         UIView.transition(with: self.textView, duration: 0.25, options: [.transitionCrossDissolve, .allowUserInteraction]) { self.setText(text) }
     }
@@ -158,7 +234,9 @@ final class MobileTranscriptTextView: UIView, UITextViewDelegate, UIGestureRecog
         super.layoutSubviews()
         self.textView.frame = self.bounds
         self.showMark()
+        self.showSpoken()
         self.reveal()
+        self.following?.placed(self)
     }
 
     // MARK: - Pointing at a word
@@ -208,9 +286,13 @@ final class MobileTranscriptTextView: UIView, UITextViewDelegate, UIGestureRecog
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
     @objc private func tapped(_ tap: UITapGestureRecognizer) {
-        guard !self.isTouchSpent, self.textView.selectedRange.length == 0, let place = self.word(at: tap.location(in: self.textView)),
-              self.words.isReady() else { return }
-        self.point(at: place)
+        guard !self.isTouchSpent, self.textView.selectedRange.length == 0, let place = self.word(at: tap.location(in: self.textView)) else { return }
+        self.touch(place)
+    }
+
+    /// A word that is touched is played from while the recording plays, and corrected otherwise.
+    func touch(_ place: NSRange) {
+        if self.isListening { self.listen(from: place) } else if self.words.isReady() { self.point(at: place) }
     }
 
     @objc private func hovered(_ hover: UIHoverGestureRecognizer) {
@@ -220,7 +302,7 @@ final class MobileTranscriptTextView: UIView, UITextViewDelegate, UIGestureRecog
         if place != self.marked { self.marked = place }
     }
 
-    private var page: UIScrollView? {
+    var page: UIScrollView? {
         var view = self.superview
         while let current = view, !(current is UIScrollView) { view = current.superview }
         return view as? UIScrollView
@@ -285,7 +367,7 @@ final class MobileTranscriptTextView: UIView, UITextViewDelegate, UIGestureRecog
     /// Several words are selected as anywhere else and then rewritten as one.
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
         let words = TranscriptWords(self.paragraph)
-        guard self.editing == nil, let selected = Range(range, in: words.text), let place = words.words(in: selected) else { return nil }
+        guard self.editing == nil, !self.isListening, let selected = Range(range, in: words.text), let place = words.words(in: selected) else { return nil }
         return UIMenu(children: [self.rewriting(NSRange(place, in: words.text))] + suggestedActions)
     }
 
@@ -294,6 +376,7 @@ final class MobileTranscriptTextView: UIView, UITextViewDelegate, UIGestureRecog
     func rewrite(_ place: NSRange) {
         guard self.editing == nil, let shown = self.text(at: place), self.words.isReady() else { return }
         self.editing = Editing(shown: shown, place: place, after: self.paragraph.text.utf16.count - place.upperBound)
+        self.spoken = nil
         self.words.endEditing?()
         self.words.endEditing = { [weak self] in self?.finishEditing() }
         self.isAccessibilityElement = false
@@ -403,7 +486,7 @@ final class PlainTextView: UITextView {
     @objc private func escape() { self.cancel() }
 }
 
-/// The pale place of a word, one rounded piece on each line it takes.
+/// The pale place of a word or a phrase, one rounded piece on each line it takes.
 private final class WordMark: UIView {
     var radius: CGFloat = 0
     private var pieces: [CGRect] = []
@@ -425,8 +508,12 @@ private final class WordMark: UIView {
     }
 
     override func draw(_ rect: CGRect) {
-        self.tintColor.withAlphaComponent(0.16).setFill()
-        for piece in self.pieces { UIBezierPath(roundedRect: piece, cornerRadius: self.radius).fill() }
+        // On black the same veil can hardly be seen.
+        self.tintColor.withAlphaComponent(self.traitCollection.userInterfaceStyle == .dark ? 0.36 : 0.16).setFill()
+        // Filled at once, so pieces of neighbouring lines that touch do not add up.
+        let path = UIBezierPath()
+        for piece in self.pieces { path.append(UIBezierPath(roundedRect: piece, cornerRadius: self.radius)) }
+        path.fill()
     }
 }
 

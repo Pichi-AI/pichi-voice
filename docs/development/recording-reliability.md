@@ -29,6 +29,9 @@ one coalesced successor. A complete compatibility manifest is written at Stop.
 
 Each CAF capsule contains the track identity, frame extent, measured clock and
 relevant capture eras. It contains no transcript, model weights or credentials.
+A file takes its number only once it holds sound, and a name already on disk is
+passed over. Numbers therefore only have to rise: a missing one never makes the
+rest of a track impossible to save or recover.
 The per-chunk journal and the capsule provide independent recovery paths. Recovery
 confines paths, rejects symlinks, verifies format/frame count and hashes the actual
 file before publishing it as a ready asset. A metadata or verification failure
@@ -78,8 +81,36 @@ the level reads `trackLevels`, and a view that shows time keeps its own clock.
 | On iPhone or iPad a call, Siri, an alarm, an audio-services reset or a changed audio device silences the microphone | Pause: close admission, finalize the chunk and show the pause on the recording screen and Live Activity. Restart the same microphone when the interruption ends, when the app is opened again, or right after the change, with about eight seconds of bounded retries; the next samples start a new chunk and writer epoch at their own host time. End the recording only when a restart definitely due in the foreground keeps failing; a background app keeps waiting. Stop during a pause succeeds. Voice enrollment needs one uninterrupted sample and still ends. A memory-only recording without streaming recognition also ends: its only audio owner cannot take a jump in time | The recording continues as one session with its gap. After a final failure transcribe the captured audio without waiting for Retry and say that the recording stopped, not that transcription was interrupted |
 | On iPhone or iPad the microphone sends nothing for a moment without any system notification | Keep recording: the next packet starts a new chunk and writer epoch at its own host time, and the epoch boundary stores the measured size of the hole. A clock that moved back is not a hole | Log the size. From 0.5 s mark live coverage incomplete once and count one dropped input of the track, so no later pass may call the transcript complete; a shorter hole keeps only its measured boundary |
 | Index and sidecar lost | Preserve CAF | Recover clock/frame facts from its bounded capsule |
+| The app is killed while it records | The open CAF keeps every packet written so far | The recovery scan of the next launch takes it into the recording: the chunk's journaled intent and last checkpoint give its place on the clock, the file its length. No other read does this, because the open file of a running recording looks the same. A missing number before it is counted as lost input. The recording is then offered as interrupted, like any other cut one |
+| A numbered file of a track is missing | Not applicable | Open and recover every other file under its own name, count the missing one as lost input and never claim complete coverage |
 | User stops | Join capture and close files before waiting for retained live transcript saves | Healthy live mode finalizes without replay. Retained streaming that was deferred or shed an interval tries saved audio once. If recovery fails, keep the protected partial and offer retry |
 | A new recording starts while an earlier meeting is transcribed | Start as soon as the earlier capture is closed and the microphone is handed back; transcription never holds the microphone. Refuse only when the earlier audio cannot be transcribed again (no saved files) | Put the transcription aside with its saved audio and steps, show it as waiting, and continue it without a request after the new meeting is processed. Title and notes edits are written at once, not with the result. A continued transcription that fails keeps its audio until the person deals with that meeting; starting another recording is not an answer to a failure nobody saw. On iPhone and iPad a failed meeting, the one just stopped included, frees the queue at once; the Mac page shows the failure first and frees it when it is left. The queue lives in memory: after a relaunch the meeting offers Retry |
+
+### A finished recording on iPhone and iPad is kept compact
+
+Uncompressed sound takes 230 MB an hour. A recording started on iPhone or iPad carries
+`retention.compactsAudio`; once its transcript is complete, or a day after its end when it
+is not, `MeetingAudioCompaction` keeps each file as AAC at 48 kbit/s, about 23 MB an hour.
+Recordings without the mark and all recordings on the Mac stay as they were captured.
+Capture and the first transcription never see compressed sound.
+
+- One file at a time: encode beside the capture, read the copy back, compare its length and
+  every second of its sound with the capture, sync, rename. Then write the per-chunk record, then the
+  recording. The capture is deleted last, so a stop at any point leaves at least one whole
+  file for every minute. A file that fails the comparison stays uncompressed.
+- The chunk keeps the identity of its capture (path, size, SHA-256, frames), with that asset
+  marked `evicted`, and names the copy in `playbackArchiveAsset`. Saved results and
+  checkpoints therefore stay valid. Read sound through `storedRelativeFilePath`,
+  `fileURL(relativeTo:)` or `MeetingAnalysisSpan.storedFile`, never through the capture path.
+- It works only while nothing records or transcribes, rests longer than it works, because
+  iPadOS ends a background app whose thread is busy for 9 of 15 seconds, and gives way to a
+  start at once. It takes no mutation gate, which would make a start fail.
+- A player or an export holds a `MeetingAudioReading`; captures are not deleted meanwhile.
+  Deleting a recording or its sound joins the work first.
+
+The first launch of a new app version also empties the system's cache of compiled models
+(`MobileCompiledModelCache`). iOS adds about 200 MB there for every installed version and
+removes nothing; the models in use are prepared again for a new version in any case.
 
 The writer bounds both PCM bytes and duration. It never substitutes an unlimited
 queue for reliability. If the OS supplies no samples, storage cannot accept bytes,

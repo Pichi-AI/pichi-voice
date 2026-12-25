@@ -15,9 +15,12 @@ func serveAgents(options: [String], bundleIdentifier: String, executable: URL) -
     let info = NSDictionary(contentsOf: executable.deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Info.plist", isDirectory: false))
     let appName = info?["CFBundleDisplayName"] as? String ?? "Pichi Voice"
+    let preference: (String) -> Any? = { FluidServeMeetings.appPreference($0, bundleIdentifier: bundleIdentifier) }
+    let bridge = PichiAgentAppBridge(preference: preference, appName: appName)
     let library = PichiAgentLibrary(
         appName: appName, meetingsRoot: meetingsRoot,
-        preference: { FluidServeMeetings.appPreference($0, bundleIdentifier: bundleIdentifier) }
+        preference: preference,
+        transcribe: bridge.transcribe(path:)
     )
     PichiAgentServer(
         title: appName, version: info?["CFBundleShortVersionString"] as? String ?? "0",

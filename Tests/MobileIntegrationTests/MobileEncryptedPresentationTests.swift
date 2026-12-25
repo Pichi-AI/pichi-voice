@@ -365,19 +365,19 @@ private actor SavedAccountStore: LegacyAccountSessionStoring {
     func clear() { session = nil }
 }
 
-private actor SavedAccountUnusedCredentials: AccountCredentialStoring {
+actor SavedAccountUnusedCredentials: AccountCredentialStoring {
     func load() -> AccountGrant? { nil }
     func save(_ grant: AccountGrant) {}
     func clear() {}
 }
 
-@MainActor private final class ColdHistoryBrowser: AccountBrowserAuthenticating {
+@MainActor final class ColdHistoryBrowser: AccountBrowserAuthenticating {
     func authenticate(url: URL, callbackScheme: String) async throws -> URL { throw AccountError.unconfigured }
     func authenticate(url: URL, callbackScheme: String, requiresExplicitIdentity: Bool) async throws -> URL { throw AccountError.unconfigured }
     func cancel() {}
 }
 
-private struct ColdHistoryTransport: AccountTransporting {
+struct ColdHistoryTransport: AccountTransporting {
     func authorizationURL(state: String, nonce: String, challenge: String) async throws -> URL { throw AccountError.unconfigured }
     func exchange(code: String, verifier: String, nonce: String) async throws -> AccountTokenResponse { throw AccountError.unconfigured }
     func refresh(_ grant: AccountGrant) async throws -> AccountTokenResponse { throw AccountError.unconfigured }

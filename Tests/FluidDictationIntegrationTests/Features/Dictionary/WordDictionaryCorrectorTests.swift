@@ -336,6 +336,25 @@ final class WordDictionaryCorrectorTests: XCTestCase {
         XCTAssertEqual(self.corrected("при габалин"), "прегабалин")
     }
 
+    /// While a text is still being heard, its last word may be only the beginning of another one.
+    func testAnUnfinishedWordNeverBecomesAnotherOne() {
+        let corrector = WordDictionaryCorrector(words: ["парацетамол", "пирацетам", "Фрагмин", "бисопролол", "метформин"].map { .init(text: $0) }
+            + [.init(text: "Pichi", heardAs: ["питчи"]), .init(text: "Pichi Meet", heardAs: ["питчи мит"])])
+        func heard(_ text: String) -> String { corrector.corrected(text, isUnfinished: true) }
+        // Another listed word, an ordinary word and a listed phrase go on after the same letters.
+        for (beginning, finished) in [("Пьёт парацетам", "Пьёт пирацетам"), ("Это фрагмен", "Это Фрагмин"), ("Открой питчи", "Открой Pichi")] {
+            XCTAssertEqual(heard(beginning), beginning)
+            XCTAssertEqual(corrector.corrected(beginning), finished)
+            XCTAssertEqual(heard(beginning + " и"), finished + " и", "The next word has ended it")
+            XCTAssertEqual(heard(beginning + "."), finished + ".", "So has a full stop")
+        }
+        // Nothing else begins like these, so they need not wait.
+        XCTAssertEqual(heard("Пьёт бисапролол"), "Пьёт бисопролол")
+        XCTAssertEqual(heard("Пьёт мет формин"), "Пьёт метформин")
+        XCTAssertEqual(heard("Открой питчи мит"), "Открой Pichi Meet")
+        XCTAssertEqual(heard(""), "")
+    }
+
     func testAListedMishearingWinsEvenWhenItIsAnExistingWord() {
         let words = [WordDictionaryFile.Word(text: "Pichi", heardAs: ["печи"]), .init(text: "Нольпаза", heardAs: ["ноль паза", "ноль"])]
         XCTAssertEqual(WordDictionaryCorrector(words: words).corrected("Открой печи и прими ноль паза"), "Открой Pichi и прими Нольпаза")
@@ -797,6 +816,8 @@ final class WordDictionaryCorrectorTests: XCTestCase {
         XCTAssertEqual(corrector.corrected("Нет, это компания Aspenity."), "Нет, это компания Аспенити.")
         XCTAssertEqual(corrector.corrected("Позвоните в отдел о Spenity"), "Позвоните в отдел Аспенити", "Its first vowel stands apart")
         XCTAssertEqual(corrector.corrected("Это Asпениit"), "Это Аспенити")
+        XCTAssertEqual(corrector.corrected("Да, это Aspenity", isUnfinished: true), "Да, это Аспенити")
+        XCTAssertEqual(corrector.corrected("Да, это Aspir", isUnfinished: true), "Да, это Aspir", "Not said to the end")
         XCTAssertEqual(corrector.corrected("Our company is Aspenity", isRussian: false), "Our company is Aspenity")
     }
 
@@ -814,7 +835,9 @@ final class WordDictionaryCorrectorTests: XCTestCase {
     /// One Latin letter in a Russian word looks right and yet is another word for a search.
     func testAWordOfBothAlphabetsIsFoundInEveryDictionary() {
         let corrector = self.corrector(own: ["Аспенити"], before: ["аторвастатин"])
-        XCTAssertEqual(corrector.corrected("Телмисартан и A" + "торвастатин."), "Телмисартан и Аторвастатин.")
+        for (text, isUnfinished) in [("Телмисартан и A" + "торвастатин.", false), ("Телмисартан и A" + "торвастатин.", true)] {
+            XCTAssertEqual(corrector.corrected(text, isUnfinished: isUnfinished), "Телмисартан и Аторвастатин.")
+        }
         XCTAssertEqual(self.corrected("Пьёт aмлодипин"), "Пьёт амлодипин")
     }
 

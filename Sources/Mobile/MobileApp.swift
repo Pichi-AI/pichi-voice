@@ -25,6 +25,10 @@ final class AppServices: ObservableObject {
     /// Other apps on this device read live transcripts through it. Production composition only.
     private(set) var localAPI: MobileLocalAPIBridge?
     private var requiredPreparationTask: Task<Void, Never>?
+    private var launchChores: Task<Void, Never>?
+    /// True from a launch until it has looked at the model files.
+    private var owesModelCheck = false
+    private let wordDictionary: @MainActor () -> MobileWordDictionary
     @Published private(set) var isUIReady = false
     @Published private(set) var hasRestoredAccount = false
     private var accountRestorationTask: Task<Void, Never>?
@@ -72,11 +76,15 @@ final class AppServices: ObservableObject {
          privacyRedactor: (any TranscriptTextRedacting)? = nil,
          microphoneResolver: (@MainActor (String?) async throws -> MeetingMicrophoneIdentity)? = nil,
          recordingActivity: MobileRecordingActivityOwner? = nil,
+         requiredResources: MobileRequiredResources? = nil,
          wordDictionary: @escaping @MainActor () -> MobileWordDictionary = { .shared }) {
+        self.wordDictionary = wordDictionary
         let isProductionComposition = store == nil && settings == nil && accountSession == nil
             && privateProfiles == nil && injectedCapture == nil && privacy == nil && privacyRedactor == nil
             && microphoneResolver == nil && publicationHTTP == nil && recordingCipher == nil
             && meetingModelResidency == nil
+        // Before anything here can open a model.
+        if isProductionComposition { MobileCompiledModelCache.remove(MobileCompiledModelCache.retireEarlierVersions()) }
         // Only a deliberate facade injection can install an observer in a fixture.
         // A generic test store must never touch the global facade or production HTTP.
         let publicationStore = isProductionComposition ? PrivateProfileMeetingStore.shared
@@ -111,7 +119,8 @@ final class AppServices: ObservableObject {
         let resolveMicrophone = microphoneResolver ?? { try await IOSMeetingCaptureEngine.defaultMicrophone(preferredUID: $0) }
         self.asr = asr; self.meetingStore = store; self.transcriptPrivacy = privacy
         self.recordingActivity = recordingActivity
-        self.requiredResources = MobileRequiredResources(speakerLabelsEnabled: { settings.meetingSpeakerLabelsEnabled })
+        self.requiredResources = requiredResources
+            ?? MobileRequiredResources(speakerLabelsEnabled: { settings.meetingSpeakerLabelsEnabled })
         self.privacyActivation = MobilePrivacyActivation(settings: settings, canPrepare: {
             asr.activeExclusiveActivity == nil && !asr.hasActiveModelPreparation
                 && !residency.isExclusive
@@ -184,7 +193,7 @@ final class AppServices: ObservableObject {
                 try PichiMeetingProviderFactory.validateRecordingConfiguration($0, isAppleSilicon: CPUArchitecture.isAppleSilicon)
             }
         )
-        for publisher in [settings.objectWillChange, asr.objectWillChange, meetingSessionCoordinator.objectWillChange, requiredResources.objectWillChange] {
+        for publisher in [settings.objectWillChange, asr.objectWillChange, meetingSessionCoordinator.objectWillChange, self.requiredResources.objectWillChange] {
             publisher.sink { [weak self] in
                 Task { @MainActor in
                     // objectWillChange arrives before its new setting/activity is committed.
@@ -228,6 +237,7 @@ final class AppServices: ObservableObject {
                 return !self.meetingSessionCoordinator.isQuiescent || self.privateProfiles.hasRetainedCaptureStopHandler
             }, prepare: { [weak self] in
                 guard let self else { throw AccountError.isolationRequired }
+                self.launchChores?.cancel(); await self.launchChores?.value
                 self.requiredPreparationTask?.cancel(); await self.requiredPreparationTask?.value
                 self.requiredPreparationTask = nil
                 await self.updateIdlePreparation()
@@ -284,8 +294,8 @@ final class AppServices: ObservableObject {
             grantStore.forgetEarlierInstallation(settings)
             let bridge = MobileLocalAPIBridge(
                 recorder: MobileLocalAPICoordinatorRecording(coordinator: meetingSessionCoordinator,
-                    required: requiredResources, privacyActivation: privacyActivation, settings: settings,
-                    publications: .visibleProfile(self.privateProfiles)),
+                    required: self.requiredResources, privacyActivation: privacyActivation, settings: settings,
+                    publications: .visibleProfile(self.privateProfiles), store: store, wordDictionary: wordDictionary),
                 grantStore: grantStore,
                 environment: .production(services: self, settings: settings, kiosk: .shared))
             bridge.observe(self.privateProfiles, restored: $hasRestoredAccount)
@@ -313,17 +323,48 @@ final class AppServices: ObservableObject {
         guard !hasRestoredInitialState, hasRestoredAccount, PrivateProfileStorage.acceptsNewWork else { return }
         let profile = PrivateProfileStorage.current
         await meetingSessionCoordinator.ensureRestored()
-        await meetingSessionCoordinator.sweepExpiredAudio()
         guard PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(profile) else { return }
         hasRestoredInitialState = true
         privacyActivation.restore()
+        owesModelCheck = true
+        // Its own task: the screen that asked may go away while the chores wait for a recording to end.
+        launchChores = Task { @MainActor [weak self] in await self?.runLaunchChores(profile) }
+        await updateIdlePreparation()
+    }
+
+    /// The work a launch owes beside its screen. It reads the whole history and loads and checks model
+    /// files, which a recording asked for by a link needs right after the link is answered.
+    private func runLaunchChores(_ profile: PrivateProfileSnapshot) async {
+        guard await waitUntilFreeForLaunchChores(profile) else { return await finishModelCheck() }
+        // Read and indexed now, so the first recording's live text does not wait for it.
+        _ = await wordDictionary().active.prepared()
+        await meetingSessionCoordinator.sweepExpiredAudio()
+        // A link may have arrived while the history was read.
+        guard await waitUntilFreeForLaunchChores(profile) else { return await finishModelCheck() }
         requiredPreparationTask = Task { @MainActor [weak self] in
             guard let self else { return }
             // Artifact installation only. ASR follows explicit selection; optional privacy
             // has its own requested transaction and is never downloaded here.
             try? await requiredResources.prepare(modelID: settings.selectedSpeechModel.rawValue)
+            await finishModelCheck()
         }
+    }
+
+    /// The check counts as other work on the model and lets a prepared one go, so the model is prepared
+    /// ahead only after it. Prepared earlier, it would be loaded twice at every launch.
+    private func finishModelCheck() async {
+        owesModelCheck = false
         await updateIdlePreparation()
+    }
+
+    /// False once the chores are cancelled or their profile is closed.
+    private func waitUntilFreeForLaunchChores(_ profile: PrivateProfileSnapshot) async -> Bool {
+        while !Task.isCancelled {
+            await localAPI?.waitForLinks()
+            if meetingSessionCoordinator.isQuiescent, !meetingSessionCoordinator.hasPendingStart { break }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        return !Task.isCancelled && PrivateProfileStorage.acceptsNewWork && PrivateProfileStorage.isReadable(profile)
     }
 
     func restoreAccountBeforePrivateUI() async {
@@ -404,6 +445,8 @@ final class AppServices: ObservableObject {
         accountValidationTask = nil
         await cloudPublicationActivation?.shutdown()
         await accountSession.shutdown()
+        launchChores?.cancel()
+        await launchChores?.value
         await idlePreparation.shutdown()
         await meetingSessionCoordinator.shutdownForTermination()
         await asr.shutdownForTermination()
@@ -429,7 +472,7 @@ final class AppServices: ObservableObject {
             || asr.hasActiveModelPreparation
             || (meetingModelResidency.isExclusive && !meetingActivity)
             || meetingModelResidency.hasOrdinaryOperations
-            || isPreparingIdleResources
+            || isPreparingIdleResources || owesModelCheck
         let identity = [transcriptPrivacy.checkpointIdentity ?? "", settings.selectedSpeechModel.rawValue,
                         settings.meetingTranscriptionBackendID.rawValue,
                         settings.meetingRecordingDefaults.languageCode ?? "",
@@ -580,6 +623,7 @@ struct PichiVoiceMobileApp: App {
 
     @ViewBuilder private var meetingRoot: some View {
         PrivateProfileRoot(services: services, profiles: services.privateProfiles) { privateMeetingContent }
+            .modifier(MobileLinkCover(bridge: services.localAPI))
     }
 
     @ViewBuilder private var privateMeetingContent: some View {

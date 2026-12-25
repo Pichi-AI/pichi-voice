@@ -61,7 +61,7 @@ nonisolated struct MeetingChunkAudioObserver: MeetingChunkAudioObserving {
         let authority: (path: String, byteCount: Int64, sha256: String, asset: MeetingAudioAsset?)
         if chunk.audioSchemaVersion != nil {
             guard let asset = chunk.captureAnalysisAsset,
-                  asset.presence == .ready,
+                  asset.presence == .ready || chunk.compactAudio != nil,
                   asset.role == .captureAnalysis,
                   asset.encoding == .linearPCMFloat32CAFV1,
                   asset.validationIssues().isEmpty,
@@ -69,7 +69,11 @@ nonisolated struct MeetingChunkAudioObserver: MeetingChunkAudioObserving {
             else {
                 return .failed(.analysisAssetInvalid, detail: "A PCM-first chunk has no valid ready linear-PCM capture asset.")
             }
-            authority = (asset.relativeFilePath, asset.byteCount, hash, asset)
+            if let compact = chunk.compactAudio {
+                authority = (compact.relativeFilePath, compact.byteCount, compact.sha256 ?? "", asset)
+            } else {
+                authority = (asset.relativeFilePath, asset.byteCount, hash, asset)
+            }
         } else {
             guard chunk.byteCount > 0, !chunk.sha256.isEmpty else {
                 return .failed(.emptyAudio, detail: "The session manifest records no bytes for this chunk.")
@@ -113,7 +117,16 @@ nonisolated struct MeetingChunkAudioObserver: MeetingChunkAudioObserving {
             return .failed(.hashChanged, detail: "Recorded digest no longer matches the file.")
         }
 
-        return Self.decodedFacts(at: url, byteCount: actualByteCount, sha256: digest, asset: authority.asset)
+        guard let compact = chunk.compactAudio else {
+            return Self.decodedFacts(at: url, byteCount: actualByteCount, sha256: digest, asset: authority.asset)
+        }
+        // The compact copy must decode to exactly the capture's frames. The chunk is still known by
+        // the capture it was made from; the file that was read is reported beside it.
+        let facts = Self.decodedFacts(at: url, byteCount: chunk.captureAnalysisAsset?.byteCount ?? 0,
+                                      sha256: chunk.captureAnalysisAsset?.sha256 ?? "", asset: authority.asset)
+        guard case var .observed(audio) = facts else { return facts }
+        audio.compactAudio = compact
+        return .observed(audio)
     }
 
     /// What a decoder actually reports. Codec priming stays `unknown(.decoderDidNotReport)`:

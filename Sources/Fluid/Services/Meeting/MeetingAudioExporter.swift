@@ -52,7 +52,7 @@ nonisolated enum MeetingAudioExporter {
                 where chunk.finalizationState == .finalized && chunk.byteCount > 0 {
                 try Task.checkCancellation()
                 let hostClock = session.timebase.recordingTimePolicy == .hostMonotonicV1
-                let path = hostClock ? chunk.captureAnalysisAsset?.relativeFilePath : MeetingAudioPresentation.relativePlaybackPath(for: chunk)
+                let path = hostClock ? chunk.compactAudio?.relativeFilePath ?? chunk.captureAnalysisAsset?.relativeFilePath : MeetingAudioPresentation.relativePlaybackPath(for: chunk)
                 guard let path, chunk.presentationStart.timescale > 0, chunk.presentationEnd.timescale > 0,
                       chunk.presentationEnd > chunk.presentationStart else { throw CocoaError(.fileReadCorruptFile) }
                 let source = try MeetingChunkPathConfinement.containedURL(sessionDirectory: sourceDirectory, relativePath: path)

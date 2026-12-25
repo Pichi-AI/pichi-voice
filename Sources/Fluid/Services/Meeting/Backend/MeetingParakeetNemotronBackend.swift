@@ -206,12 +206,15 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
             let neutralAttempt = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
             let stableTracks = try manifest.tracks.map { track in
                 let spans = track.spans.map { span in
-                    MeetingAnalysisSpan(id: MeetingAnalysisSpan.stableID(attemptID: neutralAttempt, chunk: span.chunk, pieceIndex: span.pieceIndex),
+                    // The same sound kept compact since then is still the same input.
+                    var observed = span.observed
+                    observed.compactAudio = nil
+                    return MeetingAnalysisSpan(id: MeetingAnalysisSpan.stableID(attemptID: neutralAttempt, chunk: span.chunk, pieceIndex: span.pieceIndex),
                         chunk: span.chunk, pieceIndex: span.pieceIndex, trackKind: span.trackKind, analysisEpochID: span.analysisEpochID,
                         recordedInterval: span.recordedInterval, sourceLocalInterval: span.sourceLocalInterval,
                         analysisInterval: span.analysisInterval, presentationInterval: span.presentationInterval,
                         presentationMapping: span.presentationMapping, captureEra: span.captureEra, admission: span.admission,
-                        observed: span.observed, discontinuity: span.discontinuity, timing: span.timing)
+                        observed: observed, discontinuity: span.discontinuity, timing: span.timing)
                 }
                 let ids = Dictionary(uniqueKeysWithValues: zip(track.spans.map(\.id), spans.map(\.id)))
                 let gaps = track.gaps.map { gap in

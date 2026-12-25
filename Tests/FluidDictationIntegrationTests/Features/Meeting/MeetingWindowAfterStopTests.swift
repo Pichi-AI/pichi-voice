@@ -714,9 +714,15 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         XCTAssertTrue(coordinator.queueProcessing(sessionID: second.id), "Asking twice keeps one turn")
         XCTAssertEqual(coordinator.waitingProcessing.entries.map(\.sessionID), [second.id])
         XCTAssertTrue(coordinator.canRenameSession(second.id), "A waiting meeting can be renamed")
+        let joined = Task { () -> MeetingSessionState? in
+            await coordinator.joinWaitingProcessing(second.id)
+            return try await store.load(id: second.id)?.state
+        }
 
         processing.openGate()
         _ = try await retry.value
+        let state = try await joined.value
+        XCTAssertEqual(state, .completed, "Whoever waits for its turn is let go once it is finished")
         try await self.waitUntil("The queued meeting must be transcribed") {
             (try? await store.load(id: second.id))?.state == .completed
         }
@@ -956,13 +962,13 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         XCTAssertEqual(failed?.hasRetryableAudio, true)
     }
 
-    /// A crash while the stopped meeting's audio is still being prepared: the recording itself had ended with
-    /// Stop, so only the transcription was interrupted.
+    /// A crash while the microphone is being given back or the stopped meeting's audio is still being prepared:
+    /// the recording itself had ended with Stop, so only the transcription was interrupted.
     func testARestartBeforeTheFirstStageInterruptsTheTranscriptionNotTheRecording() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = MeetingSessionStore(rootDirectory: dir)
-        for (state, isRecordingInterrupted) in [(MeetingSessionState.processing, false), (.recording, true)] {
+        for (state, isRecordingInterrupted) in [(MeetingSessionState.processing, false), (.stopping, false), (.recording, true)] {
             var session = self.makeSession(state: state, endedAt: Date(),
                                            audioTracks: [self.makeMicrophoneTrack(chunks: [self.makeFinalizedChunk()])])
             session.processingAttempts = [MeetingProcessingAttempt(

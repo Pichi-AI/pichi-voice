@@ -97,6 +97,24 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
         }
     }
 
+    /// Writes the words of a phrase right. What was heard lately tells its language, and the last word of an unfinished
+    /// phrase may be only the beginning of one.
+    typealias LiveCorrection = @Sendable (_ phrase: String, _ lately: [String], _ isUnfinished: Bool) -> String
+
+    /// The same for a recording that is still being heard, ready once the dictionaries have been read.
+    func liveCorrection(languageCode: String) -> Task<LiveCorrection, Never>? {
+        guard self.hasWords else { return nil }
+        let index = self.active
+        return Task.detached(priority: .userInitiated) {
+            let dictionary = index.value
+            return { phrase, lately, isUnfinished in
+                dictionary.corrected(phrase, isRussian: Self.isRussian(lately + [phrase], languageCode: languageCode), isUnfinished: isUnfinished)
+            }
+        }
+    }
+
+    private var hasWords: Bool { !self.words.isEmpty || self.lists.contains { self.enabled.contains($0.id) } }
+
     /// The language of a recording, given its turns or paragraphs. A short answer alone does not tell it, and the first
     /// forty in Cyrillic letters tell it as well as an hour of them. A talk may begin in another language.
     nonisolated static func isRussian(_ texts: [String], languageCode: String) -> Bool {

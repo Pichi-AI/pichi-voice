@@ -38,7 +38,7 @@ struct MeetingSegmentAudioPlayer: View {
                         }
                         .fluidAction(size: .icon, quiet: true)
                         .disabled(self.isLoading)
-                        .accessibilityLabel(self.progress.isPlaying ? AppLocalization.text("Pause audio chunk") : AppLocalization.text("Play audio chunk"))
+                        .accessibilityLabel(AppLocalization.text(self.progress.isPlaying ? self.names.pause : self.names.play))
                         self.action("Forward 5 seconds", symbol: "goforward.5") { self.playback.skip(by: 5) }
                     }
                 }
@@ -73,7 +73,7 @@ struct MeetingSegmentAudioPlayer: View {
             )
             .fluidSlider()
             .disabled(self.isLoading || self.progress.duration <= 0)
-            .accessibilityLabel("Audio chunk position")
+            .accessibilityLabel(AppLocalization.text(self.names.position))
             .accessibilityValue(Self.time(self.isScrubbing ? self.scrubPosition : self.progress.elapsed))
         }
         .padding(.vertical, self.theme.metrics.spacing.sm)
@@ -88,8 +88,16 @@ struct MeetingSegmentAudioPlayer: View {
             .accessibilityLabel(AppLocalization.text(title))
     }
 
+    /// The same player moves over one paragraph or over the whole recording.
+    private var names: (play: String, pause: String, position: String) {
+        self.playback.isWholeRecording
+            ? ("Play recording", "Pause playback", "Recording position")
+            : ("Play audio chunk", "Pause audio chunk", "Audio chunk position")
+    }
+
     private static func time(_ seconds: Double) -> String {
         let value = Int(max(0, seconds.isFinite ? seconds : 0))
-        return String(format: "%d:%02d", value / 60, value % 60)
+        guard value >= 3600 else { return String(format: "%d:%02d", value / 60, value % 60) }
+        return String(format: "%d:%02d:%02d", value / 3600, value / 60 % 60, value % 60)
     }
 }

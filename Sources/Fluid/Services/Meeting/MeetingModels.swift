@@ -355,6 +355,9 @@ nonisolated struct MeetingCaptureConfiguration: Codable, Equatable {
     var locationName: String? = nil
     /// That app's own reference to the recording; never interpreted.
     var externalID: String? = nil
+    /// False for a start from such an app: the person is on the way back to it, so Pichi asks
+    /// for nothing. Nil asks for location access when a recording needs it, as the Record button does.
+    var mayAskForLocationAccess: Bool? = nil
 
     init(
         mode: MeetingCaptureMode,
@@ -637,8 +640,21 @@ nonisolated struct MeetingAudioChunk: Codable, Identifiable, Equatable {
         return issues
     }
 
+    /// The verified AAC copy that has taken the place of the captured file. The capture's own size and
+    /// hash stay recorded beside it: saved results are bound to them.
+    var compactAudio: MeetingAudioAsset? {
+        guard self.finalizationState == .finalized, let capture = self.captureAnalysisAsset, capture.presence == .evicted,
+              let copy = self.playbackArchiveAsset, copy.role == .playbackArchive, copy.encoding == .aacLCM4AV1,
+              copy.presence == .ready, copy.validationIssues().isEmpty,
+              let source = capture.sha256, copy.sourceAssetSHA256 == source, copy.frameCount == capture.frameCount,
+              copy.sampleRate == capture.sampleRate, copy.channelCount == capture.channelCount else { return nil }
+        return copy
+    }
+
+    var storedRelativeFilePath: String { self.compactAudio?.relativeFilePath ?? self.relativeFilePath }
+
     func fileURL(relativeTo sessionDirectory: URL) -> URL {
-        sessionDirectory.appendingPathComponent(self.relativeFilePath, isDirectory: false)
+        sessionDirectory.appendingPathComponent(self.storedRelativeFilePath, isDirectory: false)
     }
 }
 
@@ -1317,6 +1333,9 @@ nonisolated struct MeetingRetentionState: Codable, Equatable {
     var audioDeletedAt: Date?
     var meetingDeletedAt: Date?
     var retainAudioUntil: Date?
+    /// Set when the recording starts: its sound is kept compact once the transcript is ready.
+    /// Nil for a recording made before that, which stays as it was captured.
+    var compactsAudio: Bool? = nil
 }
 
 /// Applied retroactively from the CURRENT global setting — deliberate: there is no per-session
@@ -1366,6 +1385,25 @@ nonisolated struct MeetingLocation: Codable, Equatable {
     var horizontalAccuracy: Double
     var capturedAt: Date
     var addresses: [String: String]
+    /// Interface languages whose address was found after the recording. Nil for what its start saved.
+    var laterAddressLanguages: [String]? = nil
+
+    /// False when the address is empty or the language already has one.
+    mutating func addLaterAddress(_ address: String, for language: PichiInterfaceLanguage) -> Bool {
+        guard self.address(for: language) == nil,
+              !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        self.addresses[language.rawValue] = address
+        self.laterAddressLanguages = (self.laterAddressLanguages ?? []) + [language.rawValue]
+        return true
+    }
+
+    /// The place as the recording's start saved it: an address found later is no edit of the recording.
+    var asRecorded: MeetingLocation {
+        var place = self
+        for language in self.laterAddressLanguages ?? [] { place.addresses[language] = nil }
+        place.laterAddressLanguages = nil
+        return place
+    }
 
     func address(for language: PichiInterfaceLanguage) -> String? {
         let value = self.addresses[language.rawValue] ?? self.addresses[language.languageCode]
@@ -1375,7 +1413,22 @@ nonisolated struct MeetingLocation: Codable, Equatable {
 
 @MainActor
 protocol MeetingLocationResolving: AnyObject {
+    /// Whether a lookup can run without asking the person for access first.
+    var hasLocationAccess: Bool { get }
     func locate(startedAt: Date, languages: [PichiInterfaceLanguage]) async -> MeetingLocation?
+    /// The same lookup, reporting the position as soon as it is accepted and again with each
+    /// address, so that a Stop while an address is awaited does not lose it.
+    func locate(startedAt: Date, languages: [PichiInterfaceLanguage],
+                progress: @escaping @MainActor (MeetingLocation) -> Void) async -> MeetingLocation?
+}
+
+extension MeetingLocationResolving {
+    var hasLocationAccess: Bool { true }
+
+    func locate(startedAt: Date, languages: [PichiInterfaceLanguage],
+                progress: @escaping @MainActor (MeetingLocation) -> Void) async -> MeetingLocation? {
+        await self.locate(startedAt: startedAt, languages: languages)
+    }
 }
 
 nonisolated extension MeetingSessionSpeaker {
@@ -1950,8 +2003,12 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
 
         var chunkIDs = Set<MeetingAudioChunkID>()
         for track in self.audioTracks {
+            // Numbers name files, so they only have to rise. A gap is a file that is not there,
+            // and it must not make the rest of the recording impossible to save or open.
             let sequences = track.chunks.map(\.sequence)
-            guard sequences == Array(0..<sequences.count) else {
+            guard sequences.allSatisfy({ $0 >= 0 }),
+                  zip(sequences, sequences.dropFirst()).allSatisfy({ $0.0 < $0.1 })
+            else {
                 throw MeetingModelValidationError.invalidChunkSequence
             }
             if let format = track.format,

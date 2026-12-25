@@ -8,6 +8,9 @@ struct MobileTranscriptNotice: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
     @Environment(\.accessibilitySwitchControlEnabled) private var isSwitchControlOn
 
+    /// The page stops explaining the word menu once a correction was made.
+    static let wordHintSeenKey = "MobileTranscriptWordHintSeen"
+
     var body: some View {
         VStack(spacing: 0) {
             if let notice = self.words.notice {
@@ -17,6 +20,7 @@ struct MobileTranscriptNotice: View {
         .animation(.easeOut(duration: 0.2), value: self.words.notice?.id)
         .task(id: self.words.notice?.id) {
             guard let notice = self.words.notice else { return }
+            UserDefaults.standard.set(true, forKey: Self.wordHintSeenKey)
             AccessibilityNotification.Announcement(self.message(notice)).post()
             guard !self.stays(notice), (try? await Task.sleep(for: .seconds(10))) != nil else { return }
             if self.words.notice?.id == notice.id { self.words.notice = nil }
@@ -50,8 +54,8 @@ struct MobileTranscriptNotice: View {
         .font(self.theme.typography.bodySmall).foregroundStyle(self.theme.palette.primaryText)
         .buttonStyle(.borderless)
         .frame(minHeight: 44)
-        .padding(.horizontal, 24).padding(.vertical, self.theme.metrics.spacing.xs)
-        .frame(maxWidth: 1000).frame(maxWidth: .infinity)
+        .padding(.horizontal, self.theme.metrics.spacing.lg).padding(.vertical, self.theme.metrics.spacing.xs)
+        .frame(maxWidth: MobileMeetingPage.readingWidth).frame(maxWidth: .infinity)
         .background(self.theme.palette.toolbarBackground)
         .overlay(alignment: .top) { Divider() }
         .accessibilityElement(children: .contain).accessibilityIdentifier("transcript.notice")

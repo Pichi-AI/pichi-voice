@@ -7,8 +7,6 @@ import XCTest
 final class FluidServeTests: XCTestCase {
     private var root: URL!
     private var home: URL!
-    /// Stands in for the app's "meetings are shared" setting, so tests never touch the real one.
-    private let sharing = SharingBox()
 
     override func setUpWithError() throws {
         let physical = try XCTUnwrap(realpath(FileManager.default.temporaryDirectory.path, nil))
@@ -18,8 +16,6 @@ final class FluidServeTests: XCTestCase {
         self.home = base.appendingPathComponent("home", isDirectory: true)
         try FileManager.default.createDirectory(at: self.root, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: self.home, withIntermediateDirectories: true)
-        self.sharing.value = false
-        self.sharing.otherAgents = false
     }
 
     override func tearDownWithError() throws {
@@ -126,9 +122,6 @@ final class FluidServeTests: XCTestCase {
         XCTAssertTrue(object["access"] is NSNull)
         XCTAssertEqual(object["meetings"] as? Int, 0)
         XCTAssertEqual(FluidServeSelfCheck.outcome(fromStatusJSON: data), .failed(FluidServeMeetings.ReadError.accessUnavailable.localizedDescription))
-        let skill = FluidServeSkill.document(toolPath: "/fixture/fluidvoice", ownerBundleIdentifier: "synthetic.voice.fixture", appName: "Fixture Voice")
-        XCTAssertTrue(skill.contains("normal permission-approval flow"))
-        XCTAssertTrue(skill.contains("Do not disable the sandbox"))
     }
 
     func testAccessSwitchDistinguishesUnknownFromExplicitConsent() throws {
@@ -404,431 +397,6 @@ final class FluidServeTests: XCTestCase {
         XCTAssertEqual(try self.snapshot(), before)
     }
 
-    // MARK: - Skill
-
-    func testSkillIsAddedUpdatedAndRemovedOnlyWhereItBelongs() throws {
-        let agent = FluidServeSkillInstaller.Agent.claudeCode
-        let tool = "/Applications/FluidVoice.app/Contents/Helpers/fluidvoice"
-        XCTAssertEqual(FluidServeSkillInstaller.status(for: agent, toolPath: tool, home: self.home), .agentNotFound)
-
-        try FileManager.default.createDirectory(at: self.home.appendingPathComponent(".claude"), withIntermediateDirectories: true)
-        XCTAssertEqual(FluidServeSkillInstaller.status(for: agent, toolPath: tool, home: self.home), .notInstalled)
-        XCTAssertEqual(FluidServeSkillInstaller.status(for: .codex, toolPath: tool, home: self.home), .agentNotFound)
-
-        try FluidServeSkillInstaller.install(for: agent, toolPath: tool, home: self.home)
-        let file = FluidServeSkillInstaller.skillFile(for: agent, home: self.home)
-        XCTAssertEqual(file.path, self.home.path + "/.claude/skills/pichimeet/SKILL.md")
-        let written = try String(contentsOf: file, encoding: .utf8)
-        XCTAssertTrue(written.hasPrefix("---\nname: pichimeet\ndescription: \""))
-        let description = try XCTUnwrap(written.split(separator: "\n").dropFirst(2).first)
-        XCTAssertTrue(description.hasSuffix("\""), "The description is one quoted line, so a colon inside it cannot break the header")
-        XCTAssertEqual(description.filter { $0 == "\"" }.count, 2)
-        XCTAssertEqual(written.split(separator: "\n", omittingEmptySubsequences: false)[3], "---")
-        XCTAssertTrue(written.contains("'\(tool)' meet list"))
-        XCTAssertEqual(FluidServeSkillInstaller.status(for: agent, toolPath: tool, home: self.home), .installed)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: self.home.appendingPathComponent(".codex").path), "Adding one tool's skill must not create the other tool's folder")
-
-        let moved = "/Users/someone/Apps/FluidVoice.app/Contents/Helpers/fluidvoice"
-        XCTAssertEqual(FluidServeSkillInstaller.status(for: agent, toolPath: moved, home: self.home), .needsUpdate)
-        try FluidServeSkillInstaller.install(for: agent, toolPath: moved, home: self.home)
-        XCTAssertEqual(FluidServeSkillInstaller.status(for: agent, toolPath: moved, home: self.home), .installed)
-
-        try FluidServeSkillInstaller.remove(for: agent, home: self.home)
-        XCTAssertEqual(FluidServeSkillInstaller.status(for: agent, toolPath: moved, home: self.home), .notInstalled)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
-        XCTAssertNoThrow(try FluidServeSkillInstaller.remove(for: agent, home: self.home), "Removing twice is harmless")
-    }
-
-    func testASkillInstalledByAnEarlierBuildIsStillOursAndJustNeedsUpdating() throws {
-        let file = FluidServeSkillInstaller.skillFile(for: .claudeCode, home: self.home)
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let earlier = "---\nname: pichimeet\n---\n\(FluidServeSkillInstaller.marker)\n\nOld text.\n"
-        try Data(earlier.utf8).write(to: file)
-
-        XCTAssertEqual(FluidServeSkillInstaller.status(for: .claudeCode, toolPath: "/x/fluidvoice", home: self.home), .needsUpdate)
-        try FluidServeSkillInstaller.install(for: .claudeCode, toolPath: "/x/fluidvoice", home: self.home)
-        XCTAssertEqual(FluidServeSkillInstaller.status(for: .claudeCode, toolPath: "/x/fluidvoice", home: self.home), .installed)
-        XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains(FluidServeSkillInstaller.marker))
-    }
-
-    func testTheSkillIsNamedPichimeetEverywhereItIsShown() throws {
-        XCTAssertEqual(FluidServeSkill.name, "pichimeet")
-        let document = FluidServeSkillInstaller.skillDocument(toolPath: "/x/fv-serve")
-        XCTAssertTrue(document.hasPrefix("---\nname: pichimeet\n"))
-        XCTAssertTrue(FluidServeSkill.agentInstructions(toolPath: "/x/fv-serve", appName: "Pichi Voice").contains("a skill named \"pichimeet\""))
-        XCTAssertEqual(FluidServeSkillInstaller.starterPrompt, "Use the pichimeet skill to list my recent meetings.")
-        for text in [document, FluidServeSkill.agentInstructions(toolPath: "/x/fv-serve", appName: "Pichi Voice")] {
-            XCTAssertFalse(text.localizedCaseInsensitiveContains("fluid"), "No text an agent reads names the upstream product")
-        }
-    }
-
-    func testTheSkillAnEarlierBuildAddedUnderTheOldNameIsReplacedNotDuplicated() throws {
-        let agent = FluidServeSkillInstaller.Agent.claudeCode
-        let tool = "/x/fv-serve"
-        let legacy = FluidServeSkillInstaller.skillFile(for: agent, home: self.home, name: FluidServeSkill.legacyName)
-        XCTAssertEqual(legacy.path, self.home.path + "/.claude/skills/fluidmeet/SKILL.md")
-        try FileManager.default.createDirectory(at: legacy.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("---\nname: fluidmeet\n---\n\(FluidServeSkillInstaller.marker)\n\nOld text.\n".utf8).write(to: legacy)
-
-        XCTAssertEqual(FluidServeSkillInstaller.status(for: agent, toolPath: tool, home: self.home), .needsUpdate,
-                       "The old copy shows as an update, not as missing")
-        try FluidServeSkillInstaller.install(for: agent, toolPath: tool, home: self.home)
-        XCTAssertEqual(FluidServeSkillInstaller.status(for: agent, toolPath: tool, home: self.home), .installed)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path), "Only one skill answers to meetings")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: FluidServeSkillInstaller.skillFile(for: agent, home: self.home).path))
-        let kept = try FileManager.default.contentsOfDirectory(atPath: legacy.deletingLastPathComponent().path)
-        XCTAssertEqual(kept.count, 1, "The old text is parked for recovery, never deleted")
-    }
-
-    func testRemovingTheSkillAlsoRemovesTheOldNameButNeverSomeoneElsesCopy() throws {
-        let agent = FluidServeSkillInstaller.Agent.codex
-        let tool = "/x/fv-serve"
-        let legacy = FluidServeSkillInstaller.skillFile(for: agent, home: self.home, name: FluidServeSkill.legacyName)
-        try FileManager.default.createDirectory(at: legacy.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let theirs = "---\nname: fluidmeet\ndescription: mine\n---\nHand written.\n"
-        try Data(theirs.utf8).write(to: legacy)
-
-        XCTAssertEqual(FluidServeSkillInstaller.status(for: agent, toolPath: tool, home: self.home), .notInstalled,
-                       "A hand-written skill under the old name is not ours to update")
-        try FluidServeSkillInstaller.install(for: agent, toolPath: tool, home: self.home)
-        try FluidServeSkillInstaller.remove(for: agent, home: self.home)
-        XCTAssertEqual(try String(contentsOf: legacy, encoding: .utf8), theirs, "Install and removal leave it untouched")
-    }
-
-    func testASkillForThisAppsOldCommandNameIsMigrated() throws {
-        let tool = "/Applications/FluidVoice.app/Contents/Helpers/fluidvoice"
-        try FluidServeSkillInstaller.install(for: .claudeCode, toolPath: "/Applications/FluidVoice.app/Contents/Helpers/fv-serve", home: self.home)
-        try FluidServeSkillInstaller.install(for: .codex, toolPath: "/Applications/FluidVoice Dev.app/Contents/Helpers/fv-serve", home: self.home)
-
-        XCTAssertEqual(FluidServeSkillInstaller.migrateLegacySkills(toolPath: tool, home: self.home), [.claudeCode])
-        XCTAssertEqual(FluidServeSkillInstaller.status(for: .claudeCode, toolPath: tool, home: self.home), .installed)
-        XCTAssertEqual(
-            FluidServeSkillInstaller.status(for: .codex, toolPath: "/Applications/FluidVoice Dev.app/Contents/Helpers/fv-serve", home: self.home),
-            .installed,
-            "Another copy of the app owns its own skill"
-        )
-    }
-
-    func testMigrationLeavesSomeoneElsesSkillAlone() throws {
-        let file = FluidServeSkillInstaller.skillFile(for: .claudeCode, home: self.home)
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let theirs = "---\nname: fluidmeet\n---\n'/x/fv-serve' meet list\n"
-        try Data(theirs.utf8).write(to: file)
-
-        XCTAssertEqual(FluidServeSkillInstaller.migrateLegacySkills(toolPath: "/x/fluidvoice", home: self.home), [])
-        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), theirs)
-    }
-
-    func testSomeoneElsesSkillOfTheSameNameIsLeftAlone() throws {
-        let agent = FluidServeSkillInstaller.Agent.codex
-        let file = FluidServeSkillInstaller.skillFile(for: agent, home: self.home)
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let theirs = "---\nname: pichimeet\ndescription: mine\n---\nHand written.\n"
-        try Data(theirs.utf8).write(to: file)
-
-        XCTAssertEqual(FluidServeSkillInstaller.status(for: agent, toolPath: "/x/fluidvoice", home: self.home), .foreign)
-        XCTAssertThrowsError(try FluidServeSkillInstaller.install(for: agent, toolPath: "/x/fluidvoice", home: self.home))
-        XCTAssertThrowsError(try FluidServeSkillInstaller.remove(for: agent, home: self.home))
-        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), theirs)
-    }
-
-    func testSkillCommandPrintsExactlyWhatTheAppInstallsEvenWithAccessOff() throws {
-        let tool = "/Applications/FluidVoice.app/Contents/Helpers/fluidvoice"
-        try self.save(self.session(title: "Private planning"))
-        let printed = FluidServeCommand.run(arguments: ["skill"], root: self.root, accessEnabled: false, toolPath: tool, ownerBundleIdentifier: AppBrand.bundleIdentifier, appName: AppBrand.appName)
-
-        XCTAssertEqual(printed.exitCode, 0)
-        XCTAssertEqual(printed.output + "\n", FluidServeSkillInstaller.skillDocument(toolPath: tool), "Saved to a file, it is the same skill the buttons install")
-        XCTAssertFalse(printed.output.contains("Private planning"), "The skill text carries no meeting data")
-
-        // Saved by an agent into a skills folder, the app recognises it as its own and up to date.
-        let file = FluidServeSkillInstaller.skillFile(for: .claudeCode, home: self.home)
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data((printed.output + "\n").utf8).write(to: file)
-        XCTAssertEqual(FluidServeSkillInstaller.status(for: .claudeCode, toolPath: tool, home: self.home), .installed)
-    }
-
-    func testCopyInstructionsGivesAnAgentTheCommandAndSaysCopiedOnlyIfItWas() {
-        let tool = URL(fileURLWithPath: "/Applications/Fluid Voice.app/Contents/Helpers/fluidvoice")
-        var clipboard: String?
-        let model = self.model(tool: tool, check: { _ in .working(meetings: 0) }, copy: {
-            clipboard = $0
-            return true
-        })
-        XCTAssertFalse(model.copiedAgentInstructions)
-        model.copyAgentInstructions()
-        XCTAssertTrue(model.copiedAgentInstructions)
-        XCTAssertNil(model.issue)
-        XCTAssertTrue(self.sharing.value, "Copying instructions for another agent starts sharing too")
-        XCTAssertEqual(clipboard, FluidServeSkill.agentInstructions(toolPath: tool.path, appName: AppBrand.appName))
-        XCTAssertEqual(clipboard?.contains("'/Applications/Fluid Voice.app/Contents/Helpers/fluidvoice' skill"), true, "The path is quoted, so a space in it still works")
-        XCTAssertEqual(clipboard?.contains("pichimeet"), true)
-
-        let refused = self.model(tool: tool, check: { _ in .working(meetings: 0) }, copy: { _ in false })
-        self.sharing.value = false
-        refused.copyAgentInstructions()
-        XCTAssertFalse(refused.copiedAgentInstructions)
-        XCTAssertNotNil(refused.issue)
-        XCTAssertFalse(self.sharing.value, "A failed copy must not start sharing")
-
-        let missing = self.model(tool: nil, check: { _ in .working(meetings: 0) }, copy: { _ in true })
-        missing.copyAgentInstructions()
-        XCTAssertFalse(missing.copiedAgentInstructions, "Nothing to copy when this build has no fluidvoice")
-    }
-
-    func testAnOddlyNamedAppFolderCannotChangeWhatThePastedCommandRuns() {
-        XCTAssertEqual(FluidServeSkill.shellQuoted("/Applications/FluidVoice.app/x"), "'/Applications/FluidVoice.app/x'")
-        let nasty = "/Apps/It's \"mine\" $(touch /tmp/x) `id`/FluidVoice.app/Contents/Helpers/fluidvoice"
-        let quoted = FluidServeSkill.shellQuoted(nasty)
-        XCTAssertEqual(quoted, "'/Apps/It'\\''s \"mine\" $(touch /tmp/x) `id`/FluidVoice.app/Contents/Helpers/fluidvoice'")
-        // Every single quote in the path is closed, escaped and reopened, so nothing sits outside quotes.
-        XCTAssertEqual(quoted.components(separatedBy: "'\\''").joined().filter { $0 == "'" }.count, 2)
-        XCTAssertTrue(FluidServeSkill.agentInstructions(toolPath: nasty, appName: AppBrand.appName).contains(quoted + " skill"))
-        XCTAssertTrue(FluidServeSkill.document(toolPath: nasty, ownerBundleIdentifier: AppBrand.bundleIdentifier, appName: AppBrand.appName).contains(quoted + " meet list"))
-    }
-
-    func testOneRowsSuccessDoesNotWipeAnotherRowsError() async throws {
-        try FileManager.default.createDirectory(at: self.home.appendingPathComponent(".claude"), withIntermediateDirectories: true)
-        let theirs = FluidServeSkillInstaller.skillFile(for: .codex, home: self.home)
-        try FileManager.default.createDirectory(at: theirs.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("---\nname: pichimeet\n---\nHand written.\n".utf8).write(to: theirs)
-        let model = self.model(tool: URL(fileURLWithPath: "/x/fluidvoice"), check: { _ in .working(meetings: 0) }, copy: { _ in true })
-        await model.refresh()
-
-        await model.install(.codex)
-        let problem = try XCTUnwrap(model.issue)
-        await model.install(.claudeCode)
-        XCTAssertEqual(model.notices[.claudeCode], .added)
-        XCTAssertEqual(model.issue, problem, "Claude Code succeeding says nothing about Codex")
-        model.copyAgentInstructions()
-        XCTAssertEqual(model.issue, problem)
-    }
-
-    func testCodexLinkOpensANewChatWithThePromptTypedIn() throws {
-        let url = try XCTUnwrap(FluidServeSkillInstaller.codexNewChatURL(prompt: "List my meetings & notes?"))
-        XCTAssertEqual(url.scheme, "codex")
-        XCTAssertEqual(url.host, "threads")
-        XCTAssertEqual(url.path, "/new")
-        let items = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
-        XCTAssertEqual(items.first { $0.name == "prompt" }?.value, "List my meetings & notes?", "The prompt survives encoding intact")
-        XCTAssertEqual(items.first { $0.name == "mode" }?.value, "codex")
-        XCTAssertEqual(url.absoluteString.components(separatedBy: "&").count, 2, "An ampersand in the prompt must not start a new parameter")
-        XCTAssertTrue(FluidServeSkillInstaller.starterPrompt.contains(FluidServeSkillInstaller.skillName))
-    }
-
-    // MARK: - Settings feedback
-
-    func testPressingAddConfirmsOnlyOnceTheFileIsThereAndRemoveSaysRemoved() async throws {
-        try FileManager.default.createDirectory(at: self.home.appendingPathComponent(".claude"), withIntermediateDirectories: true)
-        let tool = URL(fileURLWithPath: "/Applications/FluidVoice.app/Contents/Helpers/fluidvoice")
-        let model = self.model(tool: tool, check: { _ in .working(meetings: 3) })
-        let file = FluidServeSkillInstaller.skillFile(for: .claudeCode, home: self.home)
-
-        await model.refresh()
-        XCTAssertEqual(model.statuses[.claudeCode], .notInstalled)
-        XCTAssertEqual(model.statuses[.codex], .agentNotFound)
-        XCTAssertNil(model.check, "Nothing is shared, so the command is not even run")
-        XCTAssertFalse(self.sharing.value)
-        XCTAssertNil(model.notices[.claudeCode])
-
-        await model.install(.claudeCode)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
-        XCTAssertEqual(model.statuses[.claudeCode], .installed)
-        XCTAssertEqual(model.notices[.claudeCode], .added)
-        XCTAssertNil(model.issue)
-        XCTAssertNil(model.notices[.codex], "Adding one tool's skill says nothing about the other")
-        XCTAssertTrue(self.sharing.value, "Adding an agent is what starts sharing; there is no separate switch")
-        XCTAssertEqual(model.check, .working(meetings: 3))
-
-        await model.remove(.claudeCode)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
-        XCTAssertEqual(model.statuses[.claudeCode], .notInstalled)
-        XCTAssertEqual(model.notices[.claudeCode], .removed)
-        XCTAssertFalse(self.sharing.value, "Removing the last skill stops sharing")
-        XCTAssertNil(model.check)
-    }
-
-    func testAnAgentSetUpFromCopiedInstructionsKeepsAccessUntilTheUserStopsIt() async throws {
-        try FileManager.default.createDirectory(at: self.home.appendingPathComponent(".claude"), withIntermediateDirectories: true)
-        let model = self.model(tool: URL(fileURLWithPath: "/x/fluidvoice"))
-        await model.install(.claudeCode)
-        model.copyAgentInstructions()
-        XCTAssertTrue(model.otherAgentsShared)
-        XCTAssertFalse(
-            model.sharedOnlyWithOtherAgents,
-            "Access is one switch: with a skill installed, stopping other agents would stop nothing, so it is not offered"
-        )
-
-        // Removing the last skill FluidVoice can see must not cut off the agent it cannot see.
-        await model.remove(.claudeCode)
-        XCTAssertEqual(model.statuses[.claudeCode], .notInstalled)
-        XCTAssertTrue(self.sharing.value)
-        XCTAssertTrue(model.otherAgentsShared)
-        XCTAssertTrue(model.sharedOnlyWithOtherAgents, "Now stopping them turns access off, so it is offered")
-
-        await model.stopSharingWithOtherAgents()
-        XCTAssertFalse(model.otherAgentsShared)
-        XCTAssertFalse(self.sharing.otherAgents)
-        XCTAssertFalse(self.sharing.value, "With no skill left and other agents stopped, nothing is shared")
-        XCTAssertNil(model.check)
-    }
-
-    func testStoppingOtherAgentsLeavesSharingOnForAnAgentThatStillHasTheSkill() async throws {
-        try FileManager.default.createDirectory(at: self.home.appendingPathComponent(".claude"), withIntermediateDirectories: true)
-        let model = self.model(tool: URL(fileURLWithPath: "/x/fluidvoice"))
-        await model.install(.claudeCode)
-        model.copyAgentInstructions()
-
-        await model.stopSharingWithOtherAgents()
-        XCTAssertFalse(model.otherAgentsShared)
-        XCTAssertTrue(self.sharing.value, "Claude Code still has the skill")
-    }
-
-    func testSharingLeftOnByAnEarlierBuildWithNoSkillsShowsAsOtherAgentsSoItCanBeStopped() async {
-        self.sharing.value = true
-        let model = self.model(tool: URL(fileURLWithPath: "/x/fluidvoice"))
-        XCTAssertFalse(model.otherAgentsShared)
-
-        await model.refresh()
-        XCTAssertTrue(model.otherAgentsShared)
-        XCTAssertTrue(self.sharing.otherAgents)
-
-        await model.stopSharingWithOtherAgents()
-        XCTAssertFalse(self.sharing.value)
-    }
-
-    func testASlowRemoveCannotSwitchSharingOffAfterAnotherAgentWasAdded() async throws {
-        for folder in [".claude", ".codex"] {
-            try FileManager.default.createDirectory(at: self.home.appendingPathComponent(folder), withIntermediateDirectories: true)
-        }
-        let tool = URL(fileURLWithPath: "/x/fluidvoice")
-        try FluidServeSkillInstaller.install(for: .claudeCode, toolPath: tool.path, home: self.home)
-        self.sharing.value = true
-        let gate = FirstCallGate()
-        let model = self.model(tool: tool, check: { _ in
-            gate.holdFirstCall()
-            return .working(meetings: 0)
-        })
-
-        // The remove has read "no skill anywhere" and is stuck waiting on the meeting reader.
-        let remove = Task { await model.remove(.claudeCode) }
-        while !gate.firstCallIsWaiting {
-            try await Task.sleep(nanoseconds: 2_000_000)
-        }
-        let add = Task { await model.install(.codex) }
-        try await Task.sleep(nanoseconds: 200_000_000)
-        gate.release()
-        await remove.value
-        await add.value
-
-        XCTAssertEqual(model.statuses[.codex], .installed)
-        XCTAssertTrue(self.sharing.value, "Codex has the skill, so meetings stay shared")
-        XCTAssertFalse(model.otherAgentsShared, "A remove must not be read as another agent being set up")
-        XCTAssertNotNil(model.check)
-    }
-
-    func testSharingStaysOnWhileAnyAgentStillHasTheSkill() async throws {
-        for folder in [".claude", ".codex"] {
-            try FileManager.default.createDirectory(at: self.home.appendingPathComponent(folder), withIntermediateDirectories: true)
-        }
-        let model = self.model(tool: URL(fileURLWithPath: "/x/fluidvoice"))
-        await model.install(.claudeCode)
-        await model.install(.codex)
-        XCTAssertTrue(self.sharing.value)
-
-        await model.remove(.claudeCode)
-        XCTAssertTrue(self.sharing.value, "Codex still has the skill")
-        XCTAssertEqual(model.statuses[.codex], .installed)
-
-        await model.remove(.codex)
-        XCTAssertFalse(self.sharing.value)
-    }
-
-    func testAnAddThatCannotHappenIsReportedAndNotConfirmed() async throws {
-        let file = FluidServeSkillInstaller.skillFile(for: .codex, home: self.home)
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let theirs = "---\nname: pichimeet\ndescription: mine\n---\nHand written.\n"
-        try Data(theirs.utf8).write(to: file)
-        let model = self.model(tool: URL(fileURLWithPath: "/x/fluidvoice"), check: { _ in .working(meetings: 0) })
-
-        await model.refresh()
-        XCTAssertEqual(model.statuses[.codex], .foreign)
-        await model.install(.codex)
-
-        XCTAssertEqual(model.statuses[.codex], .foreign)
-        XCTAssertNil(model.notices[.codex])
-        XCTAssertNotNil(model.issue)
-        XCTAssertFalse(self.sharing.value, "A failed add must not start sharing")
-        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), theirs)
-    }
-
-    func testASkillFromAMovedAppIsReportedAsUpdatedNotAdded() async throws {
-        try FluidServeSkillInstaller.install(for: .claudeCode, toolPath: "/Old/FluidVoice.app/Contents/Helpers/fluidvoice", home: self.home)
-        let model = self.model(tool: URL(fileURLWithPath: "/New/FluidVoice.app/Contents/Helpers/fluidvoice"), check: { _ in .working(meetings: 1) })
-
-        await model.refresh()
-        XCTAssertEqual(model.statuses[.claudeCode], .needsUpdate)
-        await model.install(.claudeCode)
-
-        XCTAssertEqual(model.statuses[.claudeCode], .installed)
-        XCTAssertEqual(model.notices[.claudeCode], .updated)
-    }
-
-    func testASlowCheckThatFinishesLateDoesNotOverwriteANewerAnswer() async throws {
-        try FileManager.default.createDirectory(at: self.home.appendingPathComponent(".claude"), withIntermediateDirectories: true)
-        let tool = URL(fileURLWithPath: "/Applications/FluidVoice.app/Contents/Helpers/fluidvoice")
-        let gate = FirstCallGate()
-        let model = self.model(tool: tool, check: { _ in
-            gate.holdFirstCall()
-            return .working(meetings: 2)
-        })
-
-        // The first refresh reads "not added", then waits inside the check.
-        self.sharing.value = true
-        let slow = Task { await model.refresh() }
-        while !gate.firstCallIsWaiting {
-            try await Task.sleep(nanoseconds: 5_000_000)
-        }
-        // Meanwhile the skill is added and a second refresh completes.
-        await model.install(.claudeCode)
-        XCTAssertEqual(model.statuses[.claudeCode], .installed)
-        XCTAssertEqual(model.notices[.claudeCode], .added)
-
-        gate.release()
-        _ = await slow.value
-        XCTAssertEqual(model.statuses[.claudeCode], .installed, "The late, older answer must be dropped")
-        XCTAssertFalse(model.isChecking)
-    }
-
-    func testTheCommandIsNotRunWhileAccessIsOff() async {
-        let calls = CallCounter()
-        let model = self.model(tool: URL(fileURLWithPath: "/x/fluidvoice"), check: { _ in
-            calls.increment()
-            return .working(meetings: 9)
-        })
-
-        await model.refresh()
-        XCTAssertNil(model.check)
-        XCTAssertEqual(calls.value, 0)
-
-        self.sharing.value = true
-        await model.refresh()
-        XCTAssertEqual(model.check, .working(meetings: 9))
-        XCTAssertEqual(calls.value, 1, "One run per refresh; nothing polls")
-    }
-
-    func testEachStateHasItsOwnWordAndNeverReadsLikeAButton() {
-        let statuses: [FluidServeSkillInstaller.Status?] = [nil, .agentNotFound, .notInstalled, .installed, .needsUpdate, .foreign]
-        let titles = statuses.map { MeetingAgentIntegrations.state(for: $0, language: .english).title }
-        XCTAssertEqual(Set(titles).count, titles.count)
-        XCTAssertEqual(MeetingAgentIntegrations.state(for: .installed, language: .english).title, "Skill added")
-        XCTAssertEqual(MeetingAgentIntegrations.state(for: .notInstalled, language: .english).title, "Not added")
-        for title in titles {
-            XCTAssertFalse(title.hasPrefix("Remove"), title)
-            XCTAssertFalse(title.hasPrefix("Add "), title)
-        }
-    }
-
     func testStatusAnswersInAFormTheAppCanRead() throws {
         try self.save(self.session(title: "Weekly sync"))
         let on = FluidServeCommand.run(arguments: ["status", "--json"], root: self.root, accessEnabled: true)
@@ -895,20 +463,16 @@ final class FluidServeTests: XCTestCase {
         CFPreferencesAppSynchronize(identity as CFString)
         XCTAssertEqual(FluidServeSelfCheck.run(tool: tool), .working(meetings: 1))
 
-        // The real program reports its own real location, which is what a pasted command must contain.
-        let printed = try self.runProcess(tool, ["skill"]).output
-        XCTAssertEqual(printed, FluidServeSkillInstaller.skillDocument(
-            toolPath: tool.resolvingSymlinksInPath().path, ownerBundleIdentifier: identity, appName: "Fixture voice app"))
-
-        // Skills and pasted instructions from before the rename call the old name.
-        // Pichi: the app's own alias is checked in place and then recreated beside the fixture copy,
-        // so the old name runs under the fixture identity rather than the real app's.
-        let bundledAlias = bundled.deletingLastPathComponent().appendingPathComponent(FluidServeSkillInstaller.legacyToolName)
+        // Pichi: the old command name is still shipped as a link to the same program, so a skill that was installed
+        // earlier keeps working. It is checked in place and then recreated beside the fixture copy, so the old
+        // name runs under the fixture identity rather than the real app's.
+        let bundledAlias = bundled.deletingLastPathComponent().appendingPathComponent("fv-serve")
         let aliasTarget = try FileManager.default.destinationOfSymbolicLink(atPath: bundledAlias.path)
         XCTAssertEqual(aliasTarget, FluidServeMeetings.toolName)
-        let alias = tool.deletingLastPathComponent().appendingPathComponent(FluidServeSkillInstaller.legacyToolName)
+        let alias = tool.deletingLastPathComponent().appendingPathComponent("fv-serve")
         try FileManager.default.createSymbolicLink(atPath: alias.path, withDestinationPath: aliasTarget)
-        XCTAssertEqual(try self.runProcess(alias, ["skill"]).output, printed, "The old name runs the same program and prints the new path")
+        XCTAssertEqual(try self.runProcess(alias, ["status", "--json"]).output,
+                       try self.runProcess(tool, ["status", "--json"]).output, "The old name runs the same program")
 
         guard case .failed = FluidServeSelfCheck.run(tool: URL(fileURLWithPath: "/nonexistent/fluidvoice")) else {
             return XCTFail("A missing command must be reported as a failure")
@@ -924,9 +488,8 @@ final class FluidServeTests: XCTestCase {
                        FluidServeSkill.marker(ownerBundleIdentifier: "ai.pichi.voice.other")] {
             let bytes = Data(("---\nname: pichimeet\n---\n" + marker + "\nForeign skill\n").utf8)
             try bytes.write(to: file)
-            XCTAssertEqual(FluidServeSkillInstaller.status(for: .codex, toolPath: "/x/pichivoice", home: self.home), .foreign)
-            XCTAssertThrowsError(try FluidServeSkillInstaller.install(for: .codex, toolPath: "/x/pichivoice", home: self.home))
             XCTAssertThrowsError(try FluidServeSkillInstaller.remove(for: .codex, home: self.home))
+            XCTAssertNil(AgentPluginLegacySkill.retire(for: .codex, home: self.home), "Someone else's skill is not ours to retire")
             XCTAssertEqual(try Data(contentsOf: file), bytes)
         }
     }
@@ -965,73 +528,6 @@ final class FluidServeTests: XCTestCase {
     }
 
     // MARK: - Fixtures
-
-    private final class SharingBox {
-        var value = false
-        var otherAgents = false
-    }
-
-    private func model(
-        tool: URL?,
-        check: @escaping @Sendable (URL) -> FluidServeSelfCheck.Outcome = { _ in .working(meetings: 0) },
-        copy: @escaping (String) -> Bool = { _ in true }
-    ) -> FluidServeSettingsModel {
-        let sharing = self.sharing
-        return FluidServeSettingsModel(
-            home: self.home,
-            toolURL: { tool },
-            selfCheck: check,
-            copyToClipboard: copy,
-            isSharing: { sharing.value },
-            setSharing: { sharing.value = $0 },
-            isOtherAgentsShared: { sharing.otherAgents },
-            setOtherAgentsShared: { sharing.otherAgents = $0 }
-        )
-    }
-
-    /// Holds the first caller until released; later callers pass straight through.
-    private final class FirstCallGate: @unchecked Sendable {
-        private let lock = NSLock()
-        private let released = DispatchSemaphore(value: 0)
-        private var calls = 0
-        private var waiting = false
-
-        var firstCallIsWaiting: Bool {
-            self.lock.lock()
-            defer { self.lock.unlock() }
-            return self.waiting
-        }
-
-        func holdFirstCall() {
-            self.lock.lock()
-            self.calls += 1
-            let isFirst = self.calls == 1
-            if isFirst { self.waiting = true }
-            self.lock.unlock()
-            if isFirst { self.released.wait() }
-        }
-
-        func release() {
-            self.released.signal()
-        }
-    }
-
-    private final class CallCounter: @unchecked Sendable {
-        private let lock = NSLock()
-        private var count = 0
-
-        var value: Int {
-            self.lock.lock()
-            defer { self.lock.unlock() }
-            return self.count
-        }
-
-        func increment() {
-            self.lock.lock()
-            self.count += 1
-            self.lock.unlock()
-        }
-    }
 
     private func run(_ arguments: String...) -> FluidServeCommand.Result {
         FluidServeCommand.run(

@@ -22,6 +22,7 @@ nonisolated struct LocalAPIRouter: HTTPResponder {
         let meetings = MeetingAPIController(store: meetingStore, liveTranscript: liveTranscript)
         let dictionary = DictionaryAPIController()
         let inference = InferenceAPIController()
+        let fileTranscriptions = FileTranscriptionAPIController()
         let routes: [(HTTPRequest.Method, String, any LocalAPIRouteHandler)] = [
             (.get, "/v1/health", health),
             (.get, "/v1/history", history),
@@ -33,6 +34,7 @@ nonisolated struct LocalAPIRouter: HTTPResponder {
             (.get, "/v1/dictionary/custom-words", dictionary),
             (.post, "/v1/dictionary/custom-words", dictionary),
             (.post, "/v1/transcribe", inference),
+            (.post, "/v1/file-transcriptions", fileTranscriptions),
             (.post, "/v1/audio/transcriptions", inference),
             (.post, "/v1/postprocess", inference),
         ]
