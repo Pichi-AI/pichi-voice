@@ -29,7 +29,7 @@ final class MobileListeningUITests: XCTestCase {
     func testAWordPlaysFromThereWhileTheRecordingPlaysAndIsCorrectedAfterwards() {
         for appearance in ["light", "dark"] {
             self.app.terminate()
-            self.app.launchEnvironment["PICHI_UI_SAVED_MEETING_REVIEW"] = "1"
+            self.app.launchEnvironment = ["PICHI_UI_SAVED_MEETING_REVIEW": "1", "PICHI_UI_STILL_LIGHT": "1"]
             // The recording is older than the usual week of kept audio.
             self.app.launchArguments = [
                 "-MobileSetupVersion", "1", "-MobileMeetingBehaviorVersion", "1", "-PichiInterfaceLanguage", "ru",
@@ -64,7 +64,7 @@ final class MobileListeningUITests: XCTestCase {
 
     /// The sound runs through all paragraphs, the page goes with it, and the slider reaches every moment of the recording.
     func testAConversationPlaysToItsEndAndTheSliderMovesOverAllOfIt() throws {
-        self.app.launchEnvironment["PICHI_UI_SAVED_MEETING_REVIEW"] = "1"
+        self.app.launchEnvironment = ["PICHI_UI_SAVED_MEETING_REVIEW": "1", "PICHI_UI_STILL_LIGHT": "1"]
         self.app.launchArguments = [
             "-MobileSetupVersion", "1", "-MobileMeetingBehaviorVersion", "1", "-PichiInterfaceLanguage", "ru",
             "-ThemePreference", "light", "-MeetingAudioRetentionPolicy", "never",

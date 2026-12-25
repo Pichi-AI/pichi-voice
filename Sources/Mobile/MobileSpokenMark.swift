@@ -12,6 +12,8 @@ final class MobileSpokenMark: UIView {
     }
 
     private static let away: CGFloat = 18
+    /// XCUITest touches nothing while something moves, and this light moves as long as the sound plays.
+    private static let isStill = ProcessInfo.processInfo.environment["PICHI_UI_STILL_LIGHT"] == "1"
 
     var radius: CGFloat = 0 { didSet { self.parts.forEach { $0.view.layer.cornerRadius = self.radius } } }
     /// Where the light is, or is on its way to.
@@ -48,6 +50,7 @@ final class MobileSpokenMark: UIView {
     /// Goes to a word. Without a place the light goes out where it is.
     func move(to place: CGRect?, animated: Bool = true) {
         guard place != self.place else { return }
+        let animated = animated && !Self.isStill
         let last = self.place
         self.place = place
         guard let place else { return UIView.animate(withDuration: animated ? 0.25 : 0) { self.show(false) } }
