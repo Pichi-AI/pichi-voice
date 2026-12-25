@@ -157,6 +157,7 @@ Sources/Fluid/Services/Meeting/MeetingProcessingPipeline+MemoryAudio.swift
 Sources/Fluid/Services/Meeting/MeetingProcessingPipeline.swift
 Sources/Fluid/Services/Meeting/MeetingProcessingPipelineMemoryAttempt.swift
 Sources/Fluid/Services/Meeting/MeetingSegmentPlayback.swift
+Sources/Fluid/Services/Meeting/MeetingSoundStart.swift
 Sources/Fluid/Services/Meeting/MeetingSessionCoordinator.swift
 Sources/Fluid/Services/Meeting/MeetingSessionPersistenceQueue.swift
 Sources/Fluid/Services/Meeting/MeetingSessionStore.swift

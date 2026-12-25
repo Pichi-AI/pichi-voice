@@ -1,7 +1,7 @@
 import UIKit
 import XCTest
 
-/// Listening to a saved recording with the ordinary page, player and touches: the text shows the phrase being
+/// Listening to a saved recording with the ordinary page, player and touches: the text shows the word being
 /// said, a touched word plays from there, and once nothing plays the same touch corrects it.
 final class MobileListeningUITests: XCTestCase {
     private let app = XCUIApplication()

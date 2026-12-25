@@ -99,6 +99,63 @@ final class MeetingWordPlaybackTests: XCTestCase {
         XCTAssertEqual(MeetingSegmentPlaybackPlan.elapsed(at: 3, in: []), 0)
     }
 
+    private func word(_ text: String, _ start: Double, _ end: Double) -> MeetingTranscriptSegment {
+        .init(id: UUID(), start: .init(value: Int64((start * 1000).rounded()), timescale: 1000), end: .init(value: Int64((end * 1000).rounded()), timescale: 1000),
+              sourceTrackID: UUID(), speakerID: nil, text: text, revision: 0, status: .final, overlap: .none, completeness: .complete)
+    }
+
+    /// Times as the model gave them: the end of a word is right, its beginning can lie anywhere in the pause before it.
+    func testAWordIsPlayedFromWhereItsLettersFit() {
+        for (text, start, end, position, isAfterPause) in [
+            ("Отлично.", 10.8, 14.16, 13.35, true), (" Каждый", 13.18, 14.66, 13.93, true), ("пациент", 5, 5.5, 4.9, false),
+            ("и", 5, 5.04, 4.9, false), ("2027-й", 55.12, 56.24, 55.02, false), ("МНО", 7, 7.9, 6.9, false), ("при этом", 3, 9, 2.9, false),
+            ("кг", 5, 5.8, 4.9, false), ("%", 5, 5.9, 4.9, false), ("$", 5, 5.9, 4.9, false),
+        ] as [(String, Double, Double, Double, Bool)] {
+            let word = self.word(text, start, end)
+            let found = MeetingSegmentPlaybackPlan.start(of: word, after: self.word("перед", start - 0.4, start - 0.1))
+            XCTAssertEqual(found.position, position, accuracy: 0.001, text)
+            XCTAssertEqual(found.soundLimit, isAfterPause ? end : nil, text)
+        }
+        let first = self.word("пациент", 5, 5.5)
+        XCTAssertEqual(MeetingSegmentPlaybackPlan.start(of: first, after: nil).soundLimit, 5.5, "Silence may come before the first word")
+        XCTAssertEqual(MeetingSegmentPlaybackPlan.start(of: first, after: self.word("перед", 4, 4.6)).soundLimit, 5.5)
+    }
+
+    func testOnlySilenceIsPassedOver() async throws {
+        func sound(_ voices: [Range<Double>], noise: Float = 0.0005) -> [Float] {
+            (0..<48_000).map { frame in
+                let time = Double(frame) / 16_000, noise = frame.isMultiple(of: 2) ? noise : -noise
+                return voices.contains { $0.contains(time) } ? 0.2 * sin(Float(frame) * 0.2) + noise : noise
+            }
+        }
+        let late = sound([0..<0.5, 1.8..<2.6])
+        XCTAssertEqual(MeetingSoundStart.find(in: late, from: 1, to: 2.5), 1.75, accuracy: 0.03)
+        XCTAssertEqual(MeetingSoundStart.find(in: late, from: 2, to: 2.5), 2, "It is heard already")
+        XCTAssertEqual(MeetingSoundStart.find(in: late, from: 1, to: 1.6), 1, "No sound before the limit")
+        XCTAssertEqual(MeetingSoundStart.find(in: sound([1.5..<1.51, 1.8..<2.6]), from: 1, to: 2.5), 1.45, accuracy: 0.03, "Even a short sound is not passed over")
+        XCTAssertEqual(MeetingSoundStart.find(in: sound([]), from: 1, to: 2.5), 1)
+        XCTAssertEqual(MeetingSoundStart.find(in: sound([0..<3]), from: 1, to: 2.5), 1)
+        XCTAssertEqual(MeetingSoundStart.find(in: [], from: 1, to: 2.5), 1)
+        XCTAssertEqual(MeetingSoundStart.find(in: late, from: 2, to: 1), 2)
+
+        let directory = PichiMeetingUIFixtures.temporaryDirectory("MeetingWordPlaybackTests")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("sound.caf")
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48_000))
+        buffer.frameLength = 48_000
+        let channel = try XCTUnwrap(buffer.floatChannelData?[0])
+        for (frame, value) in late.enumerated() { channel[frame] = value }
+        do { try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer) }
+        let found = await MeetingSoundStart.find(in: AVURLAsset(url: url), from: 1.2, to: 2.5)
+        XCTAssertEqual(found, 1.75, accuracy: 0.03)
+        let reversed = await MeetingSoundStart.find(in: AVURLAsset(url: url), from: 2, to: 1)
+        XCTAssertEqual(reversed, 2)
+        let missing = await MeetingSoundStart.find(in: AVURLAsset(url: directory.appendingPathComponent("none.caf")), from: 1, to: 2)
+        XCTAssertEqual(missing, 1, "Without the sound the word begins where its letters say")
+    }
+
     /// The page has grouped the words into paragraphs. A click does not group them again while they are the same.
     func testAParagraphOfTheShownMeetingIsFoundAtOnce() throws {
         let meeting = PichiMeetingUIFixtures.wordByWord(PichiMeetingUIFixtures.withTranscript(

@@ -172,7 +172,7 @@ final class MeetingAudioCompactionTests: XCTestCase {
         defer { playback.stop() }
         let ids = [UUID(), UUID()]
         let places = [MeetingSegmentPlaybackPlan.Place(segmentID: ids[0], start: 0), .init(segmentID: ids[1], start: 4)]
-        playback.play(session: session, trackID: track, places: places, from: 1)
+        playback.play(session: session, trackID: track, places: places, from: .init(position: 1))
         await self.until { !playback.isLoading }
         XCTAssertEqual(playback.progress.duration, 6, accuracy: 0.001)
         playback.togglePause()
@@ -181,7 +181,7 @@ final class MeetingAudioCompactionTests: XCTestCase {
         XCTAssertEqual(playback.activeSegmentID, ids[1])
         XCTAssertNil(playback.errorMessage)
 
-        playback.play(session: session, trackID: track, places: places, from: 4.5)
+        playback.play(session: session, trackID: track, places: places, from: .init(position: 4.5))
         XCTAssertNotNil(playback.errorMessage)
         XCTAssertNil(playback.activeSegmentID)
         XCTAssertFalse(playback.progress.isPlaying)
