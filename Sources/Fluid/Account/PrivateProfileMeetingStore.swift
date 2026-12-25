@@ -186,7 +186,7 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
             profile = admitted.profile
         } else {
             let reader = try readableProfile()
-            guard let resolved = try await visibleSession(id: source.id, reader: reader, transcriptOnly: true),
+            guard let resolved = try await visibleSession(id: source.id, reader: reader),
                   source.profileOwnership?.matches(resolved.profile) == true
                     || (reader.isGuest && source.profileOwnership == nil && resolved.profile.isGuest)
             else { throw AccountError.staleOperation }
@@ -206,12 +206,12 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
 
     func load(id: MeetingSessionID) async throws -> MeetingSession? {
         let reader = try readableProfile()
-        return try await visibleSession(id: id, reader: reader, transcriptOnly: false)?.session
+        return try await visibleSession(id: id, reader: reader, { try await $0.load(id: id) })?.session
     }
 
     func loadExistingSource(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws -> (session: MeetingSession, directory: URL)? {
         let reader = try readableProfile()
-        guard let resolved = try await visibleSession(id: id, reader: reader, transcriptOnly: true) else { return nil }
+        guard let resolved = try await visibleSession(id: id, reader: reader) else { return nil }
         guard expectedOwnership.matches(resolved.profile) else { throw AccountError.staleOperation }
         // Resolve visibility once, then keep both full metadata and directory within that
         // exact source. A later account sibling cannot redirect the second half of the read.
@@ -224,7 +224,7 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
 
     func existingSessionDirectory(for id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws -> URL? {
         let reader = try readableProfile()
-        guard let resolved = try await visibleSession(id: id, reader: reader, transcriptOnly: true) else { return nil }
+        guard let resolved = try await visibleSession(id: id, reader: reader) else { return nil }
         guard expectedOwnership.matches(resolved.profile) else { throw AccountError.staleOperation }
         let directory = try await store(for: resolved.profile).existingSessionDirectory(for: id, expectedOwnership: expectedOwnership)
         try checkReadable(reader)
@@ -234,15 +234,19 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
     /// History/transcript reads preserve the same owner fence without reopening or hashing audio.
     func loadTranscript(id: MeetingSessionID) async throws -> MeetingSession? {
         let reader = try readableProfile()
-        return try await visibleSession(id: id, reader: reader, transcriptOnly: true)?.session
+        return try await visibleSession(id: id, reader: reader, { try await $0.loadTranscript(id: id) })?.session
     }
 
     func loadHistory() async throws -> [MeetingSession] {
-        try await visibleCatalog(transcriptOnly: true)
+        try await visibleCatalog { try await $0.loadHistory() }
+    }
+
+    func loadHistoryList() async throws -> [MeetingSession] {
+        try await visibleCatalog { try await $0.loadHistoryList() }
     }
 
     func loadAll() async throws -> [MeetingSession] {
-        try await visibleCatalog(transcriptOnly: false)
+        try await visibleCatalog { try await $0.loadAll() }
     }
 
     /// Only the recordings of the profile in front; a shared guest recording waits for guest mode.
@@ -265,7 +269,7 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
 
     func loadHistoryForMaintenance() async throws -> [MeetingSession] {
         let profile = try readableProfile()
-        let sessions = try await store(for: profile).loadHistory()
+        let sessions = try await store(for: profile).loadHistoryForMaintenance()
         try checkReadable(profile)
         return sessions.filter { permits($0, in: profile) }.map { session in
             var value = session
@@ -291,7 +295,7 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
             return try await store(for: admission.profile).sessionDirectory(for: id)
         }
         let reader = try readableProfile()
-        guard let resolved = try await visibleSession(id: id, reader: reader, transcriptOnly: true)
+        guard let resolved = try await visibleSession(id: id, reader: reader)
         else { throw AccountError.staleOperation }
         let directory = try await store(for: resolved.profile).sessionDirectory(for: id)
         try checkReadable(reader)
@@ -300,7 +304,7 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
 
     func existingSessionDirectory(for id: MeetingSessionID) async throws -> URL? {
         let reader = try readableProfile()
-        guard let resolved = try await visibleSession(id: id, reader: reader, transcriptOnly: true) else { return nil }
+        guard let resolved = try await visibleSession(id: id, reader: reader) else { return nil }
         let directory = try await store(for: resolved.profile).existingSessionDirectory(for: id)
         try checkReadable(reader)
         return directory
@@ -308,7 +312,7 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
 
     func delete(id: MeetingSessionID) async throws {
         let reader = try readableProfile()
-        guard let resolved = try await visibleSession(id: id, reader: reader, transcriptOnly: true) else { return }
+        guard let resolved = try await visibleSession(id: id, reader: reader) else { return }
         try await delete(id: id, expectedOwnership: .init(profile: resolved.profile))
     }
 
@@ -332,7 +336,7 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
 
     func deleteAudioFiles(for id: MeetingSessionID) async throws {
         let reader = try readableProfile()
-        guard let resolved = try await visibleSession(id: id, reader: reader, transcriptOnly: true) else { return }
+        guard let resolved = try await visibleSession(id: id, reader: reader) else { return }
         try await deleteAudioFiles(for: id, expectedOwnership: .init(profile: resolved.profile))
         try checkReadable(reader)
     }
@@ -397,10 +401,13 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
         return value
     }
 
+    /// Without `load` only the owner is asked for, and the session may come without its transcript.
     private func visibleSession(id: MeetingSessionID, reader: PrivateProfileSnapshot,
-                                transcriptOnly: Bool) async throws -> (profile: PrivateProfileSnapshot, session: MeetingSession)? {
+                                _ load: ((MeetingSessionStore) async throws -> MeetingSession?)? = nil) async throws
+        -> (profile: PrivateProfileSnapshot, session: MeetingSession)? {
+        let load = load ?? { try await $0.loadListed(id: id) }
         let primary = store(for: reader)
-        let own = try await transcriptOnly ? primary.loadTranscript(id: id) : primary.load(id: id)
+        let own = try await load(primary)
         try checkReadable(reader)
         if let own {
             guard permits(own, in: reader) else { return nil }
@@ -416,23 +423,23 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
         try checkReadable(reader)
         guard guestDirectory != nil else { return nil }
         let (_, shared) = try await sharedGuestStore(for: reader)
-        let session = try await transcriptOnly ? shared.loadTranscript(id: id) : shared.load(id: id)
+        let session = try await load(shared)
         try checkReadable(reader)
         guard let session, permits(session, in: guest) else { return nil }
         return (guest, projected(session, source: guest, reader: reader))
     }
 
-    private func visibleCatalog(transcriptOnly: Bool) async throws -> [MeetingSession] {
+    private func visibleCatalog(_ load: (MeetingSessionStore) async throws -> [MeetingSession]) async throws -> [MeetingSession] {
         let reader = try readableProfile()
         let primary = store(for: reader)
-        let own = try await catalog(from: primary, reader: reader, transcriptOnly: transcriptOnly)
+        let own = try await catalog(from: primary, reader: reader, load)
         var sessions = (own ?? []).filter { permits($0, in: reader) }
         guard !reader.isGuest else {
             guard own != nil else { throw MeetingSessionStoreError.historyUnavailable }
             return sessions
         }
         let (guest, shared) = try await sharedGuestStore(for: reader)
-        let guests = try await catalog(from: shared, reader: reader, transcriptOnly: transcriptOnly)
+        let guests = try await catalog(from: shared, reader: reader, load)
         let ownIDs = Set((own ?? []).map(\.id))
         for session in guests ?? [] where !ownIDs.contains(session.id) && permits(session, in: guest) {
             let ownDirectory = try await primary.existingSessionDirectory(for: session.id)
@@ -449,9 +456,9 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
     }
 
     private func catalog(from source: MeetingSessionStore, reader: PrivateProfileSnapshot,
-                         transcriptOnly: Bool) async throws -> [MeetingSession]? {
+                         _ load: (MeetingSessionStore) async throws -> [MeetingSession]) async throws -> [MeetingSession]? {
         do {
-            let sessions = try await transcriptOnly ? source.loadHistory() : source.loadAll()
+            let sessions = try await load(source)
             try checkReadable(reader)
             return sessions
         } catch {
@@ -473,7 +480,7 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
             guard ownDirectory == nil else { throw AccountError.staleOperation }
             (source, _) = try await sharedGuestStore(for: reader)
         }
-        if let existing = try await store(for: source).loadTranscript(id: id) {
+        if let existing = try await store(for: source).loadListed(id: id) {
             guard permits(existing, in: source), expectedOwnership.matchesPersistedOwner(existing.profileOwnership)
             else { throw AccountError.staleOperation }
         }

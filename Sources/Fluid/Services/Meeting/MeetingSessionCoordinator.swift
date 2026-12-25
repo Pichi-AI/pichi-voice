@@ -2618,7 +2618,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             guard let self else { return }
             let sessionIDs: [MeetingSessionID]
             do {
-                sessionIDs = try await self.store.loadHistory()
+                sessionIDs = try await self.store.loadHistoryList()
                     .filter { $0.state == .completed && $0.canTakeGeneratedTitle && canName($0) }
                     .map(\.id)
             } catch {
