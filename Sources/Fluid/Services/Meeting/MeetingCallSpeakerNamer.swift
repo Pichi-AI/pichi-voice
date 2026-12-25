@@ -6,6 +6,7 @@ enum MeetingCallSpeakerNamer {
     static let minimumSeconds = 3.0
     static let minimumShare = 0.7
     static let minimumCoverage = 0.4
+    static let minimumVoiceShare = 0.1
     static let minimumSplitSeconds = 2.0
     static let phrasePause = 0.5
     static let markerDelay = 1.5
@@ -22,7 +23,8 @@ enum MeetingCallSpeakerNamer {
         userNames: [String] = [],
         logger: (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingCallSpeakerNamer") }
     ) -> Int {
-        let dates = DateInterval(start: session.startedAt, duration: max(0, session.duration))
+        let endedAt = session.endedAt ?? session.startedAt.addingTimeInterval(session.duration)
+        let dates = DateInterval(start: session.startedAt, end: max(session.startedAt, endedAt))
         guard let origin = self.origin(of: session),
               let seen = timelines.timeline(from: origin, to: origin + session.duration, during: dates)
         else { return 0 }
@@ -45,13 +47,16 @@ enum MeetingCallSpeakerNamer {
         var details: [String] = []
         var mixedVoices: [(number: Int, index: Int)] = []
         var ownVoices: [Voice] = []
-        let remoteVoices = voices.filter { index in
+        let remoteVoices = voices.compactMap { index -> (index: Int, seconds: TimeInterval)? in
             let speaker = session.speakers[index]
-            let seconds = (segments[speaker.id] ?? []).reduce(0) { $0 + max(0, $1.end.seconds - $1.start.seconds) }
-            return (tracks[speaker.id] ?? speaker.trackKind) == .applicationAudio && seconds >= self.minimumSeconds
+            guard (tracks[speaker.id] ?? speaker.trackKind) == .applicationAudio else { return nil }
+            return (index, (segments[speaker.id] ?? []).reduce(0) { $0 + max(0, $1.end.seconds - $1.start.seconds) })
         }
-        let usesPairs = timeline.names.count <= 2 && remoteVoices.count <= 1
-        let callTimeline = timeline.forCallAudio(usesPairs: usesPairs)
+        let remoteSeconds = remoteVoices.reduce(0) { $0 + $1.seconds }
+        let mainRemoteVoices = remoteVoices.filter {
+            $0.seconds >= self.minimumSeconds && $0.seconds >= self.minimumVoiceShare * remoteSeconds
+        }.map(\.index)
+        let usesPairs = timeline.names.count <= 2 && mainRemoteVoices.count <= 1
         var remoteNames = Set<String>()
         var microphoneVoices: [Voice] = []
         for (number, index) in voices.enumerated() {
@@ -60,8 +65,9 @@ enum MeetingCallSpeakerNamer {
                 (start: origin + $0.start.seconds, end: origin + $0.end.seconds)
             }
             let track = tracks[speaker.id] ?? speaker.trackKind
+            let namedByPairs = usesPairs && mainRemoteVoices.contains(index)
             let match = track == .applicationAudio
-                ? self.match(for: spoken, in: callTimeline, pairTurns: usesPairs ? [] : timeline.pairTurns)
+                ? self.match(for: spoken, in: timeline.forCallAudio(usesPairs: namedByPairs), pairTurns: namedByPairs ? [] : timeline.pairTurns)
                 : self.match(for: spoken, in: timeline)
             if track == .applicationAudio {
                 if let name = match.name { remoteNames.insert(name) }
@@ -98,9 +104,10 @@ enum MeetingCallSpeakerNamer {
                 speakerNameFormat: AppLocalization.text("Speaker %lld")
             )) != nil
         }
-        for voice in mixedVoices {
+        for voice in mixedVoices where !session.speakers[voice.index].isLocalUser {
             let isRemote = tracks[session.speakers[voice.index].id] == .applicationAudio
-            let source = isRemote ? timeline.forCallAudio(without: userName, usesPairs: usesPairs) : timeline
+            let namedByPairs = usesPairs && mainRemoteVoices.contains(voice.index)
+            let source = isRemote ? timeline.forCallAudio(without: userName, usesPairs: namedByPairs) : timeline
             let result = self.split(voice.index, by: source, origin: origin, in: &session)
             named += result.people
             details.append("call_split v\(voice.number) people=\(result.people) moved=\(result.moved) kept=\(result.kept)")
@@ -187,7 +194,7 @@ enum MeetingCallSpeakerNamer {
             }
             if !alone.isEmpty { return self.leading(alone) }
         }
-        guard voices.count == 1, voices[0].match.outcome == .notMarked,
+        guard voices.count == 1,
               self.speaksInCallOfTwo(voices[0].id, origin: origin, timeline: timeline, tracks: tracks, in: session)
         else { return nil }
         return voices[0]
@@ -200,20 +207,33 @@ enum MeetingCallSpeakerNamer {
         tracks: [SessionSpeakerID: MeetingAudioTrackKind],
         in session: MeetingSession
     ) -> Bool {
+        let kinds = Dictionary(session.audioTracks.map { ($0.id, $0.kind) }, uniquingKeysWith: { first, _ in first })
         var spoken: [(start: TimeInterval, end: TimeInterval)] = []
         var remote = MeetingCallSpeakerTimeline(startedAt: origin, dates: timeline.dates)
         for segment in session.transcriptSegments.sorted(by: { $0.start.seconds < $1.start.seconds }) where !segment.isEcho {
-            guard let speakerID = segment.speakerID else { continue }
             let part = (start: origin + segment.start.seconds, end: origin + segment.end.seconds)
-            if speakerID == id {
+            if (kinds[segment.sourceTrackID] ?? segment.speakerID.flatMap { tracks[$0] }) == .applicationAudio {
+                remote.addTurn("remote", from: max(part.start, remote.endedAt), to: part.end)
+            } else if segment.speakerID == id {
                 spoken.append(part)
-            } else if tracks[speakerID] == .applicationAudio {
-                remote.addTurn("remote", from: part.start, to: part.end)
             }
         }
-        let pair = self.match(for: spoken, in: timeline.forCallAudio())
-        let echoed = self.match(for: spoken, in: remote)
-        return pair.best >= self.minimumSeconds && pair.best >= self.minimumShare * pair.spoken && echoed.best < 0.5 * pair.spoken
+        let inPair = spoken.flatMap { self.parts(of: $0, during: timeline.pairTurns) }
+        let spokenSeconds = spoken.reduce(0) { $0 + max(0, $1.end - $1.start) }
+        let pairSeconds = inPair.reduce(0) { $0 + $1.end - $1.start }
+
+        let echoed = self.totals(for: spoken, in: remote.turns).values.reduce(0, +)
+        let echoedInPair = self.totals(for: inPair, in: remote.turns).values.reduce(0, +)
+        guard echoed < 0.5 * spokenSeconds, echoedInPair < 0.5 * pairSeconds else { return false }
+
+        let ownNames = timeline.ownNames.subtracting(timeline.sharedNames)
+        let marks = self.totals(for: spoken, in: timeline.turns)
+        let marked = marks.values.reduce(0, +)
+        let own = marks.filter { ownNames.contains($0.key) }.values.reduce(0, +)
+        guard marked - own < self.minimumSeconds || own >= self.minimumShare * marked else { return false }
+
+        let ownInPair = self.totals(for: inPair, in: timeline.turns).filter { ownNames.contains($0.key) }.values.reduce(0, +)
+        return pairSeconds >= self.minimumSeconds && pairSeconds + own - ownInPair >= self.minimumCoverage * spokenSeconds
     }
 
     @discardableResult
@@ -274,16 +294,13 @@ enum MeetingCallSpeakerNamer {
         in timeline: MeetingCallSpeakerTimeline,
         pairTurns: [MeetingCallSpeakerTimeline.Turn] = []
     ) -> Match {
-        var totals: [String: TimeInterval] = [:]
-        for part in spoken {
-            totals.merge(self.overlaps(part, in: timeline.turns), uniquingKeysWith: +)
-        }
+        let totals = self.totals(for: spoken, in: timeline.turns)
         let duration = spoken.reduce(0) { $0 + max(0, $1.end - $1.start) }
         guard let best = totals.max(by: { $0.value < $1.value }), best.value > 0 else {
             return Match(outcome: .notMarked, spoken: duration)
         }
         let marked = totals.values.reduce(0, +)
-        let beside = spoken.reduce(0) { $0 + (self.overlaps($1, in: pairTurns)[best.key] ?? 0) }
+        let beside = self.totals(for: spoken, in: pairTurns)[best.key] ?? 0
         let outcome: Outcome
         if timeline.sharedNames.contains(best.key) {
             outcome = .sharedName
@@ -329,6 +346,22 @@ enum MeetingCallSpeakerNamer {
             index += 1
         }
         return totals
+    }
+
+    private static func totals(
+        for spoken: [(start: TimeInterval, end: TimeInterval)],
+        in turns: [MeetingCallSpeakerTimeline.Turn]
+    ) -> [String: TimeInterval] {
+        spoken.reduce(into: [:]) { $0.merge(self.overlaps($1, in: turns), uniquingKeysWith: +) }
+    }
+
+    private static func parts(
+        of part: (start: TimeInterval, end: TimeInterval),
+        during turns: [MeetingCallSpeakerTimeline.Turn]
+    ) -> [(start: TimeInterval, end: TimeInterval)] {
+        turns[self.firstTurn(endingAfter: part.start, in: turns)...].prefix { $0.start < part.end }.map {
+            (start: max(part.start, $0.start), end: min(part.end, $0.end))
+        }
     }
 
     private static func speaker(

@@ -323,6 +323,107 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         }
     }
 
+    func testUserWhoSpokeMostlyBeforeTheThirdJoinedIsRecognized() {
+        let cases: [(String, Int64, Int64, [(String, Double, Double)])] = [
+            ("a minute and a half under their tile", 600, 90, [("Имя А", 640, 730)]),
+            ("neither part is enough alone", 60, 39, [("Имя А", 640, 679)]),
+            ("a second under their tile", 600, 1, [("Имя А", 640, 641)]),
+            ("a moment under another tile", 600, 2, [("Имя Б", 640.2, 640.8)]),
+        ]
+        for (label, before, after, turns) in cases {
+            var session = self.session([
+                (self.owner, 0, before), (self.first, 600, 640), (self.owner, 640, 640 + after),
+                (self.first, 740, 750), (self.second, 751, 761),
+            ])
+            session.speakers[0].isLocalUser = false
+            let timeline = self.pairJoinedByAThird(at: 640, turns + [("Имя Б", 740, 750), ("Имя В", 751, 761)])
+            XCTAssertEqual(self.apply(to: &session, timeline), 2, label)
+            XCTAssertEqual(session.speakers.map(\.isLocalUser), [true, false, false], label)
+            XCTAssertEqual(session.speakers.dropFirst().map(\.displayName), ["Имя Б", "Имя В"], label)
+        }
+    }
+
+    func testEchoOfTheOtherPersonBeforeTheThirdJoinedIsNotTheUser() {
+        let cases: [(String, Int64, Int64, Double)] = [
+            ("long echo", 600, 730, 730),
+            ("echo shorter than the later speech", 50, 715, 675),
+        ]
+        for (label, echoEnd, end, markEnd) in cases {
+            var session = self.session([(self.owner, 0, echoEnd), (self.first, 0, echoEnd), (self.owner, 640, end)])
+            session.speakers[0].isLocalUser = false
+            _ = self.apply(to: &session, self.pairJoinedByAThird(at: 640, [("Имя А", 640, markEnd)]))
+            XCTAssertFalse(session.speakers.contains(where: \.isLocalUser), label)
+        }
+    }
+
+    func testVoiceUnderAnotherTileAfterTheThirdJoinedIsNotTheUser() {
+        for turns in [[("Имя Б", 640.0, 650.0)], [("Имя А", 640.0, 645.0), ("Имя В", 645.0, 650.0)]] {
+            var session = self.session([(self.owner, 0, 600), (self.first, 600, 640), (self.owner, 640, 650)])
+            session.speakers[0].isLocalUser = false
+            _ = self.apply(to: &session, self.pairJoinedByAThird(at: 640, turns))
+            XCTAssertFalse(session.speakers.contains(where: \.isLocalUser), "\(turns.count)")
+        }
+    }
+
+    func testRecognizedUserKeepsAShortRemarkUnderAnotherTile() {
+        var session = self.session([(self.owner, 0, 600), (self.owner, 640, 645), (self.owner, 645, 648)])
+        session.speakers[0].isLocalUser = false
+        let timeline = self.pairJoinedByAThird(at: 640, [("Имя А", 640, 645), ("Имя Б", 645, 647.5)])
+        XCTAssertEqual(self.apply(to: &session, timeline), 0)
+        XCTAssertEqual(session.speakers.map(\.isLocalUser), [true, false, false])
+        XCTAssertEqual(session.transcriptSegments.map(\.speakerID), [self.owner, self.owner, self.owner])
+    }
+
+    func testCallSpeechWithoutAVoiceStillRevealsAnEcho() {
+        for (remoteEnd, expected) in [(Int64(15), false), (9, true)] {
+            var session = self.session([(self.owner, 5, 15), (self.first, 5, remoteEnd), (self.first, 5, remoteEnd)])
+            session.speakers[0].isLocalUser = false
+            self.placeOnTracks(&session) { _ in .applicationAudio }
+            session.transcriptSegments[0].sourceTrackID = session.audioTracks[0].id
+            session.transcriptSegments[1].speakerID = nil
+            session.transcriptSegments[2].speakerID = expected ? self.first : nil
+            _ = self.apply(to: &session, self.callOfTwo())
+            XCTAssertEqual(session.speakers[0].isLocalUser, expected, "\(remoteEnd)")
+        }
+    }
+
+    func testShortSecondVoiceDoesNotHideTheOtherPersonOfACallOfTwo() {
+        for (end, expected) in [(Int64(1806), ["Имя Б", "Speaker 3"]), (2010, ["Speaker 2", "Speaker 3"])] {
+            var session = self.session([(self.first, 0, 1800), (self.second, 1801, end)])
+            _ = self.apply(to: &session, self.pair(until: 2010))
+            XCTAssertEqual(session.speakers.dropFirst().map(\.displayName), expected, "\(end)")
+        }
+    }
+
+    func testCallAfterTheMacSleptDuringTheRecordingStillNamesIt() {
+        for (hasEnd, expected) in [(true, "Имя Б"), (false, "Speaker 2")] {
+            var session = self.session([(self.first, 35, 45)])
+            session.timebase.recordingTimePolicy = .hostMonotonicV1
+            session.timebase.endedHostTime = 160_000_000_000
+            session.endedAt = hasEnd ? session.startedAt.addingTimeInterval(3660) : nil
+            let dates = DateInterval(start: session.startedAt.addingTimeInterval(3630), duration: 30)
+            var timeline = MeetingCallSpeakerTimeline(startedAt: 130, dates: dates)
+            timeline.addTurn("Имя Б", from: 135, to: 145)
+            _ = self.apply(to: &session, timeline)
+            XCTAssertEqual(session.speakers[1].displayName, expected)
+        }
+    }
+
+    private func pair(until end: Int) -> MeetingCallSpeakerTimeline {
+        var timeline = MeetingCallSpeakerTimeline(startedAt: 100, dates: .always, showsUser: false)
+        for time in 1...end {
+            timeline.add([.init(name: "Имя Б", isOnlyOther: true), .init(name: "Имя А", isOwn: true)], at: 100 + Double(time))
+        }
+        return timeline
+    }
+
+    private func pairJoinedByAThird(at time: Int, _ turns: [(String, Double, Double)]) -> MeetingCallSpeakerTimeline {
+        var timeline = self.pair(until: time)
+        timeline.add(["Имя А", "Имя Б", "Имя В"].map { .init(name: $0) }, at: 100 + Double(time))
+        for (name, start, end) in turns { timeline.addTurn(name, from: 100 + start, to: 100 + end) }
+        return timeline
+    }
+
     private func callOfTwo() -> MeetingCallSpeakerTimeline {
         var timeline = MeetingCallSpeakerTimeline(startedAt: 100, dates: .always, showsUser: false)
         let tiles = [MeetingCallSpeakerTile(name: "Имя Б", isOnlyOther: true), MeetingCallSpeakerTile(isOwn: true)]
