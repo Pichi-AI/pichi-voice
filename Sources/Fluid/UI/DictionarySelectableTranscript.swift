@@ -13,6 +13,17 @@ struct TranscriptSound {
     /// A dictation or a meeting recording would hear it. A click and the space bar start nothing then, as without a
     /// sound. The buttons of the page still do: nobody presses them by accident.
     var isHeard: () -> Bool = { MicrophoneUse.shared.isActive }
+    /// The page shows which word is being said, so the clicked one is not highlighted as well.
+    var marksWords = false
+}
+
+/// Leads what is drawn behind a text to the places of its words.
+@MainActor final class TranscriptTextReference: ObservableObject {
+    fileprivate(set) weak var view: DictionarySelectableTextView?
+}
+
+extension EnvironmentValues {
+    @Entry var transcriptTextReference: TranscriptTextReference?
 }
 
 /// A transcript can opt into a temporary word editor. The owner of the text checks
@@ -66,6 +77,7 @@ struct DictionarySelectableTranscript: NSViewRepresentable {
 
     func updateNSView(_ view: DictionarySelectableTextView, context: Context) {
         view.pageEnds = context.environment.transcriptPageEnds
+        context.environment.transcriptTextReference?.view = view
         self.configure(view)
         view.updateDisplayedText(self.text, fragments: self.fragmentRanges)
         view.show(context.environment.transcriptSearch)
@@ -239,7 +251,7 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
     private enum SaveState { case draft, saving, stored }
 
     private var keepsDraft: Bool { self.onSave != nil }
-    private var isFieldOpen: Bool { self.inlineEdit != nil && self.saveState == .draft }
+    var isFieldOpen: Bool { self.inlineEdit != nil && self.saveState == .draft }
     /// The words on the screen. Typed ones count from Return on.
     private var readableText: NSAttributedString { self.saveState == .draft ? self.sourceText : self.shownText }
     private var isUntouched: Bool { self.saveState == .draft && self.inlineEditor?.stringValue == self.inlineEdit?.heardText }
@@ -485,7 +497,7 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
     /// The chosen words, and the word under the pointer that the next click would take instead.
     var highlightedRanges: [NSRange] {
         if let draggedRange { return [draggedRange] }
-        guard let chosenRange else { return [self.hoveredRange].compactMap { $0 } }
+        guard let chosenRange, self.sound?.marksWords != true || chosenRange != self.playedRange else { return [self.hoveredRange].compactMap { $0 } }
         guard let hoveredRange, NSIntersectionRange(chosenRange, hoveredRange).length == 0 else { return [chosenRange] }
         return [chosenRange, hoveredRange]
     }
@@ -857,6 +869,17 @@ final class DictionarySelectableTextView: NSTextView, NSTextFieldDelegate {
         let glyphs = manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
         return manager.boundingRect(forGlyphRange: glyphs, in: container)
             .offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y)
+    }
+
+    /// Where words stand, for each of their lines.
+    func boxes(of range: NSRange) -> [NSRect] {
+        guard range.length > 0, NSMaxRange(range) <= self.readableText.length, let manager = self.layoutManager, let container = self.textContainer else { return [] }
+        var boxes: [NSRect] = []
+        manager.enumerateEnclosingRects(forGlyphRange: manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil),
+                                       withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container) { box, _ in
+            boxes.append(box.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y))
+        }
+        return boxes
     }
 
     /// VoiceOver does not read a highlight that is only drawn.

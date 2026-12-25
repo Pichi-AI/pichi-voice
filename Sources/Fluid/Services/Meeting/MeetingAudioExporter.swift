@@ -11,9 +11,7 @@ nonisolated enum MeetingAudioExporter {
         validatePublication: @escaping @Sendable () throws -> Void = {}
     ) async throws -> URL {
         try Task.checkCancellation()
-        guard !session.isLocalContentConcealed, session.retention.audioDeletedAt == nil, session.hasFinalizedAudio else {
-            throw CocoaError(.fileNoSuchFile)
-        }
+        guard self.isAvailable(session) else { throw CocoaError(.fileNoSuchFile) }
         // Immutable source snapshot; synchronous disk work and encoding stay off the UI actor.
         let worker = Task.detached(priority: .utility) {
             let accessing = destinationFolder.startAccessingSecurityScopedResource()
@@ -25,6 +23,32 @@ nonisolated enum MeetingAudioExporter {
         return try await withTaskCancellationHandler {
             try await worker.value
         } onCancel: { worker.cancel() }
+    }
+
+    /// Whether the sound may be taken out of this meeting at all, for a file or for listening.
+    static func isAvailable(_ session: MeetingSession) -> Bool {
+        !session.isLocalContentConcealed && session.retention.audioDeletedAt == nil && session.hasFinalizedAudio
+    }
+
+    /// The microphone and the sound of the call are recorded apart and belong together.
+    static func audibleTracks(of session: MeetingSession) -> [MeetingAudioTrack] {
+        session.audioTracks.filter { $0.chunks.contains { $0.finalizationState == .finalized && $0.byteCount > 0 } }
+    }
+
+    /// The file a chunk is read from.
+    static func relativePath(of chunk: MeetingAudioChunk, hostClock: Bool) -> String? {
+        hostClock ? chunk.compactAudio?.relativeFilePath ?? chunk.captureAnalysisAsset?.relativeFilePath : MeetingAudioPresentation.relativePlaybackPath(for: chunk)
+    }
+
+    /// Leaves headroom when microphone and system audio speak together.
+    static func mix(of tracks: [AVAssetTrack]) -> AVAudioMix {
+        let mix = AVMutableAudioMix()
+        mix.inputParameters = tracks.map {
+            let parameters = AVMutableAudioMixInputParameters(track: $0)
+            parameters.setVolume(1 / Float(tracks.count), at: .zero)
+            return parameters
+        }
+        return mix
     }
 
     private static func stageExport(
@@ -42,9 +66,7 @@ nonisolated enum MeetingAudioExporter {
         let origin = MeetingAnalysisManifest.presentationOrigin(of: session)
         guard origin.isFinite else { throw CocoaError(.fileReadCorruptFile) }
         var inserted = false
-        var mixParameters: [AVAudioMixInputParameters] = []
-        let audibleTracks = session.audioTracks.filter { $0.chunks.contains { $0.finalizationState == .finalized && $0.byteCount > 0 } }
-        for track in audibleTracks {
+        for track in audibleTracks(of: session) {
             guard let output = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
             else { throw CocoaError(.fileReadCorruptFile) }
             var previousEnd = CMTime.zero
@@ -52,8 +74,7 @@ nonisolated enum MeetingAudioExporter {
                 where chunk.finalizationState == .finalized && chunk.byteCount > 0 {
                 try Task.checkCancellation()
                 let hostClock = session.timebase.recordingTimePolicy == .hostMonotonicV1
-                let path = hostClock ? chunk.compactAudio?.relativeFilePath ?? chunk.captureAnalysisAsset?.relativeFilePath : MeetingAudioPresentation.relativePlaybackPath(for: chunk)
-                guard let path, chunk.presentationStart.timescale > 0, chunk.presentationEnd.timescale > 0,
+                guard let path = relativePath(of: chunk, hostClock: hostClock), chunk.presentationStart.timescale > 0, chunk.presentationEnd.timescale > 0,
                       chunk.presentationEnd > chunk.presentationStart else { throw CocoaError(.fileReadCorruptFile) }
                 let source = try MeetingChunkPathConfinement.containedURL(sessionDirectory: sourceDirectory, relativePath: path)
                 let local = staging.appendingPathComponent(UUID().uuidString).appendingPathExtension(source.pathExtension)
@@ -90,18 +111,13 @@ nonisolated enum MeetingAudioExporter {
                 }
                 inserted = true
             }
-            let parameters = AVMutableAudioMixInputParameters(track: output)
-            // Leave headroom when microphone and system audio speak together.
-            parameters.setVolume(1 / Float(audibleTracks.count), at: .zero)
-            mixParameters.append(parameters)
         }
         guard inserted, composition.duration > .zero else { throw CocoaError(.fileNoSuchFile) }
         let encoded = staging.appendingPathComponent("audio.m4a")
         guard let encoder = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetAppleM4A) else {
             throw CocoaError(.fileWriteUnknown)
         }
-        let mix = AVMutableAudioMix(); mix.inputParameters = mixParameters
-        encoder.audioMix = mix
+        encoder.audioMix = mix(of: composition.tracks)
         encoder.shouldOptimizeForNetworkUse = true
         try Task.checkCancellation()
         // The native async API cancels its encoder and waits for the terminal callback.
@@ -127,7 +143,7 @@ nonisolated enum MeetingAudioExporter {
     }
 
     /// Whole samples of the recorded file. The encoder drops tens of milliseconds at a joint that is off by a nanosecond.
-    private static func time(_ seconds: Double, _ scale: CMTimeScale) -> CMTime {
+    static func time(_ seconds: Double, _ scale: CMTimeScale) -> CMTime {
         guard seconds.isFinite, abs(seconds) < 1e9 else { return .invalid }
         return CMTime(value: CMTimeValue((seconds * Double(scale)).rounded()), timescale: scale)
     }
@@ -145,7 +161,7 @@ nonisolated enum MeetingAudioExporter {
 
     /// Never stretches sound to fit the clock, the encoder damages it. A sample too many is cut and a missing one is repeated:
     /// the system reader skips a pause of one or two samples, and everything after it would play early.
-    private static func insert(_ source: CMTimeRange, of input: AVAssetTrack, into output: AVMutableCompositionTrack,
+    static func insert(_ source: CMTimeRange, of input: AVAssetTrack, into output: AVMutableCompositionTrack,
                                start: CMTime, end: CMTime, soundEnd: CMTime, previousEnd: inout CMTime) throws {
         let quantization = CMTime(value: 1, timescale: 1000)
         let pause = CMTimeSubtract(start, previousEnd)

@@ -14,7 +14,7 @@ final class MobileTranscriptListeningTests: XCTestCase {
         let paragraph = self.paragraph([
             ("Добрый", 0, 0.4), ("«день».", 0.5, 0.9), ("—", 0.9, 0.9), ("Начнём", 1.2, 1.5), ("с", 1.6, 1.7), ("5%", 3.0, 3.4),
         ])
-        let words = MobileSpokenWords(paragraph)
+        let words = MeetingSpokenWords(paragraph)
         XCTAssertEqual(words.words.map { self.text($0.place, in: paragraph) }, ["Добрый", "день", "Начнём", "с", "5%"])
         for (time, word) in [(-1, "Добрый"), (0.38, "Добрый"), (0.4, "день"), (1.0, "день"), (1.1, "Начнём"), (1.5, "с"), (2.8, "с"), (60, "5%")]
             as [(Double, String)] {
@@ -25,13 +25,13 @@ final class MobileTranscriptListeningTests: XCTestCase {
             let place = (paragraph.text as NSString).range(of: word)
             XCTAssertEqual(words.start(of: place).flatMap { words.place(at: $0.position) }, place, word)
         }
-        XCTAssertEqual(MobileSpokenWords.places(of: [paragraph]).map(\.start), [-0.11])
-        XCTAssertEqual(MobileSpokenWords.start(of: paragraph), words.start(of: NSRange()))
+        XCTAssertEqual(MeetingSpokenWords.places(of: [paragraph]).map(\.start), [-0.11])
+        XCTAssertEqual(MeetingSpokenWords.start(of: paragraph), words.start(of: NSRange()))
     }
 
     /// The model puts a word anywhere in the pause before it. Nobody waits for it there, and it is not marked there either.
     func testAWordAfterAPauseBeginsWhereItsLettersFit() throws {
-        let paragraph = self.paragraph([("Вот", 9.8, 10.0), ("Отлично.", 10.8, 14.16), ("Дальше", 14.3, 14.7)]), words = MobileSpokenWords(paragraph)
+        let paragraph = self.paragraph([("Вот", 9.8, 10.0), ("Отлично.", 10.8, 14.16), ("Дальше", 14.3, 14.7)]), words = MeetingSpokenWords(paragraph)
         let start = try XCTUnwrap(words.start(of: (paragraph.text as NSString).range(of: "Отлично")))
         XCTAssertEqual(start.position, 14.16 - 7 * 0.08 - 0.25, accuracy: 0.001)
         XCTAssertEqual(start.soundLimit, 14.16)
@@ -40,18 +40,18 @@ final class MobileTranscriptListeningTests: XCTestCase {
     }
 
     func testAWordOfALongRowIsGuessedAndACorrectedOneKeepsItsTime() {
-        let long = self.paragraph([("Один два три четыре", 10, 20)]), words = MobileSpokenWords(long)
+        let long = self.paragraph([("Один два три четыре", 10, 20)]), words = MeetingSpokenWords(long)
         XCTAssertEqual(words.start(of: (long.text as NSString).range(of: "Один"))?.position ?? 0, 9.9, accuracy: 0.001)
         XCTAssertEqual(words.start(of: (long.text as NSString).range(of: "три"))?.position ?? 0, 10 + 10 * 9.0 / 19 - 0.1, accuracy: 0.001)
         XCTAssertEqual(words.words.map { self.text($0.place, in: long) }, [long.text], "A guess over ten seconds marks no single word")
         let short = self.paragraph([("Один два, три", 10, 10.9)])
-        XCTAssertEqual(MobileSpokenWords(short).words.map { self.text($0.place, in: short) }, ["Один", "два", "три"])
+        XCTAssertEqual(MeetingSpokenWords(short).words.map { self.text($0.place, in: short) }, ["Один", "два", "три"])
 
         // "при габалин" became one word, so its second row is empty.
         let corrected = self.paragraph([("Прегабалин", 0, 0.4), ("", 0.4, 0.8), ("утром.", 1, 1.4)])
-        XCTAssertEqual(MobileSpokenWords(corrected).words.map { self.text($0.place, in: corrected) }, ["Прегабалин", "утром"])
-        XCTAssertEqual(MobileSpokenWords(corrected).start(of: (corrected.text as NSString).range(of: "утром"))?.position ?? 0, 0.9, accuracy: 0.001)
-        XCTAssertNil(MobileSpokenWords(self.paragraph([("", 0, 1)])).place(at: 0))
+        XCTAssertEqual(MeetingSpokenWords(corrected).words.map { self.text($0.place, in: corrected) }, ["Прегабалин", "утром"])
+        XCTAssertEqual(MeetingSpokenWords(corrected).start(of: (corrected.text as NSString).range(of: "утром"))?.position ?? 0, 0.9, accuracy: 0.001)
+        XCTAssertNil(MeetingSpokenWords(self.paragraph([("", 0, 1)])).place(at: 0))
     }
 
     func testTimeWithoutSoundIsLeftOut() {
@@ -328,7 +328,7 @@ final class MobileTranscriptListeningTests: XCTestCase {
         page.play(0)
         try await page.wait("the sound") { page.playback.progress.isPlaying }
         page.playback.togglePause()
-        let track = try XCTUnwrap(page.session.audioTracks.first?.id), places = MobileSpokenWords.places(of: page.paragraphs)
+        let track = try XCTUnwrap(page.session.audioTracks.first?.id), places = MeetingSpokenWords.places(of: page.paragraphs)
         var shown: [Double] = []
         let changes = page.playback.progress.$elapsed.dropFirst().sink { shown.append($0) }
         defer { changes.cancel() }
@@ -422,7 +422,7 @@ private final class Page {
             let view = MobileTranscriptTextView(paragraph, words: words)
             view.follows(playback, on: following) {
                 playback.play(session: session, trackID: paragraph.firstSegment.sourceTrackID,
-                              places: MobileSpokenWords.places(of: words.paragraphs), from: $0)
+                              places: MeetingSpokenWords.places(of: words.paragraphs), from: $0)
             }
             view.show(paragraph, in: .init(font: .systemFont(ofSize: 17), spacing: 4, radius: 6, text: .black, accent: .purple))
             view.frame = CGRect(x: 20, y: 160 + CGFloat(index) * 200, width: 300, height: view.height(for: 300))

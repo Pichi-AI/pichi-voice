@@ -11,11 +11,11 @@ nonisolated enum MeetingSoundStart {
     private static let lead = 0.05
     private static let rate = 16_000.0
 
-    /// The first sound between two moments of what plays. Without a silence there it is the first moment itself.
-    static func find(in asset: AVAsset, from start: Double, to end: Double) async -> Double {
+    /// The first sound between two moments of what plays, in one of its tracks. Without a silence there it is the first moment itself.
+    static func find(in asset: AVAsset, track: CMPersistentTrackID? = nil, from start: Double, to end: Double) async -> Double {
         guard end > start else { return start }
         let from = max(0, start - self.around)
-        guard let samples = try? await self.samples(of: asset, from: from, to: end + self.around), !Task.isCancelled else { return start }
+        guard let samples = try? await self.samples(of: asset, track: track, from: from, to: end + self.around), !Task.isCancelled else { return start }
         return from + self.find(in: samples, from: start - from, to: end - from)
     }
 
@@ -52,8 +52,8 @@ nonisolated enum MeetingSoundStart {
         }
     }
 
-    private static func samples(of asset: AVAsset, from start: Double, to end: Double) async throws -> [Float] {
-        guard let track = try await asset.loadTracks(withMediaType: .audio).first else { return [] }
+    private static func samples(of asset: AVAsset, track trackID: CMPersistentTrackID?, from start: Double, to end: Double) async throws -> [Float] {
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first(where: { trackID == nil || $0.trackID == trackID }) else { return [] }
         let reader = try AVAssetReader(asset: asset)
         reader.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 48_000), end: CMTime(seconds: end, preferredTimescale: 48_000))
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
