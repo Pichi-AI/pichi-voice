@@ -23,8 +23,6 @@ final nonisolated class MeetingCallSpeakerMonitor: MeetingCallSpeakerObserving, 
     static let interval = 0.5
     static let maximumInterval = 1.5
     static let maximumLines = 300
-    static let maximumOutlines = 3
-    static let outlineNodesPerLine = 16
 
     private let source: any MeetingCallSpeakerReadingSource
     private let timelines: MeetingCallSpeakerTimelineStore
@@ -33,12 +31,7 @@ final nonisolated class MeetingCallSpeakerMonitor: MeetingCallSpeakerObserving, 
     private let logger: Logger
     private let lock = NSLock()
     private var timeline: MeetingCallSpeakerTimeline?
-    private var numbers: [String: Int] = [:]
-    private var classes: [Int: Set<String>] = [:]
     private var lastSummary: String?
-    private var styles: [String: Int]?
-    private var outlinedNodes: Int?
-    private var outlines = 0
     private var lines = 0
     private var reads = 0
     private var incompleteReads = 0
@@ -84,9 +77,6 @@ final nonisolated class MeetingCallSpeakerMonitor: MeetingCallSpeakerObserving, 
             self.stopped = true
             let timeline = self.timeline
             self.timeline = nil
-            self.numbers = [:]
-            self.classes = [:]
-            self.styles = nil
             guard let moduleID = self.moduleID else { return nil }
             if let timeline { self.timelines.add(timeline) }
             return "call_page_summary module=\(moduleID) reads=\(self.reads) incomplete=\(self.incompleteReads) "
@@ -123,48 +113,10 @@ final nonisolated class MeetingCallSpeakerMonitor: MeetingCallSpeakerObserving, 
                 self.lastSummary = state
                 output.append("\(state) nodes=\(reading.nodes) depth=\(reading.depth) styled=\(reading.styledNodes) ms=\(Int((ended - began) * 1000))")
             }
-            if reading.status == .complete {
-                output += self.classChanges(reading.tiles)
-                if reading.tiles.isEmpty { output += self.styleChanges(reading.styles) }
-            }
             output = Array(output.prefix(max(0, Self.maximumLines - self.lines)))
             self.lines += output.count
-            return output + self.outline(reading.outline)
+            return output
         }
-    }
-
-    private func outline(_ nodes: [String]) -> [String] {
-        guard !nodes.isEmpty, self.outlines < Self.maximumOutlines,
-              abs(nodes.count - (self.outlinedNodes ?? -100)) >= 15 else { return [] }
-        self.outlinedNodes = nodes.count
-        self.outlines += 1
-        return stride(from: 0, to: nodes.count, by: Self.outlineNodesPerLine).map { start in
-            let part = nodes[start..<min(start + Self.outlineNodesPerLine, nodes.count)]
-            return "call_page_tree \(self.outlines) from=\(start) " + part.joined(separator: " ")
-        }
-    }
-
-    private func styleChanges(_ styles: [String: Int]) -> [String] {
-        defer { self.styles = styles }
-        guard let previous = self.styles, previous != styles else { return [] }
-        let added = styles.filter { $0.value > previous[$0.key, default: 0] }.keys.sorted().prefix(8).map { "+\($0)" }
-        let removed = previous.filter { $0.value > styles[$0.key, default: 0] }.keys.sorted().prefix(8).map { "-\($0)" }
-        return ["call_page_style " + (added + removed).joined(separator: " ")]
-    }
-
-    private func classChanges(_ tiles: [MeetingCallSpeakerTile]) -> [String] {
-        var output: [String] = []
-        for tile in tiles {
-            guard let name = tile.name, !tile.classes.isEmpty else { continue }
-            let number = self.numbers[name] ?? self.numbers.count + 1
-            self.numbers[name] = number
-            guard let previous = self.classes.updateValue(tile.classes, forKey: number), previous != tile.classes else { continue }
-            let added = tile.classes.subtracting(previous).filter(MeetingCallPageStyle.isLoggable).sorted().prefix(6).map { "+\($0)" }
-            let removed = previous.subtracting(tile.classes).filter(MeetingCallPageStyle.isLoggable).sorted().prefix(6).map { "-\($0)" }
-            guard !added.isEmpty || !removed.isEmpty else { continue }
-            output.append("call_page_class p\(number) " + (added + removed).joined(separator: " "))
-        }
-        return output
     }
 }
 

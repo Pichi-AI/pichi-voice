@@ -86,7 +86,6 @@ final class MeetingCallSpeakerPageTests: XCTestCase {
             MeetingCallSpeakerTile(name: "Имя В"),
         ])
         XCTAssertFalse(reading.showsUser)
-        XCTAssertEqual(reading.outline, [])
     }
 
     func testMeetCallOfTwoTellsTheOtherPersonFromTheUsersOwnTile() throws {
@@ -109,22 +108,6 @@ final class MeetingCallSpeakerPageTests: XCTestCase {
         XCTAssertEqual(timeline.pairTurns, [.init(name: "Имя А", start: 10, end: 12)])
         XCTAssertEqual(timeline.turns, [.init(name: "Имя В", start: 12, end: 13)])
         XCTAssertEqual(timeline.forCallAudio(without: "Имя В").turns, [.init(name: "Имя А", start: 10, end: 12)])
-    }
-
-    func testUnmarkedPageCarriesOnlyNamesAndStyleCodes() throws {
-        let profile = MeetingCallSpeakerPageProfile(nameClass: "notranslate")
-        let tiles = ["Имя А", "Имя Б"].map { value in
-            PageNode("AXGroup", ["tile"], children: [
-                PageNode("AXGroup", ["wave"]),
-                PageNode("AXGroup", ["notranslate"], children: [PageNode("AXStaticText", value: value)]),
-            ])
-        }
-        var reader = PageReader()
-        var page = MeetingCallSpeakerPage<PageReader>(profile: profile)
-        let reading = page.read(root: self.page(tiles), reader: &reader)
-        XCTAssertEqual(reading.tiles.map(\.name), ["Имя А", "Имя Б"])
-        XCTAssertEqual(reading.tiles.map(\.classes), [["tile", "wave", "notranslate"], ["tile", "wave", "notranslate"]])
-        XCTAssertFalse(reading.tiles.contains { $0.isSpeaking || $0.isOwn })
     }
 
     func testTimelineKeepsOnlyMomentsWithOneSpeaker() {
@@ -150,8 +133,8 @@ final class MeetingCallSpeakerPageTests: XCTestCase {
     func testMonitorHandsOverTheTimelineAndLogsNoNames() async throws {
         let clock = PageClock(10)
         let source = PageSource([
-            .init(status: .complete, tiles: [.init(name: "Имя А", isOwn: true), .init(name: "Имя Б", isSpeaking: true, classes: ["on"])], nodes: 9, depth: 3),
-            .init(status: .complete, tiles: [.init(name: "Имя А", isOwn: true), .init(name: "Имя Б", isSpeaking: true, classes: ["off", "Имя Б"])], nodes: 9, depth: 3),
+            .init(status: .complete, tiles: [.init(name: "Имя А", isOwn: true), .init(name: "Имя Б", isSpeaking: true)], nodes: 9, depth: 3),
+            .init(status: .complete, tiles: [.init(name: "Имя А", isOwn: true), .init(name: "Имя Б", isSpeaking: true)], nodes: 9, depth: 3),
             .init(status: .partial, nodes: 2, depth: 1),
         ])
         let log = PageLog()
@@ -173,33 +156,10 @@ final class MeetingCallSpeakerPageTests: XCTestCase {
         XCTAssertEqual(timeline.ownNames, ["Имя А"])
         XCTAssertEqual(log.lines, [
             "call_page module=yandex-telemost read=complete tiles=2 named=2 own=true nodes=9 depth=3 styled=0 ms=0",
-            "call_page_class p1 +off -on",
             "call_page module=yandex-telemost read=partial tiles=0 named=0 own=false nodes=2 depth=1 styled=0 ms=0",
             "call_page_summary module=yandex-telemost reads=3 incomplete=1 speaking=2 turns=1 own=true",
         ])
-    }
-
-    func testUnknownPageLogsItsLayoutAndStyleChangesWithoutText() async throws {
-        let profile = MeetingCallSpeakerPageProfile(nameClass: "notranslate")
-        let readings = ["quiet", "loud"].map { style -> MeetingCallSpeakerReading in
-            let person = PageNode("AXGroup", ["tile", style, "Имя А"], children: [PageNode("AXStaticText", value: "Имя А")])
-            var reader = PageReader()
-            var page = MeetingCallSpeakerPage<PageReader>(profile: profile)
-            return page.read(root: PageNode("AXWebArea", children: [person, PageNode("AXButton", label: "Имя А")]), reader: &reader)
-        }
-        let clock = PageClock(10)
-        let log = PageLog()
-        let monitor = self.monitor(PageSource(readings), clock: clock, log: log)
-        for time in [10.0, 11] {
-            clock.set(time)
-            monitor.request(self.target)
-            await self.drain()
-        }
-        XCTAssertEqual(log.lines, [
-            "call_page module=yandex-telemost read=complete tiles=0 named=0 own=false nodes=4 depth=2 styled=1 ms=0",
-            "call_page_tree 1 from=0 0W 1G.tile.quiet 2T 1B",
-            "call_page_style +loud -quiet",
-        ])
+        XCTAssertFalse(log.lines.joined().contains("Имя"))
     }
 
     func testStopDuringASlowReadKeepsNothingFromIt() async {

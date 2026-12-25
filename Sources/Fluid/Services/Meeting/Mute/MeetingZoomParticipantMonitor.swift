@@ -15,20 +15,7 @@ nonisolated struct MeetingZoomParticipant: Equatable, Sendable {
 }
 
 nonisolated struct MeetingZoomParticipantRow: Equatable, Sendable {
-    struct Detail: Equatable, Sendable {
-        enum Field: String, Sendable {
-            case title, description, value, help, roleDescription, children
-        }
-
-        let element: Int
-        let role: String
-        let field: Field
-        let value: String
-    }
-
     let participant: MeetingZoomParticipant
-    var details: [Detail] = []
-    var detailsComplete = true
     var frame: CGRect?
 }
 
@@ -84,14 +71,6 @@ nonisolated enum MeetingZoomParticipantLabels {
               let name = self.validName(String(label[..<comma]))
         else { return nil }
         return MeetingZoomParticipant(name: name, isLocalUser: false, microphone: .unknown)
-    }
-
-    static func statusCodes(_ label: String?) -> [String] {
-        guard let label, label.utf8.count <= 1024 else { return [] }
-        let fields = label.components(separatedBy: ",")
-        guard let microphone = fields.lastIndex(where: { self.microphone($0) != nil }) else { return [] }
-        return fields[(microphone + 1)...].map(self.normalized).filter { !self.videoStatuses.contains($0) }
-            .map { $0 == "active speaker" ? "active_speaker" : "other_status" }
     }
 
     static func panel(_ text: String?) -> MeetingZoomParticipant? {
@@ -169,7 +148,6 @@ nonisolated protocol MeetingZoomParticipantReadingSource: Sendable {
 final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
     typealias Logger = @Sendable (String) -> Void
     static let interval = 1.0
-    static let maximumChangeLines = 200
     static let maximumSummaryLines = 300
     static let maximumSpeakerLines = 200
 
@@ -180,13 +158,6 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
     private struct Identity: Hashable {
         let name: String
         let occurrence: Int
-    }
-
-    private struct DetailKey: Hashable {
-        let surface: String
-        let participant: Int
-        let element: Int
-        let field: MeetingZoomParticipantRow.Detail.Field
     }
 
     private let source: any MeetingZoomParticipantReadingSource
@@ -201,9 +172,6 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
     private var roster: MeetingZoomCallRoster?
     private var ownNameDetector = MeetingZoomOwnNameDetector()
     private var numbers: [Identity: Int] = [:]
-    private var variants: [DetailKey: [String]] = [:]
-    private var lastVariant: [DetailKey: Int] = [:]
-    private var changeLines = 0
     private var summaryLines = 0
     private var lastSummary: String?
     private var lastRequest = -Double.infinity
@@ -367,8 +335,6 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
             self.tiles = []
             self.panel = []
             self.numbers = [:]
-            self.variants = [:]
-            self.lastVariant = [:]
             self.lastSummary = nil
             return summary
         }
@@ -389,16 +355,11 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
             if reading.tiles != .unavailable { self.tiles = reading.tiles.rows.map(\.participant) }
             if reading.panel != .unavailable { self.panel = reading.panel.rows.map(\.participant) }
             self.updateRoster(reading, ownMicrophone: ownMicrophone)
-            var lines: [String] = []
             let summary = self.summary(reading)
-            if summary != self.lastSummary, self.summaryLines < Self.maximumSummaryLines {
-                self.summaryLines += 1
-                self.lastSummary = summary
-                lines.append(summary)
-            }
-            lines += self.changes(in: reading.tiles.rows, surface: "tile")
-            lines += self.changes(in: reading.panel.rows, surface: "panel")
-            return lines
+            guard summary != self.lastSummary, self.summaryLines < Self.maximumSummaryLines else { return [] }
+            self.summaryLines += 1
+            self.lastSummary = summary
+            return [summary]
         }
     }
 
@@ -430,16 +391,11 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
 
     private func summary(_ reading: MeetingZoomParticipantReading) -> String {
         let current = self.merged
-        let tiles = reading.tiles.rows
-        let statuses = Dictionary(zip(self.numbered(tiles.map(\.participant.name)), tiles).map { number, row in
-            (number, MeetingZoomParticipantLabels.statusCodes(row.details.first { $0.element == 0 && $0.field == .description }?.value))
-        }) { first, _ in first }
         let people = zip(self.numbered(current.map(\.name)), current)
             .sorted { $0.0 < $1.0 }
             .map { number, participant -> String in
                 var codes: [String] = participant.isLocalUser ? ["self"] : []
                 codes.append(participant.microphone.rawValue)
-                codes += statuses[number] ?? []
                 return "p\(number)=" + codes.joined(separator: ",")
             }
         let counts = [
@@ -447,44 +403,8 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
             "tiles=\(reading.tiles.logValue)",
             "panel=\(reading.panel.logValue)",
             "unrecognized_tiles=\(reading.unrecognizedTiles)",
-            "details=\((reading.tiles.rows + reading.panel.rows).allSatisfy(\.detailsComplete) ? "complete" : "partial")",
         ]
         return (counts + people).joined(separator: " ")
-    }
-
-    private func changes(in rows: [MeetingZoomParticipantRow], surface: String) -> [String] {
-        var lines: [String] = []
-        for (number, row) in zip(self.numbered(rows.map(\.participant.name)), rows) {
-            for detail in row.details {
-                let key = DetailKey(surface: surface, participant: number, element: detail.element, field: detail.field)
-                var known = self.variants[key] ?? []
-                let variant: Int
-                if let index = known.firstIndex(of: detail.value) {
-                    variant = index + 1
-                } else {
-                    guard known.count < 32 else { continue }
-                    known.append(detail.value)
-                    self.variants[key] = known
-                    variant = known.count
-                }
-                let previous = self.lastVariant.updateValue(variant, forKey: key)
-                guard let previous, previous != variant, self.changeLines < Self.maximumChangeLines else { continue }
-                self.changeLines += 1
-                lines.append(
-                    "zoom_participant_changed p\(number) surface=\(surface) element=\(detail.element) "
-                        + "role=\(Self.loggableRole(detail.role)) field=\(detail.field.rawValue) variant=\(variant)"
-                )
-            }
-        }
-        return lines
-    }
-
-    private static func loggableRole(_ role: String) -> String {
-        let standard: Set<String> = [
-            "AXButton", "AXCell", "AXCheckBox", "AXGroup", "AXImage", "AXLevelIndicator", "AXMenuButton",
-            "AXPopUpButton", "AXProgressIndicator", "AXRow", "AXStaticText", "AXTabGroup", "AXUnknown", "AXValueIndicator",
-        ]
-        return standard.contains(role) ? role : "other"
     }
 }
 
@@ -527,9 +447,6 @@ nonisolated struct MeetingZoomParticipantTree<Reader: MeetingZoomParticipantTree
             "AXSearchField", "AXSplitter", "AXStaticText", "AXTextArea", "AXTextField", "AXWebArea",
         ]
     }
-
-    private var detailedRows: Int { 8 }
-    private var detailedElements: Int { 12 }
 
     func read(window: Reader.Element) -> MeetingZoomParticipantReading {
         var reader = self.makeReader()
@@ -609,51 +526,8 @@ nonisolated struct MeetingZoomParticipantTree<Reader: MeetingZoomParticipantTree
     }
 
     private func rows(_ located: [Located], frames: [CGRect?] = []) -> [MeetingZoomParticipantRow] {
-        var reader = self.makeReader()
-        return located.enumerated().map { index, item in
-            var row = MeetingZoomParticipantRow(participant: item.participant)
-            row.detailsComplete = false
-            row.frame = frames.indices.contains(index) ? frames[index] : nil
-            if index < self.detailedRows {
-                var details: [MeetingZoomParticipantRow.Detail] = []
-                row.detailsComplete = self.readDetails(of: item.element, into: &details, reader: &reader)
-                row.details = details
-            }
-            return row
-        }
-    }
-
-    private func readDetails(
-        of root: Reader.Element,
-        into result: inout [MeetingZoomParticipantRow.Detail],
-        reader: inout Reader
-    ) -> Bool {
-        let fields: [(MeetingZoomParticipantRow.Detail.Field, String)] = [
-            (.title, kAXTitleAttribute as String),
-            (.description, kAXDescriptionAttribute as String),
-            (.value, kAXValueAttribute as String),
-            (.help, kAXHelpAttribute as String),
-            (.roleDescription, kAXRoleDescriptionAttribute as String),
-        ]
-        var pending = [(root, 0)]
-        var element = 0
-        do {
-            while let (node, depth) = pending.popLast() {
-                guard element < self.detailedElements else { return false }
-                try reader.visit()
-                let role = try reader.text(node, kAXRoleAttribute as String) ?? ""
-                for (field, attribute) in fields {
-                    let value = try reader.text(node, attribute) ?? ""
-                    result.append(.init(element: element, role: role, field: field, value: value))
-                }
-                let children = try reader.children(node)
-                result.append(.init(element: element, role: role, field: .children, value: String(children.count)))
-                element += 1
-                if depth < 3 { pending += children.reversed().map { ($0, depth + 1) } }
-            }
-            return true
-        } catch {
-            return false
+        located.enumerated().map { index, item in
+            MeetingZoomParticipantRow(participant: item.participant, frame: frames.indices.contains(index) ? frames[index] : nil)
         }
     }
 }

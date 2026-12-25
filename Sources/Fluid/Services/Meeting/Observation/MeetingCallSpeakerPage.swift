@@ -4,7 +4,7 @@ import Foundation
 
 nonisolated struct MeetingCallSpeakerPageProfile: Equatable, Sendable {
     let nameClass: String
-    var markerClass: String? = nil
+    let markerClass: String
     var speakingClasses: [String] = []
     var marksSpeakerInsideTile = false
     var ownTileClass: String? = nil
@@ -17,7 +17,6 @@ nonisolated struct MeetingCallSpeakerTile: Equatable, Sendable {
     var isOwn = false
     var isSpeaking = false
     var isOnlyOther = false
-    var classes: Set<String> = []
 }
 
 nonisolated struct MeetingCallSpeakerReading: Equatable, Sendable {
@@ -32,22 +31,7 @@ nonisolated struct MeetingCallSpeakerReading: Equatable, Sendable {
     var nodes = 0
     var depth = 0
     var styledNodes = 0
-    var outline: [String] = []
-    var styles: [String: Int] = [:]
     var showsUser = true
-}
-
-nonisolated enum MeetingCallPageStyle {
-    static func isLoggable(_ value: String) -> Bool {
-        !value.isEmpty && value.utf8.count <= 40 && value.utf8.allSatisfy {
-            (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
-        }
-    }
-
-    static func outline(role: String, depth: Int, classes: [String]) -> String {
-        let codes = ["AXGroup": "G", "AXStaticText": "T", "AXButton": "B", "AXImage": "I", "AXWebArea": "W", "AXHeading": "H"]
-        return ([String(depth) + (codes[role] ?? "O")] + classes.filter(self.isLoggable).prefix(3)).joined(separator: ".")
-    }
 }
 
 nonisolated protocol MeetingCallSpeakerTreeReading {
@@ -75,7 +59,6 @@ nonisolated struct MeetingCallSpeakerPage<Reader: MeetingCallSpeakerTreeReading>
         let parent: Int?
         let role: String
         let classes: [String]
-        let depth: Int
     }
 
     private static var skippedRoles: Set<String> {
@@ -87,7 +70,6 @@ nonisolated struct MeetingCallSpeakerPage<Reader: MeetingCallSpeakerTreeReading>
 
     private static var maximumDepth: Int { 40 }
     private static var maximumMarkerClimb: Int { 3 }
-    private static var maximumNameClimb: Int { 12 }
     private static var maximumNameLength: Int { 200 }
 
     let profile: MeetingCallSpeakerPageProfile
@@ -109,7 +91,7 @@ nonisolated struct MeetingCallSpeakerPage<Reader: MeetingCallSpeakerTreeReading>
                 let isLeaf = role == "AXStaticText" || role == "AXButton"
                 let classes = isLeaf ? [] : try reader.classes(item.element)
                 let index = self.nodes.count
-                self.nodes.append(Node(element: item.element, parent: item.parent, role: role, classes: classes, depth: item.depth))
+                self.nodes.append(Node(element: item.element, parent: item.parent, role: role, classes: classes))
                 self.children.append([])
                 if let parent = item.parent { self.children[parent].append(index) }
                 depth = max(depth, item.depth)
@@ -118,20 +100,10 @@ nonisolated struct MeetingCallSpeakerPage<Reader: MeetingCallSpeakerTreeReading>
                     pending.append((element: child, parent: index, depth: item.depth + 1))
                 }
             }
-            let tiles: [MeetingCallSpeakerTile]
-            if let markerClass = self.profile.markerClass {
-                tiles = try self.markedTiles(markerClass, reader: &reader)
-            } else {
-                tiles = try self.namedTiles(reader: &reader)
-            }
+            let tiles = try self.markedTiles(self.profile.markerClass, reader: &reader)
             var reading = MeetingCallSpeakerReading(status: .complete, tiles: tiles, nodes: self.nodes.count, depth: depth)
             reading.showsUser = self.profile.otherTileClass == nil
             reading.styledNodes = self.nodes.filter { !$0.classes.isEmpty }.count
-            if self.profile.markerClass == nil {
-                reading.outline = self.nodes.map { MeetingCallPageStyle.outline(role: $0.role, depth: $0.depth, classes: $0.classes) }
-                let styles = self.nodes.flatMap(\.classes).filter(MeetingCallPageStyle.isLoggable)
-                reading.styles = Dictionary(styles.map { ($0, 1) }, uniquingKeysWith: +)
-            }
             return reading
         } catch {
             return MeetingCallSpeakerReading(status: .partial, nodes: self.nodes.count, depth: depth)
@@ -174,20 +146,6 @@ nonisolated struct MeetingCallSpeakerPage<Reader: MeetingCallSpeakerTreeReading>
                 tiles[index].isOnlyOther = index == others[0]
                 tiles[index].isOwn = index != others[0]
             }
-        }
-        return tiles
-    }
-
-    private func namedTiles(reader: inout Reader) throws -> [MeetingCallSpeakerTile] {
-        let names = self.nodes.indices.filter { self.has(self.profile.nameClass, at: $0) }
-        let owned = self.owners(of: names)
-        var tiles: [MeetingCallSpeakerTile] = []
-        for node in names {
-            let area = self.areas(from: node, limit: Self.maximumNameClimb, owned: owned).last ?? node
-            tiles.append(MeetingCallSpeakerTile(
-                name: try self.name(in: self.subtree(node), reader: &reader),
-                classes: Set(self.subtree(area).flatMap { self.nodes[$0].classes })
-            ))
         }
         return tiles
     }
