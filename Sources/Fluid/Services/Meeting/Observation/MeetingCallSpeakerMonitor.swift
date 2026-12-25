@@ -28,6 +28,7 @@ final nonisolated class MeetingCallSpeakerMonitor: MeetingCallSpeakerObserving, 
     private let timelines: MeetingCallSpeakerTimelineStore
     private let queue: DispatchQueue
     private let clock: @Sendable () -> TimeInterval
+    private let now: @Sendable () -> Date
     private let logger: Logger
     private let lock = NSLock()
     private var timeline: MeetingCallSpeakerTimeline?
@@ -46,12 +47,14 @@ final nonisolated class MeetingCallSpeakerMonitor: MeetingCallSpeakerObserving, 
         timelines: MeetingCallSpeakerTimelineStore = .shared,
         queue: DispatchQueue = DispatchQueue(label: "meeting.call.speakers", qos: .utility),
         clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        now: @escaping @Sendable () -> Date = { Date() },
         logger: @escaping Logger = { DebugLogger.shared.info($0, source: "MeetingCallSpeakerMonitor") }
     ) {
         self.source = source
         self.timelines = timelines
         self.queue = queue
         self.clock = clock
+        self.now = now
         self.logger = logger
     }
 
@@ -75,12 +78,14 @@ final nonisolated class MeetingCallSpeakerMonitor: MeetingCallSpeakerObserving, 
         let summary = self.lock.withLock { () -> String? in
             guard !self.stopped else { return nil }
             self.stopped = true
-            let timeline = self.timeline
+            var timeline = self.timeline
             self.timeline = nil
             guard let moduleID = self.moduleID else { return nil }
+            if let start = timeline?.dates.start { timeline?.dates.end = max(start, self.now()) }
             if let timeline { self.timelines.add(timeline) }
+            let hasOwnName = timeline.map { !$0.ownNames.union($0.pairOwnNames).isEmpty } ?? false
             return "call_page_summary module=\(moduleID) reads=\(self.reads) incomplete=\(self.incompleteReads) "
-                + "speaking=\(self.speakingReads) turns=\(timeline?.turns.count ?? 0) own=\(timeline?.ownNames.isEmpty == false)"
+                + "speaking=\(self.speakingReads) turns=\(timeline?.turns.count ?? 0) own=\(hasOwnName)"
                 + (timeline?.pairTurns.isEmpty == false ? " call_of_two=true" : "")
         }
         if let summary { self.logger(summary) }
@@ -99,7 +104,11 @@ final nonisolated class MeetingCallSpeakerMonitor: MeetingCallSpeakerObserving, 
             self.moduleID = result.moduleID
             self.reads += 1
             if reading.status == .complete {
-                var timeline = self.timeline ?? MeetingCallSpeakerTimeline(startedAt: began, showsUser: reading.showsUser)
+                var timeline = self.timeline ?? MeetingCallSpeakerTimeline(
+                    startedAt: began,
+                    dates: DateInterval(start: self.now(), duration: 0),
+                    showsUser: reading.showsUser
+                )
                 timeline.add(reading.tiles, at: began)
                 self.timeline = timeline
                 if reading.tiles.contains(where: \.isSpeaking) { self.speakingReads += 1 }

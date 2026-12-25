@@ -325,10 +325,87 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
     }
 
     func testCallOfTwoTakesNoImage() async {
-        let capturer = ScriptedCapturer(nil)
-        let monitor = self.callMonitor([self.tiles(.on, .on)], capturer: capturer)
-        await self.pollCall(monitor, at: 10)
-        XCTAssertEqual(capturer.count, 0)
+        for (people, images) in [(2, 0), (3, 1)] {
+            let capturer = ScriptedCapturer(nil)
+            let rows = Array(self.call(.on, .on, .on).tiles.rows.prefix(people))
+            let monitor = self.callMonitor([MeetingZoomParticipantReading(tiles: .read(rows), panel: .absent)], capturer: capturer)
+            await self.pollCall(monitor, at: 10)
+            XCTAssertEqual(capturer.count, images)
+        }
+    }
+
+    func testLongPauseBetweenReadsIsNotAnybodysTurn() async throws {
+        let monitor = self.callMonitor([self.call(.on, .on, .off)], capturer: ScriptedCapturer([1]))
+        for time in [10.0, 11, 20, 21] { await self.pollCall(monitor, at: time) }
+        monitor.stop()
+        let turns = try XCTUnwrap(self.roster()?.timeline(ownNames: ["Имя А"])).turns
+        XCTAssertEqual(turns, [.init(name: "Имя Б", start: 10, end: 11), .init(name: "Имя Б", start: 20, end: 21)])
+    }
+
+    func testImageArrivingAfterStopChangesNothing() async throws {
+        let capturer = ScriptedCapturer([1], holdsAfter: 2)
+        let log = LogCapture()
+        let monitor = self.callMonitor([self.call(.on, .on, .on)], capturer: capturer, log: log)
+        for time in 10...12 { await self.pollCall(monitor, at: Double(time)) }
+        monitor.stop()
+        let lines = log.lines
+        let roster = self.roster()
+        XCTAssertEqual(capturer.count, 3)
+        capturer.release()
+        await self.drain()
+        XCTAssertEqual(log.lines, lines)
+        XCTAssertEqual(self.roster(), roster)
+        XCTAssertEqual(try XCTUnwrap(roster).moments.map(\.end), [11])
+    }
+
+    func testRostersOfOneRecordingAreJoined() throws {
+        let start = Date(timeIntervalSince1970: 1000)
+        func moment(_ start: TimeInterval, _ name: String) -> MeetingZoomSpeakingMoment {
+            MeetingZoomSpeakingMoment(start: start, end: start + 1, framed: name, openMicrophones: nil)
+        }
+        let first = MeetingZoomCallRoster(
+            startedAt: start,
+            endedAt: start.addingTimeInterval(5),
+            names: ["Имя А", "Имя Б"],
+            largestCount: 2,
+            ownNames: ["Имя А"],
+            sharedNames: ["Имя Б"],
+            moments: [moment(10, "Имя Б")]
+        )
+        let second = MeetingZoomCallRoster(
+            startedAt: start.addingTimeInterval(10),
+            endedAt: start.addingTimeInterval(15),
+            names: ["Имя А", "Имя В"],
+            largestCount: 3,
+            ownNames: ["Имя Г"],
+            sharedNames: ["Имя В"],
+            moments: [moment(20, "Имя В")]
+        )
+        self.rosters.add(second)
+        self.rosters.add(first)
+        let joined = try XCTUnwrap(self.roster())
+        XCTAssertEqual(joined, MeetingZoomCallRoster(
+            startedAt: start,
+            endedAt: start.addingTimeInterval(15),
+            names: ["Имя А", "Имя Б", "Имя В"],
+            largestCount: 3,
+            ownNames: ["Имя А", "Имя Г"],
+            sharedNames: ["Имя Б", "Имя В"],
+            moments: [moment(10, "Имя Б"), moment(20, "Имя В")]
+        ))
+        XCTAssertEqual(joined.timeline(ownNames: [])?.dates, DateInterval(start: start, duration: 15))
+    }
+
+    func testRecordingOfAZoomCallReadsItsParticipants() {
+        let observer = MeetingCommunicationModuleHost.makeMicrophoneDriver(
+            application: MeetingApplicationIdentity(bundleIdentifier: "us.zoom.xos", processID: 42, displayName: "Zoom"),
+            onStatus: { _ in },
+            handler: { _ in }
+        )
+        XCTAssertTrue(observer is MeetingMicrophoneMuteMonitor)
+        let status = Mirror(reflecting: observer).descendant("renderedStatus") as? MeetingZoomMuteStatusObserver
+        XCTAssertNotNil(status)
+        XCTAssertTrue(status.map { Mirror(reflecting: $0).descendant("participants") as Any? is MeetingZoomParticipantMonitor } ?? false)
     }
 
     func testTreeReportsTheFrameOfEachTile() {
@@ -537,9 +614,19 @@ private final nonisolated class ScriptedSource: MeetingZoomParticipantReadingSou
 private final nonisolated class ScriptedCapturer: MeetingZoomWindowCapturing, @unchecked Sendable {
     private let lock = NSLock()
     private let framed: [Int?]?
+    private let holdsAfter: Int
     private var captures = 0
+    private var held: [@Sendable () -> Void] = []
 
-    init(_ framed: [Int?]?) { self.framed = framed }
+    init(_ framed: [Int?]?, holdsAfter: Int = .max) {
+        self.framed = framed
+        self.holdsAfter = holdsAfter
+    }
+
+    func release() {
+        let held = self.lock.withLock { self.held }
+        held.forEach { $0() }
+    }
 
     var count: Int { self.lock.withLock { self.captures } }
 
@@ -549,7 +636,9 @@ private final nonisolated class ScriptedCapturer: MeetingZoomWindowCapturing, @u
             return self.captures
         }
         guard let framed = self.framed else { return completion(nil) }
-        completion(SyntheticZoomWindow.image(framed: framed[min(index, framed.count - 1)]))
+        let image = SyntheticZoomWindow.image(framed: framed[min(index, framed.count - 1)])
+        guard index >= self.holdsAfter else { return completion(image) }
+        self.lock.withLock { self.held.append { completion(image) } }
     }
 }
 

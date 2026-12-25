@@ -26,6 +26,7 @@ nonisolated struct MeetingZoomCallRoster: Equatable, Sendable {
         guard let first = self.moments.first else { return nil }
         var timeline = MeetingCallSpeakerTimeline(
             startedAt: first.start,
+            dates: DateInterval(start: self.startedAt, end: max(self.startedAt, self.endedAt)),
             ownNames: ownNames,
             sharedNames: self.sharedNames,
             coversOnlyCallAudio: true

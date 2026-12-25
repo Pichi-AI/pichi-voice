@@ -6,6 +6,13 @@ nonisolated struct MeetingCallSpeakerTimeline: Equatable, Sendable {
         let name: String
         var start: TimeInterval
         var end: TimeInterval
+
+        func outside(_ other: Self) -> [Self] {
+            [
+                Self(name: self.name, start: self.start, end: min(self.end, other.start)),
+                Self(name: self.name, start: max(self.start, other.end), end: self.end),
+            ].filter { $0.end > $0.start }
+        }
     }
 
     struct Pair: Equatable, Sendable {
@@ -18,23 +25,28 @@ nonisolated struct MeetingCallSpeakerTimeline: Equatable, Sendable {
     static let maximumSampleGap = 2.0
 
     let startedAt: TimeInterval
+    var dates: DateInterval
     private(set) var endedAt: TimeInterval
+    private(set) var names: Set<String> = []
     private(set) var turns: [Turn] = []
     private(set) var pairTurns: [Turn] = []
     private(set) var undecidedPairs: [Pair] = []
     private(set) var ownNames: Set<String> = []
+    private(set) var pairOwnNames: Set<String> = []
     private(set) var sharedNames: Set<String> = []
     private(set) var coversOnlyCallAudio = false
     private(set) var showsUser = true
 
     init(
         startedAt: TimeInterval,
+        dates: DateInterval,
         ownNames: Set<String> = [],
         sharedNames: Set<String> = [],
         coversOnlyCallAudio: Bool = false,
         showsUser: Bool = true
     ) {
         self.startedAt = startedAt
+        self.dates = dates
         self.endedAt = startedAt
         self.ownNames = ownNames
         self.sharedNames = sharedNames
@@ -57,10 +69,26 @@ nonisolated struct MeetingCallSpeakerTimeline: Equatable, Sendable {
         }
     }
 
-    func forCallAudio(without userName: String? = nil) -> Self {
+    func forCallAudio(without userName: String? = nil, usesPairs: Bool = true) -> Self {
         var result = self
         let hidden = (self.showsUser ? [] : self.ownNames).union(userName.map { [$0] } ?? [])
-        result.turns = (self.turns.filter { !hidden.contains($0.name) } + self.pairTurns).sorted { $0.start < $1.start }
+        result.turns = self.turns.filter { !hidden.contains($0.name) }
+        guard usesPairs else { return result }
+        for pair in self.pairTurns {
+            result.turns = result.turns.flatMap { $0.outside(pair) }
+        }
+        result.turns = (result.turns + self.pairTurns).sorted { $0.start < $1.start }
+        return result
+    }
+
+    func checkingPairs(namesOfOthers: Set<String>) -> Self {
+        guard !self.pairOwnNames.isEmpty else { return self }
+        var result = self
+        if self.pairOwnNames.count == 1, self.pairOwnNames.isDisjoint(with: namesOfOthers) {
+            result.ownNames.formUnion(self.pairOwnNames)
+        } else {
+            result.pairTurns = []
+        }
         return result
     }
 
@@ -74,6 +102,7 @@ nonisolated struct MeetingCallSpeakerTimeline: Equatable, Sendable {
             guard others.count == 1, let other = others.first else { continue }
             Self.extend(&result.pairTurns, with: Turn(name: other, start: pair.start, end: pair.end))
         }
+        result.pairTurns.sort { $0.start < $1.start }
         return result
     }
 
@@ -82,8 +111,10 @@ nonisolated struct MeetingCallSpeakerTimeline: Equatable, Sendable {
         guard time >= previous else { return }
         self.endedAt = time
         let names = tiles.compactMap(\.name)
+        self.names.formUnion(names)
         self.sharedNames.formUnion(Dictionary(grouping: names) { $0 }.filter { $0.value.count > 1 }.keys)
-        self.ownNames.formUnion(tiles.filter(\.isOwn).compactMap(\.name))
+        let own = tiles.filter(\.isOwn).compactMap(\.name)
+        if tiles.contains(where: \.isOnlyOther) { self.pairOwnNames.formUnion(own) } else { self.ownNames.formUnion(own) }
         guard time - previous <= Self.maximumSampleGap else { return }
         if time > previous, let other = tiles.first(where: \.isOnlyOther)?.name {
             Self.extend(&self.pairTurns, with: Turn(name: other, start: previous, end: time))
@@ -96,10 +127,13 @@ nonisolated struct MeetingCallSpeakerTimeline: Equatable, Sendable {
     }
 
     func merging(_ other: Self) -> Self {
-        var result = Self(startedAt: min(self.startedAt, other.startedAt))
+        let dates = DateInterval(start: min(self.dates.start, other.dates.start), end: max(self.dates.end, other.dates.end))
+        var result = Self(startedAt: min(self.startedAt, other.startedAt), dates: dates)
         result.endedAt = max(self.endedAt, other.endedAt)
         result.turns = (self.turns + other.turns).sorted { $0.start < $1.start }
+        result.names = self.names.union(other.names)
         result.ownNames = self.ownNames.union(other.ownNames)
+        result.pairOwnNames = self.pairOwnNames.union(other.pairOwnNames)
         result.sharedNames = self.sharedNames.union(other.sharedNames)
         result.pairTurns = (self.pairTurns + other.pairTurns).sorted { $0.start < $1.start }
         result.undecidedPairs = self.undecidedPairs + other.undecidedPairs
@@ -123,9 +157,9 @@ final nonisolated class MeetingCallSpeakerTimelineStore: @unchecked Sendable {
         }
     }
 
-    func timeline(from start: TimeInterval, to end: TimeInterval) -> MeetingCallSpeakerTimeline? {
+    func timeline(from start: TimeInterval, to end: TimeInterval, during dates: DateInterval) -> MeetingCallSpeakerTimeline? {
         self.lock.withLock {
-            let matching = self.timelines.filter { $0.startedAt < end && $0.endedAt > start }
+            let matching = self.timelines.filter { $0.startedAt < end && $0.endedAt > start && $0.dates.intersects(dates) }
             guard let first = matching.first else { return nil }
             return matching.dropFirst().reduce(first) { $0.merging($1) }
         }

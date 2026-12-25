@@ -96,7 +96,7 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         var session = self.session([(self.first, 5, 15), (self.second, 16, 26)])
         session.speakers[0].isLocalUser = false
         session.speakers[1].trackKind = .microphone
-        var timeline = MeetingCallSpeakerTimeline(startedAt: 100, showsUser: false)
+        var timeline = MeetingCallSpeakerTimeline(startedAt: 100, dates: .always, showsUser: false)
         timeline.addTurn("Имя А", from: 105, to: 116)
         timeline.addTurn("Имя Б", from: 116, to: 127)
         XCTAssertEqual(self.apply(to: &session, timeline), 1)
@@ -109,7 +109,7 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         var session = self.session([(self.first, 5, 15), (self.second, 5, 15)])
         session.speakers[0].isLocalUser = false
         session.speakers[1].trackKind = .microphone
-        var timeline = MeetingCallSpeakerTimeline(startedAt: 100, showsUser: false)
+        var timeline = MeetingCallSpeakerTimeline(startedAt: 100, dates: .always, showsUser: false)
         timeline.addTurn("Имя Б", from: 105, to: 116)
         XCTAssertEqual(self.apply(to: &session, timeline), 1)
         XCTAssertFalse(session.speakers.contains(where: \.isLocalUser))
@@ -135,7 +135,7 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         var session = self.session([(self.first, 5, 15), (self.second, 16, 26)])
         session.speakers[0].isLocalUser = false
         session.speakers[1].trackKind = .microphone
-        var timeline = MeetingCallSpeakerTimeline(startedAt: 100, showsUser: false)
+        var timeline = MeetingCallSpeakerTimeline(startedAt: 100, dates: .always, showsUser: false)
         timeline.addTurn("Имя А", from: 105, to: 116)
         timeline.addTurn("Имя Б", from: 116, to: 127)
         XCTAssertEqual(self.apply(to: &session, timeline, userNames: ["имя  а"]), 1)
@@ -155,7 +155,7 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
             var session = self.session([(self.first, 5, 15), (self.second, 16, 26)])
             session.speakers[0].isLocalUser = false
             session.speakers[1].trackKind = .microphone
-            var timeline = MeetingCallSpeakerTimeline(startedAt: 100, showsUser: showsUser)
+            var timeline = MeetingCallSpeakerTimeline(startedAt: 100, dates: .always, showsUser: showsUser)
             timeline.addTurn("Имя А", from: 116, to: 127)
             XCTAssertEqual(self.apply(to: &session, timeline, userNames: ["Имя А"]), 1)
             XCTAssertEqual(session.speakers[2].displayName, "Имя А")
@@ -169,7 +169,7 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         var session = self.session([(self.first, 5, 15), (self.second, 5, 15)])
         session.speakers[0].isLocalUser = false
         session.speakers[1].trackKind = .microphone
-        var timeline = MeetingCallSpeakerTimeline(startedAt: 100)
+        var timeline = MeetingCallSpeakerTimeline(startedAt: 100, dates: .always)
         timeline.addTurn("Имя А", from: 105, to: 116)
         XCTAssertEqual(self.apply(to: &session, timeline, userNames: ["Имя А"]), 0)
         XCTAssertEqual(session.speakers.map(\.isLocalUser), [false, true, false])
@@ -178,7 +178,7 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
 
     func testSavedNameTellsTheOtherPersonWhenBothTilesLookAlike() {
         let tiles = [MeetingCallSpeakerTile(name: "Имя А"), MeetingCallSpeakerTile(name: "Имя Б")]
-        var timeline = MeetingCallSpeakerTimeline(startedAt: 100, showsUser: false)
+        var timeline = MeetingCallSpeakerTimeline(startedAt: 100, dates: .always, showsUser: false)
         for time in 101...130 { timeline.add(tiles, at: Double(time)) }
         for (names, expected) in [(["Имя А"], "Имя Б"), (["Имя Я"], "Speaker 3"), ([], "Speaker 3"), (["Имя А", "Имя Б"], "Speaker 3")] {
             var session = self.session([(self.first, 5, 15), (self.second, 16, 26)])
@@ -190,8 +190,139 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         }
     }
 
+    func testCallFromBeforeARestartOfTheMacDoesNotNameThisRecording() {
+        let today = Date()
+        let yesterday = DateInterval(start: today.addingTimeInterval(-86_400), duration: 60)
+        for (dates, expected) in [(yesterday, "Speaker 2"), (DateInterval(start: today, duration: 60), "Имя Б")] {
+            var session = self.session([(self.first, 5, 15)])
+            var timeline = MeetingCallSpeakerTimeline(startedAt: 100, dates: dates)
+            timeline.addTurn("Имя Б", from: 105, to: 115)
+            _ = self.apply(to: &session, timeline)
+            XCTAssertEqual(session.speakers[1].displayName, expected)
+        }
+    }
+
+    func testCallOfTwoDoesNotGiveOneNameToTwoVoices() {
+        var several = self.session([(self.first, 5, 15), (self.second, 16, 26)])
+        XCTAssertEqual(self.apply(to: &several, self.callOfTwo()), 0)
+        XCTAssertEqual(several.speakers.map(\.displayName), ["Speaker 1", "Speaker 2", "Speaker 3"])
+
+        var remark = self.session([(self.first, 5, 15), (self.second, 16, 18)])
+        XCTAssertEqual(self.apply(to: &remark, self.callOfTwo()), 1)
+        XCTAssertEqual(remark.speakers.map(\.displayName), ["Speaker 1", "Имя Б", "Speaker 3"])
+    }
+
+    func testTwoVoicesUnderOneMarkedTileBothGetItsName() {
+        var session = self.session([(self.first, 5, 15), (self.second, 16, 26)])
+        XCTAssertEqual(self.apply(to: &session, [("Имя Б", 5, 26)], own: "Имя А"), 2)
+        XCTAssertEqual(session.speakers.map(\.displayName), ["Speaker 1", "Имя Б", "Имя Б"])
+    }
+
+    func testTwoTilesOfALargerCallNameNobody() {
+        var session = self.session([(self.first, 5, 15)])
+        var timeline = self.callOfTwo()
+        timeline.add([.init(name: "Имя Б"), .init(name: "Имя В"), .init(name: "Имя А")], at: 131)
+        XCTAssertEqual(self.apply(to: &session, timeline), 0)
+        XCTAssertEqual(session.speakers[1].displayName, "Speaker 2")
+    }
+
+    func testTwoPeopleJoinedByAThirdAreAllRecognized() {
+        for (label, own) in [("user speaks after the third joined", (Int64(21), Int64(29))), ("user speaks only before", (2, 10))] {
+            var session = self.session([(self.owner, own.0, own.1), (self.first, 10, 20), (self.first, 30, 35), (self.second, 36, 46)])
+            session.speakers[0].isLocalUser = false
+            var timeline = MeetingCallSpeakerTimeline(startedAt: 100, dates: .always, showsUser: false)
+            for time in 101...120 {
+                timeline.add([.init(name: "Имя Б", isOnlyOther: true), .init(name: "Имя А", isOwn: true)], at: Double(time))
+            }
+            for time in 121...150 {
+                let speaker = time < 130 ? "Имя А" : time < 136 ? "Имя Б" : "Имя В"
+                timeline.add(["Имя А", "Имя Б", "Имя В"].map { .init(name: $0, isSpeaking: $0 == speaker) }, at: Double(time))
+            }
+            XCTAssertEqual(self.apply(to: &session, timeline), 2, label)
+            XCTAssertEqual(session.speakers.map(\.isLocalUser), [true, false, false], label)
+            XCTAssertEqual(session.speakers.dropFirst().map(\.displayName), ["Имя Б", "Имя В"], label)
+        }
+    }
+
+    func testOwnNameSeenOnlyInAPairIsDroppedWhenTheCallSpeaksUnderIt() {
+        var session = self.session([(self.first, 5, 15)])
+        var timeline = MeetingCallSpeakerTimeline(startedAt: 100, dates: .always, showsUser: false)
+        timeline.add([.init(name: "Имя Б", isOnlyOther: true), .init(name: "Имя А", isOwn: true)], at: 101)
+        for time in 102...130 { timeline.add([.init(name: "Имя А", isSpeaking: true), .init(name: "Имя Б")], at: Double(time)) }
+        XCTAssertEqual(self.apply(to: &session, timeline), 1)
+        XCTAssertEqual(session.speakers[1].displayName, "Имя А")
+    }
+
+    func testPairsThatDisagreeAboutTheUserAreNotUsed() {
+        var session = self.session([(self.first, 5, 15)])
+        var timeline = MeetingCallSpeakerTimeline(startedAt: 100, dates: .always, showsUser: false)
+        for time in 101...130 {
+            let isLate = time > 120
+            timeline.add([
+                .init(name: "Имя А", isOwn: !isLate, isOnlyOther: isLate),
+                .init(name: "Имя Б", isOwn: isLate, isOnlyOther: !isLate),
+            ], at: Double(time))
+        }
+        XCTAssertEqual(self.apply(to: &session, timeline), 0)
+        XCTAssertEqual(session.speakers[1].displayName, "Speaker 2")
+        XCTAssertTrue(self.logs[0].contains(" own=false "))
+    }
+
+    func testUserIsMarkedOnlyWhenOneMicrophoneVoiceStandsOut() {
+        for own in ["Имя А", nil] {
+            for (end, expected) in [(Int64(20), false), (15, true)] {
+                var session = self.session([(self.first, 0, 10), (self.second, 11, end)])
+                session.speakers[0].isLocalUser = false
+                session.speakers[1].trackKind = .microphone
+                session.speakers[2].trackKind = .microphone
+                var timeline = MeetingCallSpeakerTimeline(startedAt: 100, dates: .always, ownNames: own.map { [$0] } ?? [], showsUser: false)
+                timeline.addTurn("Имя А", from: 100, to: 121)
+                XCTAssertEqual(self.apply(to: &session, timeline), 0)
+                XCTAssertEqual(session.speakers.map(\.isLocalUser), [false, expected, false], "\(own != nil) \(end)")
+            }
+        }
+    }
+
+    func testNameSpokenByAMergedVoiceOfTheCallIsNotTheUsers() {
+        for (overlap, expected) in [(Int64(10), false), (4, true)] {
+            var session = self.session([(self.first, 5, 25), (self.second, 5, 5 + overlap), (self.second, 26, 46)])
+            if !expected { session.transcriptSegments[0].end = MeetingMediaTime(value: 15_000, timescale: 1000) }
+            session.speakers[0].isLocalUser = false
+            session.speakers[1].trackKind = .microphone
+            var timeline = MeetingCallSpeakerTimeline(startedAt: 100, dates: .always, showsUser: false)
+            timeline.addTurn("Имя А", from: 105, to: 125)
+            timeline.addTurn("Имя Б", from: 126, to: 136)
+            timeline.addTurn("Имя В", from: 136, to: 146)
+            _ = self.apply(to: &session, timeline)
+            XCTAssertTrue(self.logs.contains { $0.hasPrefix("call_voice v2 track=applicationAudio outcome=several_people") })
+            XCTAssertEqual(session.speakers[1].isLocalUser, expected, "\(overlap)")
+            self.logs = []
+        }
+    }
+
+    func testShortMarksInsideALongPairDoNotHideIt() {
+        var session = self.session([(self.first, 5, 9), (self.second, 16, 26)])
+        session.speakers[0].isLocalUser = false
+        session.speakers[1].trackKind = .microphone
+        var timeline = MeetingCallSpeakerTimeline(startedAt: 100, dates: .always, showsUser: false)
+        for time in 101...130 {
+            timeline.add([.init(name: "Имя А"), .init(name: "Имя Б", isSpeaking: time == 111 || time == 114)], at: Double(time))
+        }
+        XCTAssertEqual(self.apply(to: &session, timeline, userNames: ["Имя А"]), 1)
+        XCTAssertEqual(session.speakers[2].displayName, "Имя Б")
+        XCTAssertEqual(self.logs.last, "call_voice v2 track=applicationAudio outcome=named spoken=10 marked=10 best=10")
+    }
+
+    func testTwoSecondsOfSpeechAreNotEnoughForAName() {
+        for (end, expected) in [(Int64(7), "Speaker 2"), (8, "Имя Б")] {
+            var session = self.session([(self.first, 5, end)])
+            _ = self.apply(to: &session, [("Имя Б", 5, Double(end))], own: "Имя А")
+            XCTAssertEqual(session.speakers[1].displayName, expected)
+        }
+    }
+
     private func callOfTwo() -> MeetingCallSpeakerTimeline {
-        var timeline = MeetingCallSpeakerTimeline(startedAt: 100, showsUser: false)
+        var timeline = MeetingCallSpeakerTimeline(startedAt: 100, dates: .always, showsUser: false)
         let tiles = [MeetingCallSpeakerTile(name: "Имя Б", isOnlyOther: true), MeetingCallSpeakerTile(isOwn: true)]
         for time in 101...130 { timeline.add(tiles, at: Double(time)) }
         return timeline
@@ -338,7 +469,7 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         shared: String? = nil,
         offset: Double = 100
     ) -> MeetingCallSpeakerTimeline {
-        var timeline = MeetingCallSpeakerTimeline(startedAt: offset)
+        var timeline = MeetingCallSpeakerTimeline(startedAt: offset, dates: .always)
         if let own { timeline.add([MeetingCallSpeakerTile(name: own, isOwn: true)], at: offset) }
         if let shared { timeline.add([MeetingCallSpeakerTile(name: shared), MeetingCallSpeakerTile(name: shared)], at: offset) }
         for (name, start, end) in turns {
@@ -394,4 +525,8 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         }
         return session
     }
+}
+
+nonisolated extension DateInterval {
+    static let always = DateInterval(start: .distantPast, end: .distantFuture)
 }

@@ -99,7 +99,7 @@ final class MeetingCallSpeakerPageTests: XCTestCase {
     }
 
     func testTimelineKeepsTimeWithTheOnlyOtherPerson() {
-        var timeline = MeetingCallSpeakerTimeline(startedAt: 10, showsUser: false)
+        var timeline = MeetingCallSpeakerTimeline(startedAt: 10, dates: .always, showsUser: false)
         let pair = [MeetingCallSpeakerTile(name: "Имя А", isOnlyOther: true), MeetingCallSpeakerTile(name: "Имя Б", isOwn: true)]
         timeline.add(pair, at: 11)
         timeline.add(pair, at: 12)
@@ -111,7 +111,7 @@ final class MeetingCallSpeakerPageTests: XCTestCase {
     }
 
     func testTimelineKeepsOnlyMomentsWithOneSpeaker() {
-        var timeline = MeetingCallSpeakerTimeline(startedAt: 10)
+        var timeline = MeetingCallSpeakerTimeline(startedAt: 10, dates: .always)
         let first = MeetingCallSpeakerTile(name: "Имя А", isSpeaking: true)
         let second = MeetingCallSpeakerTile(name: "Имя Б", isSpeaking: true)
         let silent = MeetingCallSpeakerTile(name: "Имя Б", isOwn: true)
@@ -128,6 +128,66 @@ final class MeetingCallSpeakerPageTests: XCTestCase {
         XCTAssertEqual(timeline.ownNames, ["Имя Б"])
         timeline.add([first, first], at: 20.5)
         XCTAssertEqual(timeline.sharedNames, ["Имя А"])
+    }
+
+    func testLongPairIsNotCutByMarksInsideIt() {
+        var timeline = MeetingCallSpeakerTimeline(startedAt: 10, dates: .always)
+        timeline.addTurn("Имя А", from: 10, to: 14)
+        timeline.add([.init(name: "Имя А")], at: 14)
+        for time in [15.0, 16, 17] { timeline.add([.init(name: "Имя Б", isOnlyOther: true)], at: time) }
+        timeline.addTurn("Имя А", from: 13, to: 20)
+        XCTAssertEqual(timeline.forCallAudio().turns, [
+            .init(name: "Имя А", start: 10, end: 14),
+            .init(name: "Имя А", start: 13, end: 14),
+            .init(name: "Имя Б", start: 14, end: 17),
+            .init(name: "Имя А", start: 17, end: 20),
+        ])
+        XCTAssertEqual(timeline.forCallAudio(usesPairs: false).turns, timeline.turns)
+    }
+
+    func testTimelinesOfOneRecordingAreJoined() throws {
+        let start = Date(timeIntervalSince1970: 1000)
+        var first = MeetingCallSpeakerTimeline(startedAt: 10, dates: DateInterval(start: start, duration: 5))
+        first.add([.init(name: "Имя А", isOwn: true), .init(name: "Имя Б", isSpeaking: true)], at: 11)
+        first.add([.init(name: "Имя Г"), .init(name: "Имя Г")], at: 12)
+        var second = MeetingCallSpeakerTimeline(
+            startedAt: 20,
+            dates: DateInterval(start: start.addingTimeInterval(10), duration: 5),
+            coversOnlyCallAudio: true,
+            showsUser: false
+        )
+        second.add([.init(name: "Имя В", isOnlyOther: true), .init(name: "Имя А", isOwn: true)], at: 21)
+        second.add([.init(name: "Имя В", isSpeaking: true), .init(name: "Имя Б")], at: 22)
+        self.timelines.add(second)
+        self.timelines.add(first)
+
+        let joined = try XCTUnwrap(self.timelines.timeline(from: 0, to: 100, during: .always))
+        XCTAssertEqual(joined.startedAt, 10)
+        XCTAssertEqual(joined.endedAt, 22)
+        XCTAssertEqual(joined.dates, DateInterval(start: start, duration: 15))
+        XCTAssertEqual(joined.turns, [.init(name: "Имя Б", start: 10, end: 11), .init(name: "Имя В", start: 21, end: 22)])
+        XCTAssertEqual(joined.pairTurns, [.init(name: "Имя В", start: 20, end: 21)])
+        XCTAssertEqual(joined.undecidedPairs, [.init(names: ["Имя Б", "Имя В"], start: 21, end: 22)])
+        XCTAssertEqual(joined.names, ["Имя А", "Имя Б", "Имя В", "Имя Г"])
+        XCTAssertEqual(joined.ownNames, ["Имя А"])
+        XCTAssertEqual(joined.pairOwnNames, ["Имя А"])
+        XCTAssertEqual(joined.sharedNames, ["Имя Г"])
+        XCTAssertTrue(joined.coversOnlyCallAudio)
+        XCTAssertFalse(joined.showsUser)
+        XCTAssertEqual(self.timelines.timeline(from: 15, to: 100, during: .always)?.startedAt, 20)
+    }
+
+    func testRecordingOfABrowserCallReadsItsPage() throws {
+        let observer = MeetingCommunicationModuleHost.makeMicrophoneDriver(
+            application: self.target.application,
+            onStatus: { _ in },
+            handler: { _ in }
+        )
+        XCTAssertTrue(observer is MeetingModuleMicrophoneObserver)
+        XCTAssertTrue(Mirror(reflecting: observer).descendant("speakers") as Any? is MeetingCallSpeakerMonitor)
+        let modules = MeetingCommunicationModuleHost.snapshot
+        XCTAssertEqual(modules.registration(id: "google-meet")?.speakerPage, GoogleMeetCommunicationModule.speakerPage)
+        XCTAssertEqual(modules.registration(id: "yandex-telemost")?.speakerPage, TelemostCommunicationModule.speakerPage)
     }
 
     func testMonitorHandsOverTheTimelineAndLogsNoNames() async throws {
@@ -151,9 +211,10 @@ final class MeetingCallSpeakerPageTests: XCTestCase {
         await self.drain()
 
         XCTAssertEqual(source.readCount, 3)
-        let timeline = try XCTUnwrap(self.timelines.timeline(from: 0, to: 100))
+        let timeline = try XCTUnwrap(self.timelines.timeline(from: 0, to: 100, during: .always))
         XCTAssertEqual(timeline.turns, [.init(name: "Имя Б", start: 10, end: 11)])
         XCTAssertEqual(timeline.ownNames, ["Имя А"])
+        XCTAssertEqual(timeline.dates, DateInterval(start: Date(timeIntervalSince1970: 1010), duration: 2))
         XCTAssertEqual(log.lines, [
             "call_page module=yandex-telemost read=complete tiles=2 named=2 own=true nodes=9 depth=3 styled=0 ms=0",
             "call_page module=yandex-telemost read=partial tiles=0 named=0 own=false nodes=2 depth=1 styled=0 ms=0",
@@ -171,7 +232,7 @@ final class MeetingCallSpeakerPageTests: XCTestCase {
         monitor.stop()
         gate.signal()
         await self.drain()
-        XCTAssertNil(self.timelines.timeline(from: 0, to: 100))
+        XCTAssertNil(self.timelines.timeline(from: 0, to: 100, during: .always))
         XCTAssertEqual(log.lines, [])
     }
 
@@ -209,6 +270,7 @@ final class MeetingCallSpeakerPageTests: XCTestCase {
             timelines: self.timelines,
             queue: self.queue,
             clock: { clock.now },
+            now: { Date(timeIntervalSince1970: 1000 + clock.now) },
             logger: { log.append($0) }
         )
     }

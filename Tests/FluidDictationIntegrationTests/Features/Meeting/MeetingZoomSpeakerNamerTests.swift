@@ -129,6 +129,19 @@ final class MeetingZoomSpeakerNamerTests: XCTestCase {
         XCTAssertFalse(self.logs.joined().contains("Имя"))
     }
 
+    func testTwoEqualMicrophoneVoicesDuringTheUsersOutlineMarkNobody() throws {
+        let settings = try self.settings(ownNames: ["Имя А"])
+        var session = self.callOfThree()
+        session.speakers[0].isLocalUser = false
+        let second = UUID()
+        session.speakers.append(self.makeSpeaker(second, "Speaker 4", .microphone))
+        session.transcriptSegments[0].end = MeetingMediaTime(value: 5000, timescale: 1000)
+        session.transcriptSegments.append(self.segment(second, track: session.audioTracks[0].id, seconds: 5..<9))
+        self.apply(to: &session, settings: settings, moments: self.moments)
+        XCTAssertFalse(session.speakers.contains(where: \.isLocalUser))
+        XCTAssertTrue(self.logs.contains("call_user you=false microphone_voices=2"))
+    }
+
     func testOnlyOpenMicrophoneOfTheUserAlsoMarksThem() throws {
         let settings = try self.settings(ownNames: ["Имя А"])
         var session = self.callOfThree()
@@ -259,6 +272,37 @@ final class MeetingZoomSpeakerNamerTests: XCTestCase {
         XCTAssertEqual(settings.meetingZoomOwnNames, ["Name 1", "Name 2", "Name 3", "Name 4"])
     }
 
+    func testSettingsButtonsAddAndRemoveNames() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let settings = try self.settings(ownNames: ["Имя А"])
+        let host = PichiMeetingUIHost(MeetingZoomOwnNamesSettings(settings: settings), size: NSSize(width: 420, height: 260))
+        defer { host.close() }
+        func draft() -> String? { host.descendants(NSTextField.self).first(where: \.isEditable)?.stringValue }
+        func press(_ title: String) async throws {
+            let label = AppLocalization.text(title)
+            await host.settle(timeout: 2) { !host.centers(ofControlsLabelled: label).isEmpty }
+            host.click(try XCTUnwrap(host.centers(ofControlsLabelled: label).first, "No button \(title)"))
+            await host.settle(timeout: 0.2)
+        }
+        await host.settle(timeout: 2) { draft() != nil }
+        let field = try XCTUnwrap(host.descendants(NSTextField.self).first(where: \.isEditable))
+        try host.type("имя а", into: field)
+        await host.settle(timeout: 0.2)
+        try await press("Add")
+        XCTAssertEqual(settings.meetingZoomOwnNames, ["Имя А"])
+        XCTAssertEqual(draft(), "имя а", "A name that was not added stays in the field")
+
+        try host.type("Имя Б", into: try XCTUnwrap(host.descendants(NSTextField.self).first(where: \.isEditable)))
+        await host.settle(timeout: 0.2)
+        try await press("Add")
+        XCTAssertEqual(settings.meetingZoomOwnNames, ["Имя А", "Имя Б"])
+        let cleared = await host.settle(timeout: 2) { draft()?.isEmpty == true }
+        XCTAssertTrue(cleared)
+
+        try await press("Remove")
+        XCTAssertEqual(settings.meetingZoomOwnNames, ["Имя Б"])
+    }
+
     func testSettingsFieldSavesTheTypedName() async throws {
         let settings = try self.settings()
         let host = PichiMeetingUIHost(MeetingZoomOwnNamesSettings(settings: settings), size: NSSize(width: 420, height: 220))
@@ -277,6 +321,36 @@ final class MeetingZoomSpeakerNamerTests: XCTestCase {
     }
 
     func testFinishedMeetingIsSavedWithTheZoomName() async throws {
+        let saved = try await self.finishedMeeting(speakers: self.session().speakers) { started in
+            MeetingZoomCallRosterStore.shared.add(MeetingZoomCallRoster(
+                startedAt: started.startedAt,
+                endedAt: Date(),
+                names: ["Имя А", "Имя Б"],
+                largestCount: 2
+            ))
+        }
+        XCTAssertEqual(self.speaker(self.remote, in: saved)?.displayName, "Имя Б")
+        XCTAssertEqual(self.speaker(self.owner, in: saved)?.displayName, "Speaker 1")
+    }
+
+    func testFinishedMeetingIsSavedWithTheNamesOfTheCallPage() async throws {
+        var speakers = self.session().speakers
+        speakers[0].isLocalUser = false
+        let saved = try await self.finishedMeeting(speakers: speakers) { started in
+            let timebase = started.timebase
+            let origin = Double(timebase.startedHostTime) * Double(timebase.machTimebaseNumerator)
+                / Double(timebase.machTimebaseDenominator) / 1_000_000_000
+            var timeline = MeetingCallSpeakerTimeline(startedAt: origin, dates: DateInterval(start: started.startedAt, end: Date()))
+            timeline.addTurn("Имя А", from: origin + 1, to: origin + 9)
+            timeline.addTurn("Имя Б", from: origin + 11, to: origin + 19)
+            MeetingCallSpeakerTimelineStore.shared.add(timeline)
+        }
+        XCTAssertEqual(self.speaker(self.remote, in: saved)?.displayName, "Имя Б")
+        XCTAssertEqual(self.speaker(self.owner, in: saved)?.isLocalUser, true)
+        XCTAssertNotEqual(self.speaker(self.owner, in: saved)?.displayName, "Имя А")
+    }
+
+    private func finishedMeeting(speakers: [MeetingSessionSpeaker], during: (MeetingSession) -> Void) async throws -> MeetingSession {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(self.suiteName, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -290,10 +364,10 @@ final class MeetingZoomSpeakerNamerTests: XCTestCase {
         let coordinator = MeetingSessionCoordinator(
             store: store,
             capture: capture,
-            processing: NamedVoicesProcessing(
-                speakers: self.session().speakers,
-                segments: [self.segment(self.owner, track: microphone.id), self.segment(self.remote, track: application.id)]
-            ),
+            processing: NamedVoicesProcessing(speakers: speakers, segments: [
+                self.segment(self.owner, track: microphone.id, seconds: 1..<9),
+                self.segment(self.remote, track: application.id, seconds: 11..<19),
+            ]),
             audioArbiter: PichiMeetingUIStubArbiter(),
             settings: try self.settings(ownNames: ["Имя А"]),
             prepareRegisteredSpeakerResources: { _ in },
@@ -304,17 +378,10 @@ final class MeetingZoomSpeakerNamerTests: XCTestCase {
             calendarRetryDelays: []
         )
         let started = try await coordinator.startRecording(configuration: self.configuration)
-        MeetingZoomCallRosterStore.shared.add(MeetingZoomCallRoster(
-            startedAt: started.startedAt,
-            endedAt: Date(),
-            names: ["Имя А", "Имя Б"],
-            largestCount: 2
-        ))
+        during(started)
         _ = try await coordinator.stopAndTranscribe()
         let loaded = try await store.load(id: started.id)
-        let saved = try XCTUnwrap(loaded)
-        XCTAssertEqual(saved.speakers.first { $0.id == self.remote }?.displayName, "Имя Б")
-        XCTAssertEqual(saved.speakers.first { $0.id == self.owner }?.displayName, "Speaker 1")
+        return try XCTUnwrap(loaded)
     }
 
     private var configuration: MeetingCaptureConfiguration {
