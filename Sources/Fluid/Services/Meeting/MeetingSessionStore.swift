@@ -413,8 +413,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         let directory = self.sessionDirectoryURL(for: session.id)
         var kept = session
         _ = kept.keepCompactAudio(copies.filter { _, copy in
-            let url = try? MeetingChunkPathConfinement.containedURL(sessionDirectory: directory, relativePath: copy.relativeFilePath)
-            let attributes = url.flatMap { try? self.fileSystem.manager.attributesOfItem(atPath: $0.path) }
+            let attributes = try? self.fileSystem.manager.attributesOfItem(atPath: directory.appendingPathComponent(copy.relativeFilePath).path)
             return (attributes?[.size] as? NSNumber)?.int64Value == copy.byteCount
         })
         return kept
