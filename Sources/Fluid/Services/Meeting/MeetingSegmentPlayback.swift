@@ -17,7 +17,10 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     @Published private(set) var isLoading = false
     @Published private(set) var errorMessage: String?
     let progress = MeetingPlaybackProgress()
+    /// Many times a second while a whole recording plays, for a text that marks each word as it is said.
+    let moments = PassthroughSubject<Void, Never>()
     private var timeObserver: Any?
+    private var momentObserver: Any?
     private var isSeeking = false
     private static let unavailable = "This audio chunk is unavailable. Its recording may have been deleted or its timing could not be verified."
     /// Grows with every jump to another moment.
@@ -39,6 +42,8 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     private var stretches: [MeetingSegmentPlaybackPlan.Stretch] = []
     /// Where playback begins once the sound is loaded; nil begins at the start.
     private var firstPosition: Double?
+    /// The silence before this moment is passed over when playback begins there.
+    private var firstSoundLimit: Double?
     /// Pichi: the clicked word has no time of its own, so the sound began near it.
     @Published private(set) var isApproximate = false
     /// The files being played stay where they are until playback stops.
@@ -72,19 +77,20 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
 
     /// Plays a track from a moment to its end, or goes there when it plays already. The place being said
     /// is the active one, so it changes while the sound goes on.
-    func play(session: MeetingSession, trackID: UUID, places: [MeetingSegmentPlaybackPlan.Place], from position: Double) {
+    func play(session: MeetingSession, trackID: UUID, places: [MeetingSegmentPlaybackPlan.Place], from start: MeetingSegmentPlaybackPlan.Start) {
+        let position = start.position
         guard PrivateProfileStorage.isReadable(self.profile), !places.isEmpty else { return }
         let ownership = session.profileOwnership ?? .guest
         if self.activeSessionID == session.id, self.activeTrackID == trackID, self.activeOwnership == ownership {
             self.places = places
-            self.firstPosition = position
+            (self.firstPosition, self.firstSoundLimit) = (position, start.soundLimit)
             if self.isLoading { self.showPlace(at: position) } else { self.start() }
             return
         }
         self.stop()
         self.activeTrackID = trackID
         self.places = places
-        self.firstPosition = position
+        (self.firstPosition, self.firstSoundLimit) = (position, start.soundLimit)
         self.showPlace(at: position)
         self.load(sessionID: session.id, expectedOwnership: ownership)
     }
@@ -107,7 +113,10 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     var position: Double? {
         guard self.activeSegmentID != nil else { return nil }
         if self.isLoading { return self.firstPosition }
-        if self.isWholeRecording { return self.progress.elapsed }
+        if self.isWholeRecording {
+            guard self.progress.isPlaying, !self.isSeeking, let now = self.player?.currentTime().seconds, now.isFinite else { return self.progress.elapsed }
+            return min(self.shown(max(0, now)), self.progress.duration)
+        }
         return MeetingSegmentPlaybackPlan.position(at: self.progress.elapsed, in: self.stretches)
     }
 
@@ -221,7 +230,19 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                     Task { @MainActor [weak self] in
                         guard let self, self.requestID == requestID, self.progress.isPlaying, !self.isSeeking,
                               time.seconds.isFinite else { return }
-                        self.show(min(self.shown(max(0, time.seconds)), self.progress.duration))
+                        // This arrives a moment later than it was sent, and the text has gone on meanwhile.
+                        self.show(self.isWholeRecording ? self.position ?? 0 : min(max(0, time.seconds), self.progress.duration))
+                    }
+                }
+                if trackID != nil {
+                    self.momentObserver = player.addPeriodicTimeObserver(
+                        forInterval: CMTime(value: 1, timescale: 30), queue: .main
+                    ) { [weak self] _ in
+                        MainActor.assumeIsolated {
+                            guard let self, self.requestID == requestID, self.progress.isPlaying, !self.isSeeking else { return }
+                            if let position = self.position { self.showPlace(at: position) }
+                            self.moments.send()
+                        }
                     }
                 }
                 self.endObserver = NotificationCenter.default.addObserver(
@@ -258,6 +279,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                     Task { @MainActor [weak self] in
                         guard let self, self.requestID == requestID, self.progress.isPlaying, !self.isSeeking,
                               let player = self.player, Self.isPaused(player.timeControlStatus, rate: player.rate) else { return }
+                        self.keepMoment()
                         self.progress.isPlaying = false
                         self.audioSession.deactivate()
                     }
@@ -275,6 +297,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         guard let player, !self.isLoading else { return }
         if self.progress.isPlaying {
             player.pause()
+            self.keepMoment()
             self.progress.isPlaying = false
             self.audioSession.deactivate()
         } else {
@@ -286,6 +309,11 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                 player.play()
             }
         }
+    }
+
+    /// The clock on the page is a little behind the sound. A pause may not lead the text back to the word before.
+    private func keepMoment() {
+        if self.isWholeRecording, let position { self.show(position) }
     }
 
     /// Right after `play()` the player can still name its old status for a moment. Its rate is never late.
@@ -312,11 +340,30 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         }
         guard self.progress.isPlaying || self.activateAudioSession() else { return }
         self.progress.isPlaying = true
-        if let position {
+        if let position, self.isWholeRecording, let limit = self.firstSoundLimit {
+            self.begin(at: position, soundBefore: limit)
+        } else if let position {
             self.seek(to: self.isWholeRecording ? position : MeetingSegmentPlaybackPlan.elapsed(at: position, in: self.stretches))
             self.firstPosition = nil
         } else {
             self.player?.play()
+        }
+    }
+
+    /// Goes on from the first sound after a moment. The moment shows at once, looking for the sound takes a little.
+    private func begin(at position: Double, soundBefore limit: Double) {
+        (self.firstPosition, self.firstSoundLimit) = (nil, nil)
+        guard let asset = self.player?.currentItem?.asset else { return self.seek(to: position) }
+        self.seekRevision += 1
+        let revision = self.seekRevision, requestID = self.requestID
+        let start = self.played(position), end = self.played(limit)
+        self.isSeeking = true
+        self.show(position)
+        self.player?.pause()
+        Task { [weak self] in
+            let sound = await MeetingSoundStart.find(in: asset, from: start, to: end)
+            guard let self, self.requestID == requestID, self.seekRevision == revision else { return }
+            self.seek(to: self.shown(sound))
         }
     }
 
@@ -361,6 +408,8 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         self.audioSession.deactivate()
         if let timeObserver { self.player?.removeTimeObserver(timeObserver) }
         self.timeObserver = nil
+        if let momentObserver { self.player?.removeTimeObserver(momentObserver) }
+        self.momentObserver = nil
         self.isSeeking = false
         self.seekRevision += 1
         self.progress.isPlaying = false
@@ -381,7 +430,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         self.activeSessionID = nil
         self.places = []
         self.stretches = []
-        self.firstPosition = nil
+        (self.firstPosition, self.firstSoundLimit) = (nil, nil)
         self.isApproximate = false
         self.isLoading = false
     }
@@ -486,6 +535,37 @@ nonisolated enum MeetingSegmentPlaybackPlan {
     struct Place: Equatable {
         let segmentID: MeetingTranscriptSegmentID
         let start: Double
+    }
+
+    /// Where to begin so that a word is heard whole.
+    struct Start: Equatable {
+        let position: Double
+        /// The word may be preceded by silence, which is left out up to this moment.
+        var soundLimit: Double?
+    }
+
+    /// Recognition names a word a moment after it begins, so the sound starts a little earlier.
+    static let lead = 0.1
+
+    /// Models notice the end of a word when it is said. The beginning of a word after a pause they can put anywhere in
+    /// that pause, seconds too early. A word cannot last longer than its letters take, so its start is counted from its end.
+    static func start(of word: MeetingTranscriptSegment, after previous: MeetingTranscriptSegment?) -> Start {
+        let start = word.start.seconds - self.lead, end = word.end.seconds
+        let text = word.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.contains(where: \.isWhitespace) else { return Start(position: start) }
+        let position = max(start, end - self.longest(text)), isAfterPause = previous.map { word.start.seconds - $0.end.seconds > 0.3 } ?? true
+        return Start(position: position, soundLimit: position > start || isAfterPause ? end : nil)
+    }
+
+    /// Even a slow voice says a word faster. Numbers, signs and abbreviations are longer than they look.
+    private static func longest(_ word: String) -> Double {
+        let isCapital = word.filter(\.isUppercase).count > 1, isShortened = !word.lowercased().contains { "аеёиоуыэюяaeiouy".contains($0) }
+        let letters = word.reduce(0) { letters, sign in
+            if sign.isNumber { return letters + 6 }
+            if sign.isLetter { return letters + (isShortened ? 5 : isCapital && sign.isUppercase ? 3 : 1) }
+            return letters + ("%‰№°".contains(sign) || sign.isCurrencySymbol || sign.isMathSymbol ? 12 : 0)
+        }
+        return Double(letters) * 0.08 + 0.25
     }
 
     /// Everything a track holds, also where nothing was recognized.

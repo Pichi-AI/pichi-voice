@@ -1036,7 +1036,7 @@ struct MobileMeetingRoot: View {
                         guard privatePresentation.publications.canPublish(admission) else { return }
                         if let words = transcriptWords, words.isText(of: session) {
                             words.show(projection, of: session)
-                            return playback.show(places: MobileTranscriptPhrases.places(of: words.paragraphs), of: session.id)
+                            return playback.show(places: MobileSpokenWords.places(of: words.paragraphs), of: session.id)
                         }
                         let words = MobileTranscriptWords(projection, of: session, coordinator: coordinator,
                                                           dictionary: .shared, accept: acceptCommittedSession)
@@ -1276,7 +1276,7 @@ struct MobileMeetingRoot: View {
                     // The time itself plays from this place.
                     Button {
                         if isAudioExpanded { playback.stop() }
-                        else { play(session, words: words, track: segment.sourceTrackID, from: segment.start.seconds - MobileTranscriptPhrases.lead) }
+                        else { play(session, words: words, track: segment.sourceTrackID, from: MobileSpokenWords.start(of: paragraph)) }
                     } label: {
                         HStack(alignment: .firstTextBaseline, spacing: theme.metrics.spacing.xs) {
                             Image(systemName: isAudioExpanded ? "stop.fill" : "play.fill")
@@ -1325,9 +1325,9 @@ struct MobileMeetingRoot: View {
                draft.speakerID == participant.id, draft.paragraphID == paragraph.id {
                 participantEditor(participant, session: session, draft: draft, segments: paragraph.segments)
             }
-            MobileTranscriptText(paragraph: paragraph, words: words, playback: playback, following: following, play: { position in
+            MobileTranscriptText(paragraph: paragraph, words: words, playback: playback, following: following, play: { start in
                 guard coordinator.canMutateSession(session.id) else { return }
-                play(session, words: words, track: segment.sourceTrackID, from: position)
+                play(session, words: words, track: segment.sourceTrackID, from: start)
             }) {
                 guard coordinator.canCorrectTranscript(session.id) else { return }
                 edit = MeetingEditDraft(session: session,
@@ -1338,9 +1338,10 @@ struct MobileMeetingRoot: View {
     }
 
     /// The sound goes on through the paragraphs to the end of the recording.
-    private func play(_ session: MeetingSession, words: MobileTranscriptWords, track: MeetingAudioTrackID, from position: Double) {
+    private func play(_ session: MeetingSession, words: MobileTranscriptWords, track: MeetingAudioTrackID,
+                      from start: MeetingSegmentPlaybackPlan.Start) {
         following.follow(playback)
-        playback.play(session: session, trackID: track, places: MobileTranscriptPhrases.places(of: words.paragraphs), from: position)
+        playback.play(session: session, trackID: track, places: MobileSpokenWords.places(of: words.paragraphs), from: start)
     }
 
     /// Success when capture ends normally and a warning when it ends early; nothing on restore.
