@@ -22,8 +22,6 @@ nonisolated struct MeetingCallSpeakerTile: Equatable, Sendable {
 nonisolated struct MeetingCallSpeakerReading: Equatable, Sendable {
     enum Status: String, Sendable {
         case complete, partial
-        case noDocument = "no_document"
-        case unavailable
     }
 
     var status: Status
