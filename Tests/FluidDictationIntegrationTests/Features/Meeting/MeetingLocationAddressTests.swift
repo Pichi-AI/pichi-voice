@@ -84,6 +84,25 @@ final class MeetingLocationAddressTests: XCTestCase {
         XCTAssertEqual(stand.apple.asked, [])
     }
 
+    /// Pichi's own switch can still be on when the person takes the access back in the settings of the system.
+    func testWithoutTheAccessOfTheSystemNoPositionLeavesTheDevice() async throws {
+        let stand = self.stand()
+        let saved = try await stand.save(self.recording(latitude: 10))
+        stand.apple.answer = .street("Synthetic Street 6")
+        for status in [CLAuthorizationStatus.denied, .restricted, .notDetermined] {
+            stand.sensor.status = status
+            await stand.coordinator.sweepExpiredAudio()
+            stand.network.online?()
+            await self.settle()
+            XCTAssertEqual(stand.apple.asked, [], "\(status.rawValue)")
+        }
+
+        stand.sensor.status = .authorizedAlways
+        await stand.coordinator.sweepExpiredAudio()
+        await self.untilSaved(saved.id, in: stand)
+        XCTAssertEqual(stand.apple.asked, [10])
+    }
+
     func testTurningLocationOffDuringALookupSavesNothing() async throws {
         let stand = self.stand()
         let saved = try await stand.save(self.recording(latitude: 10))

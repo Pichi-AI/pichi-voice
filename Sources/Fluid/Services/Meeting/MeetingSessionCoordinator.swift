@@ -4848,9 +4848,10 @@ final class MeetingSessionCoordinator: ObservableObject {
         self.enqueuePersistence(current)
     }
 
-    /// Pichi: an address is asked for only while the person wants places and no capture is near.
+    /// Pichi: an address is asked for only while the person wants places, the system allows them and no capture is near.
     private var mayLookUpAddresses: Bool {
-        self.settings.meetingLocationEnabled && !self.isRecording && !self.hasPendingStart && self.terminationTask == nil
+        self.settings.meetingLocationEnabled && self.locationResolver?.hasLocationAccess == true
+            && !self.isRecording && !self.hasPendingStart && self.terminationTask == nil
     }
 
     /// Pichi: compressing sound gives way to every recording and transcription.
