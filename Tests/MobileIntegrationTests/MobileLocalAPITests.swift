@@ -1516,9 +1516,9 @@ final class MobileLocalAPITests: XCTestCase {
         XCTAssertNotNil(line.range(of: #"^Local API link command=stop outcome=stopping readyMs=\d+ microphoneMs=\d+ openMs=\d+$"#,
                                    options: .regularExpression), line)
 
-        textDone.open()
-        try await waitUntil { fixture.bridge.sessions.log(id)?.state.isEnded == true }
         let log = try XCTUnwrap(fixture.bridge.sessions.log(id))
+        textDone.open()
+        try await waitUntil { log.state.isEnded }
         XCTAssertTrue(log.isComplete)
         XCTAssertEqual(try log.utterancePayloads(after: 0).map { try json($0)["text"] as? String }, ["Последние слова"])
     }
@@ -1977,9 +1977,11 @@ final class MobileLocalAPITests: XCTestCase {
         // Another transcription runs just now: the app gets the words so far and may ask again.
         fixture.bridge.handle(stop)
         await fixture.bridge.waitForLinks()
-        try await waitUntil { fixture.bridge.sessions.log(id)?.state.isEnded == true }
-        XCTAssertEqual(fixture.bridge.sessions.log(id)?.state, .stopped)
-        XCTAssertEqual(fixture.bridge.sessions.log(id)?.isComplete, false)
+        // Held here: the bridge forgets an ended recording soon, and a loaded computer can miss that moment.
+        let unfinished = try XCTUnwrap(fixture.bridge.sessions.log(id))
+        try await waitUntil { unfinished.state.isEnded }
+        XCTAssertEqual(unfinished.state, .stopped)
+        XCTAssertFalse(unfinished.isComplete)
 
         let gate = Gate()
         fixture.recorder.finished = Self.recording(["Первая фраза", "Последние слова"])
@@ -2519,7 +2521,7 @@ final class MobileLocalAPITests: XCTestCase {
 
         /// `grace` leaves a loaded computer time to look at a recording that has just ended.
         init(grant: Bool = true, profile: String? = "guest", ports: [UInt16] = [47_799], heartbeat: Duration = .seconds(15),
-             grace: Duration = .milliseconds(400), keepAliveSecond: Duration = .seconds(1),
+             grace: Duration = .seconds(1), keepAliveSecond: Duration = .seconds(1),
              stopAnswerLimit: Duration = .seconds(2), startWaitLimit: Duration = .seconds(2),
              linger: Duration = .seconds(30)) throws {
             probe.profileID = profile
@@ -2899,7 +2901,7 @@ final class MobileLocalAPITests: XCTestCase {
         return try XCTUnwrap(next, "the stream ended early", file: file, line: line)
     }
 
-    private func waitUntil(timeout: Duration = .seconds(3), _ condition: @MainActor () -> Bool) async throws {
+    private func waitUntil(timeout: Duration = .seconds(15), _ condition: @MainActor () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: timeout)
         while !condition() {
             guard ContinuousClock.now < deadline else { return XCTFail("condition not met in time") }

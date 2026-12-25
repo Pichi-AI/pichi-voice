@@ -100,8 +100,9 @@ final class MobileLinkScreenTests: XCTestCase {
         try await until("The person goes back to the list") { window.openPages == 0 }
 
         let reads = await store.historyReads
+        // The page has to see the link before it ends: on a loaded computer both changes can arrive as one.
         model.answersLink = true
-        try await Task.sleep(for: .milliseconds(300))
+        try await until("The page notices the link") { model.shown }
         model.answersLink = false
         try await until("The list is read again after the link") { await store.historyReads > reads }
         try await Task.sleep(for: .seconds(1))
@@ -111,9 +112,13 @@ final class MobileLinkScreenTests: XCTestCase {
     }
 
     private func until(_ what: String, _ condition: () async -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
+        // The offer of an unfinished recording alone may wait 15 seconds for the launch.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(40))
         while await !condition() {
-            guard ContinuousClock.now < deadline else { throw XCTestError(.timeoutWhileWaiting, userInfo: ["what": what]) }
+            guard ContinuousClock.now < deadline else {
+                XCTFail("Timed out: \(what)")
+                throw XCTestError(.timeoutWhileWaiting)
+            }
             try await Task.sleep(for: .milliseconds(20))
         }
     }
@@ -196,6 +201,8 @@ final class MobileLinkScreenTests: XCTestCase {
 
     private final class LinkModel: ObservableObject {
         @Published var answersLink = true
+        /// What the page was drawn with last.
+        var shown = true
     }
 
     private struct LinkedRoot: View {
@@ -205,6 +212,7 @@ final class MobileLinkScreenTests: XCTestCase {
 
         var body: some View {
             let services = AppServices.shared
+            let _ = model.shown = model.answersLink
             MobileMeetingRoot(coordinator: coordinator, asr: services.asr, store: store,
                 privacy: services.transcriptPrivacy, required: services.requiredResources,
                 privacyActivation: services.privacyActivation,
