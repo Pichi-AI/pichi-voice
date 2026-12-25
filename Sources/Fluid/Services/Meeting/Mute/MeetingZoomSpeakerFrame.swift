@@ -137,47 +137,88 @@ nonisolated protocol MeetingZoomWindowCapturing: Sendable {
     func capture(windowID: UInt32, frame: CGRect, completion: @escaping @Sendable (MeetingZoomWindowImage?) -> Void)
 }
 
-final nonisolated class MeetingZoomWindowCapturer: MeetingZoomWindowCapturing, @unchecked Sendable {
+final nonisolated class MeetingZoomCaptureRequests: @unchecked Sendable {
+    typealias Timer = @Sendable (_ delay: TimeInterval, _ action: @escaping @Sendable () -> Void) -> Void
+    static let shared = MeetingZoomCaptureRequests()
     private static let timeout = 3.0
+
+    private let after: Timer
+    private let lock = NSLock()
+    private var active: UUID?
+    private var waiting: (id: UUID, completion: @Sendable (MeetingZoomWindowImage?) -> Void)?
+
+    init(after: @escaping Timer = { DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + $0, execute: $1) }) {
+        self.after = after
+    }
+
+    /// The system calls cannot be cancelled: a request without an answer keeps its place, and its caller gets nil.
+    func begin(_ completion: @escaping @Sendable (MeetingZoomWindowImage?) -> Void) -> UUID? {
+        let id = UUID()
+        let isAdmitted = self.lock.withLock { () -> Bool in
+            guard self.active == nil else { return false }
+            self.active = id
+            self.waiting = (id, completion)
+            return true
+        }
+        guard isAdmitted else {
+            completion(nil)
+            return nil
+        }
+        self.after(Self.timeout) { self.answer(id, with: nil) }
+        return id
+    }
+
+    func isWaiting(_ id: UUID) -> Bool {
+        self.lock.withLock { self.waiting?.id == id }
+    }
+
+    func finish(_ id: UUID, with image: MeetingZoomWindowImage?) {
+        self.lock.withLock {
+            if self.active == id { self.active = nil }
+        }
+        self.answer(id, with: image)
+    }
+
+    private func answer(_ id: UUID, with image: MeetingZoomWindowImage?) {
+        let completion = self.lock.withLock { () -> (@Sendable (MeetingZoomWindowImage?) -> Void)? in
+            guard let waiting = self.waiting, waiting.id == id else { return nil }
+            self.waiting = nil
+            return waiting.completion
+        }
+        completion?(image)
+    }
+}
+
+final nonisolated class MeetingZoomWindowCapturer: MeetingZoomWindowCapturing, @unchecked Sendable {
     private static let maximumWidth = 2048.0
 
+    let requests: MeetingZoomCaptureRequests
     private let lock = NSLock()
     private var window: SCWindow?
-    private var request: (id: UUID, startedAt: TimeInterval)?
+
+    init(requests: MeetingZoomCaptureRequests = .shared) { self.requests = requests }
 
     func capture(windowID: UInt32, frame: CGRect, completion: @escaping @Sendable (MeetingZoomWindowImage?) -> Void) {
-        let id = UUID()
-        guard CGPreflightScreenCaptureAccess(), self.begin(id) else {
-            completion(nil)
-            return
-        }
+        guard CGPreflightScreenCaptureAccess() else { return completion(nil) }
+        guard let id = self.requests.begin(completion) else { return }
         let known = self.lock.withLock { self.window }
         if let known, known.windowID == windowID,
            abs(known.frame.width - frame.width) <= 1, abs(known.frame.height - frame.height) <= 1 {
-            self.takeImage(of: known, id: id, completion: completion)
+            self.takeImage(of: known, id: id)
             return
         }
-        SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { [weak self] content, _ in
-            guard let self else { return completion(nil) }
-            guard let window = content?.windows.first(where: { $0.windowID == windowID }) else {
-                self.end(id)
-                return completion(nil)
+        SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { [requests] content, _ in
+            guard requests.isWaiting(id), let window = content?.windows.first(where: { $0.windowID == windowID }) else {
+                return requests.finish(id, with: nil)
             }
             self.lock.withLock { self.window = window }
-            self.takeImage(of: window, id: id, completion: completion)
+            self.takeImage(of: window, id: id)
         }
     }
 
-    private func takeImage(
-        of window: SCWindow,
-        id: UUID,
-        completion: @escaping @Sendable (MeetingZoomWindowImage?) -> Void
-    ) {
+    private func takeImage(of window: SCWindow, id: UUID) {
         let size = window.frame.size
-        guard size.width > 0, size.height > 0 else {
-            self.end(id)
-            return completion(nil)
-        }
+        guard size.width > 0, size.height > 0 else { return self.requests.finish(id, with: nil) }
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let scale = min(Double(filter.pointPixelScale), Self.maximumWidth / Double(size.width))
         let configuration = SCStreamConfiguration()
@@ -187,24 +228,9 @@ final nonisolated class MeetingZoomWindowCapturer: MeetingZoomWindowCapturing, @
         configuration.capturesAudio = false
         configuration.captureMicrophone = false
         configuration.ignoreShadowsSingleWindow = true
-        SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { [weak self] image, _ in
-            self?.end(id)
-            completion(image.flatMap { MeetingZoomWindowImage($0) })
-        }
-    }
-
-    private func begin(_ id: UUID) -> Bool {
-        let now = ProcessInfo.processInfo.systemUptime
-        return self.lock.withLock {
-            if let request = self.request, now - request.startedAt < Self.timeout { return false }
-            self.request = (id, now)
-            return true
-        }
-    }
-
-    private func end(_ id: UUID) {
-        self.lock.withLock {
-            if self.request?.id == id { self.request = nil }
+        SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { [requests] image, _ in
+            let isWaiting = requests.isWaiting(id)
+            requests.finish(id, with: isWaiting ? image.flatMap { MeetingZoomWindowImage($0) } : nil)
         }
     }
 }

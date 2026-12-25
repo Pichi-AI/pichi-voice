@@ -61,9 +61,64 @@ final class MeetingZoomSpeakerFrameTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(image.color(x: 1, y: 3))[0], 50)
     }
 
+    func testUnansweredCaptureReturnsNothingAndLetsNoOtherOneStart() throws {
+        let timer = ManualTimer()
+        let requests = MeetingZoomCaptureRequests(after: timer.schedule)
+        let image = try XCTUnwrap(SyntheticZoomWindow.image(framed: 0))
+        let answers = CaptureAnswers()
+        let hung = try XCTUnwrap(requests.begin { answers.append("hung", $0) })
+        XCTAssertNil(requests.begin { answers.append("second", $0) })
+        XCTAssertEqual(answers.values, ["second nil"])
+        XCTAssertTrue(requests.isWaiting(hung))
+
+        timer.fire()
+        XCTAssertFalse(requests.isWaiting(hung))
+        XCTAssertEqual(answers.values, ["second nil", "hung nil"])
+        XCTAssertNil(requests.begin { answers.append("third", $0) })
+
+        requests.finish(hung, with: image)
+        XCTAssertEqual(answers.values, ["second nil", "hung nil", "third nil"])
+        let next = try XCTUnwrap(requests.begin { answers.append("next", $0) })
+        requests.finish(hung, with: image)
+        XCTAssertNil(requests.begin { answers.append("fifth", $0) })
+        requests.finish(next, with: image)
+        timer.fire()
+        XCTAssertEqual(answers.values, ["second nil", "hung nil", "third nil", "fifth nil", "next image"])
+    }
+
+    func testRecordingsShareOnePlaceForCaptures() {
+        XCTAssertTrue(MeetingZoomWindowCapturer().requests === MeetingZoomWindowCapturer().requests)
+    }
+
     private func framedTiles(_ image: MeetingZoomWindowImage) throws -> [Int] {
         let outlines = try XCTUnwrap(Frame.outlines(in: image, window: SyntheticZoomWindow.frame, tiles: SyntheticZoomWindow.tiles))
         return outlines.indices.filter { outlines[$0].isFramed }
+    }
+}
+
+private final nonisolated class ManualTimer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var actions: [@Sendable () -> Void] = []
+
+    var schedule: MeetingZoomCaptureRequests.Timer {
+        { _, action in self.lock.withLock { self.actions.append(action) } }
+    }
+
+    func fire() {
+        let due = self.lock.withLock {
+            defer { self.actions = [] }
+            return self.actions
+        }
+        due.forEach { $0() }
+    }
+}
+
+private final nonisolated class CaptureAnswers: @unchecked Sendable {
+    private let lock = NSLock()
+    private var answers: [String] = []
+    var values: [String] { self.lock.withLock { self.answers } }
+    func append(_ name: String, _ image: MeetingZoomWindowImage?) {
+        self.lock.withLock { self.answers.append("\(name) \(image == nil ? "nil" : "image")") }
     }
 }
 
