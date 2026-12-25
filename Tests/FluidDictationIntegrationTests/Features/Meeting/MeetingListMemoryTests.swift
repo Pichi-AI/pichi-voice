@@ -184,9 +184,13 @@ final class MeetingListMemoryTests: XCTestCase {
         let row = try XCTUnwrap(self.shown(meeting, in: snapshot))
         let whole = try await snapshot.withTranscript(row)
         XCTAssertEqual(whole.transcriptSegments, meeting.transcriptSegments)
+        XCTAssertEqual(whole.title, "Typed just now")
+        let kept = snapshot.edited(meeting)
         for format in [MeetingTranscriptExportFormat.text, .markdown, .json] {
-            let file = String(decoding: try MeetingTranscriptionView.transcriptFile(of: whole, format: format, includeEchoes: false), as: UTF8.self)
-            for text in ["Typed just now", "Hello there.", "Let us start."] { XCTAssertTrue(file.contains(text), "\(format): \(text)") }
+            // The same file as from a meeting that never left the memory.
+            let file = try MeetingTranscriptionView.transcriptFile(of: whole, format: format, includeEchoes: false)
+            XCTAssertEqual(file, try MeetingTranscriptionView.transcriptFile(of: kept, format: format, includeEchoes: false), "\(format)")
+            XCTAssertTrue(String(decoding: file, as: UTF8.self).contains("Let us start"), "\(format)")
         }
         XCTAssertEqual(self.held(snapshot), [], "The export keeps nothing")
         try await store.delete(id: meeting.id)
