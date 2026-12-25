@@ -31,7 +31,12 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     private var loadTask: Task<Void, Never>?
     private var waveTask: Task<Void, Never>?
     /// The last picture that was read to its end, so that playing the same again shows it at once.
-    private var lastWave: (session: MeetingSessionID, stretches: [MeetingSegmentPlaybackPlan.Stretch], segments: [MeetingTranscriptSegmentID], wave: MeetingSoundWave)?
+    private var lastWave: (sound: PlayedSound, wave: MeetingSoundWave)?
+    private struct PlayedSound: Equatable {
+        let session: MeetingSessionID, track: UUID?, segments: [MeetingTranscriptSegmentID]
+        let stretches: [MeetingSegmentPlaybackPlan.Stretch], duration: Double
+    }
+
     private var endObserver: NSObjectProtocol?
     private var failureObserver: NSObjectProtocol?
     private var statusObserver: NSKeyValueObservation?
@@ -302,8 +307,9 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
 
     private func readWave(of sound: AVAsset, sessionID: MeetingSessionID) {
         guard self.player != nil else { return }
-        let stretches = self.stretches, segments = self.activeSegmentIDs, duration = self.progress.duration, requestID = self.requestID
-        if let last = self.lastWave, last.session == sessionID, last.stretches == stretches, last.segments == segments, last.wave.duration == duration {
+        let stretches = self.stretches, duration = self.progress.duration, requestID = self.requestID
+        let played = PlayedSound(session: sessionID, track: self.activeTrackID, segments: self.activeSegmentIDs, stretches: stretches, duration: duration)
+        if let last = self.lastWave, last.sound == played {
             self.progress.wave = last.wave
             return
         }
@@ -314,15 +320,15 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
             guard let wave = try? await MeetingSoundWave.read(sound, stretches: shown, duration: duration, show: { wave in
                 await self?.show(wave, for: requestID)
             }) else { return }
-            await self?.show(wave, for: requestID, as: (sessionID, stretches, segments, wave))
+            await self?.show(wave, for: requestID, of: played)
         }
     }
 
-    private func show(_ wave: MeetingSoundWave, for requestID: UUID,
-                      as last: (session: MeetingSessionID, stretches: [MeetingSegmentPlaybackPlan.Stretch], segments: [MeetingTranscriptSegmentID], wave: MeetingSoundWave)? = nil) {
+    private func show(_ wave: MeetingSoundWave, for requestID: UUID, of sound: PlayedSound? = nil) {
         guard self.requestID == requestID else { return }
         self.progress.wave = wave
-        if let last { self.lastWave = last }
+        // What could not be read this time, perhaps because the app was hidden, is read again the next time.
+        if let sound, wave.isComplete { self.lastWave = (sound, wave) }
     }
 
     func togglePause() {

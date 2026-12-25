@@ -184,6 +184,13 @@ class StageMobileUIFixturesTests(unittest.TestCase):
                 times = [(row[edge]['value'] / row[edge]['timescale']) for row in rows for edge in ('start', 'end')]
                 self.assertEqual(times, sorted(times))
                 self.assertLessEqual(times[-1], chunk['presentationEnd']['value'] / chunk['presentationEnd']['timescale'])
+                # The player shows how loud the recording is: every word is heard, and nothing after a speaker has ended.
+                with wave.open(str(folder / chunk['relativeFilePath']), 'rb') as audio:
+                    frames = memoryview(audio.readframes(audio.getnframes())).cast('h')
+                self.assertEqual(len(frames), chunk['presentationEnd']['value'])
+                self.assertTrue(all(max(frames[int(start * 16000):int(end * 16000)]) > 800 for start, end in zip(times[::2], times[1::2])))
+                if number == 122:
+                    self.assertFalse(any(frames[int(9.1 * 16000):int(9.4 * 16000)]))
 
     def test_debug_audio_needs_explicit_permission_for_its_folder(self):
         with self.assertRaises(SystemExit):

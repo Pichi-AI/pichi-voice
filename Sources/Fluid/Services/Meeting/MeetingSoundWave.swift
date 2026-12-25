@@ -10,6 +10,8 @@ nonisolated struct MeetingSoundWave: Equatable, Sendable {
     let duration: Double
     /// The sound power of each step. Nil where nothing was recorded, or where it has not been read yet.
     private(set) var powers: [Float?]
+    /// Every piece of the sound was read to its end.
+    private(set) var isComplete = false
 
     init(duration: Double, powers: [Float?] = Array(repeating: nil, count: Self.steps)) {
         self.duration = duration
@@ -42,7 +44,7 @@ nonisolated struct MeetingSoundWave: Equatable, Sendable {
         guard duration > 0, let track = try await asset.loadTracks(withMediaType: .audio).first else { return wave }
         var sums = [Double](repeating: 0, count: self.steps), counts = [Int](repeating: 0, count: self.steps)
         let clock = ContinuousClock()
-        var began = clock.now
+        var began = clock.now, unread = stretches.count
         for stretch in stretches {
             try Task.checkCancellation()
             // One damaged minute stays flat, the others are shown.
@@ -69,8 +71,10 @@ nonisolated struct MeetingSoundWave: Equatable, Sendable {
                 try await Task.sleep(for: .milliseconds(200))
                 began = clock.now
             }
+            if reader.status == .completed { unread -= 1 }
         }
         wave.powers = self.powers(sums, counts)
+        wave.isComplete = unread == 0
         return wave
     }
 

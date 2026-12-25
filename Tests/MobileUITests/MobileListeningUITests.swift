@@ -79,8 +79,10 @@ final class MobileListeningUITests: XCTestCase {
         XCTAssertFalse(self.isInSight(1))
         self.capture("whole-1-end")
 
+        // A finger moves the line. A touch goes where it is, and the line stays where it is let go.
         let slider = self.app.sliders[self.position]
-        slider.adjust(toNormalizedSliderPosition: 0.1)
+        func place(_ part: CGFloat) -> XCUICoordinate { slider.coordinate(withNormalizedOffset: CGVector(dx: part, dy: 0.5)) }
+        place(0.6).press(forDuration: 0.1, thenDragTo: place(0.1))
         self.wait("the page at the slider") { self.seconds <= 3 && self.isInSight(self.seconds * 2 + 1) }
         XCTAssertFalse(self.isInSight(24))
         play.tap()
@@ -88,19 +90,10 @@ final class MobileListeningUITests: XCTestCase {
         let start = self.seconds
         self.wait("the sound to go on from there") { self.seconds > start }
         pause.tap()
-        slider.adjust(toNormalizedSliderPosition: 0.75)
+        place(0.75).tap()
         self.wait("the page at the slider again") { self.seconds >= 7 && self.isInSight(self.seconds * 2 + 1) }
         XCTAssertTrue(play.exists, "A paused recording stays paused")
         self.capture("whole-2-slider")
-
-        // The line goes where the finger is, and stays where it is let go.
-        func place(_ part: CGFloat) -> XCUICoordinate { slider.coordinate(withNormalizedOffset: CGVector(dx: part, dy: 0.5)) }
-        place(0.5).tap()
-        self.wait("the touched moment") { self.seconds == 6 || self.seconds == 5 }
-        place(0.5).press(forDuration: 0.1, thenDragTo: place(0.25))
-        self.wait("the moment the line was drawn to") { self.seconds == 3 || self.seconds == 2 }
-        XCTAssertTrue(play.exists)
-        self.capture("whole-3-line")
     }
 
     private func phrase(_ number: Int) -> XCUIElement { self.app.staticTexts["Реплика номер \(number)."] }

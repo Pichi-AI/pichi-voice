@@ -265,26 +265,35 @@ final class MeetingWordPlaybackTests: XCTestCase {
         let playback = MeetingSegmentPlayback(store: store), progress = playback.progress
         defer { playback.stop() }
         let track = try XCTUnwrap(meeting.audioTracks.first?.id), segment = try XCTUnwrap(meeting.transcriptSegments.first?.id)
-        func isWhole(_ wave: MeetingSoundWave?) -> Bool { wave?.powers.allSatisfy { $0 != nil } ?? false }
+        func isWhole(_ wave: MeetingSoundWave?) -> Bool { wave?.isComplete ?? false }
         func play() { playback.play(session: meeting, trackID: track, places: [.init(segmentID: segment, start: 0)], from: .init(position: 0)) }
 
         play()
         XCTAssertNil(progress.wave)
         try await self.wait { isWhole(progress.wave) }
         let wave = try XCTUnwrap(progress.wave)
-        XCTAssertTrue(isWhole(wave))
+        XCTAssertTrue(wave.powers.allSatisfy { $0 != nil })
         XCTAssertEqual(wave.duration, progress.duration)
         playback.stop()
         XCTAssertNil(progress.wave)
+        // Together with the player, before anything could have been read again.
+        var atStart: MeetingSoundWave??
+        let observation = playback.$isLoading.dropFirst(2).sink { isLoading in
+            if !isLoading { DispatchQueue.main.async { atStart = atStart ?? .some(progress.wave) } }
+        }
+        defer { observation.cancel() }
         play()
-        try await self.wait { progress.wave != nil }
-        XCTAssertEqual(progress.wave, wave)
+        try await self.wait { atStart != nil }
+        XCTAssertEqual(try XCTUnwrap(atStart), wave)
 
         // A paragraph has a picture of its own.
         playback.toggle(session: meeting, segmentIDs: Array(meeting.transcriptSegments.map(\.id).prefix(8)))
         XCTAssertNil(progress.wave)
         try await self.wait { isWhole(progress.wave) }
         XCTAssertEqual(try XCTUnwrap(progress.wave).duration, 8, accuracy: 0.05)
+        play()
+        try await self.wait { !playback.isLoading }
+        XCTAssertNil(progress.wave, "The recording is another sound than its paragraph")
         try await playback.prepareForPrivateProfileTransition()
         XCTAssertNil(progress.wave)
     }

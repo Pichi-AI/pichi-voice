@@ -77,6 +77,17 @@ def debug_tone_wav(seconds=120):
         for i in range(16000 * seconds))
 
 
+def spoken_tone_wav(rows, seconds=12):
+    """A tone that swells with every word and is silent between them, so the wave of the player has a shape."""
+    frames = [0] * (16000 * seconds)
+    for n, row in enumerate(rows):
+        start, end = (row[side]["value"] * 16 for side in ("start", "end"))
+        loud = 900 + 500 * ((n * 7) % 5)
+        for i in range(start, end):
+            frames[i] = round(loud * math.sin(math.pi * (i - start) / (end - start)) ** 2 * math.sin(2 * math.pi * 220 * i / 16000))
+    return wav_bytes(frames)
+
+
 # --- item model --------------------------------------------------------------------------
 # An item is (relative path under the root, bytes provider, check function or None).
 # Session items live in Meetings/<id>/..., the id list is kept per set for --clean.
@@ -136,7 +147,7 @@ def set_playback(plan):
 
 
 def set_listening(plan):
-    # The tone of the playback set under a text with a row for every word (MobileListeningUITests).
+    # A tone as long as that of the playback set under a text with a row for every word (MobileListeningUITests).
     data = json.loads(plan.fixture("SavedPlaybackMeeting.json"))
     data.update(id=sid(122), title="Синтетическое прослушивание", languageCode="ru", transcriptTimeDomain="meetingRelative",
                 transcriptIsComplete=True, speakerLabelsEnabled=True)
@@ -156,7 +167,9 @@ def set_listening(plan):
                          "start": {"value": start + n * step, "timescale": 1000}, "end": {"value": start + (n + 1) * step, "timescale": 1000},
                          "revision": 0, "status": "final", "overlap": "none", "completeness": "complete", "attributionState": "assigned"})
     data["transcriptSegments"] = rows
-    sound = [(track["chunks"][0]["relativeFilePath"], plan.fixture("SavedPlaybackTone.wav"))]
+    audio = spoken_tone_wav(rows)
+    track["chunks"][0].update(sha256=hashlib.sha256(audio).hexdigest(), byteCount=len(audio))
+    sound = [(track["chunks"][0]["relativeFilePath"], audio)]
     plan.session(data["id"], (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8"), sound)
     # The same sound under more paragraphs than a screen holds, half a second each.
     data.update(id=sid(123), title="Синтетический разговор")

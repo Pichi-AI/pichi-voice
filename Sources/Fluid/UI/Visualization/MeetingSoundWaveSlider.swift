@@ -20,7 +20,8 @@ struct MeetingSoundWaveSlider: View {
     @Environment(\.theme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHeld = false
+    /// Also ends when the system takes the touch away, as a call does.
+    @GestureState private var isHeld = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -37,21 +38,21 @@ struct MeetingSoundWaveSlider: View {
             .animation(self.motion, value: self.position)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { touch in
-                    self.isHeld = true
-                    self.hold(line.seconds(at: touch.location.x))
-                }
+                .updating(self.$isHeld) { _, isHeld, _ in isHeld = true }
+                .onChanged { touch in self.hold(line.seconds(at: touch.location.x)) }
                 .onEnded { touch in
-                    self.isHeld = false
                     self.hold(nil)
                     self.seek(line.seconds(at: touch.location.x))
                 })
+        }
+        .onChange(of: self.isHeld) { _, isHeld in
+            if !isHeld { self.hold(nil) }
         }
         .frame(height: Self.height)
         .opacity(self.isEnabled ? 1 : 0.5)
         .focusable(self.isEnabled, interactions: .activate)
         .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
-            self.seek(min(self.duration, max(0, self.position + (press.key == .leftArrow ? -5 : 5))))
+            self.seek(MeetingSoundWaveLine.seconds(self.position, isBack: press.key == .leftArrow, of: self.duration))
             return .handled
         }
         .accessibilityRepresentation {
@@ -90,6 +91,11 @@ nonisolated struct MeetingSoundWaveLine: Equatable {
     func place(of seconds: Double) -> CGFloat {
         guard self.duration > 0, seconds.isFinite else { return Self.inset }
         return Self.inset + max(0, self.width - 2 * Self.inset) * min(1, max(0, seconds / self.duration))
+    }
+
+    /// An arrow key goes as far as the buttons beside the picture.
+    static func seconds(_ seconds: Double, isBack: Bool, of duration: Double) -> Double {
+        min(duration, max(0, seconds + (isBack ? -5 : 5)))
     }
 
     func seconds(at place: CGFloat) -> Double {
