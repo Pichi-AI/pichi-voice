@@ -63,6 +63,25 @@ final class MeetingResultFileCompressionTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: self.root.path), [file.url.lastPathComponent])
     }
 
+    /// A deletion or the end of the app waits for this work, so a tool that hangs must not hold it.
+    func testStoppingEndsTheToolAndLeavesTheFileAsItWas() async throws {
+        let file = try self.result("stopped")
+        let tool = self.root.appendingPathComponent("tool.sh")
+        try Data("#!/bin/sh\necho half > \"$4\"\nexec sleep 60\n".utf8).write(to: tool)
+        try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: Int16(0o700))], ofItemAtPath: tool.path)
+        let working = self.root.appendingPathComponent(".\(file.url.lastPathComponent).compress-tmp")
+        let work = Task.detached { try MeetingResultFileCompression.compress(file.url, tool: tool) }
+        for _ in 0..<500 where !FileManager.default.fileExists(atPath: working.path) { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: working.path))
+        let started = ContinuousClock.now
+        work.cancel()
+        do { _ = try await work.value; XCTFail("The work was stopped") } catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertLessThan(started.duration(to: .now), .seconds(10))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: working.path))
+        XCTAssertEqual(try Data(contentsOf: file.url), file.data)
+        XCTAssertFalse(MeetingResultFileCompression.isCompressed(file.url))
+    }
+
     func testALinkIsLeftAlone() throws {
         let target = try self.result("elsewhere")
         let link = self.root.appendingPathComponent("result-link.sidecar.json")
@@ -75,17 +94,7 @@ final class MeetingResultFileCompressionTests: XCTestCase {
     func testFinishedMeetingsHaveTheirResultsCompressedAfterTheSound() async throws {
         let store = MeetingSessionStore(rootDirectory: self.root)
         var sessions: [MeetingSession] = []
-        for state in [MeetingSessionState.completed, .completed, .failed] {
-            var session = MeetingSession(
-                configuration: .init(mode: .inRoom, title: "Synthetic", microphone: .init(captureDeviceID: "synthetic", displayName: "Synthetic")),
-                timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil))
-            session.audioTracks = [.init(id: UUID(), kind: .microphone, sourceIdentifier: "synthetic", sourceDisplayName: "Synthetic", format: nil,
-                                         timebase: session.timebase, health: .waiting, chunks: [])]
-            session.state = state
-            session.resultSidecarReference = .init(formatVersion: 1, fileName: "result.sidecar.json", sha256: "", byteCount: 1)
-            try await store.create(session)
-            sessions.append(session)
-        }
+        for state in [MeetingSessionState.completed, .completed, .failed] { sessions.append(try await self.meeting(state, in: store)) }
         let seen = Seen()
         let compaction = MeetingAudioCompaction(store: store, isAllowed: { seen.isAllowed }, isFree: { _ in true }, saved: { _ in },
                                                 retryDelay: .milliseconds(20), includesEarlier: true,
@@ -102,11 +111,76 @@ final class MeetingResultFileCompressionTests: XCTestCase {
         await compaction.forget()
     }
 
+    /// A recording that starts stops the work, which begins again after it; a deletion stops it for good.
+    func testARecordingOrADeletionStopsTheWorkOnResults() async throws {
+        let store = MeetingSessionStore(rootDirectory: self.root)
+        let session = try await self.meeting(.completed, in: store)
+        let seen = Seen()
+        seen.isAllowed = true
+        let compaction = MeetingAudioCompaction(store: store, isAllowed: { seen.isAllowed }, isFree: { _ in true }, saved: { _ in },
+                                                retryDelay: .milliseconds(20), includesEarlier: true, compressResults: { directory in
+            await MainActor.run { seen.folders.append(directory.lastPathComponent) }
+            try? await Task.sleep(for: .seconds(60))
+        })
+        compaction.consider([session])
+        try await self.until { seen.folders.count == 1 }
+        seen.isAllowed = false
+        compaction.interrupt()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(seen.folders.count, 1, "Nothing goes on while something records")
+        seen.isAllowed = true
+        try await self.until { seen.folders.count == 2 }
+        let started = ContinuousClock.now
+        await compaction.remove(session.id)
+        XCTAssertLessThan(started.duration(to: .now), .seconds(10))
+        try await self.untilIdle(compaction)
+        XCTAssertEqual(seen.folders.count, 2)
+    }
+
+    /// A recording whose player stays open is looked at again later, and the results of the others do not wait for it.
+    func testABusyRecordingDoesNotHoldUpTheResults() async throws {
+        let store = MeetingSessionStore(rootDirectory: self.root)
+        let other = try await self.meeting(.completed, in: store)
+        var busy = try await self.meeting(.completed, in: store)
+        let seen = Seen()
+        seen.isAllowed = true
+        let start = MeetingMediaTime(value: 0, timescale: 1)
+        busy.audioTracks[0].chunks = [.init(id: UUID(), sequence: 0, relativeFilePath: "tracks/microphone/000000.caf", presentationStart: start,
+                                            presentationEnd: start, discontinuities: [], sha256: "", byteCount: 0, finalizationState: .finalized)]
+        let busyID = busy.id
+        let compaction = MeetingAudioCompaction(store: store, isAllowed: { true }, isFree: { $0 != busyID }, saved: { _ in },
+                                                retryDelay: .milliseconds(20), includesEarlier: true,
+                                                compressResults: { directory in await MainActor.run { seen.folders.append(directory.lastPathComponent) } })
+        compaction.consider([busy, other])
+        try await self.until { seen.folders.count == 1 }
+        XCTAssertEqual(seen.folders.map { $0.lowercased() }, [other.id.uuidString.lowercased()])
+        XCTAssertTrue(compaction.isWorking, "The busy one is still wanted")
+        await compaction.forget()
+        XCTAssertFalse(compaction.isWorking)
+    }
+
     func testTheWorkWaitsForTheChargerAndACoolMac() {
         XCTAssertTrue(MeetingAudioCompaction.hasPower(.nominal, onBattery: false))
         XCTAssertTrue(MeetingAudioCompaction.hasPower(.fair, onBattery: false))
         XCTAssertFalse(MeetingAudioCompaction.hasPower(.nominal, onBattery: true))
         XCTAssertFalse(MeetingAudioCompaction.hasPower(.serious, onBattery: false))
+    }
+
+    private func meeting(_ state: MeetingSessionState, in store: MeetingSessionStore) async throws -> MeetingSession {
+        var session = MeetingSession(
+            configuration: .init(mode: .inRoom, title: "Synthetic", microphone: .init(captureDeviceID: "synthetic", displayName: "Synthetic")),
+            timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil))
+        session.audioTracks = [.init(id: UUID(), kind: .microphone, sourceIdentifier: "synthetic", sourceDisplayName: "Synthetic", format: nil,
+                                     timebase: session.timebase, health: .waiting, chunks: [])]
+        session.state = state
+        session.resultSidecarReference = .init(formatVersion: 1, fileName: "result.sidecar.json", sha256: "", byteCount: 1)
+        try await store.create(session)
+        return session
+    }
+
+    private func until(_ condition: () -> Bool) async throws {
+        for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(condition())
     }
 
     private func untilIdle(_ compaction: MeetingAudioCompaction) async throws {

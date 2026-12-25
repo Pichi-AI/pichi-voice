@@ -514,6 +514,29 @@ final class MeetingAudioCompactionTests: XCTestCase {
         await coordinator.shutdownForTermination()
     }
 
+    /// As the Mac app makes its coordinator: earlier recordings too, and only with power for it.
+    func testACoordinatorCompressesEarlierRecordingsOnlyWithPower() async throws {
+        let settings = try SettingsStore(defaults: XCTUnwrap(UserDefaults(suiteName: self.suite)))
+        settings.meetingAudioRetentionPolicy = .never
+        settings.meetingLocationEnabled = false
+        let recording = try await self.record(marked: false)
+        let files = try self.soundFiles(recording)
+        for hasPower in [false, true] {
+            let coordinator = MeetingSessionCoordinator(store: recording.store, capture: Capture(), processing: Processing(), audioArbiter: Arbiter(),
+                                                        settings: settings, keepsNewAudioCompact: true, compactsEarlierAudio: true,
+                                                        hasPowerForCompaction: { hasPower })
+            await coordinator.sweepExpiredAudio()
+            if hasPower {
+                await self.until(seconds: 20) { (try? self.soundFiles(recording)) == (0..<3).map { "00000\($0).m4a" } }
+            } else {
+                try await Task.sleep(for: .milliseconds(200))
+                XCTAssertEqual(try self.soundFiles(recording), files)
+            }
+            await coordinator.shutdownForTermination()
+        }
+        self.assertTones(try await self.materialized(self.stored(recording.id), in: recording.directory))
+    }
+
     func testAnHourOnAPhoneNeedsAboutAGigabyteFree() {
         let hour = MeetingPCMStoragePolicy.requiredFreeBytesForMobileCapture(duration: 3600)
         XCTAssertGreaterThan(hour, 2 * 3600 * 16_000 * 4, "The sound and its working copy fit")

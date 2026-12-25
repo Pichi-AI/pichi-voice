@@ -252,6 +252,7 @@ final class MeetingAudioCompaction {
     /// The missing part of a transcript may be asked for again soon, and the uncompressed sound serves that best.
     static let incompleteDelay: TimeInterval = 24 * 60 * 60
 
+    private let capturesAtOnce = 50
     private let store: any MeetingSessionStoring
     private let isAllowed: @MainActor () -> Bool
     /// Nothing else works on this recording.
@@ -271,6 +272,7 @@ final class MeetingAudioCompaction {
     private var lookedAt: Set<MeetingSessionID> = []
     private var work: Task<Void, Never>?
     private var fileWork: Task<FileResult, any Error>?
+    private var resultWork: Task<Void, Never>?
     private var current: MeetingSessionID?
 
     private struct FileResult: Sendable {
@@ -342,7 +344,10 @@ final class MeetingAudioCompaction {
     }
 
     /// A recording is starting. The file in work is made again after it.
-    func interrupt() { self.fileWork?.cancel() }
+    func interrupt() {
+        self.fileWork?.cancel()
+        self.resultWork?.cancel()
+    }
 
     /// Joins the work on this recording before its files are deleted. The others go on.
     func remove(_ id: MeetingSessionID) async {
@@ -372,18 +377,29 @@ final class MeetingAudioCompaction {
     private func step() async -> Duration? {
         guard let next = self.wanted.first else { return await self.compressNextResults() }
         guard self.isAllowed() else { return self.retryDelay }
-        guard self.isFree(next.id) else { return self.postpone(next) }
-        self.current = next.id
-        defer { self.current = nil }
-        do {
-            guard try await self.compact(next) else { return self.postpone(next) }
-            self.finished.insert(next.id)
-        } catch {
-            if error is CancellationError { return self.postpone(next) }
-            DebugLogger.shared.warning("Recording \(next.id) stays uncompressed: \(error)", source: "MeetingAudioCompaction")
+        guard await self.compactNext(next) else {
+            let delay = self.postpone(next)
+            guard !Task.isCancelled else { return nil }
+            // A recording that stays open does not hold up the results of all the others.
+            return await self.compressNextResults() ?? delay
         }
         self.wanted.removeAll { $0.id == next.id }
         return .zero
+    }
+
+    /// False when this recording has to be looked at again later.
+    private func compactNext(_ next: Waiting) async -> Bool {
+        guard self.isFree(next.id) else { return false }
+        self.current = next.id
+        defer { self.current = nil }
+        do {
+            guard try await self.compact(next) else { return false }
+            self.finished.insert(next.id)
+        } catch {
+            if error is CancellationError { return false }
+            DebugLogger.shared.warning("Recording \(next.id) stays uncompressed: \(error)", source: "MeetingAudioCompaction")
+        }
+        return true
     }
 
     /// Result files never change once written, so only a deletion has to wait for this.
@@ -395,7 +411,16 @@ final class MeetingAudioCompaction {
         }
         self.current = next.id
         defer { self.current = nil }
-        if let directory = try? await self.directory(of: next.id, owner: next.owner) { await self.compressResults(directory) }
+        if let directory = try? await self.directory(of: next.id, owner: next.owner) {
+            // Something may have started or ended while the folder was looked up.
+            guard !Task.isCancelled, self.isAllowed() else { return self.retryDelay }
+            let compressResults = self.compressResults
+            let resultWork = Task { await compressResults(directory) }
+            self.resultWork = resultWork
+            await withTaskCancellationHandler { await resultWork.value } onCancel: { resultWork.cancel() }
+            self.resultWork = nil
+            guard !resultWork.isCancelled else { return self.retryDelay }
+        }
         guard !Task.isCancelled else { return nil }
         self.lookedAt.insert(next.id)
         self.withResults.removeAll { $0.id == next.id }
@@ -442,10 +467,18 @@ final class MeetingAudioCompaction {
         guard result.leavesCaptures else { return true }
         guard let kept = try await self.store.loadTranscript(id: id) else { return true }
         try Task.checkCancellation()
-        // A player or an export that took the old paths finishes first. No suspension from these checks
-        // to the last file: whoever opens the recording next finds the copies.
-        guard self.isAllowed(), self.isFree(id), !MeetingAudioReading.isActive(id) else { return false }
-        for url in MeetingAudioCompactor.replacedCaptures(of: kept, in: directory, by: result.copies) { try FileManager.default.removeItem(at: url) }
+        let captures = await Task.detached(priority: .utility) {
+            MeetingAudioCompactor.replacedCaptures(of: kept, in: directory, by: result.copies)
+        }.value
+        // A long call has thousands of files, and the window must not wait for all of them at once.
+        for start in stride(from: 0, to: captures.count, by: self.capturesAtOnce) {
+            try Task.checkCancellation()
+            // A player or an export that took the old paths finishes first. No suspension from these checks
+            // to the last file of the group: whoever opens the recording next finds the copies.
+            guard self.isAllowed(), self.isFree(id), !MeetingAudioReading.isActive(id) else { return false }
+            for url in captures[start..<min(start + self.capturesAtOnce, captures.count)] { try FileManager.default.removeItem(at: url) }
+            await Task.yield()
+        }
         return true
     }
 
@@ -468,11 +501,12 @@ nonisolated enum MeetingResultFileCompression {
         for name in names where name.hasPrefix("result-") && name.hasSuffix(".sidecar.json") {
             guard !Task.isCancelled else { return }
             let url = directory.appendingPathComponent(name)
-            await Task.detached(priority: .utility) {
-                do { _ = try self.compress(url) } catch {
+            let work = Task.detached(priority: .utility) {
+                do { _ = try self.compress(url) } catch is CancellationError {} catch {
                     DebugLogger.shared.warning("A result file stays uncompressed: \(error)", source: "MeetingResultFileCompression")
                 }
-            }.value
+            }
+            await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
         }
         #endif
     }
@@ -483,8 +517,9 @@ nonisolated enum MeetingResultFileCompression {
         return lstat(url.path, &status) == 0 && status.st_flags & UInt32(UF_COMPRESSED) != 0
     }
 
-    /// Replaces the file only by one with the same bytes. False when there was nothing to gain.
-    static func compress(_ url: URL) throws -> Bool {
+    /// Replaces the file only by one with the same bytes. False when there was nothing to gain. A cancelled task ends
+    /// the tool at once, because a deletion or the end of the app waits for this.
+    static func compress(_ url: URL, tool: URL = URL(fileURLWithPath: "/usr/bin/ditto")) throws -> Bool {
         var status = stat()
         guard lstat(url.path, &status) == 0, status.st_mode & S_IFMT == S_IFREG, self.sizes.contains(Int(status.st_size)),
               status.st_flags & UInt32(UF_COMPRESSED) == 0 else { return false }
@@ -492,15 +527,20 @@ nonisolated enum MeetingResultFileCompression {
         try? FileManager.default.removeItem(at: working)
         defer { try? FileManager.default.removeItem(at: working) }
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        process.executableURL = tool
         process.arguments = ["--noclone", "--hfsCompression", url.path, working.path]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
-        process.waitUntilExit()
+        while process.isRunning {
+            if Task.isCancelled { kill(process.processIdentifier, SIGKILL) }
+            usleep(20_000)
+        }
+        try Task.checkCancellation()
         guard process.terminationStatus == 0 else { throw CocoaError(.fileWriteUnknown) }
         guard self.isCompressed(working) else { return false }
         guard FileManager.default.contentsEqual(atPath: url.path, andPath: working.path) else { throw CocoaError(.fileReadCorruptFile) }
+        try Task.checkCancellation()
         let handle = try FileHandle(forReadingFrom: working)
         defer { try? handle.close() }
         guard fcntl(handle.fileDescriptor, F_FULLFSYNC) == 0, rename(working.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
