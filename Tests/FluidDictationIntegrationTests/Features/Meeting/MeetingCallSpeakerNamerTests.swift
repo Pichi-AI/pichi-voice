@@ -241,6 +241,8 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
             XCTAssertEqual(self.apply(to: &session, timeline), 2, label)
             XCTAssertEqual(session.speakers.map(\.isLocalUser), [true, false, false], label)
             XCTAssertEqual(session.speakers.dropFirst().map(\.displayName), ["Имя Б", "Имя В"], label)
+            XCTAssertEqual(self.logs.filter { $0.contains(" own=true you=true ") }.count, 1, label)
+            self.logs = []
         }
     }
 

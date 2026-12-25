@@ -343,7 +343,7 @@ final class MeetingZoomParticipantMonitorTests: XCTestCase {
     }
 
     func testImageArrivingAfterStopChangesNothing() async throws {
-        let capturer = ScriptedCapturer([1], holdsAfter: 2)
+        let capturer = ScriptedCapturer([1, 1, 2], holdsAfter: 2)
         let log = LogCapture()
         let monitor = self.callMonitor([self.call(.on, .on, .on)], capturer: capturer, log: log)
         for time in 10...12 { await self.pollCall(monitor, at: Double(time)) }
