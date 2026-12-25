@@ -173,14 +173,12 @@ final nonisolated class MeetingZoomCaptureRequests: @unchecked Sendable {
     }
 
     func finish(_ id: UUID, with image: MeetingZoomWindowImage?) {
-        self.lock.withLock {
-            if self.active == id { self.active = nil }
-        }
-        self.answer(id, with: image)
+        self.answer(id, with: image, releasesPlace: true)
     }
 
-    private func answer(_ id: UUID, with image: MeetingZoomWindowImage?) {
+    private func answer(_ id: UUID, with image: MeetingZoomWindowImage?, releasesPlace: Bool = false) {
         let completion = self.lock.withLock { () -> (@Sendable (MeetingZoomWindowImage?) -> Void)? in
+            if releasesPlace, self.active == id { self.active = nil }
             guard let waiting = self.waiting, waiting.id == id else { return nil }
             self.waiting = nil
             return waiting.completion

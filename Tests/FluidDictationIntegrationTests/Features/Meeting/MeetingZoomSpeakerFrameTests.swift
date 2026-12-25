@@ -86,6 +86,19 @@ final class MeetingZoomSpeakerFrameTests: XCTestCase {
         XCTAssertEqual(answers.values, ["second nil", "hung nil", "third nil", "fifth nil", "next image"])
     }
 
+    func testNextCaptureCanStartFromTheAnswerOfThePreviousOne() throws {
+        let requests = MeetingZoomCaptureRequests(after: ManualTimer().schedule)
+        let image = try XCTUnwrap(SyntheticZoomWindow.image(framed: 0))
+        let answers = CaptureAnswers()
+        let first = try XCTUnwrap(requests.begin {
+            answers.append("first", $0)
+            if let next = requests.begin({ answers.append("next", $0) }) { requests.finish(next, with: image) }
+        })
+        requests.finish(first, with: image)
+        XCTAssertEqual(answers.values, ["first image", "next image"])
+        XCTAssertNotNil(requests.begin { _ in })
+    }
+
     func testRecordingsShareOnePlaceForCaptures() {
         XCTAssertTrue(MeetingZoomWindowCapturer().requests === MeetingZoomWindowCapturer().requests)
     }
