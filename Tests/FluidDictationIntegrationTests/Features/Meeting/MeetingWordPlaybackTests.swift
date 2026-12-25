@@ -108,7 +108,7 @@ final class MeetingWordPlaybackTests: XCTestCase {
     func testAWordIsPlayedFromWhereItsLettersFit() {
         for (text, start, end, position, isAfterPause) in [
             ("Отлично.", 10.8, 14.16, 13.35, true), (" Каждый", 13.18, 14.66, 13.93, true), ("пациент", 5, 5.5, 4.9, false),
-            ("и", 5, 5.04, 4.9, false), ("2027-й", 55.12, 56.24, 55.02, false), ("МНО", 7, 7.9, 6.9, false), ("при этом", 3, 9, 2.9, false),
+            ("и", 5, 5.04, 4.9, false), ("2027-й", 55.12, 56.24, 55.02, false), ("МНО", 7, 7.8, 6.9, false), ("при этом", 3, 9, 2.9, false),
             ("кг", 5, 5.8, 4.9, false), ("%", 5, 5.9, 4.9, false), ("$", 5, 5.9, 4.9, false),
         ] as [(String, Double, Double, Double, Bool)] {
             let word = self.word(text, start, end)
