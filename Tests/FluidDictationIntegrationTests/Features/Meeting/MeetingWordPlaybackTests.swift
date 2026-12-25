@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import Combine
 @testable import FluidVoice_Debug
 import CoreMedia
 import SwiftUI
@@ -276,24 +277,25 @@ final class MeetingWordPlaybackTests: XCTestCase {
         XCTAssertEqual(wave.duration, progress.duration)
         playback.stop()
         XCTAssertNil(progress.wave)
-        // Together with the player, before anything could have been read again.
-        var atStart: MeetingSoundWave??
-        let observation = playback.$isLoading.dropFirst(2).sink { isLoading in
-            if !isLoading { DispatchQueue.main.async { atStart = atStart ?? .some(progress.wave) } }
+        // It is there when the sound begins, before anything could have been read again.
+        var shown: [MeetingSoundWave?] = []
+        let observation = progress.$isPlaying.removeDuplicates().sink { isPlaying in
+            if isPlaying { DispatchQueue.main.async { shown.append(progress.wave) } }
         }
         defer { observation.cancel() }
         play()
-        try await self.wait { atStart != nil }
-        XCTAssertEqual(try XCTUnwrap(atStart), wave)
+        try await self.wait { shown.count == 1 }
+        XCTAssertEqual(shown, [wave])
 
         // A paragraph has a picture of its own.
         playback.toggle(session: meeting, segmentIDs: Array(meeting.transcriptSegments.map(\.id).prefix(8)))
         XCTAssertNil(progress.wave)
         try await self.wait { isWhole(progress.wave) }
         XCTAssertEqual(try XCTUnwrap(progress.wave).duration, 8, accuracy: 0.05)
+        XCTAssertNotEqual(progress.wave, wave)
         play()
-        try await self.wait { !playback.isLoading }
-        XCTAssertNil(progress.wave, "The recording is another sound than its paragraph")
+        try await self.wait { isWhole(progress.wave) }
+        XCTAssertEqual(progress.wave?.duration, wave.duration, "The recording is another sound than its paragraph")
         try await playback.prepareForPrivateProfileTransition()
         XCTAssertNil(progress.wave)
     }
