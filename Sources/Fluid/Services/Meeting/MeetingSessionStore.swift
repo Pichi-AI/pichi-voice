@@ -129,6 +129,8 @@ actor MeetingSessionStore: MeetingSessionStoring {
     private let rootDirectory: URL
     private let automaticTitleOwnership: MeetingProfileOwnership
     private let encoder: JSONEncoder
+    /// Pichi: the last recordings whose sound became compact, for a save that began before it.
+    private var latestCompactAudio: [(id: MeetingSessionID, copies: [MeetingAudioChunkID: MeetingAudioAsset])] = []
     private let decoder: JSONDecoder
     private var tombstonedIDs: Set<MeetingSessionID> = []
     private var encryptedSessionIDs: Set<MeetingSessionID> = []
@@ -302,7 +304,8 @@ actor MeetingSessionStore: MeetingSessionStoring {
         try self.addToIndex(session.id, encrypted: session.requiresEncryptedPersistence == true)
     }
 
-    func save(_ session: MeetingSession) throws {
+    func save(_ unchecked: MeetingSession) throws {
+        let session = self.keepingCompactAudio(unchecked)
         guard !self.tombstonedIDs.contains(session.id) else {
             throw MeetingSessionStoreError.sessionDeleted
         }
@@ -374,8 +377,27 @@ actor MeetingSessionStore: MeetingSessionStoring {
                           expectedOwnership: MeetingProfileOwnership?) throws -> MeetingSession? {
         guard var session = try self.readTranscript(id: id), session.retention.audioDeletedAt == nil,
               expectedOwnership.map({ $0.matchesPersistedOwner(session.profileOwnership) }) ?? true else { return nil }
+        // Known before the save, so whoever read the recording earlier cannot bring the old places back.
+        self.latestCompactAudio.removeAll { $0.id == id }
+        self.latestCompactAudio.append((id, copies))
+        if self.latestCompactAudio.count > 3 { self.latestCompactAudio.removeFirst() }
         if session.keepCompactAudio(copies) { try self.save(session) }
         return session
+    }
+
+    /// Pichi: a title, a correction or a note may be saved from a copy that was read before the sound
+    /// became compact. It would name captured files that are gone or about to go.
+    private func keepingCompactAudio(_ session: MeetingSession) -> MeetingSession {
+        guard session.retention.audioDeletedAt == nil,
+              let copies = self.latestCompactAudio.last(where: { $0.id == session.id })?.copies else { return session }
+        let directory = self.sessionDirectoryURL(for: session.id)
+        var kept = session
+        _ = kept.keepCompactAudio(copies.filter { _, copy in
+            let url = try? MeetingChunkPathConfinement.containedURL(sessionDirectory: directory, relativePath: copy.relativeFilePath)
+            let attributes = url.flatMap { try? self.fileSystem.manager.attributesOfItem(atPath: $0.path) }
+            return (attributes?[.size] as? NSNumber)?.int64Value == copy.byteCount
+        })
+        return kept
     }
 
     private func readTranscript(id: MeetingSessionID) throws -> MeetingSession? {

@@ -443,7 +443,10 @@ final class AppServices: ObservableObject {
                 self?.meetingAutomaticTarget.map {
                     MeetingApplicationIdentity(bundleIdentifier: $0.bundleIdentifier, processID: $0.pid, displayName: $0.bundleIdentifier)
                 }
-            }
+            },
+            keepsNewAudioCompact: true,
+            compactsEarlierAudio: true,
+            hasPowerForCompaction: { MeetingAudioCompaction.hasPower(ProcessInfo.processInfo.thermalState, onBattery: MeetingAudioCompaction.isOnBattery) }
         )
         self._meetingSessionCoordinator = coordinator
         PichiMeetingRatingPromptController.shared.observe(coordinator)

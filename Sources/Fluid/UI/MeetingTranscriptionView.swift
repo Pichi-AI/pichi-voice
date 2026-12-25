@@ -1684,6 +1684,9 @@ struct MeetingTranscriptionView: View {
 
         self.privateState.actionErrorMessage = nil
         self.privateState.run(isExport: true) { stamp in
+            // Pichi: taken before the files are looked up, so none of them is replaced during the export.
+            let reading = MeetingAudioReading(session.id)
+            defer { withExtendedLifetime(reading) {} }
             do {
                 // Reload fresh: the passed-in session may predate a since-completed audio deletion.
                 let loaded = try await self.historySnapshot.storedSource(of: session, in: MeetingSessionStore.shared)

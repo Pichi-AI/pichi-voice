@@ -86,12 +86,14 @@ the level reads `trackLevels`, and a view that shows time keeps its own clock.
 | User stops | Join capture and close files before waiting for retained live transcript saves | Healthy live mode finalizes without replay. Retained streaming that was deferred or shed an interval tries saved audio once. If recovery fails, keep the protected partial and offer retry |
 | A new recording starts while an earlier meeting is transcribed | Start as soon as the earlier capture is closed and the microphone is handed back; transcription never holds the microphone. Refuse only when the earlier audio cannot be transcribed again (no saved files) | Put the transcription aside with its saved audio and steps, show it as waiting, and continue it without a request after the new meeting is processed. Title and notes edits are written at once, not with the result. A continued transcription that fails keeps its audio until the person deals with that meeting; starting another recording is not an answer to a failure nobody saw. On iPhone and iPad a failed meeting, the one just stopped included, frees the queue at once; the Mac page shows the failure first and frees it when it is left. The queue lives in memory: after a relaunch the meeting offers Retry |
 
-### A finished recording on iPhone and iPad is kept compact
+### A finished recording is kept compact
 
-Uncompressed sound takes 230 MB an hour. A recording started on iPhone or iPad carries
+Uncompressed sound takes 230 MB an hour on iPhone and iPad, and about 1.8 GB on the Mac, where a
+call has a stereo and a mono track at 48 kHz. A new recording carries
 `retention.compactsAudio`; once its transcript is complete, or a day after its end when it
-is not, `MeetingAudioCompaction` keeps each file as AAC at 48 kbit/s, about 23 MB an hour.
-Recordings without the mark and all recordings on the Mac stay as they were captured.
+is not, `MeetingAudioCompaction` keeps each file as AAC at 48 kbit/s per channel, about 23 MB an
+hour, or about 65 MB for a call on the Mac. The Mac also compacts its earlier recordings; on iPhone
+and iPad a recording without the mark stays as it was captured.
 Capture and the first transcription never see compressed sound.
 
 - One file at a time: encode beside the capture, read the copy back, compare its length and
@@ -105,6 +107,10 @@ Capture and the first transcription never see compressed sound.
 - It works only while nothing records or transcribes, rests longer than it works, because
   iPadOS ends a background app whose thread is busy for 9 of 15 seconds, and gives way to a
   start at once. It takes no mutation gate, which would make a start fail.
+- On the Mac it waits for the charger and for a cool machine. Afterwards the file system compresses
+  the recognition results (`MeetingResultFileCompression`): same bytes, size and hash for every reader.
+- The store keeps the new places of the last recordings, so a title or a correction that was read
+  before and is saved after cannot name captured files again.
 - A player or an export holds a `MeetingAudioReading`; captures are not deleted meanwhile.
   Deleting a recording or its sound joins the work first.
 
