@@ -394,6 +394,7 @@ struct MeetingTranscriptionView: View {
         let projection = self.privateState.capture()
         let activeSessionID = self.coordinator.activeSession?.id
         return self.meetingPresentation(projection: projection, activeSessionID: activeSessionID)
+            .onChange(of: self.privateState.selectedHistorySessionID, initial: true) { _, id in self.historySnapshot.open(id) }
             .environment(\.meetingTrackLevels, self.coordinator.trackLevels)
             .alert(
                 "Delete Meeting?",
@@ -872,6 +873,7 @@ struct MeetingTranscriptionView: View {
             titlesBeingGenerated: self.coordinator.titlesBeingGenerated
         )
         .searched(for: self.privateState.searchText, in: self.privateState.selectedHistorySessionID)
+        .environment(\.readTranscriptAgain, self.historySnapshot.unreadableID == nil ? nil : { self.historySnapshot.readOpenedAgain() })
     }
 
     private var canvasState: MeetingTranscriptionCanvasState {
@@ -900,20 +902,21 @@ struct MeetingTranscriptionView: View {
     static func summarySessionSelection(active: MeetingSession?, selectedID: MeetingSessionID?,
                                         history: [MeetingSession], resumed: MeetingSession?) -> MeetingSession? {
         guard let selectedID else { return nil }
-        return history.first(where: { $0.id == selectedID && !$0.isLocalContentConcealed })
-            // The meeting being summarized shows before history loads, and also when it is kept only in memory.
-            ?? (active?.id == selectedID && active?.isLocalContentConcealed == false ? active : nil)
-            ?? (resumed?.id == selectedID && resumed?.isLocalContentConcealed == false ? resumed : nil)
+        // The meeting being summarized shows before history loads, and also when it is kept only in memory.
+        let whole = [active, resumed].compactMap { $0 }.filter { $0.id == selectedID && !$0.isLocalContentConcealed }
+        guard let listed = history.first(where: { $0.id == selectedID && !$0.isLocalContentConcealed }) else { return whole.first }
+        // Pichi: a result that just finished is still whole there while the list has to read its transcript.
+        return listed.needsTranscript ? whole.first { $0.updatedAt == listed.updatedAt } ?? listed : listed
     }
 
     private var selectedMeeting: MeetingSession? {
         Self.summarySessionSelection(
-            active: self.appServices.activeMeetingSummarySession,
+            active: self.appServices.activeMeetingSummarySession.map(self.historySnapshot.edited),
             selectedID: self.route.meetingID,
             history: self.historySnapshot.sessions,
             // A result that just finished may not be in the loaded history yet.
-            resumed: self.coordinator.latestCompletedSession.flatMap { $0.id == self.route.meetingID ? $0 : nil }
-                ?? self.privateState.resumedSummarySession
+            resumed: (self.coordinator.latestCompletedSession.flatMap { $0.id == self.route.meetingID ? $0 : nil }
+                ?? self.privateState.resumedSummarySession).map(self.historySnapshot.edited)
         )
     }
 
@@ -2051,6 +2054,14 @@ struct MeetingTranscriptionView: View {
 
     private func copyTranscript(_ session: MeetingSession, includeEchoes: Bool) {
         guard !session.isLocalContentConcealed, self.privateState.capture() != nil else { return }
+        guard !session.needsTranscript else {
+            return self.privateState.run { stamp in
+                let whole = try? await self.historySnapshot.withTranscript(session)
+                guard self.privateState.accepts(stamp) else { return }
+                if let whole { return self.copyTranscript(whole, includeEchoes: includeEchoes) }
+                self.privateState.actionErrorMessage = MeetingDomainError.transcriptNotLoaded.localizedDescription
+            }
+        }
         let text = MeetingTranscriptExporter.text(for: session, includeEchoes: includeEchoes, language: AppLocalization.language)
         guard !text.isEmpty else { return }
         NSPasteboard.general.clearContents()
@@ -2067,16 +2078,25 @@ struct MeetingTranscriptionView: View {
         defer { self.privateState.releasePanel() }
         guard panel.runModal() == .OK, self.privateState.accepts(projection), let url = panel.url else { return }
         self.privateState.actionErrorMessage = nil
-        do {
-            let data: Data
-            switch format {
-            case .text: data = Data(MeetingTranscriptExporter.text(for: session, includeEchoes: includeEchoes, language: AppLocalization.language).utf8)
-            case .markdown: data = Data(MeetingTranscriptExporter.markdown(for: session, includeEchoes: includeEchoes, language: AppLocalization.language).utf8)
-            case .json: data = try MeetingTranscriptExporter.json(for: session)
+        self.privateState.run(isExport: true) { stamp in
+            do {
+                // The list has the meeting without its transcript.
+                let session = try await self.historySnapshot.withTranscript(session)
+                guard self.privateState.accepts(stamp) else { return }
+                try Self.transcriptFile(of: session, format: format, includeEchoes: includeEchoes).write(to: url, options: .atomic)
+            } catch {
+                guard self.privateState.accepts(stamp) else { return }
+                self.privateState.actionErrorMessage = AppLocalization.format("Export failed: %@", error.localizedDescription)
             }
-            try data.write(to: url, options: .atomic)
-        } catch {
-            self.privateState.actionErrorMessage = AppLocalization.format("Export failed: %@", error.localizedDescription)
+        }
+    }
+
+    static func transcriptFile(of session: MeetingSession, format: MeetingTranscriptExportFormat, includeEchoes: Bool) throws -> Data {
+        guard !session.needsTranscript else { throw MeetingDomainError.transcriptNotLoaded }
+        return switch format {
+        case .text: Data(MeetingTranscriptExporter.text(for: session, includeEchoes: includeEchoes, language: AppLocalization.language).utf8)
+        case .markdown: Data(MeetingTranscriptExporter.markdown(for: session, includeEchoes: includeEchoes, language: AppLocalization.language).utf8)
+        case .json: try MeetingTranscriptExporter.json(for: session)
         }
     }
 

@@ -110,7 +110,8 @@ final class PichiMeetingPageUITests: XCTestCase {
         try await super.tearDown()
     }
 
-    private func makeFixture(calendar: PichiMeetingUIFakeCalendar? = nil) async throws -> Fixture {
+    private func makeFixture(calendar: PichiMeetingUIFakeCalendar? = nil,
+                             beforeReading: @escaping @Sendable (MeetingSessionID) async throws -> Void = { _ in }) async throws -> Fixture {
         let directory = PichiMeetingUIFixtures.temporaryDirectory("PichiMeetingPageUITests")
         self.directory = directory
         let store = MeetingSessionStore(rootDirectory: directory)
@@ -131,10 +132,14 @@ final class PichiMeetingPageUITests: XCTestCase {
         let coordinator = try PichiMeetingUICoordinators.make(store: store, capture: capture, processing: processing, calendar: calendar)
         self.coordinators.append(coordinator)
         let loads = LoadCounter()
-        let history = MeetingHistorySnapshot {
+        // The reads of the app: a list without transcripts, and the transcript of the meeting that is open.
+        let history = MeetingHistorySnapshot(load: {
             loads.increment()
-            return try await store.loadHistory()
-        }
+            return try await store.loadHistoryList()
+        }, read: {
+            try await beforeReading($0)
+            return try await store.loadTranscript(id: $0)
+        })
         return Fixture(store: store, capture: capture, processing: processing, coordinator: coordinator, history: history, loads: loads,
                        planning: planning, failed: failed)
     }
@@ -444,6 +449,99 @@ final class PichiMeetingPageUITests: XCTestCase {
         let ended = await host.settle(timeout: 3) { !controller.generating }
         XCTAssertTrue(ended)
         XCTAssertNil(AppServices.shared.activeMeetingSummarySession)
+    }
+
+    // MARK: - Reading the transcript
+
+    private actor ReadGate {
+        struct Unreadable: Error {}
+        private var isOpen = false
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+        private(set) var asked: [MeetingSessionID] = []
+        private var failures = 0
+
+        func fail(times: Int) { self.failures = times }
+        func open() {
+            self.isOpen = true
+            self.waiting.forEach { $0.resume() }
+            self.waiting = []
+        }
+
+        func pass(_ id: MeetingSessionID) async throws {
+            self.asked.append(id)
+            if self.failures > 0 { self.failures -= 1; throw Unreadable() }
+            if !self.isOpen { await withCheckedContinuation { self.waiting.append($0) } }
+        }
+    }
+
+    private func isReading(_ host: PichiMeetingUIHost) -> Bool {
+        AccessibilityTree.element("meeting-transcript-reading", under: host.view) != nil
+    }
+
+    private func held(_ fixture: Fixture) -> [MeetingSessionID] {
+        fixture.history.sessions.filter { !$0.transcriptSegments.isEmpty }.map(\.id)
+    }
+
+    /// The page stands at once with a sign that the words are being read, and the words of a meeting that was left
+    /// meanwhile never come up in the next one.
+    func testAMeetingOpensBeforeItsTranscriptIsReadAndAnotherOneIsNeverShown() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let gate = ReadGate()
+        let fixture = try await self.makeFixture(beforeReading: { try await gate.pass($0) })
+        var second = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.withFinalizedAudio(
+            PichiMeetingUIFixtures.session("Second", state: .completed)), texts: ["Something else entirely."])
+        second.profileOwnership = .guest
+        try await fixture.store.create(second)
+        let model = RouteModel()
+        let host = self.host(fixture, model: model)
+        defer { host.close() }
+        await host.settle(timeout: 3) { fixture.history.sessions.count == 3 && self.isShowingHome(host) }
+        XCTAssertEqual(self.held(fixture), [], "The list holds no transcript")
+
+        model.route = .meeting(fixture.planning.id)
+        let begun = await host.settle(timeout: 3) { self.isReading(host) && !self.isShowingHome(host) }
+        XCTAssertTrue(begun, AccessibilityTree.describe(host.view))
+        XCTAssertEqual(AppServices.shared.meetingNotes?.sessionID, fixture.planning.id, "The rest of the page is there")
+        model.route = .meeting(second.id)
+        await host.settle(timeout: 2) { AppServices.shared.meetingNotes?.sessionID == second.id }
+        XCTAssertTrue(self.isReading(host), AccessibilityTree.describe(host.view))
+
+        await gate.open()
+        let shown = await host.settle(timeout: 3) {
+            XCTAssertFalse(self.isShowingParagraph("Hello there.", in: host), "The meeting that was left")
+            return self.isShowingParagraph("Something else entirely.", in: host)
+        }
+        XCTAssertTrue(shown, host.dump())
+        XCTAssertFalse(self.isReading(host))
+        XCTAssertEqual(self.held(fixture), [second.id])
+
+        XCTAssertTrue(host.keyEquivalent("[", keyCode: 33))
+        await host.settle(timeout: 2) { self.isShowingHome(host) }
+        XCTAssertEqual(self.held(fixture), [], "Nobody has a meeting open")
+    }
+
+    func testATranscriptThatCannotBeReadSaysSoAndIsReadAgain() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let gate = ReadGate()
+        await gate.open()
+        await gate.fail(times: 1)
+        let fixture = try await self.makeFixture(beforeReading: { try await gate.pass($0) })
+        let model = RouteModel()
+        let host = self.host(fixture, model: model)
+        defer { host.close() }
+        await host.settle(timeout: 3) { fixture.history.hasLoaded && self.isShowingHome(host) }
+        model.route = .meeting(fixture.planning.id)
+        await host.settle(timeout: 3) { AccessibilityTree.element("meeting-transcript-read-again", under: host.view) != nil }
+        let again = try XCTUnwrap(AccessibilityTree.element("meeting-transcript-read-again", under: host.view), AccessibilityTree.describe(host.view))
+        XCTAssertFalse(self.isReading(host))
+        AccessibilityTree.press(again)
+        let shown = await host.settle(timeout: 3) { self.isShowingParagraph("Hello there.", in: host) }
+        XCTAssertTrue(shown, host.dump())
+        let asked = await gate.asked
+        XCTAssertEqual(asked, [fixture.planning.id, fixture.planning.id])
+        // The stored meeting is as it was.
+        let stored = try await fixture.store.loadTranscript(id: fixture.planning.id)
+        XCTAssertEqual(stored?.transcriptSegments, fixture.planning.transcriptSegments)
     }
 
     // MARK: - Search

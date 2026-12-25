@@ -9,6 +9,38 @@ extension MeetingSession {
     }
 }
 
+private struct ReadTranscriptAgainKey: EnvironmentKey {
+    static let defaultValue: (() -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    /// Present only when the transcript of the open meeting could not be read.
+    var readTranscriptAgain: (() -> Void)? {
+        get { self[ReadTranscriptAgainKey.self] }
+        set { self[ReadTranscriptAgainKey.self] = newValue }
+    }
+}
+
+/// Stands where the transcript of a meeting will be while it is read from the disk.
+struct MeetingTranscriptReadingNotice: View {
+    @Environment(\.readTranscriptAgain) private var readAgain
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        if let readAgain {
+            HStack(spacing: self.theme.metrics.spacing.md) {
+                FluidWarningLabel(AppLocalization.text("The completed transcript could not be loaded."))
+                Button(AppLocalization.text("Try again"), action: readAgain)
+                    .fluidAction()
+                    .accessibilityIdentifier("meeting-transcript-read-again")
+            }
+        } else {
+            ProgressView(AppLocalization.text("Preparing your transcript"))
+                .accessibilityIdentifier("meeting-transcript-reading")
+        }
+    }
+}
+
 /// Says that a finished recording has no speakers and offers to find them in its saved audio. The redo sheet it opens
 /// names what a new transcript replaces.
 struct MeetingMissingSpeakersNotice: View {
