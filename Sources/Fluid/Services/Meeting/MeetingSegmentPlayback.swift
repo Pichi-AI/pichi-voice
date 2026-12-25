@@ -8,6 +8,8 @@ final class MeetingPlaybackProgress: ObservableObject {
     @Published var elapsed: Double = 0
     @Published var duration: Double = 0
     @Published var isPlaying = false
+    /// The picture of what plays. It fills while the sound is being read.
+    @Published var wave: MeetingSoundWave?
 }
 
 /// One player for the visible transcript. Never changes capture, speaker or persisted state.
@@ -27,6 +29,9 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     private(set) var seekRevision = 0
     private(set) var player: AVPlayer?
     private var loadTask: Task<Void, Never>?
+    private var waveTask: Task<Void, Never>?
+    /// The last picture that was read to its end, so that playing the same again shows it at once.
+    private var lastWave: (session: MeetingSessionID, stretches: [MeetingSegmentPlaybackPlan.Stretch], segments: [MeetingTranscriptSegmentID], wave: MeetingSoundWave)?
     private var endObserver: NSObjectProtocol?
     private var failureObserver: NSObjectProtocol?
     private var statusObserver: NSKeyValueObservation?
@@ -60,9 +65,10 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     }
 
     func prepareForPrivateProfileTransition() async throws {
-        let task = loadTask
+        let tasks = [loadTask, waveTask]
         stop()
-        await task?.value
+        self.lastWave = nil
+        for task in tasks { await task?.value }
     }
 
     func toggle(sessionID: MeetingSessionID, segmentID: MeetingTranscriptSegmentID) {
@@ -285,12 +291,38 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                     }
                 }
                 self.start()
+                self.readWave(of: composition, sessionID: sessionID)
             } catch {
                 guard let self, !Task.isCancelled, self.requestID == requestID else { return }
                 self.stop()
                 self.errorMessage = Self.unavailable
             }
         }
+    }
+
+    private func readWave(of sound: AVAsset, sessionID: MeetingSessionID) {
+        guard self.player != nil else { return }
+        let stretches = self.stretches, segments = self.activeSegmentIDs, duration = self.progress.duration, requestID = self.requestID
+        if let last = self.lastWave, last.session == sessionID, last.stretches == stretches, last.segments == segments, last.wave.duration == duration {
+            self.progress.wave = last.wave
+            return
+        }
+        // A paragraph shows its sound without the time that was not recorded, as its slider does.
+        let shown = self.isWholeRecording ? stretches : stretches.map { .init(position: $0.elapsed, elapsed: $0.elapsed, duration: $0.duration) }
+        self.waveTask = Task.detached(priority: .utility) { [weak self] in
+            // Without the picture everything else goes on.
+            guard let wave = try? await MeetingSoundWave.read(sound, stretches: shown, duration: duration, show: { wave in
+                await self?.show(wave, for: requestID)
+            }) else { return }
+            await self?.show(wave, for: requestID, as: (sessionID, stretches, segments, wave))
+        }
+    }
+
+    private func show(_ wave: MeetingSoundWave, for requestID: UUID,
+                      as last: (session: MeetingSessionID, stretches: [MeetingSegmentPlaybackPlan.Stretch], segments: [MeetingTranscriptSegmentID], wave: MeetingSoundWave)? = nil) {
+        guard self.requestID == requestID else { return }
+        self.progress.wave = wave
+        if let last { self.lastWave = last }
     }
 
     func togglePause() {
@@ -404,6 +436,8 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         self.activeOwnership = nil
         self.loadTask?.cancel()
         self.loadTask = nil
+        self.waveTask?.cancel()
+        self.waveTask = nil
         self.player?.pause()
         self.audioSession.deactivate()
         if let timeObserver { self.player?.removeTimeObserver(timeObserver) }
@@ -415,6 +449,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         self.progress.isPlaying = false
         self.progress.elapsed = 0
         self.progress.duration = 0
+        self.progress.wave = nil
         self.statusObserver = nil
         self.pauseObserver = nil
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }

@@ -302,7 +302,7 @@ playback_controller = (
     ' func toggle(session _: MeetingSession, segmentIDs _: [MeetingTranscriptSegmentID]) { self.stop() }\n'
     ' func toggle(sessionID _: MeetingSessionID, segmentID _: MeetingTranscriptSegmentID) { self.stop() }\n}\n')
 Path(sys.argv[1]).with_name('ProductionParticipantSheet.swift').write_text(
-    participant_source + '\n' + playback_progress + '\n' + playback_controller)
+    participant_source + '\n' + playback_progress + '\nstruct MeetingSoundWave {}\n' + playback_controller)
 with Path(sys.argv[1]).open('a') as output:
     metadata = (' struct Speaker { let id: String; let displayName: String }\n'
                 ' @FocusState private var focusedField: String?\n'

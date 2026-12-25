@@ -4,12 +4,12 @@ import SwiftUI
 struct MeetingSegmentAudioPlayer: View {
     let playback: MeetingSegmentPlayback
     let isLoading: Bool
-    /// Pichi: the bar below a transcript has the width for the slider beside the buttons.
+    /// Pichi: the bar below a transcript has the width for the wave beside the buttons.
     let isOneLine: Bool
     @ObservedObject private var progress: MeetingPlaybackProgress
     @Environment(\.theme) private var theme
-    @State private var isScrubbing = false
-    @State private var scrubPosition: Double = 0
+    /// Where the line of the wave is held.
+    @State private var held: Double?
 
     init(playback: MeetingSegmentPlayback, isLoading: Bool, isOneLine: Bool = false) {
         self.playback = playback
@@ -43,7 +43,7 @@ struct MeetingSegmentAudioPlayer: View {
                     }
                 }
                 Spacer(minLength: self.theme.metrics.spacing.sm)
-                Text(self.isLoading ? AppLocalization.text("Loading…") : "\(Self.time(self.isScrubbing ? self.scrubPosition : self.progress.elapsed)) / \(Self.time(self.progress.duration))")
+                Text(self.isLoading ? AppLocalization.text("Loading…") : "\(Self.time(self.held ?? self.progress.elapsed)) / \(Self.time(self.progress.duration))")
                     .font(self.theme.typography.codeCaption)
                     .foregroundStyle(self.theme.look.secondaryText)
                     .fluidMonospacedDigit()
@@ -51,30 +51,12 @@ struct MeetingSegmentAudioPlayer: View {
                     .accessibilityLabel(AppLocalization.text("Playback time"))
             }
             .fixedSize(horizontal: self.isOneLine, vertical: false)
-            Slider(
-                value: Binding(
-                    get: { self.isScrubbing ? self.scrubPosition : self.progress.elapsed },
-                    set: { value in
-                        self.scrubPosition = value
-                        // Keyboard and accessibility changes do not always begin a drag.
-                        if !self.isScrubbing { self.playback.seek(to: value) }
-                    }
-                ),
-                in: 0...max(self.progress.duration, 0.01),
-                onEditingChanged: { editing in
-                    if editing {
-                        self.scrubPosition = self.progress.elapsed
-                        self.isScrubbing = true
-                    } else {
-                        self.isScrubbing = false
-                        self.playback.seek(to: self.scrubPosition)
-                    }
-                }
+            MeetingSoundWaveSlider(
+                wave: self.progress.wave, position: self.held ?? self.progress.elapsed, duration: self.progress.duration,
+                isPlaying: self.progress.isPlaying, label: AppLocalization.text(self.names.position),
+                value: Self.time(self.held ?? self.progress.elapsed), hold: { self.held = $0 }, seek: self.playback.seek
             )
-            .fluidSlider()
             .disabled(self.isLoading || self.progress.duration <= 0)
-            .accessibilityLabel(AppLocalization.text(self.names.position))
-            .accessibilityValue(Self.time(self.isScrubbing ? self.scrubPosition : self.progress.elapsed))
         }
         .padding(.vertical, self.theme.metrics.spacing.sm)
         .frame(maxWidth: .infinity)

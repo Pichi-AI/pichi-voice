@@ -257,6 +257,38 @@ final class MeetingWordPlaybackTests: XCTestCase {
         XCTAssertFalse(playback.progress.isPlaying)
     }
 
+    /// The picture of the sound comes while it plays, goes with the player, and is there at once the next time.
+    func testTheSoundIsShownWithThePlayer() async throws {
+        let directory = PichiMeetingUIFixtures.temporaryDirectory("MeetingWordPlaybackTests")
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let store = MeetingSessionStore(rootDirectory: directory), meeting = try await self.meeting(in: store)
+        let playback = MeetingSegmentPlayback(store: store), progress = playback.progress
+        defer { playback.stop() }
+        let track = try XCTUnwrap(meeting.audioTracks.first?.id), segment = try XCTUnwrap(meeting.transcriptSegments.first?.id)
+        func isWhole(_ wave: MeetingSoundWave?) -> Bool { wave?.powers.allSatisfy { $0 != nil } ?? false }
+        func play() { playback.play(session: meeting, trackID: track, places: [.init(segmentID: segment, start: 0)], from: .init(position: 0)) }
+
+        play()
+        XCTAssertNil(progress.wave)
+        try await self.wait { isWhole(progress.wave) }
+        let wave = try XCTUnwrap(progress.wave)
+        XCTAssertTrue(isWhole(wave))
+        XCTAssertEqual(wave.duration, progress.duration)
+        playback.stop()
+        XCTAssertNil(progress.wave)
+        play()
+        try await self.wait { progress.wave != nil }
+        XCTAssertEqual(progress.wave, wave)
+
+        // A paragraph has a picture of its own.
+        playback.toggle(session: meeting, segmentIDs: Array(meeting.transcriptSegments.map(\.id).prefix(8)))
+        XCTAssertNil(progress.wave)
+        try await self.wait { isWhole(progress.wave) }
+        XCTAssertEqual(try XCTUnwrap(progress.wave).duration, 8, accuracy: 0.05)
+        try await playback.prepareForPrivateProfileTransition()
+        XCTAssertNil(progress.wave)
+    }
+
     func testOnlyAPlayerThatHasStoppedCountsAsPaused() async throws {
         XCTAssertTrue(MeetingSegmentPlayback.isPaused(.paused, rate: 0))
         XCTAssertFalse(MeetingSegmentPlayback.isPaused(.paused, rate: 1), "It plays already and says so a moment later")

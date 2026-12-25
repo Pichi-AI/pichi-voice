@@ -179,6 +179,8 @@ final class MobileTranscriptListeningTests: XCTestCase {
         XCTAssertTrue(playback.isWholeRecording)
         try await page.wait("the sound") { playback.progress.elapsed > 0.1 }
         XCTAssertEqual(playback.progress.duration, 8, accuracy: 0.05)
+        try await page.wait("the picture of the sound") { playback.progress.wave?.powers.allSatisfy { $0 != nil } ?? false }
+        XCTAssertEqual(playback.progress.wave?.duration, playback.progress.duration)
 
         playback.seek(to: 4.4)
         XCTAssertEqual(playback.activeSegmentID, first)
