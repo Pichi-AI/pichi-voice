@@ -32,8 +32,6 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     private var oneCallRounds = 0
     private var severalCallsRounds = 0
     private var probeFailures = 0
-    private var lastLoggedMicrophone: String?
-    private var microphoneLines = 0
     private let speakers: (any MeetingCallSpeakerObserving)?
     private var speakerApplication: MeetingApplicationIdentity?
 
@@ -159,12 +157,6 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             case .indeterminate: state = nil
             }
         case .prejoin, .indeterminate: state = nil
-        }
-        let microphone = state.map { $0 == .muted ? "muted" : "unmuted" } ?? "unknown"
-        if microphone != self.lastLoggedMicrophone, self.microphoneLines < 200 {
-            self.lastLoggedMicrophone = microphone
-            self.microphoneLines += 1
-            self.logger("Meeting mute_observation microphone=\(microphone)")
         }
         if self.transition.observe(state, at: observation.acquiredAtHostTime) {
             self.publish(self.transition.state, at: observation.acquiredAtHostTime)
