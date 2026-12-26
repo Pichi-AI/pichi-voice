@@ -83,6 +83,35 @@ final class HistoryRecordingTests: XCTestCase {
         XCTAssertTrue(self.says("Play recording", in: host), "Moving the position does not start the sound")
     }
 
+    /// The sound is a wave, and a click or a drag on it goes to that moment.
+    func testTheWaveIsReadAndItsLineIsMovedByThePointer() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let entry = try self.addNote()
+        let playback = HistoryInlineAudioPlayback()
+        playback.start(entry: entry)
+        let host = PichiMeetingUIHost(HistoryInlineAudioView(playback: playback, onClose: {}), size: NSSize(width: 600, height: 200))
+        defer { host.close(); playback.stop() }
+        await host.press("Pause recording")
+        await host.settle(timeout: 5) { playback.wave?.isComplete == true && !playback.isPlaying }
+        XCTAssertEqual(try XCTUnwrap(playback.wave).duration, playback.duration)
+        XCTAssertTrue(try XCTUnwrap(playback.wave).powers.contains { $0 != nil })
+
+        let slider = try XCTUnwrap(AccessibilityTree.elements(labelled: "Recording position", under: host.view).first, host.dump())
+        let place = host.view.convert(host.window.convertFromScreen(AccessibilityTree.frame(of: slider)), from: nil)
+        func point(_ part: CGFloat) -> NSPoint {
+            host.view.convert(NSPoint(x: place.minX + place.width * part, y: place.midY), to: nil)
+        }
+        host.click(point(0.75), throughApplication: true)
+        await host.settle(timeout: 3) { playback.elapsed > playback.duration * 0.6 }
+        XCTAssertEqual(playback.elapsed / playback.duration, 0.75, accuracy: 0.05)
+        host.drag(from: point(0.75), to: point(0.25))
+        await host.settle(timeout: 3) { playback.elapsed < playback.duration * 0.4 }
+        XCTAssertEqual(playback.elapsed / playback.duration, 0.25, accuracy: 0.05)
+        XCTAssertFalse(playback.isPlaying, "Moving the line does not start the sound")
+        playback.stop()
+        XCTAssertNil(playback.wave)
+    }
+
     func testAMissingRecordingSaysSo() async throws {
         let entry = try self.addNote()
         XCTAssertGreaterThan(DictationAudioHistoryStore.shared.deleteAudio(fileName: try XCTUnwrap(entry.audio).fileName), 0)

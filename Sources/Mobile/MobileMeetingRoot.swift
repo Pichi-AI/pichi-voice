@@ -1266,7 +1266,7 @@ struct MobileMeetingRoot: View {
         // Style that same readable identity without changing the stored attribution.
         let presentation = MeetingTranscriptExporter.speakerPresentation(for: paragraph, in: session, speakerNames: names)
         let participant = presentation.participantID.flatMap { id in session.speakers.first { $0.id == id } }
-        let isAudioExpanded = paragraph.segments.contains { $0.id == playback.activeSegmentID }
+        let isAudioExpanded = !playback.hasEnded && paragraph.segments.contains { $0.id == playback.activeSegmentID }
         return VStack(alignment: .leading, spacing: 0) {
             // Time and name share one line, one baseline and one size, in the live text's order.
             HStack(alignment: .firstTextBaseline, spacing: theme.metrics.spacing.md) {

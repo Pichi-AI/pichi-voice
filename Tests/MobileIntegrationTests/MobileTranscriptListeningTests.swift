@@ -151,6 +151,7 @@ final class MobileTranscriptListeningTests: XCTestCase {
         try await page.wait("the first word") { page.spoken(1) == "Хорошо" }
         try page.views[1].touch(page.place(of: "завтра", in: 1))
         try await page.wait("the end") { page.playback.progress.elapsed > 0 && !page.playback.progress.isPlaying && !page.playback.isLoading }
+        try await page.wait("a page where nothing plays") { page.playback.hasEnded }
         try await page.wait("the mark to go") { page.views[1].spoken == nil }
         XCTAssertTrue(page.views[1].accessibilityActivate())
         XCTAssertEqual(opened, 1)
@@ -196,9 +197,13 @@ final class MobileTranscriptListeningTests: XCTestCase {
         playback.skip(by: 5)
         XCTAssertEqual(playback.progress.elapsed, 7.3, accuracy: 0.001)
         XCTAssertEqual(playback.activeSegmentID, second)
+        XCTAssertFalse(playback.hasEnded)
         playback.skip(by: 5)
         XCTAssertEqual(playback.progress.elapsed, playback.progress.duration)
+        try await page.wait("the end") { playback.hasEnded }
+        XCTAssertNotNil(playback.activeSegmentID, "The player stays for whoever wants to hear a part again")
         playback.togglePause()
+        XCTAssertFalse(playback.hasEnded)
         try await page.wait("the beginning again") { playback.progress.elapsed > 0.1 && playback.progress.elapsed < 4 }
         XCTAssertEqual(playback.activeSegmentID, first)
         XCTAssertTrue(playback.progress.isPlaying)
