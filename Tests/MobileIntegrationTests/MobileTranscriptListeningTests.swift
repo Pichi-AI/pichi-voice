@@ -146,8 +146,12 @@ final class MobileTranscriptListeningTests: XCTestCase {
             page.views.allSatisfy { $0.spoken == nil && $0.spokenMark.place == nil }
         }
 
-        playback.play(session: other, trackID: first.firstSegment.sourceTrackID,
-                      places: MeetingSpokenWords.places(of: paragraphs), from: MeetingSpokenWords.start(of: first))
+        playback.play(
+            session: other,
+            trackID: first.firstSegment.sourceTrackID,
+            places: MeetingSpokenWords.places(of: paragraphs),
+            from: MeetingSpokenWords.start(of: first)
+        )
         try await page.wait("the next recording to advance") {
             playback.player?.timeControlStatus == .playing && playback.progress.elapsed > 0.2
         }
