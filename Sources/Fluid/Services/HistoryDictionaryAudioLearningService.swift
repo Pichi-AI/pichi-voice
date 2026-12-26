@@ -58,10 +58,12 @@ final class HistoryDictionaryAudioLearningService {
         let approvalID = confirmation?.correctionID
         let alignment = Self.alignmentSelection(history: history, selection: selection, candidate: candidate, plan: plan)
         let identity = "\(selection.entryID.uuidString):\(audio.fileName):\(selection.range.location):\(selection.range.length):\(dictionaryEntry.id.uuidString):\(selection.sourceText)"
-        let evidenceID = Self.stableID(identity)
+        let selectedModel = SettingsStore.shared.selectedSpeechModel
+        let evidenceID = Self.stableID("history-request:\(selectedModel.rawValue):\(identity)")
         let generation = DictionaryMatcherExperiment.generation
         let isValid: @MainActor () -> Bool = {
             guard PrivateProfileStorage.isReadable(selection.profile), PrivateProfileStorage.acceptsNewWork,
+                  SettingsStore.shared.selectedSpeechModel == selectedModel,
                   DictionaryMatcherExperiment.sharedFeaturesEnabled, generation == DictionaryMatcherExperiment.generation,
                   Self.entryStillEligible(dictionaryEntry, entries: SettingsStore.shared.customDictionaryEntries, allowMissing: wasNew),
                   FileManager.default.fileExists(atPath: url.path),
@@ -149,6 +151,12 @@ final class HistoryDictionaryAudioLearningService {
     static func entryStillEligible(_ entry: SettingsStore.CustomDictionaryEntry, entries: [SettingsStore.CustomDictionaryEntry], allowMissing: Bool) -> Bool {
         let matches = entries.filter { $0.replacement.caseInsensitiveCompare(entry.replacement) == .orderedSame || $0.id == entry.id }
         return matches.isEmpty ? allowMissing : matches.count == 1 && matches[0] == entry
+    }
+
+    /// A selected fragment has one queue identity. Each admitted recognizer owns a
+    /// different audio file and undo receipt for it, even after an artifact update.
+    nonisolated static func sampleID(for approval: UUID, modelKey: String) -> UUID {
+        self.stableID("history-sample:\(approval.uuidString):\(modelKey)")
     }
 
     nonisolated private static func stableID(_ text: String) -> UUID {
