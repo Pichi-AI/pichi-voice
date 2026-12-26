@@ -191,7 +191,18 @@ actor TestGate {
         let vocabulary = ParakeetVocabularyStore(profile: PrivateProfileStorage.current)
         try vocabulary.saveRawJSON("{\"terms\":[{\"text\":\"A private boost\",\"weight\":9}]}")
         let provider = FluidAudioProvider(), lease = UUID()
+        provider.didLoadAutomaticPronunciationProfiles = true
+        provider.hasEligibleExplicitPronunciationProfiles = true
+        provider.automaticPronunciationProfiles = [PronunciationDictionaryProfile()]
+        provider.latestStreamingPreviewText = "previous file"
+        provider.incrementalAcceptedSampleCount = 1024
+        let prior = provider.recordingGeneration
         try provider.beginAdmittedTranscription(leaseID: lease)
+        let admittedGeneration = provider.recordingGeneration
+        check(admittedGeneration != prior && provider.latestStreamingPreviewText.isEmpty
+              && provider.incrementalAcceptedSampleCount == 0, "a new lease clears stale preview progress")
+        check(!provider.didLoadAutomaticPronunciationProfiles && !provider.hasEligibleExplicitPronunciationProfiles
+              && provider.automaticPronunciationProfiles.isEmpty, "a new lease reads fresh pronunciation evidence")
         let captured = provider.dictationCaptureOptions!
         check(captured.model == .parakeetTDT, "admit model A")
         check(captured.descriptor?.modelID == "A", "admit artifact descriptor A")
@@ -200,6 +211,7 @@ actor TestGate {
         try provider.beginAdmittedTranscription(leaseID: lease)
         do { try provider.beginAdmittedTranscription(leaseID: UUID()); preconditionFailure("overlap must reject") } catch { checks += 1 }
 
+        check(provider.recordingGeneration == admittedGeneration, "same or rejected lease leaves the current recording intact")
         SettingsStore.shared.selectedSpeechModel = .other
         SettingsStore.shared.customDictionaryEntries = []
         SettingsStore.shared.experimentalParakeetUnifiedFinalEnabled = false

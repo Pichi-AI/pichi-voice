@@ -35,10 +35,10 @@ def main():
         sources[path] = (subprocess.check_output(["git", "show", f"{args.baseline_ref}:{path}"], cwd=ROOT, text=True)
                          if args.baseline_ref else (ROOT / path).read_text())
     classes = [declaration(sources[paths[index]], "final class " + name)
-               for index, name in [(0, "MeetingRecordingPillController:"), (1, "MeetingFloatingCaptionsController:"),
+               for index, name in [(0, "MeetingRecordingPillController:"), (1, "MeetingFloatingCaptionsController {"),
                                    (2, "MeetingDetectionPromptController:"), (2, "MeetingStillRecordingNudgeController:"),
                                    (3, "DeliveryFailureOverlayController {")]]
-    entries = ["private func show(coordinator:", "func show(from sourceFrame:", "func present(_ request:",
+    entries = ["private func show(coordinator:", "func show(", "func present(_ request:",
                "func present(sessionID:", "func show(kind:"]
     checks = 0
 
@@ -68,9 +68,14 @@ struct DebugLogger { static let shared = Self(); func log(_ value: String, sourc
         require("publisher(for: PrivateProfileService.willConceal)" in init and "MainActor.assumeIsolated" in init,
                 f"{index}: observer executes synchronously on the common lifecycle actor")
         require("Task {" not in init and ".receive(on:" not in init, f"{index}: no deferred concealment")
-        require("self.panel?.contentView = nil" in conceal and "self.panel = nil" in conceal,
+        # The new caption panel delegates teardown to deactivate(), including cancellation of a morph.
+        teardown = conceal
+        if index == 1:
+            require("self.deactivate()" in conceal, "captions deactivate synchronously on conceal")
+            teardown += declaration(source, "func deactivate()") + declaration(source, "func hide()")
+        require("self.panel?.contentView = nil" in conceal and "self.panel = nil" in teardown,
                 f"{index}: release old private view tree")
-        require(all(token not in conceal for token in ["stopAndTranscribe", "stopRecording", "asr.", "startTask?.cancel"]),
+        require(all(token not in teardown for token in ["stopAndTranscribe", "stopRecording", "asr.", "startTask?.cancel"]),
                 f"{index}: conceal leaves admitted capture and start ownership intact")
         body = declaration(source, entry)
         require("guard PrivateProfileStorage.acceptsNewWork" in body, f"{index}: concrete entry point admission")
@@ -120,6 +125,14 @@ enum PromptOutcome { case setup, started, cancelled }
 func reportClosed(_ episodeID: UUID?, _ outcome: PromptOutcome) {}
 func reportStartFailed(_ episodeID: UUID) {}
 """)
+        if index == 1:
+            output.append(declaration(source, "private enum Phase").replace("private ", "", 1))
+            output.append("""var phase = Phase.settled
+var screenParametersObserver: NSObjectProtocol?
+var morphGeneration = 0
+func rememberSizeIfChanged() {}
+""")
+            output.append(declaration(source, "func deactivate()"))
         if index in [1, 3]:
             output.append(declaration(source, "func hide()"))
         if index == 0:
@@ -137,8 +150,12 @@ func reportStartFailed(_ episodeID: UUID) {}
         body = declaration(prompt, marker)
         require("let profile = self.presentationProfile" in body and "PrivateProfileStorage.isReadable(profile)" in body,
                 marker + ": asynchronous result is bound to the original profile generation")
-    for index, marker in [(0, "func activate(coordinator:"), (1, "private func subscribeIfNeeded(coordinator:")]:
-        require("coordinator.state" in declaration(classes[index], marker), "queued coordinator event reads current state")
+    require("coordinator.state" in declaration(classes[0], "func activate(coordinator:"),
+            "queued pill coordinator event reads current state")
+    require("MeetingOverlayVisibility.isVisible(for: coordinator.state)" in declaration(classes[1], entries[1]),
+            "caption opening checks current recording state")
+    require("generation == self.morphGeneration" in declaration(classes[1], "private func setFrame("),
+            "a stale animation completion cannot reopen concealed captions")
     require("self.hostingView = nil" in declaration(classes[4], "private func concealPrivatePresentation()"),
             "delivery card releases transcript-hosting view")
     copy = declaration(sources[paths[3]], "private func copy()")
