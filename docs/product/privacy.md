@@ -22,6 +22,20 @@ Cloud speech or text providers process content you send to them under their poli
 
 Optional location or other protected capabilities have their own product settings and OS permissions. Grant only the capabilities you want to use.
 
+### Saving and sharing a meeting
+
+Choosing a window for local video does not upload it. When you explicitly save a meeting to Pichi,
+the app sends your selected materials, identifiers for your account, workspace, meeting and request,
+and the metadata required for playback. You can preview the materials before confirming. A protected
+transcript can still include a title and participant names. Text cleanup does not obscure the picture
+or change the voices. Check for sensitive material in the window and in the audio.
+
+Pichi stores the video with mixed audio and prepares a separate audio track for sound-only access.
+This action is independent of automatic text delivery and does not request paid analysis.
+Sharing is a second choice. A signed-in recipient must still have access to the workspace and an
+active grant. Revocation prevents further requests. It cannot recall content a recipient already
+received. Removing a local file does not remove a saved server copy.
+
 ## Usage analytics on Mac
 
 A Mac distribution configured for Pichi analytics sends an event to PostHog at the first launch of a version that supports installation analytics, including the first launch after an update from an older version. It sends a random installation ID, app version and whether the app is in guest mode. The installation ID stays the same when you sign in or out. A confirmed change between guest and signed-in mode sends the updated flag with the same ID.
