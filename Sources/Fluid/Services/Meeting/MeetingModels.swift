@@ -1229,7 +1229,7 @@ nonisolated struct MeetingTranscriptSegment: Codable, Identifiable, Equatable {
     var originalText: String? = nil
     /// The recognized wording of a turn where only words were corrected, by the dictionary or by the
     /// user. Unlike an edited turn it keeps its speaker evidence, so reading stays as it was. Empty when
-    /// cleanup removed the wording of a row that a correction had left without words.
+    /// cleanup removed the wording but a correction still needs to be distinguished from recognition.
     /// Optional so existing archives decode.
     var heardText: String? = nil
     /// Durable manual provenance: privacy intentionally removes originalText, while automatic
@@ -1287,17 +1287,47 @@ nonisolated struct MeetingTranscriptSegment: Codable, Identifiable, Equatable {
         self.isLikelyEcho == true
     }
 
+    /// A word correction may be applied to a manually rewritten paragraph. Its previous wording is then literal too.
+    var readableHeardText: ReadableText? {
+        self.heardText.map {
+            self.isUserTextEdited == true || self.originalText != nil ? ReadableText(wrappedValue: $0) : ReadableText(saved: $0)
+        }
+    }
+
     /// Corrects words of the row and keeps the recognized wording for as long as it differs.
     mutating func correctWords(_ text: String) {
         guard text != self.text else { return }
-        let heard = self.heardText ?? self.$text.saved, isHeard = ReadableText.read(heard) == text && !heard.isEmpty
-        self.$text = isHeard ? ReadableText(saved: heard) : ReadableText(wrappedValue: text)
-        self.heardText = isHeard ? nil : heard
+        let heard = self.readableHeardText ?? self.$text
+        let isHeard = heard.wrappedValue == text && !heard.saved.isEmpty
+        self.$text = isHeard ? heard : ReadableText(wrappedValue: text)
+        self.heardText = isHeard ? nil : heard.saved
     }
 
-    /// Cleanup keeps no recognized wording, only the fact that a row without a letter, such as "%", held words.
+    /// Keep only the fact of a correction when a word became a sign or contains a literal recognition mark.
     mutating func forgetHeardText() {
-        self.heardText = self.heardText != nil && !Self.textContainsLexicalContent(self.text) ? "" : nil
+        guard self.heardText != nil else { return }
+        self.heardText = !Self.textContainsLexicalContent(self.text) || self.text.contains(UnknownLetters.mark) ? "" : nil
+    }
+}
+
+private nonisolated extension MeetingTranscriptSegment {
+    /// Use the synthesized keys so adding a segment field never requires a second list here.
+    static func hasCorrection<Key>(in fields: KeyedDecodingContainer<Key>) throws -> Bool {
+        let row = fields as? KeyedDecodingContainer<CodingKeys>
+        return try row?.decodeIfPresent(Bool.self, forKey: .isUserTextEdited) == true
+            || row?.decodeIfPresent(String.self, forKey: .originalText) != nil
+            || row?.decodeIfPresent(String.self, forKey: .heardText) != nil
+    }
+}
+
+/// The segment knows whether a mark came from recognition. The single string decoded by ReadableText alone cannot tell.
+private nonisolated extension KeyedDecodingContainer {
+    func decode(_: ReadableText.Type, forKey key: Key) throws -> ReadableText {
+        let text = try self.decode(String.self, forKey: key)
+        guard text.utf8.contains(UInt8(ascii: "<")), try !MeetingTranscriptSegment.hasCorrection(in: self) else {
+            return ReadableText(wrappedValue: text)
+        }
+        return ReadableText(saved: text)
     }
 }
 

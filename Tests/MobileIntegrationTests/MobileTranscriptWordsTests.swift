@@ -43,6 +43,27 @@ final class MobileTranscriptWordsTests: XCTestCase {
         XCTAssertEqual(words.paragraphs.map(\.text), ["Вот ещё слово, да."])
     }
 
+    func testCorrectingAWordInAManualEditShowsAndRestoresTheLiteralSpelling() async throws {
+        let fixture = try await MobileWordFixture("Слово", for: self)
+        let session = fixture.session, row = try XCTUnwrap(session.transcriptSegments.first)
+        _ = try await fixture.coordinator.editTranscriptText(
+            sessionID: session.id, segmentID: row.id, text: "ещ<unk>", expectedRevision: row.revision
+        )
+        _ = try await fixture.coordinator.correctTranscriptWords(
+            sessionID: session.id, edits: [.init(segmentID: row.id, expectedText: "ещ<unk>", text: "ещё")]
+        )
+        let page = try await fixture.openAgain()
+        let paragraph = try XCTUnwrap(page.paragraphs.first)
+        XCTAssertEqual(paragraph.text, "ещё")
+        XCTAssertEqual(TranscriptWords(paragraph).changes.map(\.heard), ["ещ<unk>"])
+        _ = try await fixture.coordinator.undoTranscriptCorrection(sessionID: session.id)
+        let restored = try await fixture.openAgain()
+        XCTAssertEqual(restored.paragraphs.map(\.text), ["ещ<unk>"])
+        _ = try await fixture.coordinator.undoTranscriptCorrection(sessionID: session.id)
+        let original = try await fixture.savedTexts()
+        XCTAssertEqual(original, fixture.original)
+    }
+
     func testAnOrdinaryWordChangesWhereItWasTappedAndOffersTheOtherPlaces() async throws {
         let fixture = try await MobileWordFixture("Откройте печи сегодня.", "Печи и ещё раз печи.", for: self), words = fixture.words
         try fixture.correct("печи", in: 0, to: "Pichi")

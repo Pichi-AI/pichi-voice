@@ -140,8 +140,6 @@ nonisolated struct ReadableText: Codable, Equatable, Hashable, Sendable {
 
     var saved: String { self.original ?? self.text }
 
-    static func read(_ saved: String) -> String { Self(saved: saved).text }
-
     /// What reads the same is the same text.
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.text == rhs.text }
     func hash(into hasher: inout Hasher) { hasher.combine(self.text) }
