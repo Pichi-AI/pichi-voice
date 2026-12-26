@@ -67,7 +67,7 @@ final class HistoryDictionaryAudioLearningService {
                   SettingsStore.shared.selectedSpeechModel == selectedModel,
                   AppServices.shared.asr.fileTranscriptionProvider.pronunciationProfileModelKey == modelKey,
                   DictionaryMatcherExperiment.sharedFeaturesEnabled, generation == DictionaryMatcherExperiment.generation,
-                  Self.entryStillEligible(dictionaryEntry, entries: SettingsStore.shared.customDictionaryEntries, allowMissing: wasNew),
+                  DictionaryAudioLearningService.entryStillEligible(dictionaryEntry, entries: SettingsStore.shared.customDictionaryEntries, allowMissing: wasNew),
                   FileManager.default.fileExists(atPath: url.path),
                   let current = TranscriptionHistoryStore.shared.entries.first(where: { $0.id == selection.entryID }) else { return false }
             let approvalStillPresent: Bool
@@ -87,8 +87,8 @@ final class HistoryDictionaryAudioLearningService {
         if wasNew {
             publishTarget = {
                 guard isValid() else { return .rejected }
-                if SettingsStore.shared.customDictionaryEntries.contains(dictionaryEntry) { return .unchanged }
-                guard Self.entryStillEligible(dictionaryEntry, entries: SettingsStore.shared.customDictionaryEntries, allowMissing: true) else { return .rejected }
+                if SettingsStore.shared.customDictionaryEntries.contains(where: { $0.id == dictionaryEntry.id }) { return .unchanged }
+                guard DictionaryAudioLearningService.entryStillEligible(dictionaryEntry, entries: SettingsStore.shared.customDictionaryEntries, allowMissing: true) else { return .rejected }
                 SettingsStore.shared.customDictionaryEntries.append(dictionaryEntry)
                 return .created
             }
@@ -148,11 +148,6 @@ final class HistoryDictionaryAudioLearningService {
                   history.sourceFragments.contains(where: { $0.range == selection.range && $0.isValid(in: history.sourceTranscriptText) }) else { return nil }
         }
         return DictionaryAudioLearningService.correctionTarget(label: corrected, entries: entries)
-    }
-
-    static func entryStillEligible(_ entry: SettingsStore.CustomDictionaryEntry, entries: [SettingsStore.CustomDictionaryEntry], allowMissing: Bool) -> Bool {
-        let matches = entries.filter { $0.replacement.caseInsensitiveCompare(entry.replacement) == .orderedSame || $0.id == entry.id }
-        return matches.isEmpty ? allowMissing : matches.count == 1 && matches[0] == entry
     }
 
     /// Deleting an old sample must not cancel a replay after an artifact

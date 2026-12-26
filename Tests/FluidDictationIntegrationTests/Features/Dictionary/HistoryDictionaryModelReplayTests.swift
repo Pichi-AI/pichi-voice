@@ -69,29 +69,59 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
     }
 
     func testLearningKeepsBothRecordingsWhenTheNextCorrectionAddsAVariant() async throws {
+        try await self.queueTwoCorrections(undoFirst: false)
+    }
+
+    func testUndoOfOlderSpellingKeepsTheNewerRecording() async throws {
+        try await self.queueTwoCorrections(undoFirst: true)
+    }
+
+    func testManualEditsStillRetirePendingEvidence() {
+        var expanded = self.entry
+        expanded.triggers.append("second")
+        let eligible = DictionaryAudioLearningService.entryStillEligible
+        XCTAssertTrue(eligible(self.entry, [expanded], false))
+        XCTAssertFalse(eligible(expanded, [self.entry], false))
+        XCTAssertFalse(eligible(self.entry, [expanded, self.entry], false))
+        XCTAssertFalse(eligible(self.entry, [], false))
+        expanded.caseSensitive.toggle()
+        XCTAssertFalse(eligible(self.entry, [expanded], false))
+        expanded.caseSensitive.toggle()
+        expanded.replacement = "Another"
+        XCTAssertFalse(eligible(self.entry, [expanded], false))
+    }
+
+    private func queueTwoCorrections(undoFirst: Bool) async throws {
         let previous = SettingsStore.shared.automaticDictionaryLearningEnabled
         SettingsStore.shared.automaticDictionaryLearningEnabled = true
         defer { SettingsStore.shared.automaticDictionaryLearningEnabled = previous }
         await self.worker.pauseForForegroundAdmission()
         let completed = expectation(description: "Second correction finished")
         let first = UUID(), second = UUID()
+        var firstReceipt: Receipt?
         for (id, spelling) in [(first, "пиччи"), (second, "пи чи")] {
             let candidate = AutomaticDictionaryCorrectionCandidate(heardText: spelling, correctedText: "Pichi")
             let saved = try XCTUnwrap(self.worker.saveCorrectionWithoutAudio(
                 candidate: candidate, evidenceID: id, learnSpelling: true, isValid: { true }
             ))
             XCTAssertEqual(saved.addedTrigger, spelling)
+            if id == first { firstReceipt = saved }
             let evidence = self.evidence("test-model", recordingID: id, spelling: spelling)
             XCTAssertTrue(self.worker.enqueue(entry: saved.entry, evidenceID: id, explicitHistory: false,
                 isValid: { true }, didPersist: { _ in if id == second { completed.fulfill() } },
                 prepare: { evidence }))
         }
         XCTAssertEqual(self.settings.customDictionaryEntries.last?.triggers, ["пиччи", "пи чи"])
+        if undoFirst {
+            let undone = try await self.worker.undoSavedCorrection(XCTUnwrap(firstReceipt))
+            XCTAssertTrue(undone)
+            XCTAssertEqual(self.settings.customDictionaryEntries.last?.triggers, ["пи чи"])
+        }
         self.worker.resumeAfterForegroundAdmission()
         await fulfillment(of: [completed], timeout: 3)
         let profiles = await self.store.allProfiles()
         XCTAssertEqual(profiles.count, 1)
-        XCTAssertEqual(Set(profiles.flatMap(\.enrollments).compactMap(\.sourceRecordingID)), [first, second])
+        XCTAssertEqual(Set(profiles.flatMap(\.enrollments).compactMap(\.sourceRecordingID)), undoFirst ? [second] : [first, second])
     }
 
     func testOneHistoryApprovalCanTrainTwoModelsWithoutTransferringUndo() async throws {

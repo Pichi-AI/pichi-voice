@@ -244,6 +244,24 @@ final class GigaAMDictionaryCacheIdentityXCTests: XCTestCase {
             endOfUtteranceProbability: nil, processingDuration: 0)
     }
 
+    func testRecordedSuffixCannotEraseAnAdjacentWordInsideOneToken() async throws {
+        let reference = try self.features([0, 1, 2, 3, 4, 5])
+        let model = "synthetic-checkpoint"
+        let term = GigaAMEncoderDictionary.Term(entryID: UUID(), label: "NovaTek", modelKey: model,
+            references: [reference, reference, reference], observedVariants: ["новатик"])
+        let prepared = try GigaAMEncoderDictionary.prepare(terms: [term], modelKey: model)
+        let input = self.transcript("Нуженноватик.", [("Нуженноватик.", 0, 0.24)])
+        let result = try await GigaAMEncoderDictionary.correct(
+            transcript: input, features: reference, modelKey: model, words: prepared.words, entries: [])
+        XCTAssertEqual(result.text, input.text)
+        XCTAssertTrue(result.accepted.isEmpty)
+        XCTAssertTrue(result.diagnostics.contains { $0.reason == .sourceTruncation })
+        let drops = GigaAMDictionaryLexicalEvidence.wouldDiscardPrefix
+        XCTAssertFalse(drops("Нуженноватик.", "NovaTek", ["новатик", "нуженноватик"]))
+        XCTAssertFalse(drops("OrbiTex", "OrbiTex", ["itex"]))
+        XCTAssertFalse(drops("Новатик", "NovaTek", ["тик"]))
+    }
+
     func testConfidentMisspellingStillNeedsExactTextAndMatchingAudio() async throws {
         let reference = try self.features([0, 1, 2, 3, 4, 5])
         let unrelated = try self.features([7, 8, 9, 10, 11, 12])

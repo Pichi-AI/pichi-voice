@@ -387,7 +387,8 @@ nonisolated enum GigaAMEncoderDictionary {
                     frameRange: cutRange, distance: match.distance, acceptanceDistance: effectiveLimit,
                     spellingSupport: lexical.phoneticSimilarity, canonicalSupport: lexical.canonicalSimilarity,
                     additionalComponentSupport: GigaAMDictionaryLexicalEvidence.supportsCanonicalComponents(heard: heard, canonical: term.label),
-                    sourceTruncation: GigaAMDictionaryLexicalEvidence.dropsSourceComponents(heard: heard, canonical: term.label)))
+                    sourceTruncation: GigaAMDictionaryLexicalEvidence.dropsSourceComponents(heard: heard, canonical: term.label) ||
+                        GigaAMDictionaryLexicalEvidence.wouldDiscardPrefix(heard: heard, canonical: term.label, variants: term.observedVariants)))
             }
         }
         let arbitration = self.arbitrate(candidates)

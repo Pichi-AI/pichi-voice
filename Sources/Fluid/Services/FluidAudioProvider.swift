@@ -1873,14 +1873,16 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                 )
             }
         }
-        output += try self.correctionMatches(matches, profiles: profiles, words: words, wordIndex: wordIndex)
+        output += try self.correctionMatches(matches, profiles: profiles, words: words, wordIndex: wordIndex,
+            entries: self.effectiveCustomDictionaryEntries + BuiltInDictionary.entries)
         return self.sharedFeaturesEnabled && self.pronunciationGeneration == pronunciationGeneration ? output : []
     }
 
     func correctionMatches(
         _ matches: [PronunciationWindowMatch], profiles: [PronunciationDictionaryProfile],
-        words: [TimedTranscriptWord], wordIndex: WordAudioOverlapIndex
+        words: [TimedTranscriptWord], wordIndex: WordAudioOverlapIndex, entries: [SettingsStore.CustomDictionaryEntry]
     ) throws -> [PronunciationWindowMatch] {
+        lazy var claimed = DictionaryAudioSpan.textClaimed(words: words.map(\.text), entries: entries)
         var output: [PronunciationWindowMatch] = []
         var used: [Int: [Range<Int>]] = [:]
         for match in matches.sorted(by: { $0.score > $1.score }) {
@@ -1902,6 +1904,15 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             guard !indices.isEmpty else { continue }
             let heard = indices.map { words[$0].text }.joined(separator: " ")
             guard DictionaryPronunciationDecision.accepts(score: match.score, heardText: heard, profile: profile) else { continue }
+            // A high score for an existing text rule cannot reserve an audio slot.
+            let covered = wordIndex.substantiallyOverlappingWordIndices(
+                startTime: Double(range.lowerBound) * 0.08, endTime: Double(range.upperBound) * 0.08
+            )
+            guard !covered.isEmpty, covered.allSatisfy({ !claimed.contains($0) }) else { continue }
+            if covered != indices {
+                let finalText = covered.map { words[$0].text }.joined(separator: " ")
+                guard DictionaryPronunciationDecision.accepts(score: match.score, heardText: finalText, profile: profile) else { continue }
+            }
             // Only accepted occurrences count. An unknown variant can score above
             // a known one while still falling short of its stricter threshold.
             used[match.prototypeIndex, default: []].append(range)

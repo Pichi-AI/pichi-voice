@@ -4494,11 +4494,14 @@ extension DictationE2ETests {
         }
         let provider = FluidAudioProvider(configureWordBoosting: false)
         let index = WordAudioOverlapIndex(words: words)
-        let accepted = try provider.correctionMatches(matches, profiles: [profile], words: words, wordIndex: index)
+        let accepted = try provider.correctionMatches(matches, profiles: [profile], words: words, wordIndex: index, entries: [])
         XCTAssertEqual(accepted.map(\.frameRange), [18..<23])
         profile.matchThreshold = 0.65
-        let capped = try provider.correctionMatches(matches, profiles: [profile], words: words, wordIndex: index)
+        let capped = try provider.correctionMatches(matches, profiles: [profile], words: words, wordIndex: index, entries: [])
         XCTAssertEqual(capped.map(\.frameRange), [0..<5, 6..<11, 12..<17])
+        let free = try provider.correctionMatches(matches, profiles: [profile], words: words, wordIndex: index,
+            entries: [.init(triggers: ["one two", "three"], replacement: "Number")])
+        XCTAssertEqual(free.map(\.frameRange), [18..<23])
     }
 
     func testDictionaryLearningCombinedDecisionAndConflictingLabels() {
@@ -4684,9 +4687,9 @@ extension DictationE2ETests {
         XCTAssertEqual(created, HistoryDictionaryAudioLearningService.targetEntry(candidate: candidate, selection: selection, history: history, entries: []))
         let existing = SettingsStore.CustomDictionaryEntry(triggers: ["another"], replacement: "Fluid Voice")
         XCTAssertEqual(HistoryDictionaryAudioLearningService.targetEntry(candidate: candidate, selection: selection, history: history, entries: [existing]), existing)
-        XCTAssertTrue(HistoryDictionaryAudioLearningService.entryStillEligible(created, entries: [], allowMissing: true))
-        XCTAssertTrue(HistoryDictionaryAudioLearningService.entryStillEligible(created, entries: [created], allowMissing: true))
-        XCTAssertFalse(HistoryDictionaryAudioLearningService.entryStillEligible(created, entries: [existing], allowMissing: true))
+        XCTAssertTrue(DictionaryAudioLearningService.entryStillEligible(created, entries: [], allowMissing: true))
+        XCTAssertTrue(DictionaryAudioLearningService.entryStillEligible(created, entries: [created], allowMissing: true))
+        XCTAssertFalse(DictionaryAudioLearningService.entryStillEligible(created, entries: [existing], allowMissing: true))
         XCTAssertNil(HistoryDictionaryAudioLearningService.targetEntry(candidate: candidate, selection: selection, history: history, entries: [existing, created]))
     }
 
