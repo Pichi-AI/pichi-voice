@@ -1688,7 +1688,8 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
         XCTAssertEqual(storedFrames, Int64(count * 4_800), "The finalized CAF packet counts must include every admitted frame")
         let samples = try self.readSamples(track, in: fixture.directory)
         XCTAssertEqual(samples.count, count * 4_800, "The real writer must receive every sample, not compress scattered islands")
-        XCTAssertTrue(samples.allSatisfy { abs($0 - 0.25) < 0.05 })
+        // Only the first and the last samples slope from and to the silence around the recording. Its joints are even.
+        XCTAssertEqual(samples.indices.dropFirst(4).dropLast(4).filter { abs(samples[$0] - 0.25) >= 0.05 }, [])
         XCTAssertEqual(gate.statistics.rejectedBuffers, 0)
         XCTAssertEqual(gate.statistics.retainedBuffers, 0)
     }
