@@ -54,6 +54,10 @@ final class PichiMainWindowPanelTests: XCTestCase {
     /// Every page lies on the window's one card and has the card's color. The window color, which the sidebar shares,
     /// would make the card around a page disappear.
     func testPagesHaveTheColorOfTheirCard() async throws {
+        // Compare the card itself. A randomly placed seasonal particle can cover the sampled pixel.
+        let seasonal = SettingsStore.shared.seasonalThemeEnabled
+        defer { SettingsStore.shared.seasonalThemeEnabled = seasonal }
+        SettingsStore.shared.seasonalThemeEnabled = false
         let asr = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
         let files = FileTranscriptionService(asrService: asr)
         let commands = CommandModeService()
