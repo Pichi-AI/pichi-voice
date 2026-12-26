@@ -118,6 +118,34 @@ import XCTest
         XCTAssertEqual(fixture.calls.last, "delete")
     }
 
+    func testOwnerTextGrantAndCopyRequireCurrentSourceAndActiveAccess() async throws {
+        let fixture = Fixture()
+        fixture.alreadySaved = true
+        let flow = fixture.flow()
+        flow.open()
+        await flow.join()
+        flow.manage()
+        await flow.join()
+        flow.recipient = 42
+        flow.selection = Content(transcript: true)
+        flow.reviewGrant()
+        flow.share()
+        await flow.join()
+        let link = try XCTUnwrap(flow.links.first)
+        XCTAssertEqual(link.content, Content(transcript: true))
+        XCTAssertTrue(fixture.bodies.isEmpty)
+        fixture.recipientProjection = true
+        flow.copy(link) { _ in XCTFail("Recipient projection accepted for the owner") }
+        await flow.join()
+        XCTAssertNil(flow.copiedID)
+        fixture.recipientProjection = false
+        fixture.expiry = Date().addingTimeInterval(-5)
+        flow.copy(link) { _ in XCTFail("Expired link copied") }
+        await flow.join()
+        XCTAssertEqual(flow.problem, .invalid)
+        XCTAssertNil(flow.copiedID)
+    }
+
     func testTextAloneStaysInMemoryAndDeletionBlocksAnUpload() async throws {
         let fixture = Fixture()
         let flow = fixture.flow()
@@ -262,7 +290,6 @@ import XCTest
             let channel = try XCTUnwrap(buffer.floatChannelData?[0])
             for i in 0..<48_000 { channel[i] = Float(sin(Double(i) * 0.08)) * 0.1 }
             try file.write(from: buffer)
-            file.close()
         }
         let encoded = files.directory.appendingPathComponent("encoded.m4a")
         let exporter = try XCTUnwrap(AVAssetExportSession(asset: AVURLAsset(url: sound), presetName: AVAssetExportPresetAppleM4A))
@@ -359,6 +386,7 @@ import XCTest
         var waiter: CheckedContinuation<Void, Never>?
         var gate: CheckedContinuation<Void, Never>?
         var expiry = Date()
+        var transcriptGrant = false, recipientProjection = false
         func waitForRequest() async {
             if gate == nil { await withCheckedContinuation { waiter = $0 } }
         }
@@ -403,7 +431,8 @@ import XCTest
                 return response(record, 201)
             case .list(.grant): calls.append("grants"); return response("[]")
             case .recipients: return response(#"[{"id":41,"email":"self@example.invalid"},{"id":42,"email":"member@example.invalid"}]"#)
-            case let .grant(id, recording, recipient, expiry, _, _, _):
+            case let .grant(id, recording, recipient, expiry, transcript, _, _):
+                transcriptGrant = transcript
                 XCTAssertEqual(recording, self.recording)
                 XCTAssertEqual(recipient, 42)
                 self.expiry = expiry
@@ -412,6 +441,15 @@ import XCTest
                 fallthrough
             case .read(.grant, _):
                 let suffix = invalidPath ? "?forbidden=1" : ""
+                if transcriptGrant {
+                    let owner = recipientProjection ? "" : #""sessionID":"\#(scope.sessionID.uuidString)","#
+                    let projection = recipientProjection ? #"{"title":"Synthetic"}"# : text
+                    return response("""
+                    {"id":"\(grant)","recordingId":"\(self.recording)","path":"/shared/recordings/\(grant)",\(owner)
+                     "ownerId":41,"workspaceId":9,"recipientId":42,"expiresAt":"\(self.expiry.ISO8601Format())",
+                     "hasTranscript":true,"hasVideo":false,"hasAudio":false,"media":null,"transcript":\(projection)}
+                    """)
+                }
                 return response("""
                 {"id":"\(grant)","recordingId":"\(self.recording)","path":"/shared/recordings/\(grant)\(suffix)","sessionID":"\(scope.sessionID.uuidString)",
                  "ownerId":41,"workspaceId":9,"recipientId":42,"expiresAt":"\(self.expiry.ISO8601Format())",
