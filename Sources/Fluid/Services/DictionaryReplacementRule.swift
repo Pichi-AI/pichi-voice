@@ -53,9 +53,54 @@ nonisolated struct DictionaryReplacementRule {
             }
         }
 
-        return patterns.sorted {
-            $0.regex.pattern.utf16.count > $1.regex.pattern.utf16.count
+        // Boundaries, escape characters and optional separators are not part of a spelling.
+        // Otherwise "C" runs before "C#", and a line break can consume part of a longer phrase.
+        return patterns.sorted { $0.trigger.count > $1.trigger.count }
+    }
+
+    /// Let another rule consume a whole result (chaining), but never a piece of a longer
+    /// spelling that was already resolved, explicitly left unchanged or rejected.
+    @MainActor
+    static func applyToDictation(
+        _ text: String,
+        rules: [Self],
+        onReplacement: ((Self, NSRange, String, String) -> Void)? = nil,
+        onInitialReplacement: (@MainActor (Self) -> Void)? = nil,
+        isRejected: @escaping (UUID, String, String) -> Bool
+    ) -> String {
+        var result = text
+        // Only interior UTF-16 offsets are forbidden cuts. Edits arrive right to left.
+        var interior = IndexSet()
+        func protect(_ range: NSRange, length: Int) {
+            if length != range.length, !interior.isEmpty {
+                interior.remove(integersIn: range.location..<NSMaxRange(range))
+                interior.shift(startingAt: NSMaxRange(range), by: length - range.length)
+            }
+            if length > 1 { interior.insert(integersIn: (range.location + 1)..<(range.location + length)) }
         }
+
+        for rule in rules {
+            let initial = onInitialReplacement != nil && rule.formattingOutputRegex != nil
+                ? result.firstIndex(where: { $0.isLetter }).map { $0.utf16Offset(in: result) } : nil
+            result = DictionaryReplacementProtection.replacingMatches(
+                in: result, regex: rule.regex, template: rule.template, canonical: rule.canonical,
+                onReplacement: { range, heard, replacement in
+                    protect(range, length: replacement.utf16.count)
+                    onReplacement?(rule, range, heard, replacement)
+                },
+                shouldReplace: { range, heard, replacement in
+                    guard !interior.contains(range.location), !interior.contains(NSMaxRange(range)) else { return false }
+                    let rejected = isRejected(rule.entryID, replacement, heard)
+                    if rejected || heard == replacement { protect(range, length: range.length) }
+                    guard !rejected else { return false }
+                    if let initial, NSLocationInRange(initial, range) { onInitialReplacement?(rule) }
+                    // Canonically equal strings can have different UTF-16 lengths. Do not
+                    // move subsequent ranges without a corresponding replacement event.
+                    return heard != replacement
+                }
+            )
+        }
+        return result
     }
 
     /// Restore only an initial occurrence known to have matched this rule before cleanup.
@@ -79,11 +124,31 @@ nonisolated struct DictionaryReplacementRule {
         for trigger: String,
         consumesHorizontalSeparators: Bool = false
     ) -> String {
-        let escapedTrigger = NSRegularExpression.escapedPattern(for: trigger)
+        let escapedTrigger = self.literalPattern(for: trigger)
         let prefix = self.startsWithWordCharacter(trigger) ? "\\b" : ""
         let suffix = self.endsWithWordCharacter(trigger) ? "\\b" : ""
         let separator = consumesHorizontalSeparators ? "[ \\t]*" : ""
         return separator + prefix + escapedTrigger + suffix + separator
+    }
+
+    /// ICU literals distinguish composed and decomposed letters. Match both spellings
+    /// of the same letter without stripping accents or normalizing the source ranges.
+    private static func literalPattern(for trigger: String) -> String {
+        let escape = NSRegularExpression.escapedPattern(for:)
+        guard !trigger.utf8.allSatisfy({ $0 < 128 }),
+              !trigger.precomposedStringWithCanonicalMapping.utf8.elementsEqual(trigger.decomposedStringWithCanonicalMapping.utf8)
+        else { return escape(trigger) }
+        return trigger.map { letter in
+            let literal = String(letter)
+            let composed = literal.precomposedStringWithCanonicalMapping
+            let decomposed = literal.decomposedStringWithCanonicalMapping
+            guard !composed.utf8.elementsEqual(decomposed.utf8) else { return escape(literal) }
+            var alternatives = [composed, decomposed]
+            if !alternatives.contains(where: { $0.utf8.elementsEqual(literal.utf8) }) {
+                alternatives.append(literal)
+            }
+            return "(?:" + alternatives.map(escape).joined(separator: "|") + ")"
+        }.joined()
     }
 
     private static func startsWithWordCharacter(_ text: String) -> Bool {
