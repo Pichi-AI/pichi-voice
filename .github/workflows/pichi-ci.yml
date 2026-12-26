@@ -64,7 +64,7 @@ jobs:
             --swiftlint "docker run --rm --volume $PWD:$PWD --workdir $PWD ghcr.io/realm/swiftlint:0.65.1@sha256:f47e083201e47a136cda5ae847595bfe00226c444ca226fa74fa5dc648a9b057"
 
   models:
-    # The gate has four tests that wait for a real speech model. GitHub's cache keeps the files, so a bad hour of Hugging
+    # The gate runs tests that wait for real speech models separately. GitHub's cache keeps the files, so a bad hour of Hugging
     # Face does not fail every open pull request at once. A pull request finds the entry of main. Without one it makes its
     # own for its next run, and this run downloads the models in the tests, as it does when anything here fails.
     name: Keep the speech models for the tests

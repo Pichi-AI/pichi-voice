@@ -440,7 +440,10 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         case .processing: activity = .processing
         default: activity = .inactive
         }
-        self.meetingMenuPresentation = MeetingMenuPresentation(activity: activity)
+        self.meetingMenuPresentation = MeetingMenuPresentation(
+            activity: activity,
+            isPaused: activity == .recording && self.meetingCoordinator?.isPaused == true
+        )
         if activity != .recording && activity != .stopping { self.meetingStopRequested = false }
         self.cancelPendingProcessingCompletionOperations()
         self.isProcessingActive = false

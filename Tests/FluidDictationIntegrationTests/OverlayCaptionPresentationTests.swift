@@ -618,6 +618,8 @@ final class OverlayCaptionPresentationTests: XCTestCase {
         let hostASR = AppServices.shared.asr
         // The test host does not run ContentView.onAppear, which owns this production binding.
         let menu = MenuBarManager()
+        // A previous menu may already have delivered its initial values on this shared service.
+        hostASR.initialMenuBarStateDeliveredForTests = false
         menu.configure(asrService: hostASR)
         defer { withExtendedLifetime(menu) {} }
         let deadline = ContinuousClock.now + .seconds(10)
