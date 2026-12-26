@@ -97,7 +97,7 @@ final class HistoryRecordingTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(playback.wave).powers.contains { $0 != nil })
 
         let slider = try XCTUnwrap(AccessibilityTree.elements(labelled: "Recording position", under: host.view).first, host.dump())
-        let place = host.view.convert(host.window.convertFromScreen(slider.accessibilityFrame()), from: nil)
+        let place = host.view.convert(host.window.convertFromScreen(AccessibilityTree.frame(of: slider)), from: nil)
         func point(_ part: CGFloat) -> NSPoint {
             host.view.convert(NSPoint(x: place.minX + place.width * part, y: place.midY), to: nil)
         }
