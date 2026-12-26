@@ -138,8 +138,9 @@ final class AgentPluginListModel: ObservableObject {
     /// A press while the same agent is still changing does nothing.
     private func start(_ change: Change, _ host: AgentPluginHost, _ work: @escaping @Sendable (AgentPluginInstaller) async throws -> AgentPluginInstaller.Outcome) {
         guard !self.isQuitting, self.changes[host] == nil else { return }
+        // What the row said about the press before, also when that one concerned its other part.
+        for part in host.agent.hosts where self.changes[part] == nil { self.notes[part] = nil }
         self.changes[host] = change
-        self.notes[host] = nil
         self.looks[host, default: 0] += 1
         let previous = self.lastChange
         let task = Task {
@@ -188,6 +189,10 @@ nonisolated enum AgentPluginAgent: String, CaseIterable, Identifiable, Sendable 
     var hosts: [AgentPluginHost] { self == .claude ? [.claudeCode, .claudeApp] : [.codex] }
 }
 
+nonisolated extension AgentPluginHost {
+    var agent: AgentPluginAgent { self == .codex ? .codex : .claude }
+}
+
 /// What one row knows about the parts of its agent that are on this Mac.
 nonisolated struct AgentPluginRow {
     struct Part {
@@ -198,8 +203,8 @@ nonisolated struct AgentPluginRow {
         var note: AgentPluginListModel.Note?
     }
 
-    /// The one button that can stand beside the switch.
-    enum Offer: Equatable {
+    /// A button beside the switch.
+    enum Offer: Hashable {
         case update([AgentPluginHost])
         case checkAgain([AgentPluginHost])
         /// Only a part of the agent is connected; this connects the rest.
@@ -212,18 +217,18 @@ nonisolated struct AgentPluginRow {
     var isChecking: Bool { self.parts.contains { $0.status == nil } }
     /// On as soon as any part can read, so the switch never says less than what is open.
     var isOn: Bool { !self.installed.isEmpty }
-    var hasSwitch: Bool { !self.isChecking && !(self.installed + self.missing).isEmpty }
+    /// While a part cannot be read, nobody knows that it is off, so there is no switch to say so.
+    var hasSwitch: Bool { !self.isChecking && (self.isOn || (self.unreadable.isEmpty && !self.missing.isEmpty)) }
     var installed: [AgentPluginHost] { self.hosts { $0?.isInstalled == true } }
     var missing: [AgentPluginHost] { self.hosts { $0 == .notConnected } }
+    private var unreadable: [AgentPluginHost] { self.hosts { if case .unreadable = $0 { true } else { false } } }
 
-    var offer: Offer? {
-        // After `removeInClaude` the person has just turned the agent off and still has to remove it there.
-        if self.isChecking || self.parts.contains(where: { $0.note == .removeInClaude }) { return nil }
+    var offers: [Offer] {
+        if self.isChecking { return [] }
         let outdated = self.hosts { $0 == .needsUpdate }
-        if !outdated.isEmpty { return .update(outdated) }
-        let unreadable = self.hosts { if case .unreadable = $0 { true } else { false } }
-        if !unreadable.isEmpty { return .checkAgain(unreadable) }
-        return self.isOn && !self.missing.isEmpty ? .connectRest(self.missing) : nil
+        if !outdated.isEmpty { return [.update(outdated)] }
+        let canConnectRest = !self.missing.isEmpty && (self.isOn || !self.unreadable.isEmpty)
+        return (self.unreadable.isEmpty ? [] : [.checkAgain(self.unreadable)]) + (canConnectRest ? [.connectRest(self.missing)] : [])
     }
 
     private func hosts(_ condition: (AgentPluginStatus?) -> Bool) -> [AgentPluginHost] {

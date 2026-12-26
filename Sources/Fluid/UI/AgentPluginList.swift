@@ -67,11 +67,12 @@ struct AgentPluginList: View {
                 Button("Cancel") { changing.forEach { self.model.cancel($0.host) } }.fluidAction()
             }
         } else {
-            switch row.offer {
-            case let .update(hosts): Button("Update") { hosts.forEach(self.model.connect) }.fluidAction()
-            case let .checkAgain(hosts): Button("Check again") { Task { await self.model.refresh(hosts) } }.fluidAction()
-            case let .connectRest(hosts): Button("Connect") { hosts.forEach(self.model.connect) }.fluidAction()
-            case nil: EmptyView()
+            ForEach(row.offers, id: \.self) { offer in
+                switch offer {
+                case let .update(hosts): Button("Update") { hosts.forEach(self.model.connect) }.fluidAction()
+                case let .checkAgain(hosts): Button("Check again") { Task { await self.model.refresh(hosts) } }.fluidAction()
+                case let .connectRest(hosts): Button("Connect") { hosts.forEach(self.model.connect) }.fluidAction()
+                }
             }
             if row.hasSwitch {
                 Toggle(Self.title(row.agent), isOn: Binding(get: { row.isOn }, set: { self.model.turn(row.agent, on: $0) }))
@@ -136,7 +137,7 @@ struct AgentPluginList: View {
             return (AppBrand.text("Claude removes extensions only by hand: open Settings > Extensions in Claude and remove FluidVoice."), .neutral)
         }
         if row.isChecking { return (AppLocalization.text("Checking…"), .neutral) }
-        // In the order of `AgentPluginRow.offer`, so the line explains the button beside it.
+        // In the order of `AgentPluginRow.offers`, so the line explains the button beside it.
         let statuses = row.parts.compactMap(\.status)
         if statuses.contains(.needsUpdate) {
             return (AppBrand.text("The plugin is from another version or an old location of FluidVoice."), .attention)
@@ -145,11 +146,11 @@ struct AgentPluginList: View {
         for case let .foreign(place) in statuses { return (AgentPluginError.foreign(place).localizedDescription, .attention) }
         guard row.isOn else { return (self.place(row.parts.map(\.host)), .neutral) }
         if case let .silent(reason) = answer { return (AppLocalization.format("Connected, but there is no answer: %@", reason), .attention) }
+        if row.missing == [.claudeCode] { return (AppLocalization.text("Connected in chats. Claude Code is not connected yet."), .neutral) }
+        if row.missing == [.claudeApp] { return (AppLocalization.text("Connected in Claude Code. Chats in the Claude app are not connected yet."), .neutral) }
         for case let .keptEditedSkill(path) in notes {
             return (AppLocalization.format("Connected. The older skill was edited by hand, so it stays: %@", path), .neutral)
         }
-        if row.missing == [.claudeCode] { return (AppLocalization.text("Connected in chats. Claude Code is not connected yet."), .neutral) }
-        if row.missing == [.claudeApp] { return (AppLocalization.text("Connected in Claude Code. Chats in the Claude app are not connected yet."), .neutral) }
         guard answer == .answers else { return (AppLocalization.text("Connected"), .neutral) }
         return notes.contains(.startNewChat)
             ? (AppLocalization.text("Connected and working. Start a new chat with the agent to use it."), .good)
