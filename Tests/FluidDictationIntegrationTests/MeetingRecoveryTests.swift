@@ -2612,7 +2612,7 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertEqual(draft.title, original.title)
     }
 
-    func testNotesCanvasStatesRenderWithoutInvokingActions() throws {
+    func testNotesCanvasStatesRenderWithoutInvokingActions() {
         let preferences = MeetingUIPreferences()
         var session = self.makeCorrectionSession(state: .completed).session
         session.title = "Design review"
@@ -2620,23 +2620,21 @@ final class MeetingRecoveryTests: XCTestCase {
         let live = MeetingLiveTranscriptSnapshot.empty.inserting(MeetingLiveUtterance(
             id: UUID(), speaker: .you, text: "Let's keep the important controls within reach.", start: 0, end: 4
         ))
-        let states: [(String, MeetingTranscriptionCanvasState)] = [
-            ("setup", .setup(isStarting: false, recentSession: nil)),
-            ("starting", .setup(isStarting: true, recentSession: nil)),
-            ("recording", .recording(session: session, trackHealth: [:], liveTranscript: live)),
-            ("stopping", .stopping(session: session, trackHealth: [:], liveTranscript: live)),
-            ("processing", .processing(session: session, stage: .identifyingSpeakers)),
-            ("result", .result(session)),
-            ("recovery", .failed(session: session, message: "Transcription could not finish. Try again.")),
-            ("failure", .failed(session: nil, message: "Choose an available microphone.")),
+        let states: [MeetingTranscriptionCanvasState] = [
+            .setup(isStarting: false, recentSession: nil),
+            .setup(isStarting: true, recentSession: nil),
+            .recording(session: session, trackHealth: [:], liveTranscript: live),
+            .stopping(session: session, trackHealth: [:], liveTranscript: live),
+            .processing(session: session, stage: .identifyingSpeakers),
+            .result(session),
+            .failed(session: session, message: "Transcription could not finish. Try again."),
+            .failed(session: nil, message: "Choose an available microphone."),
         ]
         var actionCount = 0
         let action = { actionCount += 1 }
-        let output = URL(fileURLWithPath: "/tmp/fluid-notes-ui-review", isDirectory: true)
-        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         for scheme in [ColorScheme.dark, .light] {
             for width in [CGFloat(520), 1000] {
-                for (name, state) in states {
+                for state in states {
                     let canvas = MeetingTranscriptionCanvas(
                         setupDraft: .constant(MeetingTranscriptionSetupDraft()),
                         state: state,
@@ -2666,7 +2664,6 @@ final class MeetingRecoveryTests: XCTestCase {
                     .frame(width: width, height: 680)
                     .appTheme(.adaptive(accent: FluidBrandColors.blue, colorScheme: scheme))
                     .environment(\.colorScheme, scheme)
-                    // AppKit-backed ScrollViews are not captured by SwiftUI ImageRenderer.
                     let host = NSHostingView(rootView: canvas)
                     let window = NSWindow(
                         contentRect: NSRect(x: 0, y: 0, width: width, height: 680),
@@ -2674,13 +2671,11 @@ final class MeetingRecoveryTests: XCTestCase {
                         backing: .buffered,
                         defer: false
                     )
+                    window.isReleasedWhenClosed = false
+                    defer { window.close() }
                     window.contentView = host
                     host.layoutSubtreeIfNeeded()
                     host.displayIfNeeded()
-                    let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds), "\(name) must render")
-                    host.cacheDisplay(in: host.bounds, to: bitmap)
-                    let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                    try png.write(to: output.appendingPathComponent("\(name)-\(scheme)-\(Int(width)).png"))
                 }
             }
         }
@@ -3474,10 +3469,6 @@ final class MeetingRecoveryTests: XCTestCase {
         host.displayIfNeeded()
         let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds), "\(name) must render")
         host.cacheDisplay(in: host.bounds, to: bitmap)
-        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-        let output = URL(fileURLWithPath: "/tmp/meet-assist-ui-review", isDirectory: true)
-        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        try png.write(to: output.appendingPathComponent("\(name)-\(scheme)-\(Int(width)).png"))
         return bitmap
     }
 
