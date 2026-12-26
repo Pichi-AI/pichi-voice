@@ -130,7 +130,7 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
             return try self.append(Self.mono(samples, channelCount), sampleRate: sampleRate, channelCount: 1, source: source, startingPartAt: second)
         }
         return try self.lock.withLock {
-            if self.unwritten.count >= Self.maximumUnwrittenBytes { try self.writeWaiting() }
+            try self.makeRoom()
             let track = try self.track(source, sampleRate: sampleRate, channelCount: channelCount, second: second)
             if let second, let origin = self.origin { try self.align(track, to: second - origin) }
             let stored: Data
@@ -192,7 +192,8 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
     }
 
     /// The disk did not take what was written last. It waits in memory and is tried again with the next sound.
-    var isBehind: Bool { self.lock.withLock { !self.unwritten.isEmpty } }
+    var isBehind: Bool { self.waitingBytes > 0 }
+    var waitingBytes: Int { self.lock.withLock { self.unwritten.count } }
 
     private func track(_ source: Source, sampleRate: Double, channelCount: Int, second: Double?) throws -> Track {
         if self.file < 0 { try self.openFile(source, sampleRate: sampleRate, channelCount: channelCount, second: second ?? 0) }
@@ -305,6 +306,7 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
                 let size = UInt16(silent.count)
                 let block = Data((0..<4096).flatMap { _ in silent })
                 while left >= 16 * packet {
+                    try self.makeRoom()
                     let count = min(left / packet - 8, 4096)
                     track.packets.append(contentsOf: repeatElement(size, count: Int(count)))
                     track.payload.append(block.prefix(Int(count) * silent.count))
@@ -314,6 +316,7 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
             }
         }
         while left > 0 {
+            try self.makeRoom()
             let count = min(left, 32 * packet)
             try self.encode(Data(count: Int(count) * bytes), track)
             left -= count
@@ -365,6 +368,12 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
     private func write(_ bytes: Data) {
         self.unwritten.append(bytes)
         try? self.writeWaiting()
+    }
+
+    /// Nothing more is taken in while a refusing disk has left too much waiting. Silence for a long absence stops here
+    /// too: the track knows how far it came, and the next sound goes on from there.
+    private func makeRoom() throws {
+        if self.unwritten.count >= Self.maximumUnwrittenBytes { try self.writeWaiting() }
     }
 
     private func writeWaiting() throws {

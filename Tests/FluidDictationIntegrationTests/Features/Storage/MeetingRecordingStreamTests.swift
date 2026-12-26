@@ -252,6 +252,25 @@ final class MeetingRecordingStreamTests: XCTestCase {
         XCTAssertEqual(try self.clicks(reader, from: 3600), [3600, 3601])
     }
 
+    /// A source comes back after most of a day while the disk refuses everything: the silence of its absence does not
+    /// fill the memory, and once the disk takes sound again the part still lies at its hour.
+    func testALongAbsenceDoesNotFillTheMemoryOfARefusingDisk() throws {
+        let directory = try self.makeDirectory(); defer { try? FileManager.default.removeItem(at: directory) }
+        let isFull = Flag(), url = Stream.url(in: directory)
+        let stream = try XCTUnwrap(Stream.attach(sessionDirectory: directory, writeHook: { _ in isFull.value ? ENOSPC : nil }))
+        try self.feed(stream, self.microphone, 0..<10)
+        isFull.value = true
+        for _ in 0..<3 { XCTAssertThrowsError(try self.feed(stream, self.microphone, 720_000..<720_010)) }
+        XCTAssertGreaterThan(stream.waitingBytes, 0)
+        XCTAssertLessThan(stream.waitingBytes, Stream.maximumUnwrittenBytes * 5 / 4)
+        isFull.value = false
+        let range = try self.feed(stream, self.microphone, 720_010..<720_030)
+        try stream.detach()
+        XCTAssertEqual(range.lowerBound, 72_001 * 48_000)
+        let reader = try MeetingRecordingReader(url: url, track: 2, frames: range)
+        XCTAssertEqual(try self.clicks(reader, from: 72_001), [72_001, 72_002])
+    }
+
     func testARecordingOfAPhoneKeepsItsRate() throws {
         let directory = try self.makeDirectory(); defer { try? FileManager.default.removeItem(at: directory) }
         let url = Stream.url(in: directory), stream = try XCTUnwrap(Stream.attach(sessionDirectory: directory))
