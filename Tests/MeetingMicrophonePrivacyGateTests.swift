@@ -168,6 +168,7 @@ private enum Fixture {
             try await self.stampsAheadOfTheirDelivery(checks)
             try await self.echoCancelledSoundIsOlderThanItsStamp(checks)
             try await self.lateEchoCancelledSoundOfAClosedPrefix(checks)
+            try await self.stopDrainsOnlyEligibleEchoBeforeJoining(checks)
             print("MeetingMicrophonePrivacyGate: \(checks.count) assertions passed; synthetic PCM only, no hardware or files")
         } catch { fputs("\(error.localizedDescription)\n", stderr); exit(1) }
     }
@@ -337,6 +338,25 @@ private enum Fixture {
         clock.set(1_010.2); aborted.close()
         try checks.require(!aborted.submit(Fixture.sample(9, at: 1_010.1), fromEchoCanceller: true, deliveryQueue: sink.queue) { _ in },
                            "held sound taken after an abort")
+    }
+
+    /// No input is pending at the gate until Stop asks the echo canceller for its tail.
+    static func stopDrainsOnlyEligibleEchoBeforeJoining(_ checks: Checks) async throws {
+        let clock = HostClock(), sink = Sink()
+        let gate = MeetingMicrophonePrivacyGate(hostTime: { clock.now() }, automaticWatchdog: false)
+        gate.setAdmitted(true, observedAtHostTime: clock.now())
+        clock.set(1_000.2)
+        await gate.stop {
+            guard let speech = try? Fixture.sample(1, at: 1_000.11),
+                  let tail = try? Fixture.sample(2, at: 1_000.16) else { return }
+            gate.submit(speech, fromEchoCanceller: true, deliveryQueue: sink.queue, delivery: sink.receive)
+            gate.submit(tail, fromEchoCanceller: true, deliveryQueue: sink.queue, delivery: sink.receive)
+            clock.set(1_001.3)
+            gate.checkFreshnessAndDrain()
+        }
+        try checks.require(sink.snapshot.0 == [1], "Stop lost confirmed echo input or kept the protected tail")
+        try checks.require(gate.statistics.retainedBuffers == 0 && gate.statistics.rejectedBuffers == 1,
+                           "Stop must close intake before draining the echo canceller and join its deliveries")
     }
 
     static func closedAndFreshDelivery(_ checks: Checks) async throws {
