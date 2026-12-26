@@ -138,6 +138,7 @@ nonisolated enum RecordingShare {
         let transcript: Data?
         let files: Files?
         let mediaURL: URL?
+        var windowClosedAt: Double? = nil
     }
 
     struct Preview {

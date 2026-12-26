@@ -269,19 +269,29 @@ import XCTest
         let index = files.directory.appendingPathComponent("window.json")
         let movie = files.directory.appendingPathComponent("window.mov")
         try Data("synthetic".utf8).write(to: movie)
-        for bad in [("recording", 1, 2), ("completed", -1, 2), ("completed", 3, 2)] {
+        for bad in [("recording", 1, 2), ("interrupted", 1, 2), ("codec", 1, 2), ("storage", 1, 2),
+                    ("windowChanged", 2, 1), ("completed", -1, 2), ("completed", 3, 2)] {
             try JSONSerialization.data(withJSONObject: ["version": 1, "status": bad.0, "startSeconds": bad.1, "endSeconds": bad.2]).write(to: index)
             XCTAssertThrowsError(try RecordingShareMovie.load(from: index, movie: movie))
         }
     }
 
     func testSyntheticWindowOnTheMeetingClockBecomesOneH264TrackAndOneAACMix() async throws {
+        try await verifyMovie(status: "completed")
+    }
+
+    func testLeavingCallBeforeStoppingAudioKeepsFinalizedWindowAndFullAudio() async throws {
+        try await verifyMovie(status: "windowChanged")
+    }
+
+    private func verifyMovie(status: String) async throws {
         let files = try RecordingShare.Files()
         defer { files.remove() }
         let sound = files.directory.appendingPathComponent("mix.caf")
         let movie = files.directory.appendingPathComponent("window.mov")
         let index = files.directory.appendingPathComponent("window.json")
-        try Data(#"{"version":1,"status":"completed","startSeconds":0.6,"endSeconds":1.6}"#.utf8).write(to: index)
+        let metadata = try JSONSerialization.data(withJSONObject: ["version": 1, "status": status, "startSeconds": 0.6, "endSeconds": 1.6])
+        try metadata.write(to: index)
         do {
             let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1))
             let file = try AVAudioFile(forWriting: sound, settings: format.settings)
@@ -324,6 +334,7 @@ import XCTest
         await writer.finishWriting()
         XCTAssertEqual(writer.status, .completed)
         let timing = try RecordingShareMovie.load(from: index, movie: movie)
+        XCTAssertEqual(timing.windowClosedAt, status == "completed" ? nil : 1.6)
         let output = files.directory.appendingPathComponent("video.mp4")
         let composition = AVMutableComposition()
         let soundTrack = try XCTUnwrap(composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid))

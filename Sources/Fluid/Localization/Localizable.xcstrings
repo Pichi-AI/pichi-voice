@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "The meeting window changed or closed. Video ends at %@. The full audio mix is included.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The meeting window changed or closed. Video ends at %@. The full audio mix is included."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Окно встречи изменилось или закрылось. Видео заканчивается на отметке %@. Звук включён целиком."
+          }
+        }
+      }
+    },
     "Sign in and choose the workspace that owns this recording. Guest recordings stay on this device.": {
       "extractionState": "manual",
       "localizations": {

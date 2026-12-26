@@ -102,11 +102,12 @@ nonisolated struct RecordingShareSource {
             return .init(revision: session.updatedAt, transcript: text, files: nil, mediaURL: nil)
         }
         let files = try RecordingShare.Files()
+        let selectedWindow = selection.video ? try window() : nil
         let media = try await MeetingAudioExporter.export(
             of: session,
             from: directory,
             into: files.directory,
-            window: selection.video ? try window() : nil,
+            window: selectedWindow,
             copyItem: { source, destination in
                 try validate()
                 try FileManager.default.copyItem(at: source, to: destination)
@@ -114,6 +115,7 @@ nonisolated struct RecordingShareSource {
             validatePublication: validate
         )
         try validate()
-        return .init(revision: session.updatedAt, transcript: text, files: files, mediaURL: media)
+        return .init(revision: session.updatedAt, transcript: text, files: files, mediaURL: media,
+                     windowClosedAt: selectedWindow?.0.windowClosedAt)
     }
 }
