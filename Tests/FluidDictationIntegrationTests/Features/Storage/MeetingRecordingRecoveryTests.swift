@@ -109,6 +109,44 @@ final class MeetingRecordingRecoveryTests: XCTestCase {
         }
     }
 
+    /// Killed just after a part was closed: its record says how much was captured, and the file holds less.
+    /// The recording says so from then on, also when the recovery itself is cut off before it saves the recording's entry.
+    func testAPartWhoseEndNeverReachedTheDiskIsNotCalledComplete() async throws {
+        let call = try await self.start(); defer { try? FileManager.default.removeItem(at: call.root) }
+        try await self.speak(call)
+        // The file as a killed process leaves it: the last sound is still in memory.
+        let file = MeetingRecordingStream.url(in: call.directory), onDisk = try Data(contentsOf: file)
+        _ = await call.computer.stop(); _ = await call.microphone.stop()
+        try onDisk.write(to: file, options: .atomic)
+        let ledger = MeetingAudioChunkLedgerStore(sessionDirectory: call.directory), track = try XCTUnwrap(call.session.audioTracks.first)
+        // The part's record, written when it was closed and before its last packets were found on the disk.
+        var captured = try XCTUnwrap(ledger.readCaptures(trackID: track.id, kind: track.kind).last)
+        let frames = try XCTUnwrap(captured.captureAnalysisAsset?.frameCount)
+        captured.finalizationState = .writing; captured.sha256 = ""; captured.byteCount = 0
+        captured.captureAnalysisAsset?.presence = .partial
+        captured.captureAnalysisAsset?.sha256 = nil; captured.captureAnalysisAsset?.byteCount = 0
+        // The list of parts as it was before the end of the call.
+        let list = call.directory.appendingPathComponent("tracks/\(track.kind.rawValue)/track.json")
+        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(track).write(to: list, options: .atomic)
+        try ledger.writeCapture(.init(trackID: track.id, kind: track.kind, chunk: captured))
+
+        let entry = call.directory.appendingPathComponent("session.json"), before = try Data(contentsOf: entry)
+        for pass in 0..<2 {
+            let recovered = try await MeetingSessionStore(rootDirectory: call.root).loadRecoverable()
+            let session = try XCTUnwrap(recovered.first)
+            let computer = try XCTUnwrap(session.audioTracks.first { $0.id == track.id })
+            XCTAssertEqual(computer.health.droppedSampleCount, 1, "pass \(pass)")
+            let left = try XCTUnwrap(computer.chunks.first?.captureAnalysisAsset?.frameCount)
+            XCTAssertTrue((frames - Int64(Self.rate) * 5 / 2..<frames).contains(left), "\(left) of \(frames)")
+            XCTAssertEqual(computer.chunks.map(\.finalizationState), [.finalized])
+            if pass == 0 { XCTAssertEqual(session.transcriptIsComplete, false) }
+            let again = try await MeetingSessionStore(rootDirectory: call.root).load(id: session.id)
+            XCTAssertEqual(again?.audioTracks.map(\.health.droppedSampleCount), session.audioTracks.map(\.health.droppedSampleCount))
+            try before.write(to: entry, options: .atomic)
+        }
+    }
+
     /// A recording is never refused because something else has the file's name.
     func testAnotherFileUnderTheNameIsLeftAloneAndTheSoundIsKeptBesideIt() async throws {
         let foreign = Data("not a recording".utf8)

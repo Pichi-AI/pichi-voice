@@ -990,15 +990,34 @@ actor MeetingSessionStore: MeetingSessionStoring {
                     byID[chunk.id] = chunk
                 }
             }
+            track.health.droppedSampleCount = max(track.health.droppedSampleCount,
+                                                  session.audioTracks.first { $0.id == track.id }?.health.droppedSampleCount ?? 0)
+            // Sound that was captured and never reached the disk before the process ended.
+            var lacksSound = false
+            func noteLoss() {
+                guard takesOpenCaptures, !lacksSound else { return }
+                lacksSound = true
+                // Saved before the shorter chunk replaces the only record of what was captured.
+                guard var header, header.health.droppedSampleCount == 0 else { return }
+                header.health.droppedSampleCount = 1
+                do {
+                    try self.encoder.encode(header).write(to: manifestURL, options: .atomic)
+                    try self.fileSystem.manager.setAttributes([.posixPermissions: NSNumber(value: Int16(0o600))], ofItemAtPath: manifestURL.path)
+                } catch {
+                    DebugLogger.shared.warning("Lost sound was noted only in the recording's list entry: \(error)", source: "MeetingSessionStore")
+                }
+            }
             track.chunks = byID.values.map { input -> MeetingAudioChunk in
                 var chunk = input
                 if chunk.finalizationState == .writing, chunk.captureAnalysisAsset?.presence == .partial {
                     do {
                         chunk = try chunk.recovered(in: sessionDirectory, isRecovering: takesOpenCaptures)
+                        if chunk.lacksSound(of: input) { noteLoss() }
                         try? ledger.writeCapture(.init(trackID: track.id, kind: kind, chunk: chunk))
                     } catch let error as MeetingPCMSinkError where error.isPermanentRecoveryRejection {
                         // Metadata that can never be recovered must not leave the chunk writing
                         // forever: the shared reconciliation fails it and keeps the partial file.
+                        if chunk.lacksSound(of: input) { noteLoss() }
                         return self.reconcileChunkFile(chunk, sessionDirectory: sessionDirectory)
                     } catch { return chunk }
                 }
@@ -1006,9 +1025,9 @@ actor MeetingSessionStore: MeetingSessionStoring {
             }.sorted { $0.sequence < $1.sequence }
 
             var candidate = session
-            // A missing number is sound that is not in this recording. Count it as lost, so the
-            // transcript is never presented as complete.
-            if let last = track.chunks.last, last.sequence >= track.chunks.count {
+            // A missing number, or a chunk shorter than what was captured, is sound that is not in this
+            // recording. Count it as lost, so the transcript is never presented as complete.
+            if lacksSound || (track.chunks.last.map { $0.sequence >= track.chunks.count } ?? false) {
                 track.health.droppedSampleCount = max(1, track.health.droppedSampleCount)
                 candidate.transcriptIsComplete = false
             }
