@@ -47,7 +47,7 @@ nonisolated struct MeetingVideoBudget: Equatable {
 
     static let limitsGB = [1, 5, 10, 20, 50, 100]
     static let audioReserve = MeetingPCMStoragePolicy.requiredFreeBytes(trackCount: 2)
-    // Two ten-second fragments at the higher target rate. The encoder can overshoot a target.
+    // Twenty seconds at the higher target rate. The encoder can overshoot a target.
     static let headroom = Int64(MeetingVideoQuality.p1080.bitRate / 8 * 20)
     let used: Int64
     let free: Int64?

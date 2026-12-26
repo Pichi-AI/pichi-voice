@@ -42,7 +42,8 @@ nonisolated enum MeetingVideoFiles {
         let isProtected: Bool?
 
         static func isComplete(in tracks: Int32, stamp: Stamp) -> Bool {
-            guard stamp.size <= 16_384 else { return false }
+            // The player refuses a larger index. Never offer a file whose timeline it cannot read.
+            guard stamp.size <= 4096 else { return false }
             let fd = openat(tracks, "window.json", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
             guard fd >= 0 else { return false }
             let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)

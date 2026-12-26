@@ -39,9 +39,27 @@ using the approximate 65 MB per hour for sound below. Transcript, index and work
 | Slides | 1080p, 400 kbit/s | 583,083 | 17.49 / 49.99 | 34.98 / 99.98 | 52.48 / 149.98 |
 | Motion | 1080p, 400 kbit/s | 3,041,898 | 91.26 / 123.76 | 182.51 / 247.51 | 273.77 / 371.27 |
 
-At the two nominal rates, one hour of video is 76.5 or 180 MB. The motion sample projects to about
-7.81 GB for 100 one-hour 720p videos, or 14.31 GB including audio. The defaults are 720p and a 10 GB
-video budget. Duration, motion, encoder behavior and audio activity determine how many meetings fit.
+The macOS writer from `3cfbaccf1` (`MeetingWindowMovieWriter`) also encoded both inputs, this time with
+the frames scaled to the preset resolution before encoding. It uses a one-second keyframe interval and
+two-second fragments after the first second. All four MOV files again decoded to 300 frames in 60 seconds.
+This exercises the writer directly, without screen access, throttling of still windows or an audio device.
+The same extrapolation gives the following estimates in MB.
+
+| Input | Resolution and target | Bytes in 60 s | 30 min | 60 min | 90 min |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Slides | 720p, 170 kbit/s | 2,619,526 | 78.59 / 111.09 | 157.17 / 222.17 | 235.76 / 333.26 |
+| Motion | 720p, 170 kbit/s | 1,431,042 | 42.93 / 75.43 | 85.86 / 150.86 | 128.79 / 226.29 |
+| Slides | 1080p, 400 kbit/s | 4,075,418 | 122.26 / 154.76 | 244.53 / 309.53 | 366.79 / 464.29 |
+| Motion | 1080p, 400 kbit/s | 3,340,591 | 100.22 / 132.72 | 200.44 / 265.44 | 300.65 / 398.15 |
+
+For the 720p slides, ffprobe counted six keyframes totaling 282,565 bytes in the probe and sixty totaling
+2,518,846 bytes in the macOS writer. Keyframes account for 96% of the latter file. The two writers also
+differ in scaling and fragmentation, so this comparison cannot isolate the effect of one setting.
+
+At the nominal rates one hour of video is 76.5 or 180 MB. At the measured rates of the macOS writer, 100
+one-hour 720p videos would take 8.59 GB for motion or 15.72 GB for slides. Including audio brings those
+estimates to 15.09 and 22.22 GB. The defaults are 720p and a 10 GB video budget. Duration, motion, encoder
+behavior and audio activity determine how many meetings fit.
 
 ## Layout
 
