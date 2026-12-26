@@ -115,7 +115,7 @@ nonisolated struct MeetingHostClockMapping {
     let mapping: MeetingAudioClockMapping
     private let sampleRate: Double
     private let channelCount: Int?
-    private let hasDisjointHostSpans: Bool
+    private let hasOrderedHostBounds: Bool
 
     init(chunk: MeetingAudioChunk) throws {
         guard let mapping = chunk.clockMapping, let asset = chunk.captureAnalysisAsset,
@@ -131,8 +131,8 @@ nonisolated struct MeetingHostClockMapping {
         self.mapping = validated
         self.sampleRate = sampleRate
         self.channelCount = asset.channelCount
-        self.hasDisjointHostSpans = zip(validated.spans, validated.spans.dropFirst()).allSatisfy {
-            $0.hostEnd.seconds <= $1.hostStart.seconds
+        self.hasOrderedHostBounds = zip(validated.spans, validated.spans.dropFirst()).allSatisfy {
+            $0.hostStart.seconds <= $1.hostStart.seconds && $0.hostEnd.seconds <= $1.hostEnd.seconds
         }
     }
 
@@ -196,15 +196,17 @@ nonisolated struct MeetingHostClockMapping {
             start >= span.hostStart.seconds - tolerance && end <= span.hostEnd.seconds + tolerance
                 && start < span.hostEnd.seconds - tolerance
         }
-        // Legacy anchors can overlap by one nanosecond due to clock rounding.
-        guard self.hasDisjointHostSpans else { return spans.first(where: containsInterval) }
+        // A one-nanosecond overlap from clock rounding still allows binary search when both
+        // bounds are ordered. Find the first end satisfying both tests, then check its start.
+        // Every later start is at least as late, so it cannot rescue a failed start check.
+        guard self.hasOrderedHostBounds else { return spans.first(where: containsInterval) }
 
         var lower = spans.startIndex
         var upper = spans.endIndex
         while lower < upper {
             let middle = lower + (upper - lower) / 2
-            if start < spans[middle].hostEnd.seconds - tolerance { upper = middle }
-            else { lower = middle + 1 }
+            let spanEnd = spans[middle].hostEnd.seconds
+            if start < spanEnd - tolerance, end <= spanEnd + tolerance { upper = middle } else { lower = middle + 1 }
         }
         guard lower < spans.endIndex, containsInterval(spans[lower]) else { return nil }
         return spans[lower]

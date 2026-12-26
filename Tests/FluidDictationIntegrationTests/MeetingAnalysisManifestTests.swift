@@ -137,6 +137,24 @@ final class MeetingAnalysisManifestTests: XCTestCase {
             XCTAssertEqual(pair.0.position, pair.1.position, accuracy: 0.000_001)
         }
 
+        // A shuffled manifest must give the same slices, including a short range in the middle.
+        let original = try XCTUnwrap(manifest.tracks.first)
+        let reversed = self.replacing(manifest, tracks: [
+            .init(id: original.id, kind: original.kind, spans: Array(original.spans.reversed()), gaps: original.gaps, epochs: original.epochs)
+        ])
+        func play(_ source: MeetingSession, _ part: MeetingTranscriptSegment, _ result: MeetingAnalysisManifest) throws -> [MeetingSegmentPlaybackPlan.Slice] {
+            try MeetingSegmentPlaybackPlan.slices(session: source, segment: part, manifest: result, directory: directory, skippingUnreadable: false)
+        }
+        XCTAssertEqual(try play(session, segment, reversed), saved)
+        var part = segment
+        part.start = self.mediaTime(7.25)
+        part.end = self.mediaTime(7.5)
+        let clipped = try play(session, part, reversed)
+        XCTAssertEqual(clipped, try play(session, part, manifest))
+        XCTAssertEqual(try XCTUnwrap(clipped.first).position, 7.25, accuracy: 0.000_001)
+        XCTAssertEqual(try XCTUnwrap(clipped.last).end, 7.5, accuracy: 0.000_001)
+        XCTAssertLessThan(clipped.count, 30)
+
         var altered = track
         let middle = anchorCount / 2
         let shifted = MeetingMediaTime(value: hostTime(frame: middle * framesPerAnchor).value + 1, timescale: 1_000_000_000)
@@ -144,12 +162,47 @@ final class MeetingAnalysisManifestTests: XCTestCase {
         altered.chunks[0].clockMapping?.spans[middle].hostStart = shifted
         var changedSession = plan.request.session
         changedSession.audioTracks = [altered]
+        // A one-nanosecond change outside the paragraph invalidates the whole chunk.
+        XCTAssertThrowsError(try play(changedSession, part, manifest))
         let changedRequest = MeetingBackendRequest(attemptID: plan.attemptID, session: changedSession,
             sessionDirectory: plan.request.sessionDirectory, configuration: plan.request.configuration)
         let differentSource = MeetingBackendPlan(request: changedRequest, descriptor: self.fixtureDescriptor)
         XCTAssertThrowsError(try manifest.validated(against: differentSource)) { error in
             XCTAssertEqual(error as? MeetingAnalysisManifestError,
                 .chunkIdentityDisagreesWithPlan(.init(trackID: track.id, chunkID: audio.id)))
+        }
+    }
+
+    func testRoundedOverlappingClockFindsTheSameFirstIntervalAsLinearLookup() throws {
+        var audio = self.hostClockChunk()
+        func time(_ nanos: Int64) -> MeetingMediaTime { .init(value: nanos, timescale: 1_000_000_000) }
+        let spans: [MeetingAudioClockSpan] = (0..<1_000).map { index in
+            let begin = 100_000_000_000 + Int64(index) * 10_000_000
+            let start = time(begin - (index == 0 ? 0 : 1))
+            return .init(frameStart: Double(index), frameEnd: Double(index + 1), hostStart: start, hostEnd: time(begin + 10_000_000))
+        }
+        audio.presentationEnd = time(110_000_000_000)
+        audio.clockMapping = .init(frameCount: 1_000, spans: spans)
+        let clock = try MeetingHostClockMapping(chunk: audio)
+        let tolerance = MeetingAnalysisManifestSchema.mappingToleranceSeconds
+        for index in stride(from: 1, to: spans.count, by: 13) {
+            let boundary = spans[index - 1].hostEnd.seconds
+            for start in [boundary - tolerance - 2e-9, boundary - tolerance - 0.5e-9, boundary - tolerance, boundary, boundary + 0.001] {
+                for end in [boundary + tolerance, boundary + 0.004, boundary + 0.015] where end > start {
+                    let linear = spans.first {
+                        start >= $0.hostStart.seconds - tolerance && end <= $0.hostEnd.seconds + tolerance && start < $0.hostEnd.seconds - tolerance
+                    }
+                    let piece = clock.piece(in: .init(start: start, end: end), origin: 0)
+                    if let linear {
+                        let width = linear.hostEnd.seconds - linear.hostStart.seconds
+                        let expected = (linear.frameStart + max(0, start - linear.hostStart.seconds) / width) / 100
+                        XCTAssertEqual(try XCTUnwrap(piece).source.start, expected, accuracy: 1e-12)
+                        XCTAssertEqual(try XCTUnwrap(piece).rate, width * 100, accuracy: 1e-12)
+                    } else {
+                        XCTAssertNil(piece)
+                    }
+                }
+            }
         }
     }
 
@@ -217,6 +270,27 @@ final class MeetingAnalysisManifestTests: XCTestCase {
         session.audioTracks.insert(self.track(kind: .applicationAudio, chunks: [other]), at: 0)
         let played = try MeetingSegmentPlaybackPlan.slices(session: session, segment: segment, manifest: manifest, directory: plan.request.sessionDirectory, skippingUnreadable: false)
         XCTAssertEqual(played.map { $0.source.url.lastPathComponent }, ["clock.caf", "clock.caf"])
+    }
+
+    func testShortPlaybackValidatesUnplayedPiecesAndNeverSkipsCancellation() throws {
+        let audio = self.hostClockChunk(gap: true)
+        let mic = self.track(kind: .microphone, chunks: [audio], eras: [self.era(protection: .unfiltered, start: 0)])
+        let plan = self.plan(mode: .onlineCall, tracks: [mic], recordingTimePolicy: .hostMonotonicV1)
+        let observed = self.observed(audio, duration: 10, priming: .notApplicable(.linearPCMFloat32CAFV1))
+        let manifest = try MeetingAnalysisManifestBuilder(plan: plan, observer: self.observer([(mic.id, audio, observed)])).build()
+        var part = try MeetingSegmentPlaybackPlan.wholeTrack(mic.id, of: plan.request.session)
+        part.end = self.mediaTime(1)
+        var seen: [String] = []
+        let first = try MeetingSegmentPlaybackPlan.slices(segment: part, spans: manifest.allSpans, directory: plan.request.sessionDirectory) {
+            seen.append($0.id)
+        }
+        XCTAssertEqual(first.map(\.end), [1])
+        XCTAssertEqual(seen, manifest.allSpans.map(\.id))
+        XCTAssertThrowsError(try MeetingSegmentPlaybackPlan.slices(
+            segment: part, spans: manifest.allSpans, directory: plan.request.sessionDirectory, skippingUnreadable: true
+        ) { span in
+            if span.presentationInterval.start > 1 { throw CancellationError() }
+        }) { XCTAssertTrue($0 is CancellationError) }
     }
 
     func testCancelledPlaybackPlanningCannotSkipCancellationAsMissingAudio() async throws {
