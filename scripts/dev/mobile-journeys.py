@@ -136,9 +136,10 @@ def main():
     families = [args.device] if args.device else ["iPhone", "iPad"]
     directory = ROOT / ".build/journeys" / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{os.getpid()}")
     directory.mkdir(parents=True)
-    receipt = verify["Receipt"](directory, revision=verify["git"]("rev-parse", "HEAD").strip(), suite=args.suite, simulators=[])
-    print(directory, flush=True)
     tree, dirty = verify["tree_fingerprint"](), verify["dirty_state"]()
+    receipt = verify["Receipt"](directory, revision=verify["git"]("rev-parse", "HEAD").strip(), suite=args.suite,
+                                simulators=[], tree=tree, workingTree="dirty" if dirty else "clean")
+    print(directory, flush=True)
     def work():
         execute(receipt, verify, fixtures, families, groups)
         verify["finish"](receipt, None, tree, dirty)

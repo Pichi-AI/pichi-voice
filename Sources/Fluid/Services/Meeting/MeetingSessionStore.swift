@@ -350,7 +350,9 @@ actor MeetingSessionStore: MeetingSessionStoring {
         let url = self.sessionManifestURL(for: id)
         guard self.fileSystem.manager.fileExists(atPath: url.path) else { return nil }
         let session = try self.decodeSession(at: url)
+        try Task.checkCancellation()
         let reconciled = try self.reconcileTrackManifests(in: session, takesOpenCaptures: takesOpenCaptures)
+        try Task.checkCancellation()
         let timeline = self.migrateCanonicalTranscriptTimelineIfNeeded(reconciled)
         if timeline != session {
             try self.writeSession(timeline)
@@ -540,6 +542,8 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 if let session = try self.load(id: id, takesOpenCaptures: true), Self.isRecoverable(session) {
                     recovered.append(session)
                 }
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 DebugLogger.shared.warning(
                     "Could not inspect interrupted meeting \(id): \(error.localizedDescription)",
@@ -1012,7 +1016,8 @@ actor MeetingSessionStore: MeetingSessionStoring {
                     byID[chunk.id] = chunk
                 }
             }
-            track.chunks = byID.values.map { input -> MeetingAudioChunk in
+            track.chunks = try byID.values.map { input -> MeetingAudioChunk in
+                try Task.checkCancellation()
                 var chunk = input
                 if chunk.finalizationState == .writing, chunk.captureAnalysisAsset?.presence == .partial {
                     do {
@@ -1029,6 +1034,8 @@ actor MeetingSessionStore: MeetingSessionStoring {
                     } catch { return chunk }
                 }
                 let reconciled = self.reconcileChunkFile(chunk, sessionDirectory: sessionDirectory)
+                // Hashing may have stopped because the player was closed. That is not missing audio.
+                try Task.checkCancellation()
                 // A previously recorded digest can reject one range without invalidating its neighbours.
                 if reconciled.finalizationState == .failed, chunk.captureAnalysisAsset?.encoding == .aacLCRecordingV1 { noteLoss() }
                 return reconciled

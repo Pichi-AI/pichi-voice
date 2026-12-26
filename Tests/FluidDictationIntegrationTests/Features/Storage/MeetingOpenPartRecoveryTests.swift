@@ -127,6 +127,33 @@ final class MeetingOpenPartRecoveryTests: XCTestCase {
         }
     }
 
+    func testCancelledInspectionDoesNotRecordLossOrRewriteAHealthySession() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (directory, session) = try await self.interruptRecording(in: root, buffers: 400)
+        let store = MeetingSessionStore(rootDirectory: root)
+        let recovered = try await store.loadRecoverable()
+        let track = try XCTUnwrap(recovered.first?.audioTracks.first)
+        XCTAssertEqual(track.chunks.first?.finalizationState, .finalized)
+        XCTAssertEqual(track.health.droppedSampleCount, 0)
+        let urls = [directory.appendingPathComponent("session.json"), MeetingRecordingStream.url(in: directory)]
+        let before = try urls.map { try Data(contentsOf: $0) }
+        let id = session.id
+        for inspection in [true, false] {
+            try await Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                do {
+                    if inspection { _ = try await store.loadRecoverable() } else { _ = try await store.load(id: id) }
+                    XCTFail("Cancellation must reach the caller")
+                } catch is CancellationError {}
+            }.value
+            XCTAssertEqual(try urls.map { try Data(contentsOf: $0) }, before)
+        }
+        let reloaded = try await MeetingSessionStore(rootDirectory: root).load(id: id)
+        XCTAssertEqual(reloaded?.audioTracks.first?.chunks, track.chunks)
+        XCTAssertEqual(reloaded?.audioTracks.first?.health.droppedSampleCount, 0)
+    }
+
     private func openPart(in directory: URL) throws -> MeetingAudioChunk {
         let parts = try MeetingRecordingReader.openParts(in: directory, kind: .microphone, except: [], usesHostClock: false) {
             XCTFail("Unexpected loss before damage")
