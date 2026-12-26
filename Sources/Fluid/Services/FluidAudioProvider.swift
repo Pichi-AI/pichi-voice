@@ -1598,8 +1598,13 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             }
             let word = boundary && token.first?.isWhitespace != true ? " " + token : token
             boundary = false
-            return TokenTiming(token: word, tokenId: timing.tokenId, startTime: timing.startTime,
-                               endTime: timing.endTime, confidence: timing.confidence)
+            return TokenTiming(
+                token: word,
+                tokenId: timing.tokenId,
+                startTime: timing.startTime,
+                endTime: timing.endTime,
+                confidence: timing.confidence
+            )
         }
         return ASRResult(
             text: UnknownLetters.read(result.text),
