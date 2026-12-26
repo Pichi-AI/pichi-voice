@@ -1300,7 +1300,8 @@ struct MeetingTranscriptionView: View {
             microphone: microphone,
             timestampDefaultTitle: !self.privateState.setupDraft.titleWasEdited
         )
-        if configuration.mode == .onlineCall, self.settings.meetingSaveAudio, !self.settings.meetingEncryptLocalRecordings {
+        if configuration.mode == .onlineCall, self.settings.meetingSaveAudio, !self.settings.meetingEncryptLocalRecordings,
+           !self.settings.meetingMaskSavedVoices, !self.settings.meetingPIIRedactionEnabled {
             configuration.windowVideo = self.windowVideo
         }
         return self.settings.applyingMeetingRecordingPreferences(to: configuration)
@@ -2749,6 +2750,7 @@ private struct MeetingSetupCanvas: View {
                 VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
                     self.plan
                     if self.draft.mode == .onlineCall, self.settings.meetingSaveAudio,
+                       !self.settings.meetingMaskSavedVoices, !self.settings.meetingPIIRedactionEnabled,
                        !self.settings.meetingEncryptLocalRecordings, !self.needsApplicationSelection {
                         MeetingWindowVideoPicker(selected: self.$windowVideo, application: self.resolvedApplication?.identity)
                             .disabled(self.isStarting)

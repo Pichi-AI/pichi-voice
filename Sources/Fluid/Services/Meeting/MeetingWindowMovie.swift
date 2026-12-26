@@ -6,6 +6,7 @@ import Foundation
 nonisolated struct MeetingWindowMovie: Codable, Equatable, Sendable {
     enum Status: String, Codable, Error, Sendable {
         case starting, recording, completed, windowChanged, permission, storage, profile, codec, interrupted, paused, unavailable
+        case limitReached, storageUnavailable, restricted
     }
 
     var version = 1

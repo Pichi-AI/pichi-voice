@@ -10,6 +10,9 @@ extension MeetingWindowMovie.Status {
         case .windowChanged: AppLocalization.text("Video stopped because the window changed or closed.")
         case .permission: AppLocalization.text("Video needs Screen Recording access in System Settings.")
         case .storage: AppLocalization.text("Video stopped to leave space for audio.")
+        case .limitReached: AppLocalization.text("Video limit reached. Audio and transcription can continue.")
+        case .storageUnavailable: AppLocalization.text("Could not check video storage. Try again.")
+        case .restricted: AppLocalization.text("Video is unavailable for this recording.")
         case .profile: AppLocalization.text("Video stopped because the profile changed.")
         case .codec: AppLocalization.text("The video encoder stopped. Earlier frames may be available.")
         case .interrupted: AppLocalization.text("Video was interrupted. Showing the recovered part.")
@@ -115,12 +118,14 @@ final class MeetingWindowVideoIndicator: ObservableObject {
     @Published private(set) var status: MeetingWindowMovie.Status = .unavailable
     @Published private(set) var nearLimit = false
     private weak var input: MeetingWindowVideoInput?
+    private var pausedSession: UUID?
 
     func show(session: UUID, status: MeetingWindowMovie.Status, nearLimit: Bool, input: MeetingWindowVideoInput?) {
         self.session = session
         self.status = status
         self.nearLimit = nearLimit
         self.input = input
+        if active, pausedSession == session { input?.stop(.paused) }
     }
 
     var active: Bool { status == .recording || status == .starting }
@@ -128,6 +133,14 @@ final class MeetingWindowVideoIndicator: ObservableObject {
     func stop(session: UUID) {
         guard self.session == session, active else { return }
         input?.stop(.completed)
+    }
+
+    /// Recording pause permanently closes this attempt. A quick pause can arrive before
+    /// the worker's first MainActor delivery. A resume never renews screen consent.
+    func pause(session: UUID?) {
+        guard let session else { return }
+        pausedSession = session
+        if self.session == session, active { input?.stop(.paused) }
     }
 }
 

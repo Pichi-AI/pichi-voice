@@ -445,7 +445,8 @@ final class MeetingRecordingSourcePromptController: ObservableObject, PrivatePro
             try Task.checkCancellation()
             guard PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(snapshot.profile) else { throw CancellationError() }
             configuration = try snapshot.configuration(applications: applications, microphones: microphones.identities)
-            if !SettingsStore.shared.meetingSaveAudio || SettingsStore.shared.meetingEncryptLocalRecordings {
+            if !SettingsStore.shared.meetingSaveAudio || SettingsStore.shared.meetingEncryptLocalRecordings ||
+                SettingsStore.shared.meetingPIIRedactionEnabled || SettingsStore.shared.meetingMaskSavedVoices {
                 configuration.windowVideo = nil
             }
         } catch {
@@ -495,7 +496,8 @@ struct MeetingRecordingSourcePromptContent: View {
                 self.sourceSelector(snapshot)
                 self.microphoneSelector(snapshot)
                 if snapshot.defaults.mode == .onlineCall, snapshot.audioStorageMode == .retainedFiles,
-                   !SettingsStore.shared.meetingEncryptLocalRecordings,
+                   !SettingsStore.shared.meetingEncryptLocalRecordings, !snapshot.piiRedactionEnabled,
+                   !SettingsStore.shared.meetingMaskSavedVoices,
                    snapshot.defaults.effectiveApplicationAudioScope == .systemAudio || snapshot.selectedApplication != nil {
                     MeetingWindowVideoPicker(selected: Binding(get: { self.controller.snapshot?.windowVideo },
                                                               set: self.controller.selectWindowVideo),

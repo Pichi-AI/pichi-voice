@@ -197,8 +197,14 @@ final nonisolated class MeetingWindowVideoCapture: Sendable {
             admitted: { PrivateProfileStorage.acceptsNewWork && PrivateProfileStorage.isReadable(profile) },
             storage: {
                 let result = await MeetingVideoStorage.shared.check(session: session, directory: directory, profile: profile)
-                guard result.allowsVideo else { throw Status.storage }
-                return result == .nearLimit
+                switch result {
+                case .ready: return false
+                case .nearLimit: return true
+                case .lowDiskSpace: throw Status.storage
+                case .limitReached: throw Status.limitReached
+                case .unavailable: throw Status.storageUnavailable
+                case .restricted: throw Status.restricted
+                }
             },
             progress: { [weak input] status, nearLimit in
                 guard PrivateProfileStorage.isReadable(profile) else { return }

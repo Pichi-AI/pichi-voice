@@ -113,6 +113,20 @@ final class MeetingWindowVideoTests: XCTestCase {
         XCTAssertEqual(input.end?.0, .windowChanged)
     }
 
+    func testRecordingPauseClosesCurrentOrStartingVideoWithoutTouchingAnotherSession() {
+        let indicator = MeetingWindowVideoIndicator()
+        let first = MeetingWindowVideoInput(), second = MeetingWindowVideoInput()
+        let current = UUID(), next = UUID()
+        indicator.pause(session: current)
+        indicator.show(session: current, status: .starting, nearLimit: false, input: first)
+        XCTAssertEqual(first.end?.0, .paused)
+        indicator.show(session: next, status: .recording, nearLimit: false, input: second)
+        indicator.pause(session: current)
+        XCTAssertNil(second.end)
+        indicator.pause(session: next)
+        XCTAssertEqual(second.end?.0, .paused)
+    }
+
     func testPreflightRefusalAndCancellationDoNotOpenAFileOrSwitchWindows() async throws {
         for reason in [Status.storage, .profile, .permission, .interrupted] {
             let source = Source(), input = MeetingWindowVideoInput()
