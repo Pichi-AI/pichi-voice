@@ -928,7 +928,8 @@ struct MeetingResultCanvas: View {
         // An open field keeps its draft while the meeting is briefly busy; only saving waits.
         let isEditing = self.editedParagraphID == row.id
         let speaker = self.session.activeSpeakers.first { $0.id == row.presentation.participantID }
-        let audioExpanded = self.playback.activeSegmentID.map(row.memberIDs.contains) == true
+        let audioExpanded = !self.playback.hasEnded
+            && self.playback.activeSegmentID.map(row.memberIDs.contains) == true
         return MeetingTranscriptSegmentRow(
             paragraph: row.paragraph, displayedText: entry.text,
             speakerName: MeetingTranscriptExporter.captionLabel(for: row.presentation,

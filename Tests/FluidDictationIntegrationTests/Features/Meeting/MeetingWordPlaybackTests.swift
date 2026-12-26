@@ -256,6 +256,22 @@ final class MeetingWordPlaybackTests: XCTestCase {
         XCTAssertEqual(button.rate, 1)
         playback.toggle(session: meeting, segmentIDs: second)
         XCTAssertFalse(playback.progress.isPlaying)
+        XCTAssertFalse(playback.hasEnded, "A pause is not the end")
+
+        // At its end the button offers to play it again.
+        playback.seek(to: 0.8)
+        playback.toggle(session: meeting, segmentIDs: second)
+        try await self.wait { playback.hasEnded }
+        XCTAssertFalse(playback.progress.isPlaying)
+        XCTAssertEqual(playback.progress.elapsed, playback.progress.duration)
+        playback.toggle(session: meeting, segmentIDs: second)
+        XCTAssertFalse(playback.hasEnded)
+        XCTAssertTrue(playback.progress.isPlaying)
+        XCTAssertLessThan(playback.progress.elapsed, 0.3)
+        playback.seek(to: 5)
+        try await self.wait { playback.hasEnded }
+        playback.stop()
+        XCTAssertFalse(playback.hasEnded, "A closed player has nothing to repeat")
     }
 
     /// The picture of the sound comes while it plays, goes with the player, and is there at once the next time.
