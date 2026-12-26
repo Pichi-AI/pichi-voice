@@ -10731,8 +10731,9 @@ final class MeetingRecoveryTests: XCTestCase {
             guard let id = coordinator.activeSession?.id else { return XCTFail("The failing start must still own the session") }
             do { _ = try await coordinator.updateNotes(sessionID: id, to: "typed while start failed") } catch { XCTFail("\(error)") }
         }
-        // Pichi: a failed save no longer fails the start (docs/development/recording-reliability.md), so onStart cancels it once capture has begun.
-        await XCTAssertThrowsErrorAsync(try await coordinator.startRecording(configuration: self.makeConfiguration()))
+        // onStart cancels the capture attempt. The subsequent disk read belongs to the caller.
+        let starting = Task { try await coordinator.startRecording(configuration: self.makeConfiguration()) }
+        await XCTAssertThrowsErrorAsync(try await starting.value) { XCTAssertTrue($0 is CancellationError) }
         let offer = try XCTUnwrap(coordinator.activeSession)
         XCTAssertEqual(offer.state, .failed)
         XCTAssertEqual(offer.notes, "typed while start failed")

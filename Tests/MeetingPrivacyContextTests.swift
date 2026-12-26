@@ -222,6 +222,7 @@ struct MeetingPrivacyContextTests {
         try check(settled.segments.map(\.text) == ordinary.map(\.text), "Ordinary final words were masked or dropped")
         try check(settled.segments.map(\.start) == ordinary.map(\.start), "Speech admission changed timing")
         try check(settled.segments.allSatisfy { $0.originalText == nil }, "Raw sidecar escaped admission")
+        try check(settled.segments.allSatisfy { $0.isUserTextEdited == true }, "Admission lost legacy manual edits")
         try check(await value.earliestHeldWordStart == nil, "A settled tail remained held")
         try check(try await value.admitSpeechBoundary() == nil, "Repeated boundary duplicated text")
         let unsupported = MeetingTranscriptPrivacyContext(redactor: UnsupportedPreviewRedactor())
@@ -1482,6 +1483,19 @@ struct MeetingPrivacyContextTests {
         let canonicalReference = try await MeetingTranscriptPrivacyPolicy.redactedBatch(.init(segments: [original]), using: redactor)
         try check(canonicalTail?.segments == canonicalReference.segments,
                   "early observation duplicated or changed canonical output")
+
+        var corrected = segment("ещ<unk>", track: track, start: 0)
+        corrected.originalText = nil
+        corrected.heardText = "Synthetic raw speech"
+        let edits = MeetingTranscriptPrivacyContext(redactor: redactor)
+        let held = try await edits.redact(.init(segments: [corrected]))
+        try check(held.segments.isEmpty, "corrected row bypassed the privacy tail")
+        let protected = try await edits.finish()
+        let rows = try JSONDecoder().decode([MeetingTranscriptSegment].self,
+            from: JSONEncoder().encode(protected?.segments ?? []))
+        try check(rows.count == 1 && rows.first?.text == corrected.text && rows.first?.heardText == "",
+                  "the held correction lost its literal mark or kept unprotected wording")
+
         let context = MeetingTranscriptPrivacyContext(redactor: redactor)
         let first = try await context.redact(.init(segments: [original]))
         try check(first.segments.isEmpty, "preview released the canonical 32-token tail")

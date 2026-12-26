@@ -12,6 +12,16 @@ nonisolated enum MeetingPrivacyPublicationError: LocalizedError {
     }
 }
 
+private nonisolated extension MeetingTranscriptSegment {
+    /// Legacy corrections stored their provenance in the original wording alone.
+    /// Preserve that fact before stripping the wording, even for a held or previewed row.
+    mutating func removeUnredactedWording() {
+        if self.originalText != nil, self.isUserTextEdited == nil { self.isUserTextEdited = true }
+        self.originalText = nil
+        self.forgetHeardText()
+    }
+}
+
 /// Privacy transforms protect recognized speech and external identity evidence. User-entered
 /// display metadata, source fingerprints and timestamps remain intact.
 /// Exporting a legacy session returns a separate copy and never rewrites stored history.
@@ -247,12 +257,7 @@ nonisolated enum MeetingTranscriptPrivacyPolicy {
                 atSpeechBoundary: atSpeechBoundary, using: redactor)
             for index in ordered {
                 copy[index].text = projected.canonical[index] ?? segments[index].text
-                // On older rows the original wording was the only evidence of a manual edit.
-                if copy[index].originalText != nil, copy[index].isUserTextEdited == nil {
-                    copy[index].isUserTextEdited = true
-                }
-                copy[index].originalText = nil
-                copy[index].forgetHeardText()
+                copy[index].removeUnredactedWording()
                 if let redactions = projected.redactions[index], !redactions.isEmpty {
                     copy[index].containsPrivacyReplacement = true
                     spans[segments[index].id] = redactions
@@ -1007,8 +1012,7 @@ actor MeetingTranscriptPrivacyContext {
                 let admittedCount = min(count, stableCount - position)
                 copy.text = try MeetingTranscriptPrivacyPolicy.stablePrefix(in: copy.text, utf16Count: admittedCount)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                copy.originalText = nil
-                copy.heardText = nil
+                copy.removeUnredactedWording()
                 if !copy.text.isEmpty {
                     admitted.append(copy)
                     if admittedCount == count {
@@ -1131,7 +1135,11 @@ actor MeetingTranscriptPrivacyContext {
                                          textFollows: true)
         prefix = Self.suffix(([context] + published.map(\.text)).filter { !$0.isEmpty }.joined(separator: " "))
         self.ruleHitPieces = Self.aligned(pieces, in: prefix).map(\.piece)
-        pending = tail.map { segment in var copy = segment; copy.originalText = nil; copy.heardText = nil; return copy }
+        pending = tail.map { segment in
+            var copy = segment
+            copy.removeUnredactedWording()
+            return copy
+        }
         pendingIsComplete = combined.isComplete
         trackID = currentTrack; lastEnd = last.end
         if safe.livePreview != lastSafePreview { lastSafePreviewIdentity = nil }
