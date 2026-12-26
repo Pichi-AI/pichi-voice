@@ -7,6 +7,42 @@ encoded a second time later, and there is no uncompressed copy. Chosen by the ow
 FluidVoice stores a minute per file and source as uncompressed CAF. Pichi keeps its writer, which owns order,
 measured time, gaps and privacy, and replaces only the sink behind it (`MeetingAudioChunkSink`).
 
+## Optional window video on macOS
+
+The separate `tracks/window.mov` counts toward the current profile's video limit, including an interrupted
+movie. `tracks/window.json` version 1 gives the status and the first and last times on the meeting clock.
+Automatic audio retention preserves both files. Full meeting deletion still removes the meeting directory.
+Manual video cleanup lists completed videos older than seven days, oldest first. The user selects the files
+and confirms the count and size. Only the selected unchanged files of completed, unprotected meetings with
+complete transcripts can go. Hold `MeetingAudioReading(session.id)` while playing, exporting or sharing.
+
+Freeze `profile` from `PrivateProfileStorage.current` at admission and read `SettingsStore.shared.meetingVideoQuality`
+once. Before opening the movie and every five seconds on the video task, call
+`let status = await MeetingVideoStorage.shared.check(session: session, directory: sessionDirectory, profile: profile)`.
+Warn on `.nearLimit`. When `!status.allowsVideo`, decline or finish just the video. Audio and transcription have
+their own admission and lifetime. The budget keeps the existing two-source audio reserve plus 1 MB for video
+fragments. File size checks are periodic, so an encoder burst can cross the selected limit.
+
+### Sizing evidence, 26 December 2026
+
+The HEVC writer from `9a6f9e330` (`scripts/diag/video.swift`, class `Track`) encoded 1920 x 1080 synthetic NV12
+frames at 5 fps, with a ten-second fragment interval and no audio. Each input lasted 60 seconds. The slides had
+a heading, twelve text rows and bars, with a new slide every ten seconds. Motion used FFmpeg `testsrc2`.
+Each of the four MOV files decoded to 300 frames at 5 fps in ffprobe. Only the one-minute bytes were measured.
+The remaining columns extrapolate linearly in decimal MB. Each pair gives **video / video plus Mac audio**,
+using the approximate 65 MB per hour for sound below. Transcript, index and working space are additional.
+
+| Input | Resolution and target | Bytes in 60 s | 30 min | 60 min | 90 min |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Slides | 720p, 170 kbit/s | 393,992 | 11.82 / 44.32 | 23.64 / 88.64 | 35.46 / 132.96 |
+| Motion | 720p, 170 kbit/s | 1,301,715 | 39.05 / 71.55 | 78.10 / 143.10 | 117.15 / 214.65 |
+| Slides | 1080p, 400 kbit/s | 583,083 | 17.49 / 49.99 | 34.98 / 99.98 | 52.48 / 149.98 |
+| Motion | 1080p, 400 kbit/s | 3,041,898 | 91.26 / 123.76 | 182.51 / 247.51 | 273.77 / 371.27 |
+
+At the two nominal rates, one hour of video is 76.5 or 180 MB. The motion sample projects to about
+7.81 GB for 100 one-hour 720p videos, or 14.31 GB including audio. The defaults are 720p and a 10 GB
+video budget. Duration, motion, encoder behavior and audio activity determine how many meetings fit.
+
 ## Layout
 
 ```mermaid

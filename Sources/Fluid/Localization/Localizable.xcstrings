@@ -30236,6 +30236,363 @@
         }
       }
     },
+    "Window video": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Window video"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео окна встречи"
+          }
+        }
+      }
+    },
+    "Includes past meetings. Video and transcripts are kept separately.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Includes past meetings. Video and transcripts are kept separately."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включая прошедшие встречи. Видео и расшифровки хранятся отдельно."
+          }
+        }
+      }
+    },
+    "Video quality": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video quality"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Качество видео"
+          }
+        }
+      }
+    },
+    "Applies to the next recording. Video stays off until you choose a window.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to the next recording. Video stays off until you choose a window."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для следующей записи. Видео выключено, пока вы не выберете окно."
+          }
+        }
+      }
+    },
+    "Video storage limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video storage limit"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Лимит для видео"
+          }
+        }
+      }
+    },
+    "Changes apply immediately. Nothing is deleted automatically.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes apply immediately. Nothing is deleted automatically."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Лимит меняется сразу. Автоматического удаления нет."
+          }
+        }
+      }
+    },
+    "%@ of %@ used for video": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ of %@ used for video"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео занимает %@ из %@"
+          }
+        }
+      }
+    },
+    "%dp, %d fps": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%dp, %d fps"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%dp, %d кадр/с"
+          }
+        }
+      }
+    },
+    "Review old videos": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review old videos"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выбрать старые видео"
+          }
+        }
+      }
+    },
+    "Select videos older than 7 days. Audio and transcripts will stay.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select videos older than 7 days. Audio and transcripts will stay."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите видео старше 7 дней. Аудио и расшифровки сохранятся."
+          }
+        }
+      }
+    },
+    "Delete selected videos": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete selected videos"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить выбранные видео"
+          }
+        }
+      }
+    },
+    "Delete selected videos permanently?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete selected videos permanently?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить выбранные видео безвозвратно?"
+          }
+        }
+      }
+    },
+    "Selected: %d. Video size: %@. Audio and transcripts will stay.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected: %d. Video size: %@. Audio and transcripts will stay."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выбрано видео: %d. Объём видео: %@. Аудио и расшифровки сохранятся."
+          }
+        }
+      }
+    },
+    "No eligible videos older than 7 days.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No eligible videos older than 7 days."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет доступных для удаления видео старше 7 дней."
+          }
+        }
+      }
+    },
+    "Selected videos deleted. Audio and transcripts are unchanged.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected videos deleted. Audio and transcripts are unchanged."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выбранные видео удалены. Аудио и расшифровки сохранены."
+          }
+        }
+      }
+    },
+    "Some videos could not be deleted or are now in use. Review the list again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some videos could not be deleted or are now in use. Review the list again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Некоторые видео заняты или их не удалось удалить. Проверьте список ещё раз."
+          }
+        }
+      }
+    },
+    "Could not check video storage. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not check video storage. Try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось проверить место для видео. Повторите попытку."
+          }
+        }
+      }
+    },
+    "Video storage is nearly full. Review old videos or increase the limit.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video storage is nearly full. Review old videos or increase the limit."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Место для видео заканчивается. Проверьте старые видео или увеличьте лимит."
+          }
+        }
+      }
+    },
+    "Video limit reached. Audio and transcription can continue.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video limit reached. Audio and transcription can continue."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Лимит для видео исчерпан. Запись звука и расшифровка могут продолжаться."
+          }
+        }
+      }
+    },
+    "Too little disk space for video. The remaining space is reserved for audio and transcription.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Too little disk space for video. The remaining space is reserved for audio and transcription."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На диске мало места для видео. Оставшееся место отведено под звук и расшифровку."
+          }
+        }
+      }
+    },
+    "Video is unavailable for this recording.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video is unavailable for this recording."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для этой записи видео недоступно."
+          }
+        }
+      }
+    },
     "Meeting location": {
       "extractionState": "manual",
       "localizations": {
