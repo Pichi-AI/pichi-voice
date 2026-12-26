@@ -67,6 +67,7 @@ this file alone.
 | --- | --- |
 | The app is killed | Everything up to the last fragment: at most about two seconds are missing. The next launch checks the file, cuts off a torn end, takes the open chunk by its mark and writes the index |
 | The power goes away | The disk is told to keep the sound (`F_FULLFSYNC`) about a second after each write, on a queue of its own. Every fragment carries a checksum, so an end that the disk never wrote is found and cut off |
+| A damaged fragment has more sound after it | Neither recovery nor resuming may truncate the file at the damaged fragment. The original stays intact for later recovery. An unreadable section is not automatically reconstructed |
 | The disk refuses writes | Up to 2 MB of compressed sound, about two minutes of a call, wait in memory and are written in order when it accepts them again. A chunk is ready only when its packets are read back from the disk. The user is told at the first refusal. If the disk still refuses at Stop, the last chunk is shortened to what the disk has and counted as lost input, so the transcript is never called complete |
 | The file cannot take a source any more | That source goes on in uncompressed CAF files of its own, one per chunk, beginning with the sound that was refused |
 | The recording goes on in a finished file | The header is opened and synced before the index is cut off; a new index is written at the next end. The origin stays. A header that says finished without a whole index behind it counts as unfinished and is repaired |
