@@ -36,6 +36,8 @@ The app writes the plugin to `Application Support/<app>/AgentPlugins/marketplace
 | Cursor | Plugin folder or a `cursor://` link that asks for confirmation | Possible, not offered: it could not be checked without the owner's settings | | |
 | VS Code | `vscode:mcp/install` link that asks for confirmation | Possible, not offered: not on the test Mac | | |
 
+On the page Claude Code and the chats of the Claude app are one row, Claude, with one switch (`AgentPluginAgent`). When only one of the two is connected, the row says which one is missing and offers to connect it.
+
 What the code relies on:
 
 - An app started from the Dock does not see `CODEX_HOME` or `CLAUDE_CONFIG_DIR` set in a shell profile. It then connects the usual `~/.codex` and `~/.claude`; an agent with another settings folder is connected by hand with its own commands.

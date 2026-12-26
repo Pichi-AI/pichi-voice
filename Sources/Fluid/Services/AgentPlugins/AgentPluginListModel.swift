@@ -53,8 +53,14 @@ final class AgentPluginListModel: ObservableObject {
     }
 
     /// The agents that are on this Mac, or that have not answered yet.
-    var present: [AgentPluginHost] { AgentPluginHost.allCases.filter { self.statuses[$0] != .absent } }
-    var absent: [AgentPluginHost] { AgentPluginHost.allCases.filter { self.statuses[$0] == .absent } }
+    var present: [AgentPluginAgent] { AgentPluginAgent.allCases.filter { !self.row($0).parts.isEmpty } }
+    var absent: [AgentPluginAgent] { AgentPluginAgent.allCases.filter { self.row($0).parts.isEmpty } }
+
+    func row(_ agent: AgentPluginAgent) -> AgentPluginRow {
+        AgentPluginRow(agent: agent, parts: agent.hosts.filter { self.statuses[$0] != .absent }.map {
+            .init(host: $0, status: self.statuses[$0], change: self.changes[$0], note: self.notes[$0])
+        })
+    }
 
     func refresh(_ hosts: [AgentPluginHost] = AgentPluginHost.allCases) async {
         let installer = self.installer()
@@ -96,6 +102,12 @@ final class AgentPluginListModel: ObservableObject {
 
     // MARK: - Presses
 
+    /// The switch of a row: connects every part that is missing, or takes away every part that is there.
+    func turn(_ agent: AgentPluginAgent, on: Bool) {
+        let row = self.row(agent)
+        if on { row.missing.forEach(self.connect) } else { row.installed.forEach(self.disconnect) }
+    }
+
     func connect(_ host: AgentPluginHost) {
         self.start(self.statuses[host] == .needsUpdate ? .updating : .connecting, host) { try await $0.connect(host) }
     }
@@ -115,10 +127,11 @@ final class AgentPluginListModel: ObservableObject {
 
     /// An update can stand between the removal of the old plugin and the installation of the new one, and a process that
     /// ended there would leave the agent with none. Before that point an update stops and the old plugin stays; from it
-    /// on, and for every other change, this waits for the end. Nothing is read again for a page that is closing.
+    /// on, and for every other change, this waits for the end. Nothing is read again for a page that is closing, and
+    /// the Claude app, where the person would have to answer, is not brought up any more.
     func finishBeforeQuit() async {
         self.isQuitting = true
-        for (host, change) in self.changes where change == .updating { self.tasks[host]?.cancel() }
+        for (host, change) in self.changes where change == .updating || host == .claudeApp { self.tasks[host]?.cancel() }
         await self.settle()
     }
 
@@ -162,5 +175,58 @@ final class AgentPluginListModel: ObservableObject {
         case .continueInClaude: change == .disconnecting ? .removeInClaude : .finishInClaude
         case let .keptEditedSkill(path): .keptEditedSkill(path)
         }
+    }
+}
+
+/// An agent as a person knows it: one row with one switch.
+nonisolated enum AgentPluginAgent: String, CaseIterable, Identifiable, Sendable {
+    /// Claude Code and the chats of the Claude app take the plugin in two ways, which is no concern of the person.
+    case claude
+    case codex
+
+    var id: String { self.rawValue }
+    var hosts: [AgentPluginHost] { self == .claude ? [.claudeCode, .claudeApp] : [.codex] }
+}
+
+/// What one row knows about the parts of its agent that are on this Mac.
+nonisolated struct AgentPluginRow {
+    struct Part {
+        var host: AgentPluginHost
+        /// Nil until the agent has answered.
+        var status: AgentPluginStatus?
+        var change: AgentPluginListModel.Change?
+        var note: AgentPluginListModel.Note?
+    }
+
+    /// The one button that can stand beside the switch.
+    enum Offer: Equatable {
+        case update([AgentPluginHost])
+        case checkAgain([AgentPluginHost])
+        /// Only a part of the agent is connected; this connects the rest.
+        case connectRest([AgentPluginHost])
+    }
+
+    var agent: AgentPluginAgent
+    var parts: [Part]
+
+    var isChecking: Bool { self.parts.contains { $0.status == nil } }
+    /// On as soon as any part can read, so the switch never says less than what is open.
+    var isOn: Bool { !self.installed.isEmpty }
+    var hasSwitch: Bool { !self.isChecking && !(self.installed + self.missing).isEmpty }
+    var installed: [AgentPluginHost] { self.hosts { $0?.isInstalled == true } }
+    var missing: [AgentPluginHost] { self.hosts { $0 == .notConnected } }
+
+    var offer: Offer? {
+        // After `removeInClaude` the person has just turned the agent off and still has to remove it there.
+        if self.isChecking || self.parts.contains(where: { $0.note == .removeInClaude }) { return nil }
+        let outdated = self.hosts { $0 == .needsUpdate }
+        if !outdated.isEmpty { return .update(outdated) }
+        let unreadable = self.hosts { if case .unreadable = $0 { true } else { false } }
+        if !unreadable.isEmpty { return .checkAgain(unreadable) }
+        return self.isOn && !self.missing.isEmpty ? .connectRest(self.missing) : nil
+    }
+
+    private func hosts(_ condition: (AgentPluginStatus?) -> Bool) -> [AgentPluginHost] {
+        self.parts.filter { condition($0.status) }.map(\.host)
     }
 }

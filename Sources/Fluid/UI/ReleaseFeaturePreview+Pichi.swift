@@ -205,7 +205,7 @@ struct PichiReleaseFeaturePreview: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 self.symbol("point.3.connected.trianglepath.dotted")
-                Text(verbatim: "Claude Code").font(.fluidSystem(size: 11, weight: .semibold))
+                Text(verbatim: "Claude").font(.fluidSystem(size: 11, weight: .semibold))
                 Spacer(minLength: 0)
                 self.toggle(isOn: true)
             }
