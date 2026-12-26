@@ -75,6 +75,11 @@ final class IndicSpeechModelTests: XCTestCase {
         XCTAssertEqual(IndicTranscriber.loopEnd(Array(repeating: 1, count: 12)), 1)
         XCTAssertTrue(IndicTranscriber.spellsPlaceholder("REDACTED"))
         XCTAssertTrue(IndicTranscriber.spellsPlaceholder("ENGLENGL"))
+        XCTAssertTrue(IndicTranscriber.spellsPlaceholder("[ENGLISH]"))
+        XCTAssertTrue(IndicTranscriber.spellsPlaceholder("REDREDRE."))
+        for word in ["RED", "ENG", "RED-42", "ENGLISH-2", "3REDACTED", "(RED)", "ENGL", "REDUCE"] {
+            XCTAssertFalse(IndicTranscriber.spellsPlaceholder(word), word)
+        }
         XCTAssertFalse(IndicTranscriber.spellsPlaceholder("English"))
         XCTAssertFalse(IndicTranscriber.spellsPlaceholder("தமிழ்"))
     }

@@ -59,10 +59,15 @@ final nonisolated class IndicTranscriber {
         return tokens.count
     }
 
-    static func spellsPlaceholder(_ letters: String) -> Bool {
-        guard letters.count >= self.placeholderLeastLetters, letters.allSatisfy({ ("A"..."Z").contains($0) }) else { return false }
+    static func spellsPlaceholder(_ word: String) -> Bool {
+        // A single prefix may be a real word or code. Require a complete tag or a repeated
+        // fragment, and trim punctuation only so a numeric suffix remains part of the word.
+        let letters = word.trimmingCharacters(in: .punctuationCharacters)
+        if self.placeholderWords.contains(letters) { return true }
+        guard letters.count >= 2 * self.placeholderLeastLetters,
+              letters.allSatisfy({ ("A"..."Z").contains($0) }) else { return false }
         return self.placeholderWords.contains { tag in
-            (self.placeholderLeastLetters...tag.count).contains { size in
+            (self.placeholderLeastLetters...min(tag.count, letters.count / 2)).contains { size in
                 String(repeating: String(tag.prefix(size)), count: (letters.count + size - 1) / size).hasPrefix(letters)
             }
         }
@@ -404,7 +409,7 @@ final nonisolated class IndicTranscriber {
             .joined()
             .replacingOccurrences(of: "▁", with: " ")
             .split(whereSeparator: \.isWhitespace)
-            .filter { !Self.spellsPlaceholder($0.trimmingCharacters(in: CharacterSet.letters.inverted)) }
+            .filter { !Self.spellsPlaceholder(String($0)) }
             .joined(separator: " ")
         let finished = ProcessInfo.processInfo.systemUptime
         self.log(
