@@ -233,6 +233,15 @@ nonisolated enum PichiMeetingSummaryInput {
             }
     }
 
+    /// An older passage may begin on a marker that now reads as an empty word. Keep the
+    /// original source identity, speaker and time without inserting it into new summaries.
+    static func citationSources(for session: MeetingSession) -> [PichiMeetingSummaryTurn] {
+        let current = self.turns(for: session)
+        guard session.transcriptSegments.contains(where: { $0.text.isEmpty && !$0.$text.saved.isEmpty }) else { return current }
+        let present = Set(current.map(\.id))
+        return current + self.turns(for: session.asSaved).filter { !present.contains($0.id) }
+    }
+
     /// What the model reads and cites. The recognizer saves one word per segment, and every source costs the
     /// request its number, time and speaker, so neighbouring words of one speaker travel as one excerpt.
     /// An excerpt has the identity and time of its first segment, and no source grows past one citation. A pause

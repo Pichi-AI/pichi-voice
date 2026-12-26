@@ -395,7 +395,7 @@ nonisolated enum FluidServeMeetings {
            let artifact = try? JSONDecoder().decode(PichiMeetingSummaryArtifact.self, from: file.data),
            let current = try? artifact.validated(for: entry.source) {
             summaries.append(SavedSummary(style: "sources",
-                text: current.document.copyMarkdown(language: .english, sources: PichiMeetingSummaryInput.turns(for: entry.source)),
+                text: current.document.copyMarkdown(language: .english, sources: PichiMeetingSummaryInput.citationSources(for: entry.source)),
                 modelName: nil, generatedAt: current.generatedAt))
         }
         return summaries
