@@ -228,6 +228,9 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// it instead of running their own sweep; healing alone changes no stored manifest.
     @Published private(set) var retentionSweepRevision = 0
     @Published private(set) var calendarChoices: [MeetingCalendarEvent] = []
+    #if os(macOS)
+    @Published private var isPauseRequested = false
+    #endif
     /// Meetings whose title the user asked for and is still being made.
     @Published private(set) var titlesBeingGenerated: Set<MeetingSessionID> = []
     /// A saved meeting whose title the transcript just named, for lists that cache saved meetings.
@@ -679,6 +682,19 @@ final class MeetingSessionCoordinator: ObservableObject {
             return false
         }
     }
+
+    #if os(macOS)
+    var isPaused: Bool {
+        self.isPauseRequested && self.isRecording
+    }
+
+    /// The meeting keeps running, but audio from every track is left out until resumed.
+    func setPaused(_ paused: Bool) {
+        guard self.isRecording, self.isPauseRequested != paused else { return }
+        self.capture.setPaused(paused)
+        self.isPauseRequested = paused
+    }
+    #endif
 
     var hasPendingStart: Bool {
         self.startReservation != nil
@@ -1257,6 +1273,9 @@ final class MeetingSessionCoordinator: ObservableObject {
         let generation = UUID()
         self.captureStopHandoff = nil
         self.captureGeneration = generation
+        #if os(macOS)
+        self.isPauseRequested = false
+        #endif
         self.degradeReason = nil
         self.silenceWatchdogActive = false
         self.operationGeneration = generation

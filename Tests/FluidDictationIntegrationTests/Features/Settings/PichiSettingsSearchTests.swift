@@ -14,14 +14,15 @@ final class PichiSettingsSearchTests: XCTestCase {
         try body()
     }
 
-    private func availability(accessibility: Bool = true) -> SettingsSearchAvailability {
+    private func availability(accessibility: Bool = true, season: SeasonalTheme.Kind? = nil) -> SettingsSearchAvailability {
         SettingsSearchAvailability(
             microphoneAuthorized: true,
             accessibilityEnabled: accessibility,
             savesTranscriptionHistory: true,
             savesAudioWithTranscriptionHistory: true,
             overlayAtBottom: true,
-            dictationScreenContextAvailable: true
+            dictationScreenContextAvailable: true,
+            seasonalTheme: season
         )
     }
 
@@ -65,6 +66,21 @@ final class PichiSettingsSearchTests: XCTestCase {
             XCTAssertEqual(self.first(query), target)
             let hidden = SettingsSearchIndex.results(for: query, availability: self.availability(accessibility: false))
             XCTAssertFalse(hidden.contains { $0.target == target }, query)
+        }
+    }
+
+    func testSeasonalSearchUsesTheVisibleRussianTitleOnlyInSeason() {
+        self.withLanguage(.russian) {
+            for (season, target) in [(SeasonalTheme.Kind.snow, SettingsSearchTarget.snowfall), (.summer, .summerSun)] {
+                let key = SettingsSearchIndex.title(for: target)
+                let query = AppLocalization.text(key)
+                XCTAssertNotEqual(query, key)
+                let match = SettingsSearchIndex.results(for: query, availability: self.availability(season: season)).first
+                XCTAssertEqual(match?.target, target)
+                XCTAssertEqual(match?.section, .general)
+                let hidden = SettingsSearchIndex.results(for: query, availability: self.availability())
+                XCTAssertFalse(hidden.contains { $0.target == target })
+            }
         }
     }
 

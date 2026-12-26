@@ -24,6 +24,8 @@ nonisolated protocol MeetingCaptureControlling: Sendable {
 
     func stop(sessionID: MeetingSessionID) async throws -> MeetingCaptureStopResult
     #if os(macOS)
+    /// Takes effect immediately, so quick pause/resume presses cannot be applied out of order.
+    nonisolated func setPaused(_ paused: Bool)
     func setMicrophoneManuallyMuted(_ muted: Bool, sessionID: MeetingSessionID) async throws
     #endif
     func shutdownForTermination() async

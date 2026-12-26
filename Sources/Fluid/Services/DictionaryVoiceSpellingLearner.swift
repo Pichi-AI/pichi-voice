@@ -30,14 +30,7 @@ final class DictionaryVoiceSpellingLearner {
         isEnabled: @escaping @MainActor () -> Bool = { SettingsStore.shared.automaticDictionaryLearningEnabled },
         canWrite: @escaping @MainActor () -> Bool = { !AppServices.shared.asr.isRunningOrStarting },
         load: @escaping @MainActor () -> [SettingsStore.CustomDictionaryEntry] = { SettingsStore.shared.customDictionaryEntries },
-        save: @escaping @MainActor ([SettingsStore.CustomDictionaryEntry]) -> Void = {
-            SettingsStore.shared.customDictionaryEntries = $0
-            // The text layer caches compiled rules; without this the learned spelling would not apply yet.
-            ASRService.invalidateDictionaryCache()
-            // An open dictionary page would otherwise save its old list over the learned spelling.
-            // This notice is for text-only changes and does not restart the speech engine.
-            DictionaryEntriesChangeNotice.post()
-        }
+        save: @escaping @MainActor ([SettingsStore.CustomDictionaryEntry]) -> Void = { SettingsStore.shared.customDictionaryEntries = $0 }
     ) {
         self.window = window
         self.isEnabled = isEnabled

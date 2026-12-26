@@ -31,7 +31,7 @@ final class CohereV2StorageTests: XCTestCase {
     #endif
 
     func testEveryProblemOfADownloadHasWordsOfItsOwn() {
-        let problems: [CohereV2ArchiveDownloader.DownloadError] = [
+        let problems: [PinnedSpeechArchiveDownloader.DownloadError] = [
             .invalidDescriptor, .invalidResponse, .checksumMismatch, .incompleteModel, .targetExists,
             .insufficientSpace(required: 2, available: 1), .capacityUnavailable,
         ]
@@ -49,7 +49,7 @@ final class CohereV2StorageTests: XCTestCase {
         defer { try? self.files.removeItem(at: root) }
         let archive = root.appendingPathComponent("ready.tar")
         do {
-            _ = try await CohereV2ArchiveDownloader.ensurePresent(descriptor: CohereV2SpeechModelCatalog.nano, in: root, transport: { url, _ in
+            _ = try await PinnedSpeechArchiveDownloader.ensurePresent(descriptor: CohereV2SpeechModelCatalog.nano, in: root, transport: { url, _ in
                 try Data("archive".utf8).write(to: archive)
                 withUnsafeCurrentTask { $0?.cancel() }
                 return (archive, URLResponse(url: url, mimeType: nil, expectedContentLength: 7, textEncodingName: nil))

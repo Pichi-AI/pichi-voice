@@ -81,6 +81,32 @@ final class HotkeyProfileSwitchTests: XCTestCase {
         XCTAssertEqual(installed, [closed, rebuilt])
     }
 
+    func testSpokenSendFollowsTheShortcutOwnerUntilTheProfileChanges() throws {
+        let asr = ASRService()
+        let manager = GlobalHotkeyManager(
+            asrService: asr, primaryShortcuts: [self.previous],
+            promptModeShortcut: HotkeyShortcut(keyCode: 60, modifierFlags: []), commandModeShortcut: nil,
+            rewriteModeShortcut: self.previousEdit, promptModeShortcutEnabled: false,
+            commandModeShortcutEnabled: false, rewriteModeShortcutEnabled: false
+        )
+        let first = UUID()
+        var received: [String] = []
+        asr.partialTranscription = "old send it"
+        manager.preferWindowActions(for: first) {
+            manager.bindSpokenSendPartials { received.append("first: " + $0) }
+        }
+        XCTAssertTrue(received.isEmpty)
+        manager.windowDidDisappear(first)
+        asr.partialTranscription = "still listening"
+        manager.preferWindowActions(for: UUID()) {
+            manager.bindSpokenSendPartials { received.append("second: " + $0) }
+        }
+        asr.partialTranscription = "new send it"
+        manager.adoptProfile(try self.settings())
+        asr.partialTranscription = "another profile"
+        XCTAssertEqual(received, ["first: still listening", "second: new send it"])
+    }
+
     /// The settings of the profile that opens, apart from the ones this test host runs with.
     private func settings() throws -> SettingsStore {
         let settings = SettingsStore(defaults: try XCTUnwrap(UserDefaults(suiteName: self.suite)), initializeDesktop: false)

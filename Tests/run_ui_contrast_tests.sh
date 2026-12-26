@@ -407,7 +407,7 @@ xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     Sources/Fluid/Theme/Components/FluidLookControls.swift \
     Sources/Fluid/Theme/Components/FluidListControls.swift \
     Sources/Fluid/Theme/Components/FluidSettingsControls.swift \
-    Sources/Fluid/Theme/Components/FluidPageLayout.swift Sources/Fluid/UI/AppNavigationState.swift \
+    Sources/Fluid/Theme/Components/FluidPageLayout.swift Sources/Fluid/UI/AppNavigationState.swift Tests/Support/StandaloneCanvasFixtures.swift \
     Sources/Fluid/Theme/Components/FluidManagementSheet.swift \
     Sources/Fluid/UI/AISettings/ProviderConnectionFields.swift \
     Sources/Fluid/Theme/Components/AppSegmentedPicker.swift \

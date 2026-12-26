@@ -1306,8 +1306,9 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
             self.openMeetingTranscriptionMenuItem?.title = AppBrand.text("Open FluidMeet")
         case .recording:
             let source = self.meetingMenuPresentation.sourceName ?? AppLocalization.text("Meeting")
-            let elapsed = self.meetingMenuPresentation.startedAt.map { Self.elapsedText(now.timeIntervalSince($0)) } ?? "0:00"
-            self.meetingStatusMenuItem?.title = AppLocalization.format("Recording %@ · %@", source, elapsed)
+            let elapsed = self.meetingMenuPresentation.startedAt.map { MeetingRecordingCanvas.durationText(now.timeIntervalSince($0)) } ?? "0:00"
+            let title = self.meetingCoordinator?.isPaused == true ? "Paused %@ · %@" : "Recording %@ · %@"
+            self.meetingStatusMenuItem?.title = AppLocalization.format(title, source, elapsed)
             self.openMeetingTranscriptionMenuItem?.title = AppBrand.text("Open FluidMeet")
         case .stopping:
             self.meetingStatusMenuItem?.title = AppLocalization.text("Finalizing meeting audio…")
@@ -1331,17 +1332,6 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         } else {
             self.meetingStatusMenuItem?.toolTip = nil
         }
-    }
-
-    private static func elapsedText(_ duration: TimeInterval) -> String {
-        let total = max(0, Int(duration.rounded(.down)))
-        let hours = total / 3600
-        let minutes = (total % 3600) / 60
-        let seconds = total % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
-        }
-        return String(format: "%d:%02d", minutes, seconds)
     }
 
     func menuWillOpen(_ menu: NSMenu) {

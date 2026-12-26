@@ -22,7 +22,10 @@ nonisolated enum ParakeetVocabularyStore {
     enum VocabularyConfig { struct Term: Sendable { let text: String; let aliases: [String] } }
     static func readSearchTerms() async throws -> [VocabularyConfig.Term] { [] }
 }
-nonisolated extension Notification.Name { static let parakeetVocabularyDidChange = Notification.Name("synthetic-vocabulary-change") }
+nonisolated extension Notification.Name {
+    static let parakeetVocabularyDidChange = Notification.Name("synthetic-vocabulary-change")
+    static let dictionaryReplacementsDidChange = Notification.Name("synthetic-replacement-change")
+}
 nonisolated enum SettingsSearchTarget: Hashable, Sendable { case synthetic }
 nonisolated struct SearchRecord { let text: String }
 nonisolated struct TranscriptionHistoryEntry { let id: UUID; let timestamp: Date; let processedText: String; let searchRecord: SearchRecord }

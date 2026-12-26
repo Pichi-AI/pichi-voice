@@ -5,7 +5,7 @@ import CoreML
 import FluidAudio
 
 extension CohereV2SpeechModelCatalog {
-    /// Whether this Mac can run Fast mode (macOS 26, an M3 or later GPU). Checked once; it compiles nothing.
+    /// Whether this Mac can run Fast mode (macOS 26 or later on Apple silicon). Checked once; it compiles nothing.
     static let fastModeIsSupported = CohereV2Engine.metalIsSupported
 }
 
@@ -145,7 +145,7 @@ final class CohereV2Provider: TranscriptionProvider, IncrementalStreamingPreview
             guard allowDownload, descriptor.hasPinnedArchive else {
                 throw Self.makeError(AppLocalization.format("%@ model files were not found in %@.", descriptor.displayName, directory.path))
             }
-            _ = try await CohereV2ArchiveDownloader.ensurePresent(
+            _ = try await PinnedSpeechArchiveDownloader.ensurePresent(
                 descriptor: descriptor,
                 in: modelsRoot,
                 progressHandler: { relay.report($0) }

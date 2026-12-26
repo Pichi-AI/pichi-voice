@@ -120,6 +120,17 @@ final class MobileFirstUseModelTests: XCTestCase {
         return (SettingsStore(defaults: defaults), defaults, name)
     }
 
+    func testDesktopIndicPreferenceCannotSelectAnUnavailableMobileEngine() async throws {
+        let (settings, _, _) = try self.settings()
+        settings.selectedSpeechModel = .indic
+        XCTAssertEqual(settings.selectedSpeechModel, .defaultModel)
+        XCTAssertFalse(SettingsStore.SpeechModel.availableModels.contains(.indic))
+        XCTAssertFalse(SettingsStore.SpeechModel.indic.isInstalled)
+        let probe = SpeechModelInstallationSnapshot.Probe(modelID: SettingsStore.SpeechModel.indic.id, kind: .indic)
+        let installed = try await SpeechModelInstallationSnapshot.scan([probe])
+        XCTAssertTrue(installed.isEmpty)
+    }
+
     private func services(settings: SettingsStore, capture: FirstUsePermissionProbe,
                           root: URL) -> AppServices {
         AppServices(store: MeetingSessionStore(rootDirectory: root), capture: capture, settings: settings,

@@ -22,7 +22,7 @@ final class MeetingWordPlaybackTests: XCTestCase {
         var body: some View {
             MeetingResultCanvas(
                 session: self.model.meeting, isQuiescent: true, canUndo: false, notes: self.notes,
-                onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
+                onCopyTranscript: { _, _ in true }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
                 onEditTranscriptSegments: { edits, _ in
                     var meeting = self.model.meeting
                     for edit in edits {

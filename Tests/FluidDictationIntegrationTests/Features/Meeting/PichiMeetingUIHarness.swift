@@ -764,6 +764,8 @@ extension PichiMeetingUIHost {
 // MARK: - Coordinator doubles, copies of the private ones in MeetingCalendarOwnershipPichiTests.swift
 
 final class PichiMeetingUIStubCapture: MeetingCaptureControlling, @unchecked Sendable {
+    private(set) var pauses: [Bool] = []
+    func setPaused(_ paused: Bool) { self.pauses.append(paused) }
     var startResult = MeetingCaptureStartResult(tracks: [], firstPresentationTime: nil)
     var stopResult: MeetingCaptureStopResult?
     /// Delivers a capture event to the recording started last.

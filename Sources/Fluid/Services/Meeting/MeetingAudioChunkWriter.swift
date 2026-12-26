@@ -67,6 +67,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
     private let voiceMask: MeetingVoiceMask?
     private let maximumClockSpans: Int
     private let eventHandler: EventHandler
+    private let pauseGate: MeetingCapturePauseGate?
     private let diagnosticSampleObserver: (@Sendable (CMSampleBuffer, UInt64) -> Void)?
     private let sampleAdmission: (@Sendable (CMSampleBuffer) -> Bool)?
 
@@ -114,6 +115,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         // PCM persistence owns a serialized queue. Command count, bytes and duration are all
         // bounded; temporary pressure never permanently closes admission for later buffers.
         pendingSlotLimit: Int = 1024,
+        pauseGate: MeetingCapturePauseGate? = nil,
         diagnosticSampleObserver: (@Sendable (CMSampleBuffer, UInt64) -> Void)? = nil,
         sampleAdmission: (@Sendable (CMSampleBuffer) -> Bool)? = nil,
         clockContext: MeetingRecordingClockContext? = nil,
@@ -132,6 +134,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         self.chunkDuration = max(60, chunkDuration)
         self.maximumClockSpans = max(1, min(maximumClockSpans, MeetingAudioClockMapping.maximumSpans))
         self.eventHandler = eventHandler
+        self.pauseGate = pauseGate
         self.diagnosticSampleObserver = diagnosticSampleObserver
         self.sampleAdmission = sampleAdmission
         self.queue = DispatchQueue(
@@ -463,10 +466,24 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
         }
     }
 
-    private func consume(_ sourceSampleBuffer: CMSampleBuffer, producerEpoch: UInt64) {
-        // Intentional privacy exclusion is neither a hardware failure nor writer backpressure.
-        // Recheck here because a producer or normalization queue can outlive an observation.
-        guard self.sampleAdmission?(sourceSampleBuffer) != false else { return }
+    /// Keep paused sound out of the echo processor and its diagnostic observer. Check again
+    /// on the write queue because packets can wait for their microphone admission or echo partner.
+    func sampleForEchoCancellation(_ sample: CMSampleBuffer) -> CMSampleBuffer? {
+        guard let pauseGate else { return sample }
+        return pauseGate.silencingPaused(sample)
+    }
+
+    private func consume(_ capturedSampleBuffer: CMSampleBuffer, producerEpoch: UInt64) {
+        // Recheck the original packet because a producer or normalization queue can outlive a mute observation.
+        guard self.sampleAdmission?(capturedSampleBuffer) != false else { return }
+        let isPaused = self.pauseGate?.excludes(capturedSampleBuffer) ?? false
+        guard let sourceSampleBuffer = isPaused
+            ? MeetingCapturePauseGate.silentCopy(of: capturedSampleBuffer)
+            : capturedSampleBuffer
+        else {
+            self.recordDroppedSample(detail: AppLocalization.text("Paused audio could not be silenced."))
+            return
+        }
         guard CMSampleBufferIsValid(sourceSampleBuffer), CMSampleBufferDataIsReady(sourceSampleBuffer) else {
             self.recordDroppedSample(detail: "Capture delivered an invalid audio sample.")
             return
@@ -658,8 +675,11 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
             let now = Date()
             self.track.health.lastSampleAt = now
 
-            let peak = Self.peakAmplitude(sampleBuffer)
-            if let peak {
+            let peak = isPaused ? nil : Self.peakAmplitude(sampleBuffer)
+            if isPaused {
+                // A deliberate pause must not trip the silent-meeting watchdog on resume.
+                self.silenceAccumulatedSeconds = 0
+            } else if let peak {
                 self.silenceAccumulatedSeconds = peak < Self.silenceAmplitudeThreshold
                     ? self.silenceAccumulatedSeconds + max(0, CMTimeGetSeconds(duration))
                     : 0

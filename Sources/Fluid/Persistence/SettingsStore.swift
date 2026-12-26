@@ -173,11 +173,11 @@ final class SettingsStore: ObservableObject {
     private static func estimatedPrivateAIInputTokens(for inputText: String) -> Int {
         let segments = inputText.split { $0.isWhitespace || $0.isNewline }
         let wordBasedEstimate = Int((Double(segments.count) / 0.75).rounded(.up))
-        // Keep the existing prose estimate, but charge long unbroken input by UTF-8 size so
-        // URLs, identifiers, and languages without whitespace cannot look like a single token.
+        // Short words with multibyte characters can also span several tokens.
+        // Keep the prose estimate for ordinary ASCII words.
         let denseSegmentEstimate = segments.reduce(into: 0) { estimate, segment in
             let byteCount = segment.utf8.count
-            if byteCount > Self.privateAIDenseSegmentByteThreshold {
+            if byteCount > Self.privateAIDenseSegmentByteThreshold || !segment.unicodeScalars.allSatisfy(\.isASCII) {
                 estimate += (byteCount + Self.privateAIDenseBytesPerToken - 1)
                     / Self.privateAIDenseBytesPerToken
             } else {
@@ -3123,6 +3123,14 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    var seasonalThemeEnabled: Bool {
+        get { self.defaults.object(forKey: Keys.seasonalThemeEnabled) as? Bool ?? true }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue, forKey: Keys.seasonalThemeEnabled)
+        }
+    }
+
     var showUpdatePopups: Bool {
         get { self.defaults.object(forKey: Keys.showUpdatePopups) as? Bool ?? true }
         set {
@@ -4013,6 +4021,8 @@ final class SettingsStore: ObservableObject {
             selectedCohereV2Language: self.selectedCohereV2Language,
             cohereV2FastModeAutomatic: fastModeIDs == nil ? true : nil,
             cohereV2FastModeModelIDs: fastModeIDs?.sorted(),
+            selectedIndicLanguage: self.selectedIndicLanguage,
+            selectedIndicScript: self.selectedIndicScript,
             selectedNemotronLanguage: self.selectedNemotronLanguage,
             selectedAppleSpeechLocaleIdentifier: self.selectedAppleSpeechLocaleIdentifier,
             meetingTranscriptionBackendID: self.meetingTranscriptionBackendID.rawValue,
@@ -4043,6 +4053,7 @@ final class SettingsStore: ObservableObject {
             showMainWindowAtLoginLaunch: self.showMainWindowAtLoginLaunch,
             accentColorOption: self.accentColorOption,
             customAccentColorHex: self.customAccentColorHex,
+            seasonalThemeEnabled: self.seasonalThemeEnabled,
             transcriptionStartSound: self.transcriptionStartSound,
             transcriptionSoundVolume: self.transcriptionSoundVolume,
             transcriptionSoundIndependentVolume: false,
@@ -4175,6 +4186,8 @@ final class SettingsStore: ObservableObject {
         } else if payload.cohereV2FastModeAutomatic == true {
             self.cohereV2FastModeModelIDs = nil
         }
+        if let language = payload.selectedIndicLanguage { self.selectedIndicLanguage = language }
+        if let script = payload.selectedIndicScript { self.selectedIndicScript = script }
         if let selectedNemotronLanguage = payload.selectedNemotronLanguage {
             self.selectedNemotronLanguage = selectedNemotronLanguage
         }
@@ -4222,6 +4235,9 @@ final class SettingsStore: ObservableObject {
         self.showMainWindowAtLoginLaunch = payload.showMainWindowAtLoginLaunch ?? true
         self.accentColorOption = payload.accentColorOption
         self.customAccentColorHex = payload.customAccentColorHex
+        if let seasonalThemeEnabled = payload.seasonalThemeEnabled {
+            self.seasonalThemeEnabled = seasonalThemeEnabled
+        }
         self.transcriptionStartSound = payload.transcriptionStartSound
         self.transcriptionSoundVolume = payload.transcriptionSoundVolume
         self.autoUpdateCheckEnabled = payload.autoUpdateCheckEnabled
@@ -5706,6 +5722,11 @@ final class SettingsStore: ObservableObject {
             objectWillChange.send()
             if let encoded = try? JSONEncoder().encode(newValue) {
                 self.defaults.set(encoded, forKey: Keys.customDictionaryEntries)
+                // Replacements run after recognition and never change the speech model's boost terms.
+                #if os(macOS)
+                ASRService.invalidateDictionaryCache()
+                #endif
+                NotificationCenter.default.post(name: .dictionaryReplacementsDidChange, object: nil)
             }
         }
     }
@@ -5730,6 +5751,7 @@ final class SettingsStore: ObservableObject {
         case cohereTranscribeSixBit = "cohere-transcribe-6bit"
         case cohereV2 = "cohere-v2"
         case cohereV2Nano = "cohere-v2-nano"
+        case indic = "indic-transcribe-flex"
         case nemotronOffline = "nemotron-3.5-offline"
         case nemotronStreaming = "nemotron-3.5-streaming"
         case nemotronStreaming320 = "nemotron-3.5-streaming-320"
@@ -5780,6 +5802,7 @@ final class SettingsStore: ObservableObject {
         /// Relative product ratings for display and sorting, not benchmark accuracy.
         var hasPerformanceRatings: Bool {
             if self.libraryMetadata != nil { return true }
+            if self == .indic { return false }
             guard let descriptor = self.parakeetDescriptor else { return true }
             return descriptor.performanceRatings != nil
         }
@@ -5820,6 +5843,7 @@ final class SettingsStore: ObservableObject {
             case .qwen3Asr: return "Qwen3 ASR (Beta)"
             case .cohereTranscribeSixBit: return "Cohere Transcribe"
             case .cohereV2, .cohereV2Nano: return self.cohereV2Descriptor?.displayName ?? self.rawValue
+            case .indic: return "Indic"
             case .nemotronOffline: return "Nemotron 3.5 Multilingual"
             case .nemotronStreaming: return "Nemotron Speech 3.5 - Ultra Fast Low Latency"
             case .nemotronStreaming320: return "Nemotron Speech 3.5 - Ultra Fast Low Latency"
@@ -5843,6 +5867,7 @@ final class SettingsStore: ObservableObject {
             case .qwen3Asr, .qwen3Asr17B: return "30 Languages"
             case .cohereTranscribeSixBit: return "14 Languages (Select Manually)"
             case .cohereV2, .cohereV2Nano: return self.cohereV2Descriptor?.languageSupport ?? "14 Languages (Auto Detect)"
+            case .indic: return "\(IndicLanguage.allCases.count) Indian languages"
             case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320: return "Around 40 Languages"
             case .appleSpeech: return "System Languages"
             case .appleSpeechAnalyzer: return "EN, ES, FR, DE, IT, JA, KO, PT, ZH"
@@ -5859,6 +5884,7 @@ final class SettingsStore: ObservableObject {
             case .qwen3Asr: return "~2.0 GiB"
             case .cohereTranscribeSixBit: return "~1.54 GiB"
             case .cohereV2, .cohereV2Nano: return self.cohereV2Descriptor?.downloadSize ?? ""
+            case .indic: return "~599.4 MiB"
             case .nemotronOffline: return "~530.8 MiB"
             case .nemotronStreaming: return "~668.2 MiB"
             case .nemotronStreaming320: return "~668.2 MiB"
@@ -5882,6 +5908,12 @@ final class SettingsStore: ObservableObject {
             case .qwen3Asr: return 2000 * 1024 * 1024
             case .cohereTranscribeSixBit: return 1_650_748_785
             case .cohereV2, .cohereV2Nano: return self.cohereV2Descriptor?.expectedDownloadBytes ?? 0
+            case .indic:
+                #if os(macOS)
+                return IndicArchive.shared.expectedDownloadBytes
+                #else
+                return 0
+                #endif
             case .nemotronOffline: return 556_552_620
             case .nemotronStreaming, .nemotronStreaming320: return 700_685_415
             case .whisperTiny: return 45_981_088
@@ -5898,7 +5930,7 @@ final class SettingsStore: ObservableObject {
         var requiresAppleSilicon: Bool {
             switch self {
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro, .parakeetRealtime, .qwen3Asr, .qwen3Asr17B, .cohereTranscribeSixBit,
-                 .cohereV2, .cohereV2Nano, .nemotronOffline, .nemotronStreaming, .nemotronStreaming320: return true
+                 .cohereV2, .cohereV2Nano, .indic, .nemotronOffline, .nemotronStreaming, .nemotronStreaming320: return true
             default: return false
             }
         }
@@ -5907,7 +5939,7 @@ final class SettingsStore: ObservableObject {
             switch self {
             case .gigaam: return false
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro, .parakeetRealtime, .qwen3Asr, .qwen3Asr17B, .cohereTranscribeSixBit,
-                 .cohereV2, .cohereV2Nano, .nemotronOffline, .nemotronStreaming, .nemotronStreaming320, .appleSpeech,
+                 .cohereV2, .cohereV2Nano, .indic, .nemotronOffline, .nemotronStreaming, .nemotronStreaming320, .appleSpeech,
                  .appleSpeechAnalyzer: return false
             default: return true
             }
@@ -5974,7 +6006,7 @@ final class SettingsStore: ObservableObject {
         /// Requires macOS 15 or later.
         var requiresMacOS15: Bool {
             switch self {
-            case .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro, .qwen3Asr, .cohereTranscribeSixBit, .cohereV2, .cohereV2Nano: return true
+            case .indic, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro, .qwen3Asr, .cohereTranscribeSixBit, .cohereV2, .cohereV2Nano: return true
             default: return false
             }
         }
@@ -6006,6 +6038,7 @@ final class SettingsStore: ObservableObject {
                     return false
                 }
                 #if os(iOS)
+                if model == .indic { return false }
                 if model.requiresIOS18, #unavailable(iOS 18.0) {
                     return false
                 }
@@ -6041,6 +6074,7 @@ final class SettingsStore: ObservableObject {
             case .qwen3Asr: return "Qwen3 - Multilingual"
             case .cohereTranscribeSixBit: return "Cohere - High Accuracy"
             case .cohereV2, .cohereV2Nano: return self.cohereV2Descriptor?.humanReadableName ?? self.rawValue
+            case .indic: return "Indic"
             case .nemotronOffline: return "Nemotron 3.5 Multilingual"
             case .nemotronStreaming: return "Nemotron Speech 3.5 - Ultra Fast Low Latency"
             case .nemotronStreaming320: return "Nemotron Speech 3.5 - Ultra Fast Low Latency"
@@ -6070,6 +6104,7 @@ final class SettingsStore: ObservableObject {
                 return "High-accuracy multilingual transcription. Select the language manually before dictation for best results."
             case .cohereV2, .cohereV2Nano:
                 return self.cohereV2Descriptor?.cardDescription ?? ""
+            case .indic: return "Built with Indic-Transcribe from Bodhan AI / AI4Bharat."
             case .nemotronOffline:
                 return "Slower but more accurate NVIDIA Nemotron 3.5 transcription. Supports 40 language-locales with auto or manual language selection."
             case .nemotronStreaming:
@@ -6117,7 +6152,7 @@ final class SettingsStore: ObservableObject {
                 return 8.0
             case .cohereV2, .cohereV2Nano:
                 return self.cohereV2Descriptor?.requiredMemoryGB ?? 8.0
-            case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
+            case .indic, .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
                 return 8.0
             case .appleSpeech, .appleSpeechAnalyzer:
                 return 2.0 // Built-in, minimal overhead
@@ -6163,6 +6198,7 @@ final class SettingsStore: ObservableObject {
             case .qwen3Asr: return 3
             case .cohereTranscribeSixBit: return 3
             case .cohereV2, .cohereV2Nano: return self.cohereV2Descriptor?.speedRating ?? 4
+            case .indic: return 0
             case .nemotronOffline: return 3
             case .nemotronStreaming, .nemotronStreaming320: return 4
             case .appleSpeech: return 4
@@ -6186,6 +6222,7 @@ final class SettingsStore: ObservableObject {
             case .qwen3Asr: return 4
             case .cohereTranscribeSixBit: return 5
             case .cohereV2, .cohereV2Nano: return self.cohereV2Descriptor?.accuracyRating ?? 5
+            case .indic: return 0
             case .nemotronOffline: return 5
             case .nemotronStreaming, .nemotronStreaming320: return 4
             case .appleSpeech: return 4
@@ -6209,6 +6246,7 @@ final class SettingsStore: ObservableObject {
             case .qwen3Asr: return 0.45
             case .cohereTranscribeSixBit: return 0.85
             case .cohereV2, .cohereV2Nano: return self.cohereV2Descriptor?.speedPercent ?? 0.88
+            case .indic: return 0
             case .nemotronOffline: return 0.85
             case .nemotronStreaming, .nemotronStreaming320: return 1.0
             case .appleSpeech: return 0.60
@@ -6232,6 +6270,7 @@ final class SettingsStore: ObservableObject {
             case .qwen3Asr: return 0.90
             case .cohereTranscribeSixBit: return 0.98
             case .cohereV2, .cohereV2Nano: return self.cohereV2Descriptor?.accuracyPercent ?? 1.00
+            case .indic: return 0
             case .nemotronOffline: return 0.90
             case .nemotronStreaming, .nemotronStreaming320: return 0.85
             case .appleSpeech: return 0.60
@@ -6265,7 +6304,7 @@ final class SettingsStore: ObservableObject {
         var appleSiliconOptimized: Bool {
             switch self {
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro, .parakeetRealtime, .qwen3Asr, .cohereTranscribeSixBit,
-                 .cohereV2, .cohereV2Nano, .nemotronOffline, .nemotronStreaming, .nemotronStreaming320, .appleSpeechAnalyzer:
+                 .cohereV2, .cohereV2Nano, .indic, .nemotronOffline, .nemotronStreaming, .nemotronStreaming320, .appleSpeechAnalyzer:
                 return true
             default:
                 return false
@@ -6319,7 +6358,7 @@ final class SettingsStore: ObservableObject {
                 return 0.2
             case .nemotronStreaming, .nemotronStreaming320:
                 return 0.32
-            case .cohereTranscribeSixBit:
+            case .cohereTranscribeSixBit, .indic:
                 return 1.0
             case .cohereV2, .cohereV2Nano:
                 return self.cohereV2Descriptor?.streamingPreviewIntervalSeconds ?? 1.0
@@ -6349,6 +6388,7 @@ final class SettingsStore: ObservableObject {
         /// Provider category for tab grouping
         enum Provider: String, CaseIterable {
             case saluteDevices = "SaluteDevices"
+            case bodhan = "Bodhan AI"
             case nvidia = "NVIDIA"
             case apple = "Apple"
             case openai = "OpenAI"
@@ -6360,6 +6400,7 @@ final class SettingsStore: ObservableObject {
         var provider: Provider {
             switch self {
             case .gigaam: return .saluteDevices
+            case .indic: return .bodhan
             case .parakeetTDT, .parakeetTDTv2, .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro, .parakeetRealtime, .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
                 return .nvidia
             case .appleSpeech, .appleSpeechAnalyzer:
@@ -6421,6 +6462,12 @@ final class SettingsStore: ObservableObject {
                     return false
                 }
                 return descriptor.isInstalled(in: root, fastMode: SettingsStore.shared.cohereV2FastModePreference(for: self) != false && CohereV2SpeechModelCatalog.fastModeIsSupported)
+            case .indic:
+                #if os(macOS)
+                return IndicArchive.shared.isInstalled(in: CohereV2SpeechModelCatalog.defaultModelsDirectory())
+                #else
+                return false
+                #endif
             case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
                 let hint: String
                 switch self {
@@ -6483,6 +6530,7 @@ final class SettingsStore: ObservableObject {
             case .gigaam: return "SaluteDevices"
             case .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro:
                 return "FluidVoice"
+            case .indic: return "Bodhan AI"
             case .parakeetTDT, .parakeetTDTv2, .parakeetRealtime, .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
                 return "NVIDIA"
             case .qwen3Asr, .qwen3Asr17B:
@@ -6510,6 +6558,7 @@ final class SettingsStore: ObservableObject {
             case .gigaam: return "#8E8E93" // Neutral: no bundled publisher logo or color
             case .fluidParakeetMini, .fluidParakeetPico, .fluidParakeetPro:
                 return "#1A75FF" // FluidBrandColors.blue
+            case .indic: return "#808080"
             case .parakeetTDT, .parakeetTDTv2, .parakeetRealtime, .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
                 return "#76B900"
             case .qwen3Asr, .qwen3Asr17B:
@@ -6644,6 +6693,7 @@ extension SettingsStore {
         static let showInDock = "ShowInDock"
         static let accentColorOption = "AccentColorOption"
         static let customAccentColorHex = "CustomAccentColorHex"
+        static let seasonalThemeEnabled = "SeasonalThemeEnabled"
         static let themePreference = "ThemePreference"
         static let enableTranscriptionSounds = "EnableTranscriptionSounds"
         static let transcriptionStartSound = "TranscriptionStartSound"
@@ -6759,6 +6809,8 @@ extension SettingsStore {
         static let selectedCohereLanguage = "SelectedCohereLanguage"
         static let selectedCohereV2Language = "SelectedCohereV2Language"
         static let cohereV2FastModeModelIDs = "CohereV2FastModeModelIDs"
+        static let selectedIndicLanguage = "SelectedIndicLanguage"
+        static let selectedIndicScript = "SelectedIndicScript"
         static let selectedNemotronLanguage = "SelectedNemotronLanguage"
         static let selectedAppleSpeechLocaleIdentifier = "SelectedAppleSpeechLocaleIdentifier"
         static let externalCoreMLArtifactsDirectories = "ExternalCoreMLArtifactsDirectories"
@@ -7034,6 +7086,7 @@ extension SettingsStore.SpeechModel {
         case .qwen3Asr, .qwen3Asr17B:
             // https://huggingface.co/Qwen/Qwen3-ASR-1.7B#released-models-description-and-download
             return "ZH, EN, YUE, AR, DE, FR, ES, PT, ID, IT, KO, RU, TH, VI, JA, TR, HI, MS, NL, SV, DA, FI, PL, CS, FIL, FA, EL, HU, MK, RO"
+        case .indic: return IndicLanguage.allCases.map { $0.rawValue.uppercased() }.joined(separator: ", ")
         case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
             return "40 language-locales"
         case .appleSpeechAnalyzer:
@@ -7057,6 +7110,7 @@ extension SettingsStore.SpeechModel {
             return "Chinese, English, Cantonese, Arabic, German, French, Spanish, Portuguese, Indonesian, Italian, Korean, Russian, Thai, " +
                 "Vietnamese, Japanese, Turkish, Hindi, Malay, Dutch, Swedish, Danish, Finnish, Polish, Czech, Filipino, Persian, Greek, " +
                 "Hungarian, Macedonian, and Romanian"
+        case .indic: return IndicLanguage.allCases.map { VoiceEngineLanguageCatalog.displayName(forLanguageID: $0.rawValue) }.joined(separator: ", ")
         case .nemotronOffline, .nemotronStreaming, .nemotronStreaming320:
             return "Spanish, Italian, Portuguese, Hindi, Korean, English, German, French, Russian, Turkish, Vietnamese, Dutch, Japanese, Arabic, " +
                 "Ukrainian; Polish, Norwegian Bokmal, Finnish, Mandarin, Czech, Bulgarian, Slovak, Swedish, Croatian, Romanian, Estonian, " +
@@ -7144,6 +7198,7 @@ extension SettingsStore {
                     return .whisperBase
                 }
                 #if os(iOS)
+                if model == .indic { return SpeechModel.defaultModel }
                 if model.requiresIOS18, #unavailable(iOS 18.0) {
                     return SpeechModel.defaultModel
                 }
@@ -7237,6 +7292,22 @@ extension SettingsStore {
         self.cohereV2FastModeModelIDs = ids
     }
 
+    var selectedIndicLanguage: IndicLanguage {
+        get { self.defaults.string(forKey: Keys.selectedIndicLanguage).flatMap(IndicLanguage.init(rawValue:)) ?? .hindi }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue.rawValue, forKey: Keys.selectedIndicLanguage)
+        }
+    }
+
+    var selectedIndicScript: IndicScript {
+        get { self.defaults.string(forKey: Keys.selectedIndicScript).flatMap(IndicScript.init(rawValue:)) ?? .native }
+        set {
+            objectWillChange.send()
+            self.defaults.set(newValue.rawValue, forKey: Keys.selectedIndicScript)
+        }
+    }
+
     var selectedNemotronLanguage: NemotronLanguage {
         get {
             if let rawValue = self.defaults.string(forKey: Keys.selectedNemotronLanguage),
@@ -7325,5 +7396,6 @@ extension SettingsStore {
 }
 
 extension Notification.Name {
+    static let dictionaryReplacementsDidChange = Notification.Name("DictionaryReplacementsDidChange")
     static let fluidMeetEnabledChanged = Notification.Name("FluidMeetEnabledChanged")
 }

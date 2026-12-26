@@ -280,7 +280,7 @@ final class MeetingWindowAfterStopTests: XCTestCase {
             applications: [], microphones: [], readiness: .checking, errorMessage: nil,
             notes: self.makeUnsavedNotesModel(),
             onStart: {}, onStop: {}, onRetrySession: { _ in }, onRevealAudio: { _ in }, onRecordAgain: { _ in },
-            onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _, _ in },
+            onCopyTranscript: { _, _ in true }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _, _ in },
             onNameUnknownSegment: { _, _, _ in }, onUndoCorrection: { _ in false },
             onRenameSession: { session, title in
                 renames.append(Task { _ = try await coordinator.renameSession(sessionID: session.id, to: title) })
@@ -302,7 +302,7 @@ final class MeetingWindowAfterStopTests: XCTestCase {
             applications: [], microphones: [], readiness: .checking, errorMessage: nil,
             notes: self.makeUnsavedNotesModel(),
             onStart: {}, onStop: {}, onRetrySession: { _ in }, onRevealAudio: { _ in }, onRecordAgain: { _ in },
-            onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _, _ in },
+            onCopyTranscript: { _, _ in true }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _, _ in },
             onNameUnknownSegment: { _, _, _ in }, onUndoCorrection: { _ in false }, onRenameSession: { _, _ in },
             onAssignSpeakers: { _, _ in nil }, canUndoCorrection: { _ in false }, isQuiescent: false,
             onRepairSetup: {}, isRetrying: true, onCloseSelection: nil
@@ -319,7 +319,7 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         func canvas(isQuiescent: Bool, canRename: Bool?) -> MeetingResultCanvas {
             MeetingResultCanvas(session: session, isQuiescent: isQuiescent, canUndo: false,
                 notes: self.makeUnsavedNotesModel(), canRename: canRename,
-                onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
+                onCopyTranscript: { _, _ in true }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
                 onNameUnknownSegment: { _, _ in }, onUndo: { false }, onRenameSession: { _ in },
                 onAssignSpeakers: { _ in nil }, onClose: nil)
         }
@@ -336,7 +336,7 @@ final class MeetingWindowAfterStopTests: XCTestCase {
         for isWaiting in [false, true] {
             let canvas = MeetingResultCanvas(session: session, isQuiescent: false, canUndo: true,
                 notes: self.makeUnsavedNotesModel(), canRename: true, canEdit: true, isWaiting: isWaiting,
-                onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
+                onCopyTranscript: { _, _ in true }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
                 onNameUnknownSegment: { _, _ in }, onUndo: { false }, onRenameSession: { _ in },
                 onAssignSpeakers: { _ in nil }, onClose: nil)
             XCTAssertEqual(canvas.isEditEnabled, !isWaiting)

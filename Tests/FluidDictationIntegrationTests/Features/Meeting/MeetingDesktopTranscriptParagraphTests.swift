@@ -520,7 +520,7 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
                 MeetingResultCanvas(session: source, isQuiescent: true, canUndo: false,
                     // A preview never saves notes; the source session stays unchanged.
                     notes: MeetingNotesModel { _, _ in throw CancellationError() },
-                    onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in },
+                    onCopyTranscript: { _, _ in true }, onExportTranscript: { _, _, _ in },
                     onReassignSegments: { _, _ in }, onEditTranscriptSegments: { _, _ in nil },
                     onNameUnknownSegment: { _, _ in }, onUndo: { false }, onRenameSession: { _ in },
                     onAssignSpeakers: { _ in nil }, onClose: nil)
@@ -607,7 +607,7 @@ final class MeetingDesktopTranscriptParagraphTests: XCTestCase {
                 canUndo: false,
                 // A preview never saves notes; the source session stays unchanged.
                 notes: MeetingNotesModel { _, _ in throw CancellationError() },
-                onCopyTranscript: { _, _ in },
+                onCopyTranscript: { _, _ in true },
                 onExportTranscript: { _, _, _ in },
                 onReassignSegments: { _, _ in },
                 onEditTranscriptSegments: { _, _ in nil },

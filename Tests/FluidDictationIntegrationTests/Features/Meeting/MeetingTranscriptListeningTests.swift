@@ -19,7 +19,7 @@ final class MeetingTranscriptListeningTests: XCTestCase {
         var body: some View {
             MeetingResultCanvas(
                 session: self.meeting, isQuiescent: true, canUndo: false, notes: self.notes,
-                onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
+                onCopyTranscript: { _, _ in true }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
                 onEditTranscriptSegments: { _, _ in nil }, onNameUnknownSegment: { _, _ in }, onUndo: { false },
                 onRenameSession: { _ in }, onAssignSpeakers: { _ in nil }, onClose: nil
             )

@@ -1,6 +1,7 @@
 // Existing end-to-end fixture suite is kept together to share its setup and helpers.
 // swiftlint:disable file_length
 import AppKit
+import Combine
 @testable import FluidVoice_Debug
 import Foundation
 import SwiftUI
@@ -4562,8 +4563,8 @@ extension DictationE2ETests {
                 canProcess: { idle })
             let published = expectation(description: "Every accepted correction published after audio persistence")
             published.expectedFulfillmentCount = revokeFirst ? 4 : 5
-            let observer = NotificationCenter.default.addObserver(forName: .parakeetVocabularyDidChange, object: nil, queue: .main) { notice in
-                if !DictionaryEntriesChangeNotice.requiresVocabularyReload(notice) { published.fulfill() }
+            let observer = NotificationCenter.default.addObserver(forName: .dictionaryReplacementsDidChange, object: nil, queue: .main) { _ in
+                published.fulfill()
             }
             defer { NotificationCenter.default.removeObserver(observer) }
             func evidence(_ heard: String) -> DictionaryLearningAudioEvidence {
@@ -4763,17 +4764,23 @@ extension DictationE2ETests {
             }
             return PronunciationEnrollmentCapture(values: [1, 0], sourceFrameCount: 1, modelKey: "parakeet-v3")
         }, canProcess: { idle }, canProcessHistory: { idle }, isCurrent: { _ in active })
-        let observer = NotificationCenter.default.addObserver(forName: .parakeetVocabularyDidChange, object: nil, queue: .main) { notification in
-            let reload = DictionaryEntriesChangeNotice.requiresVocabularyReload(notification)
-            Task { @MainActor in
-                if reload { worker.cancelForRecording() }
-                observed.fulfill()
+        let settings = SettingsStore.shared
+        let original = settings.customDictionaryEntries
+        defer { settings.customDictionaryEntries = original }
+        let center = NotificationCenter.default
+        let observer = center.publisher(for: .dictionaryReplacementsDidChange)
+            .merge(with: center.publisher(for: .parakeetVocabularyDidChange))
+            .sink { notice in
+                let reload = notice.name == .parakeetVocabularyDidChange
+                Task { @MainActor in
+                    if reload { worker.cancelForRecording() }
+                    XCTAssertFalse(reload)
+                    observed.fulfill()
+                }
             }
-        }
-        defer { NotificationCenter.default.removeObserver(observer) }
-        XCTAssertTrue(DictionaryEntriesChangeNotice.requiresVocabularyReload(Notification(name: .parakeetVocabularyDidChange)))
+        defer { observer.cancel() }
         XCTAssertTrue(worker.enqueue(entry: entry, evidenceID: UUID(), isValid: { true }, isCurrentBeforePreparation: { true },
-            publishTarget: { active = true; return .created }, didPublishTarget: { DictionaryEntriesChangeNotice.post() }, prepare: { first }))
+            publishTarget: { active = true; settings.customDictionaryEntries = [entry]; return .created }, prepare: { first }))
         XCTAssertTrue(worker.enqueue(entry: entry, evidenceID: UUID(), isValid: { true }, isCurrentBeforePreparation: { true },
             publishTarget: { .unchanged }, prepare: { second }))
         idle = true
@@ -5889,16 +5896,17 @@ extension DictationE2ETests {
         }
         let entry = SettingsStore.CustomDictionaryEntry(triggers: ["snick them"], replacement: "Snigdham")
         store.customDictionaryEntries = [entry]
-        var reloads: [Bool] = []
-        let token = NotificationCenter.default.addObserver(forName: .parakeetVocabularyDidChange, object: nil, queue: nil) {
-            reloads.append(DictionaryEntriesChangeNotice.requiresVocabularyReload($0))
-        }
-        defer { NotificationCenter.default.removeObserver(token) }
+        var notices: [Notification.Name] = []
+        let center = NotificationCenter.default
+        let subscription = center.publisher(for: .dictionaryReplacementsDidChange)
+            .merge(with: center.publisher(for: .parakeetVocabularyDidChange))
+            .sink { notices.append($0.name) }
+        defer { subscription.cancel() }
         let learner = DictionaryVoiceSpellingLearner(window: .milliseconds(50), isEnabled: { true }, canWrite: { true })
         learner.propose([DictionaryVoiceSpelling(entryID: entry.id, label: "Snigdham", spelling: "Nickdom?")])
-        try await Task.sleep(for: .milliseconds(300))
+        try await self.waitForSpellingDecisions(learner)
         XCTAssertEqual(store.customDictionaryEntries.first?.triggers, ["snick them", "nickdom"])
-        XCTAssertEqual(reloads, [false], "The page reloads its list, the speech engine does not restart")
+        XCTAssertEqual(notices, [.dictionaryReplacementsDidChange], "The page reloads its list, the speech engine does not restart")
     }
 
     private func waitForSpellingDecisions(_ learner: DictionaryVoiceSpellingLearner, file: StaticString = #filePath, line: UInt = #line) async throws {

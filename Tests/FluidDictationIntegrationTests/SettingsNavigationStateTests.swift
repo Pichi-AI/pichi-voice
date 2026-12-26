@@ -670,7 +670,7 @@ final class SettingsNavigationStateTests: XCTestCase {
             let availability = SettingsSearchAvailability(
                 microphoneAuthorized: true, accessibilityEnabled: true,
                 savesTranscriptionHistory: true, savesAudioWithTranscriptionHistory: true,
-                overlayAtBottom: true, dictationScreenContextAvailable: supported
+                overlayAtBottom: true, dictationScreenContextAvailable: supported, seasonalTheme: nil
             )
             let matches = SettingsSearchIndex.results(for: "OCR", availability: availability)
             XCTAssertEqual(matches.contains { $0.target == .dictationScreenContext }, supported)
@@ -684,7 +684,8 @@ final class SettingsNavigationStateTests: XCTestCase {
             savesTranscriptionHistory: false,
             savesAudioWithTranscriptionHistory: false,
             overlayAtBottom: false,
-            dictationScreenContextAvailable: false
+            dictationScreenContextAvailable: false,
+            seasonalTheme: nil
         )
 
         let permissionTargets = SettingsSearchIndex.results(
@@ -738,7 +739,8 @@ final class SettingsNavigationStateTests: XCTestCase {
                 savesTranscriptionHistory: false,
                 savesAudioWithTranscriptionHistory: false,
                 overlayAtBottom: false,
-                dictationScreenContextAvailable: false
+                dictationScreenContextAvailable: false,
+                seasonalTheme: nil
             )
             for query in ["Share daily usage", "Share Analytics", "Share Detailed Analytics", "detailed anonymous analytics", "GeoIP", "RAM", "approximate location"] {
                 XCTAssertTrue(
@@ -757,7 +759,8 @@ final class SettingsNavigationStateTests: XCTestCase {
             savesTranscriptionHistory: true,
             savesAudioWithTranscriptionHistory: true,
             overlayAtBottom: true,
-            dictationScreenContextAvailable: false
+            dictationScreenContextAvailable: false,
+            seasonalTheme: nil
         )
         let gatedTargets: [(SettingsSearchTarget, String)] = [
             (.primaryDictationShortcuts, "primary dictation shortcuts"),

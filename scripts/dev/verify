@@ -80,6 +80,7 @@ NO_MODELS = {"REGISTRY_URL": "https://127.0.0.1:9", "PICHI_REGRESSION_HOME_SEED"
 # and every test that starts a recording would load the model.
 REAL_MODEL_TESTS = (
     "FluidDictationIntegrationTests/CustomDictionaryManualEntryTests/testProfileFreeLongDictationPreservesTextAndWordTimings",
+    "FluidDictationIntegrationTests/CustomDictionaryManualEntryTests/testSavedPronunciationIsPreparedBeforeFirstDictationWithoutPreview",
     "FluidDictationIntegrationTests/CustomDictionaryManualEntryTests/testTrainingTranscribesSpellingsAcrossPronunciationToggle",
     "FluidDictationIntegrationTests/CustomDictionaryManualEntryTests/testAutomaticSpeechEndWorksWithPronunciationOffAndAcrossToggles",
     "FluidDictationIntegrationTests/CustomDictionaryManualEntryTests/testCancelledSpeechMonitorCannotStopReplacementCapture",

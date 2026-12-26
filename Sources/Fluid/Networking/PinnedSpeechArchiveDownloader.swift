@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-nonisolated enum CohereV2ArchiveDownloader {
+nonisolated enum PinnedSpeechArchiveDownloader {
     typealias Transport = @Sendable (URL, @escaping @Sendable (Int64, Int64) -> Void) async throws -> (URL, URLResponse)
 
     enum DownloadError: LocalizedError {
@@ -34,7 +34,7 @@ nonisolated enum CohereV2ArchiveDownloader {
     }
 
     static func ensurePresent(
-        descriptor: CohereV2SpeechModelCatalog.Descriptor,
+        descriptor: any PinnedSpeechArchive,
         in modelsDirectory: URL,
         progressHandler: @escaping @Sendable (ModelPreparationProgress) -> Void = { _ in },
         transport: Transport? = nil
@@ -55,7 +55,7 @@ nonisolated enum CohereV2ArchiveDownloader {
     }
 
     private static func install(
-        descriptor: CohereV2SpeechModelCatalog.Descriptor,
+        descriptor: any PinnedSpeechArchive,
         modelsDirectory: URL,
         progressHandler: @escaping @Sendable (ModelPreparationProgress) -> Void,
         transport: Transport?

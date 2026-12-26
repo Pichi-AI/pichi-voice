@@ -137,13 +137,14 @@ struct FluidActionLabel: View {
 struct FluidCloseButton: View {
     @Environment(\.locale) private var locale
     var title = "Close"
+    var size = FluidActionSize.icon
     let action: () -> Void
 
     var body: some View {
         Button(action: self.action) {
             Image(systemName: "xmark")
         }
-        .fluidAction(size: .icon, quiet: true)
+        .fluidAction(size: self.size, quiet: true)
         .help(AppBrand.text(self.title, locale: self.locale))
         .accessibilityLabel(AppBrand.text(self.title, locale: self.locale))
     }
