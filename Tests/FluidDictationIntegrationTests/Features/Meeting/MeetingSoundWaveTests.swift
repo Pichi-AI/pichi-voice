@@ -1,0 +1,156 @@
+@preconcurrency import AVFoundation
+@testable import FluidVoice_Debug
+import SwiftUI
+import XCTest
+
+/// Pichi: the picture of a recording's sound, and the line on it that moves through the recording.
+@MainActor
+final class MeetingSoundWaveTests: XCTestCase {
+    private func power(_ decibels: Float) -> Float { pow(10, decibels / 10) }
+
+    // MARK: - The picture
+
+    func testBarsShowWhereSomebodySpeaks() {
+        let speech = self.power(-25), softer = self.power(-32), silence = self.power(-70)
+        let wave = MeetingSoundWave(duration: 8, powers: [speech, silence, softer, nil].flatMap { Array(repeating: $0, count: 40) })
+        let bars = wave.bars(40)
+        XCTAssertEqual(bars[5], 1, accuracy: 0.01)
+        XCTAssertEqual(bars[15], 0, accuracy: 0.01)
+        XCTAssertTrue((0.4...0.9).contains(bars[25]), "\(bars)")
+        XCTAssertEqual(bars[35], 0, "Nothing was recorded there, or it is not read yet")
+        // The same conversation far from the microphone looks the same.
+        let quiet = MeetingSoundWave(duration: 8, powers: wave.powers.map { $0.map { $0 / 100 } })
+        for (bar, other) in zip(bars, quiet.bars(40)) { XCTAssertEqual(bar, other, accuracy: 0.05) }
+    }
+
+    func testNoiseAndNothingStayFlatAtAnyWidth() {
+        XCTAssertEqual(MeetingSoundWave(duration: 5).bars(3), [0, 0, 0])
+        XCTAssertEqual(MeetingSoundWave(duration: 5, powers: [0, 0, 0, 0]).bars(2), [0, 0])
+        XCTAssertEqual(MeetingSoundWave(duration: 5).bars(0), [])
+        // A page can be wider than the picture has steps.
+        XCTAssertEqual(MeetingSoundWave(duration: 5, powers: [self.power(-20), self.power(-70)]).bars(6).count, 6)
+    }
+
+    /// Six seconds with silence in the middle. The right channel of a call can be the only one that is heard.
+    private func file(channels: Int = 1, seconds: Int = 6) throws -> URL {
+        let directory = PichiMeetingUIFixtures.temporaryDirectory("MeetingSoundWaveTests")
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("sound.caf"), frames = seconds * 16_000
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: AVAudioChannelCount(channels)))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames))), samples = try XCTUnwrap(buffer.floatChannelData)
+        buffer.frameLength = AVAudioFrameCount(frames)
+        for channel in 0..<channels {
+            for frame in 0..<frames { samples[channel][frame] = channel < channels - 1 || (32_000..<64_000).contains(frame) ? 0 : 0.2 * sin(Float(frame) * 0.2) }
+        }
+        try { try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer) }()
+        return url
+    }
+
+    /// Two seconds of sound, two that were not recorded, two of silence, two of sound: each stands in its place.
+    func testTheSoundIsReadIntoItsPlaceInTheRecording() async throws {
+        for channels in [1, 2] {
+            let wave = try await MeetingSoundWave.read(AVURLAsset(url: self.file(channels: channels)), stretches: [
+                .init(position: 0, elapsed: 0, duration: 2), .init(position: 4, elapsed: 2, duration: 4),
+            ], duration: 8) { _ in }
+            XCTAssertTrue(wave.isComplete)
+            XCTAssertEqual(wave.powers.count, MeetingSoundWave.steps)
+            let quarter = MeetingSoundWave.steps / 4, loud = Float(0.02) / Float(channels)
+            for (part, power) in [loud, nil, 0, loud].enumerated() {
+                for index in [part * quarter + 5, part * quarter + quarter / 2, (part + 1) * quarter - 5] {
+                    if let power {
+                        XCTAssertEqual(try XCTUnwrap(wave.powers[index]), power, accuracy: loud / 5, "\(channels) \(index)")
+                    } else {
+                        XCTAssertNil(wave.powers[index], "\(channels) \(index)")
+                    }
+                }
+            }
+            XCTAssertEqual(wave.bars(4).map { ($0 * 10).rounded() / 10 }, [1, 0, 0, 1])
+        }
+    }
+
+    func testAReadingThatIsNoLongerWantedEnds() async throws {
+        let url = try self.file(), stretches = (0..<5000).map { _ in MeetingSegmentPlaybackPlan.Stretch(position: 0, elapsed: 0, duration: 6) }
+        let begun = self.expectation(description: "A first picture")
+        begun.assertForOverFulfill = false
+        let reading = Task { try await MeetingSoundWave.read(AVURLAsset(url: url), stretches: stretches, duration: 6) { _ in begun.fulfill() } }
+        await self.fulfillment(of: [begun], timeout: 10)
+        reading.cancel()
+        do {
+            _ = try await reading.value
+            XCTFail("It was read to its end")
+        } catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+    }
+
+    func testAPieceThatCannotBeReadLeavesThePictureUnfinished() async throws {
+        let wave = try await MeetingSoundWave.read(AVURLAsset(url: self.file()), stretches: [
+            .init(position: 0, elapsed: 0, duration: 2), .init(position: 2, elapsed: 2, duration: .nan),
+        ], duration: 8) { _ in }
+        XCTAssertFalse(wave.isComplete)
+        XCTAssertNotNil(wave.powers[5], "The other pieces are shown")
+    }
+
+    func testARecordingWithoutSoundIsFlat() async throws {
+        let empty = try await MeetingSoundWave.read(AVMutableComposition(), stretches: [.init(position: 0, elapsed: 0, duration: 1)], duration: 1) { _ in }
+        XCTAssertEqual(empty, MeetingSoundWave(duration: 1))
+        XCTAssertFalse(empty.isComplete)
+    }
+
+    // MARK: - The line
+
+    func testAPlaceOnThePictureIsAMomentOfTheRecording() {
+        let line = MeetingSoundWaveLine(width: 210, duration: 100)
+        for (seconds, place) in [(0, 5), (50, 105), (100, 205)] as [(Double, CGFloat)] {
+            XCTAssertEqual(line.place(of: seconds), place, accuracy: 0.001)
+            XCTAssertEqual(line.seconds(at: place), seconds, accuracy: 0.001)
+        }
+        XCTAssertEqual(line.seconds(at: -40), 0)
+        XCTAssertEqual(line.seconds(at: 900), 100)
+        XCTAssertEqual(line.place(of: 200), 205)
+        XCTAssertEqual(MeetingSoundWaveLine(width: 210, duration: 0).place(of: 3), 5)
+        for (from, isBack, to) in [(20, true, 15), (20, false, 25), (2, true, 0), (98, false, 100)] as [(Double, Bool, Double)] {
+            XCTAssertEqual(MeetingSoundWaveLine.seconds(from, isBack: isBack, of: 100), to)
+        }
+        XCTAssertEqual(MeetingSoundWaveLine(width: 3, duration: 100).seconds(at: 2), 0)
+    }
+
+    private final class Model: ObservableObject {
+        @Published var position = 20.0
+        @Published var held: Double?
+        var sought: [Double] = []
+    }
+
+    private struct Page: View {
+        @ObservedObject var model: Model
+
+        var body: some View {
+            MeetingSoundWaveSlider(wave: nil, position: self.model.held ?? self.model.position, duration: 100, isPlaying: false, label: "Recording position",
+                                   value: "\(Int(self.model.held ?? self.model.position))", hold: { self.model.held = $0 },
+                                   seek: { self.model.sought.append($0); self.model.position = $0 })
+                .frame(width: 410)
+        }
+    }
+
+    func testTheLineIsMovedByThePointerAndByAssistiveTechnologies() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let model = Model(), host = PichiMeetingUIHost(Page(model: model), size: NSSize(width: 450, height: 120))
+        defer { host.close() }
+        await host.settle()
+        // The picture is 410 wide in the middle of the window, with 5 left free at each end.
+        func point(_ seconds: Double) -> NSPoint { NSPoint(x: 20 + 5 + 4 * seconds, y: 60) }
+        host.click(point(70), throughApplication: true)
+        await host.settle(timeout: 2) { model.sought.count == 1 }
+        XCTAssertEqual(try XCTUnwrap(model.sought.first), 70, accuracy: 0.5, "A click goes there")
+        XCTAssertNil(model.held)
+
+        host.drag(from: point(70), to: point(30))
+        await host.settle(timeout: 2) { model.sought.count == 2 }
+        XCTAssertEqual(model.sought.count, 2, "The sound moves once, when the line is let go")
+        XCTAssertEqual(try XCTUnwrap(model.sought.last), 30, accuracy: 0.5)
+        XCTAssertNil(model.held)
+
+        let slider = try XCTUnwrap(AccessibilityTree.elements(labelled: "Recording position", under: host.view).first, host.dump())
+        AccessibilityTree.change(slider, by: 1)
+        await host.settle(timeout: 2) { model.sought.count == 3 }
+        XCTAssertGreaterThan(try XCTUnwrap(model.sought.last), 30)
+    }
+}

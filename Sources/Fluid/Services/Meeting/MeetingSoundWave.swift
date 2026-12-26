@@ -1,0 +1,105 @@
+import Accelerate
+import AVFoundation
+import Foundation
+
+/// How loud a recording is from its beginning to its end, for a picture of its sound.
+nonisolated struct MeetingSoundWave: Equatable, Sendable {
+    /// More than the widest page has bars. An hour and a short paragraph take the same memory.
+    static let steps = 960
+
+    let duration: Double
+    /// The sound power of each step. Nil where nothing was recorded, or where it has not been read yet.
+    private(set) var powers: [Float?]
+    /// Every piece of the sound was read to its end.
+    private(set) var isComplete = false
+
+    init(duration: Double, powers: [Float?] = Array(repeating: nil, count: Self.steps)) {
+        self.duration = duration
+        self.powers = powers
+    }
+
+    /// Heights from 0, silence, to 1. They compare a recording with itself, so a quiet one and one whose bars last
+    /// ten seconds each still show where somebody speaks.
+    func bars(_ count: Int) -> [Float] {
+        guard count > 0 else { return [] }
+        let levels = (0..<count).map { bar -> Float? in
+            let first = bar * self.powers.count / count, last = max(first + 1, (bar + 1) * self.powers.count / count)
+            let known = self.powers[min(first, self.powers.count)..<min(last, self.powers.count)].compactMap { $0 }
+            return known.isEmpty ? nil : 10 * log10(known.reduce(0, +) / Float(known.count) + 1e-10)
+        }
+        let sorted = levels.compactMap { $0 }.sorted()
+        guard !sorted.isEmpty else { return Array(repeating: 0, count: count) }
+        let loud = sorted[(sorted.count - 1) * 95 / 100], quiet = sorted[sorted.count / 20]
+        // Even noise is no speech, and the deepest silence does not press everything else to the top.
+        guard loud > -75 else { return Array(repeating: 0, count: count) }
+        let floor = max(loud - 36, min(loud - 14, quiet))
+        // Squared, or the voices of a conversation would all look equally loud.
+        return levels.map { level in level.map { pow(min(1, max(0, ($0 - floor) / (loud - floor))), 2) } ?? 0 }
+    }
+
+    /// Reads the sound piece by piece and shows what is known so far. An hour takes a while on an old iPad.
+    static func read(_ asset: AVAsset, stretches: [MeetingSegmentPlaybackPlan.Stretch], duration: Double,
+                     show: @Sendable (MeetingSoundWave) async -> Void) async throws -> MeetingSoundWave {
+        var wave = MeetingSoundWave(duration: duration)
+        guard duration > 0, let track = try await asset.loadTracks(withMediaType: .audio).first else { return wave }
+        var sums = [Double](repeating: 0, count: self.steps), counts = [Int](repeating: 0, count: self.steps)
+        let clock = ContinuousClock()
+        var began = clock.now, unread = stretches.count
+        for stretch in stretches {
+            try Task.checkCancellation()
+            // One damaged minute stays flat, the others are shown.
+            guard let reader = try? AVAssetReader(asset: asset) else { continue }
+            reader.timeRange = CMTimeRange(start: CMTime(seconds: stretch.elapsed, preferredTimescale: 48_000),
+                                           duration: CMTime(seconds: stretch.duration, preferredTimescale: 48_000))
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+                AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
+                AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
+            ])
+            output.alwaysCopiesSampleData = false
+            guard reader.canAdd(output) else { continue }
+            reader.add(output)
+            guard reader.startReading() else { continue }
+            defer { reader.cancelReading() }
+            while let buffer = output.copyNextSampleBuffer() {
+                try Task.checkCancellation()
+                let start = buffer.presentationTimeStamp.seconds - stretch.elapsed + stretch.position
+                self.add(buffer, at: start, of: duration, to: &sums, counts: &counts)
+                guard clock.now - began > .milliseconds(200) else { continue }
+                wave.powers = self.powers(sums, counts)
+                await show(wave)
+                // Half of the time belongs to the sound that plays. iPadOS also ends a hidden app that never rests.
+                try await Task.sleep(for: .milliseconds(200))
+                began = clock.now
+            }
+            if reader.status == .completed { unread -= 1 }
+        }
+        wave.powers = self.powers(sums, counts)
+        wave.isComplete = unread == 0
+        return wave
+    }
+
+    private static func powers(_ sums: [Double], _ counts: [Int]) -> [Float?] {
+        zip(sums, counts).map { $1 == 0 ? nil : Float($0 / Double($1)) }
+    }
+
+    private static func add(_ buffer: CMSampleBuffer, at start: Double, of duration: Double, to sums: inout [Double], counts: inout [Int]) {
+        guard let description = buffer.formatDescription?.audioStreamBasicDescription, description.mSampleRate > 0, start.isFinite else { return }
+        let channels = Int(description.mChannelsPerFrame), step = duration / Double(self.steps)
+        try? buffer.withAudioBufferList { list, _ in
+            guard let data = list.first?.mData?.assumingMemoryBound(to: Float.self) else { return }
+            var frame = 0
+            while frame < buffer.numSamples {
+                let index = min(self.steps - 1, max(0, Int((start + Double(frame) / description.mSampleRate) / step)))
+                let end = Int(((Double(index + 1) * step - start) * description.mSampleRate).rounded(.up))
+                let next = index == self.steps - 1 ? buffer.numSamples : min(buffer.numSamples, max(frame + 1, end))
+                var sum: Float = 0
+                vDSP_svesq(data + frame * channels, 1, &sum, vDSP_Length((next - frame) * channels))
+                if sum.isFinite {
+                    sums[index] += Double(sum)
+                    counts[index] += (next - frame) * channels
+                }
+                frame = next
+            }
+        }
+    }
+}

@@ -158,6 +158,7 @@ Sources/Fluid/Services/Meeting/MeetingProcessingPipeline.swift
 Sources/Fluid/Services/Meeting/MeetingProcessingPipelineMemoryAttempt.swift
 Sources/Fluid/Services/Meeting/MeetingSegmentPlayback.swift
 Sources/Fluid/Services/Meeting/MeetingSoundStart.swift
+Sources/Fluid/Services/Meeting/MeetingSoundWave.swift
 Sources/Fluid/Services/Meeting/MeetingSessionCoordinator.swift
 Sources/Fluid/Services/Meeting/MeetingSessionPersistenceQueue.swift
 Sources/Fluid/Services/Meeting/MeetingSessionStore.swift
@@ -237,6 +238,7 @@ Sources/Fluid/UI/MeetingSegmentAudioPlayer.swift
 Sources/Fluid/UI/MeetingSpeakerPalette.swift
 Sources/Fluid/UI/MeetingUILocalization.swift
 Sources/Fluid/UI/Visualization/AudioWaveformBars.swift
+Sources/Fluid/UI/Visualization/MeetingSoundWaveSlider.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingOwnerVoiceProfile.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingSpeakerVoiceEncoder.swift
 Sources/Fluid/Services/Meeting/MeetingOwnerVoiceEnrollmentCapture.swift
