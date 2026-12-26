@@ -824,7 +824,16 @@ final class MeetingRecordingSourceTests: XCTestCase {
         unavailable.sourceMessage = "The selected app is no longer available. Refresh sources to choose it again."
         var recent = self.snapshot()
         recent.recentApplication = self.zoom
-        let scenarios = [("selected", self.snapshot()), ("empty", empty), ("in-person", inRoom), ("unavailable", unavailable), ("recent", recent)]
+        var video = self.snapshot()
+        video.windowVideo = MeetingVideoWindow(
+            id: 8,
+            processID: 42,
+            bundleID: "zoom",
+            application: "Synthetic",
+            title: "A window with a deliberately long name",
+            generation: video.profile.generation
+        )
+        let scenarios = [("selected", self.snapshot()), ("video", video), ("empty", empty), ("in-person", inRoom), ("unavailable", unavailable), ("recent", recent)]
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("meeting-source-prompt-review-\(UUID())", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         for (name, snapshot) in scenarios {
@@ -837,7 +846,7 @@ final class MeetingRecordingSourceTests: XCTestCase {
                     .appTheme(.adaptive(accent: FluidBrandColors.blue, colorScheme: scheme))
                     .environment(\.colorScheme, scheme)
                 let host = NSHostingView(rootView: content)
-                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 392, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 392, height: 348), styleMask: [.borderless], backing: .buffered, defer: false)
                 window.isReleasedWhenClosed = false
                 window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
                 window.contentView = host

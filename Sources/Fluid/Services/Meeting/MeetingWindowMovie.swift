@@ -138,7 +138,9 @@ final nonisolated class MeetingWindowMovieWriter {
             AVVideoCompressionPropertiesKey: [
                 AVVideoAverageBitRateKey: encoding.bitsPerSecond,
                 AVVideoExpectedSourceFrameRateKey: encoding.fps,
-                AVVideoMaxKeyFrameIntervalDurationKey: 1,
+                // Dense text is expensive at every keyframe. Keep the MOV recovery
+                // interval independent from the maximum decoder seek distance.
+                AVVideoMaxKeyFrameIntervalDurationKey: 3,
                 AVVideoAllowFrameReorderingKey: false
             ]
         ]
