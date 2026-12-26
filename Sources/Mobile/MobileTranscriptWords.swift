@@ -454,7 +454,7 @@ extension MobileTranscriptWords: PrivateProfileTransitionSaving {
 
 extension TranscriptWords {
     nonisolated init(_ paragraph: MeetingTranscriptExporter.DisplayParagraph) {
-        self.init(text: paragraph.text, rows: paragraph.segments.map { Row(id: $0.id, text: $0.text, heard: $0.heardText) })
+        self.init(text: paragraph.text, rows: paragraph.segments.map { Row(id: $0.id, text: $0.text, heard: $0.heardText.map(ReadableText.read)) })
     }
 }
 
