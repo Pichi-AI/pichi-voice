@@ -253,7 +253,10 @@ final class MobileDebugAudioInputTests: XCTestCase {
             let masked = try await self.capture(input, storage: .retainedFiles, masked: true)
             let ephemeral = try await self.capture(input, storage: .memoryOnly, masked: true)
             XCTAssertEqual(original.live.count, 6400)
-            XCTAssertTrue(original.saved == original.live)
+            XCTAssertEqual(original.saved.count, original.live.count)
+            // Stored compressed: the same sound, not the same numbers.
+            let change = zip(original.saved, original.live).map { abs($0 - $1) }.reduce(0, +) / Float(max(1, original.live.count))
+            XCTAssertLessThan(change, 0.01)
             XCTAssertTrue(masked.live == original.live)
             XCTAssertTrue(ephemeral.live == original.live)
             XCTAssertTrue(ephemeral.saved.isEmpty)

@@ -33,7 +33,8 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     /// The last picture that was read to its end, so that playing the same again shows it at once.
     private var lastWave: (sound: PlayedSound, wave: MeetingSoundWave)?
     private struct PlayedSound: Equatable {
-        let session: MeetingSessionID, track: UUID?, segments: [MeetingTranscriptSegmentID]
+        /// No paragraph stands for the whole recording, which sounds the same whichever word began it.
+        let session: MeetingSessionID, segments: [MeetingTranscriptSegmentID]
         let stretches: [MeetingSegmentPlaybackPlan.Stretch], duration: Double
     }
 
@@ -311,7 +312,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                     }
                 }
                 self.start()
-                self.readWave(of: composition, sessionID: sessionID)
+                self.readWave(of: sound.composition, sessionID: sessionID)
             } catch {
                 guard let self, !Task.isCancelled, self.requestID == requestID else { return }
                 self.stop()
@@ -323,7 +324,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     private func readWave(of sound: AVAsset, sessionID: MeetingSessionID) {
         guard self.player != nil else { return }
         let stretches = self.stretches, duration = self.progress.duration, requestID = self.requestID
-        let played = PlayedSound(session: sessionID, track: self.activeTrackID, segments: self.activeSegmentIDs, stretches: stretches, duration: duration)
+        let played = PlayedSound(session: sessionID, segments: self.isWholeRecording ? [] : self.activeSegmentIDs, stretches: stretches, duration: duration)
         if let last = self.lastWave, last.sound == played {
             self.progress.wave = last.wave
             return

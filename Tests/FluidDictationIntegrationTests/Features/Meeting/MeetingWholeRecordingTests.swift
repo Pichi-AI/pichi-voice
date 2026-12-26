@@ -198,20 +198,20 @@ final class MeetingWholeRecordingTests: XCTestCase {
                     let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
                     buffer.frameLength = AVAudioFrameCount(frames)
                     for frame in 0..<frames { buffer.floatChannelData?[0][frame] = Float(0.3 * sin(Double(tenth * frames + frame) * 2 * .pi * tone / rate)) }
-                    let sample = try MeetingCapturePCMConverter.sampleBuffer(buffer: buffer, presentationTime: CMTime(value: CMTimeValue(tenth), timescale: 10))
+                    let sample = try MeetingCapturePCMConverter.sampleBuffer(buffer: buffer, presentationTime: CMTime(value: CMTimeValue(tenth), timescale: 10), sampleRate: rate)
                     while !writer.enqueue(sample) { try await Task.sleep(for: .milliseconds(5)) }
                 }
             }
         }
         var tracks: [MeetingAudioTrack] = []
         let writers = try [MeetingAudioTrackKind.microphone, .applicationAudio].map {
-            try MeetingAudioChunkWriter(track: self.track($0, []), sessionDirectory: self.folder, chunkDuration: 2, eventHandler: { _ in })
+            try MeetingAudioChunkWriter(track: self.track($0, []), sessionDirectory: self.folder, chunkDuration: 60, eventHandler: { _ in })
         }
         try await record(.microphone, writers[0], rate: 16_000, [(440, 0..<20), (880, 30..<60)])
         try await record(.applicationAudio, writers[1], rate: 48_000, [(660, 5..<65)])
         for writer in writers { await tracks.append(writer.stop()) }
         XCTAssertEqual(Set(tracks.flatMap(\.chunks).map(\.relativeFilePath)), ["tracks/recording.mp4"])
-        XCTAssertGreaterThan(tracks[1].chunks.count, 2, "The parts of a long recording are marks in the file")
+        XCTAssertEqual(tracks.map(\.chunks.count), [2, 1], "A pause begins a new part, which is a mark in the same file")
         let session = self.session(tracks)
 
         let sound = try await MeetingSegmentPlayback.wholeRecording(of: session, directory: self.folder), played = try self.heard(sound)

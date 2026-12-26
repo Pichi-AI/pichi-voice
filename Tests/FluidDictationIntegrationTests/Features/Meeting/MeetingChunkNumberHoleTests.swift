@@ -39,7 +39,14 @@ final class MeetingChunkNumberHoleTests: XCTestCase {
 
         for track in stopped {
             XCTAssertEqual(track.chunks.map(\.sequence), [0, 1], track.kind.rawValue)
-            XCTAssertEqual(track.chunks.map(\.relativeFilePath), ["tracks/recording.mp4", "tracks/recording.mp4"])
+            #if os(iOS)
+            // A phone has one source. The file has no place for another one, which then gets files of its own.
+            let isInOneFile = track.kind == .microphone
+            #else
+            let isInOneFile = true
+            #endif
+            XCTAssertEqual(track.chunks.map(\.relativeFilePath), isInOneFile ? ["tracks/recording.mp4", "tracks/recording.mp4"]
+                : ["tracks/applicationAudio/000000.caf", "tracks/applicationAudio/000001.caf"])
             XCTAssertEqual(track.health.droppedSampleCount, 1, "The refused packet is lost input: \(track.kind.rawValue)")
         }
         try await self.assertSavedAndLoaded(recording, stopped, framesPerTrack: 2 * self.frames)

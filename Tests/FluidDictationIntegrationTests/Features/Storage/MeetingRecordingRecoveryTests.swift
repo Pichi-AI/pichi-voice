@@ -2,6 +2,7 @@
 import CoreMedia
 @testable import FluidVoice_Debug
 import Foundation
+import os
 import XCTest
 
 /// A call that is written into one compressed file by the real recorder: stopped, killed in the middle, and opened by
@@ -36,6 +37,37 @@ final class MeetingRecordingRecoveryTests: XCTestCase {
         let tracks = try await asset.loadTracks(withMediaType: .audio), duration = try await asset.load(.duration)
         XCTAssertEqual(tracks.count, 2)
         XCTAssertEqual(duration.seconds, 10, accuracy: 0.1)
+    }
+
+    /// A capture that fails to start, or a window that closes, can let go of a writer that still has sound to write.
+    func testAWriterThatNobodyHoldsStillWritesWhatItAccepted() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("LetGo-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: NSNumber(value: Int16(0o700))])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let isWaiting = DispatchSemaphore(value: 0), last = self.expectation(description: "The last sound is written")
+        weak var writer: MeetingAudioChunkWriter?
+        func fill() throws {
+            let held = try MeetingAudioChunkWriter(
+                track: .init(id: UUID(), kind: .microphone, sourceIdentifier: "s", sourceDisplayName: "S", format: nil,
+                             timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil),
+                             health: .waiting, chunks: []),
+                sessionDirectory: root, chunkDuration: 60, eventHandler: { _ in })
+            writer = held
+            XCTAssertTrue(try held.enqueue(self.sample(0, .microphone), onConsumed: { isWaiting.wait() }))
+            for tenth in 1..<29 { XCTAssertTrue(try held.enqueue(self.sample(tenth, .microphone))) }
+            XCTAssertTrue(try held.enqueue(self.sample(29, .microphone), onConsumed: { last.fulfill() }))
+        }
+        try fill()
+        isWaiting.signal()
+        await self.fulfillment(of: [last], timeout: 10)
+        let deadline = Date().addingTimeInterval(10)
+        // The reference is gone before the last work of the writer, which finishes the file.
+        while writer != nil || MeetingRecordingStream.isOpen(in: root), Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNil(writer)
+        let (file, contents) = try MeetingRecordingLibrary.open(MeetingRecordingStream.url(in: root))
+        close(file)
+        XCTAssertTrue(contents.isFinished)
+        XCTAssertGreaterThanOrEqual(contents.lastFrame(of: 2), Int64(3 * Self.rate))
     }
 
     /// Nothing is closed when a process is killed or the power goes. The second round loses every other file as well.
@@ -79,6 +111,52 @@ final class MeetingRecordingRecoveryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: MeetingRecordingStream.url(in: call.directory)), foreign)
         XCTAssertTrue(session.audioTracks.flatMap(\.chunks).allSatisfy { $0.relativeFilePath.hasSuffix(".caf") })
         try self.assertSound(of: session, in: call.directory, endingAt: 10...10)
+    }
+
+    /// The one file turns out to be unusable only at the first sound. No sound is lost: it goes into files of its own.
+    func testARecordingWhoseOneFileFailsGoesOnInSeparateFiles() async throws {
+        let call = try await self.start(); defer { try? FileManager.default.removeItem(at: call.root) }
+        let url = MeetingRecordingStream.url(in: call.directory), foreign = Data("not a recording".utf8)
+        try foreign.write(to: url)
+        try await self.speak(call)
+        var session = call.session
+        session.audioTracks = [await call.computer.stop(), await call.microphone.stop()]
+        XCTAssertEqual(try Data(contentsOf: url), foreign)
+        XCTAssertTrue(session.audioTracks.flatMap(\.chunks).allSatisfy { $0.relativeFilePath.hasSuffix(".caf") })
+        XCTAssertEqual(session.audioTracks.map(\.health.droppedSampleCount), [0, 0])
+        try self.assertSound(of: session, in: call.directory, endingAt: 10...10)
+    }
+
+    /// The disk fills up after five seconds and stays full. The user hears of it, the saved part stays usable, and the
+    /// recording does not claim to be complete.
+    func testAFullDiskAtTheEndIsNeverCalledComplete() async throws {
+        let isFull = OSAllocatedUnfairLock(initialState: false), failures = OSAllocatedUnfairLock(initialState: 0)
+        let call = try await self.start(); defer { try? FileManager.default.removeItem(at: call.root) }
+        _ = await call.computer.stop(); _ = await call.microphone.stop()
+        let stream = try XCTUnwrap(MeetingRecordingStream.attach(sessionDirectory: call.directory, writeHook: { _ in isFull.withLock { $0 } ? ENOSPC : nil }))
+        let track = try XCTUnwrap(call.session.audioTracks.last)
+        let writer = try MeetingAudioChunkWriter(track: track, sessionDirectory: call.directory, chunkDuration: 60, eventHandler: {
+            if case .interrupted(.writerFailure, _, _) = $0 { failures.withLock { $0 += 1 } }
+        })
+        for tenth in 0..<100 {
+            if tenth == 50 { isFull.withLock { $0 = true } }
+            XCTAssertTrue(try writer.enqueue(self.sample(tenth, .microphone)), "Capture goes on")
+            _ = await writer.snapshot()
+        }
+        XCTAssertEqual(failures.withLock { $0 }, 1, "Told once, not for every packet")
+        let stopped = await writer.stop()
+        XCTAssertThrowsError(try stream.detach())
+
+        XCTAssertGreaterThan(stopped.health.droppedSampleCount, 0)
+        let chunk = try XCTUnwrap(stopped.chunks.first)
+        XCTAssertEqual(stopped.chunks.count, 1)
+        XCTAssertEqual(chunk.finalizationState, .finalized)
+        XCTAssertTrue((3.9...5.1).contains(chunk.presentationEnd.seconds), "\(chunk.presentationEnd.seconds)")
+        let sound = try chunk.storedSound.open(at: chunk.fileURL(relativeTo: call.directory))
+        XCTAssertEqual(Double(sound.length) / Double(Self.rate), chunk.presentationEnd.seconds, accuracy: 0.001)
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        let list = try decoder.decode(MeetingAudioTrack.self, from: Data(contentsOf: call.directory.appendingPathComponent("tracks/microphone/track.json")))
+        XCTAssertEqual(list.health.droppedSampleCount, stopped.health.droppedSampleCount, "Also in what is read after a crash")
     }
 
     // MARK: Recording

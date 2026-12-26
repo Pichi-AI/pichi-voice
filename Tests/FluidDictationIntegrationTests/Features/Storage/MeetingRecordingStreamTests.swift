@@ -86,6 +86,77 @@ final class MeetingRecordingStreamTests: XCTestCase {
         XCTAssertEqual(try self.clicks(url, self.microphone, origin: 0), Array(0..<40))
     }
 
+    /// The disk is still full when the recording ends. The writer has to say so, and takes nothing for saved.
+    func testAnEndThatTheDiskRefusesIsAnError() throws {
+        let directory = try self.makeDirectory(); defer { try? FileManager.default.removeItem(at: directory) }
+        let isFull = Flag(), url = Stream.url(in: directory)
+        let stream = try XCTUnwrap(Stream.attach(sessionDirectory: directory, writeHook: { _ in isFull.value ? ENOSPC : nil }))
+        try self.feed(stream, self.microphone, 0..<50)
+        try stream.mark(JSONEncoder().encode(MeetingRecordingPart(track: 2, firstFrame: 0, origin: 0)))
+        XCTAssertFalse(stream.isBehind)
+        isFull.value = true
+        try self.feed(stream, self.microphone, 50..<100, startsPart: false)
+        XCTAssertTrue(stream.isBehind)
+        XCTAssertThrowsError(try stream.finish(source: self.microphone))
+        XCTAssertThrowsError(try stream.detach())
+        XCTAssertFalse(Stream.isOpen(in: directory))
+        isFull.value = false
+        try Stream.recover(sessionDirectory: directory)
+        XCTAssertTrue(try self.contents(url).isFinished)
+        XCTAssertEqual(try self.clicks(url, self.microphone, origin: 0), Array(0..<5))
+    }
+
+    /// The power goes while a finished file is opened again: its header still says that it is finished, and the index is gone.
+    func testAFinishedHeaderWithoutAnIndexIsRepaired() async throws {
+        let directory = try self.makeDirectory(); defer { try? FileManager.default.removeItem(at: directory) }
+        let url = Stream.url(in: directory), stream = try XCTUnwrap(Stream.attach(sessionDirectory: directory))
+        try self.feed(stream, self.microphone, 0..<50)
+        try stream.mark(JSONEncoder().encode(MeetingRecordingPart(track: 2, firstFrame: 0, origin: 0)))
+        try stream.detach()
+        let whole = try self.contents(url)
+        XCTAssertTrue(whole.isFinished)
+        for left in [whole.end, whole.end + 40] {
+            XCTAssertEqual(truncate(url.path, off_t(left)), 0)
+            XCTAssertFalse(try self.contents(url).isFinished)
+            try Stream.recover(sessionDirectory: directory)
+            XCTAssertTrue(try self.contents(url).isFinished)
+            let system = try await self.systemClicks(url, origin: 0)
+            XCTAssertEqual(system, [2: Array(0..<5)])
+        }
+    }
+
+    /// Somebody read a killed recording before it was recovered. What was cut off its end is not believed afterwards.
+    func testNothingIsBelievedOfAnEndThatRecoveryCutOff() throws {
+        let directory = try self.makeDirectory(); defer { try? FileManager.default.removeItem(at: directory) }
+        let url = Stream.url(in: directory), stream = Stream(url: url)
+        try self.feed(stream, self.microphone, 0..<100)
+        try stream.mark(JSONEncoder().encode(MeetingRecordingPart(track: 2, firstFrame: 0, origin: 0)))
+        let read = try self.contents(url), last = try XCTUnwrap(read.runs[2]?.last)
+        // The disk knew the length of the last piece and never got its sound. A long recording's index is longer than that.
+        let damaged = try FileHandle(forWritingTo: url)
+        try damaged.seek(toOffset: UInt64(last.offset)); try damaged.write(contentsOf: Data(count: 64)); try damaged.close()
+        XCTAssertEqual(try self.contents(url).packetCount(of: 2), read.packetCount(of: 2))
+        try Stream.recover(sessionDirectory: directory)
+        XCTAssertEqual(try self.contents(url).packetCount(of: 2), last.firstPacket)
+    }
+
+    /// One source began before the one that opened the file. A player still shows its beginning after the file went on.
+    func testAFileThatGoesOnKeepsTheSoundBeforeItsFirstFrame() throws {
+        let directory = try self.makeDirectory(); defer { try? FileManager.default.removeItem(at: directory) }
+        let url = Stream.url(in: directory), first = try XCTUnwrap(Stream.attach(sessionDirectory: directory))
+        try self.feed(first, self.application, 10..<40, channels: 2)
+        try first.mark(JSONEncoder().encode(MeetingRecordingPart(track: 1, firstFrame: 0, origin: 1)))
+        let early = try self.feed(first, self.microphone, 5..<40)
+        XCTAssertEqual(early.lowerBound, -24_000)
+        try first.mark(JSONEncoder().encode(MeetingRecordingPart(track: 2, firstFrame: early.lowerBound, origin: 1)))
+        try first.detach()
+        XCTAssertEqual(try self.contents(url).playbackStart, -0.5, accuracy: 0.001)
+        let second = try XCTUnwrap(Stream.attach(sessionDirectory: directory))
+        try self.feed(second, self.microphone, 60..<80)
+        try second.detach()
+        XCTAssertEqual(try self.contents(url).playbackStart, -0.5, accuracy: 0.001)
+    }
+
     func testAFinishedFileGoesOnWithItsClock() async throws {
         let directory = try self.makeDirectory(); defer { try? FileManager.default.removeItem(at: directory) }
         let url = Stream.url(in: directory)

@@ -155,9 +155,12 @@ nonisolated enum MeetingRecordingLibrary {
             guard fstat(file, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { throw Container.Failure.notARecording }
             let birth = info.st_birthtimespec.tv_sec &* 1_000_000_000 &+ info.st_birthtimespec.tv_nsec
             func isSame(_ entry: Known) -> Bool { entry.device == info.st_dev && entry.number == info.st_ino && entry.birth == birth }
-            var contents = self.lock.withLock { self.known.first(where: isSame)?.contents } ?? .init()
+            let before = self.lock.withLock { self.known.first(where: isSame)?.contents }
+            var contents = before ?? .init()
             if contents.end > Int64(info.st_size) { contents = .init() }
             try contents.read(file)
+            // Recovery cuts off a torn end before it finishes a file, so nothing known of that end counts any more.
+            if let before, before.isFinished != contents.isFinished { contents = .init(); try contents.read(file) }
             self.lock.withLock {
                 self.known.removeAll(where: isSame)
                 self.known.insert(.init(device: info.st_dev, number: info.st_ino, birth: birth, contents: contents), at: 0)

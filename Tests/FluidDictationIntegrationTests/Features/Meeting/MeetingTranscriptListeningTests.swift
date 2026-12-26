@@ -119,7 +119,9 @@ final class MeetingTranscriptListeningTests: XCTestCase {
         await self.wait(host, "The word in the middle of thirteen seconds") { self.lit(host) == ["today"] }
         XCTAssertTrue((6...7).contains(try XCTUnwrap(host.playerSecond)))
         try self.press("Back 5 seconds", on: host)
-        await self.wait(host, "Five seconds before") { self.lit(host) == ["us"] }
+        // A word so short is said at the end of its long second, so the one before it is still lit.
+        await self.wait(host, "Five seconds before") { self.lit(host) == ["Let"] }
+        XCTAssertEqual(host.playerSecond, 1)
         XCTAssertTrue(host.playerSays("Play recording"))
     }
 

@@ -18,6 +18,7 @@ final nonisolated class MeetingRecordingStreamSink: MeetingAudioChunkSink, @unch
     private var intent: MeetingAudioChunkLedgerIntent?
     private var stored: MeetingRecordingStream.Appended?
     private var isEnded = false
+    private(set) var isUnusable = false
 
     init(stream: MeetingRecordingStream, kind: MeetingAudioTrackKind, voiceMask: MeetingVoiceMask? = nil) {
         self.stream = stream; self.source = .init(kind); self.voiceMask = voiceMask
@@ -64,7 +65,7 @@ final nonisolated class MeetingRecordingStreamSink: MeetingAudioChunkSink, @unch
                                                startingPartAt: self.stored == nil ? pts.seconds : nil)
             if self.stored == nil { self.stored = added; self.markBeginning(added.firstFrame) }
             else { self.stored?.frameCount += added.frameCount }
-        } catch let error as MeetingRecordingContainer.Failure { throw MeetingPCMSinkError.underlyingFileError(String(describing: error)) }
+        } catch let error as MeetingRecordingContainer.Failure { self.isUnusable = error.isLasting; throw MeetingPCMSinkError.underlyingFileError(String(describing: error)) }
         let duration = CMTime(seconds: Double(frames) / asbd.mSampleRate, preferredTimescale: 1_000_000_000)
         return .init(framesAccepted: Int64(frames), framesWritten: Int64(frames), presentationStart: pts, presentationDuration: duration)
     }

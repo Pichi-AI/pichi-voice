@@ -198,9 +198,11 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
             return false
         }
         let sampleBox = SampleBox(sampleBuffer, producerEpoch: producerEpoch)
-        self.queue.async { [weak self, sampleBox] in
-            defer { self?.pendingSlots.signal(); self?.audioBudget.release(reservation) }
-            self?.consume(sampleBox.sampleBuffer, producerEpoch: sampleBox.producerEpoch)
+        // Sound that was accepted is written even if nobody holds the writer any more. A semaphore with a slot
+        // taken must not be deallocated either: the system ends the app for it.
+        self.queue.async { [self, sampleBox] in
+            defer { self.pendingSlots.signal(); self.audioBudget.release(reservation) }
+            self.consume(sampleBox.sampleBuffer, producerEpoch: sampleBox.producerEpoch)
             onConsumed?()
         }
         self.stateLock.unlock()
@@ -612,7 +614,22 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
                 }
                 activeChunk.clockMapping = try activeChunk.clockMapping.map { try $0.appending(hostMapping) } ?? hostMapping
             }
-            let receipt = try activeChunk.sink.append(sampleBuffer)
+            let receipt: MeetingPCMAppendReceipt
+            do { receipt = try activeChunk.sink.append(sampleBuffer) }
+            catch where activeChunk.sink.isUnusable && self.recording != nil {
+                // The one file can take no more of this source. The recording goes on in files of its own, with this sound first.
+                self.reportWriterFailure(detail: "The recording goes on in separate files: \(error.localizedDescription)")
+                self.voiceMask?.reset()
+                self.scheduleActiveChunkFinalization()
+                try? self.recording?.finish(source: .init(self.track.kind))
+                self.leaveRecording()
+                try self.beginChunk(with: sampleBuffer, at: presentationTime, producerEpoch: producerEpoch,
+                    discontinuities: activeChunk.framesWritten == 0 ? activeChunk.discontinuities : [])
+                guard let replacement = self.activeChunk else { return }
+                activeChunk = replacement
+                activeChunk.clockMapping = hostMapping
+                receipt = try activeChunk.sink.append(sampleBuffer)
+            }
             guard receipt.framesAccepted == receipt.framesWritten,
                   receipt.framesAccepted == Int64(CMSampleBufferGetNumSamples(sampleBuffer))
             else {
@@ -625,9 +642,10 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
                 try self.writeCheckpoint(for: &activeChunk)
             }
             self.activeChunk = activeChunk
-            let recoveredFromWriterFailure = self.hasReportedWriterFailure
-            self.hasReportedWriterFailure = false
-            self.track.health.status = .healthy
+            let isBehind = self.recording?.isBehind == true
+            if isBehind { self.reportWriterFailure(detail: "The disk takes no sound now. It is kept in memory and tried again.") }
+            let recoveredFromWriterFailure = self.hasReportedWriterFailure && !isBehind
+            if !isBehind { self.hasReportedWriterFailure = false; self.track.health.status = .healthy }
             self.track.health.lastPresentationTime = Self.mediaTime(presentationTime)
             let now = Date()
             self.track.health.lastSampleAt = now
@@ -644,7 +662,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
                 self.lastLevelMeasurement = now
                 self.track.health.level = Self.normalizedLevel(fromPeak: peak ?? 0)
             }
-            self.track.health.detail = nil
+            if !isBehind { self.track.health.detail = nil }
             self.emitHealthIfNeeded(force: recoveredFromWriterFailure)
         } catch {
             self.voiceMask?.reset()
@@ -803,8 +821,10 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
     private func receiveJournal(_ chunks: [MeetingAudioChunk], error: Error?) {
         for chunk in chunks {
             guard let index = self.track.chunks.firstIndex(where: { $0.id == chunk.id }) else { continue }
-            let wasReady = self.track.chunks[index].finalizationState == .finalized
+            let captured = self.track.chunks[index], wasReady = captured.finalizationState == .finalized
             self.track.chunks[index] = chunk
+            // A part that came out shorter than it was captured is lost input.
+            if chunk.finalizationState == .finalized, chunk.lacksSound(of: captured) { self.track.health.droppedSampleCount += 1 }
             if !wasReady, chunk.finalizationState == .finalized, let asset = chunk.captureAnalysisAsset,
                let rate = asset.sampleRate, let channels = asset.channelCount {
                 self.eventHandler(.chunkFinalized(trackID: self.track.id, chunk: chunk,
@@ -854,6 +874,8 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
 
     private func completeStop() {
         self.leaveRecording()
+        // The transcript of a recording that misses a part is never called complete.
+        self.track.health.droppedSampleCount += self.track.chunks.filter { $0.finalizationState == .writing && $0.lacksSound(of: $0) }.count
         self.track.chunks.sort { $0.sequence < $1.sequence }
         self.track.health.status = self.track.chunks.contains(where: { $0.finalizationState == .finalized })
             ? .stopped

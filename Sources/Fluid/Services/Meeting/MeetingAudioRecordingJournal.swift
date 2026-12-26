@@ -107,11 +107,13 @@ final nonisolated class MeetingAudioRecordingJournal: @unchecked Sendable {
             if chunk.finalizationState == .writing {
                 do {
                     try self.hook?(.finalize)
-                    chunk = try chunk.recovered(in: self.directory)
+                    // Nothing follows the last snapshot: what the disk did not take by now is lost, the rest is kept.
+                    chunk = try chunk.recovered(in: self.directory, isRecovering: snapshot.final)
                 } catch MeetingRecordingContainer.Failure.notYetWritten where !snapshot.final {
                     // Its last packets come with the sound that follows; the next snapshot finds them.
                 } catch { failure = failure ?? error }
             }
+            if snapshot.final, chunk.lacksSound(of: track.chunks[index]) { track.health.droppedSampleCount += 1 }
             // Even a not-yet-verified partial has an exact recovery extent and clock. It is
             // never admitted to inference until recovery independently validates the container.
             var captureRecorded = false

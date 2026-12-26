@@ -128,6 +128,7 @@ nonisolated protocol MeetingAudioChunkSink: AnyObject, Sendable {
     func writeRecoveryMetadata(_ data: Data) throws
     func describe(_ intent: MeetingAudioChunkLedgerIntent)
     func storedAsset() -> MeetingAudioAsset?
+    var isUnusable: Bool { get }
 
     /// Abandons the in-progress chunk and removes any partial artifact. After `cancel()` — and
     /// after any unresolved write failure — the final (non-`.partial`) path must never come into
@@ -142,4 +143,6 @@ nonisolated extension MeetingAudioChunkSink {
     /// beginning, and at its end where the chunk lies. Nil for a file of its own.
     func describe(_ intent: MeetingAudioChunkLedgerIntent) {}
     func storedAsset() -> MeetingAudioAsset? { nil }
+    /// Pichi: true once the place this sink writes to can take no more sound, so that the next one goes elsewhere.
+    var isUnusable: Bool { false }
 }

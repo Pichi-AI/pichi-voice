@@ -137,6 +137,12 @@ nonisolated extension MeetingAudioChunk {
         return chunk
     }
 
+    /// Whether a part of the recording's file holds less than the recorder gave it.
+    func lacksSound(of captured: MeetingAudioChunk) -> Bool {
+        guard let given = captured.captureAnalysisAsset, given.encoding == .aacLCRecordingV1, let frames = given.frameCount else { return false }
+        return self.finalizationState != .finalized || (self.captureAnalysisAsset?.frameCount ?? 0) < frames
+    }
+
     private mutating func shorten(to frames: Int64) {
         guard let rate = self.captureAnalysisAsset?.sampleRate, let count = self.captureAnalysisAsset?.frameCount, frames < count else { return }
         self.captureAnalysisAsset?.frameCount = frames

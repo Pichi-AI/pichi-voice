@@ -82,7 +82,7 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
     /// The recording's writer, shared by every source of the same recording in this process.
     /// Nothing is created on disk before the first sound. Each call needs one `detach`.
     /// Nil where something that is not a recording has the file's name; it is left alone.
-    static func attach(sessionDirectory: URL) -> MeetingRecordingStream? {
+    static func attach(sessionDirectory: URL, writeHook: (@Sendable (Int) -> Int32?)? = nil) -> MeetingRecordingStream? {
         let url = self.url(in: sessionDirectory)
         return self.registry.withLock {
             if self.open[url.path] == nil, FileManager.default.fileExists(atPath: url.path) {
@@ -90,7 +90,7 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
                 close(file)
                 guard contents.marks.contains(where: { MeetingRecordingPart.decode($0.json) != nil }) else { return nil }
             }
-            let stream = self.open[url.path] ?? MeetingRecordingStream(url: url)
+            let stream = self.open[url.path] ?? MeetingRecordingStream(url: url, writeHook: writeHook)
             self.open[url.path] = stream
             stream.owners += 1
             return stream
@@ -101,11 +101,16 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
     func detach() throws {
         let isLast = Self.registry.withLock { () -> Bool in
             self.owners -= 1
-            guard self.owners <= 0 else { return false }
-            if Self.open[self.url.path] === self { Self.open[self.url.path] = nil }
-            return true
+            return self.owners <= 0
         }
-        if isLast { try self.finish() }
+        guard isLast else { return }
+        // Until the file is finished it belongs to this writer: recovery leaves it alone, and whoever records on joins it.
+        defer {
+            Self.registry.withLock {
+                if self.owners <= 0, Self.open[self.url.path] === self { Self.open[self.url.path] = nil }
+            }
+        }
+        try self.finish()
     }
 
     static func isOpen(in sessionDirectory: URL) -> Bool {
@@ -180,9 +185,14 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
             guard let track = self.tracks[source.number] else { return }
             if let resampler = track.resampler { track.resampler = nil; try self.encode(resampler.convert(nil), track) }
             try self.flush(track)
+            // The disk may still refuse. Then the end of the sound is only in memory, and the caller has to know.
+            try self.writeWaiting()
         }
         self.sync()
     }
+
+    /// The disk did not take what was written last. It waits in memory and is tried again with the next sound.
+    var isBehind: Bool { self.lock.withLock { !self.unwritten.isEmpty } }
 
     private func track(_ source: Source, sampleRate: Double, channelCount: Int, second: Double?) throws -> Track {
         if self.file < 0 { try self.openFile(source, sampleRate: sampleRate, channelCount: channelCount, second: second ?? 0) }
@@ -251,24 +261,27 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
         var contents = MeetingRecordingContents()
         try contents.read(file, checking: true)
         guard !contents.tracks.isEmpty else { throw Container.Failure.notARecording }
+        let parts = contents.marks.compactMap { MeetingRecordingPart.decode($0.json) }
         var tracks: [UInt32: Track] = [:]
         for known in contents.tracks {
             let encoder = try Encoder(sampleRate: known.sampleRate, channelCount: known.channelCount)
             let packets = contents.packetCount(of: known.number)
             let lead = known.leadIn - encoder.priming
             let track = Track(known, encoder: encoder, runs: contents.runs[known.number] ?? [], position: packets * Container.framesPerPacket - lead)
-            track.firstSound = packets > 0 ? 0 : nil
+            track.firstSound = packets > 0 ? parts.filter { $0.track == known.number }.map(\.firstFrame).min() ?? 0 : nil
             tracks[known.number] = track
         }
-        self.origin = contents.marks.lazy.compactMap { MeetingRecordingPart.decode($0.json)?.origin }.first
-        guard self.origin != nil else { throw Container.Failure.damaged }
+        guard let origin = parts.first?.origin else { throw Container.Failure.damaged }
         self.file = file
         do {
             try self.writeFully(Container.openHeader()[...], at: Container.reservedOffset)
+            // The disk has to know that the file is open before the index goes, or a power loss leaves neither.
+            guard Self.fullSync(file) else { throw Container.Failure.writeFailed(errno) }
             guard ftruncate(file, off_t(contents.end)) == 0 else { throw Container.Failure.writeFailed(errno) }
         } catch { self.file = -1; throw error }
         self.headLength = Int(Container.reservedOffset) + 16 + contents.head.count
         self.tracks = tracks; self.end = contents.end; self.sequence = contents.fragmentCount
+        self.origin = origin; self.unwritten = Data()
     }
 
     var originSecond: Double? { self.lock.withLock { self.origin } }
@@ -309,8 +322,8 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
     private func flush(_ track: Track) throws {
         guard !track.isFlushed, track.firstSound != nil else { return }
         track.isFlushed = true
+        defer { self.writeFragment(track) }
         self.take(try track.encoder.finish(), track)
-        self.writeFragment(track)
     }
 
     private func encode(_ samples: Data, _ track: Track) throws {
@@ -398,17 +411,21 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
     private func finish() throws {
         try self.lock.withLock {
             guard self.file >= 0 else { return }
-            defer { close(self.file); self.file = -1 }
-            for track in self.tracks.values { try self.flush(track) }
+            defer { close(self.file); self.file = -1; self.unwritten = Data() }
+            // One source that cannot end takes nothing from the other one.
+            var failure: Error?
+            for track in self.tracks.values { do { try self.flush(track) } catch { failure = failure ?? error } }
             try self.writeWaiting()
-            try Self.writeIndex(self.file, end: self.end, tracks: self.tracks.values.filter { $0.firstSound != nil }.map {
-                (track: $0.description, runs: $0.runs, length: $0.position, start: $0.firstSound ?? 0)
+            try Self.writeIndex(self.file, end: self.end, tracks: self.tracks.values.filter { $0.firstSound != nil && !$0.runs.isEmpty }.map {
+                (track: $0.description, runs: $0.runs, start: $0.firstSound ?? 0,
+                 length: min($0.position, $0.packetCount * Container.framesPerPacket - $0.description.leadIn))
             })
+            if let failure { throw failure }
         }
     }
 
     /// Turns the fragments into an ordinary MP4. The file is a valid recording before, between and after the two writes.
-    private static func writeIndex(_ file: Int32, end: Int64, tracks: [(track: Container.Track, runs: [Container.Run], length: Int64, start: Int64)]) throws {
+    private static func writeIndex(_ file: Int32, end: Int64, tracks: [(track: Container.Track, runs: [Container.Run], start: Int64, length: Int64)]) throws {
         guard !tracks.isEmpty else { return }
         let sorted = tracks.sorted { $0.track.number < $1.track.number }
         let start = sorted.map { Double($0.start) / $0.track.sampleRate }.min() ?? 0
@@ -440,7 +457,7 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
             guard let runs = contents.runs[track.number], !runs.isEmpty else { return nil }
             let last = contents.packetCount(of: track.number) * Container.framesPerPacket - track.leadIn
             let first = parts.filter { $0.track == track.number }.map(\.firstFrame).min() ?? 0
-            return last > first ? (track, runs, last, first) : nil
+            return last > first ? (track, runs, first, last) : nil
         })
     }
 }
