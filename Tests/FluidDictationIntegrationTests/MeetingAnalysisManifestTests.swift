@@ -46,11 +46,12 @@ final class MeetingAnalysisManifestTests: XCTestCase {
         XCTAssertEqual(span.presentationInterval.end, 10.001, accuracy: 0.000_001)
         XCTAssertEqual(span.presentationMapping.rateRatio, 1.0001, accuracy: 0.000_001)
         XCTAssertEqual(span.timing.deDrift, .notApplicable)
-        try MeetingHostClockMapping.validatePlaybackSpan(span, chunk: audio, origin: 100)
-        XCTAssertThrowsError(try MeetingHostClockMapping.validatePlaybackSpan(span, chunk: audio, origin: 100.1))
+        let playback = MeetingHostClockMapping.PlaybackChunk(trackID: mic.id, chunk: audio)
+        try playback.validate(span, origin: 100)
+        XCTAssertThrowsError(try playback.validate(span, origin: 100.1))
         var shiftedMap = audio
         shiftedMap.clockMapping?.spans[0].hostStart = self.mediaTime(100.1)
-        XCTAssertThrowsError(try MeetingHostClockMapping.validatePlaybackSpan(span, chunk: shiftedMap, origin: 100))
+        XCTAssertThrowsError(try MeetingHostClockMapping.PlaybackChunk(trackID: mic.id, chunk: shiftedMap).validate(span, origin: 100))
         XCTAssertNotNil(span.chunk.clockMappingDigest)
         XCTAssertEqual(try JSONDecoder().decode(MeetingAnalysisManifest.self, from: JSONEncoder().encode(manifest)), manifest)
         let restored = try JSONDecoder().decode(MeetingSession.self, from: JSONEncoder().encode(plan.request.session))
@@ -123,6 +124,19 @@ final class MeetingAnalysisManifestTests: XCTestCase {
         XCTAssertEqual(last.sourceLocalInterval.end, duration, accuracy: 0.000_001)
         XCTAssertEqual(try manifest.validated(against: plan), manifest)
 
+        let session = plan.request.session, directory = plan.request.sessionDirectory
+        let segment = try MeetingSegmentPlaybackPlan.wholeTrack(track.id, of: session)
+        let saved = try MeetingSegmentPlaybackPlan.slices(session: session, segment: segment, manifest: manifest, directory: directory, skippingUnreadable: false)
+        let direct = try MeetingSegmentPlaybackPlan.slices(session: session, segment: segment, directory: directory)
+        XCTAssertEqual(saved.count, anchorCount)
+        XCTAssertEqual(direct.count, anchorCount)
+        for (index, pair) in zip(saved, direct).enumerated() {
+            XCTAssertEqual(pair.0.source, pair.1.source)
+            XCTAssertEqual(pair.0.start, Double(index * framesPerAnchor) / sampleRate, accuracy: 0.000_001)
+            XCTAssertEqual(pair.0.end, pair.1.end, accuracy: 0.000_001)
+            XCTAssertEqual(pair.0.position, pair.1.position, accuracy: 0.000_001)
+        }
+
         var altered = track
         let middle = anchorCount / 2
         let shifted = MeetingMediaTime(value: hostTime(frame: middle * framesPerAnchor).value + 1, timescale: 1_000_000_000)
@@ -137,6 +151,104 @@ final class MeetingAnalysisManifestTests: XCTestCase {
             XCTAssertEqual(error as? MeetingAnalysisManifestError,
                 .chunkIdentityDisagreesWithPlan(.init(trackID: track.id, chunkID: audio.id)))
         }
+    }
+
+    func testPlaybackChecksEachPieceEvenWhenTheClockWasAlreadyRead() throws {
+        let audio = self.hostClockChunk(gap: true)
+        let mic = self.track(kind: .microphone, chunks: [audio], eras: [self.era(protection: .voiceProcessed, start: 0)])
+        let plan = self.plan(mode: .onlineCall, tracks: [mic], recordingTimePolicy: .hostMonotonicV1)
+        let observed = self.observed(audio, duration: 10, priming: .notApplicable(.linearPCMFloat32CAFV1))
+        let manifest = try MeetingAnalysisManifestBuilder(plan: plan, observer: self.observer([(mic.id, audio, observed)])).build()
+        let segment = try MeetingSegmentPlaybackPlan.wholeTrack(mic.id, of: plan.request.session)
+        let track = try XCTUnwrap(manifest.tracks.first)
+        let first = try XCTUnwrap(track.spans.first), second = try XCTUnwrap(track.spans.last)
+        guard case let .observed(short) = self.observed(audio, duration: 9) else { return XCTFail("Missing decoded facts") }
+        var other = audio
+        other.sequence += 1
+        let wrong = MeetingAnalysisChunkIdentity(trackID: mic.id, chunk: other)
+        for (identity, facts, source) in [(wrong, second.observed, second.sourceLocalInterval),
+                                          (second.chunk, short, second.sourceLocalInterval),
+                                          (second.chunk, second.observed, first.sourceLocalInterval)] {
+            let changed = MeetingAnalysisSpan(
+                id: second.id,
+                chunk: identity,
+                pieceIndex: second.pieceIndex,
+                trackKind: second.trackKind,
+                analysisEpochID: second.analysisEpochID,
+                recordedInterval: second.recordedInterval,
+                sourceLocalInterval: source,
+                analysisInterval: second.analysisInterval,
+                presentationInterval: second.presentationInterval,
+                presentationMapping: second.presentationMapping,
+                captureEra: second.captureEra,
+                admission: second.admission,
+                observed: facts,
+                discontinuity: second.discontinuity,
+                timing: second.timing
+            )
+            for spans in [[first, changed], [changed, first]] {
+                let edited = self.replacing(manifest, tracks: [.init(id: track.id, kind: track.kind, spans: spans, gaps: track.gaps, epochs: track.epochs)])
+                func play(skipping: Bool) throws -> [MeetingSegmentPlaybackPlan.Slice] {
+                    try MeetingSegmentPlaybackPlan.slices(session: plan.request.session, segment: segment, manifest: edited, directory: plan.request.sessionDirectory, skippingUnreadable: skipping)
+                }
+                XCTAssertThrowsError(try play(skipping: false))
+                let sound = try play(skipping: true)
+                XCTAssertEqual(sound.map(\.position), [0])
+                XCTAssertEqual(sound.map(\.end), [5])
+            }
+        }
+
+        // A different track can carry the same chunk UUID. Its archived audio never replaces this microphone.
+        var session = plan.request.session
+        other.captureAnalysisAsset?.presence = .evicted
+        other.playbackArchiveAsset = .init(
+            role: .playbackArchive,
+            encoding: .aacLCM4AV1,
+            presence: .ready,
+            relativeFilePath: "tracks/other.m4a",
+            byteCount: 256,
+            sha256: String(repeating: "a", count: 64),
+            sampleRate: 100,
+            channelCount: 1,
+            frameCount: 1_000,
+            sourceAssetSHA256: audio.sha256
+        )
+        XCTAssertNotNil(other.compactAudio)
+        session.audioTracks.insert(self.track(kind: .applicationAudio, chunks: [other]), at: 0)
+        let played = try MeetingSegmentPlaybackPlan.slices(session: session, segment: segment, manifest: manifest, directory: plan.request.sessionDirectory, skippingUnreadable: false)
+        XCTAssertEqual(played.map { $0.source.url.lastPathComponent }, ["clock.caf", "clock.caf"])
+    }
+
+    func testCancelledPlaybackPlanningCannotSkipCancellationAsMissingAudio() async throws {
+        let audio = self.hostClockChunk(gap: true)
+        let mic = self.track(kind: .microphone, chunks: [audio], eras: [self.era(protection: .voiceProcessed, start: 0)])
+        let plan = self.plan(mode: .onlineCall, tracks: [mic], recordingTimePolicy: .hostMonotonicV1)
+        let observed = self.observed(audio, duration: 10, priming: .notApplicable(.linearPCMFloat32CAFV1))
+        let manifest = try MeetingAnalysisManifestBuilder(plan: plan, observer: self.observer([(mic.id, audio, observed)])).build()
+        let segment = try MeetingSegmentPlaybackPlan.wholeTrack(mic.id, of: plan.request.session)
+        let session = plan.request.session, directory = plan.request.sessionDirectory
+        try await Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                _ = try await MeetingSegmentPlayback.composition(
+                    session: session,
+                    segment: segment,
+                    directory: directory,
+                    skippingUnreadable: true
+                )
+                XCTFail("A cancelled load must not build a player")
+            } catch {
+                XCTAssertTrue(error is CancellationError, "Cancellation takes precedence over missing files")
+            }
+            for saved in [manifest, nil] {
+                XCTAssertThrowsError(try MeetingSegmentPlaybackPlan.slices(session: session, segment: segment, manifest: saved, directory: directory, skippingUnreadable: true)) {
+                    XCTAssertTrue($0 is CancellationError)
+                }
+            }
+            XCTAssertThrowsError(try MeetingSegmentPlaybackPlan.slices(segment: segment, spans: manifest.allSpans, directory: directory, skippingUnreadable: true)) {
+                XCTAssertTrue($0 is CancellationError)
+            }
+        }.value
     }
 
     func testHostClockPolicyRefusesMissingCorruptAndDecoderMismatchedMappings() throws {

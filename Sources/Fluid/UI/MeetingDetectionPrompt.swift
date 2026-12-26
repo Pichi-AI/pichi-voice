@@ -56,6 +56,10 @@ struct MeetingPromptReportState {
 final class MeetingDetectionPromptController: ObservableObject {
     static let shared = MeetingDetectionPromptController()
 
+    static func promptTitle(_ invitationTitle: String?) -> String {
+        invitationTitle ?? AppLocalization.text("Record this meeting?")
+    }
+
     enum SuppressionReason: String, Equatable {
         case dictationOverlay = "dictation-overlay"
         case fullscreenOtherApp = "fullscreen-other-app"
@@ -715,10 +719,12 @@ private struct MeetingDetectionPromptContent: View {
     }
 
     var body: some View {
+        let title = MeetingDetectionPromptController.promptTitle(self.invite?.title)
+        let time = self.invite?.start.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: AppLocalization.locale))
         MeetingDetectionPromptFace(
             appIcon: self.controller.appIcon,
-            title: self.invite?.title ?? "Record this meeting?",
-            appName: self.invite.map { "\($0.start.formatted(date: .omitted, time: .shortened)) · \(self.controller.appDisplayName)" } ?? self.controller.appDisplayName,
+            title: title,
+            appName: time.map { "\($0) · \(self.controller.appDisplayName)" } ?? self.controller.appDisplayName,
             cta: self.controller.request?.cta ?? .record,
             isStarting: self.controller.isStarting,
             error: self.controller.startErrorMessage,
@@ -742,7 +748,7 @@ private struct MeetingDetectionPromptContent: View {
             if hovering { self.controller.pauseAutoDismiss() } else { self.controller.resumeAutoDismiss() }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel([self.invite?.title ?? "Record this meeting?", self.invite?.start.formatted(date: .omitted, time: .shortened), self.controller.appDisplayName].compactMap { $0 }.joined(separator: ". "))
+        .accessibilityLabel([title, time, self.controller.appDisplayName].compactMap { $0 }.joined(separator: ". "))
         .task(id: self.inviteRequest) { await self.loadInvite() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if self.inviteRequest != nil { self.calendarRevision &+= 1 }

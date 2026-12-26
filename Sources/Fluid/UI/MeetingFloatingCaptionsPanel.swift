@@ -382,7 +382,7 @@ struct MeetingFloatingCaptionsContent: View {
                     .foregroundStyle(self.theme.palette.primaryText)
                 if let startedAt = self.coordinator.activeSession?.startedAt {
                     TimelineView(.periodic(from: .now, by: 1)) { context in
-                        Text(MeetingRecordingCanvas.durationText(context.date.timeIntervalSince(startedAt)))
+                        Text(MeetingTranscriptExporter.durationText(context.date.timeIntervalSince(startedAt)))
                             .font(self.theme.typography.codeCaption)
                             .foregroundStyle(self.theme.palette.secondaryText)
                     }

@@ -111,6 +111,104 @@ final class MeetingResultFileCompressionTests: XCTestCase {
         await compaction.forget()
     }
 
+    /// A maintenance list already has the encoding of every chunk, even without the transcript.
+    func testStreamedSoundSkipsTheSecondReadButKeepsResultCompression() async throws {
+        let store = MeetingSessionStore(rootDirectory: self.root, keepsTranscripts: false)
+        var session = try await self.meeting(.completed, in: store)
+        session.retention.compactsAudio = true
+        session.transcriptIsComplete = true
+        let start = MeetingMediaTime(value: 0, timescale: 1), end = MeetingMediaTime(value: 1, timescale: 1)
+        let hash = String(repeating: "a", count: 64), path = MeetingRecordingStreamSink.relativePath
+        let sound = MeetingAudioAsset(
+            role: .captureAnalysis,
+            encoding: .aacLCRecordingV1,
+            presence: .ready,
+            relativeFilePath: path,
+            byteCount: 100,
+            sha256: hash,
+            sampleRate: 48_000,
+            channelCount: 1,
+            frameCount: 48_000,
+            recordingTrack: 2,
+            startFrame: 0
+        )
+        session.audioTracks[0].chunks = [.init(
+            id: UUID(),
+            sequence: 0,
+            relativeFilePath: path,
+            presentationStart: start,
+            presentationEnd: end,
+            discontinuities: [],
+            sha256: hash,
+            byteCount: 100,
+            finalizationState: .finalized,
+            audioSchemaVersion: 2,
+            captureAnalysisAsset: sound
+        )]
+        session.transcriptSegments = [.init(
+            id: UUID(),
+            start: start,
+            end: end,
+            sourceTrackID: session.audioTracks[0].id,
+            speakerID: nil,
+            text: "Synthetic",
+            revision: 0,
+            status: .final,
+            overlap: .none,
+            completeness: .complete
+        )]
+        try await store.save(session)
+        let history = try await store.loadHistoryForMaintenance()
+        let listed = try XCTUnwrap(history.first)
+        XCTAssertTrue(listed.needsTranscript)
+        XCTAssertFalse(MeetingAudioCompaction.wants(listed))
+        XCTAssertFalse(MeetingAudioCompaction.wants(session, includesEarlier: true))
+
+        let seen = Seen()
+        let compaction = MeetingAudioCompaction(
+            store: store,
+            isAllowed: { true },
+            isFree: { _ in true },
+            saved: { _ in XCTFail("No audio copy is needed") },
+            includesEarlier: true,
+            compressResults: { folder in await MainActor.run { seen.folders.append(folder.lastPathComponent) } }
+        )
+        #if DEBUG
+        let reads = await store.parsedFilesForTesting
+        #endif
+        compaction.consider(history)
+        try await self.untilIdle(compaction)
+        await compaction.forget()
+        XCTAssertEqual(seen.folders.map { UUID(uuidString: $0) }, [session.id])
+        #if DEBUG
+        let after = await store.parsedFilesForTesting
+        XCTAssertEqual(after, reads, "A finished AAC recording needs no second transcript read")
+        #endif
+
+        var changed = listed
+        changed.audioTracks[0].chunks[0].finalizationState = .writing
+        XCTAssertTrue(MeetingAudioCompaction.wants(changed))
+        changed = listed
+        changed.audioTracks[0].chunks[0].captureAnalysisAsset?.presence = .partial
+        XCTAssertTrue(MeetingAudioCompaction.wants(changed))
+        changed.audioTracks[0].chunks[0].captureAnalysisAsset = nil
+        XCTAssertTrue(MeetingAudioCompaction.wants(changed), "Legacy recording")
+        var fallback = try XCTUnwrap(listed.audioTracks[0].chunks.first)
+        fallback.id = UUID()
+        fallback.sequence = 1
+        fallback.captureAnalysisAsset?.encoding = .linearPCMFloat32CAFV1
+        changed = listed
+        changed.audioTracks[0].chunks.append(fallback)
+        XCTAssertTrue(MeetingAudioCompaction.wants(changed), "One CAF fallback still needs compression")
+        changed = listed
+        var other = listed.audioTracks[0]
+        other.id = UUID()
+        other.kind = .applicationAudio
+        other.chunks = [fallback]
+        changed.audioTracks.append(other)
+        XCTAssertTrue(MeetingAudioCompaction.wants(changed), "Check all sources")
+    }
+
     /// A recording that starts stops the work, which begins again after it; a deletion stops it for good.
     func testARecordingOrADeletionStopsTheWorkOnResults() async throws {
         let store = MeetingSessionStore(rootDirectory: self.root)

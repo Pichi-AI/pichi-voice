@@ -54,7 +54,9 @@ assert content.count('backgroundColor: NSColor(self.theme.palette.sidebarBackgro
 settings_row = snippet(content_path, '                    Button {\n                        self.selectSettingsSection(section)',
                        '                }\n            }\n            .listStyle(.sidebar)')
 search_path = 'Sources/Fluid/UI/AppSearchResultsView.swift'
-search_row = declaration(Path(search_path).read_text(), '    private func row(_ hit: AppSearchHit) -> some View {')
+search_source = Path(search_path).read_text()
+search_title = declaration(search_source, '    static func displayTitle(_ hit: AppSearchHit) -> String {')
+search_row = declaration(search_source, '    private func row(_ hit: AppSearchHit) -> some View {')
 hover = snippet(content_path,
     'extension View {\n    func sidebarOptionHover(', 'private struct AccessibilitySettingsFloatingGuideView:')
 hover_fixture = hover[hover.index('private struct SidebarOptionHoverModifier:'):]
@@ -78,8 +80,10 @@ with Path(sys.argv[1]).open('a') as output:
         '    private func selectSettingsSection(_ section: SidebarRowItem) { self.action() }\n'
         '    var body: some View {\n' + settings_row + '\n    }\n}\n')
     output.write('struct ProductionSearchResultRowFixture: View {\n'
-        '    struct AppSearchHit { let id: Int; let target: Int; let title: String; let snippet: String }\n'
-        '    @Environment(\\.theme) private var theme\n'
+        '    enum Kind { case history, settings }\n'
+        '    struct AppSearchHit { let id: Int; let target: Int; let title: String; let snippet: String; var kind: Kind = .history }\n'
+        + search_title + '\n'
+        + '    @Environment(\\.theme) private var theme\n'
         '    let hit: AppSearchHit\n    @Binding var cursor: Int?\n    let action: () -> Void\n'
         '    private let reduceMotion = true\n'
         '    private func open(_ hit: AppSearchHit) { self.action() }\n'

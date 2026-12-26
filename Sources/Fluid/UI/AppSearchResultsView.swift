@@ -126,6 +126,11 @@ struct AppSearchResultsView: View {
         }
     }
 
+    /// Only the settings index contains localization keys. A note with the same title is user data.
+    static func displayTitle(_ hit: AppSearchHit) -> String {
+        hit.kind == .settings ? AppLocalization.text(hit.title) : hit.title
+    }
+
     private func row(_ hit: AppSearchHit) -> some View {
         let isSelected = self.cursor == hit.target
         return Button {
@@ -133,7 +138,7 @@ struct AppSearchResultsView: View {
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 // Pichi: the selected row has the accent fill, so its ink is the accent's own.
-                Text(hit.title)
+                Text(verbatim: Self.displayTitle(hit))
                     .font(self.theme.typography.sidebarItem)
                     .foregroundStyle(isSelected ? self.theme.palette.accentForeground : self.theme.look.text)
                     .lineLimit(1)

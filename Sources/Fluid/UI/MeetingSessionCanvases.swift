@@ -33,6 +33,7 @@ struct MeetingRecordingCanvas: View {
     var body: some View {
         VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xl) {
             TimelineView(.periodic(from: .now, by: 1)) { context in
+                let elapsed = MeetingTranscriptExporter.durationText(context.date.timeIntervalSince(self.session.startedAt))
                 HStack(spacing: self.theme.metrics.spacing.md) {
                     Label(
                         AppLocalization.text(self.status.title),
@@ -41,7 +42,7 @@ struct MeetingRecordingCanvas: View {
                     .font(self.theme.typography.captionStrong)
                     .foregroundStyle(self.isStopping || self.isPaused ? self.theme.look.text : self.theme.look.destructive)
                     Spacer(minLength: 0)
-                    Text(Self.durationText(context.date.timeIntervalSince(self.session.startedAt)))
+                    Text(elapsed)
                         .font(self.theme.typography.codeCaption)
                         .foregroundStyle(self.theme.palette.secondaryText)
                 }
@@ -49,7 +50,7 @@ struct MeetingRecordingCanvas: View {
                 .accessibilityLabel(
                     AppLocalization.format("%@, %@ elapsed",
                         AppLocalization.text(self.status.spoken),
-                        Self.durationText(context.date.timeIntervalSince(self.session.startedAt)))
+                        elapsed)
                 )
             }
 
@@ -225,17 +226,6 @@ struct MeetingRecordingCanvas: View {
         guard self.session.mode.capturesComputerAudio else { return microphoneName }
         let applicationName = self.session.captureSourceName
         return "\(applicationName) · \(microphoneName)"
-    }
-
-    static func durationText(_ duration: TimeInterval) -> String {
-        let total = max(0, Int(duration.rounded(.down)))
-        let hours = total / 3600
-        let minutes = (total % 3600) / 60
-        let seconds = total % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
-        }
-        return String(format: "%d:%02d", minutes, seconds)
     }
 }
 
@@ -1251,14 +1241,15 @@ struct MeetingResultCanvas: View {
     }
 
     private var meetingMetadata: some View {
-        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
+        let duration = MeetingTranscriptExporter.durationText(self.session.duration)
+        return VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) {
             HStack(spacing: self.theme.metrics.spacing.md) {
                 Text(self.session.startedAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.locale)))
                     .accessibilityIdentifier("meeting.metadata.start")
                     .fixedSize()
                     .help(self.session.startedAt.formatted(Date.FormatStyle(date: .complete, time: .shortened).locale(AppLocalization.locale)))
                 Text("·").accessibilityHidden(true)
-                Label(MeetingRecordingCanvas.durationText(self.session.duration), systemImage: "clock")
+                Label(duration, systemImage: "clock")
                     .fixedSize()
                 Text("·").accessibilityHidden(true)
                 Label { Text(verbatim: self.sourceName) } icon: {
@@ -1276,7 +1267,7 @@ struct MeetingResultCanvas: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel(
                 "\(self.session.startedAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.locale))), " +
-                    "\(MeetingRecordingCanvas.durationText(self.session.duration)), \(self.sourceName), " +
+                    "\(duration), \(self.sourceName), " +
                     AppLocalization.format("microphone: %@", self.session.selectedMicrophone.displayName) + ", " +
                     AppLocalization.format("language: %@", self.transcriptLanguageName)
             )

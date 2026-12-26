@@ -1312,7 +1312,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
             self.openMeetingTranscriptionMenuItem?.title = AppBrand.text("Open FluidMeet")
         case .recording:
             let source = self.meetingMenuPresentation.sourceName ?? AppLocalization.text("Meeting")
-            let elapsed = self.meetingMenuPresentation.startedAt.map { MeetingRecordingCanvas.durationText(now.timeIntervalSince($0)) } ?? "0:00"
+            let elapsed = MeetingTranscriptExporter.durationText(self.meetingMenuPresentation.startedAt.map { now.timeIntervalSince($0) } ?? 0)
             let title = self.meetingMenuPresentation.isPaused ? "Paused %@ · %@" : "Recording %@ · %@"
             self.meetingStatusMenuItem?.title = AppLocalization.format(title, source, elapsed)
             self.openMeetingTranscriptionMenuItem?.title = AppBrand.text("Open FluidMeet")

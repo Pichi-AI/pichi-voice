@@ -5,6 +5,8 @@ import XCTest
 /// said, a touched word plays from there, and once nothing plays the same touch corrects it.
 final class MobileListeningUITests: XCTestCase {
     private let app = XCUIApplication()
+    private let wordsID = "F0000000-0000-4000-8000-000000000122"
+    private let conversationID = "F0000000-0000-4000-8000-000000000123"
     private let first = "Добрый день, коллеги. Сегодня говорим о планах на январь, а потом о поставках. Вопросы можно задавать сразу."
     private let second = "Поставки идут по графику. Остальное обсудим завтра."
     private let position = "Позиция воспроизведения"
@@ -29,14 +31,8 @@ final class MobileListeningUITests: XCTestCase {
     func testAWordPlaysFromThereWhileTheRecordingPlaysAndIsCorrectedAfterwards() {
         for appearance in ["light", "dark"] {
             self.app.terminate()
-            self.app.launchEnvironment = ["PICHI_UI_SAVED_MEETING_REVIEW": "1", "PICHI_UI_STILL_LIGHT": "1"]
-            // The recording is older than the usual week of kept audio.
-            self.app.launchArguments = [
-                "-MobileSetupVersion", "1", "-MobileMeetingBehaviorVersion", "1", "-PichiInterfaceLanguage", "ru",
-                "-ThemePreference", appearance, "-MeetingAudioRetentionPolicy", "never",
-            ]
-            self.app.launch()
-            self.open("F0000000-0000-4000-8000-000000000122")
+            self.launch(appearance: appearance)
+            self.open(self.wordsID)
             XCTAssertTrue(self.app.staticTexts[self.first].waitForExistence(timeout: 10))
 
             let correct = self.app.buttons["Исправить"], close = "Закрыть аудиоплеер"
@@ -64,20 +60,15 @@ final class MobileListeningUITests: XCTestCase {
 
     /// The sound runs through all paragraphs, the page goes with it, and the slider reaches every moment of the recording.
     func testAConversationPlaysToItsEndAndTheSliderMovesOverAllOfIt() throws {
-        self.app.launchEnvironment = ["PICHI_UI_SAVED_MEETING_REVIEW": "1", "PICHI_UI_STILL_LIGHT": "1"]
-        self.app.launchArguments = [
-            "-MobileSetupVersion", "1", "-MobileMeetingBehaviorVersion", "1", "-PichiInterfaceLanguage", "ru",
-            "-ThemePreference", "light", "-MeetingAudioRetentionPolicy", "never",
-        ]
-        self.app.launch()
-        self.open("F0000000-0000-4000-8000-000000000123")
+        self.launch(appearance: "light")
+        self.open(self.conversationID)
         XCTAssertTrue(self.phrase(1).waitForExistence(timeout: 10))
         self.app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "transcript.audio.")).element(boundBy: 0).tap()
         let play = self.app.buttons["Воспроизвести запись"], pause = self.app.buttons["Приостановить воспроизведение"]
         self.wait("the end of the recording", timeout: 30) { self.seconds == 12 && play.exists }
         XCTAssertTrue(self.isInSight(24), "The page went along")
         XCTAssertFalse(self.isInSight(1))
-        let closing = self.app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "transcript.audio.", "Закрыть аудиоплеер"))
+        let closing = self.activeParagraphs
         XCTAssertEqual(closing.count, 0, "No paragraph plays after the end")
         self.capture("whole-1-end")
 
@@ -99,16 +90,92 @@ final class MobileListeningUITests: XCTestCase {
         self.capture("whole-2-slider")
     }
 
+    /// Switching sections keeps the page. Reselecting Recordings closes it. Neither should keep it playing.
+    func testLeavingDuringPlaybackStopsListeningAcrossRecordingsAndOnReturn() {
+        self.launch(appearance: "dark")
+        let words = self.app.staticTexts[self.first]
+        self.open(self.wordsID)
+        XCTAssertTrue(words.waitForExistence(timeout: 10))
+        self.playFromStart()
+
+        self.selectSection("settings", title: "Настройки")
+        XCTAssertTrue(self.app.buttons["settings.recording"].waitForExistence(timeout: 5))
+        self.assertPlayerClosed()
+        self.selectSection("meetings", title: "Записи")
+        XCTAssertTrue(words.waitForExistence(timeout: 10), "The same transcript should be restored")
+        self.assertPlayerClosed()
+        self.capture("switch-1-restored")
+
+        self.playFromStart()
+        self.open(self.conversationID)
+        XCTAssertTrue(self.phrase(1).waitForExistence(timeout: 10))
+        XCTAssertFalse(words.exists)
+        self.assertPlayerClosed()
+        self.playFromStart()
+
+        self.open(self.wordsID)
+        XCTAssertTrue(words.waitForExistence(timeout: 10))
+        XCTAssertFalse(self.phrase(1).exists)
+        self.assertPlayerClosed()
+        self.capture("switch-2-reopened")
+        // A hidden player still playing or loading would seek instead of opening the correction menu.
+        self.word("Добрый", in: self.first).tap()
+        XCTAssertTrue(self.app.buttons["Исправить"].waitForExistence(timeout: 5))
+        self.assertPlayerClosed()
+    }
+
+    private var activeParagraphs: XCUIElementQuery {
+        self.app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "transcript.audio.", "Закрыть аудиоплеер"))
+    }
+
+    private func playFromStart() {
+        let audio = self.app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "transcript.audio.")).firstMatch
+        self.wait("the first paragraph to be playable") { audio.exists && audio.isHittable && audio.isEnabled }
+        audio.tap()
+        let pause = self.app.buttons["Приостановить воспроизведение"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 10))
+        XCTAssertTrue(self.app.sliders[self.position].waitForExistence(timeout: 5))
+        let start = self.seconds
+        XCTAssertGreaterThanOrEqual(start, 0)
+        self.wait("playback to advance before leaving") { self.seconds > start && self.activeParagraphs.count == 1 }
+        XCTAssertTrue(pause.exists && pause.isEnabled, "Leave during playback, before the twelve-second clip ends")
+    }
+
+    private func assertPlayerClosed() {
+        XCTAssertFalse(self.app.sliders[self.position].exists)
+        XCTAssertFalse(self.app.buttons["transcript.player.close"].exists)
+        XCTAssertFalse(self.app.buttons["Приостановить воспроизведение"].exists)
+        XCTAssertFalse(self.app.buttons["Воспроизвести запись"].exists)
+        XCTAssertEqual(self.activeParagraphs.count, 0)
+    }
+
     private func phrase(_ number: Int) -> XCUIElement { self.app.staticTexts["Реплика номер \(number)."] }
 
     private func isInSight(_ number: Int) -> Bool { self.phrase(number).exists && self.phrase(number).isHittable }
 
-    private func open(_ recording: String) {
-        let sidebar = self.app.buttons["navigation.meetings"], tab = self.app.tabBars.buttons["Записи"]
-        XCTAssertTrue(sidebar.waitForExistence(timeout: 10) || tab.waitForExistence(timeout: 10))
+    private func launch(appearance: String) {
+        self.app.launchEnvironment = ["PICHI_UI_SAVED_MEETING_REVIEW": "1", "PICHI_UI_STILL_LIGHT": "1"]
+        // Both recordings are older than the usual week of kept audio.
+        self.app.launchArguments = [
+            "-MobileSetupVersion", "1", "-MobileMeetingBehaviorVersion", "1", "-PichiInterfaceLanguage", "ru",
+            "-ThemePreference", appearance, "-MeetingAudioRetentionPolicy", "never",
+        ]
+        self.app.launch()
+    }
+
+    private func selectSection(_ section: String, title: String) {
+        let sidebar = self.app.buttons["navigation.\(section)"], tab = self.app.tabBars.buttons[title]
+        self.wait("a visible \(section) control", timeout: 10) {
+            (sidebar.exists && sidebar.isHittable) || (tab.exists && tab.isHittable)
+        }
         if sidebar.exists, sidebar.isHittable { sidebar.tap() } else { tab.tap() }
+    }
+
+    private func open(_ recording: String) {
+        self.selectSection("meetings", title: "Записи")
         let row = self.app.buttons["history.session.\(recording)"]
         XCTAssertTrue(row.waitForExistence(timeout: 15))
+        self.assertPlayerClosed()
         row.tap()
     }
 

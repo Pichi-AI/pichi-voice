@@ -119,6 +119,66 @@ final class UnknownLettersTests: XCTestCase {
         XCTAssertEqual(try encoder.encode(session.transcriptSegments), try encoder.encode(written.transcriptSegments))
     }
 
+    func testManualTextSurvivesReopeningWithAndWithoutTheOriginalWords() throws {
+        var session = self.session(["первое", "второе", "ещ<unk>"])
+        let edits = session.transcriptSegments.prefix(2).map {
+            MeetingTranscriptTextEdit(segmentID: $0.id, text: "ещ<unk>", expectedRevision: $0.revision)
+        }
+        _ = try session.apply(edits, shownUnder: nil)
+        session.transcriptSegments[0].originalText = nil // Removed by privacy cleanup.
+        session.transcriptSegments[1].isUserTextEdited = nil // A correction from before the flag.
+        session.transcriptSegments[2].isUserSpeakerAssigned = true
+        session.transcriptSegments[2].isUserTextEdited = false
+        session.transcriptSegments[2].revision += 1
+
+        var reopened = try self.reopened(session)
+        XCTAssertEqual(reopened.transcriptSegments.map(\.text), ["ещ<unk>", "ещ<unk>", "ещё"])
+        XCTAssertEqual(reopened.asSaved.transcriptSegments.map(\.text), session.transcriptSegments.map(\.text))
+        XCTAssertEqual(PichiMeetingSummaryInput.fingerprint(reopened), PichiMeetingSummaryInput.fingerprint(session))
+        XCTAssertEqual(MeetingSummaryInput.contentFingerprint(for: reopened), MeetingSummaryInput.contentFingerprint(for: session))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let saved = try encoder.encode(session.transcriptSegments)
+        XCTAssertEqual(try encoder.encode(reopened.transcriptSegments), saved)
+
+        for index in 0...1 { reopened.transcriptSegments[index].correctWords("ещё") }
+        reopened = try self.reopened(reopened)
+        for index in 0...1 {
+            XCTAssertEqual(reopened.transcriptSegments[index].text, "ещё")
+            XCTAssertEqual(reopened.transcriptSegments[index].heardText, "ещ<unk>")
+            reopened.transcriptSegments[index].correctWords("ещ<unk>")
+        }
+        XCTAssertEqual(try encoder.encode(reopened.transcriptSegments), saved)
+    }
+
+    func testLegacyManualTextSurvivesRedactionWithoutKeepingTheOriginal() async throws {
+        struct Passthrough: TranscriptTextRedacting {
+            func redactWithSpans(_ text: String) async throws -> TranscriptTextRedaction { .init(text: text, spans: []) }
+        }
+        var written = self.session(["ещ<unk>", "ещ<unk>"])
+        written.transcriptSegments[0].originalText = "Synthetic original"
+        let source = try self.reopened(written)
+        let cleaned = try await MeetingTranscriptPrivacyPolicy.redactedCopy(session: source, using: Passthrough())
+        let again = try self.reopened(cleaned)
+        XCTAssertEqual(again.transcriptSegments.map(\.text), ["ещ<unk>", "ещё"])
+        XCTAssertEqual(again.transcriptSegments.map(\.isUserTextEdited), [true, nil])
+        XCTAssertTrue(again.transcriptSegments.allSatisfy { $0.originalText == nil && $0.heardText == nil })
+    }
+
+    func testCorrectedLiteralMarkSurvivesPrivacyCleanupWithoutRetainingTheWord() throws {
+        var session = try self.reopened(self.session(["ещ<unk>", "исходное", "слово", "ещ<unk>"]))
+        session.transcriptSegments[0].correctWords("<unk>")
+        session.transcriptSegments[1].correctWords("исправление")
+        session.transcriptSegments[2].correctWords("%")
+        session = try self.reopened(session)
+        XCTAssertEqual(session.transcriptSegments[0].text, "<unk>")
+        XCTAssertEqual(session.transcriptSegments[0].readableHeardText?.wrappedValue, "ещё")
+        for index in session.transcriptSegments.indices { session.transcriptSegments[index].forgetHeardText() }
+        let clean = try self.reopened(session)
+        XCTAssertEqual(clean.transcriptSegments.map(\.text), ["<unk>", "исправление", "%", "ещё"])
+        XCTAssertEqual(clean.transcriptSegments.map(\.heardText), ["", nil, "", nil])
+    }
+
     func testASavedSummaryStaysValidAndItsQuotationIsReadable() throws {
         let written = self.session(["Вот", "ещ<unk>", "слово<unk>."]), session = try self.reopened(written)
         XCTAssertEqual(PichiMeetingSummaryInput.fingerprint(session), PichiMeetingSummaryInput.fingerprint(written))

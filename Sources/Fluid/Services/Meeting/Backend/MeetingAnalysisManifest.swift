@@ -148,26 +148,33 @@ nonisolated struct MeetingHostClockMapping {
         return clock.mapping
     }
 
-    static func validatePlaybackSpan(_ span: MeetingAnalysisSpan, chunk: MeetingAudioChunk, origin: Double) throws {
-        let tolerance = MeetingAnalysisManifestSchema.mappingToleranceSeconds
-        guard span.chunk == MeetingAnalysisChunkIdentity(trackID: span.trackID, chunk: chunk),
-              let mapped = try piece(in: span.recordedInterval, chunk: chunk, origin: origin, decoded: span.observed.decoded),
-              abs(mapped.rate - span.presentationMapping.rateRatio) <= tolerance,
-              abs(mapped.source.start - span.sourceLocalInterval.start) <= tolerance,
-              abs(mapped.source.end - span.sourceLocalInterval.end) <= tolerance,
-              abs(span.presentationInterval.start - span.recordedInterval.start) <= tolerance,
-              abs(span.presentationInterval.end - span.recordedInterval.end) <= tolerance,
-              abs(span.presentationMapping.presentationTime(forAnalysisTime: span.analysisInterval.start)
-                - span.recordedInterval.start) <= tolerance,
-              abs(span.presentationMapping.presentationTime(forAnalysisTime: span.analysisInterval.end)
-                - span.recordedInterval.end) <= tolerance else { throw Failure.invalid }
-    }
+    /// Frozen for one playback plan. The identity and clock describe a chunk, but each piece must
+    /// still agree with both, including its own decoded facts and timing.
+    struct PlaybackChunk {
+        private let identity: MeetingAnalysisChunkIdentity
+        private let clock: Result<MeetingHostClockMapping, Error>
 
-    static func piece(in interval: MeetingAnalysisInterval, chunk: MeetingAudioChunk,
-                      origin: Double, decoded: MeetingChunkDecodedFacts? = nil) throws -> Piece? {
-        let clock = try Self(chunk: chunk)
-        if let decoded { try clock.validateDecoded(decoded) }
-        return clock.piece(in: interval, origin: origin)
+        init(trackID: MeetingAudioTrackID, chunk: MeetingAudioChunk) {
+            self.identity = MeetingAnalysisChunkIdentity(trackID: trackID, chunk: chunk)
+            self.clock = Result { try MeetingHostClockMapping(chunk: chunk) }
+        }
+
+        func validate(_ span: MeetingAnalysisSpan, origin: Double) throws {
+            guard span.chunk == self.identity else { throw Failure.invalid }
+            let clock = try self.clock.get()
+            try clock.validateDecoded(span.observed.decoded)
+            let tolerance = MeetingAnalysisManifestSchema.mappingToleranceSeconds
+            guard let mapped = clock.piece(in: span.recordedInterval, origin: origin),
+                  abs(mapped.rate - span.presentationMapping.rateRatio) <= tolerance,
+                  abs(mapped.source.start - span.sourceLocalInterval.start) <= tolerance,
+                  abs(mapped.source.end - span.sourceLocalInterval.end) <= tolerance,
+                  abs(span.presentationInterval.start - span.recordedInterval.start) <= tolerance,
+                  abs(span.presentationInterval.end - span.recordedInterval.end) <= tolerance,
+                  abs(span.presentationMapping.presentationTime(forAnalysisTime: span.analysisInterval.start)
+                    - span.recordedInterval.start) <= tolerance,
+                  abs(span.presentationMapping.presentationTime(forAnalysisTime: span.analysisInterval.end)
+                    - span.recordedInterval.end) <= tolerance else { throw Failure.invalid }
+        }
     }
 
     func piece(in interval: MeetingAnalysisInterval, origin: Double) -> Piece? {

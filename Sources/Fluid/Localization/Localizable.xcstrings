@@ -105,19 +105,19 @@
       },
       "comment": "Product name markers are substituted after localization. Keep the literal FluidVoice, FluidMeet and Fluid Intelligence markers unchanged."
     },
-    "A short note helps us find the cause. It’s optional.": {
+    "A short note helps us find the cause. You can skip this question.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A short note helps us find the cause. It’s optional."
+            "value": "A short note helps us find the cause. You can skip this question."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Пара слов поможет нам найти причину. Отвечать необязательно."
+            "value": "Короткое описание поможет нам найти причину. Вопрос можно пропустить."
           }
         }
       }
@@ -66489,6 +66489,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Гостевые записи не переносятся в аккаунт автоматически. Если новые записи нужно отправлять, подключите аккаунт до начала записи."
+          }
+        }
+      }
+    },
+    "recording.protection.guestDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When protection is on, new guest transcripts are encrypted on disk and audio is not saved. Guest transcripts remain visible on this device, even after someone signs in to a different account."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "При включённой защите новые гостевые расшифровки хранятся на диске в зашифрованном виде, а звук не сохраняется. Расшифровки остаются доступны на этом устройстве даже после входа в другой аккаунт."
           }
         }
       }

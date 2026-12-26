@@ -45,6 +45,59 @@ final class MeetingWholeRecordingTests: XCTestCase {
         XCTAssertEqual([0, 1, 3.9, 4, 50].map { Plan.place(at: $0, in: single, keeping: long) }, [long, long, long, short, short])
     }
 
+    func testFollowingARecordingRespectsSeeksVoiceChangesAndTheExactNextBoundary() {
+        let long = UUID(), short = UUID(), last = UUID()
+        var timeline = Plan.Timeline([])
+        XCTAssertNil(timeline.place(at: 0, keeping: nil))
+        // The transcript can group a speaker's paragraphs out of time order.
+        timeline = .init([.init(segmentID: long, start: 1, end: 10),
+                          .init(segmentID: last, start: 12, end: 15),
+                          .init(segmentID: short, start: 4, end: 5)])
+        XCTAssertEqual(timeline.place(at: 4, keeping: long), long)
+        XCTAssertEqual(timeline.place(at: 4.2, keeping: long), long)
+        XCTAssertEqual(timeline.place(at: 4.2, keeping: short), short, "A click on the other voice")
+        XCTAssertEqual(timeline.place(at: 4.8, keeping: short), short)
+        XCTAssertEqual(timeline.place(at: 5, keeping: short), long, "The shorter voice ended")
+        XCTAssertEqual(timeline.place(at: 11, keeping: long), long, "Silence")
+        XCTAssertEqual(timeline.place(at: 12, keeping: long), last)
+        XCTAssertEqual(timeline.place(at: 4, keeping: last), short, "Seeking back restores the last voice to begin")
+        timeline = .init([.init(segmentID: long, start: 1), .init(segmentID: short, start: 4), .init(segmentID: last, start: 4)])
+        XCTAssertEqual(timeline.place(at: 0, keeping: nil), long)
+        XCTAssertEqual(timeline.place(at: 3.99, keeping: long), long)
+        XCTAssertEqual(timeline.place(at: 4, keeping: long), last, "A simultaneous start without end times")
+        XCTAssertEqual(timeline.place(at: 50, keeping: last), last)
+        XCTAssertEqual(timeline.place(at: 1, keeping: last), long, "Seeking back from the last word")
+    }
+
+    /// Thirty ticks a second at three places in an hour of speech. Compare every answer, never gate on timing.
+    func testFollowingLongRecordingsMatchesLookingUpEveryTick() {
+        let clock = ContinuousClock()
+        let times = [900, 1_800, 2_700].flatMap { start in (0..<180).map { Double(start) + Double($0) / 30 } }
+        for withEnds in [false, true] {
+            let places: [Plan.Place] = (0..<720).map { index in
+                let start = Double(index * 5)
+                return .init(segmentID: UUID(), start: start, end: withEnds ? start + (index.isMultiple(of: 2) ? 6 : 4.5) : nil)
+            }
+            var expected = [UUID?](), observed = [UUID?]()
+            let uncached = clock.measure {
+                var current: UUID?
+                for time in times {
+                    current = Plan.place(at: time, in: places, keeping: current)
+                    expected.append(current)
+                }
+            }
+            let cached = clock.measure {
+                var timeline = Plan.Timeline(places), current: UUID?
+                for time in times {
+                    current = timeline.place(at: time, keeping: current)
+                    observed.append(current)
+                }
+            }
+            XCTAssertEqual(observed, expected)
+            print("PLAYBACK_LOOKUP withEnds=\(withEnds) ticks=\(times.count) uncached=\(uncached) cached=\(cached)")
+        }
+    }
+
     func testAParagraphKnowsWhetherItIsBeingSaid() throws {
         func word(_ text: String, _ start: Double, _ end: Double) -> MeetingTranscriptSegment {
             .init(id: UUID(), start: .init(value: Int64(start * 1000), timescale: 1000), end: .init(value: Int64(end * 1000), timescale: 1000),
@@ -408,6 +461,10 @@ final class MeetingWholeRecordingTests: XCTestCase {
 
         playback.togglePause()
         playback.seek(to: 10)
+        XCTAssertEqual(playback.activeSegmentID, ids[2])
+        playback.show(places: [.init(segmentID: ids[1], start: 0)], of: session.id)
+        XCTAssertEqual(playback.activeSegmentID, ids[1], "A new grouping takes effect even at the same paused moment")
+        playback.show(places: places, of: session.id)
         XCTAssertEqual(playback.activeSegmentID, ids[2])
         var corrected = session
         corrected.transcriptSegments[4].text = "QuickBooks"
