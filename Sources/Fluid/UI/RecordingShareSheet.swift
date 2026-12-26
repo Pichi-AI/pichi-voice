@@ -1,4 +1,5 @@
 import AVKit
+import PichiTextPrivacy
 import SwiftUI
 
 struct RecordingShareSheet: View {
@@ -90,8 +91,17 @@ struct RecordingSharePanel: View {
             if !flow.options.transcript {
                 Text(AppLocalization.text("Only a protected transcript can be sent.")).font(theme.typography.caption)
             }
-            Button(AppLocalization.text("Preview")) { flow.prepare() }
-                .disabled(!flow.canPrepare).accessibilityIdentifier("recordingShare.preview")
+            if flow.selection.transcript {
+                Text(AppLocalization.text("Speech is protected on this device. Review the copy before sending. The original stays unchanged."))
+                    .font(theme.typography.caption)
+            }
+            if flow.problem == .needsModel && flow.selection.transcript {
+                Button(AppLocalization.text("Download privacy model and preview")) { flow.prepare(downloadAllowed: true) }
+                    .disabled(!flow.canPrepare).accessibilityIdentifier("recordingShare.download")
+            } else {
+                Button(AppLocalization.text("Preview")) { flow.prepare() }
+                    .disabled(!flow.canPrepare).accessibilityIdentifier("recordingShare.preview")
+            }
         case .preview:
             if let preview = flow.preview {
                 summary(preview.selection)
@@ -106,19 +116,30 @@ struct RecordingSharePanel: View {
                     RecordingSharePlayer(url: url).frame(height: preview.selection.video ? 210 : 90)
                 }
                 if let text = preview.text {
-                    DisclosureGroup(AppLocalization.text("Preview protected transcript")) {
+                    if preview.export.sourceFingerprint != nil {
                         Text(verbatim: text).font(theme.typography.bodySmall).frame(maxWidth: .infinity, alignment: .leading)
+                        Toggle(AppLocalization.text("I reviewed the protected transcript and approve sending this copy."), isOn: $flow.reviewedText)
+                            .accessibilityIdentifier("recordingShare.reviewed")
+                    } else {
+                        DisclosureGroup(AppLocalization.text("Preview protected transcript")) {
+                            Text(verbatim: text).font(theme.typography.bodySmall).frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
                 }
                 HStack {
                     Button(AppLocalization.text("Back")) { flow.back() }
                     Spacer()
                     Button(AppLocalization.text("Save to Pichi")) { flow.save() }
+                        .disabled(!flow.canSave)
                         .buttonStyle(.borderedProminent).accessibilityIdentifier("recordingShare.save")
                 }
             }
         case .saved:
             if let saved = flow.saved, let url = flow.ownerURL {
+                if flow.savedBeforeCancel {
+                    Text(AppLocalization.text("Pichi saved the recording before cancellation. It remains in your history."))
+                        .accessibilityIdentifier("recordingShare.savedBeforeCancel")
+                }
                 Label(AppLocalization.text("Saved in your Pichi history"), systemImage: "checkmark.circle")
                 if let title = saved.title { Text(verbatim: title) }
                 summary(saved.content)
@@ -251,6 +272,11 @@ private extension RecordingShareFlow.Problem {
         case .unavailable: AppLocalization.text("Could not complete this action. Try again.")
         case .uncertain: AppLocalization.text("No confirmation received. Retry the same request or cancel it. Check Pichi before starting over.")
         case .cancellation: AppLocalization.text("Cancellation is unconfirmed. Retry cancellation or check Pichi.")
+        case .recovering: AppLocalization.text("Pichi confirmed the save. Retry checking your history to find this recording.")
+        case .privacy: AppLocalization.text("Could not protect the transcript. No text was sent. Try again or turn off the transcript.")
+        case .needsModel:
+            AppLocalization.format("A local privacy model (%@) is needed for the transcript. You can continue without text.",
+                                   PichiTranscriptPrivacyModelStore.descriptor.byteCount.formatted(.byteCount(style: .file).locale(AppLocalization.locale)))
         }
     }
 }

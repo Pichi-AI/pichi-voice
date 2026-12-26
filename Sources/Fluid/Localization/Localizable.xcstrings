@@ -562,6 +562,125 @@
         }
       }
     },
+    "Speech is protected on this device. Review the copy before sending. The original stays unchanged.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech is protected on this device. Review the copy before sending. The original stays unchanged."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Речь обезличивается на устройстве. Проверьте копию перед отправкой. Исходная запись не изменится."
+          }
+        }
+      }
+    },
+    "Download privacy model and preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download privacy model and preview"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загрузить модель и проверить копию"
+          }
+        }
+      }
+    },
+    "I reviewed the protected transcript and approve sending this copy.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I reviewed the protected transcript and approve sending this copy."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Я проверил защищённую расшифровку и разрешаю отправить эту копию."
+          }
+        }
+      }
+    },
+    "Pichi saved the recording before cancellation. It remains in your history.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pichi saved the recording before cancellation. It remains in your history."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pichi успел сохранить запись до отмены. Она осталась в вашей истории."
+          }
+        }
+      }
+    },
+    "Pichi confirmed the save. Retry checking your history to find this recording.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pichi confirmed the save. Retry checking your history to find this recording."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pichi подтвердил сохранение. Повторите проверку истории, чтобы найти запись."
+          }
+        }
+      }
+    },
+    "Could not protect the transcript. No text was sent. Try again or turn off the transcript.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not protect the transcript. No text was sent. Try again or turn off the transcript."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось защитить расшифровку. Текст не отправлен. Повторите попытку или снимите отметку с расшифровки."
+          }
+        }
+      }
+    },
+    "A local privacy model (%@) is needed for the transcript. You can continue without text.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A local privacy model (%@) is needed for the transcript. You can continue without text."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для защиты расшифровки нужно загрузить локальную модель (%@). Можно продолжить без текста."
+          }
+        }
+      }
+    },
     "The media file exceeds the 500 MB limit.": {
       "extractionState": "manual",
       "localizations": {

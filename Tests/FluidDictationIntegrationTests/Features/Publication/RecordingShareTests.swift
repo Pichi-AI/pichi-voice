@@ -190,6 +190,88 @@ import XCTest
         XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(preview.export.files?.directory.path)))
     }
 
+    func testCommittedSaveWinsCancellationAndOnlyReadsHistoryToRecover() async throws {
+        let fixture = Fixture()
+        let flow = fixture.flow()
+        flow.open()
+        await flow.join()
+        flow.selection = all
+        flow.prepare()
+        await flow.join()
+        fixture.loseSave = true
+        flow.save()
+        await flow.join()
+        fixture.conflict = "ALREADY_SAVED"
+        fixture.alreadySaved = true
+        fixture.mismatch = true
+        flow.cancel()
+        await flow.join()
+        XCTAssertNil(flow.saved)
+        XCTAssertEqual(flow.problem, .recovering)
+        XCTAssertFalse(flow.canCancel)
+        fixture.mismatch = false
+        flow.retry()
+        await flow.join()
+        XCTAssertEqual(flow.step, .saved)
+        XCTAssertTrue(flow.savedBeforeCancel)
+        XCTAssertFalse(flow.hasAttempt)
+        XCTAssertEqual(flow.saved?.id, fixture.recording)
+        XCTAssertEqual(fixture.calls, ["history", "save", "conflict", "history", "history"])
+        XCTAssertEqual(fixture.bodies.count, 1)
+        XCTAssertNil(flow.preview)
+    }
+
+    func testUnrelatedConflictDoesNotClaimASave() async throws {
+        let fixture = Fixture()
+        let flow = fixture.flow()
+        flow.open()
+        await flow.join()
+        flow.selection = all
+        flow.prepare()
+        await flow.join()
+        fixture.loseSave = true
+        flow.save()
+        await flow.join()
+        fixture.conflict = "SOURCE_ALREADY_SAVED"
+        fixture.alreadySaved = true
+        flow.cancel()
+        await flow.join()
+        XCTAssertEqual(flow.problem, .cancellation)
+        XCTAssertNil(flow.saved)
+        XCTAssertFalse(flow.savedBeforeCancel)
+        XCTAssertEqual(fixture.calls, ["history", "save", "conflict"])
+        await flow.close()
+    }
+
+    func testOnlyASeparateModelDecisionCanPermitDownload() async throws {
+        let fixture = Fixture()
+        fixture.needsModel = true
+        let flow = fixture.flow()
+        flow.open()
+        await flow.join()
+        flow.selection = all
+        flow.prepare(downloadAllowed: true)
+        XCTAssertTrue(fixture.downloads.isEmpty)
+        flow.prepare()
+        await flow.join()
+        XCTAssertEqual(flow.problem, .needsModel)
+        XCTAssertNil(flow.preview)
+        XCTAssertTrue(fixture.bodies.isEmpty)
+        flow.prepare(downloadAllowed: true)
+        await flow.join()
+        XCTAssertEqual(flow.step, .preview)
+        XCTAssertEqual(fixture.downloads, [false, true])
+        XCTAssertFalse(flow.canSave)
+        flow.save()
+        await flow.join()
+        XCTAssertTrue(fixture.bodies.isEmpty)
+        flow.reviewedText = true
+        XCTAssertTrue(flow.canSave)
+        flow.back()
+        XCTAssertFalse(flow.reviewedText)
+        await flow.close()
+    }
+
     func testReopeningSavedRecordingAndCancellingAnUnconfirmedGrant() async throws {
         let fixture = Fixture()
         fixture.alreadySaved = true
@@ -304,35 +386,7 @@ import XCTest
         let encoded = files.directory.appendingPathComponent("encoded.m4a")
         let exporter = try XCTUnwrap(AVAssetExportSession(asset: AVURLAsset(url: sound), presetName: AVAssetExportPresetAppleM4A))
         try await exporter.export(to: encoded, as: .m4a)
-        let writer = try AVAssetWriter(outputURL: movie, fileType: .mov)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: 128, AVVideoHeightKey: 128
-        ])
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
-        writer.add(input)
-        XCTAssertTrue(writer.startWriting())
-        writer.startSession(atSourceTime: .zero)
-        var image: CVPixelBuffer?
-        XCTAssertEqual(CVPixelBufferCreate(nil, 128, 128, kCVPixelFormatType_32BGRA, nil, &image), kCVReturnSuccess)
-        let picture = try XCTUnwrap(image)
-        CVPixelBufferLockBaseAddress(picture, [])
-        memset(CVPixelBufferGetBaseAddress(picture), 0xff, CVPixelBufferGetDataSize(picture))
-        CVPixelBufferUnlockBaseAddress(picture, [])
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        for i in 0..<5 {
-            while !input.isReadyForMoreMediaData {
-                guard writer.status == .writing, ContinuousClock.now < deadline else {
-                    writer.cancelWriting()
-                    return XCTFail("Synthetic movie writer stopped")
-                }
-                await Task.yield()
-            }
-            XCTAssertTrue(adaptor.append(picture, withPresentationTime: CMTime(value: Int64(i), timescale: 5)))
-        }
-        writer.endSession(atSourceTime: CMTime(value: 1, timescale: 1))
-        input.markAsFinished()
-        await writer.finishWriting()
-        XCTAssertEqual(writer.status, .completed)
+        try await Self.writeSyntheticMovie(to: movie)
         let timing = try RecordingShareMovie.load(from: index, movie: movie)
         XCTAssertEqual(timing.windowClosedAt, status == "completed" ? nil : 1.6)
         let output = files.directory.appendingPathComponent("video.mp4")
@@ -377,6 +431,38 @@ import XCTest
         XCTAssertEqual(try Data(contentsOf: output).subdata(in: 4..<8), Data("ftyp".utf8))
     }
 
+    static func writeSyntheticMovie(to movie: URL) async throws {
+        let writer = try AVAssetWriter(outputURL: movie, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: 128, AVVideoHeightKey: 128
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+        writer.add(input)
+        XCTAssertTrue(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        var image: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferCreate(nil, 128, 128, kCVPixelFormatType_32BGRA, nil, &image), kCVReturnSuccess)
+        let picture = try XCTUnwrap(image)
+        CVPixelBufferLockBaseAddress(picture, [])
+        memset(CVPixelBufferGetBaseAddress(picture), 0xff, CVPixelBufferGetDataSize(picture))
+        CVPixelBufferUnlockBaseAddress(picture, [])
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        for i in 0..<5 {
+            while !input.isReadyForMoreMediaData {
+                guard writer.status == .writing, ContinuousClock.now < deadline else {
+                    writer.cancelWriting()
+                    return XCTFail("Synthetic movie writer stopped")
+                }
+                await Task.yield()
+            }
+            XCTAssertTrue(adaptor.append(picture, withPresentationTime: CMTime(value: Int64(i), timescale: 5)))
+        }
+        writer.endSession(atSourceTime: CMTime(value: 1, timescale: 1))
+        input.markAsFinished()
+        await writer.finishWriting()
+        XCTAssertEqual(writer.status, .completed)
+    }
+
     @MainActor private final class Fixture {
         let scope = RecordingShare.Scope(origin: URL(string: "https://workspace.example")!, owner: 41, workspace: 9, sessionID: UUID())
         let recording = "rec_00123456789abcdefghijk"
@@ -391,6 +477,10 @@ import XCTest
             """
         }
         var current = true, deleted = false, denied = false, invalidPath = false
+        var downloads: [Bool] = []
+        var needsModel = false
+        var conflict: String?
+        var mismatch = false
         var alreadySaved = false, loseSave = false, loseGrant = false, refuseCancel = false
         var calls: [String] = [], bodies: [Data] = [], grants: [UUID] = [], cancelled: [UUID] = []
         var pause = false
@@ -409,11 +499,19 @@ import XCTest
                 workspaceName: "Test",
                 current: { self.current },
                 options: { .init(transcript: true, audio: true, video: true) },
-                prepare: { selection in
+                prepare: { selection, downloadAllowed in
+                    self.downloads.append(downloadAllowed)
+                    if selection.transcript, self.needsModel, !downloadAllowed { throw RecordingShare.Failure.needsModel }
                     let files = selection.audio ? try RecordingShare.Files() : nil
                     let url = files?.directory.appendingPathComponent("private-title.mp4")
                     if let url { try Self.media.write(to: url) }
-                    return .init(revision: Date(), transcript: selection.transcript ? Data(self.text.utf8) : nil, files: files, mediaURL: url)
+                    return .init(
+                        revision: Date(),
+                        transcript: selection.transcript ? Data(self.text.utf8) : nil,
+                        files: files,
+                        mediaURL: url,
+                        sourceFingerprint: self.needsModel ? "synthetic" : nil
+                    )
                 }, verify: { _ in if self.deleted { throw RecordingShare.Failure.changed } },
                 send: { action, check in
                     try await check()
@@ -431,7 +529,10 @@ import XCTest
              "workspaceId":9,"hasTranscript":true,"hasVideo":true,"hasAudio":true,"media":{"kind":"video","size":\(Self.media.count)},"transcript":\(text)}
             """
             switch action {
-            case .list(.recording): calls.append("history"); return response(alreadySaved ? "[\(record)]" : "[]")
+            case .list(.recording):
+                calls.append("history")
+                let value = mismatch ? record.replacingOccurrences(of: "\"workspaceId\":9", with: "\"workspaceId\":8") : record
+                return response(alreadySaved ? "[\(value)]" : "[]")
             case .save(_, .multipartFile(let url, _)):
                 calls.append("save")
                 bodies.append(try Data(contentsOf: url))
@@ -469,6 +570,7 @@ import XCTest
             case .delete(.grant, let id): XCTAssertEqual(id, grant); calls.append("revoke"); return response("", 204)
             case .delete(.recording, let id): XCTAssertEqual(id, recording); calls.append("delete"); return response("", 204)
             case let .cancel(resource, id):
+                if let conflict { calls.append("conflict"); return response("{\"code\":\"\(conflict)\"}", 409) }
                 if refuseCancel { return response("", 503) }
                 calls.append(resource == .grant ? "cancel grant" : "cancel save")
                 cancelled.append(id)

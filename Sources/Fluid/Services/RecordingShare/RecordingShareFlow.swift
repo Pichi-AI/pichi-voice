@@ -13,14 +13,14 @@ import Foundation
         let workspaceName: String
         let current: @MainActor () -> Bool
         let options: @MainActor () async throws -> Share.Content
-        let prepare: @MainActor (Share.Content) async throws -> Share.Export
+        let prepare: @MainActor (Share.Content, _ downloadAllowed: Bool) async throws -> Share.Export
         let verify: @MainActor (Share.Preview) async throws -> Void
         let send: Send
     }
 
     enum Step { case opening, choose, preview, saved, sharing, confirmGrant, revoked, deleted, closed }
     enum Activity { case loading, preparing, saving, granting, cancelling, checking, revoking, deleting }
-    enum Problem { case access, changed, invalid, tooLarge, unavailable, uncertain, cancellation }
+    enum Problem { case access, changed, invalid, tooLarge, unavailable, uncertain, cancellation, recovering, privacy, needsModel }
     enum Attempt {
         case save(Share.Preview)
         case grant(Share.Grant)
@@ -35,6 +35,7 @@ import Foundation
     @Published private(set) var step = Step.opening
     @Published private(set) var activity: Activity?
     @Published private(set) var problem: Problem?
+    @Published private(set) var savedBeforeCancel = false
     @Published private(set) var options = Share.Content()
     @Published private(set) var preview: Share.Preview?
     @Published private(set) var saved: Share.Receipt?
@@ -43,6 +44,7 @@ import Foundation
     @Published private(set) var links: [Share.Link] = []
     @Published private(set) var copiedID: String?
     @Published private(set) var readyID: String?
+    @Published var reviewedText = false
     @Published var selection = Share.Content()
     @Published var recipient: Int?
     @Published var days = 7
@@ -52,6 +54,7 @@ import Foundation
     private var attempt: Attempt?
     private var closing = false
     private var cancelling = false
+    private var recoveringSave = false
 
     init(services: Services) { self.services = services }
     var ownerURL: URL? {
@@ -60,8 +63,12 @@ import Foundation
     var workspace: String { services.workspaceName }
     var busy: Bool { activity != nil }
     var hasAttempt: Bool { attempt != nil }
-    var canCancel: Bool { activity == .saving || activity == .granting || activity == .preparing || (!busy && hasAttempt) }
+    var canCancel: Bool { !recoveringSave && (activity == .saving || activity == .granting || activity == .preparing || (!busy && hasAttempt)) }
     var canPrepare: Bool { step == .choose && selection.allowed(by: options) && !busy }
+    var canSave: Bool {
+        guard !busy, !hasAttempt, step == .preview, let preview else { return false }
+        return preview.export.sourceFingerprint == nil || reviewedText
+    }
     var canGrant: Bool {
         (step == .sharing || step == .revoked) && !busy && selection.allowed(by: saved?.content ?? .init()) &&
             members.contains { $0.id == recipient } && [1, 7, 30].contains(days)
@@ -85,11 +92,11 @@ import Foundation
         }
     }
 
-    func prepare() {
-        guard canPrepare else { return }
+    func prepare(downloadAllowed: Bool = false) {
+        guard canPrepare, !downloadAllowed || (selection.transcript && problem == .needsModel) else { return }
         let content = selection
         run(.preparing) {
-            let export = try await self.services.prepare(content)
+            let export = try await self.services.prepare(content, downloadAllowed)
             try self.check()
             let preview = try await Share.Preview.make(scope: self.services.scope, selection: content, export: export)
             try self.check()
@@ -99,7 +106,7 @@ import Foundation
     }
 
     func save() {
-        guard !busy, !hasAttempt, step == .preview, let preview else { return }
+        guard canSave, let preview else { return }
         attempt = .save(preview)
         submit(.save(preview))
     }
@@ -214,7 +221,7 @@ import Foundation
     /// Join the local producer first. A late server commit is handled by the
     /// operation's own cancel endpoint, never by deleting a different resource.
     func cancel() {
-        guard canCancel else { return }
+        guard canCancel || (!busy && recoveringSave && hasAttempt) else { return }
         cancelling = true
         let previous = work
         previous?.cancel()
@@ -225,14 +232,41 @@ import Foundation
             self.retiring = nil
             try self.check()
             if let attempt = self.attempt {
-                _ = try await self.call(attempt.cancelRequest, success: [204])
+                if !self.recoveringSave {
+                    do {
+                        _ = try await self.call(attempt.cancelRequest, success: [204])
+                    } catch Share.Failure.alreadySaved {
+                        self.recoveringSave = true
+                    }
+                }
+                if self.recoveringSave, case .save(let preview) = attempt {
+                    try await self.recoverCommittedSave(preview)
+                }
             }
             self.attempt = nil
             self.cancelling = false
             self.clearPreview()
             self.resetSelection()
-            self.step = self.saved == nil ? .choose : .sharing
+            self.step = self.savedBeforeCancel ? .saved : self.saved == nil ? .choose : .sharing
         }
+    }
+
+    /// An accepted save survives cancellation. Once the server confirms that
+    /// outcome, every retry is read-only even if the first history request fails.
+    private func recoverCommittedSave(_ preview: Share.Preview) async throws {
+        let data = try await call(.list(.recording))
+        let records = try JSONDecoder().decode([Share.Receipt].self, from: data)
+        let scope = services.scope
+        let matches = records.filter {
+            $0.sessionID == scope.sessionID && $0.ownerId == scope.owner && $0.workspaceId == scope.workspace
+                && $0.content == preview.selection && ($0.media?.size ?? 0) == preview.mediaBytes
+                && $0.recipientId == nil && $0.recordingId == nil
+        }
+        guard matches.count == 1, let record = matches.first else { throw Share.Failure.invalid }
+        try scope.validate(record, resource: .recording)
+        saved = record
+        savedBeforeCancel = true
+        recoveringSave = false
     }
 
     func close() async {
@@ -264,6 +298,7 @@ import Foundation
     }
 
     private func clearPreview() {
+        reviewedText = false
         preview?.export.files?.remove()
         preview = nil
     }
@@ -282,6 +317,11 @@ import Foundation
         }
         try check()
         guard success.contains(response.status) else {
+            if case .cancel(.recording, _) = request, response.status == 409,
+               let error = try? JSONDecoder().decode([String: String].self, from: response.body),
+               error["code"] == "ALREADY_SAVED" {
+                throw Share.Failure.alreadySaved
+            }
             switch response.status {
             case 401, 403, 404: throw Share.Failure.access
             case 413: throw Share.Failure.tooLarge
@@ -303,10 +343,14 @@ import Foundation
                 try await operation()
             } catch {
                 if Task.isCancelled { return }
-                if self.cancelling { self.problem = .cancellation } else {
+                if self.cancelling {
+                    self.problem = self.recoveringSave ? .recovering : .cancellation
+                } else {
                     switch error {
                     case Share.Failure.access, AccountError.permissionDenied, AccountError.reauthenticationRequired,
                          AccountError.staleOperation: self.problem = .access
+                    case Share.Failure.needsModel: self.problem = .needsModel
+                    case Share.Failure.privacy: self.problem = .privacy
                     case Share.Failure.changed: self.problem = .changed
                     case Share.Failure.tooLarge: self.problem = .tooLarge
                     case Share.Failure.invalid: self.problem = .invalid
