@@ -36040,6 +36040,23 @@
         }
       }
     },
+    "Open history": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open history"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть историю"
+          }
+        }
+      }
+    },
     "Open Dictionary": {
       "extractionState": "manual",
       "localizations": {

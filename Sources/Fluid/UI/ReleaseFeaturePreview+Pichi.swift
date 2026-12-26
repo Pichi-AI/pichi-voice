@@ -20,6 +20,7 @@ struct PichiReleaseFeaturePreview: View {
         case .agentAccess: self.agentAccess
         case .newLook: self.newLook
         case .compactRecordings: self.compactRecordings
+        case .soundWave: self.soundWave
         default: EmptyView()
         }
     }
@@ -216,6 +217,30 @@ struct PichiReleaseFeaturePreview: View {
                     Spacer(minLength: 0)
                     self.toggle(isOn: kind == "Meetings")
                 }
+            }
+        }
+    }
+
+    /// A dictation with its player: the wave is filled up to the moment that sounds now.
+    private var soundWave: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 8) {
+                self.symbol("mic")
+                Text(self.text("I’ll share the numbers first.")).font(.fluidSystem(size: 10))
+            }
+            Divider()
+            HStack(spacing: 7) {
+                Image(systemName: "pause.fill").font(.fluidSystem(size: 9)).foregroundStyle(self.theme.palette.accentText)
+                HStack(spacing: 2) {
+                    ForEach(Array([5.0, 9, 16, 11, 20, 14, 7, 4, 10, 18, 22, 13, 8, 15, 19, 10, 6, 12, 17, 9, 5, 8, 4].enumerated()), id: \.offset) { index, height in
+                        Capsule().fill(index < 10 ? AnyShapeStyle(self.theme.palette.accent) : AnyShapeStyle(self.theme.palette.cardBorder))
+                            .frame(width: 3, height: height)
+                    }
+                }
+                .frame(height: 22)
+                Spacer(minLength: 0)
+                Text(verbatim: "0:07").font(.fluidSystem(size: 9, design: .monospaced))
+                    .foregroundStyle(self.theme.look.secondaryText)
             }
         }
     }
