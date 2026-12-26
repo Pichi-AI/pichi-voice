@@ -1,7 +1,7 @@
 import Foundation
 
 /// The words of one paragraph and when each of them is said, for following the sound in the text.
-nonisolated struct MobileSpokenWords: Equatable, Sendable {
+nonisolated struct MeetingSpokenWords: Equatable, Sendable {
     typealias Paragraph = MeetingTranscriptExporter.DisplayParagraph
     typealias Plan = MeetingSegmentPlaybackPlan
 
@@ -27,6 +27,7 @@ nonisolated struct MobileSpokenWords: Equatable, Sendable {
 
     let words: [Word]
     private let rows: [Row]
+    private let end: Double
 
     init(_ paragraph: Paragraph) {
         let text = paragraph.text as NSString
@@ -46,18 +47,30 @@ nonisolated struct MobileSpokenWords: Equatable, Sendable {
                 words.append(Word(start: Self.start(of: place, in: row).position, place: place))
             }
         }
-        (self.rows, self.words) = (rows, words)
+        (self.rows, self.words, self.end) = (rows, words, Self.end(of: paragraph))
     }
 
-    /// When each paragraph becomes the one being said, on the same terms as its words.
-    static func places(of paragraphs: [Paragraph]) -> [Plan.Place] {
-        paragraphs.map { .init(segmentID: $0.id, start: self.start(of: $0).position - self.rounding) }
+    /// When each paragraph becomes the one being said, on the same terms as its words. Where every voice has a track of
+    /// its own, two people often speak at once. Then the ends tell which paragraphs go on beside each other.
+    static func places(of paragraphs: [Paragraph], withEnds: Bool = false) -> [Plan.Place] {
+        paragraphs.map {
+            .init(segmentID: $0.id, start: self.start(of: $0).position - self.rounding, end: withEnds ? self.end(of: $0) : nil)
+        }
+    }
+
+    private static func end(of paragraph: Paragraph) -> Double {
+        paragraph.segments.map(\.end.seconds).max() ?? paragraph.firstSegment.end.seconds
     }
 
     /// Where a paragraph is played from.
     static func start(of paragraph: Paragraph) -> Plan.Start {
         let first = paragraph.segments.first { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         return Plan.start(of: first ?? paragraph.firstSegment, after: nil)
+    }
+
+    /// Whether the paragraph has begun and not ended yet, also while another voice speaks.
+    func isSaid(at time: Double) -> Bool {
+        self.words.first.map { $0.start <= time + Self.rounding } == true && time < self.end
     }
 
     /// The word being said. It stays through the silence after it.

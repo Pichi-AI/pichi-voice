@@ -98,7 +98,7 @@ nonisolated enum MeetingCodecPriming: Codable, Equatable {
     var isKnown: Bool {
         switch self {
         case .measuredFrames: return true
-        case .notApplicable(.linearPCMFloat32CAFV1): return true
+        case let .notApplicable(encoding) where encoding.isCapture: return true
         case .unknown, .notApplicable: return false
         }
     }
@@ -120,7 +120,7 @@ nonisolated struct MeetingHostClockMapping {
     init(chunk: MeetingAudioChunk) throws {
         guard let mapping = chunk.clockMapping, let asset = chunk.captureAnalysisAsset,
               asset.role == .captureAnalysis, asset.presence == .ready || chunk.compactAudio != nil,
-              asset.encoding == .linearPCMFloat32CAFV1, asset.validationIssues().isEmpty,
+              asset.encoding.isCapture, asset.validationIssues().isEmpty,
               let assetFrames = asset.frameCount, assetFrames == mapping.frameCount,
               let sampleRate = asset.sampleRate, sampleRate.isFinite, sampleRate > 0 else { throw Failure.invalid }
         let validated = try mapping.validated(expectedFrameCount: assetFrames)
@@ -680,6 +680,9 @@ nonisolated struct MeetingAnalysisChunkIdentity: Codable, Equatable, Hashable {
     /// The authoritative bytes used for analysis. For legacy chunks these equal the stored chunk
     /// fields; for an activated PCM-first chunk they point at the ready capture-analysis asset.
     let analysisEncoding: MeetingAudioEncoding?
+    /// Pichi: where the chunk begins in the recording's one file. Nil for a file of its own.
+    let recordingTrack: UInt32?
+    let recordingStartFrame: Int64?
 
     init(trackID: MeetingAudioTrackID, chunk: MeetingAudioChunk) {
         self.trackID = trackID
@@ -689,12 +692,14 @@ nonisolated struct MeetingAnalysisChunkIdentity: Codable, Equatable, Hashable {
         if let asset = chunk.captureAnalysisAsset,
            asset.presence == .ready || chunk.compactAudio != nil,
            asset.role == .captureAnalysis,
-           asset.encoding == .linearPCMFloat32CAFV1
+           asset.encoding.isCapture
         {
             self.relativeFilePath = asset.relativeFilePath
             self.storedByteCount = asset.byteCount
             self.storedSHA256 = asset.sha256 ?? ""
             self.analysisEncoding = asset.encoding
+            self.recordingTrack = asset.recordingTrack
+            self.recordingStartFrame = asset.startFrame
         } else {
             self.relativeFilePath = chunk.relativeFilePath
             self.storedByteCount = chunk.byteCount
@@ -705,6 +710,8 @@ nonisolated struct MeetingAnalysisChunkIdentity: Codable, Equatable, Hashable {
             self.analysisEncoding = chunk.audioSchemaVersion == nil
                 ? nil
                 : .legacyAACUnknownPrimingV1
+            self.recordingTrack = nil
+            self.recordingStartFrame = nil
         }
     }
 
@@ -871,9 +878,12 @@ nonisolated struct MeetingAnalysisSpan: Codable, Equatable, Identifiable {
     }
 
     /// The file that was read. It differs from the captured one when a compact copy has replaced that.
-    var storedFile: (path: String, byteCount: Int64, sha256: String) {
-        if let compact = self.observed.compactAudio { return (compact.relativeFilePath, compact.byteCount, compact.sha256 ?? "") }
-        return (self.chunk.relativeFilePath, self.storedByteCount, self.storedSHA256)
+    var storedFile: MeetingStoredSound {
+        if let compact = self.observed.compactAudio { return .init(compact) }
+        let place = self.chunk.recordingTrack.flatMap { track in
+            self.chunk.recordingStartFrame.map { MeetingStoredSound.Place(track: track, frames: $0..<($0 + self.observed.decoded.frameCount)) }
+        }
+        return .init(path: self.chunk.relativeFilePath, byteCount: self.storedByteCount, sha256: self.storedSHA256, place: place)
     }
 
     /// Stable across rebuilds of the same attempt: derived from identity and piece position, not

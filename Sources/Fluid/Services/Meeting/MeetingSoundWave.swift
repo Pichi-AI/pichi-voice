@@ -41,7 +41,8 @@ nonisolated struct MeetingSoundWave: Equatable, Sendable {
     static func read(_ asset: AVAsset, stretches: [MeetingSegmentPlaybackPlan.Stretch], duration: Double,
                      show: @Sendable (MeetingSoundWave) async -> Void) async throws -> MeetingSoundWave {
         var wave = MeetingSoundWave(duration: duration)
-        guard duration > 0, let track = try await asset.loadTracks(withMediaType: .audio).first else { return wave }
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        guard duration > 0, let track = tracks.first else { return wave }
         var sums = [Double](repeating: 0, count: self.steps), counts = [Int](repeating: 0, count: self.steps)
         let clock = ContinuousClock()
         var began = clock.now, unread = stretches.count
@@ -51,10 +52,18 @@ nonisolated struct MeetingSoundWave: Equatable, Sendable {
             guard let reader = try? AVAssetReader(asset: asset) else { continue }
             reader.timeRange = CMTimeRange(start: CMTime(seconds: stretch.elapsed, preferredTimescale: 48_000),
                                            duration: CMTime(seconds: stretch.duration, preferredTimescale: 48_000))
-            let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            var settings: [String: Any] = [
                 AVFormatIDKey: kAudioFormatLinearPCM, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
                 AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
-            ])
+            ]
+            let output: AVAssetReaderOutput
+            if tracks.count == 1 {
+                output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
+            } else {
+                // The voices of a call lie in tracks of their own and are shown as they are heard, together.
+                settings[AVSampleRateKey] = 16_000; settings[AVNumberOfChannelsKey] = 1
+                output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: settings)
+            }
             output.alwaysCopiesSampleData = false
             guard reader.canAdd(output) else { continue }
             reader.add(output)

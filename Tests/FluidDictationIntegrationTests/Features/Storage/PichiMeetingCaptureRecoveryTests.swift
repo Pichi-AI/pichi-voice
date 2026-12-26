@@ -136,7 +136,9 @@ final class PichiMeetingCaptureRecoveryTests: XCTestCase {
             session.audioTracks = [track]
             try await store.create(session)
             let directory = try await store.sessionDirectory(for: session.id)
-            let writer = try MeetingAudioChunkWriter(track: track, sessionDirectory: directory, chunkDuration: 60) { _ in }
+            let writer = try MeetingAudioChunkWriter.withAFileForEachChunk(in: directory) {
+                try MeetingAudioChunkWriter(track: track, sessionDirectory: directory, chunkDuration: 60) { _ in }
+            }
             // One second, a pause that begins a new file, then a second and a half: that file is still open.
             let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: true))
             for packet in Array(0..<100) + Array(300..<450) {
@@ -205,7 +207,9 @@ final class PichiMeetingCaptureRecoveryTests: XCTestCase {
         session.audioTracks = [track]
         try await store.create(session)
         let directory = try await store.sessionDirectory(for: session.id)
-        let writer = try MeetingAudioChunkWriter(track: track, sessionDirectory: directory, chunkDuration: 60) { _ in }
+        let writer = try MeetingAudioChunkWriter.withAFileForEachChunk(in: directory) {
+                try MeetingAudioChunkWriter(track: track, sessionDirectory: directory, chunkDuration: 60) { _ in }
+            }
         let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: true))
         for packet in 0..<100 {
             XCTAssertTrue(try writer.enqueue(self.sampleBuffer(format: format, at: CMTime(value: Int64(packet), timescale: 100))))

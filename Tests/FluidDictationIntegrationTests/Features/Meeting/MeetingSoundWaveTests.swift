@@ -68,6 +68,32 @@ final class MeetingSoundWaveTests: XCTestCase {
         }
     }
 
+    /// One voice speaks for two seconds, then the other one, whose track has another rate. The picture has both.
+    func testBothVoicesOfACallAreInThePicture() async throws {
+        let sound = AVMutableComposition()
+        for (rate, start) in [(16_000.0, 0.0), (48_000, 4)] {
+            let directory = PichiMeetingUIFixtures.temporaryDirectory("MeetingSoundWaveTests")
+            addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+            let url = directory.appendingPathComponent("voice.caf"), frames = Int(rate) * 2
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1))
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+            buffer.frameLength = AVAudioFrameCount(frames)
+            for frame in 0..<frames { buffer.floatChannelData?[0][frame] = Float(0.2 * sin(Double(frame) * 2 * .pi * 500 / rate)) }
+            try { try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer) }()
+            let asset = AVURLAsset(url: url), voice = try await asset.loadTracks(withMediaType: .audio)
+            let track = try XCTUnwrap(sound.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid))
+            try track.insertTimeRange(.init(start: .zero, duration: CMTime(value: 2, timescale: 1)), of: XCTUnwrap(voice.first), at: CMTime(seconds: start, preferredTimescale: 48_000))
+        }
+        let wave = try await MeetingSoundWave.read(sound, stretches: [.init(position: 0, elapsed: 0, duration: 6)], duration: 6) { _ in }
+        XCTAssertTrue(wave.isComplete)
+        let third = MeetingSoundWave.steps / 3
+        for (part, power) in [Float(0.02), 0, 0.02].enumerated() {
+            for index in [part * third + 10, part * third + third / 2, (part + 1) * third - 10] {
+                XCTAssertEqual(try XCTUnwrap(wave.powers[index]), power, accuracy: 0.002, "step \(index)")
+            }
+        }
+    }
+
     func testAReadingThatIsNoLongerWantedEnds() async throws {
         let url = try self.file(), stretches = (0..<5000).map { _ in MeetingSegmentPlaybackPlan.Stretch(position: 0, elapsed: 0, duration: 6) }
         let begun = self.expectation(description: "A first picture")

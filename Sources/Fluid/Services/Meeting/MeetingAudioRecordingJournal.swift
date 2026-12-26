@@ -107,15 +107,13 @@ final nonisolated class MeetingAudioRecordingJournal: @unchecked Sendable {
             if chunk.finalizationState == .writing {
                 do {
                     try self.hook?(.finalize)
-                    let file = try MeetingAudioFilePCMChunkSink.recoverClosedCapture(chunk, in: self.directory)
-                    chunk.relativeFilePath = file.relativeFilePath
-                    chunk.byteCount = file.byteCount; chunk.sha256 = file.sha256
-                    chunk.finalizationState = .finalized
-                    chunk.captureAnalysisAsset = .init(role: .captureAnalysis, encoding: .linearPCMFloat32CAFV1,
-                        presence: .ready, relativeFilePath: file.relativeFilePath, byteCount: file.byteCount,
-                        sha256: file.sha256, sampleRate: file.sampleRate, channelCount: file.channelCount, frameCount: file.frameCount)
+                    // Nothing follows the last snapshot: what the disk did not take by now is lost, the rest is kept.
+                    chunk = try chunk.recovered(in: self.directory, isRecovering: snapshot.final)
+                } catch MeetingRecordingContainer.Failure.notYetWritten where !snapshot.final {
+                    // Its last packets come with the sound that follows; the next snapshot finds them.
                 } catch { failure = failure ?? error }
             }
+            if snapshot.final, chunk.lacksSound(of: track.chunks[index]) { track.health.droppedSampleCount += 1 }
             // Even a not-yet-verified partial has an exact recovery extent and clock. It is
             // never admitted to inference until recovery independently validates the container.
             var captureRecorded = false

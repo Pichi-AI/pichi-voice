@@ -32,6 +32,8 @@ nonisolated extension MeetingAudioAssetRole: Codable {
 
 nonisolated enum MeetingAudioEncoding: Equatable, Hashable {
     case linearPCMFloat32CAFV1
+    /// Pichi: a range of frames in the recording's one file, written as AAC from the start.
+    case aacLCRecordingV1
     case aacLCM4AV1
     case legacyAACUnknownPrimingV1
     case unknown(String)
@@ -39,6 +41,7 @@ nonisolated enum MeetingAudioEncoding: Equatable, Hashable {
     var rawValue: String {
         switch self {
         case .linearPCMFloat32CAFV1: return "linearPCMFloat32CAFV1"
+        case .aacLCRecordingV1: return "aacLCRecordingV1"
         case .aacLCM4AV1: return "aacLCM4AV1"
         case .legacyAACUnknownPrimingV1: return "legacyAACUnknownPrimingV1"
         case let .unknown(
@@ -50,6 +53,7 @@ nonisolated enum MeetingAudioEncoding: Equatable, Hashable {
     init(rawValue: String) {
         switch rawValue {
         case "linearPCMFloat32CAFV1": self = .linearPCMFloat32CAFV1
+        case "aacLCRecordingV1": self = .aacLCRecordingV1
         case "aacLCM4AV1": self = .aacLCM4AV1
         case "legacyAACUnknownPrimingV1": self = .legacyAACUnknownPrimingV1
         default: self =
@@ -117,6 +121,9 @@ nonisolated struct MeetingAudioAsset: Codable, Equatable {
     var channelCount: Int?
     var frameCount: Int64?
     var sourceAssetSHA256: String?
+    /// Pichi: the source and first frame of a range in the recording's file. The size and digest above are those of the range.
+    var recordingTrack: UInt32?
+    var startFrame: Int64?
 
     init(
         role: MeetingAudioAssetRole,
@@ -128,10 +135,13 @@ nonisolated struct MeetingAudioAsset: Codable, Equatable {
         sampleRate: Double? = nil,
         channelCount: Int? = nil,
         frameCount: Int64? = nil,
-        sourceAssetSHA256: String? = nil
+        sourceAssetSHA256: String? = nil,
+        recordingTrack: UInt32? = nil,
+        startFrame: Int64? = nil
     ) {
         self.role = role; self.encoding = encoding; self.presence = presence; self.relativeFilePath = relativeFilePath; self.byteCount = byteCount
         self.sha256 = sha256; self.sampleRate = sampleRate; self.channelCount = channelCount; self.frameCount = frameCount; self.sourceAssetSHA256 = sourceAssetSHA256
+        self.recordingTrack = recordingTrack; self.startFrame = startFrame
     }
 
     /// Pure metadata validation. It performs no path or filesystem access and callers may use the
@@ -146,6 +156,8 @@ nonisolated struct MeetingAudioAsset: Codable, Equatable {
         if self.byteCount < 0 { issues.append(.negativeByteCount) }
         switch (self.role, self.encoding) {
         case (.captureAnalysis, .linearPCMFloat32CAFV1): break
+        case (.captureAnalysis, .aacLCRecordingV1): if self.recordingTrack == nil || self.startFrame == nil { issues.append(.recordingPlaceMissing) }
+        case (.playbackArchive, .aacLCRecordingV1): issues.append(.encodingRoleContradiction)
         case (.playbackArchive, .aacLCM4AV1): break
         case (.playbackArchive, .legacyAACUnknownPrimingV1): break
         case (.captureAnalysis, .aacLCM4AV1), (.captureAnalysis, .legacyAACUnknownPrimingV1): issues.append(.encodingRoleContradiction)
@@ -176,4 +188,5 @@ nonisolated enum MeetingAudioAssetValidationIssue: Equatable {
     case readyAssetMissingSampleRate
     case readyAssetMissingChannelCount
     case readyAssetMissingFrameCount
+    case recordingPlaceMissing
 }

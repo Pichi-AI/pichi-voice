@@ -106,6 +106,9 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor -O 
     Sources/Fluid/Services/Meeting/MeetingAudioRecordingJournal.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingVoiceMask.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingAudioChunkSink.swift Sources/Fluid/Services/Meeting/Backend/MeetingAudioFilePCMChunkSink.swift \
+    Sources/Fluid/Services/Meeting/Backend/MeetingRecordedSound.swift Sources/Fluid/Services/Meeting/Backend/MeetingRecordingCodec.swift \
+    Sources/Fluid/Services/Meeting/Backend/MeetingRecordingContainer.swift Sources/Fluid/Services/Meeting/Backend/MeetingRecordingReader.swift \
+    Sources/Fluid/Services/Meeting/Backend/MeetingRecordingStream.swift Sources/Fluid/Services/Meeting/Backend/MeetingRecordingStreamSink.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingPCMFormatContract.swift \
     Sources/Fluid/Services/Meeting/MeetingAutomaticNaming.swift \
     Sources/Fluid/Services/Meeting/MeetingTitleLanguage.swift \
