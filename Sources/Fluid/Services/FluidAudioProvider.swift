@@ -1530,7 +1530,8 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             }
 
             let isStandalonePunctuation = cleaned.allSatisfy { !$0.isLetter && !$0.isNumber }
-            if startsNewWord, !isStandalonePunctuation, !text.isEmpty {
+            let startsNumber = ["-", "+", "#", "№", "−"].contains(cleaned)
+            if startsNewWord, !text.isEmpty, !isStandalonePunctuation || startsNumber {
                 appendCurrentWord()
                 text = ""
                 startTime = nil

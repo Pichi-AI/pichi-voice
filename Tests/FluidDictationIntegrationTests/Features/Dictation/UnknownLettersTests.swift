@@ -151,6 +151,20 @@ final class UnknownLettersTests: XCTestCase {
         XCTAssertEqual(try encoder.encode(reopened.transcriptSegments), saved)
     }
 
+    func testLegacyManualTextSurvivesRedactionWithoutKeepingTheOriginal() async throws {
+        struct Passthrough: TranscriptTextRedacting {
+            func redactWithSpans(_ text: String) async throws -> TranscriptTextRedaction { .init(text: text, spans: []) }
+        }
+        var written = self.session(["ещ<unk>", "ещ<unk>"])
+        written.transcriptSegments[0].originalText = "Synthetic original"
+        let source = try self.reopened(written)
+        let cleaned = try await MeetingTranscriptPrivacyPolicy.redactedCopy(session: source, using: Passthrough())
+        let again = try self.reopened(cleaned)
+        XCTAssertEqual(again.transcriptSegments.map(\.text), ["ещ<unk>", "ещё"])
+        XCTAssertEqual(again.transcriptSegments.map(\.isUserTextEdited), [true, nil])
+        XCTAssertTrue(again.transcriptSegments.allSatisfy { $0.originalText == nil && $0.heardText == nil })
+    }
+
     func testCorrectedLiteralMarkSurvivesPrivacyCleanupWithoutRetainingTheWord() throws {
         var session = try self.reopened(self.session(["ещ<unk>", "исходное", "слово", "ещ<unk>"]))
         session.transcriptSegments[0].correctWords("<unk>")

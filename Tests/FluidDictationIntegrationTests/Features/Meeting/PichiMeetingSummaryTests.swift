@@ -564,9 +564,24 @@ final class PichiMeetingSummaryTests: XCTestCase {
         XCTAssertEqual(PichiMeetingSummaryDocument.readableName("Иван", language: .russian), "Иван")
     }
 
+    func testLegacyQuoteOfLiteralTextMatchesOnlyItsOwnReadableSource() throws {
+        var source = self.session()
+        source.transcriptSegments[0].isUserTextEdited = true
+        source.transcriptSegments[0].text = "Токен <unk> обозначает слово"
+        let evidence = PichiMeetingSummaryEvidence(segmentID: self.id, quote: "<unk>")
+        let document = PichiMeetingSummaryDocument(summary: [.init(text: "Токен", evidence: [evidence])], decisions: [], actions: [], openQuestions: [])
+        let artifact = PichiMeetingSummaryArtifact(version: 6, transcriptHash: PichiMeetingSummaryInput.fingerprint(source),
+                                                   configurationIdentity: "fixture", generatedAt: Date(), document: document)
+        let stored = try JSONDecoder().decode(PichiMeetingSummaryArtifact.self, from: JSONEncoder().encode(artifact))
+        let actual = try stored.validated(for: source)
+        XCTAssertEqual(actual.document.summary.first?.evidence.first?.quote, "<unk>")
+        let unrelated = PichiMeetingSummaryTurn(id: UUID(), seconds: 0, speaker: "A", text: "<unk>")
+        XCTAssertThrowsError(try stored.document.restoringLiteralQuotes(in: [unrelated]).validated(against: self.turns))
+    }
+
     func testLegacyCitationKeepsItsOriginalTimeAndSpeakerWhenTheFirstWordDisappears() throws {
         var written = self.session()
-        written.transcriptSegments[0].text = "<unk>"
+        written.transcriptSegments[0].text = " <unk>"
         written.transcriptSegments[0].start = .init(value: 42, timescale: 1)
         written.transcriptSegments[0].end = .init(value: 43, timescale: 1)
         var next = written.transcriptSegments[0]
