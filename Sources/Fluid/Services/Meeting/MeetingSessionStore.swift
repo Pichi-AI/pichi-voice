@@ -981,15 +981,6 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 for era in capsule.captureEras ?? [] where !eras.contains(where: { $0.startSeconds == era.startSeconds }) { eras.append(era) }
                 if !eras.isEmpty { track.captureEras = eras.sorted { $0.startSeconds < $1.startSeconds } }
             }
-            if takesOpenCaptures {
-                var sequences = Set(byID.values.map(\.sequence))
-                let usesHostClock = session.timebase.recordingTimePolicy == .hostMonotonicV1
-                let open = ((try? MeetingRecordingReader.openParts(in: sessionDirectory, kind: kind, except: Set(byID.keys), usesHostClock: usesHostClock)) ?? [])
-                    + ((try? MeetingAudioFilePCMChunkSink.readOpenCaptures(in: sessionDirectory, kind: kind, except: Set(byID.keys), usesHostClock: usesHostClock)) ?? [])
-                for chunk in open where sequences.insert(chunk.sequence).inserted {
-                    byID[chunk.id] = chunk
-                }
-            }
             track.health.droppedSampleCount = max(track.health.droppedSampleCount,
                                                   session.audioTracks.first { $0.id == track.id }?.health.droppedSampleCount ?? 0)
             // Sound that was captured and never reached the disk before the process ended.
@@ -1005,6 +996,15 @@ actor MeetingSessionStore: MeetingSessionStoring {
                     try self.fileSystem.manager.setAttributes([.posixPermissions: NSNumber(value: Int16(0o600))], ofItemAtPath: manifestURL.path)
                 } catch {
                     DebugLogger.shared.warning("Lost sound was noted only in the recording's list entry: \(error)", source: "MeetingSessionStore")
+                }
+            }
+            if takesOpenCaptures {
+                var sequences = Set(byID.values.map(\.sequence))
+                let usesHostClock = session.timebase.recordingTimePolicy == .hostMonotonicV1
+                let open = ((try? MeetingRecordingReader.openParts(in: sessionDirectory, kind: kind, except: Set(byID.keys), usesHostClock: usesHostClock, noteLoss: noteLoss)) ?? [])
+                    + ((try? MeetingAudioFilePCMChunkSink.readOpenCaptures(in: sessionDirectory, kind: kind, except: Set(byID.keys), usesHostClock: usesHostClock)) ?? [])
+                for chunk in open where sequences.insert(chunk.sequence).inserted {
+                    byID[chunk.id] = chunk
                 }
             }
             track.chunks = byID.values.map { input -> MeetingAudioChunk in

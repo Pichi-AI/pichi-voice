@@ -204,7 +204,7 @@ nonisolated extension MeetingRecordingReader {
     /// The parts a killed process had begun and not finished. Where a part belongs on the recording's clock was
     /// written at its beginning, how far it goes is what the file holds.
     static func openParts(in sessionDirectory: URL, kind: MeetingAudioTrackKind, except known: Set<MeetingAudioChunkID>,
-                          usesHostClock: Bool) throws -> [MeetingAudioChunk] {
+                          usesHostClock: Bool, noteLoss: () -> Void) throws -> [MeetingAudioChunk] {
         guard let contents = try self.contents(in: sessionDirectory) else { return [] }
         let number = MeetingRecordingStream.Source(kind).number
         guard let track = contents.tracks.first(where: { $0.number == number }) else { return [] }
@@ -214,13 +214,16 @@ nonisolated extension MeetingRecordingReader {
             guard let intent = part.intent, !known.contains(intent.chunkID), intent.sequence >= 0, intent.canonicalStart.timescale > 0 else { return nil }
             let next = parts.dropFirst(index + 1).first?.firstFrame ?? .max
             let frames = min(next, contents.lastFrame(of: number)) - part.firstFrame
-            guard frames > 0 else { return nil }
+            // A part mark follows the first accepted buffer. A mark alone proves lost input.
+            guard frames > 0 else { noteLoss(); return nil }
             var (time, counted) = (intent.canonicalStart, 0.0)
             // Frames are counted as they were captured; a source whose rate was converted has its own count.
-            if let checkpoint = try? ledger.readCheckpoint(for: intent.chunkID), let last = checkpoint.lastCanonicalPTS,
-               intent.sourceFormat.sampleRate > 0 {
+            if let checkpoint = try? ledger.readCheckpoint(for: intent.chunkID), checkpoint.chunkID == intent.chunkID,
+               checkpoint.writtenFrames >= 0, intent.sourceFormat.sampleRate > 0 {
                 let written = Double(checkpoint.writtenFrames) / intent.sourceFormat.sampleRate * track.sampleRate
-                if written <= Double(frames), last > time { (time, counted) = (last, written) }
+                // The journal can reach disk before the last AAC fragment. Keep only the sound on disk.
+                if written.rounded(.down) > Double(frames) { noteLoss() }
+                if written <= Double(frames), let last = checkpoint.lastCanonicalPTS, last > time { (time, counted) = (last, written) }
             }
             let end = CMTime(value: time.value, timescale: time.timescale)
                 + CMTime(seconds: (Double(frames) - counted) / track.sampleRate, preferredTimescale: 1_000_000_000)
