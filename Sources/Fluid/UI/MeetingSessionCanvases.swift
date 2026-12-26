@@ -597,6 +597,7 @@ struct MeetingResultCanvas: View {
     @State private var readingProjection: MeetingResultTranscriptProjection?
     @State private var pendingUnknownSegmentIDs: [MeetingTranscriptSegmentID] = []
     @State private var pendingUnknownSpeakerName = ""
+    @State private var pichiShare: RecordingSharePresentation?
     @State private var isRenamingSession = false
     @State private var pendingRenameSessionText = ""
     @State private var isChoosingRetranscriptionLanguage = false
@@ -1165,6 +1166,18 @@ struct MeetingResultCanvas: View {
             self.copyRevision += 1
         }
         Menu {
+            if RecordingSharePresentation.ready(self.session) {
+                Button(AppLocalization.text("Save to Pichi"), systemImage: "icloud.and.arrow.up") {
+                    self.playback.stop()
+                    self.pichiShare = .init(
+                        session: self.session,
+                        account: AppServices.shared.accountSession,
+                        store: MeetingSessionStore.shared
+                    )
+                }
+                .disabled(protectsDraft || !self.isAvailable)
+                .accessibilityIdentifier("recordingShare.open")
+            }
             Menu("Export", systemImage: "square.and.arrow.up") {
                 Button("Text…") { self.onExportTranscript(self.session, .text, self.showsProbableEchoes) }
                 Button("Markdown…") { self.onExportTranscript(self.session, .markdown, self.showsProbableEchoes) }
@@ -1199,6 +1212,10 @@ struct MeetingResultCanvas: View {
         }
         .fluidActionMenu()
         .meetingHoverFeedback()
+        .sheet(item: self.$pichiShare) { RecordingShareSheet(presentation: $0) }
+        .onChange(of: self.session.id) { _, _ in self.pichiShare = nil }
+        .onChange(of: self.session.profileOwnership) { _, _ in self.pichiShare = nil }
+        .onChange(of: self.session.retention.audioDeletedAt) { _, _ in self.pichiShare = nil }
         .help("More transcript actions")
         .accessibilityLabel("More transcript actions")
     }
