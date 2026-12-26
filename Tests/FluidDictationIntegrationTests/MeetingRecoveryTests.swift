@@ -266,6 +266,74 @@ final class MeetingRecoveryTests: XCTestCase {
         XCTAssertFalse(coordinator.hasPendingStart)
     }
 
+    func testLateWriterLossCannotResumePausedCaptureDuringStop() async throws {
+        for partialFailure in [false, true] {
+            let directory = self.makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let store = MeetingSessionStore(rootDirectory: directory)
+            let capture = StubCaptureController()
+            let microphone = self.makeMicrophoneTrack(chunks: [])
+            capture.startResult = .init(tracks: [microphone], firstPresentationTime: nil)
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: directory.lastPathComponent))
+            defer { defaults.removePersistentDomain(forName: directory.lastPathComponent) }
+            let settings = SettingsStore(defaults: defaults, initializeDesktop: false)
+            settings.fluidMeetEnabled = true
+            settings.selectedSpeechModel = .whisperSmall
+            settings.meetingAudioRetentionPolicy = .never
+            var configuration = self.makeConfiguration()
+            configuration.languageCode = "ru"
+            configuration.transcriptionBackendID = MeetingBackendID.legacyCompatibility.rawValue
+            let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: StubProcessingController(),
+                                                        audioArbiter: StubArbiter(), settings: settings)
+            let started = try await coordinator.startRecording(configuration: configuration)
+            coordinator.setPaused(true)
+            XCTAssertTrue(coordinator.isPaused)
+            var finished = microphone
+            finished.chunks = [self.makeFinalizedChunk()]
+            finished.health.status = .stopped
+            var withAudio = started
+            withAudio.audioTracks = [finished]
+            try await self.writeFinalizedChunkFiles(of: withAudio, in: store)
+            let receipt = MeetingCaptureStopResult(tracks: [finished], stoppedAt: started.startedAt.addingTimeInterval(2))
+            capture.stopResult = receipt
+            if partialFailure {
+                capture.stopError = MeetingCaptureError.captureStopFailed("Synthetic stop failure", partialResult: receipt)
+            }
+            capture.onStop = { @MainActor [weak capture, weak coordinator] in
+                let capture = try XCTUnwrap(capture)
+                let coordinator = try XCTUnwrap(coordinator)
+                var health = microphone.health
+                health.status = .degraded
+                health.level = 0.5
+                health.droppedSampleCount = 7
+                capture.emit(.trackHealth(trackID: microphone.id, health: health))
+                capture.emit(.interrupted(kind: .writerFailure, trackID: microphone.id, detail: "Synthetic writer failure"))
+                await self.drainCaptureEvents()
+                XCTAssertEqual(coordinator.trackHealth[.microphone], health)
+                XCTAssertEqual(coordinator.activeSession?.state, .stopping)
+                XCTAssertEqual(coordinator.state, .stopping(started.id))
+                XCTAssertFalse(coordinator.isRecording)
+                coordinator.setPaused(false)
+                coordinator.setPaused(true)
+                XCTAssertEqual(capture.pauseChanges, [true])
+            }
+            if partialFailure {
+                await XCTAssertThrowsErrorAsync(try await coordinator.stopAndTranscribe())
+            } else {
+                let completed = try await coordinator.stopAndTranscribe()
+                XCTAssertEqual(completed.transcriptIsComplete, false)
+            }
+            let saved = try await store.loadTranscript(id: started.id)
+            XCTAssertEqual(saved?.state, partialFailure ? .interrupted : .completed)
+            XCTAssertEqual(saved?.events.filter { $0.kind == .writerFailure }.count, 1)
+            XCTAssertEqual(saved?.endedAt, try self.sessionManifestRoundTrip(receipt.stoppedAt))
+            XCTAssertEqual(saved?.audioTracks.first?.chunks.map(\.id), finished.chunks.map(\.id))
+            XCTAssertEqual(saved?.audioTracks.first?.health.droppedSampleCount, 7)
+            XCTAssertEqual(saved?.audioTracks.first?.health.status, .stopped)
+            await coordinator.shutdownForTermination()
+        }
+    }
+
     func testPauseAppliesOnlyWhileRecordingAndDoesNotCarryIntoTheNextMeeting() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
