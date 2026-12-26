@@ -5132,12 +5132,16 @@ extension DictationE2ETests {
             pronunciationStore: store
         )
         try await provider.prepare()
+        // Both sides of the comparison must use the same provider and audio lead-in.
+        let beforeReuse = try await provider.transcribeFinal(evidence.samples)
+        provider.resetStreamingPreviewCache()
         let reuseStart = ProcessInfo.processInfo.systemUptime
         let reused = try await provider.originalAudioEnrollment(evidence)
         XCTAssertEqual(reused?.values, capture.values, "Warm encoder reuse must preserve the exact embedding")
         print("ORIGINAL_AUDIO_ENCODER_REUSE ms=\((ProcessInfo.processInfo.systemUptime - reuseStart) * 1000)")
         let afterReuse = try await provider.transcribeFinal(evidence.samples)
-        XCTAssertEqual(afterReuse.text, replay.text, "Background enrollment must not change later transcription")
+        XCTAssertEqual(afterReuse.text, beforeReuse.text, "Background enrollment must not change later transcription")
+        await provider.releaseResidency()
         print("ORIGINAL_AUDIO_ROUNDTRIP backgroundWallMs=\(backgroundWallMs) samples=\(evidence.samples.count)")
         await manager.cleanup()
     }
@@ -5378,6 +5382,15 @@ extension DictationE2ETests {
         XCTAssertEqual(learned.first?.enrollments.first?.sourceRecordingID, recording.id)
         XCTAssertEqual(learned.first?.enrollments.first?.observedText, candidate.heardText)
         XCTAssertEqual(learned.first?.enrollments.count, 1)
+        // A claimed spelling belongs to the text pass. Check the actual delivered result
+        // first, then isolate acoustic transfer by removing the fixture's spelling only.
+        provider.resetStreamingPreviewCache()
+        let both = try await provider.transcribeFinal(samples)
+        XCTAssertTrue(ASRService.applyCustomDictionary(both.text).contains(intended))
+        var acousticOnly = entry
+        acousticOnly.triggers = []
+        SettingsStore.shared.customDictionaryEntries = [acousticOnly]
+        XCTAssertFalse(ASRService.applyCustomDictionary(beforeApproval.text).contains(intended))
         provider.resetStreamingPreviewCache()
         let corrected = try await provider.transcribeFinal(samples)
         XCTAssertTrue(corrected.text.contains(intended), "Approved audio must work without the Advanced Preview switch")
@@ -5390,9 +5403,13 @@ extension DictationE2ETests {
         let longResult = try await provider.transcribeFinal(fullSamples)
         XCTAssertTrue(longResult.text.contains(intended), "Automatic evidence also participates in incremental long dictation")
         SettingsStore.shared.automaticDictionaryLearningEnabled = false
+        let previousMatcher = DictionaryMatcherExperiment.sharedFeaturesEnabled
+        defer { DictionaryMatcherExperiment.setEnabled(previousMatcher) }
+        DictionaryMatcherExperiment.setEnabled(false)
         provider.resetStreamingPreviewCache()
         let disabled = try await provider.transcribeFinal(samples)
         XCTAssertFalse(disabled.text.contains(intended), "Disabling both modes must preserve baseline ASR")
+        await provider.releaseResidency()
     }
 
     func testWizardPronunciationOptInRequiresThreeSamplesAndPreservesLegacyPolicy() throws {
