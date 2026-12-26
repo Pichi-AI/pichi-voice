@@ -305,8 +305,14 @@ final class MeetingAudioCompaction {
     }
 
     static func wants(_ session: MeetingSession, includesEarlier: Bool = false, now: Date = Date()) -> Bool {
-        guard session.retention.compactsAudio ?? includesEarlier, session.retention.audioDeletedAt == nil, session.state == .completed,
-              session.audioTracks.contains(where: { !$0.chunks.isEmpty }) else { return false }
+        guard session.retention.compactsAudio ?? includesEarlier, session.retention.audioDeletedAt == nil, session.state == .completed else { return false }
+        // The maintenance list already knows which recordings were compressed during capture.
+        // Skip their transcript read, but keep mixed recordings with a CAF fallback in the queue.
+        guard session.audioTracks.contains(where: { track in
+            track.chunks.contains { chunk in
+                chunk.finalizationState != .finalized || chunk.captureAnalysisAsset?.presence != .ready || chunk.captureAnalysisAsset?.encoding != .aacLCRecordingV1
+            }
+        }) else { return false }
         return !session.hasIncompleteTranscriptCoverage
             || now.timeIntervalSince(session.endedAt ?? session.startedAt) >= self.incompleteDelay
     }
