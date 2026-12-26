@@ -75,6 +75,20 @@ The [development command reference](codex.md#reproducible-macos-regression) expl
 
 Opt-in setup acceptance (`MobileSetupUITests` with `TEST_RUNNER_PICHI_SETUP_UI_ACCEPTANCE=1`, `MobileFirstRunWalkthroughUITests` with `TEST_RUNNER_PICHI_FIRST_RUN_WALKTHROUGH=1`) shares one app container on the owned simulator, and most of these tests change the stored setup state that the next one starts from. Run one case per `xcodebuild` call with nothing else loading the Mac, and right before each case stage the state its doc comment names. Start on a fresh simulator with `testFirstRunPreparesActualResourcesSkipsMicrophoneAndEntersApp`, which needs a fresh container, then run the walkthrough, which needs that completed setup and the `debug-audio` set (`--set debug-audio --allow-debug-audio-root` of the staging script above). Run `testReplayOnboardingReturnsToWelcome` last: it leaves the app inside setup and sets `MobileSetupReplay`, with which Skip keeps the location preference. Write staged preferences into the app container while the app is terminated, one key per command, for example `xcrun simctl spawn <owned-UDID> defaults write "<data container>/Library/Preferences/ai.pichi.voice" MobileSetupStep -int 5`, and the same with `MeetingLocationEnabled -bool true` or `-bool false`, where `<data container>` is the output of `xcrun simctl get_app_container <owned-UDID> ai.pichi.voice data`; `defaults delete` removes a key. A launch argument pins its value for that launch, so never pass `-MobileSetupStep` to a test that taps Next or Skip, or `-MobileSetupVersion` to the replay test.
 
+## Replaying user journeys
+
+From an isolated worktree on a Mac with Xcode and an iOS simulator runtime, run the following commands separately. The UI runner is opt-in. It creates its own simulators, installs the test app afresh between groups, stages synthetic fixtures and records the actual XCUITest results in `.build/journeys/<run>/`. The tests never select a share destination. A missing method, skipped test, changed checkout or failed cleanup prevents a green result. Test bundles retain screenshots.
+
+```sh
+python3 -BS scripts/dev/mobile-journeys.py --list
+python3 -BS scripts/dev/mobile-journeys.py
+python3 -BS scripts/dev/mobile-journeys.py --suite extended
+python3 -BS scripts/dev/mobile-journeys.py --device iPad --only MobileSavedPlaybackUITests/testAudioOnlyExportShowsOnlyTheRecordingAndReopens
+bash scripts/dev/macos.sh regression -only-testing:FluidDictationIntegrationTests/HistoryRecordingTests -only-testing:FluidDictationIntegrationTests/PichiHistoryPageTests -only-testing:FluidDictationIntegrationTests/MeetingWordPlaybackTests -only-testing:FluidDictationIntegrationTests/MeetingWholeRecordingTests -only-testing:FluidDictationIntegrationTests/MeetingRecordingStreamTests -only-testing:FluidDictationIntegrationTests/MeetingOpenPartRecoveryTests
+```
+
+The [core list](../../Tests/Fixtures/mobile-journeys.cells) covers playback, editing, deletion, recovery, export, profile separation, consent and settings. The [extended list](../../Tests/Fixtures/mobile-journeys-extended.cells) covers older recordings, speakers, live captions, layout, onboarding and dictionaries. Each line pairs fixture sets with exact methods. Group only cases that safely share state. Keep physical capture, real model installation, private recordings, authenticated services and live delivery separate. For hosted integration tests and the rest of the Mac suite use the gate below.
+
 ## Gate layers
 
 `scripts/dev/verify` picks the layer from the diff against `origin/main`, or takes `--layer L0`, `L1` or `L2`. It writes `.build/verify/<run>/receipt.json` with the revision, each step and its duration, and what was skipped and why.
