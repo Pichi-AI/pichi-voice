@@ -94,14 +94,15 @@ nonisolated struct MeetingVideoEncoding: Equatable, Sendable {
     let width: Int
     let height: Int
     let bitsPerSecond: Int
-    static let fps: Int32 = 5
+    let fps: Int32
 
-    init(size: CGSize, highDefinition: Bool) {
-        let box = highDefinition ? CGSize(width: 1920, height: 1080) : CGSize(width: 1280, height: 720)
+    init(size: CGSize, quality: MeetingVideoQuality) {
+        let box = CGSize(width: quality.height * 16 / 9, height: quality.height)
         let scale = min(box.width / max(1, size.width), box.height / max(1, size.height))
         self.width = max(2, Int(min(box.width, size.width * scale)) / 2 * 2)
         self.height = max(2, Int(min(box.height, size.height * scale)) / 2 * 2)
-        self.bitsPerSecond = highDefinition ? 400_000 : 170_000
+        self.bitsPerSecond = quality.bitRate
+        self.fps = Int32(quality.fps)
     }
 }
 
@@ -136,7 +137,7 @@ final nonisolated class MeetingWindowMovieWriter {
             AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: encoding.width, AVVideoHeightKey: encoding.height,
             AVVideoCompressionPropertiesKey: [
                 AVVideoAverageBitRateKey: encoding.bitsPerSecond,
-                AVVideoExpectedSourceFrameRateKey: MeetingVideoEncoding.fps,
+                AVVideoExpectedSourceFrameRateKey: encoding.fps,
                 AVVideoMaxKeyFrameIntervalDurationKey: 1,
                 AVVideoAllowFrameReorderingKey: false
             ]
@@ -153,7 +154,7 @@ final nonisolated class MeetingWindowMovieWriter {
         guard CVPixelBufferGetWidth(frame) == encoding.width, CVPixelBufferGetHeight(frame) == encoding.height else {
             throw Status.codec
         }
-        if let last, (time - last).seconds < (image == nil ? 1 : 0.19) { return }
+        if let last, (time - last).seconds < (image == nil ? 1 : 1 / Double(encoding.fps) - 0.01) { return }
         if first == nil {
             do {
                 try MeetingWindowMovie(startSeconds: (time - origin).seconds, endSeconds: nil, status: .recording).save(in: directory)
