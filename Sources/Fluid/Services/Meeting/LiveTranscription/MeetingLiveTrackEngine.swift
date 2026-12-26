@@ -250,6 +250,7 @@ actor MeetingLiveTrackEngine {
         if dropped > 0 {
             self.comparisonProbe?.recordEvent("recognizer-callbacks-dropped", track: self.kind, detail: String(dropped))
             await self.resetUtterance(reason: .callbackQueueOverflow)
+            DebugLogger.shared.warning("Live captions missed model updates track=\(self.kind.rawValue) dropped=\(dropped)", source: "MeetingLive")
             self.onDegraded?(self.kind, "Live captions missed model updates and resynced.")
             return
         }
@@ -279,7 +280,7 @@ actor MeetingLiveTrackEngine {
             try await self.manager.appendAudio(silence)
             try await self.manager.processBufferedAudio()
         } catch {
-            DebugLogger.shared.warning("Live captions warmup failed (continuing): \(error)", source: "MeetingLive")
+            DebugLogger.shared.warning("Live captions warmup failed (continuing): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "MeetingLive")
         }
         await self.resetRecognizer(reason: .startupWarmup)
         self.diag(String(format: "warmup complete in %.2fs", self.uptime() - started))
@@ -294,7 +295,7 @@ actor MeetingLiveTrackEngine {
 
     private func markLoadFailed(kind: MeetingAudioTrackKind, error: Error) {
         guard !self.isStopped else { return }
-        DebugLogger.shared.warning("Live captions model load failed: \(error)", source: "MeetingLive")
+        DebugLogger.shared.warning("Live captions model load failed: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "MeetingLive")
         self.onDegraded?(kind, "Live captions could not load: \(error.localizedDescription)")
     }
 
@@ -374,7 +375,7 @@ actor MeetingLiveTrackEngine {
         } catch {
             if self.diagnosticsEnabled { self.diagnosticSnapshot.appendOrProcessErrors += 1 }
             self.comparisonProbe?.recordEvent("recognizer-processing-failed", track: self.kind, pts: sample.pts.seconds, detail: error.localizedDescription)
-            DebugLogger.shared.warning("Live captions audio processing failed: \(error)", source: "MeetingLive")
+            DebugLogger.shared.warning("Live captions audio processing failed: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "MeetingLive")
             self.onDegraded?(self.kind, "Live captions hit an error and resynced.")
             await self.resetUtterance(reason: .processingError)
         }
@@ -398,6 +399,7 @@ actor MeetingLiveTrackEngine {
             self.comparisonProbe?.recordEvent("recognizer-flush-complete", track: self.kind, pts: end.seconds, text: text)
         } catch {
             self.comparisonProbe?.recordEvent("recognizer-flush-failed", track: self.kind, detail: error.localizedDescription)
+            DebugLogger.shared.warning("Live captions phrase flush failed track=\(self.kind.rawValue) errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "MeetingLive")
             self.onDegraded?(self.kind, "Live captions could not finish a phrase and resynced.")
         }
         self.utteranceStartPTS = nil
@@ -567,6 +569,7 @@ actor MeetingLiveTrackEngine {
         self.pendingResync = false
         self.diag("queue saturated — resyncing after \(self.diagDrops) dropped samples")
         await self.resetUtterance(reason: .audioQueueOverflow)
+        DebugLogger.shared.warning("Live captions dropped audio track=\(self.kind.rawValue) dropped=\(self.diagDrops)", source: "MeetingLive")
         self.onDegraded?(self.kind, "Live captions dropped audio and resynced.")
     }
 

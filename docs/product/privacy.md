@@ -35,8 +35,9 @@ The two reports use different random IDs and are not linked to each other. Turni
 Usage analytics contains no audio, transcripts, prompts, file names, account
 IDs, meeting titles, participants or links.
 
-When you send a message from **Feedback** in an analytics-enabled build, it goes through the same PostHog project to the team's Slack channel. It contains your text and its type, the video call you selected and, if you turn that option on, app, macOS and model versions. A message about a call also names the service, app and mode of your last recording of that day. It gets a new random ID and is not linked to your usage analytics. The in-app analytics privacy panel shows whether the
-distribution sends analytics and identifies its configured destination.
+When you press **Send** in **Feedback** in an analytics-enabled build, PostHog receives your message, its type and the selected call service. It may forward the message to the team's Slack channel. Choose **Not about a meeting** to omit call information. Including details adds app and model versions, macOS and, for a call, the detected service and recording mode of today's last recording. No recording or log file is attached.
+
+Each message has a new random ID. **Include profile code** is off by default. If you choose it, the message also includes a short code that lets the team look up your detailed analytics. The code is available only with detailed analytics enabled. It does not identify the separate daily or installation reports. Turning off detailed analytics does not remove messages you already sent.
 
 An analytics-enabled build may also ask two short questions: how likely you are to recommend Pichi Voice and, after a crash, what you were doing when the app stopped working. Nothing is sent unless you press **Send**. An answer goes through the same PostHog project to the team's Slack channel and contains only your score or text, the app version and the platform. It gets a new random ID and is not linked to your usage analytics. The questions do not depend on the two switches. The number of your recordings and the time a question was last shown, which decide when to ask, stay on your Mac.
 

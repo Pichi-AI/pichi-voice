@@ -2799,7 +2799,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
                 ofItemAtPath: url.path
             )
         } catch {
-            DebugLogger.shared.warning("Meeting checkpoint write failed: \(error)", source: "MeetingProcessingPipeline")
+            DebugLogger.shared.warning("Meeting checkpoint write failed: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "MeetingProcessingPipeline")
         }
     }
 
@@ -2995,7 +2995,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
                 if case MeetingProcessingError.audioUnreadable = error { throw error }
                 let reason = Self.isEmptyTurnFallback(error) ? "every turn transcribed empty" : "diarization failed"
                 DebugLogger.shared.warning(
-                    "Meeting remote chunk \(chunk.id) fell back to an unlabeled transcript (\(reason)): \(error)",
+                    "Meeting remote chunk \(chunk.id) fell back to an unlabeled transcript (\(reason)): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                     source: "MeetingProcessingPipeline"
                 )
             }
@@ -3256,7 +3256,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
                         } catch {
                             if error is CancellationError { throw error }
                             DebugLogger.shared.warning(
-                                "Meeting echo signal scoring chunk \(chunk.id) failed; leaving turns unscored: \(error)",
+                                "Meeting echo signal scoring chunk \(chunk.id) failed; leaving turns unscored: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                                 source: "MeetingProcessingPipeline"
                             )
                         }
@@ -3318,7 +3318,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
                     return
                 }
                 DebugLogger.shared.warning(
-                    "Meeting microphone chunk \(chunk.id) fell back to an unlabeled transcript (diarization failed): \(error)",
+                    "Meeting microphone chunk \(chunk.id) fell back to an unlabeled transcript (diarization failed): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                     source: "MeetingProcessingPipeline"
                 )
             }
@@ -3748,7 +3748,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
     ) async throws -> [(index: Int, turn: SpeakerDiarizationService.SpeakerTurn, text: String)] {
         if !context.provider.supportsWordTimings {
             DebugLogger.shared.log(
-                "Meeting chunk \(chunkID): provider \(context.provider.name) exposes no word timings; transcribing per turn",
+                "Meeting chunk \(chunkID): provider exposes no word timings; transcribing per turn",
                 source: "MeetingProcessingPipeline"
             )
         } else {
@@ -3765,7 +3765,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
             } catch {
                 if Self.alignmentErrorMustPropagate(error) { throw error }
                 DebugLogger.shared.warning(
-                    "Meeting word alignment chunk \(chunkID) failed; falling back to per-turn: \(error)",
+                    "Meeting word alignment chunk \(chunkID) failed; falling back to per-turn: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                     source: "MeetingProcessingPipeline"
                 )
             }

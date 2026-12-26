@@ -19094,23 +19094,24 @@
         }
       }
     },
-    "Each message carries the app version and a new random ID, so it is not linked to your installation or profile. It does not depend on the detailed analytics setting.": {
+    "Each message has a new random ID. Only the optional profile code in Feedback can link it to detailed analytics. PostHog may forward messages to the team in Slack.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Each message carries the app version and a new random ID, so it is not linked to your installation or profile. It does not depend on the detailed analytics setting."
+            "value": "Each message has a new random ID. Only the optional profile code in Feedback can link it to detailed analytics. PostHog may forward messages to the team in Slack."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "В каждом сообщении есть версия приложения и новый случайный идентификатор, поэтому оно не связано с вашей установкой или профилем. От настройки подробной аналитики это не зависит."
+            "value": "У каждого сообщения новый случайный идентификатор. Связать отзыв с подробной аналитикой можно по коду профиля, если вы его приложите. PostHog может переслать сообщения команде в Slack."
           }
         }
       }
     },
+
     "Each prompt can have its own provider, model, and optional shortcut.": {
       "extractionState": "manual",
       "localizations": {
@@ -60163,19 +60164,19 @@
         }
       }
     },
-    "Your Feedback message and its type. For a message about a call, also the service you chose and the service, app and mode of today’s last recording. App details only if you include them.": {
+    "Feedback includes your message, its type and the call service you select. Optional details include app and model versions, macOS and the detected service and recording mode.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your Feedback message and its type. For a message about a call, also the service you chose and the service, app and mode of today’s last recording. App details only if you include them."
+            "value": "Feedback includes your message, its type and the call service you select. Optional details include app and model versions, macOS and the detected service and recording mode."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ваш отзыв и его тип. Если он о звонке, то ещё выбранный сервис, а также сервис, приложение и режим последней сегодняшней записи. Сведения о приложении только если вы их добавили."
+            "value": "В отзыве передаются сообщение, его тип и выбранный сервис звонка. По желанию можно добавить версии приложения, моделей и macOS, а также распознанный сервис и режим записи."
           }
         }
       }
@@ -72693,19 +72694,87 @@
         }
       }
     },
-    "Filled in from today’s recording. Change it if it’s wrong.": {
+    "The selected service goes with your message. Choose “Not about a meeting” to leave it out.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Filled in from today’s recording. Change it if it’s wrong."
+            "value": "The selected service goes with your message. Choose “Not about a meeting” to leave it out."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Заполнено по сегодняшней записи. Если неверно, выберите другую."
+            "value": "Вместе с сообщением уйдёт выбранный сервис. Чтобы убрать его, выберите «Не про встречу»."
+          }
+        }
+      }
+    },
+    "Detected service and recording mode today: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detected service and recording mode today: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сервис и режим сегодняшней записи: %@"
+          }
+        }
+      }
+    },
+    "Include profile code": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Include profile code"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложить код профиля"
+          }
+        }
+      }
+    },
+    "The team can use this code to find your detailed analytics in PostHog. No logs are attached.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The team can use this code to find your detailed analytics in PostHog. No logs are attached."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "По коду команда сможет найти вашу подробную аналитику в PostHog. Журналы не прикрепляются."
+          }
+        }
+      }
+    },
+    "Send shares this message with PostHog and may forward it to the team in Slack.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send shares this message with PostHog and may forward it to the team in Slack."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "По кнопке «Отправить» сообщение уйдёт в PostHog, откуда его могут переслать команде в Slack."
           }
         }
       }

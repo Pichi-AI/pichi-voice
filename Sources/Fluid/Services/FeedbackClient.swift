@@ -37,14 +37,18 @@ struct FeedbackSubmission: Encodable {
     let category: FeedbackCategory
     let appDetails: String?
 
+    private static let publicMeetingModels = MeetingTranscriptionBackendRegistry.makeDefault().registeredBackendIDs
+
     static var appDetails: String { self.appDetails(settings: .shared) }
 
     static func appDetails(settings: SettingsStore) -> String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "Unknown"
+        let backend = settings.meetingTranscriptionBackendID
+        let meetingModel = self.publicMeetingModels.contains(backend) ? backend.rawValue : "custom_model"
         return AppBrand.text("FluidVoice \(version) (\(build))\nmacOS: \(ProcessInfo.processInfo.operatingSystemVersionString)")
             + "\nDictation model: \(settings.selectedSpeechModel.rawValue)"
-            + "\nMeeting model: \(settings.meetingTranscriptionBackendID.rawValue)"
+            + "\nMeeting model: \(meetingModel)"
     }
 
     static func isValidEmail(_ value: String) -> Bool {

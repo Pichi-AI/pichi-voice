@@ -282,7 +282,7 @@ final class AnalyticsCrashReportTests: XCTestCase {
         calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         return try AnalyticsDatabase(
             url: self.temporaryDirectory.appendingPathComponent("analytics.sqlite3"),
-            distinctID: "test-install-id",
+            distinctID: UUID().uuidString,
             appVersion: "test",
             osVersion: "macOS 15.6.1",
             calendar: calendar

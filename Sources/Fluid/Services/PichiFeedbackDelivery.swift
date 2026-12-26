@@ -63,10 +63,14 @@ enum FeedbackDelivery: Equatable {
     @MainActor
     func submit(
         _ submission: FeedbackSubmission,
+        includesAppVersion: Bool = false,
+        isStillAllowed: @Sendable () -> Bool = { true },
         session: URLSession? = nil,
         language: PichiInterfaceLanguage = AppLocalization.language,
         composeEmail: MailComposer = FeedbackDelivery.openMailDraft
     ) async throws -> Outcome {
+        try Task.checkCancellation()
+        guard isStillAllowed() else { throw CancellationError() }
         let session = session ?? self.defaultSession
         switch self {
         case let .endpoint(url):
@@ -74,7 +78,10 @@ enum FeedbackDelivery: Equatable {
             return .received
         case let .analytics(config):
             guard submission.hasValidMessage else { throw FeedbackClient.Failure.invalid }
-            try await Self.send(submission, through: config, session: session)
+            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+            let item = try Self.analyticsItem(for: submission, appVersion: includesAppVersion ? version : nil,
+                                              surveyID: AppBrand.distribution.feedbackSurveyID)
+            try await Self.post(item, through: config, session: session, isStillAllowed: isStillAllowed)
             return .received
         case let .email(recipient):
             guard submission.hasValidMessage else { throw FeedbackClient.Failure.invalid }
@@ -88,11 +95,13 @@ enum FeedbackDelivery: Equatable {
     }
 
     /// What the form shows after a send attempt.
-    enum FormResult: Equatable { case received, handedToMail, failed(String) }
+    enum FormResult: Equatable { case received, handedToMail, cancelled, failed(String) }
 
     @MainActor
     func perform(
         _ submission: FeedbackSubmission,
+        includesAppVersion: Bool = false,
+        isStillAllowed: @Sendable () -> Bool = { true },
         session: URLSession? = nil,
         language: PichiInterfaceLanguage = AppLocalization.language,
         composeEmail: MailComposer = FeedbackDelivery.openMailDraft,
@@ -100,15 +109,15 @@ enum FeedbackDelivery: Equatable {
         reportError: @MainActor (Error) -> Void = { AnalyticsService.shared.recordError($0, area: .feedback) }
     ) async -> FormResult {
         do {
-            switch try await self.submit(submission, session: session, language: language, composeEmail: composeEmail) {
+            switch try await self.submit(submission, includesAppVersion: includesAppVersion, isStillAllowed: isStillAllowed,
+                                         session: session, language: language, composeEmail: composeEmail) {
             case .received: return .received
             case .handedToMail: return .handedToMail
             }
         } catch {
-            if !(error is CancellationError) {
-                log("Feedback delivery outcome=failed method=\(self.method) errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
-                reportError(error)
-            }
+            guard !(error is CancellationError), !Task.isCancelled, isStillAllowed() else { return .cancelled }
+            log("Feedback delivery outcome=failed method=\(self.method) errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
+            reportError(error)
             return .failed(error.localizedDescription)
         }
     }
@@ -125,7 +134,7 @@ enum FeedbackDelivery: Equatable {
     /// One message as a PostHog event. With a survey ID it is a `survey sent` answer to that API survey
     /// (text first, category second), so it appears in PostHog Surveys; otherwise a `feedback_submitted` event.
     /// Both keep the plain feedback fields that the Slack destination reads.
-    static func analyticsItem(for submission: FeedbackSubmission, appVersion: String, surveyID: String? = nil) throws -> AnalyticsOutboxItem {
+    static func analyticsItem(for submission: FeedbackSubmission, appVersion: String?, surveyID: String? = nil) throws -> AnalyticsOutboxItem {
         var properties: [String: Any] = ["feedback_category": submission.category.rawValue, "feedback_text": submission.body]
         if surveyID != nil {
             properties["$survey_response"] = submission.body
@@ -137,7 +146,7 @@ enum FeedbackDelivery: Equatable {
     /// Adds the fields every such event carries: random IDs, the platform and, for an answer, its survey.
     /// The IDs are new unless a second try of the same answer repeats them.
     static func analyticsItem(
-        _ answer: [String: Any], appVersion: String, surveyID: String?,
+        _ answer: [String: Any], appVersion: String?, surveyID: String?,
         eventID: String = UUID().uuidString.lowercased(), distinctID: String = UUID().uuidString.lowercased()
     ) throws -> AnalyticsOutboxItem {
         var properties = answer
@@ -155,23 +164,23 @@ enum FeedbackDelivery: Equatable {
         return AnalyticsOutboxItem(id: eventID, payload: try JSONSerialization.data(withJSONObject: payload))
     }
 
-    private static func send(_ submission: FeedbackSubmission, through config: AnalyticsConfig, session: URLSession) async throws {
-        let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
-        let item = try Self.analyticsItem(for: submission, appVersion: appVersion, surveyID: AppBrand.distribution.feedbackSurveyID)
-        try await Self.post(item, through: config, session: session)
-    }
-
     /// Posts one event the person chose to send and maps PostHog's answer to the form's failures.
     /// The in-app survey prompts send their answers the same way.
-    static func post(_ item: AnalyticsOutboxItem, through config: AnalyticsConfig, session: URLSession) async throws {
-        let request = try AnalyticsUploadTransport.request(items: [item], config: config)
-        let response: URLResponse
+    static func post(
+        _ item: AnalyticsOutboxItem, through config: AnalyticsConfig, session: URLSession,
+        isStillAllowed: @Sendable () -> Bool = { true }
+    ) async throws {
+        let status: Int
         do {
-            (_, response) = try await session.data(for: request)
+            status = try await AnalyticsUploadTransport.send(items: [item], config: config, session: session,
+                                                              isStillAllowed: isStillAllowed)
         } catch {
+            if error is CancellationError || Task.isCancelled || (error as? URLError)?.code == .cancelled {
+                throw CancellationError()
+            }
             throw FeedbackClient.Failure.connection
         }
-        switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
+        switch status {
         case 200...299: return
         case 429: throw FeedbackClient.Failure.rateLimited
         case 400...499: throw Failure.messageRejected
