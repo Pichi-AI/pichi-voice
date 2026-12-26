@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import Combine
 @testable import FluidVoice_Debug
 import CoreMedia
 import SwiftUI
@@ -255,6 +256,48 @@ final class MeetingWordPlaybackTests: XCTestCase {
         XCTAssertEqual(button.rate, 1)
         playback.toggle(session: meeting, segmentIDs: second)
         XCTAssertFalse(playback.progress.isPlaying)
+    }
+
+    /// The picture of the sound comes while it plays, goes with the player, and is there at once the next time.
+    func testTheSoundIsShownWithThePlayer() async throws {
+        let directory = PichiMeetingUIFixtures.temporaryDirectory("MeetingWordPlaybackTests")
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let store = MeetingSessionStore(rootDirectory: directory), meeting = try await self.meeting(in: store)
+        let playback = MeetingSegmentPlayback(store: store), progress = playback.progress
+        defer { playback.stop() }
+        let track = try XCTUnwrap(meeting.audioTracks.first?.id), segment = try XCTUnwrap(meeting.transcriptSegments.first?.id)
+        func isWhole(_ wave: MeetingSoundWave?) -> Bool { wave?.isComplete ?? false }
+        func play() { playback.play(session: meeting, trackID: track, places: [.init(segmentID: segment, start: 0)], from: .init(position: 0)) }
+
+        play()
+        XCTAssertNil(progress.wave)
+        try await self.wait { isWhole(progress.wave) }
+        let wave = try XCTUnwrap(progress.wave)
+        XCTAssertTrue(wave.powers.allSatisfy { $0 != nil })
+        XCTAssertEqual(wave.duration, progress.duration)
+        playback.stop()
+        XCTAssertNil(progress.wave)
+        // It is there when the sound begins, before anything could have been read again.
+        var shown: [MeetingSoundWave?] = []
+        let observation = progress.$isPlaying.removeDuplicates().sink { isPlaying in
+            if isPlaying { DispatchQueue.main.async { shown.append(progress.wave) } }
+        }
+        defer { observation.cancel() }
+        play()
+        try await self.wait { shown.count == 1 }
+        XCTAssertEqual(shown, [wave])
+
+        // A paragraph has a picture of its own.
+        playback.toggle(session: meeting, segmentIDs: Array(meeting.transcriptSegments.map(\.id).prefix(8)))
+        XCTAssertNil(progress.wave)
+        try await self.wait { isWhole(progress.wave) }
+        XCTAssertEqual(try XCTUnwrap(progress.wave).duration, 8, accuracy: 0.05)
+        XCTAssertNotEqual(progress.wave, wave)
+        play()
+        try await self.wait { isWhole(progress.wave) }
+        XCTAssertEqual(progress.wave?.duration, wave.duration, "The recording is another sound than its paragraph")
+        try await playback.prepareForPrivateProfileTransition()
+        XCTAssertNil(progress.wave)
     }
 
     func testOnlyAPlayerThatHasStoppedCountsAsPaused() async throws {
