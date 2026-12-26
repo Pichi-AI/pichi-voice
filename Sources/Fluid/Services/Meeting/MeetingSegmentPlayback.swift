@@ -32,6 +32,8 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     private(set) var player: AVPlayer?
     private var loadTask: Task<Void, Never>?
     private var waveTask: Task<Void, Never>?
+    private var wordTask: Task<Void, Never>?
+    private var finishing: [UUID: Task<Void, Never>] = [:]
     /// The last picture that was read to its end, so that playing the same again shows it at once.
     private var lastWave: (sound: PlayedSound, wave: MeetingSoundWave)?
     private struct PlayedSound: Equatable {
@@ -67,18 +69,36 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     private let store: any MeetingSessionStoring
     private let audioSession: any MeetingPlaybackAudioSessionControlling
 
+    typealias SoundStart = @MainActor (AVAsset, CMPersistentTrackID?, Double, Double) async -> Double
+    private let soundStart: SoundStart
+
     init(store: any MeetingSessionStoring = MeetingSessionStore.shared,
-         audioSession: (any MeetingPlaybackAudioSessionControlling)? = nil) {
+         audioSession: (any MeetingPlaybackAudioSessionControlling)? = nil,
+         soundStart: @escaping SoundStart = { await MeetingSoundStart.find(in: $0, track: $1, from: $2, to: $3) }) {
         self.store = store
+        self.soundStart = soundStart
         self.audioSession = audioSession ?? MeetingPlaybackAudioSession()
         PrivateProfileService.shared.register(self)
     }
 
     func prepareForPrivateProfileTransition() async throws {
-        let tasks = [loadTask, waveTask]
-        stop()
+        self.stop()
         self.lastWave = nil
-        for task in tasks { await task?.value }
+        for task in Array(self.finishing.values) { await task.value }
+    }
+
+    /// Closing the player never waits on disk. Keep both the source and its transition participant
+    /// alive until the cancelled readers finish, even if the page has already gone away.
+    private func cancelReads(_ tasks: Task<Void, Never>?...) {
+        let pending = tasks.compactMap { $0 }
+        guard !pending.isEmpty else { return }
+        for task in pending { task.cancel() }
+        let id = UUID()
+        self.finishing[id] = Task { [reading] in
+            for task in pending { await task.value }
+            withExtendedLifetime(reading) {}
+            self.finishing[id] = nil
+        }
     }
 
     func toggle(sessionID: MeetingSessionID, segmentID: MeetingTranscriptSegmentID) {
@@ -229,9 +249,11 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         let store = self.store
         self.loadTask = Task { [weak self] in
             do {
+                try Task.checkCancellation()
                 guard let source = try await store.loadExistingSource(id: sessionID,
                     expectedOwnership: expectedOwnership)
                 else { throw MeetingSegmentPlaybackError.unavailable }
+                try Task.checkCancellation()
                 let session = source.session, directory = source.directory
                 // Finding a paragraph reads the whole transcript, outside the main actor.
                 let sound = if trackID != nil {
@@ -420,15 +442,20 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         self.isSeeking = true
         self.show(position)
         self.player?.pause()
-        Task { [weak self] in
-            let sound = await MeetingSoundStart.find(in: asset, track: track, from: start, to: end)
-            guard let self, self.requestID == requestID, self.seekRevision == revision else { return }
+        self.cancelReads(self.wordTask)
+        self.wordTask = Task { [weak self, soundStart] in
+            guard !Task.isCancelled else { return }
+            let sound = await soundStart(asset, track, start, end)
+            guard let self, !Task.isCancelled, self.requestID == requestID, self.seekRevision == revision else { return }
+            self.wordTask = nil
             self.seek(to: self.shown(sound))
         }
     }
 
     func seek(to seconds: Double) {
         guard let player, seconds.isFinite, self.progress.duration > 0 else { return }
+        self.cancelReads(self.wordTask)
+        self.wordTask = nil
         if self.isApproximate, self.firstPosition == nil { self.isApproximate = false }
         self.seekRevision += 1
         let revision = self.seekRevision
@@ -465,11 +492,12 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         self.errorMessage = nil
         if self.hasEnded { self.hasEnded = false }
         self.activeOwnership = nil
-        self.loadTask?.cancel()
+        self.cancelReads(self.loadTask, self.waveTask, self.wordTask)
         self.loadTask = nil
-        self.waveTask?.cancel()
         self.waveTask = nil
+        self.wordTask = nil
         self.player?.pause()
+        self.player?.currentItem?.cancelPendingSeeks()
         self.audioSession.deactivate()
         if let timeObserver { self.player?.removeTimeObserver(timeObserver) }
         self.timeObserver = nil
