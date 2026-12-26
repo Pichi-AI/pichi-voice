@@ -51,7 +51,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     /// The tracks of a whole recording as the player has them.
     private var soundTracks: [UUID: CMPersistentTrackID] = [:]
     private(set) var activeSessionID: MeetingSessionID?
-    private var places: [MeetingSegmentPlaybackPlan.Place] = []
+    private var timeline = MeetingSegmentPlaybackPlan.Timeline([])
     private var activeOwnership: MeetingProfileOwnership?
     /// Where the sound that plays stands in the recording. Time without sound is left out of what plays.
     private var stretches: [MeetingSegmentPlaybackPlan.Stretch] = []
@@ -103,7 +103,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         defer { if self.isWholeRecording, self.isApproximate != isApproximate { self.isApproximate = isApproximate } }
         if self.activeSessionID == session.id, self.isWholeRecording, self.activeOwnership == ownership {
             self.activeTrackID = trackID
-            self.places = places
+            self.timeline = .init(places)
             if let segmentID, segmentID != self.activeSegmentID { self.activeSegmentID = segmentID }
             (self.firstPosition, self.firstSoundLimit) = (position, soundLimit)
             if self.isLoading { self.showPlace(at: position) } else { self.start() }
@@ -111,7 +111,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         }
         self.stop()
         self.activeTrackID = trackID
-        self.places = places
+        self.timeline = .init(places)
         self.activeSegmentID = segmentID
         (self.firstPosition, self.firstSoundLimit) = (position, soundLimit)
         self.showPlace(at: position)
@@ -120,8 +120,8 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
 
     /// The paragraphs of the text changed while the sound goes on.
     func show(places: [MeetingSegmentPlaybackPlan.Place], of sessionID: MeetingSessionID) {
-        guard self.isWholeRecording, self.activeSessionID == sessionID, !places.isEmpty, places != self.places else { return }
-        self.places = places
+        guard self.isWholeRecording, self.activeSessionID == sessionID, !places.isEmpty, places != self.timeline.places else { return }
+        self.timeline = .init(places)
         if let position { self.showPlace(at: position) }
     }
 
@@ -158,7 +158,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     }
 
     private func showPlace(at position: Double) {
-        let id = MeetingSegmentPlaybackPlan.place(at: position, in: self.places, keeping: self.activeSegmentID)
+        let id = self.timeline.place(at: position, keeping: self.activeSegmentID)
         guard id != self.activeSegmentID else { return }
         self.activeSegmentID = id
         // The words of the next paragraph are where they are said.
@@ -199,7 +199,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     /// Pichi: corrected words and names leave their sound as it is. Another transcript has other words.
     func stopIfReplaced(in session: MeetingSession) {
         guard self.activeSegmentID != nil else { return }
-        let segments = Set(session.transcriptSegments.map(\.id)), shown = self.isWholeRecording ? self.places.map(\.segmentID) : self.activeSegmentIDs
+        let segments = Set(session.transcriptSegments.map(\.id)), shown = self.isWholeRecording ? self.timeline.places.map(\.segmentID) : self.activeSegmentIDs
         if !shown.allSatisfy(segments.contains) { self.stop() }
     }
 
@@ -495,7 +495,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         self.activeTrackID = nil
         self.soundTracks = [:]
         self.activeSessionID = nil
-        self.places = []
+        self.timeline = .init([])
         self.stretches = []
         (self.firstPosition, self.firstSoundLimit) = (nil, nil)
         self.isApproximate = false
