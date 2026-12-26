@@ -12,6 +12,9 @@ nonisolated struct MeetingCommunicationModuleRegistration: Sendable {
     /// The host creates an attempt-local reader; it adds no polling loop or image capture.
     var nativeCallStatusFactory: (@Sendable () -> any MeetingRenderedAudioStatusObserving)? = nil
     var allowsLegacyURLDetection = false
+    /// The same URL can span preview, waiting room, call and exit. Even when the
+    /// tab reader supplies a URL, the detector must require explicit call controls.
+    var requiresExplicitBrowserPhase = false
     var legacyWindowMatcher: (@Sendable (String?) -> Bool)? = nil
 }
 
@@ -20,6 +23,16 @@ nonisolated struct MeetingCommunicationModuleSnapshot: Sendable {
     let registrations: [MeetingCommunicationModuleRegistration]
     func registration(id: String) -> MeetingCommunicationModuleRegistration? {
         self.registrations.first { $0.module.descriptor.id == id }
+    }
+    func registration(host: String, path: String) -> MeetingCommunicationModuleRegistration? {
+        let matches = self.registrations.filter { registration in
+            let descriptor = registration.module.descriptor
+            return descriptor.validation != .researchOnly && descriptor.urlRules.contains { $0.matches("https://" + host + path) }
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+    func recognizesCallURL(host: String, path: String) -> Bool {
+        self.registration(host: host, path: path)?.requiresExplicitBrowserPhase == false
     }
     func resolve(_ snapshot: CommunicationObservationSnapshot) -> CommunicationModuleEvidence? {
         guard let evidence = self.registry.resolve(snapshot: snapshot) else { return nil }
@@ -50,7 +63,8 @@ nonisolated enum MeetingCommunicationModuleHost {
             SlackCommunicationModule.registration, TelegramCommunicationModule.registration,
             TelemostCommunicationModule.registration, KonturTalkCommunicationModule.registration,
             MTSLinkCommunicationModule.registration, VKTeamsCommunicationModule.registration,
-            TrueConfCommunicationModule.registration, LinphoneCommunicationModule.registration].compactMap { $0 }
+            SaluteJazzCommunicationModule.registration, TrueConfCommunicationModule.registration,
+            LinphoneCommunicationModule.registration].compactMap { $0 }
         // A malformed built-in profile is a programming error, caught by contract tests.
         // Keep the app available with only valid adapters rather than opening unvalidated rules.
         var registry = CommunicationModuleRegistry()
@@ -94,14 +108,12 @@ nonisolated enum MeetingCommunicationModuleHost {
     }
 
     static func recognizesCallURL(host: String, path: String) -> Bool {
-        self.serviceName(host: host, path: path) != nil
+        self.snapshot.recognizesCallURL(host: host, path: path)
     }
 
     /// The display name of the module that recognizes a call address, for the detection prompt.
     static func serviceName(host: String, path: String) -> String? {
-        self.snapshot.registry.modules.first { module in
-            module.descriptor.validation != .researchOnly && module.descriptor.urlRules.contains { $0.matches("https://" + host + path) }
-        }?.descriptor.displayName
+        self.snapshot.registration(host: host, path: path)?.module.descriptor.displayName
     }
 }
 

@@ -748,8 +748,8 @@ final class MeetingCallObservationServiceTests: XCTestCase {
 final class MeetingCommunicationModuleIntegrationTests: XCTestCase {
     func testRegisteredProfilesValidateAndResearchEntriesCannotObserve() throws {
         let snapshot = MeetingCommunicationModuleHost.snapshot
-        XCTAssertEqual(snapshot.registrations.count, 12)
-        XCTAssertEqual(Set(snapshot.registry.modules.map { $0.descriptor.id }).count, 12)
+        XCTAssertEqual(snapshot.registrations.count, 13)
+        XCTAssertEqual(Set(snapshot.registry.modules.map { $0.descriptor.id }).count, 13)
         for module in snapshot.registry.modules { XCTAssertNoThrow(try module.descriptor.validate()) }
         XCTAssertTrue(snapshot.registry.modules.filter { $0.descriptor.validation == .researchOnly }
             .allSatisfy { $0.descriptor.nativeBundleIdentifiers.isEmpty && $0.descriptor.browserBundleIdentifiers.isEmpty })
