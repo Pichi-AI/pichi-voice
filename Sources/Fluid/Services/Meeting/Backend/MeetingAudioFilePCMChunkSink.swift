@@ -251,7 +251,7 @@ final nonisolated class MeetingAudioFilePCMChunkSink: MeetingAudioChunkSink, @un
 
     // MARK: - ABL and checked arithmetic
 
-    private final class AudioList {
+    final class AudioList {
         let pointer: UnsafeMutablePointer<AudioBufferList>; let retained: CMBlockBuffer?
         init(sampleBuffer: CMSampleBuffer) throws {
             var size = 0

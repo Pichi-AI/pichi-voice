@@ -63,7 +63,7 @@ nonisolated struct MeetingChunkAudioObserver: MeetingChunkAudioObserving {
             guard let asset = chunk.captureAnalysisAsset,
                   asset.presence == .ready || chunk.compactAudio != nil,
                   asset.role == .captureAnalysis,
-                  asset.encoding == .linearPCMFloat32CAFV1,
+                  asset.encoding.isCapture,
                   asset.validationIssues().isEmpty,
                   let hash = asset.sha256, !hash.isEmpty
             else {
@@ -96,6 +96,9 @@ nonisolated struct MeetingChunkAudioObserver: MeetingChunkAudioObserving {
         else {
             return .failed(.fileMissing, detail: authority.path)
         }
+        if let asset = authority.asset, chunk.compactAudio == nil, let place = asset.recordingPlace {
+            return Self.recordingFacts(at: url, place: place, asset: asset)
+        }
         let actualByteCount = (attributes[.size] as? NSNumber)?.int64Value ?? -1
         guard actualByteCount >= 0 else {
             return .failed(.fileMissing, detail: authority.path)
@@ -127,6 +130,36 @@ nonisolated struct MeetingChunkAudioObserver: MeetingChunkAudioObserving {
         guard case var .observed(audio) = facts else { return facts }
         audio.compactAudio = compact
         return .observed(audio)
+    }
+
+    /// The same questions for a range of the recording's one file. Its frames are counted from the first
+    /// captured one, so the encoder's delay never reaches the analysis.
+    private static func recordingFacts(at url: URL, place: MeetingStoredSound.Place, asset: MeetingAudioAsset) -> MeetingChunkObservationResult {
+        let extent: MeetingRecordingLibrary.Extent
+        let format: AVAudioFormat
+        do {
+            extent = try MeetingRecordingLibrary.extent(of: url, track: place.track, frames: place.frames)
+            format = try MeetingRecordingReader(url: url, track: place.track, frames: place.frames).processingFormat
+        } catch { return .failed(.unreadable, detail: String(describing: error)) }
+        guard extent.byteCount == asset.byteCount else {
+            return .failed(.byteCountChanged, detail: "Expected \(asset.byteCount) bytes, found \(extent.byteCount).")
+        }
+        guard extent.sha256 == asset.sha256?.lowercased() else {
+            return .failed(.hashChanged, detail: "Recorded digest no longer matches the file.")
+        }
+        guard extent.sampleRate == asset.sampleRate, extent.channelCount == asset.channelCount else {
+            return .failed(.analysisAssetInvalid, detail: "The recorded format does not match the recording's file.")
+        }
+        return .observed(MeetingChunkObservedAudio(byteCount: extent.byteCount, sha256: extent.sha256,
+            decoded: MeetingChunkDecodedFacts(sampleRate: extent.sampleRate, channelCount: extent.channelCount,
+                frameCount: Int64(place.frames.count), durationSeconds: Double(place.frames.count) / extent.sampleRate,
+                codecPriming: .notApplicable(.aacLCRecordingV1),
+                processingFormatDescription: Self.describe(format))))
+    }
+
+    private static func describe(_ format: AVAudioFormat) -> String {
+        "sampleRate=\(format.sampleRate);channels=\(format.channelCount);"
+            + "commonFormat=\(format.commonFormat.rawValue);interleaved=\(format.isInterleaved)"
     }
 
     /// What a decoder actually reports. Codec priming stays `unknown(.decoderDidNotReport)`:
@@ -178,8 +211,7 @@ nonisolated struct MeetingChunkAudioObserver: MeetingChunkAudioObserving {
                 codecPriming: asset == nil
                     ? .unknown(.decoderDidNotReport)
                     : .notApplicable(.linearPCMFloat32CAFV1),
-                processingFormatDescription: "sampleRate=\(format.sampleRate);channels=\(format.channelCount);"
-                    + "commonFormat=\(format.commonFormat.rawValue);interleaved=\(format.isInterleaved)"
+                processingFormatDescription: Self.describe(format)
             )
         ))
     }
@@ -245,5 +277,17 @@ nonisolated enum MeetingChunkPathConfinement {
             }
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+nonisolated extension MeetingStoredSound {
+    /// What is on disk now. Nil for the digest when the bytes cannot be read.
+    func measured(at url: URL) -> (byteCount: Int64, sha256: String?) {
+        if let place {
+            guard let extent = try? MeetingRecordingLibrary.extent(of: url, track: place.track, frames: place.frames) else { return (-1, nil) }
+            return (extent.byteCount, extent.sha256)
+        }
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? -1
+        return (size, size == self.byteCount ? MeetingChunkPathConfinement.sha256Hex(contentsOf: url) : nil)
     }
 }

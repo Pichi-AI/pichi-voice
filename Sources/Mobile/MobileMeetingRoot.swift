@@ -1036,7 +1036,7 @@ struct MobileMeetingRoot: View {
                         guard privatePresentation.publications.canPublish(admission) else { return }
                         if let words = transcriptWords, words.isText(of: session) {
                             words.show(projection, of: session)
-                            return playback.show(places: MobileSpokenWords.places(of: words.paragraphs), of: session.id)
+                            return playback.show(places: MeetingSpokenWords.places(of: words.paragraphs), of: session.id)
                         }
                         let words = MobileTranscriptWords(projection, of: session, coordinator: coordinator,
                                                           dictionary: .shared, accept: acceptCommittedSession)
@@ -1276,7 +1276,7 @@ struct MobileMeetingRoot: View {
                     // The time itself plays from this place.
                     Button {
                         if isAudioExpanded { playback.stop() }
-                        else { play(session, words: words, track: segment.sourceTrackID, from: MobileSpokenWords.start(of: paragraph)) }
+                        else { play(session, words: words, track: segment.sourceTrackID, from: MeetingSpokenWords.start(of: paragraph)) }
                     } label: {
                         HStack(alignment: .firstTextBaseline, spacing: theme.metrics.spacing.xs) {
                             Image(systemName: isAudioExpanded ? "stop.fill" : "play.fill")
@@ -1341,7 +1341,7 @@ struct MobileMeetingRoot: View {
     private func play(_ session: MeetingSession, words: MobileTranscriptWords, track: MeetingAudioTrackID,
                       from start: MeetingSegmentPlaybackPlan.Start) {
         following.follow(playback)
-        playback.play(session: session, trackID: track, places: MobileSpokenWords.places(of: words.paragraphs), from: start)
+        playback.play(session: session, trackID: track, places: MeetingSpokenWords.places(of: words.paragraphs), from: start)
     }
 
     /// Success when capture ends normally and a warning when it ends early; nothing on restore.

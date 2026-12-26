@@ -118,7 +118,7 @@ final class MobileAudioStorageTests: XCTestCase {
         let rejected = await writer.snapshot()
         XCTAssertGreaterThan(rejected.health.droppedSampleCount, 0)
         let files = try FileManager.default.subpathsOfDirectory(atPath: root.path)
-        XCTAssertFalse(files.contains { $0.hasSuffix(".caf") })
+        XCTAssertFalse(files.contains { $0.hasSuffix(".caf") || $0.hasSuffix(".mp4") })
         let (canonical, supported) = try self.syntheticSample(rate: 16_000)
         XCTAssertTrue(writer.enqueue(supported))
         let finalized = await writer.stop()

@@ -70,7 +70,7 @@ final class MobileTranscriptTextView: UIView, UITextViewDelegate, UIGestureRecog
     let spokenMark = MobileSpokenMark()
     /// For what is said over several lines: a piece whose words have no times, or a word with a hyphen.
     private let spokenLines = WordMark()
-    private var spokenWords: MobileSpokenWords?
+    private var spokenWords: MeetingSpokenWords?
     private weak var playback: MeetingSegmentPlayback?
     private var play: (MeetingSegmentPlaybackPlan.Start) -> Void = { _ in }
     private var changes: AnyCancellable?
@@ -154,9 +154,9 @@ final class MobileTranscriptTextView: UIView, UITextViewDelegate, UIGestureRecog
         return self.convert(CGRect(x: 0, y: place.minY, width: self.bounds.width, height: place.height), to: page)
     }
 
-    private var timed: MobileSpokenWords {
+    private var timed: MeetingSpokenWords {
         if let spokenWords { return spokenWords }
-        let words = MobileSpokenWords(self.paragraph)
+        let words = MeetingSpokenWords(self.paragraph)
         self.spokenWords = words
         return words
     }
@@ -166,11 +166,11 @@ final class MobileTranscriptTextView: UIView, UITextViewDelegate, UIGestureRecog
 
     /// Plays from a word.
     func listen(from place: NSRange) {
-        self.play(self.timed.start(of: place) ?? MobileSpokenWords.start(of: self.paragraph))
+        self.play(self.timed.start(of: place) ?? MeetingSpokenWords.start(of: self.paragraph))
     }
 
     private func showSpoken(animated: Bool) {
-        let rects = (self.spoken.map(self.rects) ?? []).map { $0.insetBy(dx: -3, dy: -1) }
+        let rects = (self.spoken.map(self.rects) ?? []).map(SpokenLight.around)
         self.spokenMark.move(to: rects.count == 1 ? rects[0] : nil, animated: animated)
         if rects.count > 1 { self.spokenLines.cover(rects) }
         let alpha: CGFloat = rects.count > 1 ? 1 : 0
@@ -517,8 +517,7 @@ private final class WordMark: UIView {
     }
 
     override func draw(_ rect: CGRect) {
-        // On black the same veil can hardly be seen.
-        self.tintColor.withAlphaComponent(self.traitCollection.userInterfaceStyle == .dark ? 0.36 : 0.16).setFill()
+        self.tintColor.withAlphaComponent(SpokenLight.still(isDark: self.traitCollection.userInterfaceStyle == .dark)).setFill()
         // Filled at once, so pieces of neighbouring lines that touch do not add up.
         let path = UIBezierPath()
         for piece in self.pieces { path.append(UIBezierPath(roundedRect: piece, cornerRadius: self.radius)) }

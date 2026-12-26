@@ -51,8 +51,11 @@ nonisolated enum MeetingAudioCompactor {
         var copies: [MeetingAudioChunkID: MeetingAudioAsset] = [:]
         for track in session.audioTracks {
             // A track that is done costs no reading of its files at every launch.
-            guard track.chunks.contains(where: { $0.captureAnalysisAsset?.presence == .ready || self.hasCapture($0, in: directory) })
-            else { continue }
+            // Neither does one that was compressed while it was recorded.
+            guard track.chunks.contains(where: {
+                $0.captureAnalysisAsset?.encoding == .linearPCMFloat32CAFV1
+                    && ($0.captureAnalysisAsset?.presence == .ready || self.hasCapture($0, in: directory))
+            }) else { continue }
             let recorded = Dictionary((try ledger.readCaptures(trackID: track.id, kind: track.kind)).map { ($0.id, $0) },
                                       uniquingKeysWith: { first, _ in first })
             for listed in track.chunks {

@@ -126,6 +126,9 @@ nonisolated protocol MeetingAudioChunkSink: AnyObject, Sendable {
     /// A sealed partial is an owned recovery input, independent of optional indexing work.
     func sealForRecovery() throws
     func writeRecoveryMetadata(_ data: Data) throws
+    func describe(_ intent: MeetingAudioChunkLedgerIntent)
+    func storedAsset() -> MeetingAudioAsset?
+    var isUnusable: Bool { get }
 
     /// Abandons the in-progress chunk and removes any partial artifact. After `cancel()` — and
     /// after any unresolved write failure — the final (non-`.partial`) path must never come into
@@ -136,4 +139,10 @@ nonisolated protocol MeetingAudioChunkSink: AnyObject, Sendable {
 nonisolated extension MeetingAudioChunkSink {
     func sealForRecovery() throws {}
     func writeRecoveryMetadata(_ data: Data) throws {}
+    /// Pichi: for a sink that keeps the chunk inside a file with others: what the recorder knows at its
+    /// beginning, and at its end where the chunk lies. Nil for a file of its own.
+    func describe(_ intent: MeetingAudioChunkLedgerIntent) {}
+    func storedAsset() -> MeetingAudioAsset? { nil }
+    /// Pichi: true once the place this sink writes to can take no more sound, so that the next one goes elsewhere.
+    var isUnusable: Bool { false }
 }

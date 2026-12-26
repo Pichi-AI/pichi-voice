@@ -381,14 +381,15 @@ final class MeetingWordPlaybackTests: XCTestCase {
         XCTAssertNil(host.player)
 
         host.click(try host.point(of: "books", in: text), throughApplication: true)
-        await host.settle(timeout: 10) { host.playerSays("Pause audio chunk") }
-        XCTAssertTrue(host.playerSays("Pause audio chunk"), "The sound plays\n\(host.dump())")
+        await host.settle(timeout: 10) { host.playerSays("Pause playback") }
+        XCTAssertTrue(host.playerSays("Pause playback"), "The sound plays\n\(host.dump())")
         let first = try XCTUnwrap(host.playerSecond, host.dump())
         XCTAssertTrue((4...7).contains(first), "\(first)")
         XCTAssertFalse(host.playerSays("Approximate place"), "The word was stored with its time")
         XCTAssertNil(host.correctionField, "One click corrects nothing")
         XCTAssertEqual(host.frameInWindow(reply), place, "The player moves no word")
         XCTAssertEqual(text.chosenRange, (text.string as NSString).range(of: "books"))
+        XCTAssertEqual(text.highlightedRanges, [], "The light shows the word being said, and nothing else does")
 
         host.click(try host.point(of: "Let", in: text), throughApplication: true)
         await host.settle(timeout: 2) { (host.playerSecond ?? 9) < 4 }
@@ -396,7 +397,8 @@ final class MeetingWordPlaybackTests: XCTestCase {
 
         // Another paragraph takes the same player.
         host.click(try host.point(of: "tomorrow", in: reply), throughApplication: true)
-        await host.settle(timeout: 10) { reply.chosenRange != nil && host.playerSecond == 0 && host.player != nil }
+        await host.settle(timeout: 10) { reply.chosenRange != nil && (host.playerSecond ?? 0) >= 8 }
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(host.playerSecond, host.dump()), 8, "The slider counts from the beginning of the recording")
         XCTAssertEqual(host.descendants(DictionarySelectableTextView.self).compactMap(\.chosenRange).count, 1, "One word is chosen on the page")
 
         try await host.closePlayer()
@@ -414,12 +416,12 @@ final class MeetingWordPlaybackTests: XCTestCase {
         await host.settle(timeout: 1) { host.correctionField == nil }
 
         host.click(try host.point(of: "queue", in: text), throughApplication: true)
-        await host.settle(timeout: 10) { host.playerSays("Pause audio chunk") }
+        await host.settle(timeout: 10) { host.playerSays("Pause playback") }
         await host.settle(timeout: NSEvent.doubleClickInterval + 0.1)
         host.drag(from: try host.point(of: "queue", in: text), to: try host.point(of: "books", in: text))
         await host.settle(timeout: 2) { host.correctionField != nil }
         XCTAssertEqual(host.correctionField?.stringValue, "queue books", host.dump())
-        XCTAssertTrue(host.playerSays("Play audio chunk"), "Whoever types does not listen, and can go on later\n\(host.dump())")
+        XCTAssertTrue(host.playerSays("Play recording"), "Whoever types does not listen, and can go on later\n\(host.dump())")
         try host.type("QuickBooks", into: try XCTUnwrap(host.correctionField))
         host.pressReturn()
         let corrected = "Let us start with QuickBooks today please"
@@ -428,7 +430,7 @@ final class MeetingWordPlaybackTests: XCTestCase {
         XCTAssertNotNil(host.player, "A correction leaves the sound as it is")
 
         host.click(try host.point(of: "please", in: text), throughApplication: true)
-        await host.settle(timeout: 10) { host.playerSays("Pause audio chunk") && (host.playerSecond ?? 0) >= 6 }
+        await host.settle(timeout: 10) { host.playerSays("Pause playback") && (host.playerSecond ?? 0) >= 6 }
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(host.playerSecond, host.dump()), 6, "The words after it are where they were\n\(host.dump())")
         XCTAssertFalse(host.playerSays("Approximate place"))
     }
@@ -439,25 +441,25 @@ final class MeetingWordPlaybackTests: XCTestCase {
         defer { host.close() }
         let text = try XCTUnwrap(host.transcript(showing: Self.spoken), host.dump())
         host.click(try host.point(of: "queue", in: text), throughApplication: true)
-        await host.settle(timeout: 10) { host.playerSays("Pause audio chunk") && (host.playerSecond ?? 0) >= 4 }
-        XCTAssertTrue(host.playerSays("Pause audio chunk"), host.dump())
+        await host.settle(timeout: 10) { host.playerSays("Pause playback") && (host.playerSecond ?? 0) >= 4 }
+        XCTAssertTrue(host.playerSays("Pause playback"), host.dump())
 
         let asr = AppServices.shared.asr
         asr.configureDictationModeSwitchForTesting(ownedLease: nil, starting: true)
         defer { asr.configureDictationModeSwitchForTesting(ownedLease: nil) }
-        await host.settle(timeout: 2) { host.playerSays("Play audio chunk") }
-        XCTAssertTrue(host.playerSays("Play audio chunk"), "The sound is paused\n\(host.dump())")
+        await host.settle(timeout: 2) { host.playerSays("Play recording") }
+        XCTAssertTrue(host.playerSays("Play recording"), "The sound is paused\n\(host.dump())")
         host.click(try host.point(of: "Let", in: text), throughApplication: true)
         host.press(49, " ")
         await host.settle(timeout: NSEvent.doubleClickInterval + 0.2)
         XCTAssertEqual(text.chosenRange, NSRange(location: 0, length: 3))
-        XCTAssertTrue(host.playerSays("Play audio chunk"), host.dump())
+        XCTAssertTrue(host.playerSays("Play recording"), host.dump())
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(host.playerSecond), 4, "The click led nowhere")
 
         // Its own button is pressed on purpose.
-        AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.element(labeled: AppLocalization.text("Play audio chunk"), under: host.view), host.dump()))
-        await host.settle(timeout: 2) { host.playerSays("Pause audio chunk") }
-        XCTAssertTrue(host.playerSays("Pause audio chunk"), host.dump())
+        AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.element(labeled: AppLocalization.text("Play recording"), under: host.view), host.dump()))
+        await host.settle(timeout: 2) { host.playerSays("Pause playback") }
+        XCTAssertTrue(host.playerSays("Pause playback"), host.dump())
 
         asr.configureDictationModeSwitchForTesting(ownedLease: nil)
         host.click(try host.point(of: "Let", in: text), throughApplication: true)
@@ -470,7 +472,7 @@ final class MeetingWordPlaybackTests: XCTestCase {
         defer { host.close() }
         let text = try XCTUnwrap(host.transcript(showing: Self.spoken), host.dump())
         host.click(try host.point(of: "please", in: text), throughApplication: true)
-        await host.settle(timeout: 10) { host.playerSays("Pause audio chunk") }
+        await host.settle(timeout: 10) { host.playerSays("Pause playback") }
         XCTAssertTrue(host.playerSays("Approximate place"), host.dump())
         XCTAssertTrue((3...8).contains(try XCTUnwrap(host.playerSecond)))
         // The first word of the line has a time.
@@ -506,7 +508,7 @@ final class MeetingWordPlaybackTests: XCTestCase {
         host.click(try host.point(of: "books", in: text), throughApplication: true)
         await host.settle(timeout: 10) { host.playerSays(reason) }
         XCTAssertTrue(host.playerSays(reason), host.dump())
-        XCTAssertFalse(host.playerSays("Pause audio chunk"))
+        XCTAssertFalse(host.playerSays("Pause playback"))
 
         await host.settle(timeout: NSEvent.doubleClickInterval + 0.2)
         let field = try await host.openCorrection(of: "books", in: text)

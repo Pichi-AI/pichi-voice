@@ -66,7 +66,7 @@ final class MeetingAudioCompactionTests: XCTestCase {
         let slicesAfter = try MeetingSegmentPlaybackPlan.slices(session: after, segment: segment, directory: recording.directory)
         XCTAssertEqual(slicesAfter.map(\.start), slicesBefore.map(\.start))
         XCTAssertEqual(slicesAfter.map(\.end), slicesBefore.map(\.end))
-        XCTAssertEqual(slicesAfter.map(\.url.lastPathComponent), ["000001.m4a"])
+        XCTAssertEqual(slicesAfter.map(\.source.url.lastPathComponent), ["000001.m4a"])
         let samplesAfter = try await self.materialized(after, in: recording.directory)
         XCTAssertEqual(samplesAfter.count, samplesBefore.count)
         // An unfinished transcription goes on from its saved state only when its input looks the same.
@@ -114,8 +114,8 @@ final class MeetingAudioCompactionTests: XCTestCase {
         let after = try await self.stored(recording.id)
         let slices = try MeetingSegmentPlaybackPlan.slices(session: after, segment: self.segment(after, from: 1.5, to: 4.5),
                                                            directory: recording.directory)
-        XCTAssertEqual(slices.map(\.url.lastPathComponent), ["000000.m4a", "000001.m4a", "000002.m4a"])
-        XCTAssertTrue(slices.allSatisfy { FileManager.default.fileExists(atPath: $0.url.path) })
+        XCTAssertEqual(slices.map(\.source.url.lastPathComponent), ["000000.m4a", "000001.m4a", "000002.m4a"])
+        XCTAssertTrue(slices.allSatisfy { FileManager.default.fileExists(atPath: $0.source.url.path) })
 
         // The whole recording is heard through the saved result too, also without a file that is gone.
         let whole = try MeetingSegmentPlaybackPlan.wholeTrack(after.audioTracks[0].id, of: after)
@@ -124,7 +124,7 @@ final class MeetingAudioCompactionTests: XCTestCase {
         )
         XCTAssertEqual(stretches.map(\.position), [0, 2, 4])
         self.assertTones(try self.heard(sound))
-        try FileManager.default.removeItem(at: slices[1].url)
+        try FileManager.default.removeItem(at: slices[1].source.url)
         let (_, rest) = try await MeetingSegmentPlayback.composition(
             session: after, segment: whole, directory: recording.directory, skippingUnreadable: true
         )
@@ -584,8 +584,9 @@ final class MeetingAudioCompactionTests: XCTestCase {
     /// One closed file for every tone.
     fileprivate static func write(_ track: MeetingAudioTrack, into directory: URL, tones: [Double] = MeetingAudioCompactionTests.tones) async throws
         -> MeetingAudioTrack {
-        let writer = try MeetingAudioChunkWriter(track: track, sessionDirectory: directory, chunkDuration: 60,
-                                                 eventHandler: { _ in })
+        let writer = try MeetingAudioChunkWriter.withAFileForEachChunk(in: directory) {
+            try MeetingAudioChunkWriter(track: track, sessionDirectory: directory, chunkDuration: 60, eventHandler: { _ in })
+        }
         for (file, tone) in tones.enumerated() {
             for packet in 0..<(self.fileSeconds * 10) {
                 let start = (file * self.fileSeconds * 10 + packet) * 1_600
@@ -771,4 +772,17 @@ private final class Processing: MeetingProcessingControlling {
 private final class Arbiter: MeetingAudioActivityArbitrating {
     func acquireMeetingCapture() async throws -> MeetingAudioActivityLease { MeetingAudioActivityLease(id: UUID()) }
     func release(_ lease: MeetingAudioActivityLease) async {}
+}
+
+extension MeetingAudioChunkWriter {
+    /// Records as versions before 0.9.3 did, a file for every chunk. The recorder still does this by itself where
+    /// something else has the name of the recording's one file.
+    static func withAFileForEachChunk(in directory: URL, _ make: () throws -> MeetingAudioChunkWriter) throws -> MeetingAudioChunkWriter {
+        let taken = MeetingRecordingStream.url(in: directory)
+        try FileManager.default.createDirectory(at: taken.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: NSNumber(value: Int16(0o700))])
+        try Data("not a recording".utf8).write(to: taken)
+        defer { try? FileManager.default.removeItem(at: taken) }
+        return try make()
+    }
 }

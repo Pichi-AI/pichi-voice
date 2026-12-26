@@ -556,6 +556,7 @@ struct MeetingResultCanvas: View {
     @State private var showsProbableEchoes = false
     @State private var transcriptPage = 0
     @StateObject private var playback = MeetingSegmentPlayback()
+    @StateObject private var listening = MeetingTranscriptListening()
     let onCopyTranscript: (MeetingSession, Bool) -> Void
     let onExportTranscript: (MeetingSession, MeetingTranscriptExportFormat, Bool) -> Void
     let onReassignSegments: ([MeetingTranscriptSegmentID], SessionSpeakerID) -> Void
@@ -662,6 +663,8 @@ struct MeetingResultCanvas: View {
         let pageIndex = navigation.index
         let readableSpeakers = latest?.speakers ?? []
         let activeSpeakers = readableSpeakers.filter { reading?.participantIDs.contains($0.id) == true }
+        // Pichi: the light on the word being said and the page follow the voice through the same document.
+        let _ = self.listening.show(reading, page: pageIndex, isEditing: self.editedParagraphID != nil, playing: self.playback)
         // One scroller preserves a readable document at short window heights.
         let scroller = TranscriptPage {
             VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xxl) {
@@ -750,6 +753,7 @@ struct MeetingResultCanvas: View {
                                             .accessibilityHidden(true)
                                     }
                                     .animation(self.reduceMotion ? nil : .easeOut(duration: 0.15), value: self.isTitleScrolledOff)
+                                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { self.listening.headerHeight = $0 }
                             }
                         }
                     }
@@ -764,7 +768,7 @@ struct MeetingResultCanvas: View {
                 FluidHairline()
                 HStack(spacing: self.theme.metrics.spacing.lg) {
                     Button(AppLocalization.text("Back")) {
-                        if let previous = navigation.previous { self.transcriptPage = previous }
+                        if let previous = navigation.previous { self.listening.leave(); self.transcriptPage = previous }
                     }
                         .disabled(navigation.previous == nil)
                         .accessibilityIdentifier("meeting-transcript-page-back")
@@ -772,7 +776,7 @@ struct MeetingResultCanvas: View {
                         .font(self.theme.typography.codeCaption)
                         .accessibilityIdentifier("meeting-transcript-page-number")
                     Button(AppLocalization.text("Next")) {
-                        if let next = navigation.next { self.transcriptPage = next }
+                        if let next = navigation.next { self.listening.leave(); self.transcriptPage = next }
                     }
                         .disabled(navigation.next == nil)
                         .accessibilityIdentifier("meeting-transcript-page-next")
@@ -783,6 +787,7 @@ struct MeetingResultCanvas: View {
         // Separate the document and modifier chains to bound SwiftUI type checking.
         let lifecycle = document.id(self.session.id)
             .onAppear {
+                self.listening.turn = { self.transcriptPage = $0 }
                 self.refreshUndoRegistration()
             }
             .onDisappear {
@@ -923,7 +928,8 @@ struct MeetingResultCanvas: View {
         // An open field keeps its draft while the meeting is briefly busy; only saving waits.
         let isEditing = self.editedParagraphID == row.id
         let speaker = self.session.activeSpeakers.first { $0.id == row.presentation.participantID }
-        let audioExpanded = !self.playback.hasEnded && self.playback.activeSegmentID == row.id
+        let audioExpanded = !self.playback.hasEnded
+            && self.playback.activeSegmentID.map(row.memberIDs.contains) == true
         return MeetingTranscriptSegmentRow(
             paragraph: row.paragraph, displayedText: entry.text,
             speakerName: MeetingTranscriptExporter.captionLabel(for: row.presentation,
@@ -941,8 +947,9 @@ struct MeetingResultCanvas: View {
             onReassign: { speakerID in self.onReassignSegments(row.memberIDs, speakerID) },
             canPlayAudio: self.canPlayAudio,
             isAudioExpanded: audioExpanded, playback: self.playback,
-            onPlayAudio: { self.playback.toggle(session: self.session, segmentIDs: row.memberIDs) },
-            sound: self.canPlayAudio ? self.sound(of: row, from: { reading.start(of: entry, onPage: page) }) : nil,
+            onPlayAudio: { self.play(row, in: reading) },
+            sound: self.canPlayAudio ? self.sound(of: row, in: reading, from: { reading.start(of: entry, onPage: page) }) : nil,
+            light: MeetingSpokenLight(listening: self.listening, paragraph: row.paragraph, start: { reading.start(of: entry, onPage: page) }),
             isEditingText: isEditing,
             // One field at a time: a word of another paragraph waits highlighted until this one is stored.
             allowsEditing: self.isEditEnabled || self.editedParagraphID != nil,
@@ -975,17 +982,36 @@ struct MeetingResultCanvas: View {
     }
 
     /// Pichi: `start` tells at which place of the paragraph the text on the page begins.
-    private func sound(of row: MeetingResultTranscriptProjection.Row, from start: @escaping () -> Int) -> TranscriptSound {
+    private func sound(of row: MeetingResultTranscriptProjection.Row, in reading: MeetingResultTranscriptProjection.Document,
+                       from start: @escaping () -> Int) -> TranscriptSound {
         TranscriptSound(
             play: { range in
                 let word = NSRange(location: start() + range.location, length: range.length)
                 guard let place = MeetingTranscriptTextCorrection.wordTimes(of: row.paragraph).place(of: word) else { return }
-                self.playback.play(session: self.session, segmentIDs: row.memberIDs, from: place.seconds, isApproximate: !place.isExact)
+                // An estimate rather begins a few words too early than after the word.
+                let start = place.isExact ? self.listening.words(of: row.paragraph).start(of: word) : nil
+                self.play(row, in: reading, from: start ?? .init(position: place.seconds), isApproximate: !place.isExact)
             },
             setPaused: self.playback.setPaused,
             isPlayerOpen: { self.playback.activeSegmentID != nil },
-            closePlayer: self.playback.stop
+            closePlayer: self.playback.stop,
+            marksWords: true
         )
+    }
+
+    /// Pichi: the sound goes on through the paragraphs to the end of the recording, with all its voices. Where the whole
+    /// recording cannot be played, the paragraph still plays by itself.
+    private func play(_ row: MeetingResultTranscriptProjection.Row, in reading: MeetingResultTranscriptProjection.Document,
+                      from start: MeetingSegmentPlaybackPlan.Start? = nil, isApproximate: Bool = false) {
+        let trackID = row.paragraph.firstSegment.sourceTrackID
+        if MeetingSegmentPlaybackPlan.hasWholeRecording(self.session, with: trackID) {
+            self.playback.play(session: self.session, trackID: trackID, places: MeetingTranscriptListening.places(of: reading),
+                               from: start ?? MeetingSpokenWords.start(of: row.paragraph), in: row.id, isApproximate: isApproximate)
+        } else if let start {
+            self.playback.play(session: self.session, segmentIDs: row.memberIDs, from: start.position, isApproximate: isApproximate)
+        } else {
+            self.playback.toggle(session: self.session, segmentIDs: row.memberIDs)
+        }
     }
 
     /// Actions sit beside the title so the header has no empty corner above the tabs.
@@ -1770,6 +1796,7 @@ private struct MeetingTranscriptSegmentRow: View {
     let playback: MeetingSegmentPlayback
     let onPlayAudio: () -> Void
     let sound: TranscriptSound?
+    let light: MeetingSpokenLight
     let isEditingText: Bool
     let allowsEditing: Bool
     let textIdentity: String
@@ -1784,14 +1811,16 @@ private struct MeetingTranscriptSegmentRow: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
     @State private var isPointed = false
     @State private var editRequest = 0
+    @StateObject private var words = TranscriptTextReference()
 
     private var segment: MeetingTranscriptSegment { self.paragraph.firstSegment }
     /// Pichi: without a name the text starts beside its time.
     private var missingNameInset: CGFloat { self.showsSpeakerLabel ? 0 : -self.theme.metrics.spacing.xs }
     /// Pichi: the buttons appear on the paragraph under the pointer, as in the history list, so a long meeting
     /// does not repeat them on every row. Whoever moves through the window without a pointer sees them all.
+    /// While the whole recording plays they do not walk along with the voice: its player has the same button.
     private var showsActions: Bool {
-        self.isPointed || self.isAudioExpanded || self.isVoiceOverOn || NSApp.isFullKeyboardAccessEnabled
+        self.isPointed || self.isAudioExpanded && !self.playback.isWholeRecording || self.isVoiceOverOn || NSApp.isFullKeyboardAccessEnabled
     }
 
     var body: some View {
@@ -1848,6 +1877,8 @@ private struct MeetingTranscriptSegmentRow: View {
                     sound: self.sound, status: self.$correctionStatus, showsOffer: false,
                     onBegin: self.onBeginEdit, onEnd: self.onEndEdit, onLoseDraft: self.onLoseDraft, save: self.onSaveText
                 )
+                .environment(\.transcriptTextReference, self.words)
+                .background { self.light.behind(self.words) }
                 .padding(.top, self.missingNameInset)
                 if self.segment.isEcho {
                     Text("Probable echo").font(self.theme.typography.caption).foregroundStyle(self.theme.palette.secondaryText)

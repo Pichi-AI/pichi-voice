@@ -202,12 +202,12 @@ final class MeetingAEC3Tests: XCTestCase {
         let chunk = try XCTUnwrap(track.chunks.first)
         XCTAssertEqual(chunk.presentationStart.seconds, 1, accuracy: 0.000_001)
         XCTAssertTrue(MeetingProcessingPipeline.microphoneCoverageGaps(track: track, origin: 1).isEmpty)
-        let audio = try AVAudioFile(forReading: chunk.fileURL(relativeTo: directory))
+        let audio = try chunk.storedSound.open(at: chunk.fileURL(relativeTo: directory))
         XCTAssertEqual(audio.length, 512 + 8 * 480, "first PCM must be stored once, without a delay or discarded prefix")
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: AVAudioFrameCount(audio.length)))
         try audio.read(into: buffer)
         let channel = try XCTUnwrap(buffer.floatChannelData?[0])
-        XCTAssertTrue((0..<512).allSatisfy { abs(channel[$0] - 0.125) < 0.000_001 })
+        XCTAssertTrue((0..<512).allSatisfy { abs(channel[$0] - 0.125) < 0.05 })
         XCTAssertFalse(gate.admitsTranscript())
     }
 
@@ -259,14 +259,16 @@ final class MeetingAEC3Tests: XCTestCase {
                 XCTAssertNil(track.captureEras?.last?.aecProvenance, "raw tail must never claim echo cancellation")
                 XCTAssertEqual(MeetingProcessingPipeline.microphoneCoverageGaps(track: track, origin: 1).isEmpty, preservesTail)
                 let chunk = try XCTUnwrap(track.chunks.first)
-                let audio = try AVAudioFile(forReading: chunk.fileURL(relativeTo: directory))
+                let audio = try chunk.storedSound.open(at: chunk.fileURL(relativeTo: directory))
                 XCTAssertEqual(audio.length, AVAudioFramePosition(250 * 480 + tailCount), "no PCM may be dropped or duplicated")
                 audio.framePosition = AVAudioFramePosition(250 * 480)
                 let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: AVAudioFrameCount(tailCount)))
                 try audio.read(into: buffer)
                 XCTAssertEqual(buffer.frameLength, AVAudioFrameCount(tailCount))
                 let channel = try XCTUnwrap(buffer.floatChannelData?[0])
-                XCTAssertTrue((0..<tailCount).allSatisfy { abs(channel[$0] - 0.125) < 0.000_001 })
+                // Compressed sound has no sharp edges: the level slopes from the processed sound before and to the silence after.
+                let furthest = (64..<tailCount - 64).map { abs(channel[$0] - 0.125) }.max() ?? 1
+                XCTAssertLessThan(furthest, 0.05, "the tail itself must be in the file")
             }
         }
     }
@@ -334,12 +336,12 @@ final class MeetingAEC3Tests: XCTestCase {
         XCTAssertEqual(fallbacks.values, [.bridgeProcessing], "Stop must not add a filtering-failure diagnostic")
         XCTAssertFalse(gate.admitsTranscript(), "Stop must leave live delivery closed")
         let chunk = try XCTUnwrap(stopped.chunks.first)
-        let audio = try AVAudioFile(forReading: chunk.fileURL(relativeTo: directory))
+        let audio = try chunk.storedSound.open(at: chunk.fileURL(relativeTo: directory))
         XCTAssertEqual(audio.length, 25 * 480)
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: AVAudioFrameCount(audio.length)))
         try audio.read(into: buffer)
         let channel = try XCTUnwrap(buffer.floatChannelData?[0])
-        XCTAssertTrue((0..<Int(buffer.frameLength)).allSatisfy { abs(channel[$0] - 0.125) < 0.000_001 })
+        XCTAssertTrue((0..<Int(buffer.frameLength)).allSatisfy { abs(channel[$0] - 0.125) < 0.05 })
     }
 
     func testInputFormatFailureReportsItsSpecificReasonOnlyOnce() async throws {
@@ -446,12 +448,12 @@ final class MeetingAEC3Tests: XCTestCase {
         XCTAssertEqual(track.captureEras?.last?.echoProtection, .unfiltered)
         XCTAssertNil(track.captureEras?.last?.aecProvenance, "fallback must not claim successful echo filtering")
         let chunk = try XCTUnwrap(track.chunks.first)
-        let audio = try AVAudioFile(forReading: chunk.fileURL(relativeTo: directory))
+        let audio = try chunk.storedSound.open(at: chunk.fileURL(relativeTo: directory))
         XCTAssertEqual(audio.length, 480)
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 480))
         try audio.read(into: buffer)
         let channel = try XCTUnwrap(buffer.floatChannelData?[0])
-        XCTAssertTrue((0..<Int(buffer.frameLength)).allSatisfy { abs(channel[$0] - 0.125) < 0.000_001 })
+        XCTAssertTrue((0..<Int(buffer.frameLength)).allSatisfy { abs(channel[$0] - 0.125) < 0.05 })
     }
 
     func testMicrophoneResumeRequiresExactLiveRecoveredOwnership() {
@@ -1549,14 +1551,14 @@ final class MeetingAEC3Tests: XCTestCase {
     private func assertRawCapture(_ track: MeetingAudioTrack, directory: URL, frames: Int) throws {
         var count = 0
         for chunk in track.chunks {
-            let audio = try AVAudioFile(forReading: chunk.fileURL(relativeTo: directory))
+            let audio = try chunk.storedSound.open(at: chunk.fileURL(relativeTo: directory))
             let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 8192))
             while audio.framePosition < audio.length {
                 try audio.read(into: buffer, frameCount: 8192)
                 guard buffer.frameLength > 0 else { return XCTFail("PCM reader stopped before the retained tail") }
                 let channel = try XCTUnwrap(buffer.floatChannelData?[0])
                 count += Int(buffer.frameLength)
-                XCTAssertTrue((0..<Int(buffer.frameLength)).allSatisfy { abs(channel[$0] - 0.125) < 0.000_001 })
+                XCTAssertTrue((0..<Int(buffer.frameLength)).allSatisfy { abs(channel[$0] - 0.125) < 0.05 })
             }
         }
         XCTAssertEqual(count, frames)

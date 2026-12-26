@@ -1076,7 +1076,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         var output = [Float](repeating: 0, count: totalSamples)
         for span in Self.referenceSpans(micSessionRange: micSessionRange, appChunks: appChunks, origin: origin) {
             guard let samples = try? Self.readSamples(
-                fileURL: span.chunk.fileURL(relativeTo: sessionDirectory),
+                file: span.chunk.storedSound.open(at: span.chunk.fileURL(relativeTo: sessionDirectory)),
                 startSeconds: span.localRange.lowerBound,
                 endSeconds: span.localRange.upperBound
             ) else { continue }
@@ -2921,7 +2921,9 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         remoteSpeech: inout [TimelineInterval],
         pendingTurns: inout [PendingDiarizedTurn]
     ) async throws {
-        let url = chunk.fileURL(relativeTo: context.sessionDirectory)
+        let sound = try await chunk.soundFile(in: context.sessionDirectory)
+        defer { withExtendedLifetime(sound) {} }
+        let url = sound.url
         let chunkOffset = chunk.presentationStart.seconds - context.origin
         // Preflight readability once, provider-independent, so a garbage file is skipped
         // uniformly instead of only surfacing via a post-transcription duration read.
@@ -3165,7 +3167,9 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         stagedTurns: inout [StagedMicrophoneTurn],
         pendingTurns: inout [PendingDiarizedTurn]
     ) async throws {
-        let url = chunk.fileURL(relativeTo: context.sessionDirectory)
+        let sound = try await chunk.soundFile(in: context.sessionDirectory)
+        defer { withExtendedLifetime(sound) {} }
+        let url = sound.url
         let chunkOffset = chunk.presentationStart.seconds - context.origin
         let chunkDuration = try await Task.detached(priority: .userInitiated) {
             try Self.audioDuration(url)
@@ -3865,6 +3869,12 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         } catch {
             throw MeetingProcessingError.audioUnreadable
         }
+        return try self.readSamples(file: audioFile, startSeconds: startSeconds, endSeconds: endSeconds)
+    }
+
+    private nonisolated static func readSamples(
+        file audioFile: any MeetingSoundReading, startSeconds: TimeInterval, endSeconds: TimeInterval?
+    ) throws -> [Float] {
         let sampleRate = audioFile.processingFormat.sampleRate
         guard sampleRate > 0 else { throw MeetingProcessingError.audioUnreadable }
         let fileDuration = Double(audioFile.length) / sampleRate

@@ -156,9 +156,11 @@ Sources/Fluid/Services/Meeting/MeetingRetainedProcessingCheckpoint.swift
 Sources/Fluid/Services/Meeting/MeetingProcessingPipeline+MemoryAudio.swift
 Sources/Fluid/Services/Meeting/MeetingProcessingPipeline.swift
 Sources/Fluid/Services/Meeting/MeetingProcessingPipelineMemoryAttempt.swift
+Sources/Fluid/Services/Meeting/MeetingSegmentPlayback+Pichi.swift
 Sources/Fluid/Services/Meeting/MeetingSegmentPlayback.swift
 Sources/Fluid/Services/Meeting/MeetingSoundStart.swift
 Sources/Fluid/Services/Meeting/MeetingSoundWave.swift
+Sources/Fluid/Services/Meeting/MeetingSpokenWords.swift
 Sources/Fluid/Services/Meeting/MeetingSessionCoordinator.swift
 Sources/Fluid/Services/Meeting/MeetingSessionPersistenceQueue.swift
 Sources/Fluid/Services/Meeting/MeetingSessionStore.swift
@@ -236,6 +238,7 @@ Sources/Fluid/UI/MeetingNativeCaptionTable.swift
 Sources/Fluid/UI/MeetingPendingSpeechView.swift
 Sources/Fluid/UI/MeetingSegmentAudioPlayer.swift
 Sources/Fluid/UI/MeetingSpeakerPalette.swift
+Sources/Fluid/UI/SpokenLight.swift
 Sources/Fluid/UI/MeetingUILocalization.swift
 Sources/Fluid/UI/Visualization/AudioWaveformBars.swift
 Sources/Fluid/UI/Visualization/MeetingSoundWaveSlider.swift
@@ -299,3 +302,9 @@ Sources/Fluid/TextNormalization/SpokenEmojiRules.swift
 Sources/Fluid/TextNormalization/DictationNumberParser.swift
 Sources/Fluid/TextNormalization/DictationQuantityFormatter.swift
 Sources/Fluid/Persistence/DictionaryCorrectionArchive.swift
+Sources/Fluid/Services/Meeting/Backend/MeetingRecordedSound.swift
+Sources/Fluid/Services/Meeting/Backend/MeetingRecordingCodec.swift
+Sources/Fluid/Services/Meeting/Backend/MeetingRecordingContainer.swift
+Sources/Fluid/Services/Meeting/Backend/MeetingRecordingReader.swift
+Sources/Fluid/Services/Meeting/Backend/MeetingRecordingStream.swift
+Sources/Fluid/Services/Meeting/Backend/MeetingRecordingStreamSink.swift
