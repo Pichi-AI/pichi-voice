@@ -1,5 +1,6 @@
 @testable import FluidVoice_Debug
 import AppKit
+import Combine
 import SwiftUI
 import XCTest
 
@@ -21,10 +22,10 @@ final class HistoryRecordingTests: XCTestCase {
         self.store.selectedEntryID = self.previousSelection
     }
 
-    /// A note at the top of History, with a second of silence as its recording.
-    private func addNote(model: String? = nil) throws -> TranscriptionHistoryEntry {
+    /// A note at the top of History, with silence as its recording.
+    private func addNote(model: String? = nil, seconds: Int = 1) throws -> TranscriptionHistoryEntry {
         let id = UUID()
-        let silence = DictationAudioSnapshot(samples: [Float](repeating: 0, count: 16000), sampleRate: 16000, channels: 1)
+        let silence = DictationAudioSnapshot(samples: [Float](repeating: 0, count: seconds * 16_000), sampleRate: 16000, channels: 1)
         let audio = try DictationAudioHistoryStore.shared.save(snapshot: silence, entryID: id, timestamp: Date(), model: model)
         self.notes.append(id)
         self.store.addEntry(id: id, rawText: "позвони завтра", processedText: "Позвони завтра.", appName: "Notes", windowTitle: "",
@@ -112,39 +113,97 @@ final class HistoryRecordingTests: XCTestCase {
         XCTAssertNil(playback.wave)
     }
 
-    /// A user switches entries before the previous file lookup returns, then leaves their profile.
-    /// Only the replacement recording may reach the player. A retired page cannot start it again.
-    func testSwitchingNotesDuringLookupThenLeavingTheProfile() async throws {
-        let entry = try self.addNote()
+    /// A word was clicked and editing paused its recording while the file was still being found.
+    /// Opening another recording must forget both the word and the pause, even if the old file turns up.
+    func testChangingRecordingDuringLookupStartsOnlyTheNewRecordingFromTheBeginning() async throws {
+        let first = try self.addNote(seconds: 4), next = try self.addNote(seconds: 6)
+        let file = try XCTUnwrap(DictationAudioHistoryStore.shared.audioFileURL(for: first))
         let playback = HistoryInlineAudioPlayback()
-        let host = PichiMeetingUIHost(HistoryInlineAudioView(playback: playback, onClose: {}), size: NSSize(width: 600, height: 200))
-        let started = self.expectation(description: "First file lookup began")
+        addTeardownBlock { @MainActor in try await playback.prepareForPrivateProfileTransition() }
+        let host = PichiMeetingUIHost(HistoryInlineAudioView(playback: playback, onClose: { playback.stop() }),
+                                      size: NSSize(width: 600, height: 200))
+        defer { host.close() }
+
+        // Observe the moment sound starts, independently of how far the player advances before the next draw.
+        var starts: [Double] = []
+        let observation = playback.$isPlaying.sink { if $0 { starts.append(playback.elapsed) } }
+        defer { observation.cancel() }
+        let looking = self.expectation(description: "The first recording is being located")
         let release = DispatchSemaphore(value: 0)
-        defer { release.signal(); host.close(); playback.stop() }
         playback.start {
-            started.fulfill()
-            _ = release.wait(timeout: .now() + 10)
-            return nil
+            looking.fulfill()
+            guard release.wait(timeout: .now() + 30) == .success else {
+                XCTFail("The recording was not replaced while the lookup was pending")
+                return nil
+            }
+            return file
         }
-        await self.fulfillment(of: [started], timeout: 5)
-        playback.start(entry: entry)
-        release.signal()
-        let loaded = await host.settle(timeout: 10) { playback.hasPlayer && playback.wave?.isComplete == true }
-        XCTAssertTrue(loaded)
-        XCTAssertNil(playback.errorMessage, "The missing file belongs to the previous entry")
-        XCTAssertEqual(playback.duration, 1, accuracy: 0.05)
-        try await playback.prepareForPrivateProfileTransition()
-        playback.start(entry: entry)
+        playback.play(from: 2, isApproximate: true)
+        XCTAssertTrue(playback.setPaused(true))
+        await self.fulfillment(of: [looking], timeout: 5)
+        XCTAssertTrue(playback.isApproximate)
         XCTAssertFalse(playback.hasPlayer)
-        XCTAssertNil(playback.wave)
-        XCTAssertFalse(playback.isPlaying)
-        XCTAssertEqual(playback.duration, 0)
-        let current = HistoryInlineAudioPlayback()
-        defer { current.stop() }
-        current.start(entry: entry)
-        let ready = await host.settle(timeout: 10) { current.hasPlayer }
-        XCTAssertTrue(ready)
-        XCTAssertFalse(playback.hasPlayer, "Only the fresh page can load the sound")
+
+        playback.start(entry: next)
+        release.signal()
+        let ready = await host.settle(timeout: 5) { playback.wave?.isComplete == true && host.playerSays("Recording position") }
+        XCTAssertTrue(ready, host.dump())
+        XCTAssertEqual(starts, [0])
+        XCTAssertEqual(playback.duration, 6, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(playback.wave).duration, playback.duration)
+        XCTAssertFalse(host.playerSays("Approximate place"))
+        XCTAssertNil(playback.errorMessage)
+    }
+
+    /// Even when the same note is accessible again, only a new history page may play it.
+    func testOnlyFreshHistoryCanReplayTheNoteAfterProfileTransitionCleanup() async throws {
+        let entry = try self.addNote(seconds: 4)
+        self.store.selectedEntryID = entry.id
+        func player(for page: HistoryPrivateProjection) -> PichiMeetingUIHost {
+            let view = HistoryInlineAudioView(playback: page.playback) { page.audioEntryID = nil }
+            return PichiMeetingUIHost(view, size: NSSize(width: 600, height: 200))
+        }
+
+        let old = HistoryPrivateProjection()
+        old.openAudio(entry)
+        let host = player(for: old)
+        defer { host.close() }
+        old.playback.play(from: 2, isApproximate: true)
+        XCTAssertTrue(old.playback.setPaused(true))
+        let ready = await host.settle(timeout: 5) { old.playback.wave?.isComplete == true && host.playerSays("Approximate place") }
+        XCTAssertTrue(ready, host.dump())
+        XCTAssertTrue(old.playback.setPaused(false))
+        XCTAssertTrue(old.playback.isPlaying)
+
+        // Retire just these two participants, leaving the test host's profile and other windows alone.
+        try await old.prepareForPrivateProfileTransition()
+        XCTAssertNil(self.store.selectedEntryID)
+        XCTAssertNil(old.audioEntryID)
+        XCTAssertFalse(old.playback.hasPlayer)
+        XCTAssertFalse(old.playback.isPlaying)
+        XCTAssertNil(old.playback.wave)
+        XCTAssertEqual(old.playback.elapsed, 0)
+        XCTAssertFalse(old.playback.isApproximate)
+        try await old.playback.prepareForPrivateProfileTransition()
+
+        let fresh = HistoryPrivateProjection()
+        addTeardownBlock { @MainActor in try await fresh.playback.prepareForPrivateProfileTransition() }
+        fresh.openAudio(entry)
+        XCTAssertTrue(fresh.playback.setPaused(true))
+        old.openAudio(entry)
+        XCTAssertNil(old.audioEntryID)
+        old.playback.start(entry: entry)
+        XCTAssertFalse(old.playback.setPaused(true), "A stale control cannot start another load")
+        let newHost = player(for: fresh)
+        defer { newHost.close() }
+        let reopened = await newHost.settle(timeout: 5) { fresh.playback.wave?.isComplete == true && newHost.playerSays("Play recording") }
+        XCTAssertTrue(reopened, newHost.dump())
+        XCTAssertEqual(fresh.audioEntryID, entry.id)
+        XCTAssertEqual(newHost.playerSecond, 0)
+        XCTAssertFalse(newHost.playerSays("Approximate place"))
+        XCTAssertTrue(fresh.playback.setPaused(false))
+        XCTAssertTrue(fresh.playback.isPlaying)
+        XCTAssertFalse(old.playback.hasPlayer)
     }
 
     func testAMissingRecordingSaysSo() async throws {
