@@ -35,6 +35,7 @@ nonisolated enum GigaAMEncoderDictionary {
     struct PreparedTerm: Sendable {
         let term: Term
         let cohorts: [Cohort]
+        var hasCompetingEnding = false
     }
 
     enum Reason: String, Sendable {
@@ -69,6 +70,7 @@ nonisolated enum GigaAMEncoderDictionary {
         var canonicalSupport: Double = 0
         var additionalComponentSupport = false
         var sourceTruncation = false
+        var unconfirmedEnding = false
         var absoluteFrameRange: Range<Int> {
             (self.frameOffset + self.frameRange.lowerBound)..<(self.frameOffset + self.frameRange.upperBound)
         }
@@ -276,6 +278,17 @@ nonisolated enum GigaAMEncoderDictionary {
             if cohorts.isEmpty { diagnostics.append(.init(.uncalibrated, term.entryID)) }
             else { result.append(PreparedTerm(term: term, cohorts: cohorts)) }
         }
+        // A sibling name can be absent from the acoustic shortlist. Compare
+        // the calibrated vocabulary once, outside the window search.
+        let components = result.map { item in
+            item.term.label.split(whereSeparator: \.isWhitespace).map { $0.lowercased() }
+        }
+        for index in result.indices where components[index].count > 1 {
+            let name = components[index]
+            result[index].hasCompetingEnding = components.contains { other in
+                other.first == name.first && !other.starts(with: name) && !name.starts(with: other)
+            }
+        }
         return Preparation(words: result, diagnostics: diagnostics)
     }
 
@@ -383,12 +396,16 @@ nonisolated enum GigaAMEncoderDictionary {
                 guard let best else { diagnostics.append(.init(.acousticRejected, term.entryID)); continue }
                 if best.corroborated { diagnostics.append(.init(.recordedVariantCorroborated, term.entryID)) }
                 let match = best.match, effectiveLimit = best.limit
+                let complete = GigaAMDictionaryLexicalEvidence.supportsCanonicalComponents(heard: heard, canonical: term.label)
+                let unconfirmed = prepared.hasCompetingEnding && range.count == 1 &&
+                    !complete && !lexical.matchesObservedVariant
                 candidates.append(AcceptedSpan(entryID: term.entryID, label: term.label, wordRange: range,
                     frameRange: cutRange, distance: match.distance, acceptanceDistance: effectiveLimit,
                     spellingSupport: lexical.phoneticSimilarity, canonicalSupport: lexical.canonicalSimilarity,
-                    additionalComponentSupport: GigaAMDictionaryLexicalEvidence.supportsCanonicalComponents(heard: heard, canonical: term.label),
+                    additionalComponentSupport: complete,
                     sourceTruncation: GigaAMDictionaryLexicalEvidence.dropsSourceComponents(heard: heard, canonical: term.label) ||
-                        GigaAMDictionaryLexicalEvidence.wouldDiscardPrefix(heard: heard, canonical: term.label, variants: term.observedVariants)))
+                        GigaAMDictionaryLexicalEvidence.wouldDiscardPrefix(heard: heard, canonical: term.label, variants: term.observedVariants),
+                    unconfirmedEnding: unconfirmed))
             }
         }
         let arbitration = self.arbitrate(candidates)
@@ -430,6 +447,7 @@ nonisolated enum GigaAMEncoderDictionary {
         for candidate in sorted {
             // Keep this candidate in compound/ambiguity evidence above. Removing
             // it earlier could admit an unconfirmed expansion by default.
+            if candidate.unconfirmedEnding { diagnostics.append(.init(.unconfirmedCompound, candidate.entryID)); continue }
             if candidate.sourceTruncation { diagnostics.append(.init(.sourceTruncation, candidate.entryID)); continue }
             if candidate.wordRange.contains(where: occupied.contains) { diagnostics.append(.init(.overlapping, candidate.entryID)); continue }
             let ambiguous = complete.contains { other in
@@ -446,7 +464,7 @@ nonisolated enum GigaAMEncoderDictionary {
     }
 
     private static func compound(_ full: AcceptedSpan, dominates prefix: AcceptedSpan) -> Bool {
-        guard !full.sourceTruncation, self.compoundRelation(full, prefix: prefix), self.covers(full, prefix: prefix),
+        guard !full.sourceTruncation, !full.unconfirmedEnding, self.compoundRelation(full, prefix: prefix), self.covers(full, prefix: prefix),
               full.canonicalSupport >= 0.8, full.additionalComponentSupport else { return false }
         let fullComponents = GigaAMDictionaryLexicalEvidence.componentKeys(full.label)?.count ?? Int.max
         let extraWords = (full.wordRange.upperBound > prefix.wordRange.upperBound || full.wordRange.count >= fullComponents) &&
