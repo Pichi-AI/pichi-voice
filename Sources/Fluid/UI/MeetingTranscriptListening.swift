@@ -47,7 +47,13 @@ final class MeetingTranscriptListening: ObservableObject {
     func show(_ document: Document?, page: Int, isEditing: Bool, playing playback: MeetingSegmentPlayback) {
         self.follow(playback)
         // Word ranges belong to the page being read. Keep no trail of previously visited pages.
-        if self.page != page || document == nil { self.words.removeAll() }
+        if self.page != page || document == nil {
+            self.words.removeAll()
+        } else if let document, document.pages.indices.contains(page), !self.words.isEmpty {
+            // An edit can replace rows without changing the page number.
+            let current = Set(document.pages[page].map(\.id))
+            for id in self.words.keys where !current.contains(id) { self.words[id] = nil }
+        }
         (self.page, self.isHeld) = (page, isEditing)
         guard let document else {
             if playback.activeSegmentID == nil { self.document = nil }
@@ -73,6 +79,8 @@ final class MeetingTranscriptListening: ObservableObject {
         self.light(light, at: self.moment)
     }
 
+    func remove(_ light: SpokenLightView) { self.lights.remove(light) }
+
     /// A text that has just come has a place only now.
     func placed(_ light: SpokenLightView) {
         self.light(light, at: self.moment, animated: false)
@@ -82,7 +90,12 @@ final class MeetingTranscriptListening: ObservableObject {
     func words(of paragraph: Paragraph) -> MeetingSpokenWords {
         if let known = self.words[paragraph.id], known.paragraph == paragraph { return known.words }
         let words = MeetingSpokenWords(paragraph)
-        self.words[paragraph.id] = (paragraph, words)
+        // A detached SwiftUI row can still receive a final layout pass. Its ranges and
+        // the next page's lookup are temporary until the reader opens that page.
+        if let document = self.document, document.pages.indices.contains(self.page),
+           document.pages[self.page].contains(where: { $0.id == paragraph.id }) {
+            self.words[paragraph.id] = (paragraph, words)
+        }
         return words
     }
 
@@ -265,7 +278,10 @@ struct MeetingSpokenLight: NSViewRepresentable {
         self.listening.add(view)
     }
 
-    static func dismantleNSView(_ view: SpokenLightView, coordinator _: ()) { view.listening = nil }
+    static func dismantleNSView(_ view: SpokenLightView, coordinator _: ()) {
+        view.listening?.remove(view)
+        view.listening = nil
+    }
 }
 
 /// The light itself: a few layers that the system moves, so that the text is never drawn again for it.
