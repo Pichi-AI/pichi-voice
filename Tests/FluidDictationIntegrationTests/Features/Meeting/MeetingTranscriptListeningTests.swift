@@ -104,8 +104,8 @@ final class MeetingTranscriptListeningTests: XCTestCase {
         await self.wait(host, "The light goes with the player") { self.lit(host) == [] }
     }
 
-    /// One slider for the whole call: what lies under it is lit, and a paused recording stays paused.
-    func testTheSliderShowsTheWordAtItsPlace() async throws {
+    /// One wave for the whole call: what lies under its line is lit, and a paused recording stays paused.
+    func testTheWaveShowsTheWordAtItsPlace() async throws {
         let host = try await self.open(Recording.recording(in: MeetingSessionStore.shared), showing: Self.ada)
         defer { host.close() }
         let ada = try XCTUnwrap(host.transcript(showing: Self.ada), host.dump())
@@ -114,13 +114,12 @@ final class MeetingTranscriptListeningTests: XCTestCase {
         try self.press("Pause playback", on: host)
         await self.wait(host, "The pause") { host.playerSays("Play recording") }
 
-        let slider = try XCTUnwrap(host.descendants(NSSlider.self).first, host.dump()), frame = host.frameInWindow(slider)
-        XCTAssertEqual(slider.maxValue - slider.minValue, slider.maxValue == 1 ? 1 : 13, accuracy: 0.1)
-        host.click(NSPoint(x: frame.minX + frame.width * 10.5 / 13, y: frame.midY))
-        await self.wait(host, "The word under the slider") { self.lit(host) == ["you"] }
-        XCTAssertTrue((10...11).contains(try XCTUnwrap(host.playerSecond)))
+        let wave = try XCTUnwrap(host.centers(ofControlsLabelled: "Recording position").first, host.dump())
+        host.click(wave, throughApplication: true)
+        await self.wait(host, "The word in the middle of thirteen seconds") { self.lit(host) == ["today"] }
+        XCTAssertTrue((6...7).contains(try XCTUnwrap(host.playerSecond)))
         try self.press("Back 5 seconds", on: host)
-        await self.wait(host, "Five seconds before") { self.lit(host) == ["books"] }
+        await self.wait(host, "Five seconds before") { self.lit(host) == ["us"] }
         XCTAssertTrue(host.playerSays("Play recording"))
     }
 
