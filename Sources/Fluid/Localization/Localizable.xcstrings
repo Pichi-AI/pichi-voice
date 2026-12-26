@@ -66425,6 +66425,23 @@
         }
       }
     },
+    "recording.protection.guestDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New guest transcripts are encrypted on disk. They remain visible on this device, even after someone signs in to a different account. Audio is processed in memory and is not saved."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Новые гостевые расшифровки хранятся на диске в зашифрованном виде. Они остаются доступны на этом устройстве даже после входа в другой аккаунт. Звук обрабатывается в памяти и не сохраняется."
+          }
+        }
+      }
+    },
     "recording.protection.operationFailed": {
       "extractionState": "manual",
       "localizations": {

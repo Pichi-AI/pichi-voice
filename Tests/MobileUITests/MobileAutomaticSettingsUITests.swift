@@ -43,6 +43,10 @@ final class MobileAutomaticSettingsUITests: XCTestCase {
         XCTAssertEqual(encryption.value as? String, "0")
         tap(encryption, app: app, step: "guest-encryption-before-enable")
         waitForValue(encryption, "1")
+        let guestNotice = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "даже после входа в другой аккаунт")).firstMatch
+        expose(guestNotice, in: app, step: "guest-history-disclosure")
+        XCTAssertTrue(guestNotice.isHittable)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "недоступны для просмотра")).firstMatch.exists)
         capture("guest-encryption-enabled")
         tap(encryption, app: app, step: "guest-encryption-before-restore")
         waitForValue(encryption, "0")
