@@ -222,6 +222,7 @@ struct MeetingPrivacyContextTests {
         try check(settled.segments.map(\.text) == ordinary.map(\.text), "Ordinary final words were masked or dropped")
         try check(settled.segments.map(\.start) == ordinary.map(\.start), "Speech admission changed timing")
         try check(settled.segments.allSatisfy { $0.originalText == nil }, "Raw sidecar escaped admission")
+        try check(settled.segments.allSatisfy { $0.isUserTextEdited == true }, "Admission lost legacy manual edits")
         try check(await value.earliestHeldWordStart == nil, "A settled tail remained held")
         try check(try await value.admitSpeechBoundary() == nil, "Repeated boundary duplicated text")
         let unsupported = MeetingTranscriptPrivacyContext(redactor: UnsupportedPreviewRedactor())
@@ -1482,6 +1483,19 @@ struct MeetingPrivacyContextTests {
         let canonicalReference = try await MeetingTranscriptPrivacyPolicy.redactedBatch(.init(segments: [original]), using: redactor)
         try check(canonicalTail?.segments == canonicalReference.segments,
                   "early observation duplicated or changed canonical output")
+
+        var corrected = segment("ещ<unk>", track: track, start: 0)
+        corrected.originalText = nil
+        corrected.heardText = "Synthetic raw speech"
+        let edits = MeetingTranscriptPrivacyContext(redactor: redactor)
+        let held = try await edits.redact(.init(segments: [corrected]))
+        try check(held.segments.isEmpty, "corrected row bypassed the privacy tail")
+        let protected = try await edits.finish()
+        let rows = try JSONDecoder().decode([MeetingTranscriptSegment].self,
+            from: JSONEncoder().encode(protected?.segments ?? []))
+        try check(rows.count == 1 && rows.first?.text == corrected.text && rows.first?.heardText == "",
+                  "the held correction lost its literal mark or kept unprotected wording")
+
         let context = MeetingTranscriptPrivacyContext(redactor: redactor)
         let first = try await context.redact(.init(segments: [original]))
         try check(first.segments.isEmpty, "preview released the canonical 32-token tail")
@@ -1741,8 +1755,17 @@ struct MeetingPrivacyContextTests {
         // ASR may emit a separate segment per word. The whole sensitive lexical
         // suffix must wait, not only the final word of the first PCM window.
         let cards = MeetingTranscriptPrivacyContext(redactor: redactor)
-        let firstWords = ["карта", "4111", "1111"].enumerated().map { segment($0.element, track: track, start: $0.offset) }
-        let secondWords = ["1111", "1111", "500", "мг", "метформин500мг"].enumerated().map { segment($0.element, track: track, start: 8 + $0.offset) }
+        // Both IDs are in the JSON checked below. Random UUIDs can contain the same digits as the card.
+        func fixtureID(_ value: UInt8) -> UUID {
+            UUID(uuid: (0, 0, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, value))
+        }
+        func cardWord(_ text: String, _ start: Int) -> MeetingTranscriptSegment {
+            var row = segment(text, track: fixtureID(255), start: start)
+            row.id = fixtureID(UInt8(start))
+            return row
+        }
+        let firstWords = ["карта", "4111", "1111"].enumerated().map { cardWord($0.element, $0.offset) }
+        let secondWords = ["1111", "1111", "500", "мг", "метформин500мг"].enumerated().map { cardWord($0.element, 8 + $0.offset) }
         let cardA = try await cards.redact(.init(segments: firstWords))
         let cardB = try await cards.redact(.init(segments: secondWords))
         let cardC = try await cards.finish()

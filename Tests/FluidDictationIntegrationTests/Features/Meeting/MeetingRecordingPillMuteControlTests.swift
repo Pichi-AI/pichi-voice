@@ -15,6 +15,15 @@ final class MeetingRecordingPillMuteControlTests: XCTestCase {
         }
     }
 
+    func testGlobalPauseHidesTheMicrophoneActionUntilResume() {
+        for state in [MeetingMicrophoneMuteState.unmuted, .muted, .manuallyMuted] {
+            let paused = MeetingRecordingPillContent.mutePresentation(capturesComputerAudio: true, muteState: state, isPaused: true)
+            XCTAssertFalse(paused.isMonitored)
+            let resumed = MeetingRecordingPillContent.mutePresentation(capturesComputerAudio: true, muteState: state, isPaused: false)
+            XCTAssertEqual(resumed.state, state)
+        }
+    }
+
     func testInRoomRecordingsShowLevelBarsWhateverTheMuteState() {
         for state in [MeetingMicrophoneMuteState.notApplicable, .unmuted, .muted, .manuallyMuted] {
             let presentation = MeetingRecordingPillContent.mutePresentation(capturesComputerAudio: false, muteState: state)

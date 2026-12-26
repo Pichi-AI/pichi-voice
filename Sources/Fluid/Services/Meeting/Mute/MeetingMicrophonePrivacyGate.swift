@@ -372,8 +372,10 @@ final nonisolated class MeetingMicrophonePrivacyGate: @unchecked Sendable {
         }
     }
 
-    func stop() async {
+    func stop(drainingEcho: @Sendable () -> Void = {}) async {
         self.finishInput()
+        // First freeze the boundary. The canceller can still submit the approved prefix until join.
+        drainingEcho()
         await withCheckedContinuation { continuation in
             self.timerQueue.async { [self] in self.join { continuation.resume() } }
         }

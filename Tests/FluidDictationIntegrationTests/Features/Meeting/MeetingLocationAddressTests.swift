@@ -103,6 +103,32 @@ final class MeetingLocationAddressTests: XCTestCase {
         XCTAssertEqual(stand.apple.asked, [10])
     }
 
+    func testRevokingSystemAccessDuringLookupDropsTheLateAddressUntilANewLookup() async throws {
+        let stand = self.stand()
+        let saved = try await stand.save(self.recording(latitude: 10))
+        stand.apple.answer = .held
+        await stand.coordinator.sweepExpiredAudio()
+        await self.until { stand.apple.held != nil }
+
+        // Pichi's own switch stays on while access changes in System Settings.
+        stand.sensor.status = .denied
+        try stand.apple.finishHeldLookup(street: "Synthetic Street 8")
+        await self.until { stand.sensor.checkedWhileDenied }
+        let online = try XCTUnwrap(stand.network.online)
+        stand.apple.answer = .street("Synthetic Street 9")
+        online()
+        let unchanged = try await stand.load(saved.id)
+        XCTAssertEqual(unchanged.location, saved.location)
+        XCTAssertEqual(stand.apple.asked, [10], "A network change cannot restart a lookup without access")
+
+        stand.sensor.status = .authorizedAlways
+        online()
+        await self.untilSaved(saved.id, in: stand)
+        let refreshed = try await stand.load(saved.id)
+        XCTAssertEqual(stand.apple.asked, [10, 10])
+        XCTAssertTrue(refreshed.location?.address(for: AppLocalization.language)?.contains("Synthetic Street 9") == true)
+    }
+
     func testTurningLocationOffDuringALookupSavesNothing() async throws {
         let stand = self.stand()
         let saved = try await stand.save(self.recording(latitude: 10))
@@ -358,27 +384,36 @@ private final class Apple {
     var answer = Answer.offline
     private(set) var asked: [Double] = []
     private(set) var cancelled = 0
-    private(set) var held: CLGeocodeCompletionHandler?
+    private(set) var held: (location: CLLocation, completion: CLGeocodeCompletionHandler)?
 
     func ask(_ location: CLLocation, _ completion: @escaping CLGeocodeCompletionHandler) {
         self.asked.append(location.coordinate.latitude)
         switch self.answer {
         case .offline: completion(nil, CLError(.network))
         case .nothing: completion(nil, CLError(.geocodeFoundNoResult))
-        case .held: self.held = completion
-        case let .street(street):
-            let address = CNMutablePostalAddress()
-            address.street = street
-            address.city = "Synthetic City"
-            completion([MKPlacemark(coordinate: location.coordinate, postalAddress: address)], nil)
+        case .held: self.held = (location, completion)
+        case let .street(street): completion([self.placemark(at: location, street: street)], nil)
         }
+    }
+
+    private func placemark(at location: CLLocation, street: String) -> MKPlacemark {
+        let address = CNMutablePostalAddress()
+        address.street = street
+        address.city = "Synthetic City"
+        return MKPlacemark(coordinate: location.coordinate, postalAddress: address)
+    }
+
+    func finishHeldLookup(street: String) throws {
+        let request = try XCTUnwrap(self.held)
+        self.held = nil
+        request.completion([self.placemark(at: request.location, street: street)], nil)
     }
 
     func cancel() {
         guard let held = self.held else { return }
         self.held = nil
         self.cancelled += 1
-        held(nil, CLError(.geocodeCanceled))
+        held.completion(nil, CLError(.geocodeCanceled))
     }
 }
 
@@ -403,6 +438,7 @@ private final class Geocoder: CLGeocoder {
 @MainActor
 private final class Sensor {
     var status = CLAuthorizationStatus.authorizedAlways
+    private(set) var checkedWhileDenied = false
     private(set) var singleRequests = 0
     private(set) var continuousLookups = 0
     private(set) var asking: CLLocationManager?
@@ -415,7 +451,10 @@ private final class Sensor {
         }
 
         override var authorizationStatus: CLAuthorizationStatus {
-            MainActor.assumeIsolated { self.sensor.status }
+            MainActor.assumeIsolated {
+                if self.sensor.status == .denied { self.sensor.checkedWhileDenied = true }
+                return self.sensor.status
+            }
         }
 
         override func requestWhenInUseAuthorization() {}

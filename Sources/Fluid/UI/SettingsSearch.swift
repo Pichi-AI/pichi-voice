@@ -20,6 +20,8 @@ enum SettingsSearchTarget: Hashable {
     case interfaceLanguage
     case appearance
     case accentColor
+    case snowfall
+    case summerSun
     case transcriptionSounds
     case automaticUpdates
     case analyticsPrivacy
@@ -95,6 +97,8 @@ enum SettingsSearchTarget: Hashable {
              .interfaceLanguage,
              .appearance,
              .accentColor,
+             .snowfall,
+             .summerSun,
              .automaticUpdates:
             return .general
 
@@ -189,6 +193,7 @@ struct SettingsSearchAvailability {
     let savesAudioWithTranscriptionHistory: Bool
     let overlayAtBottom: Bool
     let dictationScreenContextAvailable: Bool
+    let seasonalTheme: SeasonalTheme.Kind?
 
     static var current: Self {
         let settings = SettingsStore.shared
@@ -198,7 +203,8 @@ struct SettingsSearchAvailability {
             savesTranscriptionHistory: settings.saveTranscriptionHistory,
             savesAudioWithTranscriptionHistory: settings.saveAudioWithTranscriptionHistory,
             overlayAtBottom: settings.overlayPosition == .bottom,
-            dictationScreenContextAvailable: !PrivateAIIntegrationService.dictationContextModelIDs.isEmpty
+            dictationScreenContextAvailable: !PrivateAIIntegrationService.dictationContextModelIDs.isEmpty,
+            seasonalTheme: SeasonalTheme.shared.current
         )
     }
 
@@ -235,6 +241,10 @@ struct SettingsSearchAvailability {
             return self.overlayAtBottom
         case .dictationScreenContext:
             return self.dictationScreenContextAvailable
+        case .snowfall:
+            return self.seasonalTheme == .snow
+        case .summerSun:
+            return self.seasonalTheme == .summer
         default:
             return true
         }
@@ -276,6 +286,8 @@ enum SettingsSearchIndex {
         .init(target: .interfaceLanguage, title: "Interface language", terms: ["Russian English locale translation"]),
         .init(target: .appearance, title: "Appearance", terms: ["Theme", "Light", "Dark", "Brand package", "Import logo"]),
         .init(target: .accentColor, title: "Accent Color", terms: ["appearance theme tint colour preset custom wheel picker"]),
+        .init(target: .snowfall, title: "Snowfall", terms: ["appearance snow winter holiday background animation"]),
+        .init(target: .summerSun, title: "Summer Sun", terms: ["appearance summer sunshine sunlight holiday background animation"]),
         .init(
             target: .transcriptionSounds,
             title: "Transcription Sounds",

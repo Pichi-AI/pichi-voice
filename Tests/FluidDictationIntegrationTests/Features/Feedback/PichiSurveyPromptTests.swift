@@ -320,6 +320,20 @@ final class PichiSurveyPromptTests: XCTestCase {
         }
     }
 
+    func testCrashAndRecommendationLimitsCountTheSameUnitsAsTheFeedbackForm() {
+        let limit = FeedbackSubmission.messageLimit
+        let exact = String(repeating: "я", count: limit - 2) + "🎙"
+        for prompt in [PichiSurveyPrompt.crash, .nps] {
+            var answer = PichiSurveyAnswer(prompt: prompt, score: prompt == .nps ? 9 : nil, text: exact)
+            XCTAssertEqual(answer.messageLength, limit)
+            XCTAssertFalse(answer.exceedsMessageLimit)
+            XCTAssertTrue(answer.isValid)
+            answer.text += " "
+            XCTAssertTrue(answer.exceedsMessageLimit)
+            XCTAssertFalse(answer.isValid, "The limit applies before trimming")
+        }
+    }
+
     func testPichiDistributionNamesBothSurveysAndRejectsOtherIDs() {
         XCTAssertEqual(AppBrand.distribution.npsSurveyID, self.npsSurveyID)
         XCTAssertEqual(AppBrand.distribution.crashSurveyID, self.crashSurveyID)
@@ -491,6 +505,43 @@ final class PichiSurveyPromptTests: XCTestCase {
         XCTAssertNil(model.error)
         XCTAssertTrue(model.closed)
         XCTAssertEqual(probe.sent.count, 2)
+    }
+
+    func testLongAnswerExplainsWhySendIsUnavailableAndCanBeShortenedInPlace() async throws {
+        let probe = PromptProbe()
+        let model = self.model(.crash, probe: probe)
+        let (window, host) = self.host(model)
+        defer { window.close() }
+        let limit = FeedbackSubmission.messageLimit
+        let warning = AppLocalization.text("Please shorten your message before sending.")
+        let counter = "pichi-survey-limit"
+        model.text = String(repeating: "a", count: limit * 8 / 10)
+        self.settle(host)
+        XCTAssertNil(AccessibilityTree.element(counter, under: host))
+
+        model.text += "a"
+        self.settle(host)
+        XCTAssertNotNil(AccessibilityTree.element(counter, under: host))
+        XCTAssertFalse(AccessibilityTree.texts(under: host).contains { $0.contains(warning) })
+        model.text = String(repeating: "a", count: limit + 1)
+        self.settle(host)
+        XCTAssertTrue(AccessibilityTree.texts(under: host).contains { $0.contains(warning) })
+        XCTAssertTrue(AccessibilityTree.texts(under: host).contains("\(limit + 1) / \(limit)"))
+        XCTAssertFalse(model.canSend)
+        try self.press("pichi-survey-send", in: host)
+        await Task.yield()
+        XCTAssertTrue(probe.sent.isEmpty)
+        XCTAssertFalse(model.closed)
+
+        model.text.removeLast()
+        self.settle(host)
+        XCTAssertFalse(AccessibilityTree.texts(under: host).contains { $0.contains(warning) })
+        XCTAssertTrue(model.canSend)
+        let sent = self.expectation(description: "shortened answer sent")
+        probe.sentExpectation = sent
+        try self.press("pichi-survey-send", in: host)
+        await self.fulfillment(of: [sent], timeout: 5)
+        XCTAssertEqual(probe.sent.map(\.text), [String(repeating: "a", count: limit)])
     }
 
     func testCancelledSendStaysOpenWithoutAnError() async {

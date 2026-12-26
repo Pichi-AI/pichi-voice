@@ -132,6 +132,12 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
         return try self.lock.withLock {
             try self.makeRoom()
             let track = try self.track(source, sampleRate: sampleRate, channelCount: channelCount, second: second)
+            // A returning encoder starts after the previous packet's padding and its own priming.
+            // Account for both before measuring the gap or assigning the part's first frame.
+            if track.isFlushed {
+                track.isFlushed = false
+                track.position = track.packetCount * Container.framesPerPacket - track.description.leadIn + track.encoder.priming
+            }
             if let second, let origin = self.origin { try self.align(track, to: second - origin) }
             let stored: Data
             if sampleRate == track.description.sampleRate, channelCount == track.description.channelCount {
@@ -332,10 +338,6 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
 
     private func encode(_ samples: Data, _ track: Track) throws {
         guard !samples.isEmpty else { return }
-        if track.isFlushed {
-            track.isFlushed = false
-            track.position = track.packetCount * Container.framesPerPacket - track.description.leadIn + track.encoder.priming
-        }
         let packets = try track.encoder.encode(samples)
         track.position += Int64(samples.count / (4 * track.description.channelCount))
         self.take(packets, track)

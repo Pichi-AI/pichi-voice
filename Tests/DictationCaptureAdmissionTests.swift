@@ -6,7 +6,7 @@ import Foundation
     static let shared = SettingsStore()
     enum SpeechModel: Hashable {
         case gigaam, appleSpeechAnalyzer, appleSpeech, parakeetTDT, parakeetTDTv2
-        case fluidParakeetMini, fluidParakeetPico, fluidParakeetPro, parakeetRealtime, cohereTranscribeSixBit, cohereV2, cohereV2Nano
+        case fluidParakeetMini, fluidParakeetPico, fluidParakeetPro, parakeetRealtime, cohereTranscribeSixBit, cohereV2, cohereV2Nano, indic
         case nemotronOffline, nemotronStreaming, nemotronStreaming320, qwen3Asr, whisper
         var nemotronProviderMode: Int { 0 }
     }
@@ -48,7 +48,7 @@ nonisolated enum AppBrand {
     /// A preview stream that no final pass has closed, as after a silent recording.
     var streams = false
     var endedWithOpenStream = false
-    init(_ name: String) { self.name = name }
+    init(_ name: String = "Indic") { self.name = name }
     func cancelStreamingSession() async { streams = false }
     func beginAdmittedTranscription(leaseID: UUID) throws {
         begins += 1
@@ -111,6 +111,8 @@ nonisolated enum AppBrand {
         released.append(lease)
         activeActivityLease = nil
     }
+    typealias IndicProvider = Provider
+    var indicProvider: IndicProvider?
     func getGigaAMProvider() -> TranscriptionProvider { fatalError("missing injected provider") }
     func getAppleSpeechAnalyzerProvider() -> TranscriptionProvider { fatalError("missing injected provider") }
     func getAppleSpeechProvider() -> TranscriptionProvider { fatalError("missing injected provider") }
@@ -151,6 +153,11 @@ actor Gate {
         check(syncWitness.ends == 1, "existing synchronous adapters witness the async generic retirement requirement")
         service.modelProvidersForTesting = [.gigaam: a, .whisper: b]
         let settings = SettingsStore.shared
+        settings.selectedSpeechModel = .indic
+        let indic = service.transcriptionProvider
+        check(indic.name == "Indic" && (service.transcriptionProvider as AnyObject) === (indic as AnyObject),
+              "Indic uses the same cached provider until reset")
+        settings.selectedSpeechModel = .gigaam
         let leaseA = ASRActivityLease(id: UUID(), activity: .dictation)
         service.activeActivityLease = leaseA; service.dictationActivityLease = leaseA
         try service.admitDictationTranscription(leaseA)

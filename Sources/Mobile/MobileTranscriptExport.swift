@@ -23,13 +23,27 @@ enum MobileTranscriptExport: String, CaseIterable {
     }
 }
 
-/// The recording whose share choices are on screen.
+/// The format stays with its recording while the choices close and before the system share sheet opens.
 struct MobileTranscriptExportRequest: Identifiable, Equatable {
     let id: MeetingSessionID
+    var choice: MobileTranscriptExport?
 
-    /// The open request as the page of one recording sees it, so the choices never show on another.
+    /// A late dismissal must neither close another recording's choices nor erase an accepted choice.
     static func of(_ id: MeetingSessionID, in request: Binding<Self?>) -> Binding<Self?> {
-        Binding(get: { request.wrappedValue?.id == id ? request.wrappedValue : nil }, set: { request.wrappedValue = $0 })
+        func visible() -> Self? {
+            guard let current = request.wrappedValue, current.id == id, current.choice == nil else { return nil }
+            return current
+        }
+        return Binding(get: visible, set: { next in
+            guard visible() != nil, next == nil || next?.id == id else { return }
+            request.wrappedValue = next
+        })
+    }
+
+    static func takeChoice(for id: MeetingSessionID, in request: Binding<Self?>) -> MobileTranscriptExport? {
+        guard let current = request.wrappedValue, current.id == id, let choice = current.choice else { return nil }
+        request.wrappedValue = nil
+        return choice
     }
 }
 
@@ -90,10 +104,12 @@ struct MobileTranscriptExportSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    self.row(.text); self.row(.json); self.row(.protectedText)
-                } footer: {
-                    self.caution(self.options.textCaution)
+                if self.options.hasText {
+                    Section {
+                        self.row(.text); self.row(.json); self.row(.protectedText)
+                    } footer: {
+                        self.caution(self.options.textCaution)
+                    }
                 }
                 if self.options.hasAudio {
                     Section {

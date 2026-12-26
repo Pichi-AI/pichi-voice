@@ -533,14 +533,21 @@ nonisolated enum MeetingTranscriptExporter {
     }
 
     static func timestampText(_ seconds: TimeInterval) -> String {
-        guard seconds.isFinite, seconds >= 0, let total = Int(exactly: seconds.rounded(.down)) else { return "00:00" }
+        self.durationText(seconds, padMinutes: true)
+    }
+
+    /// Transcript timestamps and mobile timers start at 00:00, compact controls at 0:00.
+    /// Both show the same whole seconds, even before the player knows the duration.
+    static func durationText(_ duration: TimeInterval, padMinutes: Bool = false) -> String {
+        let total = max(0, Int(exactly: duration.rounded(.down)) ?? 0)
         let hours = total / 3600
         let minutes = (total % 3600) / 60
-        let secs = total % 60
+        func pair(_ value: Int) -> String { value < 10 ? "0\(value)" : String(value) }
+        let seconds = pair(total % 60)
         if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, secs)
+            return "\(hours):\(pair(minutes)):\(seconds)"
         }
-        return String(format: "%02d:%02d", minutes, secs)
+        return "\(padMinutes ? pair(minutes) : String(minutes)):\(seconds)"
     }
 }
 

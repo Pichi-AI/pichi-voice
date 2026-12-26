@@ -66,6 +66,7 @@ final class PichiModelRecommendationTests: XCTestCase {
             PichiInterfaceLanguageOverride.run(language) {
                 XCTAssertEqual(SpeechProviderFilter.nvidia.displayName, "FluidVoice / NVIDIA")
                 XCTAssertEqual(SpeechProviderFilter.saluteDevices.displayName, "SaluteDevices")
+                XCTAssertEqual(SpeechProviderFilter.bodhan.displayName, "Bodhan AI")
             }
         }
     }

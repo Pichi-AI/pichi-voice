@@ -2220,7 +2220,11 @@ final class MobileNavigationUITests: XCTestCase {
             guard language == "en", appearance == "light" else { continue }
             // Saving the name unchanged would store the default title as a fixed one.
             app.buttons["transcript.more"].tap()
-            app.buttons["Rename"].tap()
+            let rename = app.buttons["Rename"]
+            let available = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in rename.exists && rename.isHittable && rename.isEnabled }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [available], timeout: 5), .completed)
+            rename.tap()
+            XCTAssertTrue(rename.waitForNonExistence(timeout: 5), "The context menu must close before editing")
             let save = app.navigationBars.buttons["Save"]
             XCTAssertTrue(save.waitForExistence(timeout: 5))
             XCTAssertFalse(save.isEnabled, "Save waits for a changed name")

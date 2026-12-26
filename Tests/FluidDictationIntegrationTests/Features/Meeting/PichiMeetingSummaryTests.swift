@@ -564,6 +564,46 @@ final class PichiMeetingSummaryTests: XCTestCase {
         XCTAssertEqual(PichiMeetingSummaryDocument.readableName("Иван", language: .russian), "Иван")
     }
 
+    func testLegacyQuoteOfLiteralTextMatchesOnlyItsOwnReadableSource() throws {
+        var source = self.session()
+        source.transcriptSegments[0].isUserTextEdited = true
+        source.transcriptSegments[0].text = "Токен <unk> обозначает слово"
+        let evidence = PichiMeetingSummaryEvidence(segmentID: self.id, quote: "<unk>")
+        let document = PichiMeetingSummaryDocument(summary: [.init(text: "Токен", evidence: [evidence])], decisions: [], actions: [], openQuestions: [])
+        let artifact = PichiMeetingSummaryArtifact(version: 6, transcriptHash: PichiMeetingSummaryInput.fingerprint(source),
+                                                   configurationIdentity: "fixture", generatedAt: Date(), document: document)
+        let stored = try JSONDecoder().decode(PichiMeetingSummaryArtifact.self, from: JSONEncoder().encode(artifact))
+        let actual = try stored.validated(for: source)
+        XCTAssertEqual(actual.document.summary.first?.evidence.first?.quote, "<unk>")
+        let unrelated = PichiMeetingSummaryTurn(id: UUID(), seconds: 0, speaker: "A", text: "<unk>")
+        XCTAssertThrowsError(try stored.document.restoringLiteralQuotes(in: [unrelated]).validated(against: self.turns))
+    }
+
+    func testLegacyCitationKeepsItsOriginalTimeAndSpeakerWhenTheFirstWordDisappears() throws {
+        var written = self.session()
+        written.transcriptSegments[0].text = " <unk>"
+        written.transcriptSegments[0].start = .init(value: 42, timescale: 1)
+        written.transcriptSegments[0].end = .init(value: 43, timescale: 1)
+        var next = written.transcriptSegments[0]
+        next.id = UUID()
+        next.text = "Начинаем."
+        next.start = .init(value: 43, timescale: 1)
+        next.end = .init(value: 44, timescale: 1)
+        written.transcriptSegments.append(next)
+        let reopened = try JSONDecoder().decode(MeetingSession.self, from: JSONEncoder().encode(written))
+        XCTAssertEqual(PichiMeetingSummaryInput.turns(for: reopened).map(\.id), [next.id])
+        let sources = PichiMeetingSummaryInput.citationSources(for: reopened)
+        let turn = try XCTUnwrap(sources.first { $0.id == self.id })
+        XCTAssertEqual(turn.seconds, 42)
+        XCTAssertEqual(turn.speaker, "Иван")
+        let evidence = PichiMeetingSummaryEvidence(segmentID: self.id, quote: next.text)
+        let document = PichiMeetingSummaryDocument(summary: [.init(text: "Начало.", evidence: [evidence])], decisions: [], actions: [], openQuestions: [])
+        let markdown = document.copyMarkdown(language: .russian, sources: sources)
+        XCTAssertTrue(markdown.contains("0\\:42 · Иван"), markdown)
+        XCTAssertFalse(markdown.contains("<unk>"))
+        XCTAssertEqual(PichiMeetingSummaryInput.citationSources(for: written), PichiMeetingSummaryInput.turns(for: written))
+    }
+
     func testProvisionalAndEchoTurnsAreExcluded() {
         var session = self.session()
         XCTAssertEqual(PichiMeetingSummaryInput.turns(for: session).count, 1)

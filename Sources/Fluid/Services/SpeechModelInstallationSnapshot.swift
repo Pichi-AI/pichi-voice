@@ -21,6 +21,7 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
             case realtime(folder: String, requiredModels: [String])
             case cohere(ExternalCoreMLASRModelSpec, storedPath: String?)
             case cohereV2(CohereV2SpeechModelCatalog.Descriptor, fastMode: Bool = false)
+            case indic
             case nemotron(folder: String)
             case whisper(file: String, expectedBytes: Int64)
             case unavailable
@@ -255,6 +256,8 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
                     #else
                     kind = .unavailable
                     #endif
+                case .indic:
+                    kind = .indic
                 case .nemotronOffline:
                     kind = .nemotron(folder: "nemotron-3.5-asr-offline-6bit-CoreML")
                 case .nemotronStreaming, .nemotronStreaming320:
@@ -332,6 +335,12 @@ final class SpeechModelInstallationSnapshot: ObservableObject {
                     cohereCoreMLInstalled.insert(probe.modelID)
                 }
                 exists = (fastMode && fastModeInstalled.contains(probe.modelID)) || cohereCoreMLInstalled.contains(probe.modelID)
+            case .indic:
+                #if os(macOS)
+                exists = IndicArchive.shared.isInstalled(in: models)
+                #else
+                exists = false
+                #endif
             case let .nemotron(folder):
                 #if arch(arm64) && os(macOS)
                 exists = caches.map { NemotronProvider.artifactsAreComplete(at: $0.appendingPathComponent(folder, isDirectory: true)) } ?? false

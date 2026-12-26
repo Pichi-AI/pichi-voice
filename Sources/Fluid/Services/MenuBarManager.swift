@@ -27,6 +27,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
 
     private struct MeetingMenuPresentation {
         var activity: MeetingMenuActivity = .inactive
+        var isPaused = false
         var sourceName: String?
         var startedAt: Date?
         var attentionStatus: String?
@@ -309,7 +310,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
             meetingCoordinator.$state,
             meetingCoordinator.$activeSession,
             meetingCoordinator.$latestCompletedSession,
-            meetingCoordinator.$waitingProcessing
+            meetingCoordinator.$waitingProcessing.combineLatest(meetingCoordinator.$isPauseRequested)
         )
         .map { state, activeSession, latestCompletedSession, _ in
             (profile: PrivateProfileStorage.current, state: state,
@@ -337,7 +338,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         latestCompletedSession: MeetingSession?
     ) {
         guard PrivateProfileStorage.acceptsNewWork else { self.concealPrivatePresentation(); return }
-        let previousActivity = self.meetingMenuPresentation.activity
+        let previous = self.meetingMenuPresentation
         let concealsActiveSource = activeSession?.isLocalContentConcealed == true
         let activeSourceName = concealsActiveSource ? nil : activeSession?.capturedApplication?.displayName
         let activeSourceOrRoom = concealsActiveSource ? nil : activeSession?.captureSourceName
@@ -363,6 +364,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         case .recording, .recordingDegraded:
             self.meetingMenuPresentation = MeetingMenuPresentation(
                 activity: .recording,
+                isPaused: self.meetingCoordinator?.isPaused == true,
                 sourceName: activeSourceOrRoom,
                 startedAt: activeSession?.startedAt
             )
@@ -409,7 +411,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
             )
         }
 
-        if self.meetingMenuPresentation.activity != previousActivity {
+        if self.meetingMenuPresentation.activity != previous.activity || self.meetingMenuPresentation.isPaused != previous.isPaused {
             self.announceMeetingActivity(self.meetingMenuPresentation)
         }
 
@@ -438,7 +440,10 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         case .processing: activity = .processing
         default: activity = .inactive
         }
-        self.meetingMenuPresentation = MeetingMenuPresentation(activity: activity)
+        self.meetingMenuPresentation = MeetingMenuPresentation(
+            activity: activity,
+            isPaused: activity == .recording && self.meetingCoordinator?.isPaused == true
+        )
         if activity != .recording && activity != .stopping { self.meetingStopRequested = false }
         self.cancelPendingProcessingCompletionOperations()
         self.isProcessingActive = false
@@ -460,7 +465,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         switch presentation.activity {
         case .inactive: nil
         case .preparing: "Starting meeting recording…"
-        case .recording: "Meeting recording started"
+        case .recording: presentation.isPaused ? "Meeting recording paused" : "Meeting recording started"
         case .stopping: "Stopping Meeting Recording…"
         case .processing: "Transcribing meeting…"
         case .interrupted: presentation.attentionStatus ?? "Meeting recording was interrupted"
@@ -1022,7 +1027,8 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         let presentation = self.meetingMenuPresentation
         guard let statusItem = statusItem,
               statusItem.button?.image == nil || presentation.activity != self.drawnMeetingMenuPresentation?.activity
-              || presentation.attentionStatus != self.drawnMeetingMenuPresentation?.attentionStatus else { return }
+              || presentation.attentionStatus != self.drawnMeetingMenuPresentation?.attentionStatus
+              || presentation.isPaused != self.drawnMeetingMenuPresentation?.isPaused else { return }
 
         // Dictation leaves the icon as it is; only a meeting changes it. Assigning a fresh
         // NSImage on each recording change forced a status item redraw plus a
@@ -1035,7 +1041,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
                 statusItem.button?.setAccessibilityLabel(
                     self.meetingMenuPresentation.activity == .stopping
                         ? AppBrand.text("FluidVoice, stopping meeting recording")
-                        : AppBrand.text("FluidVoice, meeting recording")
+                        : AppBrand.text(presentation.isPaused ? "FluidVoice, meeting recording paused" : "FluidVoice, meeting recording")
                 )
             case .preparing, .processing:
                 statusItem.button?.image = self.menuBarActivityImage(baseImage: image, activity: .processing)
@@ -1246,7 +1252,7 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         case .preparing:
             "Starting Meeting Recording…"
         case .recording:
-            "Meeting Recording in Progress"
+            self.meetingMenuPresentation.isPaused ? "Meeting recording paused" : "Meeting Recording in Progress"
         case .stopping:
             "Stopping Meeting Recording…"
         case .processing:
@@ -1306,8 +1312,9 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
             self.openMeetingTranscriptionMenuItem?.title = AppBrand.text("Open FluidMeet")
         case .recording:
             let source = self.meetingMenuPresentation.sourceName ?? AppLocalization.text("Meeting")
-            let elapsed = self.meetingMenuPresentation.startedAt.map { Self.elapsedText(now.timeIntervalSince($0)) } ?? "0:00"
-            self.meetingStatusMenuItem?.title = AppLocalization.format("Recording %@ · %@", source, elapsed)
+            let elapsed = MeetingTranscriptExporter.durationText(self.meetingMenuPresentation.startedAt.map { now.timeIntervalSince($0) } ?? 0)
+            let title = self.meetingMenuPresentation.isPaused ? "Paused %@ · %@" : "Recording %@ · %@"
+            self.meetingStatusMenuItem?.title = AppLocalization.format(title, source, elapsed)
             self.openMeetingTranscriptionMenuItem?.title = AppBrand.text("Open FluidMeet")
         case .stopping:
             self.meetingStatusMenuItem?.title = AppLocalization.text("Finalizing meeting audio…")
@@ -1331,17 +1338,6 @@ final class MenuBarManager: NSObject, ObservableObject, NSMenuDelegate {
         } else {
             self.meetingStatusMenuItem?.toolTip = nil
         }
-    }
-
-    private static func elapsedText(_ duration: TimeInterval) -> String {
-        let total = max(0, Int(duration.rounded(.down)))
-        let hours = total / 3600
-        let minutes = (total % 3600) / 60
-        let seconds = total % 60
-        if hours > 0 {
-            return String(format: "%d:%02d:%02d", hours, minutes, seconds)
-        }
-        return String(format: "%d:%02d", minutes, seconds)
     }
 
     func menuWillOpen(_ menu: NSMenu) {

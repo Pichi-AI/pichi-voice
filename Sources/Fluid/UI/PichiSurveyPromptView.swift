@@ -75,7 +75,7 @@ struct PichiSurveyPromptView: View {
                     .foregroundStyle(self.theme.palette.primaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
-                Text(self.isNPS ? AppLocalization.text("Your answer helps us decide what to improve.") : AppLocalization.text("A short note helps us find the cause. It’s optional."))
+                Text(self.isNPS ? AppLocalization.text("Your answer helps us decide what to improve.") : AppLocalization.text("A short note helps us find the cause. You can skip this question."))
                     .font(self.theme.typography.body)
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -87,6 +87,8 @@ struct PichiSurveyPromptView: View {
         .padding(28)
         .frame(width: 560)
         .background(self.theme.palette.contentBackground)
+        .environment(\.locale, AppLocalization.locale)
+        .environment(\.layoutDirection, AppLocalization.language.usesRightToLeftLayout ? .rightToLeft : .leftToRight)
         .disabled(self.model.sending)
         .onExitCommand { self.model.close() }
     }
@@ -152,15 +154,29 @@ struct PichiSurveyPromptView: View {
                 .overlay(field.strokeBorder(self.theme.palette.separator, lineWidth: 1))
                 .accessibilityLabel(label)
                 .accessibilityIdentifier("pichi-survey-text")
-            Text(AppLocalization.text("Leave out passwords and private information."))
-                .font(self.theme.typography.caption)
-                .foregroundStyle(self.theme.palette.tertiaryText)
+            HStack(alignment: .firstTextBaseline, spacing: self.theme.metrics.spacing.sm) {
+                let length = self.model.answer.messageLength
+                Text(AppLocalization.text("Leave out passwords and private information."))
+                    .foregroundStyle(self.theme.palette.tertiaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                if length > FeedbackSubmission.messageLimit * 8 / 10 {
+                    Spacer(minLength: 0)
+                    Text(verbatim: "\(length) / \(FeedbackSubmission.messageLimit)")
+                        .monospacedDigit()
+                        .foregroundStyle(self.model.answer.exceedsMessageLimit ? self.theme.palette.primaryText : self.theme.palette.secondaryText)
+                        .fixedSize()
+                        .accessibilityIdentifier("pichi-survey-limit")
+                }
+            }
+            .font(self.theme.typography.caption)
         }
     }
 
     private var actions: some View {
         HStack(alignment: .center, spacing: self.theme.metrics.spacing.lg) {
-            if let error = self.model.error {
+            if self.model.answer.exceedsMessageLimit {
+                FluidWarningLabel("Please shorten your message before sending.")
+            } else if let error = self.model.error {
                 FluidWarningLabel(error)
             } else {
                 Text(self.model.sending ? AppLocalization.text("Sending…") : AppLocalization.text("Sent anonymously, only when you press Send."))

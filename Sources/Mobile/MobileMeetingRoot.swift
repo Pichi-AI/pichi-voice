@@ -167,7 +167,6 @@ struct MobileMeetingRoot: View {
     }
     @StateObject private var playback = MeetingSegmentPlayback()
     @State private var following = MobileTranscriptFollowing()
-    @State private var pendingExport: MobileTranscriptExport?
     @AppStorage(MobileTranscriptNotice.wordHintSeenKey) private var wordHintSeen = false
     // Projection is independent of microphone meters, pending audio, playback progress
     // and other frequent view invalidations. Keep one result for the visible transcript.
@@ -920,6 +919,7 @@ struct MobileMeetingRoot: View {
     }
 
     private func transcript(_ session: MeetingSession) -> some View {
+        let export = MobileTranscriptExportRequest.of(session.id, in: $privatePresentation.exportRequest)
         let speakerIndices = MeetingSpeakerPalette.tintIndices(for: session.speakers)
         let names = Dictionary(uniqueKeysWithValues: session.readableSpeakers.map {
             ($0.id, MeetingTranscriptExporter.speakerDisplayName($0, language: AppLocalization.language))
@@ -1001,12 +1001,10 @@ struct MobileMeetingRoot: View {
                 .scrollDismissesKeyboard(.interactively)
                 .safeAreaInset(edge: .bottom, spacing: 0) { transcriptBottomBar(session, words: words, names: names) }
                 .toolbar { transcriptToolbar(session, words: words) }
-                .sheet(item: MobileTranscriptExportRequest.of(session.id, in: $privatePresentation.exportRequest),
-                       onDismiss: { performPendingExport(session) }) { _ in
+                .sheet(item: export, onDismiss: { performPendingExport(session) }) { request in
                     MobileTranscriptExportSheet(options: .init(session), choose: {
-                        pendingExport = $0
-                        privatePresentation.exportRequest = nil
-                    }, close: { privatePresentation.exportRequest = nil })
+                        export.wrappedValue = .init(id: request.id, choice: $0)
+                    }, close: { export.wrappedValue = nil })
                 }
                 .background {
                     // While something else is typed or open, the keyboard belongs to that.
@@ -1155,12 +1153,11 @@ struct MobileMeetingRoot: View {
     /// What only the open page needs ends with it, also when another app starts the next recording.
     private func leavePage() {
         playback.stop(); participantEdit = nil
-        privatePresentation.exportRequest = nil; pendingExport = nil
+        privatePresentation.exportRequest = nil
     }
 
     private func performPendingExport(_ session: MeetingSession) {
-        guard let export = pendingExport else { return }
-        pendingExport = nil
+        guard let export = MobileTranscriptExportRequest.takeChoice(for: session.id, in: $privatePresentation.exportRequest) else { return }
         switch export {
         case .text: exportTranscript(session, json: false)
         case .json: exportTranscript(session, json: true)

@@ -165,10 +165,6 @@ final class DictionaryAudioLearningService {
         }
         self.preserveDictionaryEntry(dictionaryEntryID)
         self.scheduleExpiry()
-        if PrivateProfileStorage.isReadable(self.profile), !self.retired {
-            ASRService.invalidateDictionaryCache()
-            DictionaryEntriesChangeNotice.post()
-        }
     }
 
     /// Explicit edits may approve a safe spelling even if their optional audio cannot be prepared.
@@ -228,8 +224,6 @@ final class DictionaryAudioLearningService {
                 return nil
             }
             self.editedEntries[entry.id] = entry
-            ASRService.invalidateDictionaryCache()
-            DictionaryEntriesChangeNotice.post()
         }
         if created || self.createdEntries[entry.id]?.entry == target.previous {
             self.createdEntries[entry.id] = (entry, ownershipDate)
@@ -297,8 +291,6 @@ final class DictionaryAudioLearningService {
                 self.settings.customDictionaryEntries = entries
             }
         }
-        ASRService.invalidateDictionaryCache()
-        DictionaryEntriesChangeNotice.post()
         return true
     }
 
@@ -375,9 +367,6 @@ final class DictionaryAudioLearningService {
                 if SettingsStore.shared.customDictionaryEntries.contains(entry) { return .unchanged }
                 SettingsStore.shared.customDictionaryEntries.append(entry)
                 return .created
-            }, didPublishTarget: {
-                ASRService.invalidateDictionaryCache()
-                DictionaryEntriesChangeNotice.post()
             }, didPersist: didSave, didFail: didFail, prepare: {
                 await beforePreparation?()
                 return eligible() ? evidence : nil

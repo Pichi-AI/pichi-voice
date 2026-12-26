@@ -69,8 +69,10 @@ struct GigaAMWindowReuse {
         if let entry = self.entries.removeValue(forKey: start) { self.retainedBytes -= entry.bytes }
     }
 
-    static func digest(_ samples: [Float]) -> SHA256.Digest {
-        samples.withUnsafeBytes { SHA256.hash(data: Data($0)) }
+    static func digest(_ samples: ArraySlice<Float>) -> SHA256.Digest {
+        var hash = SHA256()
+        samples.withUnsafeBytes { hash.update(bufferPointer: $0) }
+        return hash.finalize()
     }
 
     func output(coreStart: Int, sampleRange: Range<Int>, digest: SHA256.Digest,

@@ -178,7 +178,7 @@ struct FileTranscriptionView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(self.pageAnimation, value: isShowingHome)
-        .background(self.theme.palette.contentBackground)
+        .fluidCanvas()
         .clipped()
         .overlay(alignment: .topTrailing) {
             if self.privateProjection.showingCopyConfirmation {
@@ -679,7 +679,6 @@ struct FileTranscriptionView: View {
                 HistoryInlineAudioView(playback: self.privateProjection.playback) { self.privateProjection.audioEntryID = nil }
             }
         }
-        .background(self.theme.palette.contentBackground)
     }
 
     private func textIdentity(of entry: FileTranscriptionEntry, segmentID: String?) -> String { "\(entry.id):\(segmentID ?? "")" }

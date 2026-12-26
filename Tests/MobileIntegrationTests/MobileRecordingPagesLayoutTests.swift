@@ -93,10 +93,28 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         let first = MeetingSessionID(), second = MeetingSessionID()
         var open: MobileTranscriptExportRequest? = .init(id: first)
         let request = Binding(get: { open }, set: { open = $0 })
-        XCTAssertEqual(MobileTranscriptExportRequest.of(first, in: request).wrappedValue?.id, first)
-        XCTAssertNil(MobileTranscriptExportRequest.of(second, in: request).wrappedValue)
-        MobileTranscriptExportRequest.of(first, in: request).wrappedValue = nil
+        let firstSheet = MobileTranscriptExportRequest.of(first, in: request)
+        let secondSheet = MobileTranscriptExportRequest.of(second, in: request)
+        XCTAssertEqual(firstSheet.wrappedValue?.id, first)
+        XCTAssertNil(secondSheet.wrappedValue)
+        secondSheet.wrappedValue = nil
+        XCTAssertEqual(open?.id, first, "Another page cannot close this sheet")
+        firstSheet.wrappedValue = nil
         XCTAssertNil(open, "Closing the choices ends the request")
+
+        open = .init(id: second)
+        firstSheet.wrappedValue = .init(id: first, choice: .audio)
+        XCTAssertEqual(secondSheet.wrappedValue?.id, second, "A late tap cannot replace the next recording's request")
+        secondSheet.wrappedValue = .init(id: first, choice: .text)
+        XCTAssertEqual(secondSheet.wrappedValue?.id, second, "The sheet can only choose for its own recording")
+        XCTAssertNil(MobileTranscriptExportRequest.takeChoice(for: second, in: request))
+        secondSheet.wrappedValue = .init(id: second, choice: .protectedText)
+        XCTAssertNil(secondSheet.wrappedValue, "Choosing dismisses the sheet")
+        secondSheet.wrappedValue = nil
+        XCTAssertNil(MobileTranscriptExportRequest.takeChoice(for: first, in: request))
+        XCTAssertEqual(MobileTranscriptExportRequest.takeChoice(for: second, in: request), .protectedText)
+        XCTAssertNil(MobileTranscriptExportRequest.takeChoice(for: second, in: request), "Dismissal must only export once")
+        XCTAssertNil(open)
     }
 
     /// One capture source is not named on every turn; two sources still say which one spoke.
@@ -214,9 +232,11 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
 
     private func renderSaved(_ variant: Variant, speech: InventedSpeech, shots: URL?) async throws {
         print("LAYOUT_STEP \(variant.name) saved start")
-        let fixture = try Fixture(speech: speech, storage: nil)
+        let fixture = try Fixture(speech: speech, storage: .retainedFiles)
         addTeardownBlock { await fixture.cleanup() }
-        _ = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
+        let started = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
+        XCTAssertEqual(started.effectiveSpeakerProcessingMode, .streaming)
+        XCTAssertFalse(started.events.contains { $0.kind == .liveTranscriptionDeferred })
         let host = try RootWindow(fixture: fixture, variant: variant)
         defer { host.close() }
         try await self.pause()
@@ -367,11 +387,11 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         let configuration: MeetingCaptureConfiguration
         let settings: SettingsStore
 
-        init(speech: InventedSpeech, storage: MeetingAudioStorageMode?) throws {
+        init(speech: InventedSpeech, storage: MeetingAudioStorageMode) throws {
             self.root = FileManager.default.temporaryDirectory.appendingPathComponent(self.suite)
             self.defaults = try XCTUnwrap(UserDefaults(suiteName: self.suite))
             self.settings = SettingsStore(defaults: self.defaults)
-            self.settings.selectedSpeechModel = .parakeetTDTv2
+            self.settings.selectedSpeechModel = storage == .memoryOnly ? .parakeetTDTv2 : .parakeetTDT
             self.settings.meetingTranscriptionBackendID = .productionDefault
             let track = MeetingAudioTrack(
                 id: speech.trackID,
@@ -396,7 +416,8 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
                 capture: self.capture,
                 processing: self.processing,
                 audioArbiter: InventedArbiter(),
-                settings: self.settings
+                settings: self.settings,
+                registeredModelsExistOnDisk: { _ in true }
             )
             var configuration = MeetingCaptureConfiguration(
                 mode: .inRoom,
@@ -405,7 +426,14 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
             )
             configuration.languageCode = speech.russian ? "ru" : "en"
             configuration.audioStorageMode = storage
-            configuration.transcriptionBackendID = MeetingBackendID.productionDefault.rawValue
+            if storage == .memoryOnly {
+                configuration.transcriptionBackendID = MeetingBackendID.productionDefault.rawValue
+            } else {
+                // InventedProcessing owns both routes. The independent caption worker would
+                // otherwise download a real recognizer for the saved-page fixture.
+                configuration.speakerProcessingMode = .streaming
+                configuration.speakerLabelsEnabled = false
+            }
             self.configuration = configuration
         }
 
