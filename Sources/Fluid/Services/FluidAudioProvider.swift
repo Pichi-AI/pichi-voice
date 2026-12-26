@@ -1265,7 +1265,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         let result = try await Self.readable(session.finish(finalAudioSamples: samples))
         try self.requireCurrentRecording(generation)
         var matches = await session.pronunciationMatches
-        let originalText = await session.unboostedText.map(UnknownLetters.read)
+        let originalText = await session.unboostedText.map { UnknownLetters.read($0) }
         try self.requireCurrentRecording(generation)
         let eligibleIDs = Set(Self.matchingProfiles(
             profiles,

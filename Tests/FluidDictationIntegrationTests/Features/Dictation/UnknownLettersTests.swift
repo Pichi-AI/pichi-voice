@@ -131,6 +131,11 @@ final class UnknownLettersTests: XCTestCase {
         XCTAssertEqual(try stored.validated(for: session).document.summary.first?.evidence.first?.quote, "ещё")
     }
 
+    func testASavedWordGetsACapitalLetterOnlyWhereTheTextShowsASentence() throws {
+        let session = try self.reopened(self.session(["Вот", "<unk>лка", "<unk>лка стоит."]))
+        XCTAssertEqual(session.transcriptSegments.map(\.text), ["Вот", "ёлка", "Ёлка стоит."])
+    }
+
     func testATaskKeepsTheNameThatWasCopiedFromTheSavedText() throws {
         let written = self.session(["Арт<unk>м", "сделает", "отч<unk>т."]), session = try self.reopened(written)
         let evidence = PichiMeetingSummaryEvidence(segmentID: written.transcriptSegments[0].id, quote: "Арт<unk>м сделает отч<unk>т.")

@@ -72,9 +72,9 @@ nonisolated struct PichiMeetingSummaryItem: Codable, Equatable, Sendable {
     var hasActionMetadata: Bool { self.title != nil || self.status != nil || self.urgency != nil }
 
     var readable: Self {
-        Self(text: UnknownLetters.read(self.text), evidence: self.evidence, owner: self.owner.map(UnknownLetters.read),
-             deadline: self.deadline.map(UnknownLetters.read), superseded: self.superseded, resolved: self.resolved,
-             title: self.title.map(UnknownLetters.read), status: self.status, urgency: self.urgency)
+        Self(text: UnknownLetters.read(self.text), evidence: self.evidence, owner: self.owner.map { UnknownLetters.read($0) },
+             deadline: self.deadline.map { UnknownLetters.read($0) }, superseded: self.superseded, resolved: self.resolved,
+             title: self.title.map { UnknownLetters.read($0) }, status: self.status, urgency: self.urgency)
     }
 }
 

@@ -1290,7 +1290,7 @@ nonisolated struct MeetingTranscriptSegment: Codable, Identifiable, Equatable {
     /// Corrects words of the row and keeps the recognized wording for as long as it differs.
     mutating func correctWords(_ text: String) {
         guard text != self.text else { return }
-        let heard = self.heardText ?? self.$text.saved, isHeard = UnknownLetters.read(heard) == text && !heard.isEmpty
+        let heard = self.heardText ?? self.$text.saved, isHeard = ReadableText.read(heard) == text && !heard.isEmpty
         self.$text = isHeard ? ReadableText(saved: heard) : ReadableText(wrappedValue: text)
         self.heardText = isHeard ? nil : heard
     }

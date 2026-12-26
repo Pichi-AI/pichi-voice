@@ -6,23 +6,24 @@ import Foundation
 nonisolated enum UnknownLetters {
     static let mark = "<unk>"
 
-    static func read(_ text: String) -> String {
+    /// - Parameter isPart: the text stands inside a sentence that the caller does not know.
+    static func read(_ text: String, isPart: Bool = false) -> String {
         // Every word of a saved meeting comes through here, so the usual one is told apart by a single byte.
         guard text.utf8.contains(UInt8(ascii: "<")), text.contains(self.mark) else { return text }
         var pieces: [String] = []
         for part in text.components(separatedBy: self.mark) { pieces += pieces.isEmpty ? [part] : [self.mark, part] }
-        return self.read(pieces).joined()
+        return self.read(pieces, isPart: isPart).joined()
     }
 
     /// The same text in the pieces the model wrote it in, as many as came. What a piece loses leaves it shorter or empty.
-    static func read(_ pieces: [String]) -> [String] {
+    static func read(_ pieces: [String], isPart: Bool = false) -> [String] {
         guard pieces.contains(self.mark) else { return pieces }
         var pieces = pieces, before = "", isQuoted = false
         for index in pieces.indices {
             if pieces[index] == self.mark {
                 // The rest of the sentence is enough.
                 let after = pieces[(index + 1)...].prefix(200).joined()
-                pieces[index] = self.letter(between: before, and: after, isQuoted: isQuoted) ?? ""
+                pieces[index] = self.letter(between: before, and: after, isQuoted: isQuoted, isPart: isPart) ?? ""
                 if pieces[index].isEmpty {
                     isQuoted = after.first?.isLetter == true && before.last?.isLetter != true
                     self.close(gapAt: index, in: &pieces, before: &before)
@@ -35,14 +36,14 @@ nonisolated enum UnknownLetters {
 
     // MARK: - The letter
 
-    private static func letter(between before: String, and after: String, isQuoted: Bool) -> String? {
+    private static func letter(between before: String, and after: String, isQuoted: Bool, isPart: Bool) -> String? {
         // "10–15" must not become another number.
         if before.last?.isNumber == true, after.first?.isNumber == true { return "-" }
         let left = String(before.reversed().prefix(while: \.isLetter).reversed()), right = String(after.prefix(while: \.isLetter))
         if let sign = self.sign(between: left, and: right) { return sign }
         guard (left + right).unicodeScalars.allSatisfy({ (0x0400...0x04FF).contains($0.value) }) else { return nil }
         if self.isOfAnotherLanguage(before, after) { return nil }
-        guard let last = left.last else { return self.begins(right, after: after) ? (self.beginsSentence(before) ? "Ё" : "ё") : nil }
+        guard let last = left.last else { return self.begins(right, after: after) ? (self.beginsSentence(before, isPart: isPart) ? "Ё" : "ё") : nil }
         guard let first = right.first else {
             let word = left.lowercased()
             // "Не" and "пить" are words too, so after an opening quotation mark this is the closing one.
@@ -91,8 +92,8 @@ nonisolated enum UnknownLetters {
     private static let wordsAfterTheirFirstLetter: Set<String> = ["ж", "жа", "жу", "жом", "же", "жи", "жей", "жась", "жусь", "жится", "жатся", "кать", "кает", "кнуть", "кнет", "кнул", "кнула", "кнуло"]
     private static let beginningsAfterTheFirstLetter = ["жик", "лк", "лоч", "мк", "рз", "рш", "рни"]
 
-    private static func beginsSentence(_ before: String) -> Bool {
-        before.last { !$0.isWhitespace }.map { ".!?…".contains($0) } ?? true
+    private static func beginsSentence(_ before: String, isPart: Bool) -> Bool {
+        before.last { !$0.isWhitespace }.map { ".!?…".contains($0) } ?? !isPart
     }
 
     // MARK: - Nothing
@@ -121,7 +122,8 @@ nonisolated struct ReadableText: Codable, Equatable, Hashable, Sendable {
     init(wrappedValue: String) { self.text = wrappedValue }
 
     init(saved: String) {
-        self.text = UnknownLetters.read(saved)
+        // Meetings are often saved word by word, and such a word rarely begins the sentence.
+        self.text = UnknownLetters.read(saved, isPart: !saved.contains(where: \.isWhitespace))
         self.original = self.text == saved ? nil : saved
     }
 
@@ -137,6 +139,8 @@ nonisolated struct ReadableText: Codable, Equatable, Hashable, Sendable {
     }
 
     var saved: String { self.original ?? self.text }
+
+    static func read(_ saved: String) -> String { Self(saved: saved).text }
 
     /// What reads the same is the same text.
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.text == rhs.text }
