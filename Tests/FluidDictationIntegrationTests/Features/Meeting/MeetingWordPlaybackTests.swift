@@ -100,6 +100,22 @@ final class MeetingWordPlaybackTests: XCTestCase {
         XCTAssertEqual(MeetingSegmentPlaybackPlan.elapsed(at: 3, in: []), 0)
     }
 
+    func testPlaybackPositionAtBoundariesAndThroughGapsOnALongTimeline() {
+        typealias Plan = MeetingSegmentPlaybackPlan
+        XCTAssertNil(Plan.position(at: 1, in: []))
+        var pieces = (0..<3_600).map { Plan.Stretch(position: Double(2 * $0), elapsed: Double($0), duration: 1) }
+        XCTAssertEqual(Plan.position(at: -1, in: pieces), 0)
+        for index in 0..<pieces.count {
+            let time = Double(index)
+            XCTAssertEqual(Plan.position(at: time, in: pieces), 2 * time)
+            XCTAssertEqual(Plan.position(at: time + 0.75, in: pieces), 2 * time + 0.75)
+        }
+        XCTAssertEqual(Plan.position(at: 3_601, in: pieces), 7_199)
+        // A piece shorter than a frame can round down to zero in the composition.
+        pieces.insert(.init(position: 19, elapsed: 10, duration: 0), at: 10)
+        XCTAssertEqual(Plan.position(at: 10, in: pieces), 20)
+    }
+
     private func word(_ text: String, _ start: Double, _ end: Double) -> MeetingTranscriptSegment {
         .init(id: UUID(), start: .init(value: Int64((start * 1000).rounded()), timescale: 1000), end: .init(value: Int64((end * 1000).rounded()), timescale: 1000),
               sourceTrackID: UUID(), speakerID: nil, text: text, revision: 0, status: .final, overlap: .none, completeness: .complete)

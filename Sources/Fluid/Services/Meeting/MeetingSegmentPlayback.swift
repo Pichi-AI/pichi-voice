@@ -687,7 +687,14 @@ nonisolated enum MeetingSegmentPlaybackPlan {
     }
 
     static func position(at elapsed: Double, in stretches: [Stretch]) -> Double? {
-        guard let stretch = stretches.last(where: { $0.elapsed <= elapsed }) ?? stretches.first else { return nil }
+        guard !stretches.isEmpty else { return nil }
+        // The composition cursor only moves forwards. At a shared boundary the later piece wins.
+        var lower = 0, upper = stretches.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if stretches[middle].elapsed <= elapsed { lower = middle + 1 } else { upper = middle }
+        }
+        let stretch = stretches[max(0, lower - 1)]
         return stretch.position + min(max(0, elapsed - stretch.elapsed), stretch.duration)
     }
 
@@ -765,20 +772,28 @@ nonisolated enum MeetingSegmentPlaybackPlan {
         else { throw MeetingSegmentPlaybackError.unavailable }
         if let manifest {
             var spans = manifest.allSpans
+            let trackChunks = session.audioTracks.filter { $0.id == segment.sourceTrackID }.flatMap(\.chunks)
             if session.timebase.recordingTimePolicy == .hostMonotonicV1 {
                 let tolerance = MeetingAnalysisManifestSchema.mappingToleranceSeconds
                 guard abs(manifest.presentationOriginSeconds
                     - MeetingAnalysisManifest.presentationOrigin(of: session)) <= tolerance else {
                     throw MeetingSegmentPlaybackError.unavailable
                 }
-                let chunks = Dictionary(session.audioTracks.filter { $0.id == segment.sourceTrackID }.flatMap(\.chunks).map { ($0.id, $0) },
-                                        uniquingKeysWith: { first, _ in first })
+                let chunks = Dictionary(trackChunks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                var checked: [MeetingAudioChunkID: MeetingHostClockMapping.PlaybackChunk] = [:]
                 spans = try spans.filter { span in
+                    try Task.checkCancellation()
                     guard span.trackID == segment.sourceTrackID else { return false }
                     do {
-                        guard let chunk = chunks[span.chunkID] else { throw MeetingSegmentPlaybackError.unavailable }
-                        try MeetingHostClockMapping.validatePlaybackSpan(span, chunk: chunk,
-                            origin: manifest.presentationOriginSeconds)
+                        let source: MeetingHostClockMapping.PlaybackChunk
+                        if let existing = checked[span.chunkID] {
+                            source = existing
+                        } else {
+                            guard let chunk = chunks[span.chunkID] else { throw MeetingSegmentPlaybackError.unavailable }
+                            source = .init(trackID: span.trackID, chunk: chunk)
+                            checked[span.chunkID] = source
+                        }
+                        try source.validate(span, origin: manifest.presentationOriginSeconds)
                         return true
                     } catch {
                         guard skippingUnreadable else { throw error }
@@ -787,7 +802,7 @@ nonisolated enum MeetingSegmentPlaybackPlan {
                 }
             }
             // The saved result names the captured files. A chunk kept compact since then is read from its compact file.
-            let compactPaths = Dictionary(session.audioTracks.flatMap(\.chunks).compactMap { chunk in
+            let compactPaths = Dictionary(trackChunks.compactMap { chunk in
                 chunk.compactAudio.map { (chunk.id, $0.relativeFilePath) }
             }, uniquingKeysWith: { first, _ in first })
             return try self.slices(segment: segment, spans: spans, directory: directory,
@@ -805,7 +820,7 @@ nonisolated enum MeetingSegmentPlaybackPlan {
                 do {
                     slices += try self.slices(segment: segment, chunk: chunk, origin: origin, directory: directory)
                 } catch {
-                    guard skippingUnreadable else { throw error }
+                    guard skippingUnreadable, !(error is CancellationError) else { throw error }
                 }
             }
             guard !slices.isEmpty else { throw MeetingSegmentPlaybackError.unavailable }
@@ -830,14 +845,15 @@ nonisolated enum MeetingSegmentPlaybackPlan {
     }
 
     private static func slices(segment: MeetingTranscriptSegment, chunk: MeetingAudioChunk, origin: Double, directory: URL) throws -> [Slice] {
-        let mapping = try MeetingHostClockMapping.validated(chunk: chunk)
+        let clock = try MeetingHostClockMapping(chunk: chunk)
         guard let sound = MeetingAudioExporter.sound(of: chunk, hostClock: true) else { throw MeetingSegmentPlaybackError.unavailable }
         let (source, first) = try self.source(of: sound, in: directory)
-        return try mapping.spans.compactMap { clockSpan in
+        return try clock.mapping.spans.compactMap { clockSpan in
+            try Task.checkCancellation()
             let start = max(segment.start.seconds, clockSpan.hostStart.seconds - origin)
             let end = min(segment.end.seconds, clockSpan.hostEnd.seconds - origin)
             guard end > start else { return nil }
-            guard let mapped = try MeetingHostClockMapping.piece(in: .init(start: start, end: end), chunk: chunk, origin: origin)
+            guard let mapped = clock.piece(in: .init(start: start, end: end), origin: origin)
             else { throw MeetingSegmentPlaybackError.unavailable }
             return Slice(source: source, start: first + mapped.source.start, end: first + mapped.source.end, position: start, duration: end - start)
         }
@@ -846,7 +862,11 @@ nonisolated enum MeetingSegmentPlaybackPlan {
     static func slices(segment: MeetingTranscriptSegment, spans: [MeetingAnalysisSpan], directory: URL,
                        compactPaths: [MeetingAudioChunkID: String] = [:], skippingUnreadable: Bool = false) throws -> [Slice] {
         var slices: [Slice] = []
+        // Adjacent pieces usually refer to the same file and frame range. Resolving a recording
+        // opens its container, so reuse just that exact location for this plan.
+        var previous: (sound: MeetingStoredSound, location: (Source, first: Double))?
         for span in spans.filter({ $0.trackID == segment.sourceTrackID }).sorted(by: { $0.presentationInterval.start < $1.presentationInterval.start }) {
+            try Task.checkCancellation()
             let start = max(segment.start.seconds, span.presentationInterval.start)
             let end = min(segment.end.seconds, span.presentationInterval.end)
             guard end > start else { continue }
@@ -859,7 +879,14 @@ nonisolated enum MeetingSegmentPlaybackPlan {
                     throw MeetingSegmentPlaybackError.unavailable
                 }
                 let sound = compactPaths[span.chunkID].map { MeetingStoredSound(path: $0, byteCount: 0, sha256: "") } ?? span.storedFile
-                let (source, first) = try self.source(of: sound, in: directory)
+                let location: (Source, first: Double)
+                if let previous, previous.sound == sound {
+                    location = previous.location
+                } else {
+                    location = try self.source(of: sound, in: directory)
+                    previous = (sound, location)
+                }
+                let (source, first) = location
                 slices.append(Slice(source: source, start: first + sourceStart, end: first + sourceEnd, position: start, duration: end - start))
             } catch {
                 guard skippingUnreadable else { throw error }
