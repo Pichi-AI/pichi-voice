@@ -66431,13 +66431,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "New guest transcripts are encrypted on disk. They remain visible on this device, even after someone signs in to a different account. Audio is processed in memory and is not saved."
+            "value": "When protection is on, new guest transcripts are encrypted on disk and audio is not saved. Guest transcripts remain visible on this device, even after someone signs in to a different account."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Новые гостевые расшифровки хранятся на диске в зашифрованном виде. Они остаются доступны на этом устройстве даже после входа в другой аккаунт. Звук обрабатывается в памяти и не сохраняется."
+            "value": "При включённой защите новые гостевые расшифровки хранятся на диске в зашифрованном виде, а звук не сохраняется. Расшифровки остаются доступны на этом устройстве даже после входа в другой аккаунт."
           }
         }
       }

@@ -60,7 +60,7 @@ final class MeetingCaptureStopRuntimeProbe: @unchecked Sendable {
         lock.withLock { returnedAt = Date() }
         if failure { throw NSError(domain: "SyntheticRuntimeStop", code: 1) }
     }
-    func drainEchoCapture() { fatalError("Echo capture is outside this transport probe") }
+    func drainEchoCapture() { preconditionFailure("Echo capture is outside this transport probe") }
     func healthSnapshot() -> MeetingTrackHealth { .init() }
     var snapshot: (Int, Date?) { lock.withLock { (calls, returnedAt) } }
 }
@@ -107,7 +107,7 @@ actor MeetingIOSCaptureStopProbe {
 
 actor MeetingDesktopCaptureStopProbe {
     struct PrivacyStopProbe: Sendable {
-        func stop(drainingEcho: @Sendable () -> Void = {}) async { fatalError("Mute observation is outside this transport probe") }
+        func stop(drainingEcho: @Sendable () -> Void = {}) async { preconditionFailure("Mute observation is outside this transport probe") }
     }
     struct MicrophoneControlProbe: Sendable {
         func beginFinishing() { fatalError("Microphone control is outside this transport probe") }

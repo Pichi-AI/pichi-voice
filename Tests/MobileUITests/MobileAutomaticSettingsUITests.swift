@@ -41,9 +41,11 @@ final class MobileAutomaticSettingsUITests: XCTestCase {
         expose(encryption, in: app, step: "guest-encryption-visible")
         XCTAssertTrue(encryption.isEnabled)
         XCTAssertEqual(encryption.value as? String, "0")
+        let guestNotice = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "даже после входа в другой аккаунт")).firstMatch
+        expose(guestNotice, in: app, step: "guest-encryption-disabled")
+        XCTAssertTrue(guestNotice.label.hasPrefix("При включённой защите"))
         tap(encryption, app: app, step: "guest-encryption-before-enable")
         waitForValue(encryption, "1")
-        let guestNotice = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "даже после входа в другой аккаунт")).firstMatch
         expose(guestNotice, in: app, step: "guest-history-disclosure")
         XCTAssertTrue(guestNotice.isHittable)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "недоступны для просмотра")).firstMatch.exists)
