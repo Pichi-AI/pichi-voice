@@ -137,6 +137,7 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
         let phrases = Self.phrases(in: fragments, starts: starts, textFollows: textFollows)
         // Canonical normalization runs every rule in compiled order over the turn and a
         // replaced range is no longer the original trigger text. Claim ranges the same way.
+        let interior = DictionaryReplacementRule.protectedInterior(in: joined, rules: rules, checkCancellation: {})
         var claimed: [NSRange] = []
         var matches: [(range: NSRange, entryID: UUID)] = []
         for rule in rules {
@@ -144,7 +145,10 @@ nonisolated enum MeetingPrivacyRuleHitTracker {
             _ = DictionaryReplacementProtection.replacingMatches(in: joined, regex: rule.regex,
                 template: rule.template, canonical: rule.canonical,
                 onReplacement: { range, _, _ in accepted.append(range) },
-                shouldReplace: { range, _, _ in !claimed.contains { NSIntersectionRange($0, range).length > 0 } })
+                shouldReplace: { range, _, _ in
+                    !interior.contains(range.location) && !interior.contains(NSMaxRange(range))
+                        && !claimed.contains { NSIntersectionRange($0, range).length > 0 }
+                })
             claimed += accepted
             matches += accepted.map { ($0, rule.entryID) }
         }

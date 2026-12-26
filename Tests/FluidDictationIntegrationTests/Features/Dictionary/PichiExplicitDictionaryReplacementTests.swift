@@ -50,6 +50,88 @@ final class PichiExplicitDictionaryReplacementTests: XCTestCase {
         XCTAssertEqual(self.apply("обрид деск, обрид деск, Desk", chain), "OD, OD, Desktop")
     }
 
+    func testReadyNamesKeepTheirBoundariesAcrossPassesAndLengthChanges() {
+        let rules: [Entry] = [
+            .init(triggers: ["обрид деск"], replacement: "Orbit Desk"),
+            .init(triggers: [], replacement: "Pure Desk"),
+            .init(triggers: ["сишарп"], replacement: "C#"),
+            .init(triggers: ["сократить"], replacement: "x"),
+            .init(triggers: ["Desk"], replacement: "Desktop"),
+            .init(triggers: ["C"], replacement: "Other")
+        ]
+        let expected = "🙂 x Orbit Desk, Orbit Desk, Pure Desk, Desktop, C#, C#, Other."
+        let original = "🙂 сократить обрид деск, Orbit Desk, Pure Desk, Desk, сишарп, C#, C."
+        XCTAssertEqual(self.apply(original, rules), expected)
+        XCTAssertEqual(self.apply(expected, rules), expected)
+        let chained = rules + [Entry(triggers: ["Orbit Desk"], replacement: "OD")]
+        XCTAssertEqual(self.apply("Orbit Desk, обрид деск, Desk", chained), "OD, OD, Desktop")
+        let exact = Entry(triggers: ["Orbit Desk Pro"], replacement: "Full Product")
+        XCTAssertEqual(self.apply("Orbit Desk Pro, Other Desk", rules + [exact]), "Full Product, Other Desktop")
+    }
+
+    func testFinalCasePassProtectsACompleteNameFromTheOriginalSnapshot() {
+        let settings = SettingsStore.shared
+        let original = settings.customDictionaryEntries
+        defer { settings.customDictionaryEntries = original }
+        let lower = Entry(triggers: ["US"], replacement: "us", caseSensitive: true)
+        settings.customDictionaryEntries = [Entry(triggers: ["orbit american"], replacement: "US Orbit"), lower]
+        let frozen = ASRService.caseSensitiveDictionaryRules()
+        var initial: DictionaryReplacementRule?
+        let corrected = ASRService.applyCustomDictionary("orbit american, US Orbit, US", onInitialReplacement: { initial = $0 })
+        XCTAssertNil(initial)
+        XCTAssertEqual(corrected, "US Orbit, US Orbit, us")
+        XCTAssertEqual(ASRService.applyCustomDictionary("US", onInitialReplacement: { initial = $0 }), "us")
+        XCTAssertNotNil(initial)
+        XCTAssertEqual(ASRService.applyCaseSensitiveDictionary("US Orbit", rules: frozen, initialRule: initial), "US Orbit")
+        XCTAssertEqual(ASRService.applyCaseSensitiveDictionary("Us here", rules: frozen, initialRule: initial), "us here")
+        settings.customDictionaryEntries = [lower]
+        XCTAssertEqual(ASRService.applyCaseSensitiveDictionary("US Orbit, US Orbit, US", rules: frozen), corrected)
+        XCTAssertEqual(ASRService.applyCaseSensitiveDictionary("US Orbit, US"), "us Orbit, us")
+    }
+
+    func testSavedMeetingKeepsCompleteNamesAndOnlyReplacesStandaloneWords() async throws {
+        let entries: [Entry] = [
+            .init(triggers: ["обрид деск"], replacement: "Orbit Desk"),
+            .init(triggers: ["Desk"], replacement: "Desktop")
+        ]
+        let input = MeetingTranscriptSegment(
+            id: UUID(),
+            start: .init(value: 0, timescale: 1),
+            end: .init(value: 1, timescale: 1),
+            sourceTrackID: UUID(),
+            speakerID: UUID(),
+            text: "обрид деск, Orbit Desk, Desk",
+            revision: 1,
+            status: .final,
+            overlap: .none,
+            completeness: .complete
+        )
+        let saved = try await MeetingTranscriptNormalizer.normalize([input], languageCode: "de", dictionaryEntries: entries)
+        XCTAssertEqual(saved.first?.text, "Orbit Desk, Orbit Desk, Desktop")
+        XCTAssertEqual(saved.first?.text, self.apply(input.text, entries))
+        let replay = try await MeetingTranscriptNormalizer.normalize(saved, languageCode: "de", dictionaryEntries: entries)
+        XCTAssertEqual(replay, saved)
+    }
+
+    func testPrivacyHitCannotClaimOnlyTheLastWordOfACanonicalName() {
+        let part = Entry(triggers: ["Desk"], replacement: "Desktop")
+        let entries: [Entry] = [.init(triggers: ["обрид деск"], replacement: "Orbit Desk"), part]
+        let rules = DictionaryReplacementRule.compile(for: entries)
+        func hits(_ text: String) -> [MeetingPrivacyRuleHit] {
+            let range = (text as NSString).range(of: "Desk")
+            let fragment = MeetingPrivacyRuleHitTracker.Fragment(
+                segmentID: UUID(),
+                raw: text,
+                spans: [.init(range: range, replacement: "[ИМЯ]")],
+                protectedUTF16: text.utf16.count - range.length + "[ИМЯ]".utf16.count,
+                protectedFingerprint: 1
+            )
+            return MeetingPrivacyRuleHitTracker.hits(in: [fragment], rules: rules, textFollows: false)
+        }
+        XCTAssertTrue(hits("Orbit Desk").isEmpty)
+        XCTAssertEqual(hits("Other Desk").map(\.entryID), [part.id])
+    }
+
     func testUnicodeEquivalentsKeepTheExactSourceOffsetsAndDistinctLetters() {
         let entry = Entry(triggers: ["Ёжик.cafe\u{301}"], replacement: "$1", caseSensitive: true)
         let decomposed = "Е\u{308}жик.café"

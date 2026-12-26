@@ -7,11 +7,21 @@ nonisolated struct DictionaryReplacementRule {
     let regex: NSRegularExpression
     let template: String
     let canonical: NSRegularExpression?
+    // Shared by all rules in this snapshot, including its formatting-only subset.
+    // An entry with only acoustic examples can supply a finished spelling too.
+    private let protectedOutputs: [NSRegularExpression]
     let changesOnlyFormatting: Bool
     let formattingOutputRegex: NSRegularExpression?
 
     static func compile(for entries: [SettingsStore.CustomDictionaryEntry]) -> [DictionaryReplacementRule] {
         var patterns: [DictionaryReplacementRule] = []
+        let protectedOutputs = Set(entries.map(\.replacement)).compactMap { spelling -> NSRegularExpression? in
+            // Only a compound spelling or a symbol can contain a shorter whole-word match.
+            // Protect the literal output, leaving differently cased explicit triggers available.
+            guard spelling.utf16.count > 1, !spelling.allSatisfy(\.isWhitespace),
+                  spelling.unicodeScalars.contains(where: { !self.isWordCharacter($0) }) else { return nil }
+            return try? NSRegularExpression(pattern: self.pattern(for: spelling))
+        }
 
         for entry in entries {
             var canonical: NSRegularExpression?
@@ -45,6 +55,7 @@ nonisolated struct DictionaryReplacementRule {
                     regex: regex,
                     template: NSRegularExpression.escapedTemplate(for: entry.replacement),
                     canonical: needsProtection ? canonical : nil,
+                    protectedOutputs: protectedOutputs,
                     changesOnlyFormatting: changesOnlyFormatting,
                     formattingOutputRegex: entry.caseSensitive && changesOnlyFormatting
                         ? try? NSRegularExpression(pattern: self.pattern(for: entry.replacement), options: .caseInsensitive)
@@ -68,9 +79,43 @@ nonisolated struct DictionaryReplacementRule {
         onInitialReplacement: (@MainActor (Self) -> Void)? = nil,
         isRejected: @escaping (UUID, String, String) -> Bool
     ) -> String {
-        var result = text
-        // Only interior UTF-16 offsets are forbidden cuts. Edits arrive right to left.
+        let notify: ((Self) -> Void)?
+        if let onInitialReplacement { notify = { rule in onInitialReplacement(rule) } } else { notify = nil }
+        return self.apply(
+            text,
+            rules: rules,
+            onReplacement: onReplacement,
+            onInitialReplacement: notify,
+            isRejected: isRejected,
+            checkCancellation: {}
+        )
+    }
+
+    /// Only interior UTF-16 offsets are forbidden cuts. A rule for the whole name can still chain.
+    static func protectedInterior(in text: String, rules: [Self], checkCancellation: () throws -> Void) rethrows -> IndexSet {
         var interior = IndexSet()
+        let full = NSRange(text.startIndex..., in: text)
+        for regex in rules.first?.protectedOutputs ?? [] {
+            try checkCancellation()
+            for match in regex.matches(in: text, range: full) where match.range.length > 1 {
+                interior.insert(integersIn: (match.range.location + 1)..<NSMaxRange(match.range))
+            }
+        }
+        return interior
+    }
+
+    /// Completed meeting turns use the same chain and boundaries on their own worker.
+    static func apply(
+        _ text: String,
+        rules: [Self],
+        onReplacement: ((Self, NSRange, String, String) -> Void)? = nil,
+        onInitialReplacement: ((Self) -> Void)? = nil,
+        isRejected: @escaping (UUID, String, String) -> Bool = { _, _, _ in false },
+        checkCancellation: () throws -> Void
+    ) rethrows -> String {
+        var result = text
+        var interior = try self.protectedInterior(in: text, rules: rules, checkCancellation: checkCancellation)
+        // Edits arrive right to left. Shift the boundaries along with each surviving spelling.
         func protect(_ range: NSRange, length: Int) {
             if length != range.length, !interior.isEmpty {
                 interior.remove(integersIn: range.location..<NSMaxRange(range))
@@ -80,6 +125,7 @@ nonisolated struct DictionaryReplacementRule {
         }
 
         for rule in rules {
+            try checkCancellation()
             let initial = onInitialReplacement != nil && rule.formattingOutputRegex != nil
                 ? result.firstIndex(where: { $0.isLetter }).map { $0.utf16Offset(in: result) } : nil
             result = DictionaryReplacementProtection.replacingMatches(
@@ -111,6 +157,9 @@ nonisolated struct DictionaryReplacementRule {
               let match = outputRegex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               NSLocationInRange(NSRange(text.startIndex..<firstLetter, in: text).length, match.range)
         else { return text }
+        // Cleanup can expand the first word into an entire saved phrase.
+        let interior = Self.protectedInterior(in: text, rules: [self], checkCancellation: {})
+        guard !interior.contains(match.range.location), !interior.contains(NSMaxRange(match.range)) else { return text }
         let replacement = outputRegex.replacementString(for: match, in: text, offset: 0, template: self.template)
         return (text as NSString).replacingCharacters(in: match.range, with: replacement)
     }
