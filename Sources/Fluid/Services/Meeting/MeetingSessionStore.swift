@@ -509,6 +509,8 @@ actor MeetingSessionStore: MeetingSessionStoring {
         for id in allIDs {
             do {
                 if let session = try autoreleasepool(invoking: { try read(id) }) { sessions.append(session) }
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 hadReadFailure = true
                 DebugLogger.shared.error(

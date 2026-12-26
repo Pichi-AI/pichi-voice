@@ -139,12 +139,17 @@ final class MeetingOpenPartRecoveryTests: XCTestCase {
         let urls = [directory.appendingPathComponent("session.json"), MeetingRecordingStream.url(in: directory)]
         let before = try urls.map { try Data(contentsOf: $0) }
         let id = session.id
-        for inspection in [true, false] {
+        enum Inspection: CaseIterable { case recovery, recording, catalog }
+        for inspection in Inspection.allCases {
             try await Task {
                 withUnsafeCurrentTask { $0?.cancel() }
                 do {
-                    if inspection { _ = try await store.loadRecoverable() } else { _ = try await store.load(id: id) }
-                    XCTFail("Cancellation must reach the caller")
+                    switch inspection {
+                    case .recovery: _ = try await store.loadRecoverable()
+                    case .recording: _ = try await store.load(id: id)
+                    case .catalog: _ = try await store.loadAll()
+                    }
+                    XCTFail("Cancellation of \(inspection) must reach the caller")
                 } catch is CancellationError {}
             }.value
             XCTAssertEqual(try urls.map { try Data(contentsOf: $0) }, before)
