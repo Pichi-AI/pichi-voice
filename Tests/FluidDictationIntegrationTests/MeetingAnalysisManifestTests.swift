@@ -229,6 +229,17 @@ final class MeetingAnalysisManifestTests: XCTestCase {
         let session = plan.request.session, directory = plan.request.sessionDirectory
         try await Task { @MainActor in
             withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                _ = try await MeetingSegmentPlayback.composition(
+                    session: session,
+                    segment: segment,
+                    directory: directory,
+                    skippingUnreadable: true
+                )
+                XCTFail("A cancelled load must not build a player")
+            } catch {
+                XCTAssertTrue(error is CancellationError, "Cancellation takes precedence over missing files")
+            }
             for saved in [manifest, nil] {
                 XCTAssertThrowsError(try MeetingSegmentPlaybackPlan.slices(session: session, segment: segment, manifest: saved, directory: directory, skippingUnreadable: true)) {
                     XCTAssertTrue($0 is CancellationError)

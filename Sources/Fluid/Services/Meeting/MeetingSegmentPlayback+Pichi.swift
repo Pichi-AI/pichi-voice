@@ -32,16 +32,28 @@ extension MeetingSegmentPlayback {
                                         tracks: output.map { [tracks[0].id: $0.trackID] } ?? [:], end: end)
         }
         // Sidecar verification and path resolution are disk work, outside the main actor.
-        let plans = try await Task.detached(priority: .userInitiated) {
+        let plans = try await MeetingSegmentPlaybackPlan.prepare {
             let manifest = try MeetingSegmentPlaybackPlan.manifest(of: session, in: directory)
-            return segments.map { segment in
-                // A voice whose sound is lost does not take the other one with it.
-                let slices = try? MeetingSegmentPlaybackPlan.slices(session: session, segment: segment, manifest: manifest,
-                                                                    directory: directory, skippingUnreadable: true)
-                return (id: segment.sourceTrackID, slices: slices ?? [])
+            return try segments.map { segment in
+                try Task.checkCancellation()
+                let slices: [MeetingSegmentPlaybackPlan.Slice]
+                do {
+                    slices = try MeetingSegmentPlaybackPlan.slices(
+                        session: session,
+                        segment: segment,
+                        manifest: manifest,
+                        directory: directory,
+                        skippingUnreadable: true
+                    )
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    // One unavailable voice does not exclude the other.
+                    slices = []
+                }
+                return (id: segment.sourceTrackID, slices: slices)
             }
-        }.value
-        try Task.checkCancellation()
+        }
         let sounds = try await self.sounds(of: plans.flatMap(\.slices).map(\.source), skippingUnreadable: true)
         let voices = plans.map { (id: $0.id, slices: $0.slices.filter { sounds[$0.source] != nil }) }.filter { !$0.slices.isEmpty }
         let stretches = MeetingSegmentPlaybackPlan.stretches(of: voices.map(\.slices))

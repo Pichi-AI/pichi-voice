@@ -256,12 +256,14 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                 try Task.checkCancellation()
                 let session = source.session, directory = source.directory
                 // Finding a paragraph reads the whole transcript, outside the main actor.
-                let sound = if trackID != nil {
-                    try await Self.wholeRecording(of: session, directory: directory)
+                let sound: MeetingPlaybackSound
+                if trackID != nil {
+                    sound = try await Self.wholeRecording(of: session, directory: directory)
                 } else {
-                    try await Self.paragraph(of: session, segment: Task.detached(priority: .userInitiated) {
+                    let segment = try await MeetingSegmentPlaybackPlan.prepare {
                         try MeetingSegmentPlaybackPlan.segmentRange(in: session, segmentIDs: segmentIDs, shown: shown)
-                    }.value, directory: directory)
+                    }
+                    sound = try await Self.paragraph(of: session, segment: segment, directory: directory)
                 }
                 try Task.checkCancellation()
                 guard let self, self.requestID == requestID else { return }
@@ -534,10 +536,10 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         session: MeetingSession, segment: MeetingTranscriptSegment, directory: URL, skippingUnreadable: Bool
     ) async throws -> (AVMutableComposition, [MeetingSegmentPlaybackPlan.Stretch]) {
         // Sidecar verification and path resolution are disk work, outside the main actor.
-        let plan = try await Task.detached(priority: .userInitiated) {
+        let plan = try await MeetingSegmentPlaybackPlan.prepare {
             try MeetingSegmentPlaybackPlan.slices(session: session, segment: segment, directory: directory,
                                                   skippingUnreadable: skippingUnreadable)
-        }.value
+        }
         try Task.checkCancellation()
         let sounds = try await Self.sounds(of: plan.map(\.source), skippingUnreadable: skippingUnreadable)
         let composition = AVMutableComposition()
@@ -612,6 +614,14 @@ nonisolated enum MeetingSegmentPlaybackError: Error {
 }
 
 nonisolated enum MeetingSegmentPlaybackPlan {
+    /// Run disk and transcript work off the main actor in the caller's task, including its cancellation.
+    @concurrent static func prepare<Value: Sendable>(_ work: @Sendable () throws -> Value) async throws -> Value {
+        try Task.checkCancellation()
+        let value = try work()
+        try Task.checkCancellation()
+        return value
+    }
+
     /// A file, and which of its tracks where it holds several sources.
     struct Source: Hashable {
         let url: URL
