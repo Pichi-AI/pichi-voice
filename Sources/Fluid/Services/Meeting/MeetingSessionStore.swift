@@ -946,6 +946,11 @@ actor MeetingSessionStore: MeetingSessionStoring {
             }
         }
 
+        // A cached playback index can see packets beyond a failed checksum. Verify once per
+        // load, only when a mark or a partial capture needs a new digest.
+        lazy var verifiedRecording = Result {
+            try MeetingRecordingReader.verifiedPrefix(of: MeetingRecordingStream.url(in: sessionDirectory))
+        }
         for kind in expectedKinds {
             let manifestURL = sessionDirectory
                 .appendingPathComponent("tracks", isDirectory: true)
@@ -1011,7 +1016,9 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 var chunk = input
                 if chunk.finalizationState == .writing, chunk.captureAnalysisAsset?.presence == .partial {
                     do {
-                        chunk = try chunk.recovered(in: sessionDirectory, isRecovering: takesOpenCaptures)
+                        chunk = try chunk.recovered(in: sessionDirectory, isRecovering: takesOpenCaptures) {
+                            try verifiedRecording.get()
+                        }
                         if chunk.lacksSound(of: input) { noteLoss() }
                         try? ledger.writeCapture(.init(trackID: track.id, kind: kind, chunk: chunk))
                     } catch let error as MeetingPCMSinkError where error.isPermanentRecoveryRejection {
@@ -1021,7 +1028,10 @@ actor MeetingSessionStore: MeetingSessionStoring {
                         return self.reconcileChunkFile(chunk, sessionDirectory: sessionDirectory)
                     } catch { return chunk }
                 }
-                return self.reconcileChunkFile(chunk, sessionDirectory: sessionDirectory)
+                let reconciled = self.reconcileChunkFile(chunk, sessionDirectory: sessionDirectory)
+                // A previously recorded digest can reject one range without invalidating its neighbours.
+                if reconciled.finalizationState == .failed, chunk.captureAnalysisAsset?.encoding == .aacLCRecordingV1 { noteLoss() }
+                return reconciled
             }.sorted { $0.sequence < $1.sequence }
 
             var candidate = session
