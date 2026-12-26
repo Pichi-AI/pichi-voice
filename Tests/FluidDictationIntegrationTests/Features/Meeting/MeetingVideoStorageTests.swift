@@ -1,5 +1,5 @@
-@testable import FluidVoice_Debug
 import Darwin
+@testable import FluidVoice_Debug
 import Foundation
 import XCTest
 
@@ -261,6 +261,8 @@ final class MeetingVideoStorageTests: XCTestCase {
             let item = try await self.recording()
             try Data(value.utf8).write(to: item.json)
         }
+        let oversized = try await self.recording()
+        try (Self.metadata + Data(repeating: 32, count: 4096)).write(to: oversized.json)
         let empty = try await self.recording(bytes: 0)
         let candidates = try await self.storage().review(profile: self.profile)
         XCTAssertEqual(candidates.map(\.id), [only.id])
