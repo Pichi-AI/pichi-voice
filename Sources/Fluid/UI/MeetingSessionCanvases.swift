@@ -98,6 +98,9 @@ struct MeetingRecordingCanvas: View {
                     HStack(spacing: self.theme.metrics.spacing.xl) { self.sourceHealth }
                     VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) { self.sourceHealth }
                 }
+                if !self.session.isLocalContentConcealed {
+                    MeetingWindowVideoStatusView(session: self.session.id)
+                }
                 FluidHairline()
             }
 
@@ -556,6 +559,7 @@ struct MeetingResultCanvas: View {
     @State private var showsProbableEchoes = false
     @State private var transcriptPage = 0
     @StateObject private var playback = MeetingSegmentPlayback()
+    @State private var videoSessionID: UUID?
     @StateObject private var listening = MeetingTranscriptListening()
     let onCopyTranscript: (MeetingSession, Bool) -> Void
     let onExportTranscript: (MeetingSession, MeetingTranscriptExportFormat, Bool) -> Void
@@ -672,6 +676,19 @@ struct MeetingResultCanvas: View {
                     self.documentHeader(hasText: pageCount > 0, protectsDraft: protectsDraft)
                         .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).maxY < 0 } action: { self.isTitleScrolledOff = $0 }
                     MeetingDocumentTabs(selection: self.$documentSection)
+                    if self.canPlayAudio, self.videoSessionID == self.session.id, self.playback.activeSegmentID == nil {
+                        Button {
+                            self.playback.playWindowVideo(in: self.session, places: reading.map(MeetingTranscriptListening.places(of:)) ?? [])
+                        } label: {
+                            Label("Play recording with video", systemImage: "play.rectangle")
+                        }
+                        .fluidAction()
+                        .accessibilityIdentifier("meeting.video.play")
+                    }
+                }
+                .task(id: self.session.id) {
+                    let session = self.session
+                    if await self.playback.hasWindowVideo(in: session), !Task.isCancelled { self.videoSessionID = session.id }
                 }
 
                 switch self.documentSection {
@@ -763,7 +780,16 @@ struct MeetingResultCanvas: View {
         }
         let document = VStack(spacing: 0) {
             scroller.id(pageIndex)
-            if self.playback.activeSegmentID != nil || self.playback.errorMessage != nil, !self.isShowingAssignSpeakers { self.playerBar }
+            if self.playback.activeSegmentID != nil || self.playback.errorMessage != nil, !self.isShowingAssignSpeakers {
+                if let status = self.playback.windowVideo, let player = self.playback.player {
+                    if status != .unavailable {
+                        MeetingWindowVideoSurface(player: player).frame(minHeight: 110, idealHeight: 210, maxHeight: 270)
+                            .accessibilityLabel("Meeting window video")
+                    }
+                    if status != .completed { Text(status.message).font(self.theme.typography.caption) }
+                }
+                self.playerBar
+            }
             if self.documentSection == .transcript, pageCount > 1 {
                 FluidHairline()
                 HStack(spacing: self.theme.metrics.spacing.lg) {

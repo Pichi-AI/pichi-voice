@@ -28,6 +28,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         var privacyGate: MeetingMicrophonePrivacyGate?
         var muteMonitor: MeetingCallMicrophoneObservation?
         var microphoneControl: MeetingMicrophoneRecordingControl?
+        var windowVideo: MeetingWindowVideoCapture?
     }
 
     private var activeCapture: ActiveCapture?
@@ -294,7 +295,13 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             comparisonProbe: comparisonProbe,
             privacyGate: privacyGate,
             muteMonitor: muteMonitor,
-            microphoneControl: microphoneControl
+            microphoneControl: microphoneControl,
+            windowVideo: MeetingWindowVideoCapture.begin(
+                session: session,
+                configuration: configuration,
+                directory: sessionDirectory,
+                origin: clockContexts[.applicationAudio]?.origin
+            )
         )
         // Re-snapshot: a VPIO commit during start() promotes provenance on the writer's own track.
         let settledTracks = await withTaskGroup(of: MeetingAudioTrack.self, returning: [MeetingAudioTrack].self) { group in
@@ -361,6 +368,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             throw MeetingCaptureError.wrongActiveSession
         }
 
+        activeCapture.windowVideo?.input.stop(.completed)
         let task = Task<MeetingCaptureStopResult, Error> {
             // Freeze the last confirmed interval, then join approved delayed PCM while the
             // producing runtime and writers still exist. Uncertain tail audio is discarded.
@@ -392,6 +400,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             AudioTopologyDiagnostics.record(.phaseBegin, owner: .meetingCaptureEngine, queueRole: .actorControl, phase: .writerStop)
             #endif
             let tracks = await Self.stopWriters(activeCapture.writers)
+            _ = await activeCapture.windowVideo?.finish()
             if let probe = activeCapture.comparisonProbe { await probe.stop() }
             #if DEBUG
             AudioTopologyDiagnostics.record(.phaseEnd, owner: .meetingCaptureEngine, queueRole: .actorControl, phase: .writerStop)

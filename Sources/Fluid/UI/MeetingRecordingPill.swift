@@ -480,6 +480,9 @@ struct MeetingRecordingPillContent: View {
                     // Only the microphone recording control keeps its own clicks.
                     .allowsHitTesting(self.mutePresentation.isMonitored)
 
+                if let session = self.coordinator.activeSession, !session.isLocalContentConcealed {
+                    MeetingWindowVideoStatusView(session: session.id, compact: true)
+                }
                 self.stopButton
             }
             .padding(.trailing, 2)
