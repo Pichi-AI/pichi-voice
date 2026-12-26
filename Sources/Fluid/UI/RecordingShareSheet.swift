@@ -106,9 +106,9 @@ struct RecordingSharePanel: View {
             if let preview = flow.preview {
                 summary(preview.selection)
                 Text(verbatim: size(preview.totalBytes)).font(theme.typography.bodyStrong)
-                if let end = preview.export.windowClosedAt {
+                if let end = preview.export.earlyVideoEnd {
                     let time = Duration.seconds(end).formatted(.time(pattern: .hourMinuteSecond))
-                    Text(verbatim: AppLocalization.format("The meeting window changed or closed. Video ends at %@. The full audio mix is included.", time))
+                    Text(verbatim: AppLocalization.format("Video ends at %@. The full audio mix is included.", time))
                         .font(theme.typography.bodySmall)
                         .accessibilityIdentifier("recordingShare.videoEnd")
                 }

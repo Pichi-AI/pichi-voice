@@ -1,19 +1,19 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "The meeting window changed or closed. Video ends at %@. The full audio mix is included.": {
+    "Video ends at %@. The full audio mix is included.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The meeting window changed or closed. Video ends at %@. The full audio mix is included."
+            "value": "Video ends at %@. The full audio mix is included."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Окно встречи изменилось или закрылось. Видео заканчивается на отметке %@. Звук включён целиком."
+            "value": "Видео заканчивается на отметке %@. Звук включён целиком."
           }
         }
       }

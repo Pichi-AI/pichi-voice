@@ -149,7 +149,7 @@ nonisolated struct RecordingShareSource {
             transcript: text,
             files: files,
             mediaURL: media,
-            windowClosedAt: selectedWindow?.0.windowClosedAt,
+            earlyVideoEnd: selectedWindow?.0.earlyVideoEnd,
             sourceFingerprint: fingerprint
         )
     }

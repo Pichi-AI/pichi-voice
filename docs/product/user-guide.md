@@ -34,6 +34,10 @@ for capture. If the window closes, its title changes or the video budget runs ou
 The microphone and computer audio can continue after the picture stops. Check the video limit and quality
 in Pichi Meet settings. Review old videos before confirming their removal.
 
+**Pause** ends the selected window video and silences both audio tracks. **Resume** restores
+audio subject to the microphone controls. It does not restart video. In the sharing preview,
+check where the picture ends before sending a recording with later audio.
+
 In **Settings > Pichi Meet**, open **Automation & storage** to choose whether Pichi follows the microphone in a supported call. The setting is on by default and takes effect at the start of each recording. When Pichi detects that you muted yourself in the call, it pauses recording your voice and continues recording computer audio. When you unmute in the call, recording your voice resumes. If you also muted the microphone in Pichi, turn it back on there. Call detection needs Accessibility permission and depends on the conferencing client.
 
 After Stop, review the saved transcript and speaker labels. Processing may refine results after capture stops. Correct participant labels and check generated summaries before sharing.

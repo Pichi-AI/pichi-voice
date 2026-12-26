@@ -9,7 +9,7 @@ nonisolated struct RecordingShareMovie: Decodable, Equatable {
     let startSeconds: Double
     let endSeconds: Double
 
-    var windowClosedAt: Double? { status == "windowChanged" ? endSeconds : nil }
+    var earlyVideoEnd: Double? { status == "windowChanged" || status == "paused" ? endSeconds : nil }
 
     static func load(from index: URL, movie: URL) throws -> Self {
         func size(_ url: URL) throws -> Int {
@@ -20,10 +20,9 @@ nonisolated struct RecordingShareMovie: Decodable, Equatable {
         }
         guard try size(index) <= 4096, try size(movie) > 0 else { throw RecordingShare.Failure.invalid }
         let timing = try JSONDecoder().decode(Self.self, from: Data(contentsOf: index))
-        // The window may disappear when the user leaves a call, before the audio
-        // countdown ends. The writer persists windowChanged only after a successful
-        // finish. Never publish open, recovered or failed movies.
-        guard timing.version == 1, timing.status == "completed" || timing.status == "windowChanged",
+        // Leaving a call or pausing capture can finalize video before audio ends.
+        // The writer only persists these reasons on a successful finish.
+        guard timing.version == 1, timing.status == "completed" || timing.earlyVideoEnd != nil,
               timing.startSeconds >= 0,
               timing.endSeconds > timing.startSeconds, timing.endSeconds <= 86400 else { throw RecordingShare.Failure.invalid }
         return timing

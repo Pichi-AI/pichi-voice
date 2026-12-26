@@ -105,6 +105,14 @@ extension RecordingShareSourceTests {
     /// The capture stored speech without PII processing while recording a window.
     /// Only the in-memory manual copy may be marked as redacted.
     func testOrdinaryWindowMeetingPreviewsAndStagesProtectedCopyWithMixedAudioAndVideo() async throws {
+        try await verifyCombinedPreview(status: "completed")
+    }
+
+    func testPreviewShowsWhenVideoStoppedOnPauseWithoutDroppingTheAudioMix() async throws {
+        try await verifyCombinedPreview(status: "paused")
+    }
+
+    private func verifyCombinedPreview(status: String) async throws {
         let folder = try RecordingShare.Files()
         let previous = PrivateProfileStorage.current
         defer { folder.remove(); PrivateProfileStorage.select(previous) }
@@ -114,7 +122,7 @@ extension RecordingShareSourceTests {
         let movie = folder.directory.appendingPathComponent("tracks/window.mov")
         try await RecordingShareTests.writeSyntheticMovie(to: movie)
         let index = folder.directory.appendingPathComponent("tracks/window.json")
-        try Data(#"{"version":1,"status":"completed","startSeconds":0.1,"endSeconds":1}"#.utf8).write(to: index)
+        try JSONSerialization.data(withJSONObject: ["version": 1, "status": status, "startSeconds": 0.1, "endSeconds": 1]).write(to: index)
         let source = RecordingShareSource(session: session, directory: folder.directory)
         let all = RecordingShare.Content(transcript: true, audio: true, video: true)
         let choices = await source.options()
@@ -127,6 +135,7 @@ extension RecordingShareSourceTests {
             release: { await base.release() }
         )
         let prepared = try await source.prepare(all, profile: profile, protection: protection)
+        XCTAssertEqual(prepared.earlyVideoEnd, status == "paused" ? 1 : nil)
         defer { prepared.files?.remove() }
         let releases = await base.releases
         XCTAssertEqual(releases, 1)

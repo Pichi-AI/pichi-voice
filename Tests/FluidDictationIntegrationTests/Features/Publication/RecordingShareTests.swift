@@ -366,6 +366,10 @@ import XCTest
         try await verifyMovie(status: "windowChanged")
     }
 
+    func testPausingBeforeStoppingAudioKeepsFinalizedVideoPrefixAndFullMix() async throws {
+        try await verifyMovie(status: "paused")
+    }
+
     private func verifyMovie(status: String) async throws {
         let files = try RecordingShare.Files()
         defer { files.remove() }
@@ -388,7 +392,7 @@ import XCTest
         try await exporter.export(to: encoded, as: .m4a)
         try await Self.writeSyntheticMovie(to: movie)
         let timing = try RecordingShareMovie.load(from: index, movie: movie)
-        XCTAssertEqual(timing.windowClosedAt, status == "completed" ? nil : 1.6)
+        XCTAssertEqual(timing.earlyVideoEnd, status == "completed" ? nil : 1.6)
         let output = files.directory.appendingPathComponent("video.mp4")
         let composition = AVMutableComposition()
         let soundTrack = try XCTUnwrap(composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid))
