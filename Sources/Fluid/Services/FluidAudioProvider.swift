@@ -989,7 +989,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                     "FluidAudioProvider: Incremental preview failed (\(error.localizedDescription)); using full preview",
                     source: "FluidAudioProvider"
                 )
-                result = try await fullPreviewManager.transcribe(self.meetingInferenceSamples(samples), source: AudioSource.microphone)
+                result = try await Self.readable(fullPreviewManager.transcribe(self.meetingInferenceSamples(samples), source: AudioSource.microphone))
             }
         } else {
             if !self.usesIncrementalDictation
@@ -997,7 +997,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             {
                 self.resetIncrementalSession()
             }
-            result = try await fullPreviewManager.transcribe(self.meetingInferenceSamples(samples), source: AudioSource.microphone)
+            result = try await Self.readable(fullPreviewManager.transcribe(self.meetingInferenceSamples(samples), source: AudioSource.microphone))
         }
         try self.requireCurrentRecording(generation)
         let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1068,7 +1068,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             try await session.append(newSamples)
             try self.requireCurrentRecording(generation)
             self.incrementalAcceptedSampleCount = totalSampleCount
-            let result = try await session.preview()
+            let result = try await Self.readable(session.preview())
             try self.requireCurrentRecording(generation)
             let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
             self.latestStreamingPreviewText = text
@@ -1123,7 +1123,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         let shouldCapture = capturePronunciation && self.sharedFeaturesEnabled
         await manager.setPronunciationCustomizationEnabled(shouldCapture)
         do {
-            let result = try await manager.transcribe(samples, source: AudioSource.microphone)
+            let result = try await Self.readable(manager.transcribe(samples, source: AudioSource.microphone))
             let features = await manager.consumePronunciationEncoderFeatures()
             await manager.setPronunciationCustomizationEnabled(false)
             let captureIsCurrent = shouldCapture && self.sharedFeaturesEnabled
@@ -1241,7 +1241,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         if samples.count > self.incrementalAcceptedSampleCount {
             try await self.appendIncrementalSamples(samples, to: session)
         }
-        return try await session.preview()
+        return try await Self.readable(session.preview())
     }
 
     private func transcribeIncrementalFinal(_ samples: [Float]) async throws -> ASRTranscriptionResult {
@@ -1262,10 +1262,10 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             try await self.appendIncrementalSamples(samples, to: session)
         }
         let appendFinishedAt = ProcessInfo.processInfo.systemUptime
-        let result = try await session.finish(finalAudioSamples: samples)
+        let result = try await Self.readable(session.finish(finalAudioSamples: samples))
         try self.requireCurrentRecording(generation)
         var matches = await session.pronunciationMatches
-        let originalText = await session.unboostedText
+        let originalText = await session.unboostedText.map { UnknownLetters.read($0) }
         try self.requireCurrentRecording(generation)
         let eligibleIDs = Set(Self.matchingProfiles(
             profiles,
@@ -1430,6 +1430,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     private func refineSharedChunk(_ chunk: PronunciationChunk, references: [DictionaryPronunciationReferences.Reference], manager: AsrManager, generation: UUID) async throws -> [PronunciationWindowMatch] {
         try self.requireCurrentRecording(generation)
         guard self.sharedFeaturesEnabled else { return [] }
+        let result = Self.readable(chunk.result)
         // Repeat only the cheap vector search with the same candidate windows as short dictation.
         let matches = PronunciationEmbeddingMatcher.allMatches(prototypes: references.map(\.embedding), in: chunk.features, threshold: 0.25, windowFrameCounts: references.map { reference in
             reference.profile.edgeCalibration(enabled: self.sharedFeaturesEnabled) != nil ? Array(5...32) : PronunciationEmbeddingMatcher.nearbyWindowCounts(around: reference.embedding.sourceFrameCount)
@@ -1441,8 +1442,8 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             profiles: references.map(\.profile),
             samples: chunk.samples,
             manager: manager,
-            transcript: chunk.result.text,
-            timings: chunk.result.tokenTimings ?? [],
+            transcript: result.text,
+            timings: result.tokenTimings ?? [],
             evidence: &evidence,
             temporalMatches: &accepted,
             features: chunk.features,
@@ -1451,7 +1452,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         try self.requireCurrentRecording(generation)
         // Replacing a provisional tail must replace, not accumulate, its learning evidence.
         let offset = chunk.sampleOffset / 1280
-        let words = WordAudioChunkExtractor.words(from: chunk.result.tokenTimings ?? [])
+        let words = WordAudioChunkExtractor.words(from: result.tokenTimings ?? [])
         self.incrementalSharedEvidence[chunk.sampleOffset] = evidence.compactMap { item in
             guard let first = item.sourceWordRange.first, let last = item.sourceWordRange.last, words.indices.contains(first), words.indices.contains(last) else { return nil }
             let start = Int(floor(words[first].startTime / 0.08)) + offset
@@ -1581,6 +1582,26 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         )
     }
 
+    /// Pichi: the text and the times of its words, both without the mark for a sign that the model cannot write.
+    static func readable(_ result: ASRResult) -> ASRResult {
+        let timings = result.tokenTimings ?? []
+        guard result.text.contains(UnknownLetters.mark) || timings.contains(where: { $0.token == UnknownLetters.mark }) else { return result }
+        let tokens = UnknownLetters.read(timings.map { $0.token.replacingOccurrences(of: "\u{2581}", with: " ") })
+        return ASRResult(
+            text: UnknownLetters.read(result.text),
+            confidence: result.confidence,
+            duration: result.duration,
+            processingTime: result.processingTime,
+            tokenTimings: result.tokenTimings == nil ? nil : zip(timings, tokens).compactMap { timing, token in
+                token.isEmpty ? nil : TokenTiming(token: token, tokenId: timing.tokenId, startTime: timing.startTime,
+                                                  endTime: timing.endTime, confidence: timing.confidence)
+            },
+            performanceMetrics: result.performanceMetrics,
+            ctcDetectedTerms: result.ctcDetectedTerms,
+            ctcAppliedTerms: result.ctcAppliedTerms
+        )
+    }
+
     private func learningAlignment(for result: ASRResult) -> DictionaryLearningAlignment? {
         guard self.sharedFeaturesEnabled, !self.isWordBoostingActive,
               let timings = result.tokenTimings, !timings.isEmpty
@@ -1605,9 +1626,9 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         do {
             let result: ASRResult
             if leadIn, Self.usesFinalLeadIn(sampleCount: samples.count, hasPronunciationProfiles: !profiles.isEmpty) {
-                result = try await Self.removingLeadIn(from: manager.transcribe(Self.withLeadIn(samples), source: AudioSource.microphone))
+                result = try await Self.readable(Self.removingLeadIn(from: manager.transcribe(Self.withLeadIn(samples), source: AudioSource.microphone)))
             } else {
-                result = try await manager.transcribe(self.meetingInferenceSamples(samples), source: AudioSource.microphone)
+                result = try await Self.readable(manager.transcribe(self.meetingInferenceSamples(samples), source: AudioSource.microphone))
             }
             let features = await manager.consumePronunciationEncoderFeatures()
             await manager.setPronunciationCustomizationEnabled(false)

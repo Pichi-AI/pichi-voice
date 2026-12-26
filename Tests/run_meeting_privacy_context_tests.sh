@@ -88,6 +88,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor \
     -Xcc "-I$PWD/Vendor/RussianMorphology/Sources/CRussianMorphology/include" \
     -module-cache-path "$task_test_dir/module-cache" "${task_link_args[@]}" \
     Sources/Fluid/Localization/AppLocalization.swift \
+    Sources/Fluid/Services/UnknownLetters.swift \
     Sources/Fluid/Services/Meeting/MeetingModels.swift \
     Sources/Fluid/Services/Meeting/MeetingTitleGeneration.swift \
     Sources/Fluid/Services/Meeting/Calendar/MeetingCalendarModels.swift \

@@ -52,7 +52,7 @@ nonisolated struct MeetingSavedSummary: Codable {
         let hash: String?
         switch self.transcriptHashVersion {
         case nil:
-            hash = MeetingSummaryInput.fingerprint(MeetingSummaryInput.transcript(for: session))
+            hash = MeetingSummaryInput.fingerprint(MeetingSummaryInput.transcript(for: session.asSaved))
         case Self.currentTranscriptHashVersion:
             hash = MeetingSummaryInput.contentFingerprint(for: session)
         default:
@@ -75,7 +75,7 @@ nonisolated struct MeetingSavedSummary: Codable {
                   saved.providerID != nil,
                   saved.promptVersion == MeetingSummaryInput.currentPromptVersion
             else { continue }
-            let originalHash = legacyHash ?? MeetingSummaryInput.fingerprint(MeetingSummaryInput.transcript(for: session))
+            let originalHash = legacyHash ?? MeetingSummaryInput.fingerprint(MeetingSummaryInput.transcript(for: session.asSaved))
             legacyHash = originalHash
             guard saved.transcriptHash == originalHash else { continue }
             let migratedHash = contentHash ?? MeetingSummaryInput.contentFingerprint(for: session)
