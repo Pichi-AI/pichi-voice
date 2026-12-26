@@ -1132,7 +1132,7 @@ struct MobileMeetingRoot: View {
                 if RecordingSharePresentation.ready(session) {
                     Button(AppLocalization.text("Save to Pichi"), systemImage: "icloud.and.arrow.up") {
                         playback.stop()
-                        privatePresentation.pichiShare = .init(session: session, account: accountInteraction.session, store: store) {
+                        privatePresentation.pichiShare = .init(session: session, account: accountInteraction.session, store: store, privacy: privacy) {
                             _ = await Self.saved(session, with: words)
                         }
                     }

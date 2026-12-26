@@ -3,7 +3,7 @@ import Foundation
 /// One private recording and separate grants to named workspace members. Nothing here admits
 /// history into the automatic text outbox or asks for analysis.
 nonisolated enum RecordingShare {
-    enum Failure: Error { case access, changed, invalid, tooLarge, unavailable }
+    enum Failure: Error { case access, changed, invalid, tooLarge, unavailable, alreadySaved, privacy, needsModel }
     enum Media: String, Codable { case audio, video }
 
     struct Recipient: Decodable, Identifiable, Equatable {
@@ -138,6 +138,8 @@ nonisolated enum RecordingShare {
         let transcript: Data?
         let files: Files?
         let mediaURL: URL?
+        /// Only for a locally transformed source. Never serialized.
+        var sourceFingerprint: String?
     }
 
     struct Preview {
