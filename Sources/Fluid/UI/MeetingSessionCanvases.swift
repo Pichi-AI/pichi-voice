@@ -209,11 +209,12 @@ struct MeetingRecordingCanvas: View {
     @ViewBuilder
     private var sourceHealth: some View {
         if self.session.mode.capturesComputerAudio {
-            MeetingTrackHealthRow(title: AppLocalization.text(self.session.effectiveApplicationAudioScope == .systemAudio ? "System audio" : "Meeting audio"), systemImage: "macwindow", kind: .applicationAudio, health: self.trackHealth[.applicationAudio] ?? .waiting)
+            MeetingTrackHealthRow(title: AppLocalization.text(self.session.effectiveApplicationAudioScope == .systemAudio ? "System audio" : "Meeting audio"), systemImage: "macwindow", kind: .applicationAudio, health: self.trackHealth[.applicationAudio] ?? .waiting, isPaused: self.isPaused)
         }
         MeetingTrackHealthRow(
             title: AppLocalization.text("Microphone"), systemImage: "mic", kind: .microphone,
             health: self.trackHealth[.microphone] ?? .waiting,
+            isPaused: self.isPaused,
             microphoneMuteState: self.session.mode.capturesComputerAudio ? self.microphoneMuteState : .notApplicable,
             onToggleMicrophone: self.isStopping ? nil : self.onToggleMicrophone
         )
@@ -1643,6 +1644,7 @@ private struct MeetingTrackHealthRow: View {
     let systemImage: String
     let kind: MeetingAudioTrackKind
     let health: MeetingTrackHealth
+    let isPaused: Bool
     var microphoneMuteState: MeetingMicrophoneMuteState = .notApplicable
     var onToggleMicrophone: (() -> Void)? = nil
 
@@ -1658,17 +1660,19 @@ private struct MeetingTrackHealthRow: View {
     }
 
     private var statusText: String {
-        self.mutePresentation.blocksMicrophone
+        if self.isPaused { return AppLocalization.text("Meeting recording paused", language: self.language) }
+        return self.mutePresentation.blocksMicrophone
             ? self.mutePresentation.title(language: self.language)
             : self.health.localizedStatusText(language: self.language)
     }
     private var helpText: String {
-        guard self.mutePresentation.isMonitored else { return "\(self.title): \(self.statusText)" }
+        guard !self.isPaused, self.mutePresentation.isMonitored else { return "\(self.title): \(self.statusText)" }
         let detail = self.mutePresentation.detail(language: self.language)
         return self.mutePresentation.blocksMicrophone ? detail : detail + "\n" + self.statusText
     }
 
     private var statusColor: Color {
+        if self.isPaused { return self.theme.palette.secondaryText }
         if self.mutePresentation.blocksMicrophone { return self.theme.look.destructive }
         return switch self.health.status {
         case .healthy: self.theme.palette.success
@@ -1678,6 +1682,7 @@ private struct MeetingTrackHealthRow: View {
     }
 
     private var statusIcon: String {
+        if self.isPaused { return "pause.circle.fill" }
         if self.mutePresentation.blocksMicrophone { return "lock.circle.fill" }
         return switch self.health.status {
         case .healthy: "checkmark.circle.fill"
@@ -1693,7 +1698,7 @@ private struct MeetingTrackHealthRow: View {
                 Label {
                     Text(self.title)
                 } icon: {
-                    if self.mutePresentation.isMonitored {
+                    if !self.isPaused, self.mutePresentation.isMonitored {
                         MeetingMicrophoneMuteIndicator(state: self.microphoneMuteState, onToggle: self.onToggleMicrophone)
                     } else {
                         Image(systemName: self.systemImage)
@@ -1703,7 +1708,7 @@ private struct MeetingTrackHealthRow: View {
                     .foregroundStyle(self.theme.palette.secondaryText)
                     .fixedSize()
                 MeetingTrackLevel(kind: self.kind, shownWithoutRecording: self.health.level) { level in
-                    FluidProgressBar(fraction: self.mutePresentation.blocksMicrophone ? 0 : Double(level), height: 4)
+                    FluidProgressBar(fraction: self.isPaused || self.mutePresentation.blocksMicrophone ? 0 : Double(level), height: 4)
                         .frame(width: 44)
                         .accessibilityLabel("\(self.title) level")
                 }

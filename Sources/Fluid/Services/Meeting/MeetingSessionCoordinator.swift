@@ -229,7 +229,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     @Published private(set) var retentionSweepRevision = 0
     @Published private(set) var calendarChoices: [MeetingCalendarEvent] = []
     #if os(macOS)
-    @Published private var isPauseRequested = false
+    @Published private(set) var isPauseRequested = false
     #endif
     /// Meetings whose title the user asked for and is still being made.
     @Published private(set) var titlesBeingGenerated: Set<MeetingSessionID> = []

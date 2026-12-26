@@ -1978,8 +1978,8 @@ struct OnboardingFlowView: View {
             return self.settings.selectedCohereLanguage == language
         case let .cohereV2(language):
             return self.settings.selectedCohereV2Language == language
-        case let .indic(language, script):
-            return self.settings.selectedIndicLanguage == language && self.settings.selectedIndicScript == script
+        case let .indic(language, _):
+            return self.settings.selectedIndicLanguage == language
         case let .nemotron(language):
             return self.settings.selectedNemotronLanguage == language
         }
@@ -1991,7 +1991,6 @@ struct OnboardingFlowView: View {
         let oldCohereLanguage = self.settings.selectedCohereLanguage
         let oldCohereV2Language = self.settings.selectedCohereV2Language
         let oldIndicLanguage = self.settings.selectedIndicLanguage
-        let oldIndicScript = self.settings.selectedIndicScript
         let oldNemotronLanguage = self.settings.selectedNemotronLanguage
 
         self.selectedModelRouteID = route.id
@@ -2008,7 +2007,7 @@ struct OnboardingFlowView: View {
         case .cohereV2:
             languageChanged = oldCohereV2Language != self.settings.selectedCohereV2Language
         case .indic:
-            languageChanged = oldIndicLanguage != self.settings.selectedIndicLanguage || oldIndicScript != self.settings.selectedIndicScript
+            languageChanged = oldIndicLanguage != self.settings.selectedIndicLanguage
         case .nemotron:
             languageChanged = oldNemotronLanguage != self.settings.selectedNemotronLanguage
         }
@@ -2473,8 +2472,8 @@ private extension OnboardingFlowView {
             return self.settings.selectedCohereLanguage == language
         case let .cohereV2(language):
             return self.settings.selectedCohereV2Language == language
-        case let .indic(language, script):
-            return self.settings.selectedIndicLanguage == language && self.settings.selectedIndicScript == script
+        case let .indic(language, _):
+            return self.settings.selectedIndicLanguage == language
         case let .nemotron(language):
             return self.settings.selectedNemotronLanguage == language
         }

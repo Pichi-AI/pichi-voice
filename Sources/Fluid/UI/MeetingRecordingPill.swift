@@ -95,7 +95,9 @@ final class MeetingRecordingPillController: ObservableObject {
         self.reducer.apply(.pillDismissed)
         guard self.reducer.isPillDismissed else { return }
         self.orderOutPill()
-        AccessibilityNotification.Announcement(AppLocalization.text("Recording pill hidden. Recording continues.")).post()
+        let message = self.coordinator?.isPaused == true
+            ? "Recording pill hidden. Recording is paused." : "Recording pill hidden. Recording continues."
+        AccessibilityNotification.Announcement(AppLocalization.text(message)).post()
     }
 
     func setPillHovered(_ hovered: Bool) {
@@ -379,14 +381,14 @@ struct MeetingRecordingPillContent: View {
     private var mutePresentation: MeetingMicrophoneMutePresentation {
         Self.mutePresentation(
             capturesComputerAudio: self.coordinator.activeSession?.mode.capturesComputerAudio == true,
-            muteState: self.coordinator.microphoneMuteState
+            muteState: self.coordinator.microphoneMuteState, isPaused: self.coordinator.isPaused
         )
     }
 
     /// In-room recordings have no meeting mute to follow. While the presentation is not monitored the
     /// pill shows level bars, which leave clicks and drags to the pill's surface.
-    static func mutePresentation(capturesComputerAudio: Bool, muteState: MeetingMicrophoneMuteState) -> MeetingMicrophoneMutePresentation {
-        .init(state: capturesComputerAudio ? muteState : .notApplicable)
+    static func mutePresentation(capturesComputerAudio: Bool, muteState: MeetingMicrophoneMuteState, isPaused: Bool = false) -> MeetingMicrophoneMutePresentation {
+        .init(state: capturesComputerAudio && !isPaused ? muteState : .notApplicable)
     }
 
     var microphoneIndicator: MeetingMicrophoneMuteIndicator {
@@ -479,7 +481,7 @@ struct MeetingRecordingPillContent: View {
     }
 
     private var dismissButton: some View {
-        FluidCloseButton(title: "Hide pill. Recording continues.", size: .chipIcon) { self.pill.dismissPill() }
+        FluidCloseButton(title: self.coordinator.isPaused ? "Hide pill. Recording is paused." : "Hide pill. Recording continues.", size: .chipIcon) { self.pill.dismissPill() }
             .frame(width: MeetingOverlayGeometry.pillDismissDiameter, height: MeetingOverlayGeometry.pillDismissDiameter)
             .background(FluidOverlaySurface(
                 cornerRadius: MeetingOverlayGeometry.pillDismissDiameter / 2,

@@ -400,7 +400,12 @@ enum VoiceEngineLanguageCatalog {
         settings.onboardingSelectedLanguageID = route.language.id
         settings.selectedSpeechModel = route.model
 
-        self.apply(route.binding, to: settings)
+        // Setup selects the spoken language only. The model picker explicitly edits both options.
+        if case let .indic(language, _) = route.binding {
+            self.apply(.indic(language, settings.selectedIndicScript), to: settings)
+        } else {
+            self.apply(route.binding, to: settings)
+        }
     }
 
     static func apply(_ binding: VoiceEngineLanguageRoute.LanguageBinding, to settings: SettingsStore) {

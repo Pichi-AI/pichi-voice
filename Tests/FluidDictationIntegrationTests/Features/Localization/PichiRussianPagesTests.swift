@@ -17,12 +17,16 @@ final class PichiRussianPagesTests: XCTestCase {
 
     private var guest: PichiMeetingGuestProfile!
     private var selected: SettingsStore.SpeechModel!
+    private var seasonalThemeEnabled = true
     private(set) var menuBar: MenuBarManager!
 
     override func setUp() async throws {
         PichiHostedAccessibility.turnOn(for: self)
         self.guest = try PichiMeetingGuestProfile(composingAccount: true)
         // The model a Russian speaker is offered. With another one the meeting page fetches its speaker model.
+        // Static localization snapshots must not depend on today's date or render animated replica layers.
+        self.seasonalThemeEnabled = SettingsStore.shared.seasonalThemeEnabled
+        SettingsStore.shared.seasonalThemeEnabled = false
         self.selected = SettingsStore.shared.selectedSpeechModel
         SettingsStore.shared.selectedSpeechModel = .gigaam
         self.menuBar = MenuBarManager()
@@ -30,6 +34,7 @@ final class PichiRussianPagesTests: XCTestCase {
 
     override func tearDown() async throws {
         self.menuBar = nil
+        SettingsStore.shared.seasonalThemeEnabled = self.seasonalThemeEnabled
         SettingsStore.shared.selectedSpeechModel = self.selected
         self.guest.restore()
     }

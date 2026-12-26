@@ -840,6 +840,9 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         }
         XCTAssertEqual(coordinator.state, .recording(started.id))
         XCTAssertEqual(coordinator.microphoneMuteState, .notApplicable)
+        let menu = MenuBarManager()
+        menu.configure(meetingCoordinator: coordinator)
+        let items = try XCTUnwrap(menu.menuForTesting)
 
         for dark in [false, true] {
             let host = PichiMeetingUIHost(MeetingRecordingPillContent(coordinator: coordinator),
@@ -863,6 +866,12 @@ final class PichiMeetingCanvasUITests: XCTestCase {
                 XCTAssertTrue(coordinator.isRecording)
                 XCTAssertEqual(coordinator.activeSession?.id, started.id)
                 XCTAssertEqual(capture.pauses.last, expected)
+                let status = AppLocalization.text(expected ? "Meeting recording paused" : "Meeting Recording in Progress")
+                let label = AppBrand.text(expected ? "FluidVoice, meeting recording paused" : "FluidVoice, meeting recording")
+                let updated = await host.settle(timeout: 2) {
+                    items.items.contains { $0.title == status } && menu.menuBarIconForTesting.label == label
+                }
+                XCTAssertTrue(updated, "Menu and VoiceOver must follow Pause and Resume")
             }
         }
         let completed = try await coordinator.stopAndTranscribe()

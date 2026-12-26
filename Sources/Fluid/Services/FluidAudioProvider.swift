@@ -462,6 +462,9 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             captureInspection: DictionaryPronunciationExperiment.captureEnabled,
             vocabularyStore: vocabularyStore, vocabulary: vocabulary, pronunciation: pronunciation, negatives: negatives
         )
+        // A file can reuse a warm provider after the dictionary changed, without microphone startup.
+        // Reset per-recording decisions once per new lease, keeping the trained reference caches.
+        self.resetStreamingPreviewCache()
     }
 
     func endAdmittedTranscription(leaseID: UUID) async {

@@ -92112,6 +92112,57 @@
           }
         }
       }
+    },
+    "FluidVoice, meeting recording paused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FluidVoice, meeting recording paused"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FluidVoice, запись встречи приостановлена"
+          }
+        }
+      }
+    },
+    "Recording pill hidden. Recording is paused.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording pill hidden. Recording is paused."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Панель скрыта. Запись на паузе."
+          }
+        }
+      }
+    },
+    "Hide pill. Recording is paused.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide pill. Recording is paused."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скрыть панель. Запись на паузе."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

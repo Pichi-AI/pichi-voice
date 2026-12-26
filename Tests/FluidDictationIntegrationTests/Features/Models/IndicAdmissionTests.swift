@@ -40,6 +40,19 @@ final class IndicAdmissionTests: XCTestCase {
         XCTAssertEqual(provider.selection.script, .native)
     }
 
+    func testReplayingSetupChangesTheLanguageWithoutResettingTheWritingSystem() throws {
+        let settings = try self.settings()
+        let route = try XCTUnwrap(VoiceEngineLanguageCatalog.routes(forLanguageID: "ta", availableModels: [.indic]).first)
+        XCTAssertEqual(settings.selectedIndicScript, .native)
+        for script in IndicScript.allCases {
+            VoiceEngineLanguageCatalog.apply(.indic(.hindi, script), to: settings)
+            VoiceEngineLanguageCatalog.apply(route, to: settings)
+            XCTAssertEqual(settings.selectedIndicLanguage, .tamil)
+            XCTAssertEqual(settings.selectedIndicScript, script)
+            XCTAssertEqual(settings.onboardingSelectedLanguageID, "ta")
+        }
+    }
+
     func testDashboardUsesTheSpokenLanguageForEveryScriptAndSettingsSurviveBackup() throws {
         guard SettingsStore.SpeechModel.availableModels.contains(.indic) else { throw XCTSkip("Apple silicon required") }
         let settings = try self.settings()
