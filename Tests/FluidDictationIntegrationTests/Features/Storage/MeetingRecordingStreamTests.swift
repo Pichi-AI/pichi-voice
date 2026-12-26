@@ -104,6 +104,37 @@ final class MeetingRecordingStreamTests: XCTestCase {
         XCTAssertEqual(system, [2: Array(3..<6) + Array(10..<13)])
     }
 
+    /// The file promises both voices from its beginning and only learns the format of the second one when it is heard.
+    /// Somebody who has read the file before must not go on with the old promise.
+    func testAReaderLearnsTheFormatOfAVoiceThatBeginsLater() async throws {
+        let directory = try self.makeDirectory(); defer { try? FileManager.default.removeItem(at: directory) }
+        let url = Stream.url(in: directory), stream = try XCTUnwrap(Stream.attach(sessionDirectory: directory))
+        try self.feed(stream, self.microphone, 0..<50)
+        try stream.mark(JSONEncoder().encode(MeetingRecordingPart(track: 2, firstFrame: 0, origin: 0)))
+        let promised = try XCTUnwrap(self.contents(url).tracks.first { $0.number == 1 })
+        XCTAssertEqual(promised.sampleRate, 48_000)
+        XCTAssertEqual(promised.channelCount, 2)
+
+        try self.feed(stream, self.application, 50..<100, rate: 24_000, channels: 1)
+        let heard = try XCTUnwrap(self.contents(url).tracks.first { $0.number == 1 })
+        XCTAssertEqual(heard.sampleRate, 24_000)
+        XCTAssertEqual(heard.channelCount, 1)
+        try stream.detach()
+
+        XCTAssertEqual(try self.clicks(url, self.application, origin: 0), Array(5..<10))
+        XCTAssertEqual(try self.clicks(url, self.microphone, origin: 0), Array(0..<5))
+        let system = try await self.systemClicks(url, origin: 0)
+        XCTAssertEqual(system, [1: Array(5..<10), 2: Array(0..<5)])
+
+        // The recording goes on, and its new index is noticed as well.
+        XCTAssertEqual(try self.contents(url).playbackStart, 0, accuracy: 0.001)
+        let again = try XCTUnwrap(Stream.attach(sessionDirectory: directory))
+        try self.feed(again, self.application, 120..<150, rate: 24_000, channels: 1)
+        try again.detach()
+        XCTAssertTrue(try self.contents(url).isFinished)
+        XCTAssertEqual(try self.clicks(url, self.application, origin: 0), Array(5..<10) + Array(12..<15))
+    }
+
     func testAnotherSampleRateIsConvertedAndStaysInPlace() throws {
         let directory = try self.makeDirectory(); defer { try? FileManager.default.removeItem(at: directory) }
         let stream = try XCTUnwrap(Stream.attach(sessionDirectory: directory))

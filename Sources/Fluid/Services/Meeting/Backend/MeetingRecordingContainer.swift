@@ -270,6 +270,8 @@ nonisolated struct MeetingRecordingContents {
     /// The second of frame 0's clock at which a player begins: that of the earliest sound once the file has its index.
     var playbackStart: Double { self.indexStart ?? 0 }
     private var indexStart: Double?
+    /// The description of the tracks as it was read.
+    private(set) var head = Data()
 
     func packetCount(of track: UInt32) -> Int64 {
         self.runs[track]?.last.map { $0.firstPacket + Int64($0.sizes.count) } ?? 0
@@ -296,7 +298,14 @@ nonisolated struct MeetingRecordingContents {
         guard let reserved = Self.bytes(file, Container.reservedOffset, 16) else { throw Container.Failure.notARecording }
         self.isFinished = Self.type(reserved, 0) == "mdat"
         guard self.isFinished || Self.type(reserved, 0) == "free" else { throw Container.Failure.notARecording }
-        if !self.isFinished { self.indexStart = nil }
+        // A finished recording can go on and get another index.
+        self.indexStart = nil
+        // A source that begins later brings its own format, and its track is described anew in the same place.
+        if !self.head.isEmpty, let now = Self.bytes(file, Container.reservedOffset + 16, self.head.count), now != self.head {
+            let tracks = Self.tracks(in: now)
+            guard !tracks.isEmpty else { throw Container.Failure.notARecording }
+            self.tracks = tracks; self.head = now
+        }
         // One read covers the headers of a fragment and usually its sound too.
         var window = Data(), windowStart: Int64 = 0
         func piece(_ offset: Int64, _ count: Int) -> Data? {
@@ -308,18 +317,18 @@ nonisolated struct MeetingRecordingContents {
             let start = window.startIndex + Int(offset - windowStart)
             return Data(window[start..<(start + count)])
         }
-        while let header = piece(self.end, 8) {
+        while let header = self.isFinished && !self.tracks.isEmpty ? Self.bytes(file, self.end, 8) : piece(self.end, 8) {
             let length = Int64(Self.u32(header, 0)), type = Self.type(header, 0)
             guard length >= 8, self.end + length <= size else { return }
             switch type {
             case "moov":
                 // The second one is the index of a finished file, or of one that was about to be finished.
                 guard self.tracks.isEmpty else {
-                    if self.isFinished, self.indexStart == nil { self.indexStart = piece(self.end, 280).flatMap(self.start(inIndex:)) }
+                    if self.isFinished { self.indexStart = Self.bytes(file, self.end, 280).flatMap(self.start(inIndex:)) }
                     return
                 }
                 guard length < 1 << 20, let body = piece(self.end, Int(length)) else { return }
-                self.tracks = Self.tracks(in: body)
+                self.tracks = Self.tracks(in: body); self.head = body
                 guard !self.tracks.isEmpty else { throw Container.Failure.notARecording }
             case "uuid":
                 guard length <= Int64(Container.maximumMarkBytes) + 24, let body = piece(self.end, Int(length)) else { return }

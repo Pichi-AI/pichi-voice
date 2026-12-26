@@ -42,8 +42,8 @@ extension MeetingSegmentPlayback {
             }
         }.value
         try Task.checkCancellation()
-        let sounds = try await self.sounds(of: plans.flatMap(\.slices).map(\.url), skippingUnreadable: true)
-        let voices = plans.map { (id: $0.id, slices: $0.slices.filter { sounds[$0.url] != nil }) }.filter { !$0.slices.isEmpty }
+        let sounds = try await self.sounds(of: plans.flatMap(\.slices).map(\.source), skippingUnreadable: true)
+        let voices = plans.map { (id: $0.id, slices: $0.slices.filter { sounds[$0.source] != nil }) }.filter { !$0.slices.isEmpty }
         let stretches = MeetingSegmentPlaybackPlan.stretches(of: voices.map(\.slices))
         guard !stretches.isEmpty else { throw MeetingSegmentPlaybackError.unavailable }
         let composition = AVMutableComposition()
@@ -51,16 +51,16 @@ extension MeetingSegmentPlayback {
         for voice in voices {
             guard let output = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
             else { throw MeetingSegmentPlaybackError.unavailable }
-            var previousEnd = CMTime.zero, formats: [URL: (soundEnd: CMTime, scale: CMTimeScale)] = [:]
+            var previousEnd = CMTime.zero, formats: [MeetingSegmentPlaybackPlan.Source: (soundEnd: CMTime, scale: CMTimeScale)] = [:]
             for slice in MeetingSegmentPlaybackPlan.joined(voice.slices) {
                 try Task.checkCancellation()
-                guard let sound = sounds[slice.url] else { continue }
+                guard let sound = sounds[slice.source] else { continue }
                 do {
-                    if formats[slice.url] == nil {
+                    if formats[slice.source] == nil {
                         let (range, scale) = try await sound.track.load(.timeRange, .naturalTimeScale)
-                        formats[slice.url] = (range.end, scale)
+                        formats[slice.source] = (range.end, scale)
                     }
-                    guard let format = formats[slice.url] else { continue }
+                    guard let format = formats[slice.source] else { continue }
                     let start = MeetingSegmentPlaybackPlan.elapsed(at: slice.position, in: stretches)
                     let source = CMTimeRange(start: MeetingAudioExporter.time(slice.start, format.scale), end: MeetingAudioExporter.time(slice.end, format.scale))
                     try MeetingAudioExporter.insert(source, of: sound.track, into: output, start: MeetingAudioExporter.time(start, format.scale),
@@ -89,6 +89,13 @@ nonisolated extension MeetingSegmentPlaybackPlan {
         }
     }
 
+    /// Where a player finds the sound: the file, the track in it and the second at which it begins there.
+    static func source(of sound: MeetingStoredSound, in directory: URL) throws -> (Source, first: Double) {
+        let url = try MeetingChunkPathConfinement.containedURL(sessionDirectory: directory, relativePath: sound.path)
+        let place = try sound.place(at: url)
+        return (Source(url: url, track: place.track.map(CMPersistentTrackID.init)), place.second)
+    }
+
     static func hasSteadyClock(_ track: MeetingAudioTrack) -> Bool {
         track.clockDrift == nil && track.captureEras?.contains(where: { $0.clockDrift != nil }) != true
     }
@@ -110,17 +117,17 @@ nonisolated extension MeetingSegmentPlaybackPlan {
         let sample = 1.0 / 48_000
         return slices.sorted { $0.position < $1.position }.reduce(into: []) { joined, slice in
             guard let last = joined.last else { return joined.append(slice) }
-            let isNext = last.url == slice.url && abs(slice.start - last.end) < sample
+            let isNext = last.source == slice.source && abs(slice.start - last.end) < sample
                 && abs((slice.position + slice.duration - last.position) - (slice.end - last.start)) < sample
             if isNext {
-                joined[joined.count - 1] = Slice(url: last.url, start: last.start, end: slice.end, position: last.position,
+                joined[joined.count - 1] = Slice(source: last.source, start: last.start, end: slice.end, position: last.position,
                                                  duration: slice.position + slice.duration - last.position)
                 return
             }
             let late = max(0, last.position + last.duration - slice.position)
             guard late > self.joint else { return joined.append(slice) }
             guard late < slice.duration, slice.start + late < slice.end else { return }
-            joined.append(Slice(url: slice.url, start: slice.start + late, end: slice.end, position: slice.position + late, duration: slice.duration - late))
+            joined.append(Slice(source: slice.source, start: slice.start + late, end: slice.end, position: slice.position + late, duration: slice.duration - late))
         }
     }
 

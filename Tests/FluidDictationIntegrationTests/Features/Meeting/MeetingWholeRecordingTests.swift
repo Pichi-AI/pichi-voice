@@ -1,6 +1,7 @@
 @preconcurrency import AVFoundation
 @testable import FluidVoice_Debug
 import CoreMedia
+import os
 import SwiftUI
 import XCTest
 
@@ -62,7 +63,7 @@ final class MeetingWholeRecordingTests: XCTestCase {
     // MARK: - The pieces
 
     private func slice(_ name: String, _ start: Double, _ end: Double, at position: Double, lasting duration: Double? = nil) -> Plan.Slice {
-        .init(url: URL(fileURLWithPath: "/\(name)"), start: start, end: end, position: position, duration: duration ?? end - start)
+        .init(source: .init(url: URL(fileURLWithPath: "/\(name)"), track: nil), start: start, end: end, position: position, duration: duration ?? end - start)
     }
 
     func testMeasuredPiecesOfAFilePlayAsOneUntilTheyAreASampleOff() {
@@ -185,6 +186,62 @@ final class MeetingWholeRecordingTests: XCTestCase {
                 XCTAssertLessThan(self.level(frequency, in: played, from: from, to: to), 0.03, "\(frequency) is heard at the wrong time")
             }
         }
+    }
+
+    /// A call as it is recorded: both voices in one file, each in a track of its own, with a second in which the
+    /// microphone was away. The voices begin at different moments and have different rates.
+    func testBothVoicesOfOneFileAreHeardAndSharedEachInItsTime() async throws {
+        func record(_ kind: MeetingAudioTrackKind, _ writer: MeetingAudioChunkWriter, rate: Double, _ tones: [(tone: Double, tenths: Range<Int>)]) async throws {
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)), frames = Int(rate) / 10
+            for (tone, tenths) in tones {
+                for tenth in tenths {
+                    let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+                    buffer.frameLength = AVAudioFrameCount(frames)
+                    for frame in 0..<frames { buffer.floatChannelData?[0][frame] = Float(0.3 * sin(Double(tenth * frames + frame) * 2 * .pi * tone / rate)) }
+                    let sample = try MeetingCapturePCMConverter.sampleBuffer(buffer: buffer, presentationTime: CMTime(value: CMTimeValue(tenth), timescale: 10))
+                    while !writer.enqueue(sample) { try await Task.sleep(for: .milliseconds(5)) }
+                }
+            }
+        }
+        var tracks: [MeetingAudioTrack] = []
+        let writers = try [MeetingAudioTrackKind.microphone, .applicationAudio].map {
+            try MeetingAudioChunkWriter(track: self.track($0, []), sessionDirectory: self.folder, chunkDuration: 2, eventHandler: { _ in })
+        }
+        try await record(.microphone, writers[0], rate: 16_000, [(440, 0..<20), (880, 30..<60)])
+        try await record(.applicationAudio, writers[1], rate: 48_000, [(660, 5..<65)])
+        for writer in writers { await tracks.append(writer.stop()) }
+        XCTAssertEqual(Set(tracks.flatMap(\.chunks).map(\.relativeFilePath)), ["tracks/recording.mp4"])
+        XCTAssertGreaterThan(tracks[1].chunks.count, 2, "The parts of a long recording are marks in the file")
+        let session = self.session(tracks)
+
+        let sound = try await MeetingSegmentPlayback.wholeRecording(of: session, directory: self.folder), played = try self.heard(sound)
+        let shared = self.folder.appendingPathComponent("shared")
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: false)
+        let copies = OSAllocatedUnfairLock(initialState: 0)
+        let file = try await MeetingAudioExporter.export(of: session, from: self.folder, into: shared, copyItem: { copies.withLock { $0 += 1 }; try FileManager.default.copyItem(at: $0, to: $1) })
+        let exported = try await self.heard(AVURLAsset(url: file))
+
+        XCTAssertEqual(copies.withLock { $0 }, 1, "One file is copied once, not for each part")
+        XCTAssertEqual(sound.stretches.map(\.position), [0])
+        XCTAssertEqual(sound.end, 6.5, accuracy: 0.001)
+        for (name, samples) in [("played", played), ("shared", exported)] {
+            for (tone, start, end) in [(440.0, 0.0, 2.0), (880, 3, 6), (660, 0.5, 6.5)] {
+                let quiet = stride(from: start + 0.05, to: end - 0.1, by: 0.05).filter { self.level(tone, in: samples, from: $0, to: $0 + 0.05) < 0.12 }
+                XCTAssertEqual(quiet, [], "\(tone) is missing at these seconds, \(name)")
+            }
+            for (tone, start, end) in [(440.0, 2.05, 6.4), (880, 0.05, 2.95), (660, 0.05, 0.45), (880, 6.05, 6.4)] {
+                XCTAssertLessThan(self.level(tone, in: samples, from: start, to: end), 0.01, "\(tone) is heard at the wrong time, \(name)")
+            }
+        }
+
+        // A paragraph has the sound of its own voice only.
+        var words = PichiMeetingUIFixtures.withTranscript(session, texts: ["Agreed"]).transcriptSegments[0]
+        words.start = .init(value: 3500, timescale: 1000); words.end = .init(value: 5500, timescale: 1000)
+        words.sourceTrackID = tracks[0].id
+        let paragraph = try await self.heard(MeetingSegmentPlayback.paragraph(of: session, segment: words, directory: self.folder))
+        XCTAssertEqual(Double(paragraph.count) / 16_000, 2, accuracy: 0.002)
+        XCTAssertEqual(self.level(880, in: paragraph, from: 0.05, to: 1.95), 0.3, accuracy: 0.02)
+        XCTAssertLessThan(self.level(660, in: paragraph, from: 0.05, to: 1.95), 0.01)
     }
 
     /// Every device has a clock of its own. The voices stay together to the end, and no piece is lost at a joint.

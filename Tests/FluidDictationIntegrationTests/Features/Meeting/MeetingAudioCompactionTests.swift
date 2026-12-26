@@ -66,7 +66,7 @@ final class MeetingAudioCompactionTests: XCTestCase {
         let slicesAfter = try MeetingSegmentPlaybackPlan.slices(session: after, segment: segment, directory: recording.directory)
         XCTAssertEqual(slicesAfter.map(\.start), slicesBefore.map(\.start))
         XCTAssertEqual(slicesAfter.map(\.end), slicesBefore.map(\.end))
-        XCTAssertEqual(slicesAfter.map(\.url.lastPathComponent), ["000001.m4a"])
+        XCTAssertEqual(slicesAfter.map(\.source.url.lastPathComponent), ["000001.m4a"])
         let samplesAfter = try await self.materialized(after, in: recording.directory)
         XCTAssertEqual(samplesAfter.count, samplesBefore.count)
         // An unfinished transcription goes on from its saved state only when its input looks the same.
@@ -114,8 +114,8 @@ final class MeetingAudioCompactionTests: XCTestCase {
         let after = try await self.stored(recording.id)
         let slices = try MeetingSegmentPlaybackPlan.slices(session: after, segment: self.segment(after, from: 1.5, to: 4.5),
                                                            directory: recording.directory)
-        XCTAssertEqual(slices.map(\.url.lastPathComponent), ["000000.m4a", "000001.m4a", "000002.m4a"])
-        XCTAssertTrue(slices.allSatisfy { FileManager.default.fileExists(atPath: $0.url.path) })
+        XCTAssertEqual(slices.map(\.source.url.lastPathComponent), ["000000.m4a", "000001.m4a", "000002.m4a"])
+        XCTAssertTrue(slices.allSatisfy { FileManager.default.fileExists(atPath: $0.source.url.path) })
 
         // The whole recording is heard through the saved result too, also without a file that is gone.
         let whole = try MeetingSegmentPlaybackPlan.wholeTrack(after.audioTracks[0].id, of: after)
@@ -124,7 +124,7 @@ final class MeetingAudioCompactionTests: XCTestCase {
         )
         XCTAssertEqual(stretches.map(\.position), [0, 2, 4])
         self.assertTones(try self.heard(sound))
-        try FileManager.default.removeItem(at: slices[1].url)
+        try FileManager.default.removeItem(at: slices[1].source.url)
         let (_, rest) = try await MeetingSegmentPlayback.composition(
             session: after, segment: whole, directory: recording.directory, skippingUnreadable: true
         )

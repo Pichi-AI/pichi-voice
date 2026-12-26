@@ -462,14 +462,14 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                                                   skippingUnreadable: skippingUnreadable)
         }.value
         try Task.checkCancellation()
-        let sounds = try await Self.sounds(of: plan.map(\.url), skippingUnreadable: skippingUnreadable)
+        let sounds = try await Self.sounds(of: plan.map(\.source), skippingUnreadable: skippingUnreadable)
         let composition = AVMutableComposition()
         guard let output = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
         else { throw MeetingSegmentPlaybackError.unavailable }
         var cursor = CMTime.zero, stretches: [MeetingSegmentPlaybackPlan.Stretch] = []
         for slice in plan {
             try Task.checkCancellation()
-            guard let sound = sounds[slice.url] else { continue }
+            guard let sound = sounds[slice.source] else { continue }
             let range = CMTimeRange(
                 start: CMTime(seconds: slice.start, preferredTimescale: 48_000),
                 duration: CMTime(seconds: slice.end - slice.start, preferredTimescale: 48_000)
@@ -491,31 +491,32 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         let track: AVAssetTrack
     }
 
-    /// A long recording has a file for every minute, so several are opened at a time.
-    nonisolated static func sounds(of urls: [URL], skippingUnreadable: Bool) async throws -> [URL: Sound] {
-        var waiting = Array(Set(urls))[...], sounds: [URL: Sound] = [:]
-        try await withThrowingTaskGroup(of: (URL, Sound?).self) { group in
+    /// A long recording of an earlier version has a file for every minute, so several are opened at a time.
+    nonisolated static func sounds(of sources: [MeetingSegmentPlaybackPlan.Source],
+                                   skippingUnreadable: Bool) async throws -> [MeetingSegmentPlaybackPlan.Source: Sound] {
+        var waiting = Array(Set(sources))[...], sounds: [MeetingSegmentPlaybackPlan.Source: Sound] = [:]
+        try await withThrowingTaskGroup(of: (MeetingSegmentPlaybackPlan.Source, Sound?).self) { group in
             func open() {
-                guard let url = waiting.popFirst() else { return }
+                guard let source = waiting.popFirst() else { return }
                 group.addTask {
-                    do { return (url, try await Self.sound(of: url)) } catch {
+                    do { return (source, try await Self.sound(of: source)) } catch {
                         // One lost minute does not take the rest of the recording with it.
                         guard skippingUnreadable, !Task.isCancelled else { throw error }
-                        return (url, nil)
+                        return (source, nil)
                     }
                 }
             }
             for _ in 0..<8 { open() }
-            while let (url, sound) = try await group.next() {
-                sounds[url] = sound
+            while let (source, sound) = try await group.next() {
+                sounds[source] = sound
                 open()
             }
         }
         return sounds
     }
 
-    private nonisolated static func sound(of url: URL) async throws -> Sound {
-        let asset = AVURLAsset(url: url)
+    private nonisolated static func sound(of source: MeetingSegmentPlaybackPlan.Source) async throws -> Sound {
+        let asset = AVURLAsset(url: source.url)
         let deadline = Task {
             do { try await Task.sleep(for: .seconds(15)) } catch { return }
             asset.cancelLoading()
@@ -524,7 +525,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         let tracks = try await withTaskCancellationHandler {
             try await asset.loadTracks(withMediaType: .audio)
         } onCancel: { asset.cancelLoading() }
-        guard let track = tracks.first else { throw MeetingSegmentPlaybackError.unavailable }
+        guard let track = tracks.first(where: { source.track == nil || $0.trackID == source.track }) else { throw MeetingSegmentPlaybackError.unavailable }
         return Sound(asset: asset, track: track)
     }
 }
@@ -534,8 +535,14 @@ nonisolated enum MeetingSegmentPlaybackError: Error {
 }
 
 nonisolated enum MeetingSegmentPlaybackPlan {
-    struct Slice: Equatable {
+    /// A file, and which of its tracks where it holds several sources.
+    struct Source: Hashable {
         let url: URL
+        let track: CMPersistentTrackID?
+    }
+
+    struct Slice: Equatable {
+        let source: Source
         let start: Double
         let end: Double
         /// Where it begins in the recording.
@@ -737,9 +744,9 @@ nonisolated enum MeetingSegmentPlaybackPlan {
             let offset = chunk.presentationStart.seconds - origin
             let start = max(segment.start.seconds, offset)
             let end = min(segment.end.seconds, chunk.presentationEnd.seconds - origin)
-            guard end > start, let path = MeetingAudioExporter.relativePath(of: chunk, hostClock: false) else { continue }
-            let url = try MeetingChunkPathConfinement.containedURL(sessionDirectory: directory, relativePath: path)
-            slices.append(Slice(url: url, start: start - offset, end: end - offset, position: start, duration: end - start))
+            guard end > start, let sound = MeetingAudioExporter.sound(of: chunk, hostClock: false) else { continue }
+            let (source, first) = try self.source(of: sound, in: directory)
+            slices.append(Slice(source: source, start: first + start - offset, end: first + end - offset, position: start, duration: end - start))
         }
         guard !slices.isEmpty else { throw MeetingSegmentPlaybackError.unavailable }
         return slices
@@ -747,15 +754,15 @@ nonisolated enum MeetingSegmentPlaybackPlan {
 
     private static func slices(segment: MeetingTranscriptSegment, chunk: MeetingAudioChunk, origin: Double, directory: URL) throws -> [Slice] {
         let mapping = try MeetingHostClockMapping.validated(chunk: chunk)
-        guard let path = MeetingAudioExporter.relativePath(of: chunk, hostClock: true) else { throw MeetingSegmentPlaybackError.unavailable }
-        let url = try MeetingChunkPathConfinement.containedURL(sessionDirectory: directory, relativePath: path)
+        guard let sound = MeetingAudioExporter.sound(of: chunk, hostClock: true) else { throw MeetingSegmentPlaybackError.unavailable }
+        let (source, first) = try self.source(of: sound, in: directory)
         return try mapping.spans.compactMap { clockSpan in
             let start = max(segment.start.seconds, clockSpan.hostStart.seconds - origin)
             let end = min(segment.end.seconds, clockSpan.hostEnd.seconds - origin)
             guard end > start else { return nil }
             guard let mapped = try MeetingHostClockMapping.piece(in: .init(start: start, end: end), chunk: chunk, origin: origin)
             else { throw MeetingSegmentPlaybackError.unavailable }
-            return Slice(url: url, start: mapped.source.start, end: mapped.source.end, position: start, duration: end - start)
+            return Slice(source: source, start: first + mapped.source.start, end: first + mapped.source.end, position: start, duration: end - start)
         }
     }
 
@@ -774,9 +781,9 @@ nonisolated enum MeetingSegmentPlaybackPlan {
                 guard sourceStart.isFinite, sourceEnd.isFinite, sourceStart >= 0, sourceEnd > sourceStart else {
                     throw MeetingSegmentPlaybackError.unavailable
                 }
-                let url = try MeetingChunkPathConfinement.containedURL(sessionDirectory: directory,
-                    relativePath: compactPaths[span.chunkID] ?? span.storedFile.path)
-                slices.append(Slice(url: url, start: sourceStart, end: sourceEnd, position: start, duration: end - start))
+                let sound = compactPaths[span.chunkID].map { MeetingStoredSound(path: $0, byteCount: 0, sha256: "") } ?? span.storedFile
+                let (source, first) = try self.source(of: sound, in: directory)
+                slices.append(Slice(source: source, start: first + sourceStart, end: first + sourceEnd, position: start, duration: end - start))
             } catch {
                 guard skippingUnreadable else { throw error }
             }

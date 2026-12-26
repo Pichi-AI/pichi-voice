@@ -35,9 +35,12 @@ nonisolated enum MeetingAudioExporter {
         session.audioTracks.filter { $0.chunks.contains { $0.finalizationState == .finalized && $0.byteCount > 0 } }
     }
 
-    /// The file a chunk is read from.
-    static func relativePath(of chunk: MeetingAudioChunk, hostClock: Bool) -> String? {
-        hostClock ? chunk.compactAudio?.relativeFilePath ?? chunk.captureAnalysisAsset?.relativeFilePath : MeetingAudioPresentation.relativePlaybackPath(for: chunk)
+    /// The sound a chunk is played from: a file, or its place in the recording's one file.
+    static func sound(of chunk: MeetingAudioChunk, hostClock: Bool) -> MeetingStoredSound? {
+        let path = hostClock ? chunk.compactAudio?.relativeFilePath ?? chunk.captureAnalysisAsset?.relativeFilePath
+            : MeetingAudioPresentation.relativePlaybackPath(for: chunk)
+        let stored = chunk.storedSound
+        return path.map { $0 == stored.path ? stored : MeetingStoredSound(path: $0, byteCount: 0, sha256: "") }
     }
 
     /// Leaves headroom when microphone and system audio speak together.
@@ -65,7 +68,7 @@ nonisolated enum MeetingAudioExporter {
         let composition = AVMutableComposition()
         let origin = MeetingAnalysisManifest.presentationOrigin(of: session)
         guard origin.isFinite else { throw CocoaError(.fileReadCorruptFile) }
-        var inserted = false
+        var inserted = false, copies: [URL: URL] = [:]
         for track in audibleTracks(of: session) {
             guard let output = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
             else { throw CocoaError(.fileReadCorruptFile) }
@@ -74,32 +77,37 @@ nonisolated enum MeetingAudioExporter {
                 where chunk.finalizationState == .finalized && chunk.byteCount > 0 {
                 try Task.checkCancellation()
                 let hostClock = session.timebase.recordingTimePolicy == .hostMonotonicV1
-                guard let path = relativePath(of: chunk, hostClock: hostClock), chunk.presentationStart.timescale > 0, chunk.presentationEnd.timescale > 0,
+                guard let sound = sound(of: chunk, hostClock: hostClock), chunk.presentationStart.timescale > 0, chunk.presentationEnd.timescale > 0,
                       chunk.presentationEnd > chunk.presentationStart else { throw CocoaError(.fileReadCorruptFile) }
-                let source = try MeetingChunkPathConfinement.containedURL(sessionDirectory: sourceDirectory, relativePath: path)
-                let local = staging.appendingPathComponent(UUID().uuidString).appendingPathExtension(source.pathExtension)
+                let source = try MeetingChunkPathConfinement.containedURL(sessionDirectory: sourceDirectory, relativePath: sound.path)
+                let local = copies[source] ?? staging.appendingPathComponent(UUID().uuidString).appendingPathExtension(source.pathExtension)
                 // Retain a private snapshot so deletion cannot produce a successful partial export.
-                try copyItem(source, local)
+                if copies.updateValue(local, forKey: source) == nil { try copyItem(source, local) }
                 try Task.checkCancellation()
                 let asset = AVURLAsset(url: local)
                 let tracks = try await withTaskCancellationHandler {
                     try await asset.loadTracks(withMediaType: .audio)
                 } onCancel: { asset.cancelLoading() }
-                guard let input = tracks.first else { throw CocoaError(.fileReadCorruptFile) }
-                let (available, scale) = try await input.load(.timeRange, .naturalTimeScale)
+                let place = try sound.place(at: local)
+                guard let input = tracks.first(where: { place.track == nil || $0.trackID == place.track.map(CMPersistentTrackID.init) })
+                else { throw CocoaError(.fileReadCorruptFile) }
+                var (available, scale) = try await input.load(.timeRange, .naturalTimeScale)
+                if let part = sound.place {
+                    available = available.intersection(.init(start: time(place.second, scale), duration: time(Double(part.frames.count) / Double(scale), scale)))
+                }
                 guard available.isValid, available.duration.isNumeric, available.duration > .zero else {
                     throw CocoaError(.fileReadCorruptFile)
                 }
                 if hostClock {
                     let mapping = try MeetingHostClockMapping.validated(chunk: chunk)
-                    let decoded = try AVAudioFile(forReading: local)
+                    let decoded = try sound.open(at: local)
                     guard let metadata = chunk.captureAnalysisAsset, let sampleRate = metadata.sampleRate,
                           decoded.length == mapping.frameCount, decoded.processingFormat.sampleRate == sampleRate,
                           Int(decoded.processingFormat.channelCount) == metadata.channelCount else {
                         throw CocoaError(.fileReadCorruptFile)
                     }
                     for piece in pieces(of: mapping, sampleRate: sampleRate) {
-                        let range = CMTimeRange(start: time(piece.frameStart / sampleRate, scale), end: time(piece.frameEnd / sampleRate, scale))
+                        let range = CMTimeRange(start: time(place.second + piece.frameStart / sampleRate, scale), end: time(place.second + piece.frameEnd / sampleRate, scale))
                         try insert(range, of: input, into: output, start: time(piece.hostStart.seconds - origin, scale),
                                    end: time(piece.hostEnd.seconds - origin, scale), soundEnd: available.end, previousEnd: &previousEnd)
                     }

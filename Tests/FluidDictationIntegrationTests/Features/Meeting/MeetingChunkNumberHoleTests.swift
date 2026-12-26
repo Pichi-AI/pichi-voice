@@ -66,7 +66,7 @@ final class MeetingChunkNumberHoleTests: XCTestCase {
         let writer = try recording.writer(.microphone)
         try await self.feed(writer, at: 0)
         try await self.feed(writer, at: 2, value: .nan)
-        for index in 201..<401 { try await self.feed(writer, at: Double(index) / 100) }
+        for index in 201..<401 { try await self.feed(writer, at: Double(index) / 100 + 0.000_001) }
         _ = await writer.beginSplice()
         let killed = try await self.copyOfTheDisk(writer)
         _ = await writer.stop()

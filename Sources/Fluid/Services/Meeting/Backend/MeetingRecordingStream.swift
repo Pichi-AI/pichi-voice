@@ -58,6 +58,7 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
     private var end: Int64 = 0
     private var unwritten = Data()
     private var sequence: UInt32 = 0
+    private var headLength = 0
     /// The meeting-clock second of frame 0.
     private var origin: Double?
     private var syncPending = false
@@ -192,6 +193,8 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
             let replacement = try Self.newTrack(source, sampleRate: sampleRate, channelCount: channelCount)
             self.tracks[source.number] = replacement
             let head = Container.head(tracks: self.tracks.values.map(\.description).sorted { $0.number < $1.number })
+            // Sound may follow already, so the place cannot grow. The guessed format takes a converted sound as well.
+            guard head.count == self.headLength else { self.tracks[source.number] = track; return track }
             do { try self.writeFully(head.dropFirst(Int(Container.reservedOffset) + 16), at: Container.reservedOffset + 16) }
             catch { self.tracks[source.number] = track; throw error }
             return replacement
@@ -231,7 +234,7 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
             let head = Container.head(tracks: tracks.values.map(\.description).sorted { $0.number < $1.number })
             try self.writeFully(head[...], at: 0)
             self.tracks = tracks
-            self.end = Int64(head.count)
+            self.end = Int64(head.count); self.headLength = head.count
             self.origin = second
         } catch {
             close(file); self.file = -1
@@ -264,6 +267,7 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
             try self.writeFully(Container.openHeader()[...], at: Container.reservedOffset)
             guard ftruncate(file, off_t(contents.end)) == 0 else { throw Container.Failure.writeFailed(errno) }
         } catch { self.file = -1; throw error }
+        self.headLength = Int(Container.reservedOffset) + 16 + contents.head.count
         self.tracks = tracks; self.end = contents.end; self.sequence = contents.fragmentCount
     }
 
