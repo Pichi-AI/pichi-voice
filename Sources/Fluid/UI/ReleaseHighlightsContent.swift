@@ -7,9 +7,9 @@ enum CohereFastModeCopy {
 
 /// The sheet reads the same Markdown shipped for this exact GitHub release.
 nonisolated struct ReleaseHighlightsContent {
-    enum Destination { case history, meetings, meetingSettings, privacy, dictionary, agents }
+    enum Destination { case history, meetings, meetingSettings, privacy, dictionary, agents, dictations }
     enum Preview { case updates, history, meeting, privacy, savedRecording, callDetection, meetingList, transcriptPages, browserCalls,
-                       meetingSearch, meetingNotes, calendarNames, wordPlayback, savedCorrection, agentAccess, newLook, compactRecordings }
+                       meetingSearch, meetingNotes, calendarNames, wordPlayback, savedCorrection, agentAccess, newLook, compactRecordings, soundWave }
 
     struct Feature: Identifiable {
         let id: Int
@@ -128,6 +128,9 @@ nonisolated struct ReleaseHighlightsContent {
         case ("v0.9.3", 0): (.wordPlayback, "Transcript", "Open meetings", .meetings)
         case ("v0.9.3", 1): (.compactRecordings, "Meetings", "Open meetings", .meetings)
         case ("v0.9.3", 2): (.agentAccess, "AI Agents", "Open settings", .agents)
+        case ("v0.9.4", 0): (.soundWave, "History", "Open history", .dictations)
+        case ("v0.9.4", 1): (.agentAccess, "AI Agents", "Open settings", .agents)
+        case ("v0.9.4", 2): (.wordPlayback, "Transcript", "Open meetings", .meetings)
         default: nil
         }
     }
