@@ -4,7 +4,7 @@ import Foundation
 @preconcurrency import ScreenCaptureKit
 
 nonisolated protocol MeetingWindowVideoSource: Sendable {
-    func start(_ input: MeetingWindowVideoInput, highDefinition: Bool) async throws -> MeetingVideoEncoding
+    func start(_ input: MeetingWindowVideoInput, quality: MeetingVideoQuality) async throws -> MeetingVideoEncoding
     func verify() throws
     func stop() async
 }
@@ -98,7 +98,7 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
               row[kCGWindowName as String] as? String == window.title else { throw Status.windowChanged }
     }
 
-    func start(_ input: MeetingWindowVideoInput, highDefinition: Bool) async throws -> MeetingVideoEncoding {
+    func start(_ input: MeetingWindowVideoInput, quality: MeetingVideoQuality) async throws -> MeetingVideoEncoding {
         try verify()
         let windows = try await Self.visibleWindows()
         guard let selected = windows.first(where: { $0.windowID == window.id }),
@@ -106,12 +106,12 @@ final nonisolated class MeetingWindowScreenSource: NSObject, MeetingWindowVideoS
         try verify()
         guard input.end == nil, PrivateProfileStorage.acceptsNewWork,
               PrivateProfileStorage.current.generation == window.generation else { throw Status.profile }
-        let encoding = MeetingVideoEncoding(size: selected.frame.size, highDefinition: highDefinition)
+        let encoding = MeetingVideoEncoding(size: selected.frame.size, quality: quality)
         let config = SCStreamConfiguration()
         config.width = encoding.width
         config.height = encoding.height
         config.scalesToFit = true
-        config.minimumFrameInterval = CMTime(value: 1, timescale: MeetingVideoEncoding.fps)
+        config.minimumFrameInterval = CMTime(value: 1, timescale: encoding.fps)
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         config.queueDepth = 3
         config.showsCursor = false
@@ -193,7 +193,7 @@ final nonisolated class MeetingWindowVideoCapture: Sendable {
             directory: directory,
             origin: origin,
             source: source,
-            highDefinition: { SettingsStore.shared.meetingVideoQuality == .p1080 },
+            quality: { SettingsStore.shared.meetingVideoQuality },
             admitted: { PrivateProfileStorage.acceptsNewWork && PrivateProfileStorage.isReadable(profile) },
             storage: {
                 let result = await MeetingVideoStorage.shared.check(session: session, directory: directory, profile: profile)
@@ -213,7 +213,7 @@ final nonisolated class MeetingWindowVideoCapture: Sendable {
     }
 
     init(input: MeetingWindowVideoInput, directory: URL, origin: CMTime, source: any MeetingWindowVideoSource,
-         highDefinition: @escaping @MainActor @Sendable () -> Bool,
+         quality: @escaping @MainActor @Sendable () -> MeetingVideoQuality,
          admitted: @escaping @Sendable () -> Bool,
          storage: @escaping @Sendable () async throws -> Bool,
          now: @escaping @Sendable () -> CMTime = { CMClockGetTime(CMClockGetHostTimeClock()) },
@@ -225,10 +225,10 @@ final nonisolated class MeetingWindowVideoCapture: Sendable {
             do {
                 guard input.end == nil, admitted() else { throw Status.profile }
                 await progress(.starting, false)
-                let high = await highDefinition()
+                let selectedQuality = await quality()
                 var nearLimit = try await storage()
                 guard input.end == nil, admitted() else { throw Status.profile }
-                let encoding = try await source.start(input, highDefinition: high)
+                let encoding = try await source.start(input, quality: selectedQuality)
                 guard input.end == nil, admitted() else { throw Status.profile }
                 try source.verify()
                 let started = now()

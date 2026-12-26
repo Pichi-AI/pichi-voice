@@ -29,10 +29,10 @@ final class MeetingWindowVideoTests: XCTestCase {
         var started: Bool { lock.withLock { starts == 1 } }
         var joined: Bool { lock.withLock { stops == 1 } }
         func refuse(_ status: Status) { lock.withLock { rejection = status } }
-        func start(_ input: MeetingWindowVideoInput, highDefinition: Bool) async throws -> MeetingVideoEncoding {
+        func start(_ input: MeetingWindowVideoInput, quality: MeetingVideoQuality) async throws -> MeetingVideoEncoding {
             lock.withLock { starts += 1 }
             try verify()
-            return MeetingVideoEncoding(size: CGSize(width: 1280, height: 720), highDefinition: highDefinition)
+            return MeetingVideoEncoding(size: CGSize(width: 1280, height: 720), quality: quality)
         }
         func verify() throws {
             if let refusal = lock.withLock({ rejection }) { throw refusal }
@@ -93,8 +93,8 @@ final class MeetingWindowVideoTests: XCTestCase {
     }
 
     func testBothQualityBoundsAndMailboxKeepOnlyTheNewestPicture() async throws {
-        let wide = MeetingVideoEncoding(size: .init(width: 4000, height: 1000), highDefinition: false)
-        let tall = MeetingVideoEncoding(size: .init(width: 1001, height: 2250), highDefinition: true)
+        let wide = MeetingVideoEncoding(size: .init(width: 4000, height: 1000), quality: .p720)
+        let tall = MeetingVideoEncoding(size: .init(width: 1001, height: 2250), quality: .p1080)
         XCTAssertEqual(wide.width, 1280)
         XCTAssertEqual(wide.height, 320)
         XCTAssertEqual(wide.bitsPerSecond, 170_000)
@@ -138,7 +138,7 @@ final class MeetingWindowVideoTests: XCTestCase {
                 directory: folder,
                 origin: origin,
                 source: source,
-                highDefinition: { false },
+                quality: { .p720 },
                 admitted: { reason != .profile },
                 storage: {
                     if reason == .storage { throw Status.storage }
@@ -166,7 +166,7 @@ final class MeetingWindowVideoTests: XCTestCase {
             directory: folder,
             origin: origin,
             source: source,
-            highDefinition: { false },
+            quality: { .p720 },
             admitted: { true },
             storage: { false },
             progress: { state, _ in result = state }
@@ -207,7 +207,7 @@ final class MeetingWindowVideoTests: XCTestCase {
                 directory: directory,
                 origin: origin,
                 source: source,
-                highDefinition: { false },
+                quality: { .p720 },
                 admitted: { reason != .profile || !changed.withLock { $0 } },
                 storage: {
                     if reason == .storage, changed.withLock({ $0 }) { throw Status.storage }
@@ -244,7 +244,7 @@ final class MeetingWindowVideoTests: XCTestCase {
             directory: directory,
             origin: origin,
             source: source,
-            highDefinition: { false },
+            quality: { .p720 },
             admitted: { true },
             storage: { true },
             progress: { status, near in
