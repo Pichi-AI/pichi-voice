@@ -178,6 +178,34 @@ final class MeetingRecordingStreamTests: XCTestCase {
         XCTAssertEqual(try self.contents(url).playbackStart, -0.5, accuracy: 0.001)
     }
 
+    /// The other source keeps the file open while the microphone stops and comes back.
+    func testReturningSourceExcludesEncoderPaddingFromItsSoundAndGap() async throws {
+        for start in [1, 3] {
+            let directory = try self.makeDirectory(); defer { try? FileManager.default.removeItem(at: directory) }
+            let url = Stream.url(in: directory)
+            let call = try XCTUnwrap(Stream.attach(sessionDirectory: directory))
+            let first = try XCTUnwrap(Stream.attach(sessionDirectory: directory))
+            try self.feed(call, self.application, 0..<40, channels: 2)
+            try self.feed(first, self.microphone, 0..<10)
+            try first.finish(source: self.microphone)
+            try first.detach()
+            let second = try XCTUnwrap(Stream.attach(sessionDirectory: directory))
+            let range = try self.feed(second, self.microphone, (start * 10)..<((start + 1) * 10))
+            try second.finish(source: self.microphone)
+            try second.detach()
+            try call.detach()
+
+            XCTAssertEqual(range.count, 48_000, "Only the captured second belongs to this part")
+            let reader = try MeetingRecordingReader(url: url, track: 2, frames: range)
+            XCTAssertEqual(try self.clicks(reader, from: Double(start)), [start])
+            if start == 3 {
+                XCTAssertEqual(range.lowerBound, 144_000, "Encoder padding consumes part of the pause")
+                let system = try await self.systemClicks(url, origin: 0)
+                XCTAssertEqual(system, [1: [0, 1, 2, 3], 2: [0, 3]])
+            }
+        }
+    }
+
     func testAFinishedFileGoesOnWithItsClock() async throws {
         let directory = try self.makeDirectory(); defer { try? FileManager.default.removeItem(at: directory) }
         let url = Stream.url(in: directory)
