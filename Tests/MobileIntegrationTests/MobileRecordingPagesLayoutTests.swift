@@ -93,10 +93,28 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         let first = MeetingSessionID(), second = MeetingSessionID()
         var open: MobileTranscriptExportRequest? = .init(id: first)
         let request = Binding(get: { open }, set: { open = $0 })
-        XCTAssertEqual(MobileTranscriptExportRequest.of(first, in: request).wrappedValue?.id, first)
-        XCTAssertNil(MobileTranscriptExportRequest.of(second, in: request).wrappedValue)
-        MobileTranscriptExportRequest.of(first, in: request).wrappedValue = nil
+        let firstSheet = MobileTranscriptExportRequest.of(first, in: request)
+        let secondSheet = MobileTranscriptExportRequest.of(second, in: request)
+        XCTAssertEqual(firstSheet.wrappedValue?.id, first)
+        XCTAssertNil(secondSheet.wrappedValue)
+        secondSheet.wrappedValue = nil
+        XCTAssertEqual(open?.id, first, "Another page cannot close this sheet")
+        firstSheet.wrappedValue = nil
         XCTAssertNil(open, "Closing the choices ends the request")
+
+        open = .init(id: second)
+        firstSheet.wrappedValue = .init(id: first, choice: .audio)
+        XCTAssertEqual(secondSheet.wrappedValue?.id, second, "A late tap cannot replace the next recording's request")
+        secondSheet.wrappedValue = .init(id: first, choice: .text)
+        XCTAssertEqual(secondSheet.wrappedValue?.id, second, "The sheet can only choose for its own recording")
+        XCTAssertNil(MobileTranscriptExportRequest.takeChoice(for: second, in: request))
+        secondSheet.wrappedValue = .init(id: second, choice: .protectedText)
+        XCTAssertNil(secondSheet.wrappedValue, "Choosing dismisses the sheet")
+        secondSheet.wrappedValue = nil
+        XCTAssertNil(MobileTranscriptExportRequest.takeChoice(for: first, in: request))
+        XCTAssertEqual(MobileTranscriptExportRequest.takeChoice(for: second, in: request), .protectedText)
+        XCTAssertNil(MobileTranscriptExportRequest.takeChoice(for: second, in: request), "Dismissal must only export once")
+        XCTAssertNil(open)
     }
 
     /// One capture source is not named on every turn; two sources still say which one spoke.

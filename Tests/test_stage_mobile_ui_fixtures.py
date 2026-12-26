@@ -170,6 +170,21 @@ class StageMobileUIFixturesTests(unittest.TestCase):
                 self.assertEqual(len(audio), chunk['byteCount'])
                 self.assertEqual(hashlib.sha256(audio).hexdigest(), chunk['sha256'])
 
+    def test_audio_only_export_keeps_the_sound_and_leaves_playback_untouched(self):
+        code, output = self.stage('--set', 'audio-only', '--set', 'playback')
+        self.assertEqual(code, 0)
+        self.assertIn('TEST_RUNNER_PICHI_AUDIO_ONLY_FIXTURE_STAGED=1', output)
+        folder = self.meetings / stage.sid(124)
+        session = json.loads((folder / 'session.json').read_text())
+        self.assertEqual(session['transcriptSegments'], [])
+        self.assertEqual(session['state'], 'completed')
+        chunk = session['audioTracks'][0]['chunks'][0]
+        self.assertEqual(chunk['finalizationState'], 'finalized')
+        self.assertEqual(hashlib.sha256((folder / chunk['relativeFilePath']).read_bytes()).hexdigest(), chunk['sha256'])
+        self.assertEqual(self.stage('--set', 'audio-only', '--clean')[0], 0)
+        self.assertFalse(folder.exists())
+        self.assertEqual(self.session_file('SavedPlaybackMeeting.json').read_bytes(), (FIXTURES / 'SavedPlaybackMeeting.json').read_bytes())
+
     def test_listening_rows_stay_inside_their_sound(self):
         self.stage('--set', 'listening')
         for number in (122, 123):
