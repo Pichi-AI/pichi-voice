@@ -41,6 +41,7 @@ final nonisolated class IndicTranscriber {
     static let inputSampleRate = 16_000
     static let placeholderWords = ["ENGLISH", "REDACTED"]
     static let placeholderLeastLetters = 3
+    private static let placeholderDelimiters = CharacterSet.punctuationCharacters.union(CharacterSet(charactersIn: "<>"))
     static let loopLongestPeriod = 16
     static let loopLeastCopies = 4
     static let loopLeastTokens = 12
@@ -62,7 +63,7 @@ final nonisolated class IndicTranscriber {
     static func spellsPlaceholder(_ word: String) -> Bool {
         // A single prefix may be a real word or code. Require a complete tag or a repeated
         // fragment, and trim punctuation only so a numeric suffix remains part of the word.
-        let letters = word.trimmingCharacters(in: .punctuationCharacters)
+        let letters = word.trimmingCharacters(in: self.placeholderDelimiters)
         if self.placeholderWords.contains(letters) { return true }
         guard letters.count >= 2 * self.placeholderLeastLetters,
               letters.allSatisfy({ ("A"..."Z").contains($0) }) else { return false }

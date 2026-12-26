@@ -22,6 +22,9 @@ final class MeetingTranscriptListening: ObservableObject {
     /// Something on the page is being typed into, so the page stays with it.
     private var isHeld = false
     private var words: [MeetingTranscriptSegmentID: (paragraph: Paragraph, words: MeetingSpokenWords)] = [:]
+    #if DEBUG
+    var cachedParagraphIDs: Set<MeetingTranscriptSegmentID> { Set(self.words.keys) }
+    #endif
     /// The row being said, which is found once and not for every word.
     private var activeRow: (segment: MeetingTranscriptSegmentID, index: Int)?
     private var seenJumps = 0
@@ -137,10 +140,13 @@ final class MeetingTranscriptListening: ObservableObject {
         let light = lights.first { $0.window != nil && $0.spoken != nil && $0.paragraph?.segments.contains { $0.id == active } == true }
         if let scroll = light?.enclosingScrollView { self.scroll = scroll }
         let place = self.scroll.flatMap { scroll in light?.spokenLine(on: scroll).map { (scroll, $0) } }
-        let spoken = Spoken(segment: active, page: place == nil ? self.spokenPage(active, at: moment) : self.page, line: place?.1.minY)
         let isJump = playback.seekRevision != self.seenJumps
         self.seenJumps = playback.seekRevision
         if isJump { self.isFollowing = true }
+        // While the reader stays on another page, do not look up and retain words
+        // from the rest of the document. A seek still resumes following immediately.
+        guard place != nil || self.isFollowing else { return }
+        let spoken = Spoken(segment: active, page: place == nil ? self.spokenPage(active, at: moment) : self.page, line: place?.1.minY)
         if isJump || self.isWaiting || spoken != self.shown {
             self.shown = spoken
             // Someone who moves through the page with VoiceOver is not carried away by the sound.

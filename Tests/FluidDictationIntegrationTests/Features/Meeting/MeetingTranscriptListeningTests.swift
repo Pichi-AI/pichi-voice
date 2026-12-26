@@ -275,6 +275,11 @@ final class MeetingTranscriptListeningTests: XCTestCase {
         await host.settle(timeout: 0.9) { false }
         XCTAssertNotNil(host.transcript(showing: self.sentence(0)), "The reader has turned back and stays there")
         XCTAssertEqual(self.lit(host), [])
+        let visible = host.descendants(SpokenLightView.self)
+        let listening = try XCTUnwrap(visible.compactMap(\.listening).first)
+        XCTAssertFalse(listening.isFollowing)
+        XCTAssertTrue(listening.cachedParagraphIDs.isSubset(of: Set(visible.compactMap { $0.paragraph?.id })),
+                      "The hidden page must not collect word ranges while playback continues")
 
         try self.press("Forward 5 seconds", on: host)
         await self.wait(host, "The page of the chosen moment") { (28...45).contains { self.isLit($0, on: host) && self.inSight($0, on: host) } }
