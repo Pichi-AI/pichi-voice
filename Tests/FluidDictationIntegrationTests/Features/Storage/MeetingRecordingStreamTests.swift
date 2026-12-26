@@ -108,6 +108,16 @@ final class MeetingRecordingStreamTests: XCTestCase {
         var falseIndex = whole
         falseIndex.replaceSubrange(header, with: "moov".utf8)
         try expectPreserved(falseIndex)
+        let indexOffset = header.lowerBound - 4
+        let tailSize = UInt32(whole.count - indexOffset).bigEndian
+        falseIndex.replaceSubrange(indexOffset..<header.lowerBound, with: withUnsafeBytes(of: tailSize) { Data($0) })
+        try expectPreserved(falseIndex)
+
+        let lastOffset = Int(lastMic.offset)
+        var oversized = whole
+        let beyondEOF = UInt32(whole.count - lastOffset + 9).bigEndian
+        oversized.replaceSubrange((lastOffset - 8)..<(lastOffset - 4), with: withUnsafeBytes(of: beyondEOF) { Data($0) })
+        try expectPreserved(oversized)
 
         // A damaged mark claims the rest of the file. The next moof straddles two 64 KiB reads.
         let start = header.lowerBound - 4

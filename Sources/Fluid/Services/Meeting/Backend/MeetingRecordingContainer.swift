@@ -337,7 +337,12 @@ nonisolated struct MeetingRecordingContents {
             case "moov":
                 // The second one is the index of a finished file, or of one that was about to be finished.
                 guard self.tracks.isEmpty else {
-                    if checking, self.end + length != size { throw Container.Failure.damaged }
+                    if checking {
+                        // A damaged fragment may have the type and length of a terminal movie box.
+                        guard self.end + length == size, length >= 16,
+                              let movie = piece(self.end + 8, 8), Self.type(movie, 0) == "mvhd"
+                        else { throw Container.Failure.damaged }
+                    }
                     if self.isClosed { self.isFinished = true; self.indexStart = Self.bytes(file, self.end, 280).flatMap(self.start(inIndex:)) }
                     return
                 }
@@ -352,7 +357,10 @@ nonisolated struct MeetingRecordingContents {
                 guard length < 1 << 24, let body = piece(self.end, Int(length)), let next = piece(self.end + length, 8),
                       Self.type(next, 0) == "mdat", let fragment = Self.fragment(in: body) else { break scan }
                 let data = self.end + length + 8, dataLength = Int64(Self.u32(next, 0)) - 8
-                guard dataLength == fragment.sizes.reduce(Int64(0), { $0 + Int64($1) }), data + dataLength <= size,
+                let expected = fragment.sizes.reduce(Int64(0)) { $0 + Int64($1) }
+                // A complete payload with a damaged length is not a torn write. Leave it intact.
+                if checking, dataLength != expected, data + expected <= size { throw Container.Failure.damaged }
+                guard dataLength == expected, data + dataLength <= size,
                       fragment.firstPacket == self.packetCount(of: fragment.track) else { break scan }
                 if checking {
                     guard let payload = piece(data, Int(dataLength)) else { throw Container.Failure.damaged }
