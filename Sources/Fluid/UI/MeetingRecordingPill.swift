@@ -232,7 +232,12 @@ final class MeetingRecordingPillController: ObservableObject {
                 panel.orderFrontRegardless()
                 return
             }
-            captions.collapse(into: pillFrame) { panel.orderFrontRegardless() }
+            captions.collapse(into: pillFrame) { [weak self] in
+                guard let self, self.panel === panel else { return }
+                // A display may have disappeared while the pill was hidden.
+                self.positionPill()
+                panel.orderFrontRegardless()
+            }
         }
     }
 

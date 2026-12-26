@@ -281,8 +281,9 @@ final class MeetingFloatingCaptionsController {
         panel.saveFrame(usingName: Self.savedFrameName)
     }
 
-    private func repositionIfOffscreen() {
-        guard let panel, let visible = NSScreen.main?.visibleFrame,
+    func repositionIfOffscreen() {
+        // Another setFrame would cancel the completion that brings back the pill.
+        guard self.phase != .closing, let panel, panel.isVisible, let visible = NSScreen.main?.visibleFrame,
               !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(panel.frame) })
         else { return }
         let frame = MeetingOverlayGeometry.layout(

@@ -66,6 +66,70 @@ final class MeetingOverlayGeometryTests: XCTestCase {
     }
 
     @MainActor
+    func testDisplayLossDuringCollapseReturnsThePillOnScreen() async throws {
+        let profile = try PichiMeetingGuestProfile()
+        let directory = PichiMeetingUIFixtures.temporaryDirectory("OverlayDisplayLoss")
+        let settings = SettingsStore.shared
+        let previous = (settings.fluidMeetEnabled, settings.meetingOverlayPreference)
+        let frame = PichiDefaultsSnapshot(.standard, keys: ["NSWindow Frame MeetingFloatingCaptions"])
+        let pill = MeetingRecordingPillController.shared
+        let captions = MeetingFloatingCaptionsController.shared
+        let capture = PichiMeetingUIStubCapture()
+        capture.startResult = .init(tracks: [PichiMeetingUICoordinators.microphoneTrack()], firstPresentationTime: nil)
+        let coordinator = MeetingSessionCoordinator(
+            store: MeetingSessionStore(rootDirectory: directory),
+            capture: capture,
+            processing: PichiMeetingUIStubProcessing(),
+            audioArbiter: PichiMeetingUIStubArbiter(),
+            validateRecordingModels: { throw MeetingProcessingError.modelUnavailable },
+            registeredModelsExistOnDisk: { _ in false },
+            isCalendarEnabled: { false }
+        )
+        addTeardownBlock { @MainActor in
+            pill.deactivate()
+            await coordinator.shutdownForTermination()
+            settings.fluidMeetEnabled = previous.0
+            settings.meetingOverlayPreference = previous.1
+            frame.restore()
+            profile.restore()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        func waitForOverlay(_ ready: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !ready(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(ready())
+        }
+        pill.deactivate()
+        settings.fluidMeetEnabled = true
+        settings.meetingOverlayPreference = .pill
+        pill.activate(coordinator: coordinator)
+        _ = try await coordinator.startRecording(configuration: .init(
+            mode: .inRoom, title: "Display change", microphone: .init(captureDeviceID: "mic-1", displayName: "Mic")
+        ))
+        try await waitForOverlay { pill.currentOverlayFrame != nil }
+        let home = try XCTUnwrap(pill.currentOverlayFrame)
+        let capsule = try XCTUnwrap(NSApp.windows.first { $0 is MeetingFloatingCaptionsPanel && $0.isVisible && $0.frame.contains(home) })
+        pill.expand()
+        try await waitForOverlay { captions.isSettled }
+        let window = try XCTUnwrap(NSApp.windows.first { $0.isVisible && $0.frame == captions.visibleFrame })
+
+        pill.collapse()
+        if captions.visibleFrame != nil {
+            // Simulate both frames on the removed display before the animation can complete.
+            // With Reduce Motion the handoff has already completed synchronously.
+            let outside = NSPoint(x: try XCTUnwrap(NSScreen.screens.map { $0.frame.maxX }.max()) + 500, y: 100)
+            window.setFrameOrigin(outside)
+            capsule.setFrameOrigin(outside)
+            captions.repositionIfOffscreen()
+        }
+        try await waitForOverlay { pill.currentOverlayFrame != nil }
+        let returned = try XCTUnwrap(pill.currentOverlayFrame)
+        XCTAssertTrue(NSScreen.screens.contains { $0.visibleFrame.contains(returned) })
+        XCTAssertNil(captions.visibleFrame)
+        XCTAssertTrue(coordinator.isRecording)
+    }
+
+    @MainActor
     func testPillDismissButtonTakesClicksOnlyWhileShownAndStaysClearOfPause() {
         let padding = MeetingOverlayPadding.uniform(24)
         let dismiss = MeetingOverlayGeometry.pillDismissFrame(padding: padding)
