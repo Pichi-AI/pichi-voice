@@ -112,6 +112,41 @@ final class HistoryRecordingTests: XCTestCase {
         XCTAssertNil(playback.wave)
     }
 
+    /// A user switches entries before the previous file lookup returns, then leaves their profile.
+    /// Only the replacement recording may reach the player. A retired page cannot start it again.
+    func testSwitchingNotesDuringLookupThenLeavingTheProfile() async throws {
+        let entry = try self.addNote()
+        let playback = HistoryInlineAudioPlayback()
+        let host = PichiMeetingUIHost(HistoryInlineAudioView(playback: playback, onClose: {}), size: NSSize(width: 600, height: 200))
+        let started = self.expectation(description: "First file lookup began")
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal(); host.close(); playback.stop() }
+        playback.start {
+            started.fulfill()
+            _ = release.wait(timeout: .now() + 10)
+            return nil
+        }
+        await self.fulfillment(of: [started], timeout: 5)
+        playback.start(entry: entry)
+        release.signal()
+        let loaded = await host.settle(timeout: 10) { playback.hasPlayer && playback.wave?.isComplete == true }
+        XCTAssertTrue(loaded)
+        XCTAssertNil(playback.errorMessage, "The missing file belongs to the previous entry")
+        XCTAssertEqual(playback.duration, 1, accuracy: 0.05)
+        try await playback.prepareForPrivateProfileTransition()
+        playback.start(entry: entry)
+        XCTAssertFalse(playback.hasPlayer)
+        XCTAssertNil(playback.wave)
+        XCTAssertFalse(playback.isPlaying)
+        XCTAssertEqual(playback.duration, 0)
+        let current = HistoryInlineAudioPlayback()
+        defer { current.stop() }
+        current.start(entry: entry)
+        let ready = await host.settle(timeout: 10) { current.hasPlayer }
+        XCTAssertTrue(ready)
+        XCTAssertFalse(playback.hasPlayer, "Only the fresh page can load the sound")
+    }
+
     func testAMissingRecordingSaysSo() async throws {
         let entry = try self.addNote()
         XCTAssertGreaterThan(DictationAudioHistoryStore.shared.deleteAudio(fileName: try XCTUnwrap(entry.audio).fileName), 0)
