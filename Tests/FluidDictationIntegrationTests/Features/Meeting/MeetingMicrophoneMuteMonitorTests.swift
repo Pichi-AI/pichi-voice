@@ -576,8 +576,47 @@ private final class CallObservationTestDetection: MeetingCallDetectionDriving {
 final class MeetingCallObservationServiceTests: XCTestCase {
     private func service(store: CallObservationTestStore, keys: CallObservationTestKeys) -> MeetingCallObservationService {
         MeetingCallObservationService(automaticScheduling: false,
-            microphoneFactory: { _, onStatus, handler in store.make(handler, onStatus: onStatus) },
+            microphoneFactory: { _, _, onStatus, handler in store.make(handler, onStatus: onStatus) },
             keyListenerFactory: { handler in keys.handler = handler; return keys })
+    }
+
+    func testPauseDiscardsAnOutstandingTileReadAndKeepsMuteObservationAlive() async throws {
+        let store = CallObservationTestStore(), keys = CallObservationTestKeys(), clock = CallTileClock()
+        let service = self.service(store: store, keys: keys)
+        let id = UUID(), barrier = CallObservationBarrier()
+        let monitor = MeetingCallSpeakerMonitor(sessionID: id, clock: { clock.now })
+        let token = service.makeMicrophoneObservation(application: nil, speakers: monitor, handler: store.observe)
+        try token.start()
+        let tile = MeetingCallSpeakerTile(name: "Peer", isSpeaking: true)
+        service.setSpeakerObservationPaused(true, sessionID: UUID())
+        clock.set(1)
+        monitor.request { [tile] }
+        await monitor.joinCurrentRead()
+        clock.set(2)
+        monitor.request { [tile] }
+        await monitor.joinCurrentRead()
+        clock.set(2.5)
+        monitor.request { await barrier.park(); return [tile] }
+        await barrier.waitUntilEntered()
+        service.setSpeakerObservationPaused(true, sessionID: id)
+        service.pollOnce(at: 3)
+        XCTAssertEqual(store.drivers.first?.snapshot.1, 1)
+        await barrier.release()
+        await monitor.joinCurrentRead()
+        clock.set(3)
+        monitor.request { XCTFail("A paused recording cannot read names"); return [] }
+        await monitor.joinCurrentRead()
+        service.setSpeakerObservationPaused(false, sessionID: id)
+        for time in [3.25, 4.25] {
+            clock.set(time)
+            monitor.request { [tile] }
+            await monitor.joinCurrentRead()
+        }
+        await token.stop()
+        XCTAssertEqual(monitor.takeTimeline()?.turns, [
+            .init(name: "Peer", start: 1, end: 2), .init(name: "Peer", start: 3.25, end: 4.25),
+        ])
+        await service.shutdown()
     }
 
     func testSharedScheduleAndSinglePassiveKeyListenerAcrossObservers() async throws {
@@ -1069,7 +1108,7 @@ final class MeetingModuleMicrophoneObserverTests: XCTestCase {
         let rendered = RenderedObserverBox()
         let registration = MeetingCommunicationModuleRegistration(
             module: module,
-            renderedFactory: { _, _, onStatus, handler in
+            renderedFactory: { _, _, _, onStatus, handler in
                 let observer = CallObservationTestMicrophone(handler: handler, onStatus: onStatus)
                 rendered.set(observer)
                 created.fulfill()

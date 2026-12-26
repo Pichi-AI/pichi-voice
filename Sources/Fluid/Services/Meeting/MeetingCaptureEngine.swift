@@ -110,6 +110,8 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         if let microphoneControl {
             muteMonitor = await Self.makeMuteMonitor(
                 configuration: configuration,
+                sessionID: session.id,
+                ownership: session.profileOwnership,
                 control: microphoneControl,
                 onStatus: { status in
                     switch status {
@@ -333,7 +335,9 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
     }
 
     @MainActor
-    static func makeMuteMonitor(configuration: MeetingCaptureConfiguration, control: MeetingMicrophoneRecordingControl,
+    static func makeMuteMonitor(configuration: MeetingCaptureConfiguration, sessionID: MeetingSessionID? = nil,
+                                ownership: MeetingProfileOwnership? = nil,
+                                control: MeetingMicrophoneRecordingControl,
                                 service: MeetingCallObservationService = .shared,
                                 logger: (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingCaptureEngine") },
                                 onStatus: @escaping MeetingMicrophoneMuteMonitor.StatusHandler = { _ in })
@@ -347,7 +351,10 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         var application = scope == .selectedApplication ? configuration.application : nil
         // The selected process can move its call away from the window saved during setup.
         application?.windowID = nil
-        return service.makeMicrophoneObservation(application: application, onStatus: onStatus, handler: control.observe)
+        let speakers = sessionID.flatMap {
+            MeetingCallSpeakerMonitor.enabled(for: configuration) ? MeetingCallSpeakerMonitor(sessionID: $0, ownership: ownership) : nil
+        }
+        return service.makeMicrophoneObservation(application: application, speakers: speakers, onStatus: onStatus, handler: control.observe)
     }
 
     func setMicrophoneManuallyMuted(_ muted: Bool, sessionID: MeetingSessionID) async throws {
@@ -410,7 +417,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             // Processing failure has its own recoverable event; both PCM writers already
             // closed successfully and must not be reported as a capture-stop failure.
             _ = try? await activeCapture.streamingTee?.finish()
-            let result = MeetingCaptureStopResult(tracks: tracks, stoppedAt: stoppedAt,
+            var result = MeetingCaptureStopResult(tracks: tracks, stoppedAt: stoppedAt,
                                                  stoppedHostTime: stoppedHostTime,
                                                  transcriptionDeferred: activeCapture.continuity.transcriptionDeferred,
                                                  liveCoverageIncomplete: activeCapture.continuity.liveCoverageIncomplete,
@@ -421,6 +428,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
                     partialResult: result
                 )
             }
+            result.nameCallSpeakers = activeCapture.muteMonitor?.speakers?.naming(for: activeCapture.sessionID)
             return result
         }
         self.stopTask = task

@@ -57,6 +57,16 @@ struct MeetingTranscriptionSetupDraft: Equatable {
     var autoDetectEnabled: Bool
     var browserDetectionEnabled: Bool
     var followCallMicrophone = true
+    var useCallSpeakerNames = false
+
+    func saveCallObservationChanges(from original: Self, to settings: SettingsStore) {
+        if self.followCallMicrophone != original.followCallMicrophone {
+            settings.meetingFollowCallMicrophone = self.followCallMicrophone
+        }
+        if self.useCallSpeakerNames != original.useCallSpeakerNames {
+            settings.meetingUseCallSpeakerNames = self.useCallSpeakerNames
+        }
+    }
 
     init(settings: SettingsStore = .shared) {
         self.init(
@@ -66,6 +76,7 @@ struct MeetingTranscriptionSetupDraft: Equatable {
             fallbackLanguageCode: PichiMeetingProviderFactory.defaultLanguageCode(for: settings.selectedSpeechModel.rawValue) ?? "ru"
         )
         self.followCallMicrophone = settings.meetingFollowCallMicrophone
+        self.useCallSpeakerNames = settings.meetingUseCallSpeakerNames
         if self.mode == .onlineCall, self.applicationAudioScope == .selectedApplication,
            !self.usesAutomaticApplication,
            let recent = settings.meetingRecentApplication,
@@ -2041,9 +2052,7 @@ struct MeetingTranscriptionView: View {
         if self.privateState.setupDraft.browserDetectionEnabled != self.privateState.setupDraftBeforeEditing.browserDetectionEnabled {
             settings.meetingAutoDetectBrowserEnabled = self.privateState.setupDraft.browserDetectionEnabled
         }
-        if self.privateState.setupDraft.followCallMicrophone != self.privateState.setupDraftBeforeEditing.followCallMicrophone {
-            settings.meetingFollowCallMicrophone = self.privateState.setupDraft.followCallMicrophone
-        }
+        self.privateState.setupDraft.saveCallObservationChanges(from: self.privateState.setupDraftBeforeEditing, to: settings)
         settings.meetingAudioRetentionPolicy = self.privateState.draftMeetingAudioRetentionPolicy
         NotificationCenter.default.post(name: .meetingRecordingSetupDidSave, object: nil)
         if previousRetentionPolicy != self.privateState.draftMeetingAudioRetentionPolicy {

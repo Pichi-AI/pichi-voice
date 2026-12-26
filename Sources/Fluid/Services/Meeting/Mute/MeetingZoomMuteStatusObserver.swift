@@ -19,6 +19,10 @@ final nonisolated class MeetingZoomMuteStatusObserver: MeetingRenderedAudioStatu
     private var callWindow: AXUIElement?
     private var callProcessID: Int32?
 
+    private let speakers: MeetingCallSpeakerMonitor?
+
+    init(speakers: MeetingCallSpeakerMonitor? = nil) { self.speakers = speakers }
+
     func invalidate() { self.tile = nil; self.callWindow = nil; self.callProcessID = nil }
 
     func ownsFocusedWindow(processID: Int32) -> Bool {
@@ -69,6 +73,11 @@ final nonisolated class MeetingZoomMuteStatusObserver: MeetingRenderedAudioStatu
                 ?? self.renderedState(window: call.0, descriptor: call.1, reader: &reader)
             let hud = self.temporaryHUD(windows: windows, app: app, call: call.0, processID: processID,
                 descriptors: descriptors, reader: &reader)
+            if boundWindowID == call.1.windowID, state != nil, let speakers = self.speakers {
+                let target = MeetingZoomParticipantMonitor(window: call.0, windowID: call.1.windowID,
+                    processID: processID, frame: call.1.frame)
+                speakers.request { await target.read() }
+            }
             return Snapshot(callWindowID: call.1.windowID, state: state, temporaryHUDVisible: hud)
         } catch { return .unavailable }
     }
@@ -170,7 +179,7 @@ final nonisolated class MeetingZoomMuteStatusObserver: MeetingRenderedAudioStatu
 
     static let selfTileMutedTexts: Set<String> = [
         "computer audio muted",
-        "звук компьютера отключён", "звук компьютера отключен",
+        "звук компьютера отключён", "звук компьютера отключен", "звук компьютера выключен",
     ]
     static let selfTileUnmutedTexts: Set<String> = [
         "computer audio unmuted",

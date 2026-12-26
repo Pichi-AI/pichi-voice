@@ -25,7 +25,7 @@ nonisolated protocol MeetingCallKeyListening: AnyObject, Sendable {
 @MainActor
 final class MeetingCallObservationService {
     static let shared = MeetingCallObservationService()
-    typealias MicrophoneFactory = @Sendable (MeetingApplicationIdentity?, @escaping MeetingMicrophoneMuteMonitor.StatusHandler,
+    typealias MicrophoneFactory = @Sendable (MeetingApplicationIdentity?, MeetingCallSpeakerMonitor?, @escaping MeetingMicrophoneMuteMonitor.StatusHandler,
         @escaping MeetingMicrophoneMuteMonitor.Handler) -> any MeetingMicrophoneObservationPolling
     typealias KeyListenerFactory = @Sendable (@escaping @Sendable (MeetingMutePTTListener.Event) -> Void) -> any MeetingCallKeyListening
 
@@ -36,6 +36,7 @@ final class MeetingCallObservationService {
     private struct ActiveObservation {
         let driver: any MeetingMicrophoneObservationPolling
         let delivery: DeliveryFence
+        let speakers: MeetingCallSpeakerMonitor?
     }
     private var microphones: [UUID: ActiveObservation] = [:]
     private var stoppingMicrophones: [UUID: Task<Void, Never>] = [:]
@@ -86,8 +87,8 @@ final class MeetingCallObservationService {
     }
 
     init(automaticScheduling: Bool = true,
-         microphoneFactory: @escaping MicrophoneFactory = { application, onStatus, handler in
-             MeetingCommunicationModuleHost.makeMicrophoneDriver(application: application, onStatus: onStatus, handler: handler)
+         microphoneFactory: @escaping MicrophoneFactory = { application, speakers, onStatus, handler in
+             MeetingCommunicationModuleHost.makeMicrophoneDriver(application: application, speakers: speakers, onStatus: onStatus, handler: handler)
          }, keyListenerFactory: @escaping KeyListenerFactory = { MeetingMutePTTListener(keyCodes: MeetingCommunicationModuleHost.observedKeyCodes, handler: $0) }) {
         self.automaticScheduling = automaticScheduling
         self.microphoneFactory = microphoneFactory
@@ -122,22 +123,22 @@ final class MeetingCallObservationService {
         self.reconcileScheduler()
     }
 
-    func makeMicrophoneObservation(application: MeetingApplicationIdentity?,
+    func makeMicrophoneObservation(application: MeetingApplicationIdentity?, speakers: MeetingCallSpeakerMonitor? = nil,
         onStatus: @escaping MeetingMicrophoneMuteMonitor.StatusHandler = { _ in },
         handler: @escaping MeetingMicrophoneMuteMonitor.Handler) -> MeetingCallMicrophoneObservation {
-        MeetingCallMicrophoneObservation(service: self, application: application, onStatus: onStatus, handler: handler)
+        MeetingCallMicrophoneObservation(service: self, application: application, speakers: speakers, onStatus: onStatus, handler: handler)
     }
 
-    fileprivate func startMicrophone(id: UUID, application: MeetingApplicationIdentity?,
+    fileprivate func startMicrophone(id: UUID, application: MeetingApplicationIdentity?, speakers: MeetingCallSpeakerMonitor?,
         onStatus: @escaping MeetingMicrophoneMuteMonitor.StatusHandler,
         handler: @escaping MeetingMicrophoneMuteMonitor.Handler) throws {
         guard self.microphones[id] == nil else { return }
         guard !self.shuttingDown, self.microphones.count + self.stoppingMicrophones.count < 8 else { throw MeetingCaptureError.captureAlreadyActive }
         let delivery = DeliveryFence()
-        let microphone = self.microphoneFactory(application, { delivery.deliverStatus($0, to: onStatus) }) { observation in
+        let microphone = self.microphoneFactory(application, speakers, { delivery.deliverStatus($0, to: onStatus) }) { observation in
             delivery.deliver(observation, to: handler)
         }
-        self.microphones[id] = ActiveObservation(driver: microphone, delivery: delivery)
+        self.microphones[id] = ActiveObservation(driver: microphone, delivery: delivery, speakers: speakers)
         self.keyRouter.add(microphone, id: id)
         microphone.start()
         if self.keyListener == nil {
@@ -162,10 +163,20 @@ final class MeetingCallObservationService {
         let stopping = Task {
             await observation.driver.stop()
             observation.delivery.close()
+            await observation.speakers?.stop()
         }
         self.stoppingMicrophones[id] = stopping
         await stopping.value
         self.stoppingMicrophones[id] = nil
+    }
+
+    /// The pause control stops tile sampling for this recording only. The
+    /// microphone observer still needs to remember any mute during the pause.
+    func setSpeakerObservationPaused(_ paused: Bool, sessionID: MeetingSessionID?) {
+        guard let sessionID else { return }
+        for observation in self.microphones.values where observation.speakers?.sessionID == sessionID {
+            observation.speakers?.setPaused(paused)
+        }
     }
 
     /// The same scheduling seam is driven with deterministic clocks and fakes in XCTest.
@@ -227,6 +238,7 @@ final class MeetingCallObservationService {
 /// Attempt-scoped ownership. The capture owner joins stop before retiring its audio sinks.
 @MainActor
 final class MeetingCallMicrophoneObservation {
+    nonisolated let speakers: MeetingCallSpeakerMonitor?
     private let id = UUID()
     private let service: MeetingCallObservationService
     private let application: MeetingApplicationIdentity?
@@ -234,9 +246,10 @@ final class MeetingCallMicrophoneObservation {
     private let handler: MeetingMicrophoneMuteMonitor.Handler
     private var stopped = false
 
-    init(service: MeetingCallObservationService, application: MeetingApplicationIdentity?,
+    init(service: MeetingCallObservationService, application: MeetingApplicationIdentity?, speakers: MeetingCallSpeakerMonitor?,
          onStatus: @escaping MeetingMicrophoneMuteMonitor.StatusHandler,
          handler: @escaping MeetingMicrophoneMuteMonitor.Handler) {
+        self.speakers = speakers
         self.service = service; self.application = application; self.onStatus = onStatus; self.handler = handler
     }
 
@@ -247,7 +260,7 @@ final class MeetingCallMicrophoneObservation {
 
     func start() throws {
         guard !self.stopped else { return }
-        try self.service.startMicrophone(id: self.id, application: self.application, onStatus: self.onStatus, handler: self.handler)
+        try self.service.startMicrophone(id: self.id, application: self.application, speakers: self.speakers, onStatus: self.onStatus, handler: self.handler)
     }
 
     func stop() async {

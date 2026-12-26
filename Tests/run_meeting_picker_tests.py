@@ -49,6 +49,7 @@ enum MeetingAutoDetector { struct ResolvedTarget { var bundleIdentifier: String;
     var meetingAutoDetectEnabled = true
     var meetingAutoDetectBrowserEnabled = true
     var meetingFollowCallMicrophone = true
+    var meetingUseCallSpeakerNames = false
 }
 class MeetingFloatingCaptionsPanel: NSPanel {}
 '''

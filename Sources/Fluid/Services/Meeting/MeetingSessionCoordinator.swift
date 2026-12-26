@@ -917,7 +917,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             defer { if self.startReservation == reservation { self.startReservation = nil } }
             #if os(macOS)
             var configuration = configuration
-            configuration.followCallMicrophone = self.settings.meetingFollowCallMicrophone
+            self.settings.applyCallObservation(to: &configuration)
             #endif
             await self.ensureRestored()
             self.markStart("restored")
@@ -3604,7 +3604,8 @@ final class MeetingSessionCoordinator: ObservableObject {
             liveCoverageIncomplete: !recoverSavedPCM && session.effectiveSpeakerProcessingMode == .streaming &&
                 (stopResult.liveCoverageIncomplete || session.events.contains { $0.kind == .transcriptCoverageIncomplete }),
             deferFailedLiveTranscription: liveDeferred && !recoverSavedPCM,
-            recoveringCapturedAudio: recoverSavedPCM
+            recoveringCapturedAudio: recoverSavedPCM,
+            nameCallSpeakers: stopResult.nameCallSpeakers
         )
         profileSucceeded = true
         #if DEBUG && os(macOS)
@@ -3998,7 +3999,8 @@ final class MeetingSessionCoordinator: ObservableObject {
         requestedLanguageCode: String? = nil,
         liveCoverageIncomplete: Bool = false,
         deferFailedLiveTranscription: Bool = false,
-        recoveringCapturedAudio: Bool = false
+        recoveringCapturedAudio: Bool = false,
+        nameCallSpeakers: (@Sendable (inout MeetingSession) -> Void)? = nil
     ) async throws -> MeetingSession {
         self.pipelineRun = (
             languageCode: requestedLanguageCode == retainedLanguage ? nil : requestedLanguageCode,
@@ -4207,6 +4209,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             await self.finalizeCalendarContext(&session)
             guard self.operationGeneration == generation else { throw CancellationError() }
             MeetingCalendarSpeakerNamer.applyNames(to: &session)
+            if !Task.isCancelled { nameCallSpeakers?(&session) }
             session.state = .completed
             // A title the user set meanwhile is not default, so automatic naming keeps it.
             self.applyPipelineTitleEdit(to: &session)
@@ -4960,7 +4963,9 @@ final class MeetingSessionCoordinator: ObservableObject {
     ) {
         guard self.activeSession?.id == sessionID, let owner = self.captureStopHandoff,
               owner.sessionID == sessionID, owner.generation == generation else { return }
-        self.captureStopHandoff = (sessionID, generation, result, owner.failure ?? failure)
+        var receipt = result
+        receipt.nameCallSpeakers = nil
+        self.captureStopHandoff = (sessionID, generation, receipt, owner.failure ?? failure)
     }
 
     private func takeCaptureStopHandoff(sessionID: MeetingSessionID, generation: UUID?)

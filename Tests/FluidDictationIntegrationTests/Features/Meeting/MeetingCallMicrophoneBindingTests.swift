@@ -48,6 +48,16 @@ private final nonisolated class BindingProbe: MeetingCommunicationObservationRea
     func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: MeetingAXDocumentVersion?) -> Bool { false }
 }
 
+private final nonisolated class TileBindingClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var time = 0.0
+    private var readCount = 0
+    func recordRead() -> Int { self.lock.withLock { self.readCount += 1; return self.readCount } }
+    var reads: Int { self.lock.withLock { self.readCount } }
+    var now: Double { self.lock.withLock { self.time } }
+    func set(_ value: Double) { self.lock.withLock { self.time = value } }
+}
+
 private final nonisolated class BindingStates: @unchecked Sendable {
     private let lock = NSLock()
     private var values: [MeetingMicrophoneMuteState] = []
@@ -64,6 +74,42 @@ private final nonisolated class BindingStates: @unchecked Sendable {
 }
 
 final class MeetingCallMicrophoneBindingTests: XCTestCase {
+    func testOnlyBoundBrowserDocumentSuppliesTilesAndStopRetiresReader() async throws {
+        let probe = BindingProbe()
+        let app = MeetingApplicationIdentity(bundleIdentifier: probe.bundle, processID: 42, displayName: "Browser")
+        let requests = (0...4).map { expectation(description: "read bound page \($0)") }
+        let clock = TileBindingClock()
+        let speakers = MeetingCallSpeakerMonitor(sessionID: UUID(), clock: { clock.now }, readPage: { profile, document, version in
+            XCTAssertEqual(profile, TelemostCommunicationModule.speakerPage)
+            XCTAssertEqual(document, probe.url)
+            XCTAssertEqual(version.urlFingerprint, probe.url.hashValue)
+            let index = clock.recordRead() - 1
+            if requests.indices.contains(index) { requests[index].fulfill() }
+            return [.init(name: "Remote", isSpeaking: true)]
+        })
+        let observer = MeetingModuleMicrophoneObserver(application: app, snapshot: MeetingCommunicationModuleHost.snapshot,
+            probe: probe, speakers: speakers, handler: { _ in })
+        observer.start()
+        for second in 0...4 {
+            clock.set(100 + Double(second))
+            probe.configure([42: ("Выключить микрофон", 1)])
+            observer.requestPoll()
+            await fulfillment(of: [requests[second]], timeout: 2)
+            await speakers.joinCurrentRead()
+        }
+        let replaced = expectation(description: "Replaced tab observed")
+        clock.set(105)
+        probe.configure([42: ("Включить микрофон", 2)])
+        probe.onRead = { _ in replaced.fulfill() }
+        observer.requestPoll()
+        await fulfillment(of: [replaced], timeout: 2)
+        await observer.stop()
+        await speakers.joinCurrentRead()
+        await speakers.stop()
+        XCTAssertEqual(clock.reads, 5)
+        XCTAssertEqual(speakers.takeTimeline()?.turns, [.init(name: "Remote", start: 100, end: 104)])
+    }
+
     func testChromeMeetPassesLaterMuteAndUnmuteToRecordingControl() async {
         let probe = BindingProbe(bundle: "com.google.Chrome", url: "https://meet.google.com/abc-defg-hij", leave: "Leave call")
         probe.requiresFocusedWindow = true

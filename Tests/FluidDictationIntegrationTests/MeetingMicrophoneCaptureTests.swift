@@ -688,7 +688,7 @@ extension MeetingMicrophoneCaptureTests {
             let gate = MeetingMicrophonePrivacyGate(configuration: .init(admissionPolicy: .latchedTransitions),
                 hostTime: host.now, automaticWatchdog: false)
             let control = MeetingMicrophoneRecordingControl(gate: gate, hostTime: host.now, publish: { _ in })
-            let service = MeetingCallObservationService(automaticScheduling: false, microphoneFactory: { _, _, handler in
+            let service = MeetingCallObservationService(automaticScheduling: false, microphoneFactory: { _, _, _, handler in
                 source.handler = handler
                 return source
             }, keyListenerFactory: { _ in source })
@@ -718,6 +718,49 @@ extension MeetingMicrophoneCaptureTests {
             await service.shutdown()
             await gate.stop()
         }
+    }
+
+    @MainActor
+    func testFirstMuteQuarantinesPendingPCMAndLossOfSignalCannotReopenIt() async throws {
+        let host = PrivacyHostClock(), sink = AcquisitionSink(), source = ConferenceChangeSource()
+        let gate = MeetingMicrophonePrivacyGate(configuration: .init(admissionPolicy: .latchedTransitions),
+            hostTime: host.now, automaticWatchdog: false)
+        let control = MeetingMicrophoneRecordingControl(gate: gate, hostTime: host.now, publish: { _ in })
+        let service = MeetingCallObservationService(automaticScheduling: false, microphoneFactory: { _, _, _, handler in
+            source.handler = handler
+            return source
+        }, keyListenerFactory: { _ in source })
+        let configuration = MeetingCaptureConfiguration(mode: .onlineCall, title: "Call", applicationAudioScope: .systemAudio,
+            microphone: .init(captureDeviceID: "fixture", displayName: "Microphone"))
+        let monitor = try XCTUnwrap(MeetingCaptureEngine.makeMuteMonitor(configuration: configuration, control: control, service: service))
+        try monitor.start()
+        func submit(_ time: Double) throws -> Bool {
+            let sample = try self.acquisitionSample(at: CMTime(seconds: time, preferredTimescale: 48_000))
+            host.set(time + 0.02)
+            return gate.submit(sample, deliveryQueue: sink.queue, delivery: sink.receive)
+        }
+        XCTAssertTrue(try submit(1_000.1))
+        host.set(1_000.2)
+        source.handler?(.init(state: .muted, observedAtHostTime: host.now(), generation: 1,
+            unsafeStartHostTime: Self.privacyHostTime(1_000.05)))
+        host.set(1_600)
+        gate.checkFreshnessAndDrain()
+        sink.join()
+        XCTAssertEqual(sink.count, 0)
+        XCTAssertFalse(try submit(1_600.1))
+        control.setManuallyMuted(true)
+        host.set(1_601)
+        source.handler?(.init(state: .unmuted, observedAtHostTime: host.now(), generation: 1))
+        XCTAssertFalse(try submit(1_601.1))
+        control.setManuallyMuted(false)
+        XCTAssertTrue(try submit(1_601.2))
+        host.set(1_603)
+        gate.checkFreshnessAndDrain()
+        sink.join()
+        XCTAssertEqual(sink.count, 1)
+        await monitor.stop()
+        await service.shutdown()
+        await gate.stop()
     }
 
     private final nonisolated class ConferenceChangeSource: MeetingMicrophoneObservationPolling, MeetingCallKeyListening, @unchecked Sendable {

@@ -445,6 +445,19 @@ struct MeetingRecordingSettings: View {
                             .accessibilityIdentifier("meeting.settings.follow-call-microphone")
                     }
 
+                    if self.draft.followCallMicrophone {
+                        FluidHairline()
+                        MeetingAdaptiveSetupRow(
+                            title: "Use names from call tiles",
+                            detail: "Match voices to tiles in Zoom, Google Meet and Telemost. Zoom window images are checked in memory only. Matched names are saved in the transcript.",
+                            trailingSwitch: true
+                        ) {
+                            Toggle("Use names from call tiles", isOn: self.$draft.useCallSpeakerNames)
+                                .fluidSettingsSwitch()
+                                .accessibilityIdentifier("meeting.settings.call-speaker-names")
+                        }
+                    }
+
                     if self.draft.autoDetectEnabled {
                         FluidHairline()
                         MeetingAdaptiveSetupRow(

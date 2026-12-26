@@ -40,7 +40,11 @@ nonisolated enum MeetingCalendarSpeakerNamer {
         to speakerID: SessionSpeakerID,
         in session: inout MeetingSession
     ) {
-        guard let index = session.speakers.firstIndex(where: { $0.id == speakerID }) else { return }
+        guard let index = session.speakers.firstIndex(where: { $0.id == speakerID }),
+              session.speakers[index].usesCustomDisplayName != true,
+              session.speakers[index].identityCandidates.isEmpty,
+              !session.transcriptSegments.contains(where: { $0.speakerID == speakerID && $0.isUserSpeakerAssigned == true })
+        else { return }
         session.speakers[index].displayName = attendee.displayName
         session.speakers[index].isLocalUser = isLocalUser
         session.speakers[index].identityCandidates = [MeetingIdentityCandidate(

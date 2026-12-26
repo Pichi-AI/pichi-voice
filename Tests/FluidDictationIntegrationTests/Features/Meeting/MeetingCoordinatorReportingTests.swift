@@ -511,6 +511,85 @@ final class MeetingCoordinatorReportingTests: XCTestCase {
         await coordinator.shutdownForTermination()
     }
 
+    func testCallTileNameSurvivesStopSaveCorrectionAndUndoWithoutLoggingParticipants() async throws {
+        let dir = self.makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = MeetingSessionStore(rootDirectory: dir)
+        let capture = ReportingCapture()
+        let processing = ReportingProcessing()
+        let participantID = UUID()
+        var remote = self.makeMicrophoneTrack(chunks: [])
+        remote.kind = .applicationAudio
+        let tracks = [self.makeMicrophoneTrack(chunks: []), remote]
+        capture.startResult = .init(tracks: tracks, firstPresentationTime: nil)
+        processing.speakers = [.init(
+            id: participantID,
+            displayName: "Speaker 1",
+            diarizationClusterID: nil,
+            trackKind: .applicationAudio,
+            isLocalUser: false,
+            identityCandidates: [],
+            generatedParticipantNumber: 1
+        )]
+        processing.segments = [.init(
+            id: UUID(),
+            start: .init(value: 0, timescale: 1),
+            end: .init(value: 5, timescale: 1),
+            sourceTrackID: remote.id,
+            speakerID: participantID,
+            text: "Test",
+            revision: 0,
+            status: .final,
+            overlap: .none,
+            completeness: .complete
+        )]
+        var lines: [String] = []
+        let coordinator = MeetingSessionCoordinator(
+            store: store,
+            capture: capture,
+            processing: processing,
+            audioArbiter: ReportingArbiter(),
+            settings: self.settings,
+            prepareRegisteredSpeakerResources: { _ in },
+            registeredModelsExistOnDisk: { _ in true },
+            processingLogger: { lines.append($0) },
+            isCalendarEnabled: { false },
+            readCallLink: { _ in nil }
+        )
+        self.settings.meetingUseCallSpeakerNames = true
+        let started = try await coordinator.startRecording(configuration: self.makeOnlineCallConfiguration())
+        XCTAssertEqual(capture.namesEnabled, true)
+        let timebase = started.timebase
+        let origin = Double(timebase.startedHostTime) * Double(timebase.machTimebaseNumerator)
+            / Double(timebase.machTimebaseDenominator) / 1_000_000_000
+        let clock = CallTileClock()
+        let monitor = MeetingCallSpeakerMonitor(sessionID: started.id, ownership: started.profileOwnership, clock: { clock.now })
+        for second in 0...5 {
+            clock.set(origin + Double(second))
+            monitor.request { [.init(name: "VisibleSpeaker", isSpeaking: true), .init(name: "SilentTile")] }
+            await monitor.joinCurrentRead()
+        }
+        await monitor.stop()
+        capture.stopResult = .init(
+            tracks: tracks,
+            stoppedAt: started.startedAt.addingTimeInterval(5),
+            nameCallSpeakers: monitor.naming(for: started.id)
+        )
+        let completed = try await coordinator.stopAndTranscribe()
+        XCTAssertEqual(completed.speakers.first?.displayName, "VisibleSpeaker")
+        XCTAssertNil(monitor.takeTimeline())
+        let stored = try await store.load(id: started.id)
+        XCTAssertEqual(stored?.speakers.first?.displayName, "VisibleSpeaker")
+        let saved = try JSONEncoder().encode(stored)
+        XCTAssertFalse(String(decoding: saved, as: UTF8.self).contains("SilentTile"))
+        let corrected = try await coordinator.renameSpeaker(sessionID: started.id, speakerID: participantID, to: "Corrected")
+        XCTAssertEqual(corrected.speakers.first?.displayName, "Corrected")
+        let undone = try await coordinator.undoTranscriptCorrection(sessionID: started.id)
+        XCTAssertEqual(undone.speakers.first?.displayName, "VisibleSpeaker")
+        XCTAssertFalse(lines.contains { $0.contains("VisibleSpeaker") || $0.contains("SilentTile") })
+        await coordinator.shutdownForTermination()
+    }
+
     func testStoppedRecordingReportsDurationAndItsProcessingOutcome() async throws {
         let dir = self.makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -809,6 +888,7 @@ private final class ReportingCapture: MeetingCaptureControlling, @unchecked Send
     var stopError: Error?
     var preflightError: Error?
     var manualMuteError: Error?
+    private(set) var namesEnabled: Bool?
     private(set) var preflightCount = 0
     private(set) var startCount = 0
     private(set) var manualMuteRequests: [Bool] = []
@@ -843,6 +923,7 @@ private final class ReportingCapture: MeetingCaptureControlling, @unchecked Send
         liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?
     ) async throws -> MeetingCaptureStartResult {
         self.startCount += 1
+        self.namesEnabled = configuration.useCallSpeakerNames
         self.eventHandler = eventHandler
         return self.startResult
     }
@@ -870,14 +951,17 @@ private final class ReportingCapture: MeetingCaptureControlling, @unchecked Send
 
 @MainActor
 private final class ReportingProcessing: MeetingProcessingControlling {
+    var speakers: [MeetingSessionSpeaker] = []
+    var segments: [MeetingTranscriptSegment] = []
+
     func process(
         session: MeetingSession,
         sessionDirectory: URL,
         progress: @escaping @MainActor (MeetingProcessingStage) -> Void
     ) async throws -> MeetingProcessingResult {
         MeetingProcessingResult(
-            speakers: [],
-            segments: [],
+            speakers: self.speakers,
+            segments: self.segments,
             attempt: MeetingProcessingAttempt(
                 id: UUID(),
                 startedAt: Date(),
