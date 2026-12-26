@@ -275,6 +275,16 @@ final class PichiAgentLibraryTests: XCTestCase {
         XCTAssertTrue(found.contains("Завтра закажем новые горшки"), found)
     }
 
+    /// A meeting recognized while the model's mark for "ё" was still saved with the words.
+    func testAMeetingSavedWithAnUnknownLetterIsFoundAndReadWithIt() throws {
+        self.open([.meeting])
+        try self.save(self.meeting("Буквы", ["Нальём", "ещ<unk>", "воды"]))
+        for text in [self.ask("search_records", ["query": "\"ещё воды\""]).text, self.ask("get_record", ["id": "latest"]).text] {
+            XCTAssertTrue(text.contains("ещё"), text)
+            XCTAssertFalse(text.contains("unk"), text)
+        }
+    }
+
     func testListContinuesWithoutRepeatsWhenANewRecordingAppears() throws {
         self.open([.dictation])
         try self.saveDictations((0..<7).map { ["processedText": "запись номер \($0)", "minutesAgo": $0 + 10] })

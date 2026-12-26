@@ -30,7 +30,8 @@ nonisolated extension MeetingTranscriptExporter {
             var previous: String?
             self.text = segments.reduce(into: "") { text, segment in
                 // The words of this row were moved into an earlier one, which now ends right before the next.
-                if segment.text.isEmpty, segment.heardText != nil { previous = text; return }
+                // Or it held only a sign that the model could not write.
+                if segment.text.isEmpty, segment.heardText != nil || !segment.$text.saved.isEmpty { previous = text; return }
                 text += Self.separator(after: previous, before: segment.text) + segment.text
                 previous = segment.text
             }

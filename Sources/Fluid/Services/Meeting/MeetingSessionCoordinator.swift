@@ -439,13 +439,13 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// How a row read before its words changed.
     private struct RowWords {
         let segmentID: MeetingTranscriptSegmentID
-        let previousText: String
+        let previousText: ReadableText
         let previousHeardText: String?
         let previousPrivacyReplacement: Bool?
 
         init(_ segment: MeetingTranscriptSegment) {
             self.segmentID = segment.id
-            self.previousText = segment.text
+            self.previousText = segment.$text
             self.previousHeardText = segment.heardText
             self.previousPrivacyReplacement = segment.containsPrivacyReplacement
         }
@@ -454,7 +454,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     private enum TranscriptCorrection {
         case editText(
             segmentID: MeetingTranscriptSegmentID,
-            previousText: String,
+            previousText: ReadableText,
             previousOriginalText: String?,
             previousHeardText: String?,
             previousUserTextEdited: Bool?,
@@ -2253,7 +2253,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             guard !trimmed.isEmpty else { throw MeetingDomainError.emptyTranscriptText }
             let inverse = TranscriptCorrection.editText(
                 segmentID: segmentID,
-                previousText: previous.text,
+                previousText: previous.$text,
                 previousOriginalText: previous.originalText,
                 previousHeardText: previous.heardText,
                 previousUserTextEdited: previous.isUserTextEdited,
@@ -2261,7 +2261,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                 previousRevision: previous.revision
             )
             guard trimmed != previous.text else { return inverse }
-            session.transcriptSegments[index].originalText = previous.originalText ?? previous.heardText ?? previous.text
+            session.transcriptSegments[index].originalText = previous.originalText ?? previous.heardText ?? previous.$text.saved
             session.transcriptSegments[index].heardText = nil
             session.transcriptSegments[index].isUserTextEdited = true
             session.transcriptSegments[index].text = trimmed
@@ -3054,7 +3054,7 @@ final class MeetingSessionCoordinator: ObservableObject {
         switch correction {
         case let .editText(segmentID, previousText, previousOriginalText, previousHeardText, previousUserTextEdited, previousPrivacyReplacement, previousRevision):
             guard let index = session.transcriptSegments.firstIndex(where: { $0.id == segmentID }) else { return false }
-            session.transcriptSegments[index].text = previousText
+            session.transcriptSegments[index].$text = previousText
             session.transcriptSegments[index].originalText = previousOriginalText
             session.transcriptSegments[index].heardText = previousHeardText
             session.transcriptSegments[index].isUserTextEdited = previousUserTextEdited
@@ -3066,7 +3066,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             guard !rows.isEmpty, rows.allSatisfy({ indices[$0.segmentID] != nil }) else { return false }
             for row in rows {
                 guard let index = indices[row.segmentID] else { return false }
-                session.transcriptSegments[index].text = row.previousText
+                session.transcriptSegments[index].$text = row.previousText
                 session.transcriptSegments[index].heardText = row.previousHeardText
                 session.transcriptSegments[index].containsPrivacyReplacement = row.previousPrivacyReplacement
             }
