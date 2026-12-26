@@ -74,7 +74,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
             let notes = MeetingNotesModel { _, _ in throw CancellationError() }
             let canvas = MeetingResultCanvas(
                 session: session, isQuiescent: true, canUndo: false, notes: notes,
-                onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in },
+                onCopyTranscript: { _, _ in true }, onExportTranscript: { _, _, _ in },
                 onReassignSegments: { reassigned.append(($0, $1)) },
                 onEditTranscriptSegments: { edited.append(($0, $1)); return nil },
                 onNameUnknownSegment: { _, _ in }, onUndo: { false }, onRenameSession: { _ in },
@@ -140,7 +140,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
     private func resultCanvas(_ session: MeetingSession) -> MeetingResultCanvas {
         MeetingResultCanvas(
             session: session, isQuiescent: true, canUndo: false, notes: MeetingNotesModel { _, _ in throw CancellationError() },
-            onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
+            onCopyTranscript: { _, _ in true }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
             onEditTranscriptSegments: { _, _ in nil }, onNameUnknownSegment: { _, _ in }, onUndo: { false },
             onRenameSession: { _ in }, onAssignSpeakers: { _ in nil }, onClose: nil
         )
@@ -161,7 +161,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         defer { watchdog.stop() }
         let host = PichiMeetingUIHost(MeetingResultCanvas(
             session: session, isQuiescent: true, canUndo: false, notes: MeetingNotesModel { _, _ in throw CancellationError() },
-            onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
+            onCopyTranscript: { _, _ in true }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
             onEditTranscriptSegments: { _, _ in nil }, onNameUnknownSegment: { _, _ in }, onUndo: { false },
             onRenameSession: { renamed.append($0) }, onAssignSpeakers: { _ in nil }, onClose: nil
         ), size: NSSize(width: 1000, height: 900))
@@ -324,7 +324,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         var named: [([MeetingTranscriptSegmentID], String)] = []
         let canvas = MeetingResultCanvas(
             session: session, isQuiescent: true, canUndo: false, notes: MeetingNotesModel { _, _ in throw CancellationError() },
-            onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
+            onCopyTranscript: { _, _ in true }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
             onNameUnknownSegment: { named.append(($0, $1)) }, onUndo: { false }, onRenameSession: { _ in },
             onAssignSpeakers: { _ in nil }, onClose: nil
         )
@@ -402,7 +402,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         let host = PichiMeetingUIHost(AvailabilityCanvas(availability: availability) { canEdit in
             MeetingResultCanvas(
                 session: session, isQuiescent: false, canUndo: false, notes: notes, canEdit: canEdit,
-                onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
+                onCopyTranscript: { _, _ in true }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
                 onEditTranscriptSegments: { edits, _ in saved += edits.map(\.text); return nil },
                 onNameUnknownSegment: { _, _ in }, onUndo: { false }, onRenameSession: { _ in },
                 onAssignSpeakers: { _ in nil }, onClose: nil
@@ -496,7 +496,7 @@ final class PichiMeetingCanvasUITests: XCTestCase {
                 setupDraft: .constant(MeetingTranscriptionSetupDraft(settings: self.settings)), state: self.page.state,
                 applications: [], microphones: [], readiness: .checking, errorMessage: nil, notes: self.notes,
                 onStart: {}, onStop: {}, onRetrySession: { _ in }, onRevealAudio: { _ in }, onRecordAgain: { _ in },
-                onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _, _ in },
+                onCopyTranscript: { _, _ in true }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _, _ in },
                 onNameUnknownSegment: { _, _, _ in }, onUndoCorrection: { _ in false },
                 onRenameSession: { self.page.renamed.append("\($0.title): \($1)") },
                 onAssignSpeakers: { _, _ in nil }, canUndoCorrection: { _ in false }, isQuiescent: false,
@@ -504,6 +504,29 @@ final class PichiMeetingCanvasUITests: XCTestCase {
                 onRepairSetup: {}, isRetrying: false, onCloseSelection: nil
             )
         }
+    }
+
+    func testLastMeetingKeepsTwoHourDurationVisible() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        var session = PichiMeetingUIFixtures.session("Call", state: .completed)
+        session.endedAt = session.startedAt.addingTimeInterval(7384.7)
+        var widths: [CGFloat] = []
+        for title in ["Call", String(repeating: "Планирование поездки ", count: 10)] {
+            session.title = title
+            let page = TitlePage(.setup(isStarting: false, recentSession: session))
+            let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 540, height: 820))
+            defer { host.close() }
+            func clock() -> NSObject? { AccessibilityTree.plainTexts("2:03:04", under: host.view).first }
+            await host.settle(timeout: 2) { clock() != nil }
+            let frame = host.window.convertFromScreen(AccessibilityTree.frame(of: try XCTUnwrap(clock())))
+            XCTAssertFalse(frame.isEmpty)
+            XCTAssertTrue(host.view.bounds.contains(frame), "The whole duration should fit next to the title: \(frame)")
+            widths.append(frame.width)
+        }
+        XCTAssertEqual(widths[0], widths[1], accuracy: 1, "A long title must not compress the clock")
     }
 
     /// Saving, transcription and the result replace each other while a person types the meeting's name. The field
@@ -840,7 +863,16 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         }
         XCTAssertEqual(coordinator.state, .recording(started.id))
         XCTAssertEqual(coordinator.microphoneMuteState, .notApplicable)
+        let menu = MenuBarManager()
+        menu.configure(meetingCoordinator: coordinator)
+        let items = try XCTUnwrap(menu.menuForTesting)
 
+        // Bind a synthetic window to the recording without starting ScreenCaptureKit.
+        let video = MeetingWindowVideoInput()
+        let indicator = MeetingWindowVideoIndicator.shared
+        indicator.show(session: started.id, status: .recording, nearLimit: false, input: video)
+        defer { indicator.show(session: started.id, status: .completed, nearLimit: false, input: nil) }
+        XCTAssertNil(video.end)
         for dark in [false, true] {
             let host = PichiMeetingUIHost(MeetingRecordingPillContent(coordinator: coordinator),
                                           size: NSSize(width: 240, height: 120), dark: dark)
@@ -849,12 +881,29 @@ final class PichiMeetingCanvasUITests: XCTestCase {
             let surface = try XCTUnwrap(host.descendants(NSView.self).first { Self.isPillSurface($0) }, host.dump())
             let pill = host.frameInWindow(surface)
             XCTAssertEqual(pill.width, MeetingOverlayPresentation.pill.visibleSize.width, accuracy: 1, "The surface spans the pill")
-            // The level bars fill the space between the hidden close button and the 22-point stop button.
-            let bars = NSPoint(x: pill.minX + 8 + (pill.width - 8 - 7 - 22) / 2, y: pill.midY)
+            // Pause and Stop have separate targets. The level bars in between still open captions.
+            let pause = NSPoint(x: pill.minX + 18, y: pill.midY)
+            let bars = NSPoint(x: pill.midX, y: pill.midY)
             let stop = NSPoint(x: pill.maxX - 7 - 11, y: pill.midY)
             XCTAssertTrue(host.hitView(at: bars).map(Self.isPillSurface) == true,
                           "dark \(dark): clicks on the level bars reach the pill surface, which opens captions or drags")
             XCTAssertFalse(host.hitView(at: stop).map(Self.isPillSurface) ?? true, "dark \(dark): stop keeps its own clicks")
+            for expected in [true, false] {
+                XCTAssertTrue(host.click(pause))
+                let toggled = await host.settle(timeout: 1) { coordinator.isPaused == expected }
+                XCTAssertTrue(toggled, host.dump())
+                XCTAssertTrue(coordinator.isRecording)
+                XCTAssertEqual(coordinator.activeSession?.id, started.id)
+                XCTAssertEqual(capture.pauses.last, expected)
+                XCTAssertEqual(video.end?.0, .paused, "Resume must not reopen the selected window")
+                indicator.show(session: started.id, status: .paused, nearLimit: false, input: nil)
+                let status = AppLocalization.text(expected ? "Meeting recording paused" : "Meeting Recording in Progress")
+                let label = AppBrand.text(expected ? "FluidVoice, meeting recording paused" : "FluidVoice, meeting recording")
+                let updated = await host.settle(timeout: 2) {
+                    items.items.contains { $0.title == status } && menu.menuBarIconForTesting.label == label
+                }
+                XCTAssertTrue(updated, "Menu and VoiceOver must follow Pause and Resume")
+            }
         }
         let completed = try await coordinator.stopAndTranscribe()
         XCTAssertEqual(completed.id, started.id)

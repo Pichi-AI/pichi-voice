@@ -372,7 +372,10 @@ struct CustomDictionaryView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .parakeetVocabularyDidChange)) { _ in
             self.reloadTracker.needsReload = true
-            guard !self.formattingOnly else { return }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .dictionaryReplacementsDidChange)) { _ in
+            self.reloadTracker.needsReload = true
+            guard !self.formattingOnly, self.isProfileVisible else { return }
             self.entries = SettingsStore.shared.customDictionaryEntries
             self.pronunciationRevisionNoticeRefresh &+= 1
         }
@@ -1410,9 +1413,6 @@ struct CustomDictionaryView: View {
         guard self.isProfileVisible else { return }
         SettingsStore.shared.customDictionaryEntries = self.entries
         if let entry { DictionaryRejectionService.shared.confirm(entry, spellings: spellings) }
-        // Invalidate cached regex patterns so changes take effect immediately
-        ASRService.invalidateDictionaryCache()
-        NotificationCenter.default.post(name: .parakeetVocabularyDidChange, object: nil)
     }
 
     private func addReplacementEntry(_ entry: SettingsStore.CustomDictionaryEntry) {
@@ -2055,6 +2055,7 @@ struct CustomDictionaryView: View {
             self.trainingStatusMessage = "These spellings are already covered. Nothing new was saved."
             return
         }
+        var savedPronunciation = false
         if savePronunciation, let entry, let modelKey = enrollments.first?.modelKey {
             do {
                 let savedProfiles = await pronunciationStore.profiles(modelKey: modelKey)
@@ -2091,6 +2092,7 @@ struct CustomDictionaryView: View {
                             SettingsStore.shared.customDictionaryEntries == originalEntries
                     }
                 )
+                savedPronunciation = true
             } catch {
                 guard PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork,
                       self.trainingSaveID == saveID, !Task.isCancelled else { return }
@@ -2116,6 +2118,9 @@ struct CustomDictionaryView: View {
         }
         self.entries = updatedEntries
         self.saveEntries(confirming: entry, spellings: confirmed)
+        if savedPronunciation, selectionIsCurrent() {
+            self.asr.prepareSavedPronunciations()
+        }
         self.wizardSavedWord = replacementText
         self.resetTraining()
         self.wizardStep = .saved

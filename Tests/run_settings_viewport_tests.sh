@@ -95,7 +95,7 @@ xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     Sources/Fluid/Theme/Components/FluidDropdown.swift Sources/Fluid/Theme/Components/FluidGlassControls.swift \
     Sources/Fluid/Theme/Components/FluidLookControls.swift Sources/Fluid/Theme/Components/FluidListControls.swift \
     Sources/Fluid/Theme/Components/FluidSettingsControls.swift Sources/Fluid/Theme/Components/FluidPopupLayout.swift \
-    Sources/Fluid/UI/AppNavigationState.swift \
+    Sources/Fluid/UI/AppNavigationState.swift Tests/Support/StandaloneCanvasFixtures.swift \
     Sources/Fluid/Theme/Components/FluidPageLayout.swift \
     "$task_test_dir/ProfileTypes.swift" Sources/Fluid/Account/PrivateProfileStorage.swift Sources/Fluid/Services/FileLogger.swift Sources/Fluid/Services/DebugLogger.swift \
     "$task_test_dir/Doubles.swift" "$task_test_dir/Scroll.swift" \

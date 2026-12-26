@@ -301,6 +301,15 @@ final class MeetingAudioCompactionTests: XCTestCase {
         }
         XCTAssertEqual(level(0), 0.3, accuracy: 0.03)
         XCTAssertEqual(level(1), 0.1, accuracy: 0.03)
+
+        // Across both channels the missing voice costs only 10% of the energy, below the 25% limit.
+        let missing = self.root.appendingPathComponent("missing-right.caf")
+        let channels = try XCTUnwrap(buffer.floatChannelData)
+        channels[1].update(repeating: 0, count: Int(frames))
+        try autoreleasepool { try AVAudioFile(forWriting: missing, settings: format.settings).write(from: buffer) }
+        XCTAssertThrowsError(try MeetingAudioCompactor.compare(missing, with: source, capture: capture)) { error in
+            guard case MeetingAudioCompactorError.copyDiffers = error else { return XCTFail("Unexpected error: \(error)") }
+        }
     }
 
     func testARecordingWithoutTheMarkKeepsItsFiles() async throws {
@@ -481,9 +490,18 @@ final class MeetingAudioCompactionTests: XCTestCase {
         settings.meetingLocationEnabled = false
         let store = MeetingSessionStore(rootDirectory: self.root)
         let capture = Capture()
-        let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: Processing(), audioArbiter: Arbiter(),
-                                                    settings: settings, keepsNewAudioCompact: true)
-        let started = try await coordinator.startRecording(configuration: Self.configuration)
+        // Use the injected processing owner for live input as well as the final transcript.
+        // The separate caption worker can install a model into the first-use tests' container.
+        let processing = Processing()
+        let coordinator = MeetingSessionCoordinator(
+            store: store, capture: capture, processing: processing, audioArbiter: Arbiter(), settings: settings,
+            registeredModelsExistOnDisk: { _ in true }, keepsNewAudioCompact: true
+        )
+        var configuration = Self.configuration
+        configuration.speakerProcessingMode = .streaming
+        configuration.speakerLabelsEnabled = false
+        let started = try await coordinator.startRecording(configuration: configuration)
+        XCTAssertEqual(processing.preparedSession, started.id)
         XCTAssertEqual(started.retention.compactsAudio, true)
         let directory = try await store.sessionDirectory(for: started.id)
         _ = try await coordinator.stopAndTranscribe()
@@ -757,6 +775,13 @@ private final class Capture: MeetingCaptureControlling, @unchecked Sendable {
 }
 
 private final class Processing: MeetingProcessingControlling {
+    private(set) var preparedSession: MeetingSessionID?
+
+    func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
+                            checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void) async throws {
+        self.preparedSession = session.id
+    }
+
     func process(session: MeetingSession, sessionDirectory: URL,
                  progress: @escaping @MainActor (MeetingProcessingStage) -> Void) async throws -> MeetingProcessingResult {
         await progress(.transcribing)

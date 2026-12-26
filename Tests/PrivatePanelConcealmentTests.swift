@@ -28,8 +28,11 @@
         let panels = [pill.panel!, captions.panel!, prompt.panel!, nudge.panel!, failure.panel!]
         prompt.presentationProfile = guest
         check(prompt.canPresentCurrentProfile, "Readable guest prompt is admitted")
-        var stateSubscriptionCancelled = false
-        captions.stateSubscription = AnyCancellable { stateSubscriptionCancelled = true }
+        captions.phase = .closing
+        let oldMorph = captions.morphGeneration
+        captions.screenParametersObserver = NotificationCenter.default.addObserver(
+            forName: Notification.Name("SyntheticScreenChange"), object: nil, queue: nil
+        ) { _ in preconditionFailure("Conceal must remove the caption screen observer") }
         var captureStopped = false
         let admittedCapture = Task { @MainActor in
             // This double represents the separate common capture owner. Concealment must not cancel it.
@@ -47,7 +50,10 @@
         }
         check(pill.panel == nil && captions.panel == nil && prompt.panel == nil && nudge.panel == nil && failure.panel == nil,
               "Concealed controllers cannot retain their old panel")
-        check(stateSubscriptionCancelled && captions.stateSubscription == nil, "Caption subscriber is retired for fresh binding")
+        check(captions.morphGeneration != oldMorph && captions.phase == .settled,
+              "Conceal invalidates the pending caption collapse")
+        check(captions.screenParametersObserver == nil, "Conceal retires the caption screen observer")
+        NotificationCenter.default.post(name: Notification.Name("SyntheticScreenChange"), object: nil)
         check(prompt.request == nil && prompt.pendingSuppressedRequest == nil && prompt.presentationProfile == nil,
               "Prompt drops old detection and account context")
         check(prompt.appDisplayName.isEmpty && prompt.appIcon == nil && prompt.startErrorMessage == nil,

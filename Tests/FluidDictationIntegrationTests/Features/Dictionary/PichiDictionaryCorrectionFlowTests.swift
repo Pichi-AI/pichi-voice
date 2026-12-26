@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 @testable import FluidVoice_Debug
 import XCTest
 
@@ -710,6 +711,29 @@ final class PichiDictionaryCorrectionFlowTests: XCTestCase {
             XCTAssertTrue(self.entries.isEmpty)
             XCTAssertEqual(self.field.writes, 0)
         }
+    }
+
+    func testOverlayAndTextImportUpdateSpellingWithoutChangingBoostTerms() throws {
+        let center = NotificationCenter.default
+        var changes: [Notification.Name] = []
+        let subscription = center.publisher(for: .dictionaryReplacementsDidChange)
+            .merge(with: center.publisher(for: .parakeetVocabularyDidChange))
+            .sink { changes.append($0.name) }
+        defer { subscription.cancel() }
+        let heard = "ёжиктест"
+        XCTAssertEqual(ASRService.applyCustomDictionary(heard), heard)
+        let row = AutomaticDictionaryTrainingSession(candidate: .init(heardText: heard, correctedText: "Ёжик"),
+            asr: AppServices.shared.asr, audioLearning: self.learning)
+        defer { row.cancel() }
+        row.addOnlyCorrection()
+        XCTAssertEqual(row.screen, .success)
+        XCTAssertEqual(ASRService.applyCustomDictionary(heard), "Ёжик")
+        XCTAssertEqual(changes, [.dictionaryReplacementsDidChange])
+
+        let document = DictionaryTransferDocument(replacements: [.init(from: ["ёжикдва"], to: "Ёжик 2")], customWords: [])
+        try DictionaryTransferService.shared.restore(document, mode: .merge)
+        XCTAssertEqual(ASRService.applyCustomDictionary("ёжиктест ёжикдва"), "Ёжик Ёжик 2")
+        XCTAssertEqual(changes, [.dictionaryReplacementsDidChange, .dictionaryReplacementsDidChange])
     }
 
     func testExplicitOverlaySaveRestoresOnlyTheRejectedPair() throws {

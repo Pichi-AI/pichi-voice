@@ -32,16 +32,28 @@ extension MeetingSegmentPlayback {
                                         tracks: output.map { [tracks[0].id: $0.trackID] } ?? [:], end: end)
         }
         // Sidecar verification and path resolution are disk work, outside the main actor.
-        let plans = try await Task.detached(priority: .userInitiated) {
+        let plans = try await MeetingSegmentPlaybackPlan.prepare {
             let manifest = try MeetingSegmentPlaybackPlan.manifest(of: session, in: directory)
-            return segments.map { segment in
-                // A voice whose sound is lost does not take the other one with it.
-                let slices = try? MeetingSegmentPlaybackPlan.slices(session: session, segment: segment, manifest: manifest,
-                                                                    directory: directory, skippingUnreadable: true)
-                return (id: segment.sourceTrackID, slices: slices ?? [])
+            return try segments.map { segment in
+                try Task.checkCancellation()
+                let slices: [MeetingSegmentPlaybackPlan.Slice]
+                do {
+                    slices = try MeetingSegmentPlaybackPlan.slices(
+                        session: session,
+                        segment: segment,
+                        manifest: manifest,
+                        directory: directory,
+                        skippingUnreadable: true
+                    )
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    // One unavailable voice does not exclude the other.
+                    slices = []
+                }
+                return (id: segment.sourceTrackID, slices: slices)
             }
-        }.value
-        try Task.checkCancellation()
+        }
         let sounds = try await self.sounds(of: plans.flatMap(\.slices).map(\.source), skippingUnreadable: true)
         let voices = plans.map { (id: $0.id, slices: $0.slices.filter { sounds[$0.source] != nil }) }.filter { !$0.slices.isEmpty }
         let stretches = MeetingSegmentPlaybackPlan.stretches(of: voices.map(\.slices))
@@ -61,7 +73,7 @@ extension MeetingSegmentPlayback {
                         formats[slice.source] = (range.end, scale)
                     }
                     guard let format = formats[slice.source] else { continue }
-                    let start = MeetingSegmentPlaybackPlan.elapsed(at: slice.position, in: stretches)
+                    let start = MeetingSegmentPlaybackPlan.elapsed(at: slice.position, inMerged: stretches)
                     let source = CMTimeRange(start: MeetingAudioExporter.time(slice.start, format.scale), end: MeetingAudioExporter.time(slice.end, format.scale))
                     try MeetingAudioExporter.insert(source, of: sound.track, into: output, start: MeetingAudioExporter.time(start, format.scale),
                                                     end: MeetingAudioExporter.time(start + slice.duration, format.scale),
@@ -100,13 +112,35 @@ nonisolated extension MeetingSegmentPlaybackPlan {
         track.clockDrift == nil && track.captureEras?.contains(where: { $0.clockDrift != nil }) != true
     }
 
+    /// The player asks thirty times a second. Between two paragraph boundaries the answer stays the same
+    /// unless the listener chooses a different voice. Replacing the text replaces this timeline with it.
+    struct Timeline {
+        let places: [Place]
+        private var previous: (id: MeetingTranscriptSegmentID, from: Double, until: Double)?
+
+        init(_ places: [Place]) { self.places = places }
+
+        mutating func place(at position: Double, keeping current: MeetingTranscriptSegmentID?) -> MeetingTranscriptSegmentID? {
+            if let previous, current == previous.id, position >= previous.from, position < previous.until { return previous.id }
+            guard let id = MeetingSegmentPlaybackPlan.place(at: position, in: self.places, keeping: current) else { return nil }
+            // Another voice can start or end out of text order. A seek before this interval also needs a fresh lookup.
+            var until = Double.infinity
+            for place in self.places {
+                if place.start > position { until = min(until, place.start) }
+                if let end = place.end, end > position { until = min(until, end) }
+            }
+            self.previous = (id, position, until)
+            return id
+        }
+    }
+
     /// The paragraph being said. While two people speak at once it stays with the one it was with. In a silence it stays
     /// with the last voice heard.
     static func place(at position: Double, in places: [Place], keeping current: MeetingTranscriptSegmentID?) -> MeetingTranscriptSegmentID? {
         let isSaid = { (place: Place) in place.start <= position && place.end.map { position < $0 } == true }
         if let current, let place = places.first(where: { $0.segmentID == current }), isSaid(place) { return current }
         if let said = places.last(where: isSaid) { return said.segmentID }
-        let begun = places.filter { $0.start <= position }
+        let begun = places.lazy.filter { $0.start <= position }
         // Without ends the last one to begin goes on.
         return (begun.last { $0.end == nil } ?? begun.max { ($0.end ?? 0) < ($1.end ?? 0) } ?? places.first)?.segmentID
     }
@@ -129,6 +163,19 @@ nonisolated extension MeetingSegmentPlaybackPlan {
             guard late < slice.duration, slice.start + late < slice.end else { return }
             joined.append(Slice(source: slice.source, start: slice.start + late, end: slice.end, position: slice.position + late, duration: slice.duration - late))
         }
+    }
+
+    /// Only for the union returned by stretches(of:). Its ends increase even when speakers
+    /// overlap. Single-track pieces can have out-of-order ends and keep their first-match rule.
+    static func elapsed(at position: Double, inMerged stretches: [Stretch]) -> Double {
+        var low = 0, high = stretches.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if position < stretches[mid].position + stretches[mid].duration { high = mid } else { low = mid + 1 }
+        }
+        guard low < stretches.count else { return stretches.last.map { $0.elapsed + $0.duration } ?? 0 }
+        let piece = stretches[low]
+        return piece.elapsed + max(0, position - piece.position)
     }
 
     /// The time in which any voice has sound. What plays leaves out only the time without a sound in all of them.

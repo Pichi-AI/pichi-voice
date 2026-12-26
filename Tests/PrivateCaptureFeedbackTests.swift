@@ -153,6 +153,7 @@
         // Actual Combine receive(on:) queues are still pending while A is concealed and B selected.
         NotchOverlayManager.shared.events.removeAll()
         asrA.partialTranscription = "SECRET queued menu A preview"
+        coordinatorA.isPauseRequested = true
         coordinatorA.activeSession = .init(capturedApplication: .init(displayName: "SECRET queued A app"), startedAt: Date(timeIntervalSince1970: 200))
         manager.meetingStartError = "SECRET A setup error"
         manager.isProcessingActive = true; manager.overlayVisible = true
@@ -163,7 +164,8 @@
         NotchContentState.shared.text = "SECRET A notch text"
         PrivateProfileStorage.conceal(generation: UUID())
         NotificationCenter.default.post(name: PrivateProfileService.willConceal, object: nil)
-        check(manager.meetingMenuPresentation.activity == .recording && manager.meetingMenuPresentation.sourceName == nil
+        check(manager.meetingMenuPresentation.activity == .recording && manager.meetingMenuPresentation.isPaused
+              && manager.meetingMenuPresentation.sourceName == nil
               && manager.meetingMenuPresentation.startedAt == nil && manager.meetingMenuPresentation.attentionStatus == nil
               && manager.meetingStartError == nil,
               "Synchronous conceal removes private cached menu payload while preserving generic recording activity")

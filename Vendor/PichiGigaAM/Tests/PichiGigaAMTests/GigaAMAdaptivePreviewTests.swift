@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import PichiGigaAM
 
@@ -79,6 +80,67 @@ final class GigaAMAdaptivePreviewTests: XCTestCase {
             _ = try await delta.preview(growingSamples: [])
             XCTFail("Retired lease returned text")
         } catch {}
+    }
+
+    func testEveryDecoderWindowMatchesFullAudioAcrossWrapsRetriesAndShortDeltas() async throws {
+        actor Inputs {
+            private var windows: [Data] = []
+            private var shouldFail = false
+
+            func failNext() { self.shouldFail = true }
+
+            func decode(_ input: [Float], long: Bool) throws -> [GigaAMWordTiming] {
+                if self.shouldFail {
+                    self.shouldFail = false
+                    throw CancellationError()
+                }
+                var bytes = Data([long ? 1 : 0])
+                input.withUnsafeBytes { bytes.append(contentsOf: $0) }
+                self.windows.append(bytes)
+                return [.init(text: "звук", start: 0, end: 0.01, confidence: 1)]
+            }
+
+            func take() -> [Data] {
+                defer { self.windows = [] }
+                return self.windows
+            }
+        }
+
+        let reference = Inputs(), actual = Inputs()
+        let full = GigaAMAdaptivePreview { try await reference.decode($0, long: $1) }
+        let delta = GigaAMAdaptivePreview { try await actual.decode($0, long: $1) }
+        var audio = self.audio(69)
+        let wrap = 22 * self.rate
+        audio.replaceSubrange((wrap - 2_560)..<(wrap + 2_560), with: repeatElement(Float(0), count: 5_120))
+        var start = 0, longCalls = 0
+        for end in [8_000, 79_999, 80_001, 180_203, 300_000, wrap - 1, wrap + 1, wrap + 2_560,
+                    500_023, 618_824, 700_000, 810_570, 950_001, 1_063_110, audio.count] {
+            let expected = try await full.preview(growingSamples: Array(audio[..<end]))
+            if end == 810_570 {
+                await actual.failNext()
+                do {
+                    _ = try await delta.preview(appendingSamples: Array(repeating: -1, count: end - start), totalSampleCount: end)
+                    XCTFail("A cancelled update must not advance the ring")
+                } catch is CancellationError {}
+            }
+            let received: GigaAMAdaptivePreview.Result
+            if end == 618_824 {
+                received = try await delta.preview(growingSamples: Array(audio[..<end]))
+            } else {
+                received = try await delta.preview(appendingSamples: Array(audio[start..<end]), totalSampleCount: end)
+            }
+            let wanted = await reference.take(), found = await actual.take()
+            XCTAssertEqual(found, wanted)
+            XCTAssertEqual(received.words, expected.words)
+            XCTAssertEqual(received.needsCanonicalCheckpoint, expected.needsCanonicalCheckpoint)
+            XCTAssertEqual(received.stats.shortCalls, expected.stats.shortCalls)
+            XCTAssertEqual(received.stats.longCalls, expected.stats.longCalls)
+            longCalls += received.stats.longCalls
+            start = end
+        }
+        XCTAssertGreaterThan(longCalls, 0)
+        await full.close()
+        await delta.close()
     }
 
     func testPhraseCheckpointIsVerifiedOnceAfterItSettlesAndTheMicrophoneCanContinue() async throws {

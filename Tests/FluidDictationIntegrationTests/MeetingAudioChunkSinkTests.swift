@@ -371,6 +371,70 @@ final class MeetingAudioChunkSinkTests: XCTestCase {
         XCTAssertTrue(events.snapshot().contains { if case .interrupted(.metadataPersistenceRecovered, _, _) = $0 { return true }; return false })
     }
 
+    func testJournalRetriesAnEarlierFailedRecordAndReconcilesTheSettledPrefixAtStop() async throws {
+        let root = try self.makeDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("tracks/microphone")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let writes = MeetingPCMFailureCounter()
+        let failFirst: MeetingAudioRecordingJournal.Hook = { operation in
+            guard case .capture = operation else { return }
+            writes.increment()
+            if writes.value() == 1 { throw MeetingAudioChunkLedgerError.durabilityFailure("Synthetic failure") }
+        }
+        let journal = MeetingAudioRecordingJournal(directory: root, hook: failFirst) { _, error, callbacks in
+            for callback in callbacks { callback(error.map { .failure($0) } ?? .success(())) }
+        }
+        func submit(_ track: MeetingAudioTrack, final: Bool = false) async throws {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                journal.submit(.init(track: track, intent: nil, checkpoint: nil, final: final)) { continuation.resume(with: $0) }
+            }
+        }
+        func chunk(_ sequence: Int) -> MeetingAudioChunk {
+            .init(
+                id: UUID(),
+                sequence: sequence,
+                relativeFilePath: "tracks/microphone/\(sequence).caf",
+                presentationStart: .init(value: Int64(sequence), timescale: 1),
+                presentationEnd: .init(value: Int64(sequence + 1), timescale: 1),
+                discontinuities: [],
+                sha256: String(repeating: "a", count: 64),
+                byteCount: 10,
+                finalizationState: .finalized
+            )
+        }
+        var track = MeetingAudioTrack(
+            id: UUID(),
+            kind: .microphone,
+            sourceIdentifier: "synthetic",
+            sourceDisplayName: "Synthetic",
+            format: nil,
+            timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil),
+            health: .waiting,
+            chunks: [chunk(2), chunk(5)]
+        )
+        let ledger = MeetingAudioChunkLedgerStore(sessionDirectory: root)
+        do {
+            try await submit(track)
+            XCTFail("The earlier write failed")
+        } catch MeetingAudioChunkLedgerError.durabilityFailure {}
+        XCTAssertEqual(try ledger.readCaptures(trackID: track.id, kind: track.kind).map(\.sequence), [5])
+        try await submit(track)
+        XCTAssertEqual(try ledger.readCaptures(trackID: track.id, kind: track.kind), track.chunks)
+        track.chunks.append(chunk(8))
+        try await submit(track)
+        for _ in 0..<16 { try await submit(track) }
+        let expected = track.chunks
+        // Stop can overtake delivery of a successful write to the capture queue.
+        track.chunks[0].finalizationState = .writing
+        try await submit(track, final: true)
+        let data = try Data(contentsOf: folder.appendingPathComponent("track.json"))
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        XCTAssertEqual(try decoder.decode(MeetingAudioTrack.self, from: data).chunks, expected)
+        XCTAssertEqual(writes.value(), 4, "Three captures and a single retry")
+    }
+
     /// A repeatable failure of the optional ready terminal must not fail the journal: PCM and the capture
     /// record are already durable, so metadata completions and the Stop receipt keep succeeding and the
     /// terminal is attempted once per finalized chunk, not on every later snapshot.

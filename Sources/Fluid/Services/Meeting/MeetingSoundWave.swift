@@ -24,8 +24,13 @@ nonisolated struct MeetingSoundWave: Equatable, Sendable {
         guard count > 0 else { return [] }
         let levels = (0..<count).map { bar -> Float? in
             let first = bar * self.powers.count / count, last = max(first + 1, (bar + 1) * self.powers.count / count)
-            let known = self.powers[min(first, self.powers.count)..<min(last, self.powers.count)].compactMap { $0 }
-            return known.isEmpty ? nil : 10 * log10(known.reduce(0, +) / Float(known.count) + 1e-10)
+            // Count only the part already read, without allocating an array for each bar.
+            var sum: Float = 0, known = 0
+            for case let power? in self.powers[first..<min(last, self.powers.count)] {
+                sum += power
+                known += 1
+            }
+            return known == 0 ? nil : 10 * log10(sum / Float(known) + 1e-10)
         }
         let sorted = levels.compactMap { $0 }.sorted()
         guard !sorted.isEmpty else { return Array(repeating: 0, count: count) }

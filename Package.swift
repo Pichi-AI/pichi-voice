@@ -15,7 +15,7 @@ let package = Package(
         .package(path: "Vendor/PichiGigaAM"),
         .package(path: "Vendor/RussianMorphology"),
         .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.28.1"),
-        .package(url: "https://github.com/altic-dev/FluidAudio.git", revision: "36b301ce3cb0052079e0d7c4f809713d4e7eb956"),
+        .package(url: "https://github.com/altic-dev/FluidAudio.git", revision: "296b04be9cb0f05c62bcb0ad12efe54d98c7bf1f"),
         .package(url: "https://github.com/altic-dev/DynamicNotchKit.git", revision: "50dc8565469cc80bbbe3c0d5dd902585a2d67986"),
         .package(path: "Vendor/TranscribeCpp"),
         .package(url: "https://github.com/zepdb/zeppelin-embed.git", exact: "0.4.1"),

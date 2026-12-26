@@ -159,8 +159,6 @@ struct DictionaryAPIController: LocalAPIRouteHandler {
             }
 
             SettingsStore.shared.customDictionaryEntries = incomingEntries + stored
-            ASRService.invalidateDictionaryCache()
-            NotificationCenter.default.post(name: .parakeetVocabularyDidChange, object: nil)
             return self.getReplacements()
         } catch {
             return LocalAPI.error("Invalid replacement payload: \(error.localizedDescription)", status: 400)
@@ -190,7 +188,6 @@ struct DictionaryAPIController: LocalAPIRouteHandler {
             }
 
             try ParakeetVocabularyStore.shared.saveUserBoostTerms(stored)
-            NotificationCenter.default.post(name: .parakeetVocabularyDidChange, object: nil)
             return self.getCustomWords()
         } catch {
             return LocalAPI.error("Invalid custom words payload: \(error.localizedDescription)", status: 400)

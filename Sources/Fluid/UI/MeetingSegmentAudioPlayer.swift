@@ -21,6 +21,8 @@ struct MeetingSegmentAudioPlayer: View {
     var body: some View {
         let arrangement = self.isOneLine ? AnyLayout(HStackLayout(spacing: self.theme.metrics.spacing.lg))
             : AnyLayout(VStackLayout(spacing: self.theme.metrics.spacing.sm))
+        let position = self.held ?? self.progress.elapsed
+        let elapsed = MeetingTranscriptExporter.durationText(position)
         arrangement {
             HStack(spacing: self.theme.metrics.spacing.sm) {
                 FluidGlassControlGroup {
@@ -43,7 +45,7 @@ struct MeetingSegmentAudioPlayer: View {
                     }
                 }
                 Spacer(minLength: self.theme.metrics.spacing.sm)
-                Text(self.isLoading ? AppLocalization.text("Loading…") : "\(Self.time(self.held ?? self.progress.elapsed)) / \(Self.time(self.progress.duration))")
+                Text(self.isLoading ? AppLocalization.text("Loading…") : "\(elapsed) / \(MeetingTranscriptExporter.durationText(self.progress.duration))")
                     .font(self.theme.typography.codeCaption)
                     .foregroundStyle(self.theme.look.secondaryText)
                     .fluidMonospacedDigit()
@@ -52,9 +54,14 @@ struct MeetingSegmentAudioPlayer: View {
             }
             .fixedSize(horizontal: self.isOneLine, vertical: false)
             MeetingSoundWaveSlider(
-                wave: self.progress.wave, position: self.held ?? self.progress.elapsed, duration: self.progress.duration,
-                isPlaying: self.progress.isPlaying, label: AppLocalization.text(self.names.position),
-                value: Self.time(self.held ?? self.progress.elapsed), hold: { self.held = $0 }, seek: self.playback.seek
+                wave: self.progress.wave,
+                position: position,
+                duration: self.progress.duration,
+                isPlaying: self.progress.isPlaying,
+                label: AppLocalization.text(self.names.position),
+                value: elapsed,
+                hold: { self.held = $0 },
+                seek: self.playback.seek
             )
             .disabled(self.isLoading || self.progress.duration <= 0)
         }
@@ -75,11 +82,5 @@ struct MeetingSegmentAudioPlayer: View {
         self.playback.isWholeRecording
             ? ("Play recording", "Pause playback", "Recording position")
             : ("Play audio chunk", "Pause audio chunk", "Audio chunk position")
-    }
-
-    private static func time(_ seconds: Double) -> String {
-        let value = Int(max(0, seconds.isFinite ? seconds : 0))
-        guard value >= 3600 else { return String(format: "%d:%02d", value / 60, value % 60) }
-        return String(format: "%d:%02d:%02d", value / 3600, value / 60 % 60, value % 60)
     }
 }

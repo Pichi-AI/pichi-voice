@@ -938,7 +938,8 @@ final class DictationContextCaptureTests: XCTestCase {
             savesTranscriptionHistory: true,
             savesAudioWithTranscriptionHistory: true,
             overlayAtBottom: false,
-            dictationScreenContextAvailable: privateAIAvailable
+            dictationScreenContextAvailable: privateAIAvailable,
+            seasonalTheme: nil
         )
     }
 

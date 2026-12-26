@@ -92,10 +92,7 @@ final class HistoryDictionaryAudioLearningService {
             publishTarget = nil
         }
         return DictionaryAudioLearningService.shared.enqueue(entry: dictionaryEntry, evidenceID: evidenceID, isValid: isValid,
-            isCurrentBeforePreparation: isValid, publishTarget: publishTarget, didPublishTarget: {
-                ASRService.invalidateDictionaryCache()
-                DictionaryEntriesChangeNotice.post()
-            }) {
+            isCurrentBeforePreparation: isValid, publishTarget: publishTarget) {
             guard isValid() else { return nil }
             let recording = try await AppServices.shared.asr.historyDictionaryRecording(
                 fileURL: url, recordingID: Self.recordingID(entryID: history.id, fileName: audio.fileName), profile: selection.profile, ownedByLearningWorker: true

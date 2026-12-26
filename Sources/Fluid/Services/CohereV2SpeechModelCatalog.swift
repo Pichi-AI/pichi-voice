@@ -1,6 +1,18 @@
 import CryptoKit
 import Foundation
 
+// The descriptor is shared with iOS, where the desktop downloader is not compiled.
+nonisolated protocol PinnedSpeechArchive: Sendable {
+    var folderName: String { get }
+    var expectedDownloadBytes: Int64 { get }
+    var archiveURL: URL? { get }
+    var archiveSHA256: String? { get }
+    var manifestSHA256: String? { get }
+    func cacheDirectory(in modelsDirectory: URL) -> URL
+    func artifactsAreComplete(at directory: URL) -> Bool
+    func writeInstallationRevision(at directory: URL) throws
+}
+
 nonisolated enum CohereV2SpeechModelCatalog {
     enum Variant: String, CaseIterable {
         case standard = "2b"
@@ -25,7 +37,7 @@ nonisolated enum CohereV2SpeechModelCatalog {
         let archiveSHA256: String
     }
 
-    struct Descriptor: Equatable {
+    struct Descriptor: Equatable, PinnedSpeechArchive {
         enum InstallationRevisionError: Error { case invalidChecksum }
 
         let modelID: String

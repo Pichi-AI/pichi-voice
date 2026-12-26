@@ -647,8 +647,6 @@ final class AutomaticDictionaryTrainingSession: ObservableObject {
             return
         }
 
-        ASRService.invalidateDictionaryCache()
-        NotificationCenter.default.post(name: .parakeetVocabularyDidChange, object: nil)
         self.archiveThenCompleteSave(title: updatedExisting ? "Dictionary Updated" : "Added to Dictionary")
     }
 

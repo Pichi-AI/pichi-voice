@@ -22,6 +22,9 @@ final class MeetingTranscriptListening: ObservableObject {
     /// Something on the page is being typed into, so the page stays with it.
     private var isHeld = false
     private var words: [MeetingTranscriptSegmentID: (paragraph: Paragraph, words: MeetingSpokenWords)] = [:]
+    #if DEBUG
+    var cachedParagraphIDs: Set<MeetingTranscriptSegmentID> { Set(self.words.keys) }
+    #endif
     /// The row being said, which is found once and not for every word.
     private var activeRow: (segment: MeetingTranscriptSegmentID, index: Int)?
     private var seenJumps = 0
@@ -43,8 +46,19 @@ final class MeetingTranscriptListening: ObservableObject {
     /// What the page shows now. It is told with every update of the page, so nothing is published from here.
     func show(_ document: Document?, page: Int, isEditing: Bool, playing playback: MeetingSegmentPlayback) {
         self.follow(playback)
+        // Word ranges belong to the page being read. Keep no trail of previously visited pages.
+        if self.page != page || document == nil {
+            self.words.removeAll()
+        } else if let document, document.pages.indices.contains(page), !self.words.isEmpty {
+            // An edit can replace rows without changing the page number.
+            let current = Set(document.pages[page].map(\.id))
+            for id in self.words.keys where !current.contains(id) { self.words[id] = nil }
+        }
         (self.page, self.isHeld) = (page, isEditing)
-        guard let document else { return }
+        guard let document else {
+            if playback.activeSegmentID == nil { self.document = nil }
+            return
+        }
         if playback.isWholeRecording, let sessionID = playback.activeSessionID, self.document?.rows != document.rows {
             let places = Self.places(of: document)
             DispatchQueue.main.async { [weak playback] in playback?.show(places: places, of: sessionID) }
@@ -62,19 +76,26 @@ final class MeetingTranscriptListening: ObservableObject {
 
     func add(_ light: SpokenLightView) {
         self.lights.add(light)
-        self.light(light)
+        self.light(light, at: self.moment)
     }
+
+    func remove(_ light: SpokenLightView) { self.lights.remove(light) }
 
     /// A text that has just come has a place only now.
     func placed(_ light: SpokenLightView) {
-        self.light(light, animated: false)
+        self.light(light, at: self.moment, animated: false)
         if self.isWaiting, !light.bounds.isEmpty { DispatchQueue.main.async { [weak self] in self?.update() } }
     }
 
     func words(of paragraph: Paragraph) -> MeetingSpokenWords {
         if let known = self.words[paragraph.id], known.paragraph == paragraph { return known.words }
         let words = MeetingSpokenWords(paragraph)
-        self.words[paragraph.id] = (paragraph, words)
+        // A detached SwiftUI row can still receive a final layout pass. Its ranges and
+        // the next page's lookup are temporary until the reader opens that page.
+        if let document = self.document, document.pages.indices.contains(self.page),
+           document.pages[self.page].contains(where: { $0.id == paragraph.id }) {
+            self.words[paragraph.id] = (paragraph, words)
+        }
         return words
     }
 
@@ -93,31 +114,38 @@ final class MeetingTranscriptListening: ObservableObject {
     }
 
     /// What is being said, where it was paused, or nil. At the end nothing is being said any more.
-    private var moment: (position: Double, segment: MeetingTranscriptSegmentID)? {
+    struct Moment {
+        let position: Double
+        let segment: MeetingTranscriptSegmentID
+        let isWholeRecording: Bool
+    }
+
+    private var moment: Moment? {
         guard let playback, let segment = playback.activeSegmentID,
               playback.isLoading || playback.progress.isPlaying || playback.progress.elapsed < playback.progress.duration else { return nil }
-        return (playback.position ?? 0, segment)
+        return Moment(position: playback.position ?? 0, segment: segment, isWholeRecording: playback.isWholeRecording)
     }
 
     /// Everyone who speaks at that moment has a light of their own. In a silence only the last voice keeps one.
-    private func spoken(in paragraph: Paragraph) -> NSRange? {
-        guard let moment = self.moment else { return nil }
+    func spoken(in paragraph: Paragraph, at moment: Moment?) -> NSRange? {
+        guard let moment else { return nil }
         let isActive = paragraph.segments.contains { $0.id == moment.segment }
-        guard isActive || self.playback?.isWholeRecording == true && paragraph.firstSegment.start.seconds <= moment.position + 1 else { return nil }
+        guard isActive || moment.isWholeRecording && paragraph.firstSegment.start.seconds <= moment.position + 1 else { return nil }
         let words = self.words(of: paragraph)
         return isActive || words.isSaid(at: moment.position) ? words.place(at: moment.position) : nil
     }
 
-    private func light(_ light: SpokenLightView, animated: Bool = true) {
-        let place = light.paragraph.flatMap(self.spoken)
+    private func light(_ light: SpokenLightView, at moment: Moment?, animated: Bool = true) {
+        let place = light.paragraph.flatMap { self.spoken(in: $0, at: moment) }
         light.show(place, animated: animated)
     }
 
     // MARK: - Following
 
     private func update() {
-        let lights = self.lights.allObjects
-        lights.forEach { self.light($0) }
+        // Read the player once. All voices and the page turn must agree at a word boundary.
+        let lights = self.lights.allObjects, moment = self.moment
+        lights.forEach { self.light($0, at: moment) }
         guard let playback, let active = playback.activeSegmentID else {
             (self.shown, self.isWaiting, self.isFollowing) = (nil, false, true)
             return
@@ -125,10 +153,13 @@ final class MeetingTranscriptListening: ObservableObject {
         let light = lights.first { $0.window != nil && $0.spoken != nil && $0.paragraph?.segments.contains { $0.id == active } == true }
         if let scroll = light?.enclosingScrollView { self.scroll = scroll }
         let place = self.scroll.flatMap { scroll in light?.spokenLine(on: scroll).map { (scroll, $0) } }
-        let spoken = Spoken(segment: active, page: place == nil ? self.spokenPage(active) : self.page, line: place?.1.minY)
         let isJump = playback.seekRevision != self.seenJumps
         self.seenJumps = playback.seekRevision
         if isJump { self.isFollowing = true }
+        // While the reader stays on another page, do not look up and retain words
+        // from the rest of the document. A seek still resumes following immediately.
+        guard place != nil || self.isFollowing else { return }
+        let spoken = Spoken(segment: active, page: place == nil ? self.spokenPage(active, at: moment) : self.page, line: place?.1.minY)
         if isJump || self.isWaiting || spoken != self.shown {
             self.shown = spoken
             // Someone who moves through the page with VoiceOver is not carried away by the sound.
@@ -147,12 +178,12 @@ final class MeetingTranscriptListening: ObservableObject {
     }
 
     /// The page with the word being said.
-    private func spokenPage(_ active: MeetingTranscriptSegmentID) -> Int? {
+    private func spokenPage(_ active: MeetingTranscriptSegmentID, at moment: Moment?) -> Int? {
         guard let document else { return nil }
         if self.activeRow?.segment != active {
             self.activeRow = document.rows.firstIndex { $0.paragraph.segments.contains { $0.id == active } }.map { (active, $0) }
         }
-        guard let index = self.activeRow?.index, let word = self.spoken(in: document.rows[index].paragraph) else { return nil }
+        guard let index = self.activeRow?.index, let word = self.spoken(in: document.rows[index].paragraph, at: moment) else { return nil }
         var end = 0
         // A long paragraph fills several pages.
         return document.pages.firstIndex { page in
@@ -247,7 +278,10 @@ struct MeetingSpokenLight: NSViewRepresentable {
         self.listening.add(view)
     }
 
-    static func dismantleNSView(_ view: SpokenLightView, coordinator _: ()) { view.listening = nil }
+    static func dismantleNSView(_ view: SpokenLightView, coordinator _: ()) {
+        view.listening?.remove(view)
+        view.listening = nil
+    }
 }
 
 /// The light itself: a few layers that the system moves, so that the text is never drawn again for it.

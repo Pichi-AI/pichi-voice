@@ -54,6 +54,7 @@ nonisolated enum MeetingSoundStart {
 
     private static func samples(of asset: AVAsset, track trackID: CMPersistentTrackID?, from start: Double, to end: Double) async throws -> [Float] {
         guard let track = try await asset.loadTracks(withMediaType: .audio).first(where: { trackID == nil || $0.trackID == trackID }) else { return [] }
+        try Task.checkCancellation()
         let reader = try AVAssetReader(asset: asset)
         reader.timeRange = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 48_000), end: CMTime(seconds: end, preferredTimescale: 48_000))
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
@@ -63,8 +64,10 @@ nonisolated enum MeetingSoundStart {
         guard reader.canAdd(output) else { return [] }
         reader.add(output)
         guard reader.startReading() else { return [] }
+        defer { reader.cancelReading() }
         var samples: [Float] = []
         while let buffer = output.copyNextSampleBuffer() {
+            try Task.checkCancellation()
             guard let block = CMSampleBufferGetDataBuffer(buffer) else { continue }
             var part = [Float](repeating: 0, count: CMBlockBufferGetDataLength(block) / MemoryLayout<Float>.size)
             let status = part.withUnsafeMutableBytes { bytes in

@@ -133,6 +133,8 @@ SPELLING_POLICY
 @MainActor final class ASRSaveValidator {
     var validationResult = true
     var validationCalls = 0
+    var preparedEntries: [[SettingsStore.CustomDictionaryEntry]] = []
+    func prepareSavedPronunciations() { preparedEntries.append(SettingsStore.shared.customDictionaryEntries) }
     var validatedCaptures: [PronunciationEnrollmentCapture] = []
     func validateDictionaryPronunciations(_ captures: [PronunciationEnrollmentCapture]) async throws -> Bool {
         validationCalls += 1
@@ -232,6 +234,7 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
             await view.addTrainedReplacement()
             let profiles = await PronunciationDictionaryStore.shared.writes
             check(view.writes == 1 && view.wizardStep == .saved, "Normal save must succeed")
+            check(view.asr.preparedEntries == [view.entries], "Only a committed pronunciation prepares the updated dictionary")
             check(profiles == [SettingsStore.shared.customDictionaryEntries.first!.id], "Profile and text rule UUID must agree")
             if existing { check(profiles.first == original[0].id, "Retraining must preserve original UUID") }
             check(!view.isTrainingProcessing, "Successful save must release processing state")
@@ -259,6 +262,7 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
             await save.value
             check(SettingsStore.shared.customDictionaryEntries == latest, "Concurrent edit must survive mutation \(mutation)")
             check(view.writes == 0, "Stale save must never publish its list")
+            check(view.asr.preparedEntries.isEmpty, "Only a committed pronunciation prepares the updated dictionary")
             check(view.trainingHasError && view.trainingStatusMessage.contains("dictionary changed"), "Conflict must show retry")
             check(!view.isTrainingProcessing && view.trainingSaveID == nil, "Conflict must release processing state")
             check(!view.trainingPronunciationEnrollments.isEmpty && !view.trainingVariants.isEmpty, "Conflict must retain captures")
@@ -279,6 +283,7 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
             await gate.release(); await save.value
             let profiles = await PronunciationDictionaryStore.shared.writes
             check(profiles.isEmpty && view.writes == 0, "Stale profile cannot persist a voice or text rule")
+            check(view.asr.preparedEntries.isEmpty, "Only a committed pronunciation prepares the updated dictionary")
             check(SettingsStore.shared.customDictionaryEntries == original, "Profile change preserves the destination dictionary")
             check(view.wizardStep == .recording && !view.trainingHasError, "Conceal suppresses old success and error UI")
             check(!view.trainingPronunciationEnrollments.isEmpty, "Original unsaved samples remain in their original owner")
@@ -323,6 +328,7 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
             await view.addTrainedReplacement()
             check(view.trainingHasError && !view.isTrainingProcessing && view.trainingSaveID == nil, "Failure must release processing state")
             check(view.writes == 0 && SettingsStore.shared.customDictionaryEntries == original, "Failure must preserve dictionary")
+            check(view.asr.preparedEntries.isEmpty, "Only a committed pronunciation prepares the updated dictionary")
             check(!view.trainingPronunciationEnrollments.isEmpty, "Failure must retain captures")
             passes += 1
         }
@@ -333,6 +339,7 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
             await PronunciationDictionaryStore.shared.configure(gate: nil, failure: true)
             await view.addTrainedReplacement()
             check(view.writes == 1 && view.wizardStep == .saved, "Text-only training must save")
+            check(view.asr.preparedEntries.isEmpty, "Only a committed pronunciation prepares the updated dictionary")
             check(await PronunciationDictionaryStore.shared.writes.isEmpty, "Text-only training must not write profiles")
             passes += 1
         }
@@ -551,6 +558,7 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
             save.cancel()
             await lateGate.release(); await save.value
             check(view.writes == 0 && SettingsStore.shared.customDictionaryEntries == original, "Cancelled save must not publish dictionary changes")
+            check(view.asr.preparedEntries.isEmpty, "Only a committed pronunciation prepares the updated dictionary")
             check(!view.isTrainingProcessing && view.trainingSaveID == nil && view.wizardStep == .recording && !view.trainingHasError, "Cancelled completion must leave no success, error or busy state")
             check(!view.trainingPronunciationEnrollments.isEmpty, "Cancelled save retains captures for retry")
             passes += 1

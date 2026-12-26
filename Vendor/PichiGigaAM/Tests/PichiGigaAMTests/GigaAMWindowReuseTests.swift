@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 @testable import PichiGigaAM
 import XCTest
@@ -173,9 +174,22 @@ final class GigaAMWindowReuseTests: XCTestCase {
         XCTAssertEqual(work.inferredWindows, 3)
     }
 
+    func testWindowFingerprintCoversOnlyTheExactPCMBytesIncludingNonzeroOffsets() {
+        var pcm: [Float] = [1, 0, -0.0, 0.25, -0.5, 0.125, -1]
+        for range in [0..<0, 0..<pcm.count, 1..<6, 3..<4, 6..<7] {
+            let original = Array(pcm[range]).withUnsafeBytes { SHA256.hash(data: Data($0)) }
+            XCTAssertEqual(GigaAMWindowReuse.digest(pcm[range]), original)
+        }
+        let before = GigaAMWindowReuse.digest(pcm[1..<6])
+        pcm[0] = 0
+        XCTAssertEqual(GigaAMWindowReuse.digest(pcm[1..<6]), before)
+        pcm[2] = 0
+        XCTAssertNotEqual(GigaAMWindowReuse.digest(pcm[1..<6]), before)
+    }
+
     func testCacheBudgetNeverDiscardsOutputAndRetainsNoPCM() throws {
         var cache = GigaAMWindowReuse(maximumBytes: 100, maximumWindows: 1)
-        let session = GigaAMWindowReuseSession(), pcm = Self.pcm(1), digest = GigaAMWindowReuse.digest(pcm)
+        let session = GigaAMWindowReuseSession(), pcm = Self.pcm(1), digest = GigaAMWindowReuse.digest(pcm[...])
         cache.prepare(session: session, sampleCount: pcm.count)
         let output = try Self.infer(pcm, features: true)
         cache.store(output, coreStart: 0, sampleRange: 0..<pcm.count, digest: digest, capturedFeatures: true)

@@ -115,7 +115,7 @@ nonisolated struct MeetingHostClockMapping {
     let mapping: MeetingAudioClockMapping
     private let sampleRate: Double
     private let channelCount: Int?
-    private let hasDisjointHostSpans: Bool
+    private let hasOrderedHostBounds: Bool
 
     init(chunk: MeetingAudioChunk) throws {
         guard let mapping = chunk.clockMapping, let asset = chunk.captureAnalysisAsset,
@@ -131,8 +131,8 @@ nonisolated struct MeetingHostClockMapping {
         self.mapping = validated
         self.sampleRate = sampleRate
         self.channelCount = asset.channelCount
-        self.hasDisjointHostSpans = zip(validated.spans, validated.spans.dropFirst()).allSatisfy {
-            $0.hostEnd.seconds <= $1.hostStart.seconds
+        self.hasOrderedHostBounds = zip(validated.spans, validated.spans.dropFirst()).allSatisfy {
+            $0.hostStart.seconds <= $1.hostStart.seconds && $0.hostEnd.seconds <= $1.hostEnd.seconds
         }
     }
 
@@ -148,26 +148,33 @@ nonisolated struct MeetingHostClockMapping {
         return clock.mapping
     }
 
-    static func validatePlaybackSpan(_ span: MeetingAnalysisSpan, chunk: MeetingAudioChunk, origin: Double) throws {
-        let tolerance = MeetingAnalysisManifestSchema.mappingToleranceSeconds
-        guard span.chunk == MeetingAnalysisChunkIdentity(trackID: span.trackID, chunk: chunk),
-              let mapped = try piece(in: span.recordedInterval, chunk: chunk, origin: origin, decoded: span.observed.decoded),
-              abs(mapped.rate - span.presentationMapping.rateRatio) <= tolerance,
-              abs(mapped.source.start - span.sourceLocalInterval.start) <= tolerance,
-              abs(mapped.source.end - span.sourceLocalInterval.end) <= tolerance,
-              abs(span.presentationInterval.start - span.recordedInterval.start) <= tolerance,
-              abs(span.presentationInterval.end - span.recordedInterval.end) <= tolerance,
-              abs(span.presentationMapping.presentationTime(forAnalysisTime: span.analysisInterval.start)
-                - span.recordedInterval.start) <= tolerance,
-              abs(span.presentationMapping.presentationTime(forAnalysisTime: span.analysisInterval.end)
-                - span.recordedInterval.end) <= tolerance else { throw Failure.invalid }
-    }
+    /// Frozen for one playback plan. The identity and clock describe a chunk, but each piece must
+    /// still agree with both, including its own decoded facts and timing.
+    struct PlaybackChunk {
+        private let identity: MeetingAnalysisChunkIdentity
+        private let clock: Result<MeetingHostClockMapping, Error>
 
-    static func piece(in interval: MeetingAnalysisInterval, chunk: MeetingAudioChunk,
-                      origin: Double, decoded: MeetingChunkDecodedFacts? = nil) throws -> Piece? {
-        let clock = try Self(chunk: chunk)
-        if let decoded { try clock.validateDecoded(decoded) }
-        return clock.piece(in: interval, origin: origin)
+        init(trackID: MeetingAudioTrackID, chunk: MeetingAudioChunk) {
+            self.identity = MeetingAnalysisChunkIdentity(trackID: trackID, chunk: chunk)
+            self.clock = Result { try MeetingHostClockMapping(chunk: chunk) }
+        }
+
+        func validate(_ span: MeetingAnalysisSpan, origin: Double) throws {
+            guard span.chunk == self.identity else { throw Failure.invalid }
+            let clock = try self.clock.get()
+            try clock.validateDecoded(span.observed.decoded)
+            let tolerance = MeetingAnalysisManifestSchema.mappingToleranceSeconds
+            guard let mapped = clock.piece(in: span.recordedInterval, origin: origin),
+                  abs(mapped.rate - span.presentationMapping.rateRatio) <= tolerance,
+                  abs(mapped.source.start - span.sourceLocalInterval.start) <= tolerance,
+                  abs(mapped.source.end - span.sourceLocalInterval.end) <= tolerance,
+                  abs(span.presentationInterval.start - span.recordedInterval.start) <= tolerance,
+                  abs(span.presentationInterval.end - span.recordedInterval.end) <= tolerance,
+                  abs(span.presentationMapping.presentationTime(forAnalysisTime: span.analysisInterval.start)
+                    - span.recordedInterval.start) <= tolerance,
+                  abs(span.presentationMapping.presentationTime(forAnalysisTime: span.analysisInterval.end)
+                    - span.recordedInterval.end) <= tolerance else { throw Failure.invalid }
+        }
     }
 
     func piece(in interval: MeetingAnalysisInterval, origin: Double) -> Piece? {
@@ -189,15 +196,17 @@ nonisolated struct MeetingHostClockMapping {
             start >= span.hostStart.seconds - tolerance && end <= span.hostEnd.seconds + tolerance
                 && start < span.hostEnd.seconds - tolerance
         }
-        // Legacy anchors can overlap by one nanosecond due to clock rounding.
-        guard self.hasDisjointHostSpans else { return spans.first(where: containsInterval) }
+        // A one-nanosecond overlap from clock rounding still allows binary search when both
+        // bounds are ordered. Find the first end satisfying both tests, then check its start.
+        // Every later start is at least as late, so it cannot rescue a failed start check.
+        guard self.hasOrderedHostBounds else { return spans.first(where: containsInterval) }
 
         var lower = spans.startIndex
         var upper = spans.endIndex
         while lower < upper {
             let middle = lower + (upper - lower) / 2
-            if start < spans[middle].hostEnd.seconds - tolerance { upper = middle }
-            else { lower = middle + 1 }
+            let spanEnd = spans[middle].hostEnd.seconds
+            if start < spanEnd - tolerance, end <= spanEnd + tolerance { upper = middle } else { lower = middle + 1 }
         }
         guard lower < spans.endIndex, containsInterval(spans[lower]) else { return nil }
         return spans[lower]

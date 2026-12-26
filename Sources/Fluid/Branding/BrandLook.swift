@@ -11,6 +11,8 @@ extension AppTheme.Look {
         return AppTheme.Look(
             // Every page lies on the window's one card; the window color, which the sidebar shares, would hide the card.
             canvas: palette.contentBackground,
+            snow: self.snow,
+            sun: self.sun,
             sidebar: palette.sidebarBackground,
             sheet: palette.contentBackground,
             card: .flat(palette.cardBackground, edge: edge),

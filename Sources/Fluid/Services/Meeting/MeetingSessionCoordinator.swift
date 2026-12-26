@@ -228,6 +228,9 @@ final class MeetingSessionCoordinator: ObservableObject {
     /// it instead of running their own sweep; healing alone changes no stored manifest.
     @Published private(set) var retentionSweepRevision = 0
     @Published private(set) var calendarChoices: [MeetingCalendarEvent] = []
+    #if os(macOS)
+    @Published private(set) var isPauseRequested = false
+    #endif
     /// Meetings whose title the user asked for and is still being made.
     @Published private(set) var titlesBeingGenerated: Set<MeetingSessionID> = []
     /// A saved meeting whose title the transcript just named, for lists that cache saved meetings.
@@ -679,6 +682,24 @@ final class MeetingSessionCoordinator: ObservableObject {
             return false
         }
     }
+
+    #if os(macOS)
+    var isPaused: Bool {
+        self.isPauseRequested && self.isRecording
+    }
+
+    /// The meeting keeps running, but audio from every track is left out until resumed.
+    func setPaused(_ paused: Bool) {
+        guard self.isRecording, !self.hasBlockingActivityTaskExceptStart, self.captureStopHandoff == nil,
+              self.isPauseRequested != paused else { return }
+        // The window was approved once. Resume only the audio and speaker
+        // observation. Continue tracking the call's mute while paused.
+        if paused { MeetingWindowVideoIndicator.shared.pause(session: self.activeSession?.id) }
+        self.capture.setPaused(paused)
+        MeetingCallObservationService.shared.setSpeakerObservationPaused(paused, sessionID: self.activeSession?.id)
+        self.isPauseRequested = paused
+    }
+    #endif
 
     var hasPendingStart: Bool {
         self.startReservation != nil
@@ -1257,6 +1278,9 @@ final class MeetingSessionCoordinator: ObservableObject {
         let generation = UUID()
         self.captureStopHandoff = nil
         self.captureGeneration = generation
+        #if os(macOS)
+        self.isPauseRequested = false
+        #endif
         self.degradeReason = nil
         self.silenceWatchdogActive = false
         self.operationGeneration = generation
@@ -3618,7 +3642,9 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     private func mergeLatestMemoryCheckpoint(into session: inout MeetingSession) {
-        guard Self.usesPCMProcessing(session), let latest = self.activeSession, latest.id == session.id else { return }
+        // Even a file-only recording can receive writer events while Stop is suspended.
+        guard session.state == .stopping || Self.usesPCMProcessing(session),
+              let latest = self.activeSession, latest.id == session.id else { return }
         // Checkpoint state is authoritative for the transcript and all session metadata.
         // Preserve only physical stop facts and terminal additions from this caller's copy.
         let capturedTracks = session.audioTracks
@@ -3630,8 +3656,12 @@ final class MeetingSessionCoordinator: ObservableObject {
         let wasIncomplete = session.transcriptIsComplete == false
         session = latest
         if wasIncomplete { session.transcriptIsComplete = false }
-        if !capturedTracks.isEmpty { session.audioTracks = capturedTracks }
-        if captureTimebase.firstPresentationTime != nil { session.timebase = captureTimebase }
+        // Before the physical receipt, take new track health and chunks from the live copy.
+        // After it, keep the caller's final capture facts.
+        if state != .stopping || endedAt != nil {
+            if !capturedTracks.isEmpty { session.audioTracks = capturedTracks }
+            if captureTimebase.firstPresentationTime != nil { session.timebase = captureTimebase }
+        }
         session.endedAt = endedAt ?? session.endedAt
         session.state = state
         let eventIDs = Set(session.events.map(\.id))
@@ -4398,7 +4428,9 @@ final class MeetingSessionCoordinator: ObservableObject {
             }
             session.audioTracks[index].health = health
             self.trackHealth[kind] = health
-            if health.status == .degraded {
+            // The writer can still report damage while Stop drains. Keep the health and
+            // loss counter without reopening the recording controls.
+            if health.status == .degraded, session.state == .recording || session.state == .recordingDegraded {
                 session.state = .recordingDegraded
                 self.state = .recordingDegraded(session.id)
                 if watchdogTripped {
@@ -4690,6 +4722,7 @@ final class MeetingSessionCoordinator: ObservableObject {
     ) async {
         guard self.operationGeneration == generation else { return }
         var session = inputSession
+        self.mergeLatestMemoryCheckpoint(into: &session)
         self.captureGeneration = nil
         self.degradeReason = nil
         self.operationGeneration = nil
@@ -4976,7 +5009,16 @@ final class MeetingSessionCoordinator: ObservableObject {
     }
 
     private static func apply(_ stopResult: MeetingCaptureStopResult, to session: inout MeetingSession) {
+        let previousTracks = session.audioTracks
         session.audioTracks = stopResult.tracks
+        // The writer's loss count can be newer than the microphone's stop receipt.
+        for index in session.audioTracks.indices {
+            let track = session.audioTracks[index]
+            if let prior = previousTracks.first(where: { $0.id == track.id }),
+               prior.health.droppedSampleCount > track.health.droppedSampleCount {
+                session.audioTracks[index].health.droppedSampleCount = prior.health.droppedSampleCount
+            }
+        }
         session.endedAt = stopResult.stoppedAt
         if stopResult.liveCoverageIncomplete { session.transcriptIsComplete = false }
         if stopResult.transcriptionDeferred {

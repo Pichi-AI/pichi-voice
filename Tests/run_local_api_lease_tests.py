@@ -216,7 +216,8 @@ protocol TranscriptionProvider: AnyObject {
 enum SettingsStore {
     struct SpeechModel: Equatable { let id: String }
 }
-final class Provider: TranscriptionProvider {
+class Provider: TranscriptionProvider {
+    var previewResets = 0
     var isReady = true
     var executionStatus: String? = "synthetic-execution-status"
     var prefersNativeFileTranscription = true
@@ -239,6 +240,9 @@ final class Provider: TranscriptionProvider {
         return ASRTranscriptionResult(text: "file result", confidence: 0.8)
     }
 }
+final class FluidAudioProvider: Provider {
+    func resetStreamingPreviewCache() { previewResets += 1 }
+}
 struct PrivateProfileSnapshot { let id: String }
 enum PrivateProfileStorage {
     static var acceptsNewWork = true
@@ -259,7 +263,7 @@ enum PrivateProfileStorage {
     var activeExclusiveActivity: ASRExclusiveActivity?
     var deferredMeetingActivityLeaseRelease: ASRActivityLease?
     var providerResetPending = false
-    var transcriptionProvider = Provider()
+    var transcriptionProvider: Provider = FluidAudioProvider()
     var selectedTranscriptionModel = SettingsStore.SpeechModel(id: "original-model")
     var executionStatusModelID: String?
     var executionStatus: String?
@@ -311,6 +315,7 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) { if !condit
                 service.transcriptionProvider.prefersNativeFileTranscription = native
                 LocalAPIAudioDecoder.sampleCount = count
                 let (result, originalCount) = try await service.transcribeFileForAPI(url)
+                check(service.transcriptionProvider.previewResets == 1, "Read pronunciations once per file")
                 check(originalCount == count, "Response must retain unpadded source duration")
                 let expectedFileCalls = native && (count == 0 || count >= 16000) ? 1 : 0
                 check(service.transcriptionProvider.fileCalls == expectedFileCalls, "Native route must preserve boundary behavior")
@@ -386,7 +391,7 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) { if !condit
                 }
                 while !(await prepareGate.entered) { await Task.yield() }
                 check(original.begins == 1, "Admission precedes cold preparation")
-                let other = Provider(); service.transcriptionProvider = other
+                let other = FluidAudioProvider(); service.transcriptionProvider = other
                 service.selectedTranscriptionModel = .init(id: "other-model")
                 PrivateProfileStorage.acceptsNewWork = false
                 PrivateProfileStorage.current = .init(id: "B")
@@ -397,6 +402,8 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) { if !condit
                     "Provider end is joined before the API lease is released")
                 check(other.finalCalls.isEmpty && other.fileCalls == 0 && service.outputCount == 0,
                     "Conceal cannot retarget provider or publish private dictionary/boost state")
+                check(other.previewResets == 0 && original.previewResets == (cancel ? 0 : 1),
+                    "Only the admitted provider refreshes pronunciations, once, after preparation succeeds")
                 if !cancel {
                     check(original.finalCalls.count + original.fileCalls == 1, "Cold API work uses the admitted provider")
                 }

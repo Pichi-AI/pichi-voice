@@ -353,9 +353,6 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     private var incrementalSharedFeatures = false
     private var incrementalSharedEvidence: [Int: [(Range<Int>, DictionaryAcousticEvidence)]] = [:]
     private var temporalModels: AsrModels?
-    /// Prepared word recordings, per speech model. Saving a dictionary word replaces this provider, so the
-    /// cache lives outside it: otherwise every voice word would be re-encoded after each save, and the next
-    /// dictation would wait for all of them instead of only the new word.
     private final class TemporalReferenceCaches {
         var values: [String: TemporalReferenceCache] = [:]
     }
@@ -370,8 +367,13 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         set { self.sharedTemporalReferenceCaches.values[self.pronunciationModelKey] = newValue }
     }
 
+    private enum WarmupSource {
+        case saved
+        case active([PronunciationDictionaryProfile])
+    }
+
     private var temporalWarmTask: Task<Void, Never>?
-    private var temporalWarmRequest: (profiles: [PronunciationDictionaryProfile], generation: String)?
+    private var temporalWarmRequest: (source: WarmupSource, generation: String)?
     private var pronunciationProfilesToWarm: [PronunciationDictionaryProfile] = []
 
     /// Optional model override - if set, uses this model instead of the global setting.
@@ -460,6 +462,9 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             captureInspection: DictionaryPronunciationExperiment.captureEnabled,
             vocabularyStore: vocabularyStore, vocabulary: vocabulary, pronunciation: pronunciation, negatives: negatives
         )
+        // A file can reuse a warm provider after the dictionary changed, without microphone startup.
+        // Reset per-recording decisions once per new lease, keeping the trained reference caches.
+        self.resetStreamingPreviewCache()
     }
 
     func endAdmittedTranscription(leaseID: UUID) async {
@@ -604,7 +609,20 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         }
         guard !self.didLoadAutomaticPronunciationProfiles else { return }
         let generation = self.recordingGeneration
-        guard self.meetingOptions == nil, self.enhancementOptions == nil || self.explicitPronunciationMatchingEnabled, !self.effectiveCustomDictionaryEntries.isEmpty else {
+        let entries = self.effectiveCustomDictionaryEntries
+        guard self.meetingOptions == nil, self.enhancementOptions == nil || self.explicitPronunciationMatchingEnabled, !entries.isEmpty else {
+            // A new dictation can reuse a ready engine after the last word was deleted.
+            // Join old work before pruning. A meeting or a fixed preset with no words
+            // must never evict a dictation's shared references.
+            if entries.isEmpty, self.meetingOptions == nil, self.enhancementOptions == nil {
+                if let warming = self.temporalWarmTask {
+                    self.temporalWarmRequest = nil
+                    warming.cancel()
+                    await warming.value
+                    try self.requireCurrentRecording(generation)
+                }
+                self.updatePronunciationReferences([])
+            }
             self.hasEligibleExplicitPronunciationProfiles = false
             self.automaticPronunciationProfiles = []
             self.didLoadAutomaticPronunciationProfiles = true
@@ -622,12 +640,17 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         let activeProfiles = Self.matchingProfiles(stored, entries: self.effectiveCustomDictionaryEntries, includeManual: self.explicitPronunciationMatchingEnabled)
         // The switch allows matching; only eligible saved words should change dictation routing.
         self.hasEligibleExplicitPronunciationProfiles = self.explicitPronunciationMatchingEnabled && !activeProfiles.isEmpty
+        self.updatePronunciationReferences(activeProfiles)
+        if warmReferences { self.scheduleTemporalWarmup(activeProfiles) }
+    }
+
+    /// Free space for retrained words before checking either cache's limit.
+    private func updatePronunciationReferences(_ activeProfiles: [PronunciationDictionaryProfile]) {
         let activeKeys = Set(activeProfiles.map(DictionaryNegativeEvidenceResolver.profileKey))
         self.temporalReferenceCache.retain(keys: activeKeys)
         let inspectionIDs = Set(activeProfiles.flatMap(\.enrollments).compactMap(\.inspectionID))
         self.edgeReferenceCache = self.edgeReferenceCache.filter { inspectionIDs.contains($0.key) }
         self.pronunciationProfilesToWarm = activeProfiles
-        if warmReferences { self.scheduleTemporalWarmup(activeProfiles) }
     }
 
     static func matchingProfiles(
@@ -910,9 +933,9 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         }
 
         if self.sharedFeaturesEnabled, self.meetingOptions == nil {
-            let stored = await self.storedPronunciationProfiles(hiddenSize: self.temporalModels?.version.encoderHiddenSize)
-            let eligible = Self.matchingProfiles(stored, entries: self.effectiveCustomDictionaryEntries, includeManual: self.explicitPronunciationMatchingEnabled)
-            self.scheduleTemporalWarmup(eligible)
+            let profiles = await self.savedPronunciationProfiles()
+            self.updatePronunciationReferences(profiles)
+            self.scheduleTemporalWarmup(profiles)
         }
         self.streamingAsrManager = streamingManager
         self.finalAsrManager = finalManager
@@ -1530,7 +1553,8 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             }
 
             let isStandalonePunctuation = cleaned.allSatisfy { !$0.isLetter && !$0.isNumber }
-            if startsNewWord, !isStandalonePunctuation, !text.isEmpty {
+            let startsNumber = ["-", "+", "#", "№", "−"].contains(cleaned)
+            if startsNewWord, !text.isEmpty, !isStandalonePunctuation || startsNumber {
                 appendCurrentWord()
                 text = ""
                 startTime = nil
@@ -1587,15 +1611,31 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         let timings = result.tokenTimings ?? []
         guard result.text.contains(UnknownLetters.mark) || timings.contains(where: { $0.token == UnknownLetters.mark }) else { return result }
         let tokens = UnknownLetters.read(timings.map { $0.token.replacingOccurrences(of: "\u{2581}", with: " ") })
+        // A separator has no sound of its own. Carry its boundary to the next real token so
+        // both FluidAudio and the transcript start the word at the same acoustic frame.
+        var boundary = false
+        let readableTimings = zip(timings, tokens).compactMap { timing, token -> TokenTiming? in
+            guard !token.isEmpty else { return nil }
+            if token.allSatisfy(\.isWhitespace) {
+                boundary = true
+                return nil
+            }
+            let word = boundary && token.first?.isWhitespace != true ? " " + token : token
+            boundary = false
+            return TokenTiming(
+                token: word,
+                tokenId: timing.tokenId,
+                startTime: timing.startTime,
+                endTime: timing.endTime,
+                confidence: timing.confidence
+            )
+        }
         return ASRResult(
             text: UnknownLetters.read(result.text),
             confidence: result.confidence,
             duration: result.duration,
             processingTime: result.processingTime,
-            tokenTimings: result.tokenTimings == nil ? nil : zip(timings, tokens).compactMap { timing, token in
-                token.isEmpty ? nil : TokenTiming(token: token, tokenId: timing.tokenId, startTime: timing.startTime,
-                                                  endTime: timing.endTime, confidence: timing.confidence)
-            },
+            tokenTimings: result.tokenTimings == nil ? nil : readableTimings,
             performanceMetrics: result.performanceMetrics,
             ctcDetectedTerms: result.ctcDetectedTerms,
             ctcAppliedTerms: result.ctcAppliedTerms
@@ -1878,6 +1918,13 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         self.temporalWarmTask
     }
 
+    var pronunciationWarmupProfileCount: Int { self.pronunciationProfilesToWarm.count }
+
+    func hasCachedReferences(for profile: PronunciationDictionaryProfile) -> Bool {
+        self.temporalReferenceCache[DictionaryNegativeEvidenceResolver.profileKey(profile)] != nil
+            || profile.enrollments.compactMap(\.inspectionID).contains { self.edgeReferenceCache[$0] != nil }
+    }
+
     var pronunciationReferencesReady: Bool {
         !self.pronunciationProfilesToWarm.isEmpty
             && self.pronunciationProfilesToWarm.allSatisfy {
@@ -1887,18 +1934,45 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     }
     #endif
 
-    /// Preparation runs independently; a cache miss never adds model inference to final matching.
+    private func savedPronunciationProfiles() async -> [PronunciationDictionaryProfile] {
+        let stored = await self.storedPronunciationProfiles(hiddenSize: self.temporalModels?.version.encoderHiddenSize)
+        return Self.matchingProfiles(stored, entries: self.effectiveCustomDictionaryEntries, includeManual: self.explicitPronunciationMatchingEnabled)
+    }
+
+    /// A short dictation can finish without ever requesting a streaming preview.
+    func prepareSavedPronunciations() {
+        guard self.isReady, self.meetingOptions == nil else { return }
+        self.enqueueTemporalWarmup(.saved)
+    }
+
     private func scheduleTemporalWarmup(_ profiles: [PronunciationDictionaryProfile]) {
-        guard self.sharedFeaturesEnabled, !profiles.isEmpty,
-              let models = self.temporalModels else { return }
-        self.temporalWarmRequest = (profiles, self.pronunciationGeneration)
+        guard !profiles.isEmpty else { return }
+        self.enqueueTemporalWarmup(.active(profiles))
+    }
+
+    /// Coalesce saves in the existing worker. An older recording must not replace a pending store read.
+    private func enqueueTemporalWarmup(_ source: WarmupSource) {
+        guard self.sharedFeaturesEnabled, let models = self.temporalModels else { return }
+        let generation = self.pronunciationGeneration
+        if let pending = self.temporalWarmRequest, pending.generation == generation, case .saved = pending.source { return }
+        self.temporalWarmRequest = (source, generation)
         guard self.temporalWarmTask == nil else { return }
         self.temporalWarmTask = Task(priority: .utility) { [weak self] in
             guard let self else { return }
             defer { self.temporalWarmTask = nil }
             while let request = self.temporalWarmRequest, !Task.isCancelled {
                 self.temporalWarmRequest = nil
-                for profile in request.profiles {
+                let profiles: [PronunciationDictionaryProfile]
+                switch request.source {
+                case let .active(active):
+                    profiles = active
+                case .saved:
+                    profiles = await self.savedPronunciationProfiles()
+                    guard !Task.isCancelled, self.sharedFeaturesEnabled,
+                          request.generation == self.pronunciationGeneration else { continue }
+                    self.updatePronunciationReferences(profiles)
+                }
+                for profile in profiles {
                     guard !Task.isCancelled, self.sharedFeaturesEnabled,
                           request.generation == self.pronunciationGeneration else { break }
                     let key = DictionaryNegativeEvidenceResolver.profileKey(profile)
@@ -2218,14 +2292,14 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         self.didLoadAutomaticPronunciationProfiles = false
         self.recordingGeneration = UUID()
         self.resetIncrementalSession()
+        // Refuse saves while the old warmup is joining.
+        self.isReady = false
         self.temporalWarmRequest = nil
         let warmTask = self.temporalWarmTask
-        self.temporalWarmTask = nil
         warmTask?.cancel()
         await warmTask?.value
         let streamingManager = self.streamingAsrManager
         let finalManager = self.finalAsrManager
-        self.isReady = false
         self.streamingAsrManager = nil
         self.finalAsrManager = nil
         self.temporalModels = nil

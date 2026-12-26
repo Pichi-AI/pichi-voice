@@ -10,5 +10,6 @@ sed '/^import ZeppelinEmbed$/d' Sources/Fluid/Services/AppSearch/AppSearchServic
 xcrun swiftc -default-isolation MainActor -parse-as-library \
     -module-cache-path "$task_test_dir/ModuleCache" "$task_test_dir/ProfileTypes.swift" \
     Sources/Fluid/Account/PrivateProfileStorage.swift Sources/Fluid/Services/AppSearch/AppSearchSnippet.swift \
+    Sources/Fluid/Services/SeasonalTheme.swift Sources/Fluid/Services/SouthernTimeZones.swift \
     "$task_test_dir/AppSearchService.swift" Tests/AppSearchPrivateProfileTests.swift -o "$task_test_dir/tests"
 "$task_test_dir/tests"
