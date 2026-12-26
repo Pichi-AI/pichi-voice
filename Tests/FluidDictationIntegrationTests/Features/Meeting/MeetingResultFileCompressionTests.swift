@@ -257,6 +257,43 @@ final class MeetingResultFileCompressionTests: XCTestCase {
         XCTAssertFalse(compaction.isWorking)
     }
 
+    func testMaintenanceDrainsNewestFirstAfterARefreshDuringAnActiveRead() async throws {
+        let store = MeetingSessionStore(rootDirectory: self.root, keepsTranscripts: false)
+        var sessions: [MeetingSession] = []
+        for index in 0..<32 {
+            var meeting = try await self.meeting(.completed, in: store)
+            meeting.startedAt = Date(timeIntervalSince1970: Double(index))
+            sessions.append(meeting)
+        }
+        let seen = Seen()
+        let compaction = MeetingAudioCompaction(
+            store: store,
+            isAllowed: { true },
+            isFree: { _ in true },
+            saved: { _ in XCTFail("There is no audio to compress") },
+            compressResults: { directory in
+                await MainActor.run {
+                    seen.folders.append(directory.lastPathComponent)
+                    let refresh = seen.refresh
+                    seen.refresh = nil
+                    refresh?()
+                }
+            }
+        )
+        defer { seen.refresh = nil }
+        let initial = Array(sessions.prefix(15))
+        let refreshed = Array(sessions.reversed()) + [sessions[1]]
+        seen.refresh = { [weak compaction] in compaction?.consider(refreshed) }
+        compaction.consider(initial)
+        try await self.untilIdle(compaction)
+        let active = sessions[14].id
+        let expected = [active] + sessions.reversed().map(\.id).filter { $0 != active }
+        XCTAssertEqual(seen.folders.compactMap { UUID(uuidString: $0) }, expected)
+        compaction.consider(sessions)
+        XCTAssertFalse(compaction.isWorking)
+        await compaction.forget()
+    }
+
     func testTheWorkWaitsForTheChargerAndACoolMac() {
         XCTAssertTrue(MeetingAudioCompaction.hasPower(.nominal, onBattery: false))
         XCTAssertTrue(MeetingAudioCompaction.hasPower(.fair, onBattery: false))
@@ -286,5 +323,9 @@ final class MeetingResultFileCompressionTests: XCTestCase {
         XCTAssertFalse(compaction.isWorking)
     }
 
-    @MainActor private final class Seen { var isAllowed = false; var folders: [String] = [] }
+    @MainActor private final class Seen {
+        var isAllowed = false
+        var folders: [String] = []
+        var refresh: (() -> Void)?
+    }
 }
