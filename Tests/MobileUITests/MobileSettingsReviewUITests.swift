@@ -91,7 +91,7 @@ final class MobileSettingsReviewUITests: XCTestCase {
     }
 
     func testEverySettingsPageInBothLanguagesAndThemes() throws {
-        for (language, appearance) in [("ru", "light"), ("ru", "dark"), ("en", "light")] {
+        for (language, appearance) in [("ru", "light"), ("ru", "dark"), ("en", "light"), ("en", "dark")] {
             let settingsTitle = language == "ru" ? "Настройки" : "Settings"
             let prefix = "\(language)-\(appearance)"
             app.terminate()
