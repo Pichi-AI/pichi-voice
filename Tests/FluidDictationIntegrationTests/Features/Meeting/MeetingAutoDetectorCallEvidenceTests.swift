@@ -35,8 +35,20 @@ private final class FakeMicActivity: MicActivitySignalProviding {
 
 @MainActor
 private final class FakeAudioProcessActivity: AudioProcessActivityProviding {
+    var browserInput: Bool?
+
     func snapshot() async -> AudioProcessActivitySnapshot {
-        AudioProcessActivitySnapshot(processes: [], owners: [], queryState: .valid)
+        guard let browserInput else { return .init(processes: [], owners: [], queryState: .valid) }
+        let path = "/Applications/Google Chrome.app"
+        let chrome = MeetingProcessOwner(processID: 8, bundleIdentifier: "com.google.Chrome", bundlePath: path)
+        let browser = AudioProcessDescriptor(
+            processID: 8,
+            bundleIdentifier: "com.google.Chrome",
+            executablePath: path + "/Contents/MacOS/Google Chrome",
+            isInputRunning: browserInput,
+            isOutputRunning: true
+        )
+        return .init(processes: [browser], owners: [chrome], queryState: .valid)
     }
 }
 
@@ -134,6 +146,55 @@ private final class DetectorHarness {
 
 @MainActor
 final class MeetingAutoDetectorCallEvidenceTests: XCTestCase {
+    func testTeamsLobbyNeedsCallControlsEvenWithAnActiveMicrophone() {
+        for (host, path) in [("teams.live.com", "/v2/pre-join"), ("teams.microsoft.com", "/PREJOIN/meetup-join/123")] {
+            let h = DetectorHarness()
+            let chrome = "com.google.Chrome"
+            h.workspace.frontmostProcessID = 8
+            h.detector.handleBackfill([.init(kind: .launched, bundleIdentifier: chrome, processID: 8)])
+            var tab = BrowserTabURL(host: host, path: path)
+            h.detector.handleBrowserTabURL(tab, pid: 8, bundleIdentifier: chrome, at: h.clock.now())
+            h.detector.handleMicEdge(.init(isActive: true), at: h.clock.now())
+            XCTAssertTrue(h.prompts.isEmpty, host)
+            tab.communicationModuleID = "microsoft-teams"
+            tab.communicationCallState = .inCall
+            tab.callState = .inCall
+            h.detector.handleBrowserTabURL(tab, pid: 8, bundleIdentifier: chrome, at: h.clock.now())
+            XCTAssertEqual(h.prompts.count, 1, host)
+        }
+    }
+
+    func testSameRoomStillConnectedSupersedesMicrophoneReleaseAndWithdrawsCountdown() async throws {
+        let h = DetectorHarness()
+        let episode = try XCTUnwrap(h.confirmChromeMeet())
+        XCTAssertTrue(h.detector.startTapped(episodeID: episode))
+        var withdrawals = 0
+        h.detector.onStillRecordingNudgeWithdrawn = { withdrawals += 1 }
+        h.audioProcessActivity.browserInput = true
+        await h.detector.pollAudioProcessActivity(at: h.clock.now())
+        h.audioProcessActivity.browserInput = false
+        await h.detector.pollAudioProcessActivity(at: h.clock.now())
+        func report(_ state: MeetingBrowserCallState) {
+            let tab = BrowserTabURL(host: "meet.google.com", path: "/abc-defg-hij", callState: state)
+            h.detector.handleBrowserTabURL(tab, pid: 8, bundleIdentifier: "com.google.Chrome", at: h.clock.now())
+            h.detector.tick(at: h.clock.now())
+        }
+        h.advance(MeetingAutoDetector.endSignalGraceSeconds + 1)
+        report(.inCall)
+        XCTAssertEqual(h.nudges, 0)
+        await h.detector.pollAudioProcessActivity(at: h.clock.now())
+        h.advance(MeetingAutoDetector.endSignalGraceSeconds + 1)
+        report(.unknown)
+        XCTAssertEqual(h.nudges, 1)
+        report(.inCall)
+        report(.inCall)
+        XCTAssertEqual(withdrawals, 1)
+        report(.ended)
+        h.advance(MeetingAutoDetector.browserPostCallGraceSeconds + 1)
+        h.detector.tick(at: h.clock.now())
+        XCTAssertEqual(h.nudges, 2)
+    }
+
     func testPhaseOfAnEarlierMeetingTabDoesNotBlockTheNextMeeting() {
         let h = DetectorHarness()
         h.workspace.frontmostProcessID = 8
