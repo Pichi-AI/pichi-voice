@@ -227,7 +227,7 @@ struct OnboardingFlowView: View {
     }
 
     private var includesAccountStep: Bool {
-        self.accountSession.configuration != nil
+        self.accountSession.isConfigured
     }
 
     private var isAccountBusy: Bool {
