@@ -609,7 +609,20 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         }
         guard !self.didLoadAutomaticPronunciationProfiles else { return }
         let generation = self.recordingGeneration
-        guard self.meetingOptions == nil, self.enhancementOptions == nil || self.explicitPronunciationMatchingEnabled, !self.effectiveCustomDictionaryEntries.isEmpty else {
+        let entries = self.effectiveCustomDictionaryEntries
+        guard self.meetingOptions == nil, self.enhancementOptions == nil || self.explicitPronunciationMatchingEnabled, !entries.isEmpty else {
+            // A new dictation can reuse a ready engine after the last word was deleted.
+            // Join old work before pruning. A meeting or a fixed preset with no words
+            // must never evict a dictation's shared references.
+            if entries.isEmpty, self.meetingOptions == nil, self.enhancementOptions == nil {
+                if let warming = self.temporalWarmTask {
+                    self.temporalWarmRequest = nil
+                    warming.cancel()
+                    await warming.value
+                    try self.requireCurrentRecording(generation)
+                }
+                self.updatePronunciationReferences([])
+            }
             self.hasEligibleExplicitPronunciationProfiles = false
             self.automaticPronunciationProfiles = []
             self.didLoadAutomaticPronunciationProfiles = true
@@ -1904,6 +1917,8 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     var pronunciationReferencePreparationTask: Task<Void, Never>? {
         self.temporalWarmTask
     }
+
+    var pronunciationWarmupProfileCount: Int { self.pronunciationProfilesToWarm.count }
 
     func hasCachedReferences(for profile: PronunciationDictionaryProfile) -> Bool {
         self.temporalReferenceCache[DictionaryNegativeEvidenceResolver.profileKey(profile)] != nil

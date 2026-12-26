@@ -4,6 +4,41 @@ import XCTest
 #if arch(arm64)
 @MainActor
 final class ResidentPronunciationTests: XCTestCase {
+    func testRemovingTheLastWordRetiresWarmupAtTheNextAdmission() async throws {
+        let guest = try PichiMeetingGuestProfile()
+        defer { guest.restore() }
+        let settings = SettingsStore.shared
+        let previous = settings.customDictionaryEntries
+        defer { settings.customDictionaryEntries = previous }
+        let root = PrivateProfileStorage.current.rootDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = PronunciationDictionaryStore(fileURL: root.appendingPathComponent("words.json"),
+                                                  profile: PrivateProfileStorage.current)
+        let entry = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Synthetic")
+        settings.customDictionaryEntries = [entry]
+        let provider = FluidAudioProvider(modelOverride: .parakeetTDTv2, configureWordBoosting: false, pronunciationStore: store)
+        let capture = PronunciationEnrollmentCapture(values: [1, 0], sourceFrameCount: 6, modelKey: "parakeet-v2")
+        try await store.upsert(dictionaryEntryID: entry.id, label: entry.replacement,
+                               modelKey: capture.modelKey, enrollments: [capture, capture, capture])
+        _ = try await provider.refreshPronunciationRoutingForTesting(modelKey: capture.modelKey)
+        let first = UUID()
+        try provider.beginAdmittedTranscription(leaseID: first)
+        _ = try await provider.refreshPronunciationRoutingForTesting(modelKey: capture.modelKey)
+        XCTAssertEqual(provider.pronunciationWarmupProfileCount, 1)
+        settings.customDictionaryEntries = []
+        try await store.delete(dictionaryEntryID: entry.id)
+        _ = try await provider.refreshPronunciationRoutingForTesting(modelKey: capture.modelKey)
+        XCTAssertEqual(provider.pronunciationWarmupProfileCount, 1, "The admitted recording keeps its snapshot")
+        await provider.endAdmittedTranscription(leaseID: first)
+        let second = UUID()
+        try provider.beginAdmittedTranscription(leaseID: second)
+        _ = try await provider.refreshPronunciationRoutingForTesting(modelKey: capture.modelKey)
+        XCTAssertEqual(provider.pronunciationWarmupProfileCount, 0, "The next file cannot warm deleted words")
+        await provider.endAdmittedTranscription(leaseID: second)
+        await provider.releaseResidency()
+    }
+
     func testEachFileUsesTheDictionaryAtAdmissionEvenWhenTheProviderStaysReady() async throws {
         let guest = try PichiMeetingGuestProfile()
         defer { guest.restore() }
