@@ -301,6 +301,15 @@ final class MeetingAudioCompactionTests: XCTestCase {
         }
         XCTAssertEqual(level(0), 0.3, accuracy: 0.03)
         XCTAssertEqual(level(1), 0.1, accuracy: 0.03)
+
+        // Across both channels the missing voice costs only 10% of the energy, below the 25% limit.
+        let missing = self.root.appendingPathComponent("missing-right.caf")
+        let channels = try XCTUnwrap(buffer.floatChannelData)
+        channels[1].update(repeating: 0, count: Int(frames))
+        try autoreleasepool { try AVAudioFile(forWriting: missing, settings: format.settings).write(from: buffer) }
+        XCTAssertThrowsError(try MeetingAudioCompactor.compare(missing, with: source, capture: capture)) { error in
+            guard case MeetingAudioCompactorError.copyDiffers = error else { return XCTFail("Unexpected error: \(error)") }
+        }
     }
 
     func testARecordingWithoutTheMarkKeepsItsFiles() async throws {

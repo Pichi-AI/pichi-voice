@@ -182,7 +182,9 @@ nonisolated enum MeetingAudioCompactor {
         let format = actual.processingFormat
         guard actual.length == expected.length, actual.length == capture.frameCount,
               format.commonFormat == .pcmFormatFloat32, format.sampleRate == capture.sampleRate,
-              Int(format.channelCount) == capture.channelCount, format.isInterleaved == expected.processingFormat.isInterleaved,
+              Int(format.channelCount) == capture.channelCount, !format.isInterleaved,
+              expected.processingFormat.commonFormat == .pcmFormatFloat32, !expected.processingFormat.isInterleaved,
+              expected.processingFormat.sampleRate == format.sampleRate, expected.processingFormat.channelCount == format.channelCount,
               let left = AVAudioPCMBuffer(pcmFormat: expected.processingFormat, frameCapacity: AVAudioFrameCount(format.sampleRate)),
               let right = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(format.sampleRate))
         else { throw MeetingAudioCompactorError.copyDiffers }
@@ -193,17 +195,17 @@ nonisolated enum MeetingAudioCompactor {
             guard left.frameLength > 0, let a = left.floatChannelData, let b = right.floatChannelData else {
                 throw MeetingAudioCompactorError.copyDiffers
             }
-            var sound = 0.0, difference = 0.0
+            // A loud channel must not hide the loss of a quieter speaker on the other channel.
+            let quiet = Double(left.frameLength) * 1e-8
             for channel in 0..<Int(format.channelCount) {
+                var sound = 0.0, difference = 0.0
                 for frame in 0..<Int(left.frameLength) {
                     let value = Double(a[channel][frame]), delta = value - Double(b[channel][frame])
                     sound += value * value
                     difference += delta * delta
                 }
+                guard difference <= max(sound * 0.25, quiet) else { throw MeetingAudioCompactorError.copyDiffers }
             }
-            // Near silence there is nothing to compare: the codec may drop it, and no word is in it.
-            let quiet = Double(left.frameLength) * 1e-8
-            guard difference <= max(sound * 0.25, quiet) else { throw MeetingAudioCompactorError.copyDiffers }
         }
     }
 
