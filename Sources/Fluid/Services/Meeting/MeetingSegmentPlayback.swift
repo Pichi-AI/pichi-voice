@@ -17,6 +17,8 @@ final class MeetingPlaybackProgress: ObservableObject {
 final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionParticipant {
     @Published private(set) var activeSegmentID: MeetingTranscriptSegmentID?
     @Published private(set) var isLoading = false
+    /// The sound came to its end, so no paragraph plays any more. The player stays for whoever wants to hear a part again.
+    @Published private(set) var hasEnded = false
     @Published private(set) var errorMessage: String?
     let progress = MeetingPlaybackProgress()
     /// Many times a second while a whole recording plays, for a text that marks each word as it is said.
@@ -266,6 +268,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                         self.progress.isPlaying = false
                         self.audioSession.deactivate()
                         self.show(self.progress.duration)
+                        self.hasEnded = true
                     }
                 }
                 self.failureObserver = NotificationCenter.default.addObserver(
@@ -371,6 +374,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     /// Begins at the moment that was asked for, or goes on.
     private func start() {
         let position = self.firstPosition
+        if self.hasEnded { self.hasEnded = false }
         if self.isWholeRecording, let position, self.played(position) >= self.playable {
             self.stop()
             self.errorMessage = Self.unavailable
@@ -415,6 +419,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         // Two sums of the same pieces can differ in the last digit.
         let isEnd = position >= self.playable - 0.001
         self.isSeeking = true
+        if self.hasEnded { self.hasEnded = false }
         self.show(isEnd ? self.progress.duration : self.shown(position))
         player.pause()
         player.seek(to: CMTime(seconds: position, preferredTimescale: 48_000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
@@ -426,6 +431,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                 } else if isEnd || !finished {
                     self.progress.isPlaying = false
                     self.audioSession.deactivate()
+                    if isEnd { self.hasEnded = true }
                 }
             }
         }
@@ -439,6 +445,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     func stop() {
         self.requestID = UUID()
         self.errorMessage = nil
+        if self.hasEnded { self.hasEnded = false }
         self.activeOwnership = nil
         self.loadTask?.cancel()
         self.loadTask = nil

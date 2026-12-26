@@ -72,3 +72,28 @@ nonisolated final class DictationAudioHistoryStore: @unchecked Sendable {
     static func scoped(to profile: PrivateProfileSnapshot) -> DictationAudioHistoryStore { .init(profile: profile) }
     func audioFileURL(for _: TranscriptionHistoryEntry) -> URL? { Self.lookup.resolve(profile: profile.id) }
 }
+
+/// The picture of the sound, read by a reader that ends only when it is told to.
+nonisolated struct MeetingSoundWave: Equatable, Sendable {
+    @MainActor static var continuations: [CheckedContinuation<Void, Never>] = []
+    @MainActor static var isHeld = false
+    let duration: Double
+    let isWhole: Bool
+
+    static func read<Asset: Sendable>(_: Asset, duration: Double, show: @Sendable (MeetingSoundWave) async -> Void) async throws -> MeetingSoundWave {
+        await show(.init(duration: duration, isWhole: false))
+        await self.wait()
+        await show(.init(duration: duration, isWhole: false))
+        try Task.checkCancellation()
+        return .init(duration: duration, isWhole: true)
+    }
+    @MainActor private static func wait() async {
+        guard isHeld else { return }
+        await withCheckedContinuation { continuations.append($0) }
+    }
+    @MainActor static func release() {
+        isHeld = false
+        for continuation in continuations { continuation.resume() }
+        continuations = []
+    }
+}

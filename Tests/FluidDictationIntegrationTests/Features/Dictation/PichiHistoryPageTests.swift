@@ -483,7 +483,7 @@ final class PichiHistoryPageTests: XCTestCase {
         XCTAssertFalse(playback.isApproximate)
         playback.play(from: 1, isApproximate: true)
         XCTAssertTrue(playback.isApproximate)
-        playback.setPosition(0.5)
+        playback.seek(to: 0.5)
         XCTAssertFalse(playback.isApproximate)
     }
 

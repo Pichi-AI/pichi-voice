@@ -7,9 +7,11 @@ struct HistoryInlineAudioView: View {
     @Environment(\.theme) private var theme
     @ObservedObject var playback: HistoryInlineAudioPlayback
     let onClose: () -> Void
+    /// Pichi: where the line of the wave is held.
+    @State private var held: Double?
 
     var body: some View {
-        let look = self.theme.look
+        let look = self.theme.look, position = self.held ?? self.playback.elapsed
         TranscriptPlayerBar(isApproximate: self.playback.isApproximate, onClose: self.onClose) {
             Group {
                 if let errorMessage = self.playback.errorMessage {
@@ -23,15 +25,12 @@ struct HistoryInlineAudioView: View {
                         }
                         .fluidAction(size: .icon, quiet: true)
                         .accessibilityLabel(AppLocalization.text(self.playback.isPlaying ? "Pause recording" : "Play recording"))
-                        Text(Self.timeLabel(self.playback.elapsed)).fluidMonospacedDigit().frame(width: 42)
-                        Slider(
-                            value: Binding(get: { self.playback.elapsed }, set: { self.playback.setPosition($0) }),
-                            in: 0...max(self.playback.duration, 0.01)
-                        ) { editing in
-                            self.playback.seek(editing: editing)
-                        }
-                        .fluidSlider()
-                        .accessibilityLabel(AppLocalization.text("Recording position"))
+                        Text(Self.timeLabel(position)).fluidMonospacedDigit().frame(width: 42)
+                        MeetingSoundWaveSlider(
+                            wave: self.playback.wave, position: position, duration: self.playback.duration, isPlaying: self.playback.isPlaying,
+                            label: AppLocalization.text("Recording position"), value: Self.timeLabel(position),
+                            hold: { self.held = $0 }, seek: self.playback.seek
+                        )
                         Text(Self.timeLabel(self.playback.duration)).fluidMonospacedDigit().frame(width: 42)
                     }
                     .fluidText(.label)
@@ -54,6 +53,13 @@ struct HistoryInlineAudioView: View {
     private static func timeLabel(_ seconds: Double) -> String {
         let value = Int(max(seconds, 0))
         return String(format: "%d:%02d", value / 60, value % 60)
+    }
+}
+
+extension MeetingSoundWave {
+    /// A recording that is one file.
+    static func read(_ file: AVURLAsset, duration: Double, show: @Sendable (MeetingSoundWave) async -> Void) async throws -> MeetingSoundWave {
+        try await self.read(file, stretches: [.init(position: 0, elapsed: 0, duration: duration)], duration: duration, show: show)
     }
 }
 
@@ -88,6 +94,8 @@ final class HistoryInlineAudioPlayback: ObservableObject, PrivateProfileTransiti
     @Published private(set) var elapsed: Double = 0
     @Published private(set) var duration: Double = 0
     @Published private(set) var isPlaying = false
+    /// Pichi: how loud the recording is. It fills while the sound plays already.
+    @Published private(set) var wave: MeetingSoundWave?
     @Published private var player: AVPlayer?
     /// Pichi: the clicked word has no time of its own, so the sound began near it.
     @Published private(set) var isApproximate = false
@@ -95,7 +103,6 @@ final class HistoryInlineAudioPlayback: ObservableObject, PrivateProfileTransiti
     private var requestedStart: Double?
     /// Pichi: a reader began to type before the recording was there. It then waits for its button.
     private var waitsForButton = false
-    private var isSeeking = false
     private var timeObserver: Any?
     private var playerTicket: Ticket?
     private var operation: UUID?
@@ -199,11 +206,12 @@ final class HistoryInlineAudioPlayback: ObservableObject, PrivateProfileTransiti
                 // AVPlayer delivers this observer on the explicitly requested main queue.
                 MainActor.assumeIsolated {
                     guard let self, let player, self.isCurrent(ticket), self.player === player,
-                          !self.isSeeking, time.seconds.isFinite else { return }
+                          time.seconds.isFinite else { return }
                     self.elapsed = min(max(time.seconds, 0), self.duration)
                 }
             }
             self.begin(player)
+            self.readWave(of: asset, ticket: ticket)
         } catch {
             deadline?.cancel()
             await deadline?.value
@@ -211,6 +219,22 @@ final class HistoryInlineAudioPlayback: ObservableObject, PrivateProfileTransiti
             // Disappearance/cancellation is silent; the bounded load deadline is a failure.
             self.errorMessage = "This recording could not be played. It may have been removed."
         }
+    }
+
+    /// Pichi: joined like a loader, because it reads the same private file.
+    private func readWave(of asset: AVURLAsset, ticket: Ticket) {
+        let id = UUID(), duration = self.duration
+        self.tasks[id] = Task.detached(priority: .utility) { [weak self] in
+            // Without the picture everything else goes on.
+            let wave = try? await MeetingSoundWave.read(asset, duration: duration, show: { [weak self] in await self?.show($0, for: ticket) })
+            await self?.show(wave, for: ticket, endOf: id)
+        }
+    }
+
+    private func show(_ wave: MeetingSoundWave?, for ticket: Ticket, endOf task: UUID? = nil) {
+        if let task { self.tasks.removeValue(forKey: task) }
+        guard let wave, self.isCurrent(ticket) else { return }
+        self.wave = wave
     }
 
     /// Pichi: plays from a word, at once or as soon as the recording is there.
@@ -263,16 +287,12 @@ final class HistoryInlineAudioPlayback: ObservableObject, PrivateProfileTransiti
         }
     }
 
-    func setPosition(_ seconds: Double) {
-        guard let ticket = self.playerTicket, self.isCurrent(ticket), seconds.isFinite else { return }
+    func seek(to seconds: Double) {
+        guard let ticket = self.playerTicket, self.isCurrent(ticket), let player, seconds.isFinite else { return }
         self.elapsed = min(max(seconds, 0), self.duration)
         if self.isApproximate { self.isApproximate = false }
-    }
-
-    func seek(editing: Bool) {
-        guard let ticket = self.playerTicket, self.isCurrent(ticket), let player else { return }
-        self.isSeeking = editing
-        if !editing { player.seek(to: CMTime(seconds: self.elapsed, preferredTimescale: 600)) }
+        // Pichi: exactly where the line stands, also in a film, whose pictures are seconds apart.
+        player.seek(to: CMTime(seconds: self.elapsed, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     func didReachEnd(_ object: Any?) {
@@ -302,7 +322,7 @@ final class HistoryInlineAudioPlayback: ObservableObject, PrivateProfileTransiti
         self.player?.replaceCurrentItem(with: nil)
         self.player = nil
         self.playerTicket = nil
-        self.elapsed = 0; self.duration = 0; self.isPlaying = false; self.isSeeking = false
+        self.elapsed = 0; self.duration = 0; self.isPlaying = false; self.wave = nil
         self.requestedStart = nil; self.waitsForButton = false; self.isApproximate = false
         self.errorMessage = nil
     }

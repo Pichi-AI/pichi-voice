@@ -77,6 +77,8 @@ final class MobileListeningUITests: XCTestCase {
         self.wait("the end of the recording", timeout: 30) { self.seconds == 12 && play.exists }
         XCTAssertTrue(self.isInSight(24), "The page went along")
         XCTAssertFalse(self.isInSight(1))
+        let closing = self.app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "transcript.audio.", "Закрыть аудиоплеер"))
+        XCTAssertEqual(closing.count, 0, "No paragraph plays after the end")
         self.capture("whole-1-end")
 
         // A finger moves the line. A touch goes where it is, and the line stays where it is let go.
@@ -85,6 +87,7 @@ final class MobileListeningUITests: XCTestCase {
         place(0.6).press(forDuration: 0.1, thenDragTo: place(0.1))
         self.wait("the page at the slider") { self.seconds <= 3 && self.isInSight(self.seconds * 2 + 1) }
         XCTAssertFalse(self.isInSight(24))
+        XCTAssertEqual(closing.count, 1, "The recording goes on from here, so its paragraph can close it")
         play.tap()
         XCTAssertTrue(pause.waitForExistence(timeout: 5))
         let start = self.seconds
