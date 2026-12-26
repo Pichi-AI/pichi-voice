@@ -1536,11 +1536,19 @@ nonisolated struct MeetingTranscriptDigest: Codable, Equatable, Sendable {
     let heardSpeakerIDs: Set<SessionSpeakerID>
 
     init(_ segments: [MeetingTranscriptSegment]) {
-        let shown = segments.filter { !$0.isEcho }
+        // Each word can carry a full set of timing and speaker evidence. Keep only what the list needs.
+        var text = "", heard = Set<SessionSpeakerID>(), hasText = false
+        for segment in segments where !segment.isEcho {
+            // A correction can leave an empty row. It still separates its neighbours in a search.
+            if hasText { text.append(Self.separator) }
+            text.append(segment.text)
+            hasText = true
+            if let id = segment.speakerID, !heard.contains(id), segment.hasReadableContent { heard.insert(id) }
+        }
         self.segmentCount = segments.count
-        self.hasText = !shown.isEmpty
-        self.text = shown.lazy.map(\.text).joined(separator: Self.separator)
-        self.heardSpeakerIDs = Set(shown.lazy.filter(\.hasReadableContent).compactMap(\.speakerID))
+        self.hasText = hasText
+        self.text = text
+        self.heardSpeakerIDs = heard
     }
 
     init(from _: any Decoder) throws { throw MeetingDomainError.transcriptNotLoaded }
