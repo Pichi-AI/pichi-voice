@@ -120,6 +120,57 @@ final class MobileTranscriptListeningTests: XCTestCase {
         XCTAssertNil(page.playback.position)
     }
 
+    /// Keep the old AVPlayer alive so hiding its controls alone cannot make this pass.
+    func testStoppingBetweenRecordingsReleasesSoundAndClearsTheSpokenWord() async throws {
+        let page = try await Page(self)
+        defer { page.close() }
+        let playback = page.playback, other = try await page.anotherRecording()
+        let paragraphs = try await MeetingTranscriptExporter.readingParagraphs(for: other)
+        let first = try XCTUnwrap(paragraphs.first)
+        page.play(0)
+        try await page.wait("a playing word on the first page") {
+            playback.player?.timeControlStatus == .playing && playback.progress.elapsed > 0.1 && page.views[0].spokenMark.place != nil
+        }
+        let previous = try XCTUnwrap(playback.player)
+        XCTAssertTrue(page.audio.isActive)
+        playback.stop()
+        XCTAssertEqual(previous.rate, 0)
+        XCTAssertNil(previous.currentItem)
+        XCTAssertFalse(page.audio.isActive)
+        XCTAssertFalse(playback.progress.isPlaying)
+        XCTAssertNil(playback.activeSessionID)
+        XCTAssertNil(playback.activeSegmentID)
+        XCTAssertNil(playback.progress.wave)
+        XCTAssertNil(playback.position)
+        try await page.wait("the old paragraph to lose its mark") {
+            page.views.allSatisfy { $0.spoken == nil && $0.spokenMark.place == nil }
+        }
+
+        playback.play(
+            session: other,
+            trackID: first.firstSegment.sourceTrackID,
+            places: MeetingSpokenWords.places(of: paragraphs),
+            from: MeetingSpokenWords.start(of: first)
+        )
+        try await page.wait("the next recording to advance") {
+            playback.player?.timeControlStatus == .playing && playback.progress.elapsed > 0.2
+        }
+        XCTAssertTrue(page.audio.isActive)
+        XCTAssertEqual(playback.activeSessionID, other.id)
+        XCTAssertEqual(playback.activeSegmentID, first.id)
+        XCTAssertEqual(previous.rate, 0)
+        XCTAssertTrue(page.views.allSatisfy { $0.spoken == nil && $0.spokenMark.place == nil })
+
+        playback.stop()
+        page.play(1)
+        try await page.wait("the first page to follow its own sound again") {
+            playback.player?.timeControlStatus == .playing && page.views[1].spokenMark.place != nil
+        }
+        XCTAssertEqual(playback.activeSessionID, page.session.id)
+        XCTAssertEqual(playback.activeSegmentID, page.paragraphs[1].id)
+        XCTAssertNil(page.views[0].spoken)
+    }
+
     /// The clock on the page counts in steps, and the words between two steps are not lost by a pause.
     func testAPauseKeepsTheWordThatIsMarked() async throws {
         let page = try await Page(self)
@@ -398,6 +449,7 @@ final class MobileTranscriptListeningTests: XCTestCase {
 private final class Page {
     let session: MeetingSession
     let playback: MeetingSegmentPlayback
+    let audio = SilentAudioOwner()
     let words: MobileTranscriptWords
     let views: [MobileTranscriptTextView]
     let following = MobileTranscriptFollowing()
@@ -420,7 +472,7 @@ private final class Page {
             MeetingTranscriptExporter.readingParagraphs(for: self.session), of: self.session,
             coordinator: self.services.meetingSessionCoordinator, dictionary: dictionary
         ) { _ in }
-        let playback = MeetingSegmentPlayback(store: store, audioSession: SilentAudioOwner()), session = self.session, words = self.words
+        let playback = MeetingSegmentPlayback(store: store, audioSession: self.audio), session = self.session, words = self.words
         self.playback = playback
         let following = self.following
         following.follow(playback)
@@ -481,8 +533,12 @@ private final class Page {
         XCTAssertTrue(isDone(), "Waited for \(what)")
     }
 
+    func anotherRecording() async throws -> MeetingSession {
+        try await Self.recording(in: self.services.meetingStore, silence: 0..<0)
+    }
+
     /// Eight seconds of a tone nobody hears.
-    private static func recording(in store: MeetingSessionStore, silence: Range<Double>) async throws -> MeetingSession {
+    private static func recording(in store: any MeetingSessionStoring, silence: Range<Double>) async throws -> MeetingSession {
         let timebase = MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil)
         var session = MeetingSession(configuration: .init(
             mode: .inRoom, title: "Synthetic listening", languageCode: "ru",
@@ -549,6 +605,7 @@ private final class MovedPage: UIScrollView {
 
 @MainActor
 private final class SilentAudioOwner: MeetingPlaybackAudioSessionControlling {
-    func activate() throws {}
-    func deactivate() {}
+    private(set) var isActive = false
+    func activate() throws { self.isActive = true }
+    func deactivate() { self.isActive = false }
 }

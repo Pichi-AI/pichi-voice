@@ -91,6 +91,26 @@ final class MeetingAECPrivacyAdmissionTests: XCTestCase {
         XCTAssertEqual(bench.lossReports.values, 0)
     }
 
+    func testStopWithoutAnotherSpeakerPacketRetainsOnlyTheConfirmedTail() async throws {
+        let bench = try Bench(renderDelay: 9)
+        defer { bench.removeDirectory() }
+        try await bench.run(frames: 315, value: Self.speech)
+        try await bench.run(frames: 5, value: Self.secret)
+        XCTAssertEqual(bench.canceller.processedFrames, 311, "Nine microphone packets await their speaker sound")
+        bench.closeIntake()
+        let track = try await bench.finish()
+
+        // Four of the nine packets precede the safety margin. The five inside it must stay private.
+        XCTAssertEqual(bench.savedFrames(track), 315 * 480)
+        XCTAssertEqual(bench.observedInput.frames, 315 * 480)
+        XCTAssertEqual(bench.observedInput.peak, Self.speech, accuracy: 0.001)
+        XCTAssertEqual(try bench.savedSamples(track).max() ?? 1, Self.speech, accuracy: 0.05)
+        XCTAssertEqual(track.captureEras?.last?.echoProtection, .unfiltered)
+        XCTAssertEqual(bench.live.frames, 311 * 480, "The retained raw tail must not reach live transcription")
+        XCTAssertTrue(bench.failures.values.isEmpty)
+        XCTAssertEqual(bench.lossReports.values, 0)
+    }
+
     func testMicrophoneThatStartsBeforeTheSpeakerSoundStillGetsFiltered() async throws {
         let bench = try Bench(captureHeadStart: 3)
         defer { bench.removeDirectory() }
@@ -367,7 +387,10 @@ private final class Bench {
     func finish() async throws -> MeetingAudioTrack {
         self.now.change { $0 += Self.ticks(2) }
         await self.drain()
-        await self.gate.stop()
+        await self.gate.stop { [queue, pipeline] in
+            queue.sync { pipeline.retireForEchoChange(retainOnly: true) }
+        }
+        await self.committer.waitForPendingCommits()
         return await self.writer.stop()
     }
 

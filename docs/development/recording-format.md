@@ -46,6 +46,8 @@ sample rate ended the track.
   together in any player. Within a chunk nothing is inserted; the chunk's `clockMapping` keeps the exact times.
 - A track has one sample rate and channel count, those of its first sound. Later sound in another format is
   converted, and the chunk's mapping counts the stored frames.
+- When a source stops and rejoins the same open file, the previous encoder's padding and the new
+  encoder's priming count toward the pause. Neither belongs to the new chunk.
 
 ## Marks
 
@@ -65,9 +67,14 @@ this file alone.
 | --- | --- |
 | The app is killed | Everything up to the last fragment: at most about two seconds are missing. The next launch checks the file, cuts off a torn end, takes the open chunk by its mark and writes the index |
 | The power goes away | The disk is told to keep the sound (`F_FULLFSYNC`) about a second after each write, on a queue of its own. Every fragment carries a checksum, so an end that the disk never wrote is found and cut off |
+| A damaged fragment has more sound after it | Neither recovery nor resuming may truncate the file at the damaged fragment. The original stays intact for later recovery. An unreadable section is not automatically reconstructed |
 | The disk refuses writes | Up to 2 MB of compressed sound, about two minutes of a call, wait in memory and are written in order when it accepts them again. A chunk is ready only when its packets are read back from the disk. The user is told at the first refusal. If the disk still refuses at Stop, the last chunk is shortened to what the disk has and counted as lost input, so the transcript is never called complete |
 | The file cannot take a source any more | That source goes on in uncompressed CAF files of its own, one per chunk, beginning with the sound that was refused |
 | The recording goes on in a finished file | The header is opened and synced before the index is cut off; a new index is written at the next end. The origin stays. A header that says finished without a whole index behind it counts as unfinished and is repaired |
+
+An open part can have a start mark but no decodable sound, or a checkpoint beyond the sound on
+disk. Recovery keeps the frames that exist and records lost input in either case. A checkpoint
+behind the end of the available sound does not prove any loss.
 
 Only the recovery scan of a launch may finish a file. Any other reader leaves an unfinished one alone, because
 that of a running recording looks the same.

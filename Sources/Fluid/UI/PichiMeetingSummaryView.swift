@@ -255,7 +255,7 @@ struct PichiMeetingSummaryView: View {
     }
 
     private func source(_ evidence: PichiMeetingSummaryEvidence) -> some View {
-        let turn = (self.controller.documentSourceSession ?? self.session).flatMap { PichiMeetingSummaryInput.turns(for: $0).first { $0.id == evidence.segmentID } }
+        let turn = (self.controller.documentSourceSession ?? self.session).flatMap { PichiMeetingSummaryInput.citationSources(for: $0).first { $0.id == evidence.segmentID } }
         let seconds = Int(max(0, turn?.seconds ?? 0))
         return VStack(alignment: .leading, spacing: self.theme.metrics.spacing.xs) {
             Text(verbatim: "\(seconds / 60):\(String(format: "%02d", seconds % 60)) · \(turn.map { PichiMeetingSummaryDocument.readableName($0.speaker, language: self.interfaceLanguage) } ?? AppLocalization.text("Speaker"))")
@@ -268,7 +268,7 @@ struct PichiMeetingSummaryView: View {
     private func copy(_ document: PichiMeetingSummaryDocument) {
         let language = self.controller.documentConfiguration.flatMap { PichiInterfaceLanguage(rawValue: $0.language) } ?? self.interfaceLanguage
         NSPasteboard.general.clearContents()
-        let sources = (self.controller.documentSourceSession ?? self.session).map(PichiMeetingSummaryInput.turns(for:)) ?? []
+        let sources = (self.controller.documentSourceSession ?? self.session).map(PichiMeetingSummaryInput.citationSources(for:)) ?? []
         NSPasteboard.general.setString(document.copyMarkdown(language: language, sources: sources), forType: .string)
     }
 }

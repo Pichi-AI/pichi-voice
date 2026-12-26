@@ -137,13 +137,18 @@ def set_retained_recovery(plan):
     plan.session(json.loads(raw)["id"], raw, [(chunk["relativeFilePath"], audio)])
 
 
-def set_playback(plan):
+def set_playback(plan, *, audio_only=False):
     raw = plan.fixture("SavedPlaybackMeeting.json")
-    chunk = json.loads(raw)["audioTracks"][0]["chunks"][0]
+    data = json.loads(raw)
+    chunk = data["audioTracks"][0]["chunks"][0]
     audio = plan.fixture("SavedPlaybackTone.wav")
     if hashlib.sha256(audio).hexdigest() != chunk["sha256"] or len(audio) != chunk["byteCount"]:
         raise SystemExit("SavedPlaybackTone.wav does not match SavedPlaybackMeeting.json")
-    plan.session(json.loads(raw)["id"], raw, [(chunk["relativeFilePath"], audio)])
+    if audio_only:
+        data.update(id=sid(124), title="Synthetic audio only", transcriptSegments=[])
+        chunk["id"] = sid(2124)
+        raw = (json.dumps(data, indent=2) + "\n").encode("utf-8")
+    plan.session(data["id"], raw, [(chunk["relativeFilePath"], audio)])
 
 
 def set_listening(plan):
@@ -248,6 +253,8 @@ SETS = {
                           "2C920909-... + tracks/synthetic-recovery.wav (silent 1 s): isolate, it opens a recovery offer"),
     "playback": (set_playback, [], ["PICHI_SAVED_PLAYBACK_FIXTURE_STAGED=1"],
                  "F0000000-...0121 + tracks/SavedPlaybackTone.wav"),
+    "audio-only": (lambda plan: set_playback(plan, audio_only=True), [], ["PICHI_AUDIO_ONLY_FIXTURE_STAGED=1"],
+                   "F0000000-...0124 + tracks/SavedPlaybackTone.wav : MobileSavedPlaybackUITests export without text"),
     "listening": (set_listening, [], ["PICHI_LISTENING_FIXTURE_STAGED=1"],
                   "F0000000-...0122 and 0123 + tracks/SavedPlaybackTone.wav : MobileListeningUITests"),
     "deletion": (set_deletion, ["navigation"], ["PICHI_RECORDING_DELETION_FIXTURE_STAGED=1"],

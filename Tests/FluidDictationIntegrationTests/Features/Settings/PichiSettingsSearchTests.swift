@@ -29,6 +29,22 @@ final class PichiSettingsSearchTests: XCTestCase {
         SettingsSearchIndex.results(for: query, availability: self.availability()).first?.target
     }
 
+    func testOnlyProductLabelsAreTranslatedInSearchAndMeetingPrompts() {
+        let title = SettingsSearchIndex.title(for: .accentColor)
+        let setting = AppSearchHit(kind: .settings, target: .settings(.accentColor), title: title, snippet: "", date: nil)
+        let note = AppSearchHit(kind: .history, target: .history(UUID()), title: title, snippet: "", date: nil)
+        self.withLanguage(.russian) {
+            XCTAssertEqual(AppSearchResultsView.displayTitle(setting), "Акцентный цвет")
+            XCTAssertEqual(AppSearchResultsView.displayTitle(note), "Accent Color")
+            XCTAssertEqual(MeetingDetectionPromptController.promptTitle(nil), "Записать эту встречу?")
+            XCTAssertEqual(MeetingDetectionPromptController.promptTitle("Record this meeting?"), "Record this meeting?")
+        }
+        self.withLanguage(.english) {
+            XCTAssertEqual(AppSearchResultsView.displayTitle(setting), "Accent Color")
+            XCTAssertEqual(MeetingDetectionPromptController.promptTitle(nil), "Record this meeting?")
+        }
+    }
+
     func testRowsPichiAddedAreFoundByTheirNames() {
         self.withLanguage(.english) {
             XCTAssertEqual(self.first("interface language"), .interfaceLanguage)

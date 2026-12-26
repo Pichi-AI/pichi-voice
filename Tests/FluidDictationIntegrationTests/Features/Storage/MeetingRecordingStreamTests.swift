@@ -69,6 +69,64 @@ final class MeetingRecordingStreamTests: XCTestCase {
         try stream.detach()
     }
 
+    /// A damaged fragment inside a call is not a torn end. Neither repair nor resuming can consume what follows.
+    func testDamageInsideARecordingLeavesBothSourcesIntactForRecovery() throws {
+        let directory = try self.makeDirectory(); defer { try? FileManager.default.removeItem(at: directory) }
+        let url = Stream.url(in: directory)
+        let running = Stream(url: url)
+        try self.feed(running, self.microphone, 0..<10)
+        try running.mark(JSONEncoder().encode(MeetingRecordingPart(track: 2, firstFrame: 0, origin: 0)))
+        try self.feed(running, self.microphone, 10..<45, startsPart: false)
+        try self.feed(running, self.application, 0..<50, channels: 2)
+        try self.feed(running, self.microphone, 45..<80, startsPart: false)
+        let contents = try self.contents(url), whole = try Data(contentsOf: url)
+        let firstCall = try XCTUnwrap(contents.runs[1]?.first)
+        let lastMic = try XCTUnwrap(contents.runs[2]?.last)
+        XCTAssertLessThan(firstCall.offset, lastMic.offset)
+        let payload = Int(firstCall.offset)
+        let header = try XCTUnwrap(whole.range(of: Data("moof".utf8), options: .backwards, in: 0..<payload))
+        func expectPreserved(_ damaged: Data, line: UInt = #line) throws {
+            let left = try self.makeDirectory(); defer { try? FileManager.default.removeItem(at: left) }
+            let target = Stream.url(in: left)
+            try damaged.write(to: target)
+            XCTAssertThrowsError(try Stream.recover(sessionDirectory: left)) {
+                XCTAssertEqual($0 as? MeetingRecordingContainer.Failure, .damaged)
+            }
+            XCTAssertEqual(try Data(contentsOf: target), damaged, "Recovery changed the original", line: line)
+            let next = try XCTUnwrap(Stream.attach(sessionDirectory: left))
+            XCTAssertThrowsError(try self.feed(next, self.microphone, 90..<100)) {
+                XCTAssertEqual($0 as? MeetingRecordingContainer.Failure, .damaged)
+            }
+            try next.detach()
+            XCTAssertEqual(try Data(contentsOf: target), damaged, "Continuation changed the original", line: line)
+        }
+        for byte in [payload, payload - 4, payload - 8, header.lowerBound, header.lowerBound - 4] {
+            var damaged = whole
+            damaged[byte] ^= 0xff
+            try expectPreserved(damaged)
+        }
+        var falseIndex = whole
+        falseIndex.replaceSubrange(header, with: "moov".utf8)
+        try expectPreserved(falseIndex)
+        let indexOffset = header.lowerBound - 4
+        let tailSize = UInt32(whole.count - indexOffset).bigEndian
+        falseIndex.replaceSubrange(indexOffset..<header.lowerBound, with: withUnsafeBytes(of: tailSize) { Data($0) })
+        try expectPreserved(falseIndex)
+
+        let lastOffset = Int(lastMic.offset)
+        var oversized = whole
+        let beyondEOF = UInt32(whole.count - lastOffset + 9).bigEndian
+        oversized.replaceSubrange((lastOffset - 8)..<(lastOffset - 4), with: withUnsafeBytes(of: beyondEOF) { Data($0) })
+        try expectPreserved(oversized)
+
+        // A damaged mark claims the rest of the file. The next moof straddles two 64 KiB reads.
+        let start = header.lowerBound - 4
+        var mark = Data([0, 2, 0, 0]) + Data("uuid".utf8)
+        mark.append(Data(count: (1 << 16) - 6))
+        try expectPreserved(whole.prefix(start) + mark + whole.suffix(from: start))
+        try expectPreserved(whole.prefix(start) + Data(count: 32) + whole.suffix(from: start))
+    }
+
     func testARefusingDiskIsCaughtUpWithoutLosingSound() throws {
         let directory = try self.makeDirectory(); defer { try? FileManager.default.removeItem(at: directory) }
         let isFull = Flag(), url = Stream.url(in: directory)
@@ -176,6 +234,34 @@ final class MeetingRecordingStreamTests: XCTestCase {
         try self.feed(second, self.microphone, 60..<80)
         try second.detach()
         XCTAssertEqual(try self.contents(url).playbackStart, -0.5, accuracy: 0.001)
+    }
+
+    /// The other source keeps the file open while the microphone stops and comes back.
+    func testReturningSourceExcludesEncoderPaddingFromItsSoundAndGap() async throws {
+        for start in [1, 3] {
+            let directory = try self.makeDirectory(); defer { try? FileManager.default.removeItem(at: directory) }
+            let url = Stream.url(in: directory)
+            let call = try XCTUnwrap(Stream.attach(sessionDirectory: directory))
+            let first = try XCTUnwrap(Stream.attach(sessionDirectory: directory))
+            try self.feed(call, self.application, 0..<40, channels: 2)
+            try self.feed(first, self.microphone, 0..<10)
+            try first.finish(source: self.microphone)
+            try first.detach()
+            let second = try XCTUnwrap(Stream.attach(sessionDirectory: directory))
+            let range = try self.feed(second, self.microphone, (start * 10)..<((start + 1) * 10))
+            try second.finish(source: self.microphone)
+            try second.detach()
+            try call.detach()
+
+            XCTAssertEqual(range.count, 48_000, "Only the captured second belongs to this part")
+            let reader = try MeetingRecordingReader(url: url, track: 2, frames: range)
+            XCTAssertEqual(try self.clicks(reader, from: Double(start)), [start])
+            if start == 3 {
+                XCTAssertEqual(range.lowerBound, 144_000, "Encoder padding consumes part of the pause")
+                let system = try await self.systemClicks(url, origin: 0)
+                XCTAssertEqual(system, [1: [0, 1, 2, 3], 2: [0, 3]])
+            }
+        }
     }
 
     func testAFinishedFileGoesOnWithItsClock() async throws {

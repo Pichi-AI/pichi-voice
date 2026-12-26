@@ -367,7 +367,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             activeCapture.microphoneControl?.beginFinishing()
             await activeCapture.muteMonitor?.stop()
             activeCapture.microphoneControl?.finish()
-            await activeCapture.privacyGate?.stop()
+            await activeCapture.privacyGate?.stop(drainingEcho: activeCapture.runtime.drainEchoCapture)
             #if DEBUG
             AudioTopologyDiagnostics.record(.phaseBegin, owner: .meetingCaptureEngine, queueRole: .actorControl, phase: .runtimeStop)
             #endif
@@ -605,6 +605,7 @@ nonisolated protocol MeetingCaptureRuntime: AnyObject, Sendable {
     /// The ScreenCaptureKit scope actually in effect. `nil` for runtimes with no SCK stream.
     var captureScope: MeetingCaptureScope? { get }
     func start() async throws
+    func drainEchoCapture()
     func stop() async throws
 }
 
@@ -1063,6 +1064,15 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
             throw MeetingCaptureError.captureStartFailed(
                 "The initial capture stream lost ownership while it was starting."
             )
+        }
+    }
+
+    /// With no further speaker callbacks the joiner holds up to 100 ms. Send that tail through
+    /// the closed prefix as unfiltered audio, leaving the committer alive for queued deliveries.
+    func drainEchoCapture() {
+        self.performOnCallbackQueueSynchronously {
+            let pipeline = self.stateLock.withLock { self.aecPipeline }
+            pipeline?.retireForEchoChange(retainOnly: true)
         }
     }
 
@@ -2505,6 +2515,8 @@ private final nonisolated class InRoomMicrophoneCaptureRuntime: NSObject, Meetin
         }
         guard started else { throw MeetingCaptureError.captureStartFailed("The microphone did not start.") }
     }
+
+    func drainEchoCapture() {} // No speaker stream in this mode.
 
     func stop() async throws {
         #if DEBUG
@@ -6900,6 +6912,11 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             return true
         }
         if shouldReplayRouteChange { self.handleRouteChange() }
+    }
+
+    func drainEchoCapture() {
+        let fallback = self.stateLock.withLock { self.fallbackRuntime }
+        fallback?.drainEchoCapture()
     }
 
     func stop() async throws {

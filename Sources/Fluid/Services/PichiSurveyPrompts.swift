@@ -27,9 +27,13 @@ struct PichiSurveyAnswer: Equatable {
 
     var trimmedText: String { self.text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    /// Use the same units as the feedback form, including when a pasted symbol takes two.
+    var messageLength: Int { self.text.utf16.count }
+    var exceedsMessageLimit: Bool { self.messageLength > FeedbackSubmission.messageLimit }
+
     /// NPS needs a score and the crash question needs a description; both keep the feedback form's length limit.
     var isValid: Bool {
-        guard self.text.utf16.count <= FeedbackSubmission.messageLimit else { return false }
+        guard !self.exceedsMessageLimit else { return false }
         switch self.prompt {
         case .nps: return self.score.map { (0...10).contains($0) } ?? false
         case .crash: return !self.trimmedText.isEmpty

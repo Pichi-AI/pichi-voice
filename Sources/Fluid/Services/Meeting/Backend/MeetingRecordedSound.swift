@@ -104,7 +104,8 @@ nonisolated extension MeetingAudioChunk {
     /// The chunk once its sound was found on the disk, measured and synced. Nothing is guessed: a chunk whose
     /// last packets have not been written yet throws `notYetWritten` and can be asked again.
     /// - Parameter isRecovering: the process that wrote it is gone, so what is missing at the end never comes.
-    func recovered(in sessionDirectory: URL, isRecovering: Bool = false) throws -> MeetingAudioChunk {
+    /// - Parameter verifiedPrefix: when loading saved metadata, only the checked prefix can acquire a new digest.
+    func recovered(in sessionDirectory: URL, isRecovering: Bool = false, verifiedPrefix: () throws -> MeetingRecordingContents? = { nil }) throws -> MeetingAudioChunk {
         var chunk = self
         guard var asset = self.captureAnalysisAsset, asset.encoding == .aacLCRecordingV1 else {
             let file = try MeetingAudioFilePCMChunkSink.recoverClosedCapture(self, in: sessionDirectory)
@@ -120,10 +121,14 @@ nonisolated extension MeetingAudioChunk {
             throw MeetingPCMSinkError.invalidRecoveryMetadata("invalid recovery extent")
         }
         let url = MeetingRecordingStream.url(in: sessionDirectory)
+        let verifiedRecording = try verifiedPrefix()
         if isRecovering {
-            let last = try MeetingRecordingReader.lastFrame(of: url, track: place.track)
+            let last = try verifiedRecording?.lastFrame(of: place.track) ?? MeetingRecordingReader.lastFrame(of: url, track: place.track)
             guard last > place.frames.lowerBound else { throw MeetingPCMSinkError.invalidRecoveryMetadata("the sound was never written") }
             if last < place.frames.upperBound { chunk.shorten(to: last - place.frames.lowerBound); asset = chunk.captureAnalysisAsset ?? asset }
+        } else if let verifiedRecording, verifiedRecording.lastFrame(of: place.track) < place.frames.upperBound {
+            // A normal read may be observing a live writer. Leave the partial for recovery at launch.
+            throw MeetingRecordingContainer.Failure.notYetWritten
         }
         guard let known = asset.recordingPlace else { throw MeetingPCMSinkError.invalidRecoveryMetadata("invalid recovery extent") }
         let extent = try MeetingRecordingLibrary.extent(of: url, track: known.track, frames: known.frames, syncing: true)
@@ -178,6 +183,20 @@ final nonisolated class MeetingSoundFile: Sendable {
 // MARK: - Recovery from the file alone
 
 nonisolated extension MeetingRecordingReader {
+    /// Start from byte zero even if playback already indexed this file. The checked scan only
+    /// appends a run after its checksum matches, so earlier runs survive damage further on.
+    static func verifiedPrefix(of url: URL) throws -> MeetingRecordingContents {
+        let (file, _) = try MeetingRecordingLibrary.open(url)
+        defer { close(file) }
+        var prefix = MeetingRecordingContents()
+        do {
+            try prefix.read(file, checking: true)
+        } catch MeetingRecordingContainer.Failure.damaged {
+            return prefix
+        }
+        return prefix
+    }
+
     /// The end of what can be decoded of a source, in frames.
     static func lastFrame(of url: URL, track number: UInt32) throws -> Int64 {
         let (file, contents) = try MeetingRecordingLibrary.open(url)
@@ -204,7 +223,7 @@ nonisolated extension MeetingRecordingReader {
     /// The parts a killed process had begun and not finished. Where a part belongs on the recording's clock was
     /// written at its beginning, how far it goes is what the file holds.
     static func openParts(in sessionDirectory: URL, kind: MeetingAudioTrackKind, except known: Set<MeetingAudioChunkID>,
-                          usesHostClock: Bool) throws -> [MeetingAudioChunk] {
+                          usesHostClock: Bool, noteLoss: () -> Void) throws -> [MeetingAudioChunk] {
         guard let contents = try self.contents(in: sessionDirectory) else { return [] }
         let number = MeetingRecordingStream.Source(kind).number
         guard let track = contents.tracks.first(where: { $0.number == number }) else { return [] }
@@ -214,13 +233,16 @@ nonisolated extension MeetingRecordingReader {
             guard let intent = part.intent, !known.contains(intent.chunkID), intent.sequence >= 0, intent.canonicalStart.timescale > 0 else { return nil }
             let next = parts.dropFirst(index + 1).first?.firstFrame ?? .max
             let frames = min(next, contents.lastFrame(of: number)) - part.firstFrame
-            guard frames > 0 else { return nil }
+            // A part mark follows the first accepted buffer. A mark alone proves lost input.
+            guard frames > 0 else { noteLoss(); return nil }
             var (time, counted) = (intent.canonicalStart, 0.0)
             // Frames are counted as they were captured; a source whose rate was converted has its own count.
-            if let checkpoint = try? ledger.readCheckpoint(for: intent.chunkID), let last = checkpoint.lastCanonicalPTS,
-               intent.sourceFormat.sampleRate > 0 {
+            if let checkpoint = try? ledger.readCheckpoint(for: intent.chunkID), checkpoint.chunkID == intent.chunkID,
+               checkpoint.writtenFrames >= 0, intent.sourceFormat.sampleRate > 0 {
                 let written = Double(checkpoint.writtenFrames) / intent.sourceFormat.sampleRate * track.sampleRate
-                if written <= Double(frames), last > time { (time, counted) = (last, written) }
+                // The journal can reach disk before the last AAC fragment. Keep only the sound on disk.
+                if written.rounded(.down) > Double(frames) { noteLoss() }
+                if written <= Double(frames), let last = checkpoint.lastCanonicalPTS, last > time { (time, counted) = (last, written) }
             }
             let end = CMTime(value: time.value, timescale: time.timescale)
                 + CMTime(seconds: (Double(frames) - counted) / track.sampleRate, preferredTimescale: 1_000_000_000)

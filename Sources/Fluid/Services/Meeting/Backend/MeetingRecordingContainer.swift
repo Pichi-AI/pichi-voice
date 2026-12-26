@@ -294,7 +294,8 @@ nonisolated struct MeetingRecordingContents {
     }
 
     /// Reads on from what is already known: a recording only grows.
-    /// - Parameter checking: compares the sound with its checksums, for a file that nobody closed.
+    /// - Parameter checking: writers verify the sound and require a safe place for replacing the tail.
+    ///   Ordinary readers can still use the prefix of a damaged file.
     mutating func read(_ file: Int32, checking: Bool = false) throws {
         typealias Container = MeetingRecordingContainer
         var info = stat()
@@ -329,39 +330,89 @@ nonisolated struct MeetingRecordingContents {
             let start = window.startIndex + Int(offset - windowStart)
             return Data(window[start..<(start + count)])
         }
-        while let header = self.isClosed && !self.tracks.isEmpty ? Self.bytes(file, self.end, 8) : piece(self.end, 8) {
+        scan: while let header = self.isClosed && !self.tracks.isEmpty ? Self.bytes(file, self.end, 8) : piece(self.end, 8) {
             let length = Int64(Self.u32(header, 0)), type = Self.type(header, 0)
-            guard length >= 8, self.end + length <= size else { return }
+            guard length >= 8, self.end + length <= size else { break }
             switch type {
             case "moov":
                 // The second one is the index of a finished file, or of one that was about to be finished.
                 guard self.tracks.isEmpty else {
+                    if checking {
+                        // A damaged fragment may have the type and length of a terminal movie box.
+                        guard self.end + length == size, length >= 16,
+                              let movie = piece(self.end + 8, 8), Self.type(movie, 0) == "mvhd"
+                        else { throw Container.Failure.damaged }
+                    }
                     if self.isClosed { self.isFinished = true; self.indexStart = Self.bytes(file, self.end, 280).flatMap(self.start(inIndex:)) }
                     return
                 }
-                guard length < 1 << 20, let body = piece(self.end, Int(length)) else { return }
+                guard length < 1 << 20, let body = piece(self.end, Int(length)) else { break scan }
                 self.tracks = Self.tracks(in: body); self.head = body
                 guard !self.tracks.isEmpty else { throw Container.Failure.notARecording }
             case "uuid":
-                guard length <= Int64(Container.maximumMarkBytes) + 24, let body = piece(self.end, Int(length)) else { return }
+                guard length <= Int64(Container.maximumMarkBytes) + 24, let body = piece(self.end, Int(length)) else { break scan }
                 let isMark = withUnsafeBytes(of: Container.markType.uuid) { body.dropFirst(8).prefix(16).elementsEqual($0) }
                 if isMark { self.marks.append(.init(offset: self.end, json: Data(body.dropFirst(24)))) }
             case "moof":
                 guard length < 1 << 24, let body = piece(self.end, Int(length)), let next = piece(self.end + length, 8),
-                      Self.type(next, 0) == "mdat", let fragment = Self.fragment(in: body) else { return }
+                      Self.type(next, 0) == "mdat", let fragment = Self.fragment(in: body) else { break scan }
                 let data = self.end + length + 8, dataLength = Int64(Self.u32(next, 0)) - 8
-                guard dataLength == fragment.sizes.reduce(Int64(0), { $0 + Int64($1) }), data + dataLength <= size,
-                      fragment.firstPacket == self.packetCount(of: fragment.track) else { return }
+                let expected = fragment.sizes.reduce(Int64(0)) { $0 + Int64($1) }
+                // A complete payload with a damaged length is not a torn write. Leave it intact.
+                if checking, dataLength != expected, data + expected <= size { throw Container.Failure.damaged }
+                guard dataLength == expected, data + dataLength <= size,
+                      fragment.firstPacket == self.packetCount(of: fragment.track) else { break scan }
                 if checking {
-                    guard let payload = piece(data, Int(dataLength)), Container.checksum(payload) == fragment.checksum else { return }
+                    guard let payload = piece(data, Int(dataLength)) else { throw Container.Failure.damaged }
+                    if Container.checksum(payload) != fragment.checksum {
+                        try Self.checkTail(file, from: data + dataLength, size: size, zerosOnly: true)
+                        return
+                    }
                 }
                 self.runs[fragment.track, default: []].append(.init(offset: data, firstPacket: fragment.firstPacket, sizes: fragment.sizes))
                 self.fragmentCount += 1
                 self.end = data + dataLength
                 continue
-            default: return
+            default: break scan
             }
             self.end += length
+        }
+        if checking, size - self.end >= 8 { try Self.checkTornEnd(file, from: self.end, size: size) }
+    }
+
+    /// A short write leaves a partial box or zeros. A bad length can look like a partial box too:
+    /// if another fragment follows, neither a new index nor a resumed recording may overwrite it.
+    private static func checkTornEnd(_ file: Int32, from start: Int64, size: Int64) throws {
+        let damaged = MeetingRecordingContainer.Failure.damaged
+        guard let header = self.bytes(file, start, 8) else { throw damaged }
+        let length = Int64(self.u32(header, 0)), type = self.type(header, 0)
+        let zeros = header.allSatisfy { $0 == 0 }
+        if !zeros {
+            guard length >= 8, ["moof", "uuid", "moov"].contains(type) else { throw damaged }
+            if start + length <= size {
+                guard type == "moof" else { throw damaged }
+                let next = start + length
+                if next + 8 <= size {
+                    guard let media = self.bytes(file, next, 8), self.type(media, 0) == "mdat",
+                          next + Int64(self.u32(media, 0)) > size else { throw damaged }
+                }
+            }
+        }
+        try Self.checkTail(file, from: start + 8, size: size, zerosOnly: zeros)
+    }
+
+    /// A disk can put zeros past its last incomplete write. Check in bounded, overlapping windows
+    /// so even a fragment header split across two reads prevents truncation.
+    private static func checkTail(_ file: Int32, from start: Int64, size: Int64, zerosOnly: Bool) throws {
+        let damaged = MeetingRecordingContainer.Failure.damaged
+        let marker = Data("moof".utf8)
+        var offset = start
+        while offset < size {
+            let count = Int(min(size - offset, 1 << 16))
+            guard let bytes = self.bytes(file, offset, count) else { throw damaged }
+            if zerosOnly ? bytes.contains(where: { $0 != 0 }) : bytes.range(of: marker) != nil { throw damaged }
+            if offset + Int64(count) == size { break }
+            offset += Int64(count - marker.count + 1)
         }
     }
 

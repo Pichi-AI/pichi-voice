@@ -6,6 +6,55 @@ final class MobileSavedPlaybackUITests: XCTestCase {
     private let sessionID = "F0000000-0000-4000-8000-000000000121"
     private let segmentID = "F0000000-0000-4000-8000-000000001121"
 
+    /// Open and cancel each sheet in turn. No activity or external destination is selected.
+    @MainActor
+    func testAudioOnlyExportShowsOnlyTheRecordingAndReopens() throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("Use an owned simulator for synthetic export")
+        #else
+        guard ProcessInfo.processInfo.environment["PICHI_AUDIO_ONLY_FIXTURE_STAGED"] == "1" else {
+            throw XCTSkip("Stage the audio-only set of stage-mobile-ui-fixtures.py")
+        }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        defer { app.terminate() }
+        XCUIDevice.shared.orientation = .portrait
+        app.launchEnvironment["PICHI_UI_SAVED_MEETING_REVIEW"] = "1"
+        for (language, appearance, title) in [("en", "light", "Export Audio"), ("ru", "dark", "Экспорт аудио")] {
+            app.launchArguments = ["-MobileSetupVersion", "1", "-MobileMeetingBehaviorVersion", "1",
+                "-PichiInterfaceLanguage", language, "-ThemePreference", appearance, "-MeetingAudioRetentionPolicy", "never"]
+            app.launch()
+            let row = app.buttons["history.session.F0000000-0000-4000-8000-000000000124"]
+            XCTAssertTrue(row.waitForExistence(timeout: 15))
+            row.tap()
+            let share = app.buttons["transcript.share"]
+            XCTAssertTrue(share.waitForExistence(timeout: 10) && share.isEnabled)
+            XCTAssertFalse(app.buttons["transcript.copy"].isEnabled)
+            share.tap()
+            let audio = app.buttons["transcript.exportAudio"]
+            XCTAssertTrue(audio.waitForExistence(timeout: 5) && audio.isEnabled && audio.isHittable)
+            XCTAssertEqual(audio.label, title)
+            for action in ["transcript.exportText", "transcript.exportJSON", "transcript.exportProtected"] {
+                XCTAssertFalse(app.buttons[action].exists)
+            }
+            capture("audio-only-\(language)-choices", app: app)
+            app.buttons["transcript.export.close"].tap()
+            XCTAssertTrue(audio.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(share.waitForExistence(timeout: 5))
+            share.tap()
+            XCTAssertTrue(audio.waitForExistence(timeout: 5))
+            audio.tap()
+            let activities = app.otherElements["ActivityListView"]
+            XCTAssertTrue(activities.waitForExistence(timeout: 15), "Only an explicit choice opens the native share sheet")
+            app.buttons["header.closeButton"].tap()
+            XCTAssertTrue(activities.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(share.waitForExistence(timeout: 5))
+            XCTAssertEqual(app.alerts.count, 0)
+            app.terminate()
+        }
+        #endif
+    }
+
     @MainActor
     func testSavedPlaybackPauseResumeEndReplayAndReopen() throws {
         #if !targetEnvironment(simulator)

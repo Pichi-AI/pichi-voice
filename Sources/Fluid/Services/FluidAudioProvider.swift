@@ -1530,7 +1530,8 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             }
 
             let isStandalonePunctuation = cleaned.allSatisfy { !$0.isLetter && !$0.isNumber }
-            if startsNewWord, !isStandalonePunctuation, !text.isEmpty {
+            let startsNumber = ["-", "+", "#", "№", "−"].contains(cleaned)
+            if startsNewWord, !text.isEmpty, !isStandalonePunctuation || startsNumber {
                 appendCurrentWord()
                 text = ""
                 startTime = nil
@@ -1587,15 +1588,31 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         let timings = result.tokenTimings ?? []
         guard result.text.contains(UnknownLetters.mark) || timings.contains(where: { $0.token == UnknownLetters.mark }) else { return result }
         let tokens = UnknownLetters.read(timings.map { $0.token.replacingOccurrences(of: "\u{2581}", with: " ") })
+        // A separator has no sound of its own. Carry its boundary to the next real token so
+        // both FluidAudio and the transcript start the word at the same acoustic frame.
+        var boundary = false
+        let readableTimings = zip(timings, tokens).compactMap { timing, token -> TokenTiming? in
+            guard !token.isEmpty else { return nil }
+            if token.allSatisfy(\.isWhitespace) {
+                boundary = true
+                return nil
+            }
+            let word = boundary && token.first?.isWhitespace != true ? " " + token : token
+            boundary = false
+            return TokenTiming(
+                token: word,
+                tokenId: timing.tokenId,
+                startTime: timing.startTime,
+                endTime: timing.endTime,
+                confidence: timing.confidence
+            )
+        }
         return ASRResult(
             text: UnknownLetters.read(result.text),
             confidence: result.confidence,
             duration: result.duration,
             processingTime: result.processingTime,
-            tokenTimings: result.tokenTimings == nil ? nil : zip(timings, tokens).compactMap { timing, token in
-                token.isEmpty ? nil : TokenTiming(token: token, tokenId: timing.tokenId, startTime: timing.startTime,
-                                                  endTime: timing.endTime, confidence: timing.confidence)
-            },
+            tokenTimings: result.tokenTimings == nil ? nil : readableTimings,
             performanceMetrics: result.performanceMetrics,
             ctcDetectedTerms: result.ctcDetectedTerms,
             ctcAppliedTerms: result.ctcAppliedTerms

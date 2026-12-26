@@ -350,7 +350,9 @@ actor MeetingSessionStore: MeetingSessionStoring {
         let url = self.sessionManifestURL(for: id)
         guard self.fileSystem.manager.fileExists(atPath: url.path) else { return nil }
         let session = try self.decodeSession(at: url)
+        try Task.checkCancellation()
         let reconciled = try self.reconcileTrackManifests(in: session, takesOpenCaptures: takesOpenCaptures)
+        try Task.checkCancellation()
         let timeline = self.migrateCanonicalTranscriptTimelineIfNeeded(reconciled)
         if timeline != session {
             try self.writeSession(timeline)
@@ -540,6 +542,8 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 if let session = try self.load(id: id, takesOpenCaptures: true), Self.isRecoverable(session) {
                     recovered.append(session)
                 }
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 DebugLogger.shared.warning(
                     "Could not inspect interrupted meeting \(id): \(error.localizedDescription)",
@@ -946,6 +950,11 @@ actor MeetingSessionStore: MeetingSessionStoring {
             }
         }
 
+        // A cached playback index can see packets beyond a failed checksum. Verify once per
+        // load, only when a mark or a partial capture needs a new digest.
+        lazy var verifiedRecording = Result {
+            try MeetingRecordingReader.verifiedPrefix(of: MeetingRecordingStream.url(in: sessionDirectory))
+        }
         for kind in expectedKinds {
             let manifestURL = sessionDirectory
                 .appendingPathComponent("tracks", isDirectory: true)
@@ -981,15 +990,6 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 for era in capsule.captureEras ?? [] where !eras.contains(where: { $0.startSeconds == era.startSeconds }) { eras.append(era) }
                 if !eras.isEmpty { track.captureEras = eras.sorted { $0.startSeconds < $1.startSeconds } }
             }
-            if takesOpenCaptures {
-                var sequences = Set(byID.values.map(\.sequence))
-                let usesHostClock = session.timebase.recordingTimePolicy == .hostMonotonicV1
-                let open = ((try? MeetingRecordingReader.openParts(in: sessionDirectory, kind: kind, except: Set(byID.keys), usesHostClock: usesHostClock)) ?? [])
-                    + ((try? MeetingAudioFilePCMChunkSink.readOpenCaptures(in: sessionDirectory, kind: kind, except: Set(byID.keys), usesHostClock: usesHostClock)) ?? [])
-                for chunk in open where sequences.insert(chunk.sequence).inserted {
-                    byID[chunk.id] = chunk
-                }
-            }
             track.health.droppedSampleCount = max(track.health.droppedSampleCount,
                                                   session.audioTracks.first { $0.id == track.id }?.health.droppedSampleCount ?? 0)
             // Sound that was captured and never reached the disk before the process ended.
@@ -1007,11 +1007,23 @@ actor MeetingSessionStore: MeetingSessionStoring {
                     DebugLogger.shared.warning("Lost sound was noted only in the recording's list entry: \(error)", source: "MeetingSessionStore")
                 }
             }
-            track.chunks = byID.values.map { input -> MeetingAudioChunk in
+            if takesOpenCaptures {
+                var sequences = Set(byID.values.map(\.sequence))
+                let usesHostClock = session.timebase.recordingTimePolicy == .hostMonotonicV1
+                let open = ((try? MeetingRecordingReader.openParts(in: sessionDirectory, kind: kind, except: Set(byID.keys), usesHostClock: usesHostClock, noteLoss: noteLoss)) ?? [])
+                    + ((try? MeetingAudioFilePCMChunkSink.readOpenCaptures(in: sessionDirectory, kind: kind, except: Set(byID.keys), usesHostClock: usesHostClock)) ?? [])
+                for chunk in open where sequences.insert(chunk.sequence).inserted {
+                    byID[chunk.id] = chunk
+                }
+            }
+            track.chunks = try byID.values.map { input -> MeetingAudioChunk in
+                try Task.checkCancellation()
                 var chunk = input
                 if chunk.finalizationState == .writing, chunk.captureAnalysisAsset?.presence == .partial {
                     do {
-                        chunk = try chunk.recovered(in: sessionDirectory, isRecovering: takesOpenCaptures)
+                        chunk = try chunk.recovered(in: sessionDirectory, isRecovering: takesOpenCaptures) {
+                            try verifiedRecording.get()
+                        }
                         if chunk.lacksSound(of: input) { noteLoss() }
                         try? ledger.writeCapture(.init(trackID: track.id, kind: kind, chunk: chunk))
                     } catch let error as MeetingPCMSinkError where error.isPermanentRecoveryRejection {
@@ -1021,7 +1033,12 @@ actor MeetingSessionStore: MeetingSessionStoring {
                         return self.reconcileChunkFile(chunk, sessionDirectory: sessionDirectory)
                     } catch { return chunk }
                 }
-                return self.reconcileChunkFile(chunk, sessionDirectory: sessionDirectory)
+                let reconciled = self.reconcileChunkFile(chunk, sessionDirectory: sessionDirectory)
+                // Hashing may have stopped because the player was closed. That is not missing audio.
+                try Task.checkCancellation()
+                // A previously recorded digest can reject one range without invalidating its neighbours.
+                if reconciled.finalizationState == .failed, chunk.captureAnalysisAsset?.encoding == .aacLCRecordingV1 { noteLoss() }
+                return reconciled
             }.sorted { $0.sequence < $1.sequence }
 
             var candidate = session

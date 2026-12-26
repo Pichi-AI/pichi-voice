@@ -23,6 +23,18 @@ final class MeetingSoundWaveTests: XCTestCase {
         for (bar, other) in zip(bars, quiet.bars(40)) { XCTAssertEqual(bar, other, accuracy: 0.05) }
     }
 
+    func testPartlyReadBarsAverageOnlyTheKnownSamples() {
+        let quiet = self.power(-60), speech = self.power(-22), soft = self.power(-31)
+        let partial = MeetingSoundWave(duration: 12, powers: [
+            quiet, nil, quiet, speech, speech, speech, nil, soft, nil, nil, nil, nil,
+            speech, nil, speech, soft, 0, soft, nil, quiet, nil, speech, nil, nil,
+        ])
+        let complete = MeetingSoundWave(duration: 12, powers: [quiet, speech, soft, nil, speech, (soft + soft) / 3, quiet, speech])
+        XCTAssertEqual(partial.bars(8), complete.bars(8))
+        XCTAssertGreaterThan(partial.bars(8)[2], partial.bars(8)[5], "Recorded silence counts, a gap does not")
+        XCTAssertEqual(MeetingSoundWave(duration: 1, powers: []).bars(3), [0, 0, 0])
+    }
+
     func testNoiseAndNothingStayFlatAtAnyWidth() {
         XCTAssertEqual(MeetingSoundWave(duration: 5).bars(3), [0, 0, 0])
         XCTAssertEqual(MeetingSoundWave(duration: 5, powers: [0, 0, 0, 0]).bars(2), [0, 0])

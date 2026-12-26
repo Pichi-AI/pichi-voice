@@ -934,7 +934,7 @@ private struct MobileRecordingEncryptionControl: View {
             .disabled(requiresEncryptionForSync || !profiles.isPrivateDataVisible || profiles.isTransitioning
                 || !PrivateProfileStorage.acceptsNewWork)
             .accessibilityIdentifier("privacy.encryptLocalRecordings")
-        Text(AppLocalization.text("recording.protection.description"))
+        Text(AppLocalization.text(isGuest ? "recording.protection.guestDescription" : "recording.protection.description"))
             .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
             .fixedSize(horizontal: false, vertical: true)
         if requiresEncryptionForSync {

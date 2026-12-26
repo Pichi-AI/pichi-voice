@@ -247,6 +247,10 @@ nonisolated enum MeetingTranscriptPrivacyPolicy {
                 atSpeechBoundary: atSpeechBoundary, using: redactor)
             for index in ordered {
                 copy[index].text = projected.canonical[index] ?? segments[index].text
+                // On older rows the original wording was the only evidence of a manual edit.
+                if copy[index].originalText != nil, copy[index].isUserTextEdited == nil {
+                    copy[index].isUserTextEdited = true
+                }
                 copy[index].originalText = nil
                 copy[index].forgetHeardText()
                 if let redactions = projected.redactions[index], !redactions.isEmpty {

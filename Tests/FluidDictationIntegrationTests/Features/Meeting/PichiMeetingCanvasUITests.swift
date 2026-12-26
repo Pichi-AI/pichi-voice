@@ -506,6 +506,29 @@ final class PichiMeetingCanvasUITests: XCTestCase {
         }
     }
 
+    func testLastMeetingKeepsTwoHourDurationVisible() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let profile = try PichiMeetingGuestProfile(composingAccount: true)
+        defer { profile.restore() }
+        let settings = try PichiMeetingEnglishSpeechSettings.make()
+        var session = PichiMeetingUIFixtures.session("Call", state: .completed)
+        session.endedAt = session.startedAt.addingTimeInterval(7384.7)
+        var widths: [CGFloat] = []
+        for title in ["Call", String(repeating: "Планирование поездки ", count: 10)] {
+            session.title = title
+            let page = TitlePage(.setup(isStarting: false, recentSession: session))
+            let host = PichiMeetingUIHost(TitlePageCanvas(page: page, settings: settings), size: NSSize(width: 540, height: 820))
+            defer { host.close() }
+            func clock() -> NSObject? { AccessibilityTree.plainTexts("2:03:04", under: host.view).first }
+            await host.settle(timeout: 2) { clock() != nil }
+            let frame = host.window.convertFromScreen(AccessibilityTree.frame(of: try XCTUnwrap(clock())))
+            XCTAssertFalse(frame.isEmpty)
+            XCTAssertTrue(host.view.bounds.contains(frame), "The whole duration should fit next to the title: \(frame)")
+            widths.append(frame.width)
+        }
+        XCTAssertEqual(widths[0], widths[1], accuracy: 1, "A long title must not compress the clock")
+    }
+
     /// Saving, transcription and the result replace each other while a person types the meeting's name. The field
     /// stays open with its text and its cursor, also when a page locks the title for a moment.
     func testATitleBeingTypedSurvivesTheEndOfTheTranscription() async throws {

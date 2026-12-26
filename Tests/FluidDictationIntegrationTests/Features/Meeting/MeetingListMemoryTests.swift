@@ -88,6 +88,24 @@ final class MeetingListMemoryTests: XCTestCase {
         XCTAssertFalse(meeting.listed.needsTranscript)
     }
 
+    func testDigestPreservesEmptyRowsAndOnlyCountsSpeakersOnceTheyHaveReadableContent() {
+        var rows = self.meeting(texts: ["", "Echo", "…", "Unassigned", "Ёлка", "●", "again", ""]).transcriptSegments
+        rows[1].isLikelyEcho = true
+        rows[3].speakerID = nil
+        rows[5].containsPrivacyReplacement = true
+        let first = MeetingTranscriptDigest(Array(rows.prefix(4)))
+        XCTAssertTrue(first.hasText)
+        XCTAssertEqual(first.text, ["", "…", "Unassigned"].joined(separator: MeetingTranscriptDigest.separator))
+        XCTAssertTrue(first.heardSpeakerIDs.isEmpty)
+        let all = MeetingTranscriptDigest(rows)
+        XCTAssertEqual(all.text, ["", "…", "Unassigned", "Ёлка", "●", "again", ""].joined(separator: MeetingTranscriptDigest.separator))
+        XCTAssertEqual(all.heardSpeakerIDs, Set(rows.compactMap(\.speakerID)), "The privacy mask is the second speaker's only readable row")
+        XCTAssertEqual(all.segmentCount, rows.count)
+        let blank = MeetingTranscriptDigest([rows[0]])
+        XCTAssertTrue(blank.hasText, "A non-echo row is exportable even when its correction left it empty")
+        XCTAssertEqual(blank.text, "")
+    }
+
     func testMergedSpeakersAreHeardInAListedMeeting() {
         var meeting = self.meeting()
         let target = MeetingSessionSpeaker(id: UUID(), displayName: "Speaker 9", diarizationClusterID: nil, trackKind: .microphone,

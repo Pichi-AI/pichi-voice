@@ -2877,8 +2877,9 @@ private struct MeetingSetupCanvas: View {
                         Text(recentSession.displayTitle).font(self.theme.typography.bodyStrong).lineLimit(2)
                     }
                     Spacer()
-                    Text(Self.durationText(recentSession.duration))
+                    Text(MeetingTranscriptExporter.durationText(recentSession.duration))
                         .font(self.theme.typography.codeCaption).foregroundStyle(self.theme.palette.secondaryText)
+                        .fixedSize()
                 }
             }
         }
@@ -2913,11 +2914,6 @@ private struct MeetingSetupCanvas: View {
         .fluidAction(.primary, size: .large)
         .disabled(!self.canStart || self.isStarting)
         .keyboardShortcut(.defaultAction)
-    }
-
-    private static func durationText(_ duration: TimeInterval) -> String {
-        let total = max(0, Int(duration.rounded(.down)))
-        return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
 
