@@ -251,14 +251,14 @@ extension SaluteJazzTrueConfObservationTests {
             )
             let probe = ConferenceProbe()
             let gate = MeetingMicrophonePrivacyGate(automaticWatchdog: false)
-            let control = MeetingMicrophoneRecordingControl(gate: gate, publish: probe.publish)
+            let control = MeetingMicrophoneRecordingControl(gate: gate) { probe.publish($0) }
             let observer = MeetingModuleMicrophoneObserver(
                 application: .init(bundleIdentifier: service.bundle, processID: 42, displayName: "Fixture"),
                 snapshot: modules,
                 probe: probe,
                 runningOwners: { [] },
                 logger: { _ in },
-                handler: control.observe
+                handler: { control.observe($0) }
             )
             self.addTeardownBlock {
                 await observer.stop()
@@ -330,7 +330,7 @@ extension SaluteJazzTrueConfObservationTests {
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48))
         buffer.frameLength = 48
         try XCTUnwrap(buffer.floatChannelData?[0]).initialize(repeating: 0.25, count: 48)
-        let start = CMClockConvertSystemUnitsToHostTime(mach_absolute_time())
+        let start = CMClockMakeHostTimeFromSystemUnits(mach_absolute_time())
         let sample = try XCTUnwrap(meetingMicrophoneSynthesizeSampleBuffer(from: buffer, presentationTime: start))
         // The gate rejects future PCM. Let this 1 ms synthetic packet finish.
         try await Task.sleep(for: .milliseconds(2))
