@@ -46,6 +46,54 @@ final class MeetingRecordingSourceTests: XCTestCase {
         )
     }
 
+    func testWindowVideoRequiresANewChoiceInTheCurrentProfileAndCannotBeRestored() async throws {
+        let snapshot = self.snapshot()
+        func choice(processID: Int32, generation: UUID) -> MeetingVideoWindow {
+            MeetingVideoWindow(
+                id: 17,
+                processID: processID,
+                bundleID: "zoom",
+                application: "Synthetic",
+                title: "Synthetic private title",
+                generation: generation
+            )
+        }
+        let window = choice(processID: 42, generation: snapshot.profile.generation)
+        let defaults = SettingsStore.shared.meetingRecordingDefaults
+        var requests: [MeetingCaptureConfiguration] = []
+        let controller = MeetingRecordingSourcePromptController(showsPanel: false, load: { _ in snapshot }, start: { selection in
+            requests.append(try selection.configuration(applications: selection.applications, microphones: selection.microphones.identities))
+        })
+        controller.handleShortcut()
+        await self.waitUntil { controller.canConfirm }
+        XCTAssertNil(controller.snapshot?.windowVideo)
+        controller.selectWindowVideo(choice(processID: 42, generation: UUID()))
+        XCTAssertNil(controller.snapshot?.windowVideo)
+        controller.selectWindowVideo(choice(processID: 41, generation: window.generation))
+        XCTAssertNil(controller.snapshot?.windowVideo)
+        controller.selectWindowVideo(window)
+        XCTAssertEqual(controller.snapshot?.windowVideo, window)
+        controller.cancel()
+        XCTAssertTrue(requests.isEmpty)
+        controller.handleShortcut()
+        await self.waitUntil { controller.canConfirm }
+        XCTAssertNil(controller.snapshot?.windowVideo)
+        controller.selectWindowVideo(window)
+        controller.confirm()
+        await self.waitUntil { !controller.isPresented }
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual(request.windowVideo, window)
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(SettingsStore.shared.meetingRecordingDefaults, defaults)
+        let saved = try JSONEncoder().encode(request)
+        XCTAssertFalse(try XCTUnwrap(String(data: saved, encoding: .utf8)).contains(window.title))
+        XCTAssertNil(try JSONDecoder().decode(MeetingCaptureConfiguration.self, from: saved).windowVideo)
+        var prohibited = snapshot
+        prohibited.windowVideo = window
+        prohibited.audioStorageMode = .memoryOnly
+        XCTAssertNil(try prohibited.configuration(applications: snapshot.applications, microphones: [self.mic]).windowVideo)
+    }
+
     func testSourceChangesAndRefreshSelectTheFrozenTopologyPolicy() async throws {
         let suite = "SourceTopologyPolicy.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

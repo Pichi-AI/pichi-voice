@@ -38,7 +38,7 @@ enum MeetingCaptureError: Error { case applicationNotSelected, applicationUnavai
 enum MeetingAutoDetector { struct ResolvedTarget { var bundleIdentifier: String; var pid: Int32; var windowID: UInt32? } }
 @MainActor final class SettingsStore {
     static let shared = SettingsStore()
-    let suite = "FluidVoicePickerShared." + UUID().uuidString
+    let suite = SyntheticPreferences.suiteName("pickerShared")
     lazy var defaults = UserDefaults(suiteName: suite)!
     enum Keys { static let meetingRecentApplication = "MeetingRecentApplication"; static let meetingRecordingDefaults = "MeetingRecordingDefaults" }
     // PRODUCTION_PREFERENCES
@@ -64,7 +64,7 @@ class MeetingFloatingCaptionsPanel: NSPanel {}
     for marker in ['nonisolated enum MeetingCaptureMode:', 'nonisolated enum MeetingMicrophoneRole:',
                    'nonisolated enum MeetingApplicationAudioScope:', 'nonisolated enum MeetingAudioStorageMode:',
                    'nonisolated enum MeetingSpeakerProcessingMode:', 'nonisolated struct MeetingApplicationIdentity:',
-                   'nonisolated struct MeetingMicrophoneIdentity:', 'nonisolated struct MeetingRecordingDefaults:']:
+                   'nonisolated struct MeetingVideoWindow:', 'nonisolated struct MeetingMicrophoneIdentity:', 'nonisolated struct MeetingRecordingDefaults:']:
         swift += declaration(models, marker) + '\n'
     swift += declaration((ROOT / "Sources/Fluid/Services/Meeting/MeetingAutoDetectSignals.swift").read_text(), "nonisolated struct WindowSnapshot:") + "\n"
     swift += parakeet_metadata() + meeting_metadata() + communication_metadata()
@@ -147,7 +147,7 @@ final class TargetServices { var meetingAutomaticTarget: MeetingAutoDetector.Res
             for _ in 0..<200 where controller.isLoading { try await Task.sleep(nanoseconds: 1_000_000) }
             check(!controller.isLoading, "bounded load completion")
         }
-        let suite = "FluidVoiceMeetingPickerTests." + UUID().uuidString
+        let suite = SyntheticPreferences.suiteName("picker")
         let isolatedDefaults = UserDefaults(suiteName: suite)!
         defer { isolatedDefaults.removePersistentDomain(forName: suite) }
         let preferences = ChoicePreferences(isolatedDefaults)
@@ -355,8 +355,10 @@ final class DebugLogger { static let shared = DebugLogger(); func warning(_ mess
                         str(ROOT / 'Vendor/PichiCallObservation/Sources/PichiCallObservation/CommunicationObservation.swift'),
                         '-o', str(observation)], check=True, env=env, timeout=60)
         subprocess.run(['xcrun', 'swiftc', '-parse-as-library', '-I', str(directory), str(observation), str(profile),
-                        str(ROOT / 'Sources/Fluid/Account/PrivateProfileStorage.swift'), str(file), '-o', str(binary)], check=True, env=env, timeout=90)
-        subprocess.run([str(binary)], check=True, env=env, timeout=15)
+                        str(ROOT / 'Sources/Fluid/Account/PrivateProfileStorage.swift'),
+                        str(ROOT / 'Tests/Support/SyntheticPreferences.swift'), str(file), '-o', str(binary)], check=True, env=env, timeout=90)
+        subprocess.run(['python3', '-S', str(ROOT / 'Tests/Support/synthetic_preferences.py'),
+                        '--namespace', 'SyntheticAudioScopePolicy.', '--timeout', '15', '--', str(binary)], check=True, env=env, timeout=60)
 
 
 if __name__ == '__main__':

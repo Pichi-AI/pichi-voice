@@ -1,0 +1,183 @@
+import AVKit
+import SwiftUI
+
+extension MeetingWindowMovie.Status {
+    var message: String {
+        switch self {
+        case .starting: AppLocalization.text("Starting window video…")
+        case .recording: AppLocalization.text("Recording window video")
+        case .completed: AppLocalization.text("Window video saved")
+        case .windowChanged: AppLocalization.text("Video stopped because the window changed or closed.")
+        case .permission: AppLocalization.text("Video needs Screen Recording access in System Settings.")
+        case .storage: AppLocalization.text("Video stopped to leave space for audio.")
+        case .profile: AppLocalization.text("Video stopped because the profile changed.")
+        case .codec: AppLocalization.text("The video encoder stopped. Earlier frames may be available.")
+        case .interrupted: AppLocalization.text("Video was interrupted. Showing the recovered part.")
+        case .paused: AppLocalization.text("Window video ended when recording was paused.")
+        case .unavailable: AppLocalization.text("Window video is unavailable.")
+        }
+    }
+}
+
+struct MeetingWindowVideoPicker: View {
+    @Binding var selected: MeetingVideoWindow?
+    let application: MeetingApplicationIdentity?
+    @Environment(\.theme) private var theme
+    @State private var open = false
+    @State private var choices: [MeetingVideoWindow] = []
+    @State private var loading = true
+    @State private var failure: MeetingWindowMovie.Status?
+
+    var body: some View {
+        HStack {
+            Toggle("Record window video", isOn: Binding(
+                get: { selected != nil || open },
+                set: { enabled in
+                    if enabled { open = true } else { selected = nil }
+                }))
+                .toggleStyle(.checkbox)
+                .accessibilityIdentifier("meeting.video.optIn")
+            if let selected {
+                Button { open = true } label: {
+                    Text(verbatim: selected.application + " · " + selected.title)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                .help(selected.title)
+                .buttonStyle(.link)
+            }
+        }
+        .popover(isPresented: $open) {
+            VStack(alignment: .leading, spacing: theme.metrics.spacing.md) {
+                Text("Choose one window").font(theme.typography.bodyStrong)
+                Text("Video ends if this window closes or its title changes. Audio continues.")
+                    .font(theme.typography.caption).foregroundStyle(theme.palette.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let failure {
+                    FluidWarningLabel(failure.message)
+                } else if !loading {
+                    if choices.isEmpty {
+                        Text("No visible windows with a title.")
+                    } else {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: theme.metrics.spacing.sm) {
+                                ForEach(choices, id: \.id) { window in
+                                    Button {
+                                        selected = window
+                                        open = false
+                                    } label: {
+                                        Text(verbatim: window.application + " · " + window.title + " (#\(window.id))")
+                                            .multilineTextAlignment(.leading)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.borderless)
+                                }
+                            }
+                        }
+                        .frame(maxHeight: 220)
+                    }
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+                Button("Cancel") { open = false }.keyboardShortcut(.cancelAction)
+            }
+            .padding()
+            .frame(width: 350)
+            .task(id: application) {
+                choices = []
+                loading = true
+                failure = nil
+                do {
+                    let result = try await MeetingWindowScreenSource.choices(for: application, profile: PrivateProfileStorage.current)
+                    if !Task.isCancelled {
+                        choices = result
+                        loading = false
+                    }
+                } catch {
+                    if !Task.isCancelled { failure = error as? MeetingWindowMovie.Status ?? .unavailable }
+                }
+            }
+            .onDisappear { choices = [] }
+        }
+        .onChange(of: application) { _, _ in selected = nil; open = false }
+        .onReceive(NotificationCenter.default.publisher(for: PrivateProfileService.willConceal)) { _ in
+            open = false
+            choices = []
+            selected = nil
+        }
+    }
+}
+
+@MainActor
+final class MeetingWindowVideoIndicator: ObservableObject {
+    static let shared = MeetingWindowVideoIndicator()
+    @Published private(set) var session: UUID?
+    @Published private(set) var status: MeetingWindowMovie.Status = .unavailable
+    @Published private(set) var nearLimit = false
+    private weak var input: MeetingWindowVideoInput?
+
+    func show(session: UUID, status: MeetingWindowMovie.Status, nearLimit: Bool, input: MeetingWindowVideoInput?) {
+        self.session = session
+        self.status = status
+        self.nearLimit = nearLimit
+        self.input = input
+    }
+
+    var active: Bool { status == .recording || status == .starting }
+
+    func stop(session: UUID) {
+        guard self.session == session, active else { return }
+        input?.stop(.completed)
+    }
+}
+
+struct MeetingWindowVideoStatusView: View {
+    let session: UUID
+    var compact = false
+    @ObservedObject private var video = MeetingWindowVideoIndicator.shared
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        if video.session == session {
+            if compact {
+                if video.active {
+                    Button { video.stop(session: session) } label: {
+                        Image(systemName: "video.fill").foregroundStyle(theme.look.destructive)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Stop window video")
+                    .help("Stop window video")
+                }
+            } else {
+                HStack {
+                    Label(video.status.message, systemImage: video.active ? "video.fill" : "video.slash")
+                    if video.active {
+                        if video.nearLimit { Text("Video storage is nearly full.") }
+                        Spacer()
+                        Button("Stop window video") { video.stop(session: session) }
+                            .fluidAction()
+                            .accessibilityIdentifier("meeting.video.stop")
+                    }
+                }
+                .font(theme.typography.caption)
+            }
+        }
+    }
+}
+
+/// Only a display surface. The existing transcript transport owns playback, scrubbing,
+/// voice selection, audio interruptions and the private-profile reading lease.
+struct MeetingWindowVideoSurface: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .none
+        view.videoGravity = .resizeAspect
+        view.allowsPictureInPicturePlayback = false
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) { view.player = player }
+    static func dismantleNSView(_ view: AVPlayerView, coordinator: ()) { view.player = nil }
+}

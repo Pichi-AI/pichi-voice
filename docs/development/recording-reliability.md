@@ -5,6 +5,31 @@ indexing and publication are optional consumers. Their failure must not end the
 physical recording, delete PCM, or make the next valid buffer inadmissible.
 This product requirement was explicitly confirmed on November 11, 2026.
 
+## Optional window video on macOS
+
+The recording setup and the source prompt offer a one-time, initially off choice
+for a file-backed call. A title is shown to the person choosing a window. No title,
+process identifier or reusable video consent belongs in the video files. Memory-only
+and encrypted recordings never create these files.
+
+Audio may follow a call across windows and processes. For that reason video uses its
+own screen-only ScreenCaptureKit output with a fixed single-window filter, no child
+windows and no recovery to any other source. The worker checks the window, its title,
+the profile and screen access even while the picture is still. A change ends video.
+Stop closes video input before joining audio. The last accepted image can be repeated
+once a second. The stream has a queue depth of three, the encoder receives only the
+newest queued image and the rate is limited to five frames per second.
+
+The optional `tracks/window.mov` is a fragmented HEVC movie without sound.
+`tracks/window.json` version 1 maps the first frame to `startSeconds` on the
+meeting's monotonic clock. `endSeconds` is the exclusive end. The first-frame
+marker has status `recording` and no end. If the app exits unexpectedly the local
+player uses only readable fragments of a settled meeting, marks them interrupted
+and does not repair a live writer. Only a successful finish records `completed`.
+The existing player inserts the available video ranges into the audio composition,
+skipping the same gaps as the soundtrack. Invalid or absent video leaves audio
+playable. This operation does not add a video track to the audio file or its export.
+
 ## Ownership and failure boundaries
 
 ```mermaid

@@ -324,6 +324,35 @@ nonisolated struct MeetingCapturePersistencePolicy: Equatable {
     var requiresPIIRedaction = false
 }
 
+#if os(macOS)
+/// One explicit selection in the recording UI. Window titles and consent never travel
+/// with a saved configuration, a retry, an API request or a recording manifest.
+nonisolated struct MeetingVideoWindow: Equatable, Sendable {
+    let id: UInt32
+    let processID: Int32
+    let bundleID: String
+    let application: String
+    let title: String
+    let generation: UUID
+
+    func belongs(to source: MeetingApplicationIdentity?) -> Bool {
+        guard let source else { return true }
+        return source.bundleIdentifier == bundleID && (source.capturesAllInstances == true || source.processID == processID)
+    }
+}
+
+extension MeetingVideoWindow: Codable {
+    nonisolated init(from decoder: Decoder) throws {
+        throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Local selection required"))
+    }
+
+    nonisolated func encode(to encoder: Encoder) throws {
+        var value = encoder.singleValueContainer()
+        try value.encodeNil()
+    }
+}
+#endif
+
 nonisolated struct MeetingCaptureConfiguration: Codable, Equatable {
     static let defaultChunkDuration: TimeInterval = 60
 
@@ -358,6 +387,9 @@ nonisolated struct MeetingCaptureConfiguration: Codable, Equatable {
     /// False for a start from such an app: the person is on the way back to it, so Pichi asks
     /// for nothing. Nil asks for location access when a recording needs it, as the Record button does.
     var mayAskForLocationAccess: Bool? = nil
+    #if os(macOS)
+    var windowVideo: MeetingVideoWindow?
+    #endif
 
     init(
         mode: MeetingCaptureMode,
