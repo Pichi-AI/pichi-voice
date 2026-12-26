@@ -137,7 +137,7 @@ final class PichiAgentAccessTests: XCTestCase {
         let fixture = try AgentPluginFixture(self, agents: [.claudeCode, .codex])
         let agents = AgentPluginListModel(installer: { fixture.installer }, probe: { _ in .answers })
         let names = PichiAgentRecordKind.allCases.map { AppLocalization.text(AgentAccessSettings.text(for: $0).title) }
-            + [AgentPluginHost.claudeCode, .codex].map(AgentPluginList.title)
+            + AgentPluginAgent.allCases.map(AgentPluginList.title)
         self.settings.setOpenToAgents(.meeting, true)
         for (theme, look) in [(AppTheme.light, "light"), (.dark, "dark")] {
             let page = self.host(AgentAccessSettings(settings: self.settings, agents: agents, isPrivateProfile: false)

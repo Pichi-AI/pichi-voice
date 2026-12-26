@@ -6393,6 +6393,57 @@
         }
       }
     },
+    "Chats in the Claude app and Claude Code": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chats in the Claude app and Claude Code"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Чаты в приложении Claude и Claude Code"
+          }
+        }
+      }
+    },
+    "Connected in chats. Claude Code is not connected yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected in chats. Claude Code is not connected yet."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключён в чатах. Claude Code пока не подключён."
+          }
+        }
+      }
+    },
+    "Connected in Claude Code. Chats in the Claude app are not connected yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected in Claude Code. Chats in the Claude app are not connected yet."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подключён в Claude Code. Чаты в приложении Claude пока не подключены."
+          }
+        }
+      }
+    },
     "Codex in the terminal and in the ChatGPT app": {
       "extractionState": "manual",
       "localizations": {
@@ -35985,6 +36036,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Открыть Codex"
+          }
+        }
+      }
+    },
+    "Open history": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open history"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть историю"
           }
         }
       }

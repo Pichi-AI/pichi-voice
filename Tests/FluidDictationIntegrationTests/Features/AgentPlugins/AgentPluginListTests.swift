@@ -80,7 +80,7 @@ final class AgentPluginListTests: XCTestCase {
         try fixture.refuse("codex", "plugin add")
         model.connect(.codex)
         await model.settle()
-        let shown = AgentPluginList.line(for: .codex, status: model.statuses[.codex], change: nil, note: model.notes[.codex], answer: model.answer)
+        let shown = AgentPluginList.line(for: model.row(.codex), answer: model.answer)
         XCTAssertTrue(shown.text.contains("codex: the change is not allowed here"), shown.text)
         XCTAssertEqual(shown.tone, .attention)
         try fixture.refuse("codex", nil)
@@ -100,9 +100,7 @@ final class AgentPluginListTests: XCTestCase {
         await model.applicationBecameActive()
         XCTAssertEqual(model.notes[.claudeApp], .finishInClaude, "Nothing was installed yet")
 
-        let folder = "home/Library/Application Support/Claude/Claude Extensions/ours"
-        let manifest = try XCTUnwrap(fixture.installer.package().extensionFiles["manifest.json"])
-        try fixture.write(String(decoding: manifest, as: UTF8.self), to: folder + "/manifest.json")
+        try self.installExtension(in: fixture)
         await model.applicationBecameActive()
         XCTAssertEqual(model.statuses[.claudeApp], .connected)
         XCTAssertEqual(model.notes[.claudeApp], .startNewChat)
@@ -110,7 +108,7 @@ final class AgentPluginListTests: XCTestCase {
         model.disconnect(.claudeApp)
         await model.settle()
         XCTAssertEqual(model.notes[.claudeApp], .removeInClaude)
-        try fixture.delete(folder)
+        try fixture.delete(Self.extensionFolder)
         await model.applicationBecameActive()
         XCTAssertEqual(model.statuses[.claudeApp], .notConnected)
         XCTAssertNil(model.notes[.claudeApp])
@@ -129,15 +127,146 @@ final class AgentPluginListTests: XCTestCase {
         XCTAssertNil(model.answer)
     }
 
+    // MARK: - One Claude
+
+    /// Claude Code and the chats of the Claude app are one row with one switch, and a press on it reaches both.
+    func testOneSwitchConnectsAndDisconnectsAllOfClaude() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let fixture = try AgentPluginFixture(self, agents: [.claudeCode, .claudeApp])
+        let model = self.model(fixture)
+        let view = try self.host(model)
+        try await self.wait("the agent has answered") { model.statuses.count == AgentPluginHost.allCases.count }
+        func texts() -> Set<String> { AccessibilityTree.texts(under: view) }
+        func shows(_ text: String) async throws {
+            try await self.wait("\(text) in \(texts())") { view.layoutSubtreeIfNeeded(); return texts().contains(AppLocalization.text(text)) }
+        }
+        func press() throws { AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.switches(under: view).first)) }
+        try await shows("Chats in the Claude app and Claude Code")
+        XCTAssertEqual(AccessibilityTree.switches(under: view).count, 1)
+
+        try press()
+        XCTAssertEqual(model.changes, [.claudeCode: .connecting, .claudeApp: .connecting])
+        await model.settle()
+        XCTAssertEqual(model.statuses[.claudeCode], .connected)
+        XCTAssertEqual(fixture.opened.count, 1, "The extension is handed to the Claude app")
+        try await shows("Confirm the installation in the Claude window.")
+
+        try self.installExtension(in: fixture)
+        await model.applicationBecameActive()
+        try await shows("Connected and working. Start a new chat with the agent to use it.")
+        XCTAssertEqual(model.row(.claude).offers, [])
+
+        try press()
+        XCTAssertEqual(model.changes, [.claudeCode: .disconnecting, .claudeApp: .disconnecting])
+        await model.settle()
+        XCTAssertEqual(model.statuses[.claudeCode], .notConnected)
+        XCTAssertTrue(model.row(.claude).isOn, "The Claude app still has the extension, so the switch does not say off")
+        XCTAssertEqual(model.notes[.claudeApp], .removeInClaude)
+        XCTAssertEqual(model.row(.claude).offers, [.connectRest([.claudeCode])], "The way back for a person who changes their mind")
+        model.connect(.claudeCode)
+        XCTAssertNil(model.notes[.claudeApp], "Nothing has to be removed any more")
+        await model.settle()
+        try await shows("Connected and working. Start a new chat with the agent to use it.")
+
+        try press()
+        await model.settle()
+        try fixture.delete(Self.extensionFolder)
+        await model.applicationBecameActive()
+        try await shows("Chats in the Claude app and Claude Code")
+        XCTAssertFalse(model.row(.claude).isOn)
+    }
+
+    /// Connected in the Claude app by an earlier version of the list: the row says what is missing, and its button adds only that.
+    func testAButtonConnectsTheMissingPartOfClaude() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let fixture = try AgentPluginFixture(self, agents: [.claudeCode, .claudeApp])
+        try self.installExtension(in: fixture)
+        let model = self.model(fixture)
+        let view = try self.host(model)
+        try await self.wait("the row with its button") {
+            view.layoutSubtreeIfNeeded()
+            return AccessibilityTree.texts(under: view).contains(AppLocalization.text("Connected in chats. Claude Code is not connected yet."))
+                && AccessibilityTree.element(labeled: AppLocalization.text("Connect"), under: view) != nil
+        }
+        XCTAssertEqual(AccessibilityTree.switches(under: view).map(AccessibilityTree.isOn), [true])
+        XCTAssertEqual(model.row(.claude).offers, [.connectRest([.claudeCode])])
+
+        AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.element(labeled: AppLocalization.text("Connect"), under: view)))
+        await model.settle()
+        XCTAssertEqual(model.statuses[.claudeCode], .connected)
+        XCTAssertEqual(fixture.opened.count, 0, "The Claude app is not asked again")
+        XCTAssertEqual(model.row(.claude).offers, [])
+    }
+
+    func testARowOffersOneThingAndExplainsIt() {
+        func row(_ code: AgentPluginStatus?, _ app: AgentPluginStatus?, note: AgentPluginListModel.Note? = nil) -> AgentPluginRow {
+            AgentPluginRow(agent: .claude, parts: [.init(host: .claudeCode, status: code), .init(host: .claudeApp, status: app, note: note)])
+        }
+        func text(_ row: AgentPluginRow) -> String { AgentPluginList.line(for: row, answer: .answers).text }
+        XCTAssertEqual(row(nil, .connected).offers, [])
+        XCTAssertFalse(row(nil, .connected).hasSwitch)
+        XCTAssertEqual(text(row(nil, .connected)), AppLocalization.text("Checking…"))
+        XCTAssertEqual(row(.notConnected, .notConnected).offers, [])
+        XCTAssertEqual(row(.connected, .notConnected).offers, [.connectRest([.claudeApp])])
+        XCTAssertEqual(text(row(.connected, .notConnected)),
+                       AppLocalization.text("Connected in Claude Code. Chats in the Claude app are not connected yet."))
+        XCTAssertEqual(row(.unreadable("unread"), .needsUpdate).offers, [.update([.claudeApp])])
+        XCTAssertEqual(text(row(.unreadable("unread"), .needsUpdate)), text(row(.needsUpdate, .connected)))
+        XCTAssertEqual(row(.unreadable("unread"), .notConnected).offers, [.checkAgain([.claudeCode]), .connectRest([.claudeApp])])
+        XCTAssertEqual(row(.unreadable("unread"), .connected).offers, [.checkAgain([.claudeCode])])
+        XCTAssertEqual(text(row(.unreadable("unread"), .connected)), "unread")
+        XCTAssertFalse(row(.unreadable("unread"), .notConnected).hasSwitch, "Nobody knows that it is off")
+        XCTAssertTrue(row(.unreadable("unread"), .connected).hasSwitch)
+        XCTAssertFalse(row(.unreadable("unread"), .foreign("/theirs")).hasSwitch)
+        XCTAssertTrue(text(row(.connected, .foreign("/theirs"))).contains("/theirs"))
+        XCTAssertEqual(row(.connected, .foreign("/theirs")).offers, [])
+        XCTAssertEqual(text(AgentPluginRow(agent: .claude, parts: [
+            .init(host: .claudeCode, status: .connected, note: .keptEditedSkill("/skill")), .init(host: .claudeApp, status: .notConnected),
+        ])), text(row(.connected, .notConnected)), "The line explains the button beside it")
+    }
+
+    /// The window of Claude was closed without an answer, and then the person turned the agent off.
+    func testANewPressTakesBackWhatTheRowSaidAboutTheLastOne() async throws {
+        let fixture = try AgentPluginFixture(self, agents: [.claudeCode, .claudeApp])
+        let model = self.model(fixture)
+        await model.refresh()
+        model.turn(.claude, on: true)
+        await model.settle()
+        XCTAssertEqual(model.notes[.claudeApp], .finishInClaude)
+        model.turn(.claude, on: false)
+        await model.settle()
+        XCTAssertEqual(model.notes, [:])
+        XCTAssertEqual(AgentPluginList.line(for: model.row(.claude), answer: model.answer).text,
+                       AppLocalization.text("Chats in the Claude app and Claude Code"))
+    }
+
+    /// The Claude app would ask the person something while this app is already closing.
+    func testAQuitDoesNotBringUpTheClaudeApp() async throws {
+        let fixture = try AgentPluginFixture(self, agents: [.claudeCode, .claudeApp])
+        let model = self.model(fixture)
+        await model.refresh()
+        model.turn(.claude, on: true)
+        await model.finishBeforeQuit()
+        XCTAssertTrue(fixture.exists("home/claude/plugin"), "The part that needs no answer is finished")
+        XCTAssertEqual(fixture.opened.count, 0)
+    }
+
+    private static let extensionFolder = "home/Library/Application Support/Claude/Claude Extensions/ours"
+
+    private func installExtension(in fixture: AgentPluginFixture) throws {
+        let manifest = try XCTUnwrap(fixture.installer.package().extensionFiles["manifest.json"])
+        try fixture.write(String(decoding: manifest, as: UTF8.self), to: Self.extensionFolder + "/manifest.json")
+    }
+
     // MARK: - Words
 
     func testEveryStateSaysOneThing() {
         func line(_ status: AgentPluginStatus?, change: AgentPluginListModel.Change? = nil, note: AgentPluginListModel.Note? = nil,
                   answer: AgentPluginProbe.Outcome? = .answers) -> (text: String, tone: AgentPluginList.Tone) {
-            AgentPluginList.line(for: .claudeCode, status: status, change: change, note: note, answer: answer)
+            AgentPluginList.line(for: AgentPluginRow(agent: .claude, parts: [.init(host: .claudeCode, status: status, change: change, note: note)]), answer: answer)
         }
         let lines = [
-            line(nil), line(.absent), line(.notConnected), line(.connected), line(.connected, answer: nil), line(.connected, note: .startNewChat),
+            line(nil), line(.notConnected), line(.connected), line(.connected, answer: nil), line(.connected, note: .startNewChat),
             line(.connected, answer: .silent("reason")), line(.connected, note: .keptEditedSkill("/skill")), line(.needsUpdate),
             line(.foreign("/theirs")), line(.unreadable("unread")), line(.notConnected, note: .failed("refused")),
             line(.notConnected, note: .finishInClaude), line(.connected, note: .removeInClaude),
@@ -146,10 +275,10 @@ final class AgentPluginListTests: XCTestCase {
         XCTAssertEqual(Set(lines.map(\.text)).count, lines.count)
         XCTAssertFalse(lines.contains { $0.text.isEmpty })
         // Green only when the plugin is there and really answers.
-        XCTAssertEqual(lines.indices.filter { lines[$0].tone == .good }, [3, 5])
-        XCTAssertEqual(lines.indices.filter { lines[$0].tone == .attention }, [6, 8, 9, 10, 11])
-        XCTAssertTrue(lines[6].text.contains("reason"))
-        XCTAssertTrue(lines[9].text.contains("/theirs"))
+        XCTAssertEqual(lines.indices.filter { lines[$0].tone == .good }, [2, 4])
+        XCTAssertEqual(lines.indices.filter { lines[$0].tone == .attention }, [5, 7, 8, 9, 10])
+        XCTAssertTrue(lines[5].text.contains("reason"))
+        XCTAssertTrue(lines[8].text.contains("/theirs"))
     }
 
     // MARK: - The page
@@ -159,29 +288,34 @@ final class AgentPluginListTests: XCTestCase {
         PichiHostedAccessibility.turnOn(for: self)
         let fixture = try AgentPluginFixture(self, agents: [.codex])
         let model = self.model(fixture)
-        let view = NSHostingView(rootView: AgentPluginList(model: model).appTheme(.dark).frame(width: 640, height: 320))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 320), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        window.orderBack(nil)
-        defer { window.close() }
+        let view = try self.host(model)
         try await self.wait("the agent has answered") { model.statuses.count == AgentPluginHost.allCases.count }
         view.layoutSubtreeIfNeeded()
 
         func texts() -> Set<String> { AccessibilityTree.texts(under: view) }
         func shows(_ text: String) async throws { try await self.wait("\(text) in \(texts())") { texts().contains { $0.contains(text) } } }
-        try await shows(AgentPluginList.absence([.claudeCode, .claudeApp], nothingElse: false))
-        XCTAssertNil(AccessibilityTree.element("agentPlugin.claudeCode", under: view), "An agent that is not here takes no row")
+        try await shows(AgentPluginList.absence([.claude], nothingElse: false))
+        XCTAssertNil(AccessibilityTree.element("agentPlugin.claude", under: view), "An agent that is not here takes no row")
 
         AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.switches(under: view).first))
         try await self.wait("connected") { model.statuses[.codex] == .connected && model.changes.isEmpty }
-        try await shows(AgentPluginList.line(for: .codex, status: .connected, change: nil, note: .startNewChat, answer: .answers).text)
+        try await shows(AppLocalization.text("Connected and working. Start a new chat with the agent to use it."))
         XCTAssertTrue(fixture.exists("home/codex/market"))
 
         view.layoutSubtreeIfNeeded()
         AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.switches(under: view).first))
         try await self.wait("disconnected") { model.statuses[.codex] == .notConnected && model.changes.isEmpty }
         XCTAssertFalse(fixture.exists("home/codex/market"))
+    }
+
+    private func host(_ model: AgentPluginListModel) throws -> NSView {
+        let view = NSHostingView(rootView: AgentPluginList(model: model).appTheme(.dark).frame(width: 640, height: 320))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 320), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        window.orderBack(nil)
+        self.addTeardownBlock { @MainActor in window.close() }
+        return view
     }
 
     private func control(in view: NSView) -> NSSwitch? {
