@@ -81,9 +81,30 @@ takes only files. Recordings made before 0.9.3 keep their CAF or M4A file per mi
 
 A Mac or iPhone version before 0.9.3 cannot play a recording made with this file, but any MP4 player can.
 
-## Sharing, and video later
+## Video playback and recovery
 
-The file is meant to be the thing that is shared. Text, speakers and times can be added as further marks or as a
-timed text track, and video as another track, without a new container: readers take tracks by their number and
-pass over marks they do not know. A part that must not leave the Mac belongs in none of them. Nothing of this
-exists yet.
+The audio container remains independent. The Mac saves a confirmed window to
+`tracks/window.mov` with a `tracks/window.json` clock marker. The transcript player
+combines them at playback time. An audio export does not include the window.
+See [capture scope and recovery](recording-reliability.md#optional-window-video-on-macos).
+
+### Keyframe comparison, 26 December 2026
+
+A separate 720p test kept the writer from `805826cc8`, five frames per second,
+a target of 170 kbit/s and a two-second movie fragment interval. Six synthetic
+grayscale slides with a title, twelve rows and bars changed every ten seconds.
+The encoder received 300 NV12 frames with 60 seconds of timestamps, faster than
+real time. This input differs from the earlier sizing tests.
+
+| Maximum keyframe interval | Keyframes | Final bytes |
+| --- | ---: | ---: |
+| 1 second | 60 | 3,934,434 |
+| 2 seconds | 30 | 2,013,106 |
+| 3 seconds | 20 | 1,386,521 |
+
+The recorder uses three seconds to reduce repeated encoding of text. Seeking can
+require decoding up to three seconds from an earlier keyframe. Copies made before
+finalization after frames 25, 49, 100, 165, 229 and 295 decoded to 15, 45, 95,
+155, 225 and 285 frames with both the one-second and three-second keyframe settings.
+Both completed movies decoded to 300 frames. These samples measure one encoder
+and workload. They do not establish an upper bound on data loss after a crash.

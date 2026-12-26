@@ -25,9 +25,11 @@ final class MeetingWindowVideoTests: XCTestCase {
         private let lock = NSLock()
         private var starts = 0
         private var stops = 0
+        private var checks = 0
         private var rejection: Status?
         var started: Bool { lock.withLock { starts == 1 } }
         var joined: Bool { lock.withLock { stops == 1 } }
+        var verified: Int { lock.withLock { checks } }
         func refuse(_ status: Status) { lock.withLock { rejection = status } }
         func start(_ input: MeetingWindowVideoInput, quality: MeetingVideoQuality) async throws -> MeetingVideoEncoding {
             lock.withLock { starts += 1 }
@@ -35,7 +37,10 @@ final class MeetingWindowVideoTests: XCTestCase {
             return MeetingVideoEncoding(size: CGSize(width: 1280, height: 720), quality: quality)
         }
         func verify() throws {
-            if let refusal = lock.withLock({ rejection }) { throw refusal }
+            try lock.withLock {
+                if let rejection { throw rejection }
+                checks += 1
+            }
         }
         func stop() async { lock.withLock { stops += 1 } }
     }
@@ -157,6 +162,7 @@ final class MeetingWindowVideoTests: XCTestCase {
 
     func testWindowLossPreservesProgressAndOnlyTheOriginalAudio() async throws {
         let source = Source(), input = MeetingWindowVideoInput()
+        let stillTime = origin + CMTime(value: 2, timescale: 1)
         let audio = folder.appendingPathComponent("tracks/recording.mp4")
         let bytes = Data("synthetic".utf8)
         try bytes.write(to: audio)
@@ -169,13 +175,18 @@ final class MeetingWindowVideoTests: XCTestCase {
             quality: { .p720 },
             admitted: { true },
             storage: { false },
+            now: { stillTime },
             progress: { state, _ in result = state }
         )
         try await wait { source.started }
         input.offer(try image(), at: origin + CMTime(value: 1, timescale: 1))
         try await wait { result == .recording }
+        // Exercise a real still-frame repeat before attempting to substitute a light picture.
+        let checks = source.verified
+        input.offer(nil, at: stillTime)
+        try await wait { source.verified > checks }
         source.refuse(.windowChanged)
-        input.offer(try image(240), at: origin + CMTime(value: 2, timescale: 1))
+        input.offer(try image(240), at: origin + CMTime(value: 3, timescale: 1))
         try await wait { result == .windowChanged }
         let final = await capture.finish()
         XCTAssertTrue(source.joined)
@@ -187,11 +198,37 @@ final class MeetingWindowVideoTests: XCTestCase {
         let asset = AVURLAsset(url: MeetingWindowMovie.url(in: folder))
         let video = try await asset.loadTracks(withMediaType: .video)
         let reader = try AVAssetReader(asset: asset)
-        let output = AVAssetReaderTrackOutput(track: try XCTUnwrap(video.first), outputSettings: nil)
+        let format = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        let output = AVAssetReaderTrackOutput(track: try XCTUnwrap(video.first), outputSettings: format)
         reader.add(output)
         XCTAssertTrue(reader.startReading())
-        XCTAssertNotNil(output.copyNextSampleBuffer())
-        XCTAssertNil(output.copyNextSampleBuffer(), "The replacement picture must never enter the encoder")
+        // A raw MOV reader also emits zero-sample edit markers. Check the actual
+        // decoded pixels of every picture, including a repeat from the heartbeat.
+        var times: [Double] = []
+        while let sample = output.copyNextSampleBuffer() {
+            guard let image = sample.imageBuffer else {
+                XCTAssertEqual(sample.numSamples, 0)
+                continue
+            }
+            times.append(sample.presentationTimeStamp.seconds)
+            CVPixelBufferLockBaseAddress(image, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+            let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(image)).assumingMemoryBound(to: UInt8.self)
+            let stride = CVPixelBufferGetBytesPerRow(image)
+            for row in 0..<CVPixelBufferGetHeight(image) {
+                let pixels = base.advanced(by: row * stride)
+                for x in 0..<CVPixelBufferGetWidth(image) {
+                    let offset = x * 4
+                    guard (32...48).contains(pixels[offset]), (32...48).contains(pixels[offset + 1]),
+                          (32...48).contains(pixels[offset + 2]) else {
+                        return XCTFail("Unexpected picture at \(sample.presentationTimeStamp.seconds), pixel \(x), \(row)")
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(reader.status, .completed)
+        XCTAssertEqual(times.first, 0)
+        XCTAssertTrue(times.contains { abs($0 - 1) < 0.01 })
     }
 
     func testLossOfSpacePermissionProfileOrEncoderClosesOnlyTheVideoAndPreservesThePrefix() async throws {
