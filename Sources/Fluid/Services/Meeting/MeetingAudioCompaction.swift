@@ -23,6 +23,14 @@ final nonisolated class MeetingAudioReading: @unchecked Sendable {
         }
     }
 
+    /// Readers take the same lock before resolving paths. Keep the final check and the two video unlinks together.
+    static func whileIdle(_ sessionID: MeetingSessionID, _ operation: () throws -> Void) throws {
+        try self.lock.withLock {
+            guard self.counts[sessionID] == nil else { throw CocoaError(.fileWriteNoPermission) }
+            try operation()
+        }
+    }
+
     static func isActive(_ sessionID: MeetingSessionID) -> Bool {
         self.lock.withLock { self.counts[sessionID] != nil }
     }

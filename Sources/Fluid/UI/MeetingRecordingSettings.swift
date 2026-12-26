@@ -398,11 +398,15 @@ struct MeetingRecordingSettings: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            MeetingSettingsGroup(title: "Window video") {
+                MeetingVideoStorageSettings()
+            }
+
             MeetingSettingsGroup(title: "Your preferences") {
                 VStack(spacing: 0) {
                     MeetingAdaptiveSetupRow(
-                        title: "Keep recordings",
-                        detail: "Includes past meetings. Transcripts are always kept."
+                        title: "Keep audio",
+                        detail: "Includes past meetings. Video and transcripts are kept separately."
                     ) {
                         Menu {
                             Picker("Keep audio", selection: self.$retentionPolicy) {
@@ -519,7 +523,7 @@ struct MeetingRecordingSettings: View {
     }
 }
 
-private struct MeetingAdaptiveSetupRow<Content: View>: View {
+struct MeetingAdaptiveSetupRow<Content: View>: View {
     let title: String
     var detail: String?
     let trailingSwitch: Bool

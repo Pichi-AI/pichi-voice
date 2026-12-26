@@ -29,7 +29,7 @@ nonisolated protocol MeetingSessionStoring: Sendable {
     func delete(id: MeetingSessionID) async throws
     func delete(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws
     func delete(id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership, validating: @Sendable (MeetingSession) throws -> Void) async throws
-    /// Removes the `tracks/` directory and any processing checkpoint, leaving the manifest and
+    /// Removes the audio and any processing checkpoint, leaving optional window video, the manifest and
     /// transcript untouched. Idempotent — missing paths are not an error.
     func deleteAudioFiles(for id: MeetingSessionID) async throws
     func deleteAudioFiles(for id: MeetingSessionID, expectedOwnership: MeetingProfileOwnership) async throws
@@ -682,8 +682,19 @@ actor MeetingSessionStore: MeetingSessionStoring {
     func deleteAudioFiles(for id: MeetingSessionID) throws {
         let directory = self.sessionDirectoryURL(for: id)
         let tracksURL = directory.appendingPathComponent("tracks", isDirectory: true)
-        if self.fileSystem.manager.fileExists(atPath: tracksURL.path) {
-            try self.fileSystem.manager.removeItem(at: tracksURL)
+        let manager = self.fileSystem.manager
+        if manager.fileExists(atPath: tracksURL.path) {
+            // Audio retention runs automatically. An independently retained window recording needs
+            // its own explicit confirmation, including when a crash left just one of the two files.
+            guard try manager.attributesOfItem(atPath: tracksURL.path)[.type] as? FileAttributeType == .typeDirectory
+            else { throw CocoaError(.fileWriteNoPermission) }
+            let entries = try manager.contentsOfDirectory(atPath: tracksURL.path)
+            let audio = entries.filter { $0 != "window.mov" && $0 != "window.json" }
+            if audio.count == entries.count {
+                try manager.removeItem(at: tracksURL)
+            } else {
+                for name in audio { try manager.removeItem(at: tracksURL.appendingPathComponent(name)) }
+            }
         }
         let checkpointURL = directory.appendingPathComponent("checkpoint.json", isDirectory: false)
         if self.fileSystem.manager.fileExists(atPath: checkpointURL.path) {
