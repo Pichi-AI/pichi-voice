@@ -257,6 +257,32 @@ final class PichiHistoryWordCorrectionTests: XCTestCase {
             "A known compound keeps its unchanged component and original audio span while the edited word propagates")
     }
 
+    func testReturnOnOneSavedWordReplaysOnlyThatFragmentAfterReload() async throws {
+        let text = "Orbidesk and Orbidesk"
+        let entry = TranscriptionHistoryEntry(rawText: text, processedText: text, appName: "Synthetic", windowTitle: "", wasAIProcessed: false, audio: self.audio)
+        self.store.restore(from: [entry])
+        let original = (text as NSString).range(of: "Orbidesk", options: .backwards)
+        XCTAssertTrue(self.store.applyWordCorrection(entryID: entry.id, expectedText: text, range: original, replacement: "Orbit", profile: self.profile, isOriginal: true))
+        await self.store.finishPendingWrites()
+        let reloaded = try await TranscriptionHistoryWriter(defaults: self.defaults, url: self.url).load()
+        let saved = try XCTUnwrap(reloaded.first)
+        let view = HistoryTextComparisonView(entry: saved, copy: { _ in true }, historyStore: self.store)
+        let selected = (saved.sourceTranscriptText as NSString).range(of: "Orbit", options: .backwards)
+        let edit = try XCTUnwrap(DictionaryInlineTextEdit(sourceText: saved.sourceTranscriptText, range: selected))
+        XCTAssertNil(DictionaryInlineCorrection.explicitCandidate(for: edit, replacement: edit.heardText))
+        var indices: [Int] = []
+        view.confirmSavedFragment(edit) { indices.append($0) }
+        XCTAssertEqual(indices, [1])
+        let index = try XCTUnwrap(indices.first)
+        XCTAssertEqual(saved.sourceFragments[index].originalRange, original)
+        XCTAssertEqual(self.store.entries, reloaded)
+        let untouched = try XCTUnwrap(DictionaryInlineTextEdit(sourceText: saved.sourceTranscriptText,
+            range: (saved.sourceTranscriptText as NSString).range(of: "and")))
+        view.confirmSavedFragment(untouched) { _ in XCTFail("An unchanged ordinary word has no saved correction") }
+        XCTAssertTrue(self.store.applyWordCorrection(entryID: entry.id, expectedText: saved.sourceTranscriptText, range: selected, replacement: "Orbit Desk", profile: self.profile, isOriginal: true))
+        view.confirmSavedFragment(edit) { _ in XCTFail("A superseded word cannot authorize audio") }
+    }
+
     func testRepeatedTermsKeepTheirApprovalAndAudioPlace() async throws {
         let repeated = TranscriptionHistoryEntry(rawText: "Ёжик 🦔 Pech и Pech, ещё Term. Pechwork PECH.",
             processedText: "Ёжик 🦔 Pech и Pech, ещё Term. Pechwork PECH.",

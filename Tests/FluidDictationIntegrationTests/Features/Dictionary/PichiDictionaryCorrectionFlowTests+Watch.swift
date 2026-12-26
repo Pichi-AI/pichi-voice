@@ -92,6 +92,33 @@ extension PichiDictionaryCorrectionFlowTests {
         XCTAssertTrue(self.entries.isEmpty)
     }
 
+    func testTheNextDictationSeesACorrectionEvenBeforeItsFirstNotification() async {
+        self.insert("Open Zarbina now")
+        self.field.value = "Open Zorbina now"
+        self.field.selection = .init(location: 12, length: 0)
+        self.tracker.finishForDictation()
+        await self.finish()
+        self.assertSaved("Zorbina")
+        XCTAssertEqual(self.field.writes, 0)
+        XCTAssertEqual(self.tracker.endReason, "next_dictation")
+    }
+
+    func testTheFinalReadCannotLearnFromASecureOrUnansweredField() async {
+        for secure in [false, true] {
+            self.insert("Open Zarbina now")
+            self.field.value = "Open Zorbina now"
+            self.field.selection = .init(location: 12, length: 0)
+            self.field.secure = secure
+            self.field.answers = secure
+            self.tracker.finishForDictation()
+            await self.finish()
+            XCTAssertTrue(self.entries.isEmpty)
+            XCTAssertEqual(self.shown, 0)
+            self.field.answers = true
+            self.field.secure = false
+        }
+    }
+
     func testTheNextDictationTakesOneMoreLookAtAnUnfinishedWord() async {
         self.insert("Open Orbidesk now")
         self.edit("Open Orb now", caret: 8)
@@ -122,6 +149,85 @@ extension PichiDictionaryCorrectionFlowTests {
             XCTAssertEqual(self.shown, count + (isSaved ? 1 : 0))
             XCTAssertEqual(self.entries.map(\.replacement), isSaved ? ["Orbit"] : [])
         }
+    }
+
+    func testSecondWordRevisedAfterSaveReplacesOneRowAndKeepsTheSpokenOrigin() async throws {
+        let before = "Orbidesk, Orbidesk."
+        let (scene, row) = try await self.open(before)
+        self.field.value = before
+        self.field.selection = .init(location: before.utf16.count, length: 0)
+        self.tracker.beginObservingInsertion(before, targetPID: nil, historyCorrection: row)
+        self.edit("Orbit Dsek, Orbidesk.", caret: 10)
+        await self.finish()
+        self.assertSaved("Orbit Dsek")
+        XCTAssertEqual(self.field.value, "Orbit Dsek, Orbit Dsek.")
+        self.field.secondsSinceLastInput = 0.1
+        self.edit("Orbit Desk, Orbit Dsek.", caret: 10)
+        self.field.secondsSinceLastInput = 1
+        await self.finish()
+        XCTAssertEqual(self.field.value, "Orbit Desk, Orbit Desk.")
+        XCTAssertEqual(scene.text, self.field.value)
+        XCTAssertEqual(scene.history.entries.first?.sourceFragments.first?.originalRange, (before as NSString).range(of: "Orbidesk"))
+        XCTAssertEqual(self.panel.presentedSessions.count, 1)
+        let current = try XCTUnwrap(self.panel.presentedSessions.first)
+        XCTAssertEqual(current.savedCorrection?.heardText, "Orbidesk")
+        XCTAssertEqual(current.savedCorrection?.correctedText, "Orbit Desk")
+        XCTAssertEqual(self.entries.map(\.replacement), ["Orbit Desk"])
+        XCTAssertEqual(self.entries.first?.triggers, ["Orbidesk"])
+        XCTAssertEqual(ASRService.applyCustomDictionary("Orbidesk"), "Orbit Desk")
+        await self.undoRow(current)
+        XCTAssertTrue(self.entries.isEmpty)
+        XCTAssertEqual(self.field.value, "Orbit Desk, Orbidesk.")
+        XCTAssertEqual(scene.text, "Orbit Desk, Orbit Desk.")
+        XCTAssertEqual(ASRService.applyCustomDictionary("Orbidesk"), "Orbidesk")
+        await scene.history.finishPendingWrites()
+    }
+
+    func testSendWhileFirstSpellingIsQueuedSavesOnlyTheRevisedPhrase() async {
+        self.insert("Orbidesk")
+        self.edit("Orbt Desk")
+        self.clock.advance(.seconds(3))
+        // The old preparation task cannot run until the main actor yields.
+        self.edit("Orbit Desk")
+        self.edit("")
+        await self.finish()
+        self.assertSaved("Orbit Desk")
+        XCTAssertEqual(self.entries.first?.triggers, ["Orbidesk"])
+        XCTAssertEqual(self.field.writes, 0)
+    }
+
+    func testRevisingTheLastQueuedCorrectionReusesItsSlotInOrder() async {
+        // Fill every slot before the first lookup can complete. The digits
+        // distinguish the entries without creating any permanent triggers.
+        let suffixes = (0..<31).map { String(format: "%02d", $0) }
+        for suffix in suffixes {
+            self.insert("Open Zarbina" + suffix + " now")
+            self.edit("Open Zorbina" + suffix + " now", caret: 14)
+            self.edit("")
+        }
+        self.insert("Orbidesk")
+        self.edit("Orbit Dsek")
+        self.clock.advance(.seconds(3))
+        self.edit("Orbit Desk")
+        self.edit("")
+        XCTAssertEqual(self.shown, 0)
+        await self.finish()
+        let expected = suffixes.map { "Zorbina" + $0 } + ["Orbit Desk"]
+        XCTAssertEqual(self.entries.map(\.replacement), expected)
+        XCTAssertEqual(self.panel.presentedSessions.compactMap { $0.savedCorrection?.correctedText }, expected)
+        XCTAssertEqual(self.entries.flatMap(\.triggers), ["Orbidesk"])
+    }
+
+    func testProfileTransitionDiscardsQueuedWordSavesBeforeTheyCanRun() async {
+        for word in ["Zorbina", "Zorbino"] {
+            self.insert("Zarbina")
+            self.edit(word)
+            self.edit("")
+        }
+        await self.tracker.prepareForPrivateProfileTransition()
+        await self.finish()
+        XCTAssertTrue(self.entries.isEmpty)
+        XCTAssertEqual(self.shown, 0)
     }
 
     func testAFailedRepeatDoesNotEndTheWatch() async throws {
