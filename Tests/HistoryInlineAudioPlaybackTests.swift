@@ -252,6 +252,7 @@ nonisolated final class AVURLAsset: @unchecked Sendable {
         await until { !MeetingSoundWave.continuations.isEmpty }
         owner.stop()
         expect(owner.wave == nil, "A closed player shows no picture")
+        expect(HistoryInlineAssetScenario.loaded.last!.cancellationCount > 0, "Its file is not waited for either")
         var isJoined = false
         let transition = Task { @MainActor in
             try await owner.prepareForPrivateProfileTransition()

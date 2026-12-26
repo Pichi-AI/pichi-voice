@@ -226,7 +226,11 @@ final class HistoryInlineAudioPlayback: ObservableObject, PrivateProfileTransiti
         let id = UUID(), duration = self.duration
         self.tasks[id] = Task.detached(priority: .utility) { [weak self] in
             // Without the picture everything else goes on.
-            let wave = try? await MeetingSoundWave.read(asset, duration: duration, show: { [weak self] in await self?.show($0, for: ticket) })
+            let wave = await withTaskCancellationHandler {
+                try? await MeetingSoundWave.read(asset, duration: duration, show: { [weak self] in await self?.show($0, for: ticket) })
+            } onCancel: {
+                asset.cancelLoading()
+            }
             await self?.show(wave, for: ticket, endOf: id)
         }
     }
