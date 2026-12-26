@@ -425,10 +425,16 @@ final class MobilePrivacyPersistenceTests: XCTestCase {
 
         // A word-granularity PAN split between PCM windows must not leak its
         // first group through an earlier durable checkpoint or native export.
+        // The entire JSON is checked. A random UUID can itself contain one of the four-digit groups.
+        func cardWord(_ text: String, _ start: Int) -> MeetingTranscriptSegment {
+            var row = segment(text, Int64(start))
+            row.id = UUID(uuid: (0, 0, 0, 0, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, UInt8(start)))
+            return row
+        }
         for amount in ["500", "508"] {
             let cards = MeetingTranscriptPrivacyContext(redactor: privacy)
-            let cardA = ["карта", "4111", "1111"].enumerated().map { segment($0.element, Int64($0.offset)) }
-            let cardB = ["1111", "1111", amount, "мг", "метформин500мг"].enumerated().map { segment($0.element, 8 + Int64($0.offset)) }
+            let cardA = ["карта", "4111", "1111"].enumerated().map { cardWord($0.element, $0.offset) }
+            let cardB = ["1111", "1111", amount, "мг", "метформин500мг"].enumerated().map { cardWord($0.element, 8 + $0.offset) }
             let checkpointA = try await cards.redact(.init(segments: cardA))
             let checkpointB = try await cards.redact(.init(segments: cardB))
             let checkpointC = try await cards.finish()
@@ -438,8 +444,12 @@ final class MobilePrivacyPersistenceTests: XCTestCase {
                 try await store.save(strict)
                 let value = try await store.load(id: strict.id)
                 let persisted = try XCTUnwrap(value)
-                for text in [MeetingTranscriptExporter.text(for: persisted), String(decoding: try MeetingTranscriptExporter.json(for: persisted), as: UTF8.self)] {
-                    XCTAssertFalse(text.contains("4111")); XCTAssertFalse(text.contains("1111"))
+                let plain = MeetingTranscriptExporter.text(for: persisted)
+                let json = String(decoding: try MeetingTranscriptExporter.json(for: persisted), as: UTF8.self)
+                for part in ["4111", "1111"] {
+                    XCTAssertFalse(persisted.transcriptSegments.contains { $0.text.contains(part) }, "Unexpected group in saved speech")
+                    XCTAssertFalse(plain.contains(part), "Unexpected group in text export")
+                    XCTAssertFalse(json.contains(part), "Unexpected group in JSON export")
                 }
             }
             XCTAssertEqual(strict.transcriptSegments.map(\.id), (cardA + cardB).map(\.id))
