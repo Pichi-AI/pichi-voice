@@ -76,7 +76,15 @@ final class MeetingRecordingRecoveryTests: XCTestCase {
             let call = try await self.start(); defer { try? FileManager.default.removeItem(at: call.root) }
             try await self.speak(call)
             let left = call.root.appendingPathExtension("killed"); defer { try? FileManager.default.removeItem(at: left) }
-            try FileManager.default.copyItem(at: call.root, to: left)
+            // The journal replaces its small files all the time. One that goes while the folder is copied is no part of this.
+            _ = await call.computer.snapshot(); _ = await call.microphone.snapshot()
+            for attempt in 0... {
+                do { try FileManager.default.copyItem(at: call.root, to: left); break } catch {
+                    guard attempt < 20 else { throw error }
+                    try? FileManager.default.removeItem(at: left)
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+            }
             let directory = left.appendingPathComponent(call.session.id.uuidString)
             if fileAlone {
                 for path in ["chunk-ledger", "tracks/microphone", "tracks/applicationAudio"] {
@@ -157,6 +165,26 @@ final class MeetingRecordingRecoveryTests: XCTestCase {
         let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
         let list = try decoder.decode(MeetingAudioTrack.self, from: Data(contentsOf: call.directory.appendingPathComponent("tracks/microphone/track.json")))
         XCTAssertEqual(list.health.droppedSampleCount, stopped.health.droppedSampleCount, "Also in what is read after a crash")
+    }
+
+    /// The disk refuses for a moment around Stop and then takes everything. Nothing is shortened or called lost.
+    func testADiskThatIsBusyAtTheEndLosesNothing() async throws {
+        let isFull = OSAllocatedUnfairLock(initialState: false)
+        let call = try await self.start(); defer { try? FileManager.default.removeItem(at: call.root) }
+        _ = await call.computer.stop(); _ = await call.microphone.stop()
+        let stream = try XCTUnwrap(MeetingRecordingStream.attach(sessionDirectory: call.directory, writeHook: { _ in isFull.withLock { $0 } ? ENOSPC : nil }))
+        let writer = try MeetingAudioChunkWriter(track: XCTUnwrap(call.session.audioTracks.last), sessionDirectory: call.directory, chunkDuration: 60, eventHandler: { _ in })
+        for tenth in 0..<60 {
+            if tenth == 30 { isFull.withLock { $0 = true } }
+            XCTAssertTrue(try writer.enqueue(self.sample(tenth, .microphone)))
+            _ = await writer.snapshot()
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.6) { isFull.withLock { $0 = false } }
+        let stopped = await writer.stop()
+        try stream.detach()
+        XCTAssertEqual(stopped.health.droppedSampleCount, 0)
+        XCTAssertEqual(stopped.chunks.map(\.finalizationState), [.finalized])
+        XCTAssertEqual(try XCTUnwrap(stopped.chunks.first).presentationEnd.seconds, 6, accuracy: 0.001)
     }
 
     // MARK: Recording

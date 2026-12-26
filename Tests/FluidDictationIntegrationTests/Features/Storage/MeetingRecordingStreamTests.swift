@@ -128,16 +128,37 @@ final class MeetingRecordingStreamTests: XCTestCase {
     /// Somebody read a killed recording before it was recovered. What was cut off its end is not believed afterwards.
     func testNothingIsBelievedOfAnEndThatRecoveryCutOff() throws {
         let directory = try self.makeDirectory(); defer { try? FileManager.default.removeItem(at: directory) }
-        let url = Stream.url(in: directory), stream = Stream(url: url)
-        try self.feed(stream, self.microphone, 0..<100)
-        try stream.mark(JSONEncoder().encode(MeetingRecordingPart(track: 2, firstFrame: 0, origin: 0)))
-        let read = try self.contents(url), last = try XCTUnwrap(read.runs[2]?.last)
-        // The disk knew the length of the last piece and never got its sound. A long recording's index is longer than that.
-        let damaged = try FileHandle(forWritingTo: url)
-        try damaged.seek(toOffset: UInt64(last.offset)); try damaged.write(contentsOf: Data(count: 64)); try damaged.close()
-        XCTAssertEqual(try self.contents(url).packetCount(of: 2), read.packetCount(of: 2))
-        try Stream.recover(sessionDirectory: directory)
-        XCTAssertEqual(try self.contents(url).packetCount(of: 2), last.firstPacket)
+        for goesOn in [false, true] {
+            let folder = directory.appendingPathComponent(goesOn ? "on" : "end", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent("tracks"), withIntermediateDirectories: true)
+            let url = Stream.url(in: folder), stream = Stream(url: url)
+            // The index of a minute is longer than the second that is cut off, so the file ends behind its old end again.
+            try self.feed(stream, self.microphone, 0..<20)
+            try stream.mark(JSONEncoder().encode(MeetingRecordingPart(track: 2, firstFrame: 0, origin: 0)))
+            try self.feed(stream, self.microphone, 20..<600, startsPart: false)
+            let read = try self.contents(url), last = try XCTUnwrap(read.runs[2]?.last)
+            // The disk knew the length of the last piece and never got its sound.
+            let damaged = try FileHandle(forWritingTo: url)
+            try damaged.seek(toOffset: UInt64(last.offset)); try damaged.write(contentsOf: Data(count: 64)); try damaged.close()
+            XCTAssertEqual(try self.contents(url).packetCount(of: 2), read.packetCount(of: 2))
+            if goesOn {
+                let next = try XCTUnwrap(Stream.attach(sessionDirectory: folder))
+                try self.feed(next, self.microphone, 700..<900)
+                XCTAssertGreaterThan(try self.contents(url).packetCount(of: 2), read.packetCount(of: 2), "A reader follows the file while it grows")
+                try next.detach()
+            } else {
+                try Stream.recover(sessionDirectory: folder)
+            }
+            let size = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64), now = try self.contents(url)
+            XCTAssertGreaterThan(size, read.end)
+            XCTAssertTrue(now.isFinished)
+            if !goesOn { XCTAssertEqual(now.packetCount(of: 2), last.firstPacket) }
+            var fresh = MeetingRecordingContents()
+            let file = open(url.path, O_RDONLY); defer { close(file) }
+            try fresh.read(file, checking: true)
+            XCTAssertEqual(now.packetCount(of: 2), fresh.packetCount(of: 2))
+            XCTAssertEqual(now.end, fresh.end)
+        }
     }
 
     /// One source began before the one that opened the file. A player still shows its beginning after the file went on.

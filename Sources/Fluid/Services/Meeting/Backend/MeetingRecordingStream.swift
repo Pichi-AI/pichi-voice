@@ -278,6 +278,7 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
             // The disk has to know that the file is open before the index goes, or a power loss leaves neither.
             guard Self.fullSync(file) else { throw Container.Failure.writeFailed(errno) }
             guard ftruncate(file, off_t(contents.end)) == 0 else { throw Container.Failure.writeFailed(errno) }
+            MeetingRecordingLibrary.forget(file)
         } catch { self.file = -1; throw error }
         self.headLength = Int(Container.reservedOffset) + 16 + contents.head.count
         self.tracks = tracks; self.end = contents.end; self.sequence = contents.fragmentCount
@@ -453,6 +454,12 @@ final nonisolated class MeetingRecordingStream: @unchecked Sendable {
         contents = MeetingRecordingContents()
         try contents.read(file, checking: true)
         let parts = contents.marks.compactMap { MeetingRecordingPart.decode($0.json) }
+        if contents.isClosed {
+            // The index is missing. The header says so again before a new one is written, in case the power goes once more.
+            let header = Container.openHeader()
+            guard header.withUnsafeBytes({ pwrite(file, $0.baseAddress, $0.count, off_t(Container.reservedOffset)) }) == header.count,
+                  self.fullSync(file) else { throw Container.Failure.writeFailed(errno) }
+        }
         try self.writeIndex(file, end: contents.end, tracks: contents.tracks.compactMap { track in
             guard let runs = contents.runs[track.number], !runs.isEmpty else { return nil }
             let last = contents.packetCount(of: track.number) * Container.framesPerPacket - track.leadIn

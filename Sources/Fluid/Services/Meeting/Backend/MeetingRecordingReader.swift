@@ -159,8 +159,9 @@ nonisolated enum MeetingRecordingLibrary {
             var contents = before ?? .init()
             if contents.end > Int64(info.st_size) { contents = .init() }
             try contents.read(file)
-            // Recovery cuts off a torn end before it finishes a file, so nothing known of that end counts any more.
-            if let before, before.isFinished != contents.isFinished { contents = .init(); try contents.read(file) }
+            // Recovery cuts off a torn end before it finishes a file, so nothing known of that end counts any more. Where
+            // the new index is longer than what was cut off, reading on from the old end finds no box at all.
+            if let before, before.isFinished != contents.isFinished || contents.isClosed && !contents.isFinished { contents = .init(); try contents.read(file) }
             self.lock.withLock {
                 self.known.removeAll(where: isSame)
                 self.known.insert(.init(device: info.st_dev, number: info.st_ino, birth: birth, contents: contents), at: 0)
@@ -168,6 +169,13 @@ nonisolated enum MeetingRecordingLibrary {
             }
             return (file, contents)
         } catch { close(file); throw error }
+    }
+
+    /// What was read of a file is no longer true: its end was cut off, and other sound follows there.
+    static func forget(_ file: Int32) {
+        var info = stat()
+        guard fstat(file, &info) == 0 else { return }
+        self.lock.withLock { self.known.removeAll { $0.device == info.st_dev && $0.number == info.st_ino } }
     }
 
     /// Reads the compressed sound behind a range of frames from the disk and measures it. The same range gives

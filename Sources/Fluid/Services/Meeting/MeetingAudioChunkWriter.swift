@@ -352,7 +352,7 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
                 self.stopWaiters.append(continuation)
                 self.queue.async { [self] in
                     self.scheduleActiveChunkFinalization()
-                    do { try self.recording?.finish(source: .init(self.track.kind)) }
+                    do { try self.finishRecording() }
                     catch { self.reportWriterFailure(detail: "The end of the recording could not be written: \(error)") }
                     self.track.health.status = self.track.chunks.isEmpty ? .unavailable : .stopped
                     self.publishJournal(final: true) { _ in self.completeStop() }
@@ -366,6 +366,14 @@ final nonisolated class MeetingAudioChunkWriter: @unchecked Sendable {
                 self.stateLock.unlock()
                 continuation.resume(returning: stoppedTrack)
             }
+        }
+    }
+
+    /// The last snapshot takes what the disk has by then for the whole recording, so a disk that is only busy gets a moment.
+    private func finishRecording() throws {
+        for attempt in 0... {
+            do { return try self.recording?.finish(source: .init(self.track.kind)) ?? () }
+            catch let error as MeetingRecordingContainer.Failure where !error.isLasting && attempt < 8 { Thread.sleep(forTimeInterval: 0.25) }
         }
     }
 

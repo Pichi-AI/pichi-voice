@@ -275,6 +275,8 @@ nonisolated struct MeetingRecordingContents {
     /// The end of the last complete box; the index of a finished file starts here.
     var end: Int64 = 0
     var isFinished = false
+    /// The header says finished. Without a whole index behind the sound that is not true yet.
+    private(set) var isClosed = false
     /// The second of frame 0's clock at which a player begins: that of the earliest sound once the file has its index.
     var playbackStart: Double { self.indexStart ?? 0 }
     private var indexStart: Double?
@@ -305,9 +307,9 @@ nonisolated struct MeetingRecordingContents {
         }
         guard let reserved = Self.bytes(file, Container.reservedOffset, 16) else { throw Container.Failure.notARecording }
         // The header alone does not finish a file: the power can go while its index is taken off again.
-        let isClosed = Self.type(reserved, 0) == "mdat"
+        self.isClosed = Self.type(reserved, 0) == "mdat"
         self.isFinished = false
-        guard isClosed || Self.type(reserved, 0) == "free" else { throw Container.Failure.notARecording }
+        guard self.isClosed || Self.type(reserved, 0) == "free" else { throw Container.Failure.notARecording }
         // A finished recording can go on and get another index.
         self.indexStart = nil
         // A source that begins later brings its own format, and its track is described anew in the same place.
@@ -327,14 +329,14 @@ nonisolated struct MeetingRecordingContents {
             let start = window.startIndex + Int(offset - windowStart)
             return Data(window[start..<(start + count)])
         }
-        while let header = isClosed && !self.tracks.isEmpty ? Self.bytes(file, self.end, 8) : piece(self.end, 8) {
+        while let header = self.isClosed && !self.tracks.isEmpty ? Self.bytes(file, self.end, 8) : piece(self.end, 8) {
             let length = Int64(Self.u32(header, 0)), type = Self.type(header, 0)
             guard length >= 8, self.end + length <= size else { return }
             switch type {
             case "moov":
                 // The second one is the index of a finished file, or of one that was about to be finished.
                 guard self.tracks.isEmpty else {
-                    if isClosed { self.isFinished = true; self.indexStart = Self.bytes(file, self.end, 280).flatMap(self.start(inIndex:)) }
+                    if self.isClosed { self.isFinished = true; self.indexStart = Self.bytes(file, self.end, 280).flatMap(self.start(inIndex:)) }
                     return
                 }
                 guard length < 1 << 20, let body = piece(self.end, Int(length)) else { return }
