@@ -1224,7 +1224,7 @@ nonisolated struct MeetingTranscriptSegment: Codable, Identifiable, Equatable {
     var end: MeetingMediaTime
     var sourceTrackID: MeetingAudioTrackID
     var speakerID: SessionSpeakerID?
-    var text: String
+    @ReadableText var text: String
     /// The initial ASR wording is retained when a user corrects this turn.
     var originalText: String? = nil
     /// The recognized wording of a turn where only words were corrected, by the dictionary or by the
@@ -1290,9 +1290,9 @@ nonisolated struct MeetingTranscriptSegment: Codable, Identifiable, Equatable {
     /// Corrects words of the row and keeps the recognized wording for as long as it differs.
     mutating func correctWords(_ text: String) {
         guard text != self.text else { return }
-        let heard = self.heardText ?? self.text
-        self.text = text
-        self.heardText = heard == text && !heard.isEmpty ? nil : heard
+        let heard = self.heardText ?? self.$text.saved, isHeard = ReadableText.read(heard) == text && !heard.isEmpty
+        self.$text = isHeard ? ReadableText(saved: heard) : ReadableText(wrappedValue: text)
+        self.heardText = isHeard ? nil : heard
     }
 
     /// Cleanup keeps no recognized wording, only the fact that a row without a letter, such as "%", held words.
@@ -1652,6 +1652,14 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         listed.transcriptDigest = MeetingTranscriptDigest(self.transcriptSegments)
         listed.transcriptSegments = []
         return listed
+    }
+
+    /// The meeting with the words of its file, for whatever was made from them before `ReadableText` could read them.
+    var asSaved: MeetingSession {
+        guard self.transcriptSegments.contains(where: { $0.$text.saved != $0.text }) else { return self }
+        var session = self
+        for index in session.transcriptSegments.indices { session.transcriptSegments[index].text = self.transcriptSegments[index].$text.saved }
+        return session
     }
 
     /// The transcript is on the disk and not in this value.
@@ -2443,7 +2451,7 @@ nonisolated extension MeetingSession {
                 segment.speakerAttribution = nil
                 segment.attributionState = .assigned
             }
-            segment.originalText = segment.originalText ?? segment.heardText ?? segment.text
+            segment.originalText = segment.originalText ?? segment.heardText ?? segment.$text.saved
             segment.heardText = nil
             segment.isUserTextEdited = true
             segment.text = text

@@ -29,6 +29,20 @@ final class MobileTranscriptWordsTests: XCTestCase {
         XCTAssertEqual(restored?.transcriptSegments, fixture.session.transcriptSegments)
     }
 
+    /// A recording from the time when the model's mark for "ё" was still saved with the words.
+    func testARecordingSavedWithAnUnknownLetterReadsAndIsCorrectedLikeAnyOther() async throws {
+        let fixture = try await MobileWordFixture("Первая запись.", for: self), words = try await fixture.another("Вот ещ<unk> слово<unk>, да.")
+        let paragraph = try XCTUnwrap(words.paragraphs.first), shown = TranscriptWords(paragraph)
+        XCTAssertEqual(paragraph.text, "Вот ещё слово, да.")
+        XCTAssertTrue(shown.changes.isEmpty, "Nobody corrected a word")
+        words.correct("слово", at: (paragraph.text as NSString).range(of: "слово"), of: paragraph.id, to: "дело")
+        await words.settle()
+        XCTAssertEqual(words.paragraphs.map(\.text), ["Вот ещё дело, да."])
+        words.undoLatest()
+        await words.settle()
+        XCTAssertEqual(words.paragraphs.map(\.text), ["Вот ещё слово, да."])
+    }
+
     func testAnOrdinaryWordChangesWhereItWasTappedAndOffersTheOtherPlaces() async throws {
         let fixture = try await MobileWordFixture("Откройте печи сегодня.", "Печи и ещё раз печи.", for: self), words = fixture.words
         try fixture.correct("печи", in: 0, to: "Pichi")

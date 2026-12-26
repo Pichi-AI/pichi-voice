@@ -57,6 +57,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor \
     Sources/Fluid/Services/Meeting/MeetingRecordingKeychainStore.swift \
     Sources/Fluid/Services/Meeting/MeetingAudioAsset.swift Sources/Fluid/Services/Meeting/MeetingCompactAudio.swift \
     Sources/Fluid/Services/Meeting/MeetingPersistedMetadata.swift \
+    Sources/Fluid/Services/UnknownLetters.swift \
     Sources/Fluid/Services/Meeting/MeetingModels.swift \
     Sources/Fluid/Services/Meeting/MeetingTitleGeneration.swift \
     Sources/Fluid/Services/Meeting/Calendar/MeetingCalendarModels.swift \

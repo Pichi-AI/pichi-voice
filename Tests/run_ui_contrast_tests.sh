@@ -384,6 +384,7 @@ python3 Tests/Support/write_private_profile_standalone_types.py "$task_test_dir/
 # leaves out the call link reader, which needs the app's meeting detection code.
 xcrun swiftc -parse-as-library -module-cache-path "$task_test_dir/ModuleCache" \
     -D PICHI_MEETING_MODELS_STANDALONE \
+    Sources/Fluid/Services/UnknownLetters.swift \
     Sources/Fluid/Services/Meeting/MeetingModels.swift \
     Sources/Fluid/Services/Meeting/MeetingTitleGeneration.swift \
     Sources/Fluid/Services/Meeting/Calendar/MeetingCalendarModels.swift \
