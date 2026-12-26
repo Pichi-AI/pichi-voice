@@ -359,6 +359,7 @@ actor PichiMeetingBufferedTrackEngine {
         self.drainTask?.cancel()
         await self.queue.close()
         guard !self.isStopped else { return }
+        DebugLogger.shared.warning("Buffered captions model load failed: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "PichiMeetingBufferedTrackEngine")
         self.onDegraded?(self.kind, "Buffered captions could not load: \(error.localizedDescription)")
     }
 
@@ -371,6 +372,7 @@ actor PichiMeetingBufferedTrackEngine {
             let dropped = self.queue.takeDroppedCount()
             if dropped > 0 {
                 self.reset()
+                DebugLogger.shared.warning("Buffered captions dropped audio track=\(self.kind.rawValue) dropped=\(dropped)", source: "PichiMeetingBufferedTrackEngine")
                 self.onDegraded?(self.kind, "Live captions dropped audio and resynced. The recording is preserved.")
             }
             let batch: [Input]
@@ -536,6 +538,7 @@ actor PichiMeetingBufferedTrackEngine {
             }
         } catch {
             guard !self.isStopped, !Task.isCancelled else { return }
+            DebugLogger.shared.warning("Buffered captions preview failed track=\(self.kind.rawValue) errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "PichiMeetingBufferedTrackEngine")
             self.onDegraded?(self.kind, "Buffered captions hit an error and resynced.")
             self.reset()
         }
@@ -591,6 +594,7 @@ actor PichiMeetingBufferedTrackEngine {
             }
         } catch {
             guard !self.isStopped, !Task.isCancelled else { return }
+            DebugLogger.shared.warning("Buffered captions phrase failed track=\(self.kind.rawValue) errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "PichiMeetingBufferedTrackEngine")
             self.onDegraded?(self.kind, "Buffered captions hit an error and resynced.")
             self.reset()
         }

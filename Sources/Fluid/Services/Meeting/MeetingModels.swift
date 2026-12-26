@@ -1076,16 +1076,24 @@ nonisolated struct MeetingSessionFailure: Codable, Identifiable, Equatable {
         return "\(nsError.domain).\(nsError.code)"
     }
 
+    /// NSError domains and custom mirrors can be provided by the caller. Keep only
+    /// system domains or the actual Swift error type, never an arbitrary domain.
     static func diagnosticCode(for error: Error) -> String {
-        let nsError = error as NSError
-        return String("\(nsError.domain).\(Self.diagnosticCaseCode(for: error))".prefix(128))
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\r", with: " ")
+        let domain = (error as NSError).domain
+        let safeDomain: String
+        switch domain {
+        case NSURLErrorDomain, NSCocoaErrorDomain, NSPOSIXErrorDomain, NSOSStatusErrorDomain, NSMachErrorDomain:
+            safeDomain = domain
+        default:
+            safeDomain = domain == String(reflecting: type(of: error)) ? domain : "other"
+        }
+        return "\(safeDomain).\(Self.diagnosticCaseCode(for: error))"
     }
 
     static func diagnosticCaseCode(for error: Error) -> String {
         let code = String((error as NSError).code)
         let errorType = type(of: error)
+        guard !(errorType is CustomReflectable.Type) else { return code }
         let mirror = Mirror(reflecting: error)
         // Payloads can carry user-visible text, so only the case label is logged.
         guard mirror.displayStyle == .enum,

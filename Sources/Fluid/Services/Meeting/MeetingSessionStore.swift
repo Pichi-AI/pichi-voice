@@ -468,7 +468,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             return named
         } catch {
             // A cosmetic title upgrade must not remove otherwise readable history.
-            DebugLogger.shared.warning("Could not update automatic meeting title: \(error.localizedDescription)",
+            DebugLogger.shared.warning("Could not update automatic meeting title: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                 source: "MeetingSessionStore")
             return session
         }
@@ -510,7 +510,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             } catch {
                 hadReadFailure = true
                 DebugLogger.shared.error(
-                    "Failed to load meeting session \(id): \(error.localizedDescription)",
+                    "Failed to load meeting session \(id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                     source: "MeetingSessionStore"
                 )
             }
@@ -542,7 +542,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 }
             } catch {
                 DebugLogger.shared.warning(
-                    "Could not inspect interrupted meeting \(id): \(error.localizedDescription)",
+                    "Could not inspect interrupted meeting \(id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                     source: "MeetingSessionStore"
                 )
             }
@@ -563,7 +563,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             } catch {
                 hadReadFailure = true
                 DebugLogger.shared.error(
-                    "Failed to load meeting session \(id): \(error.localizedDescription)",
+                    "Failed to load meeting session \(id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                     source: "MeetingSessionStore"
                 )
             }
@@ -844,7 +844,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             verifiedOrigin = nil
             DebugLogger.shared.warning(
                 "Could not verify canonical transcript sidecar while migrating timeline for "
-                    + "\(inputSession.id): \(error.localizedDescription)",
+                    + "\(inputSession.id): errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                 source: "MeetingSessionStore"
             )
         }
@@ -953,7 +953,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
             MeetingSoundFile.removeLeftovers(in: sessionDirectory)
             do { try MeetingRecordingStream.recover(sessionDirectory: sessionDirectory) }
             catch {
-                DebugLogger.shared.warning("An interrupted recording file was left as it is: \(error)", source: "MeetingSessionStore")
+                DebugLogger.shared.warning("An interrupted recording file was left as it is: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "MeetingSessionStore")
             }
         }
 
@@ -1015,7 +1015,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
                     try self.encoder.encode(header).write(to: manifestURL, options: .atomic)
                     try self.fileSystem.manager.setAttributes([.posixPermissions: NSNumber(value: Int16(0o600))], ofItemAtPath: manifestURL.path)
                 } catch {
-                    DebugLogger.shared.warning("Lost sound was noted only in the recording's list entry: \(error)", source: "MeetingSessionStore")
+                    DebugLogger.shared.warning("Lost sound was noted only in the recording's list entry: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))", source: "MeetingSessionStore")
                 }
             }
             track.chunks = byID.values.map { input -> MeetingAudioChunk in
@@ -1061,7 +1061,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
                 // A crash-window track manifest is subordinate to the last valid session snapshot.
                 // Never let one malformed track make its sibling audio and recovery state unloadable.
                 DebugLogger.shared.warning(
-                    "Ignored invalid \(kind.rawValue) track recovery manifest: \(error.localizedDescription)",
+                    "Ignored invalid \(kind.rawValue) track recovery manifest: errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))",
                     source: "MeetingSessionStore"
                 )
             }

@@ -89,7 +89,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             comparisonProbe = try? MeetingAudioComparisonProbe(session: session, directory: directory, onUsefulComparison: {
                 MeetingAudioComparisonProbe.completeRequest(expiration: expiration)
             })
-            DebugLogger.shared.info("Audio comparison probe \(comparisonProbe == nil ? "failed to start" : "armed") at \(directory.path)", source: "MeetingCaptureEngine")
+            DebugLogger.shared.info("Audio comparison probe \(comparisonProbe == nil ? "failed to start" : "armed")", source: "MeetingCaptureEngine")
         } else {
             comparisonProbe = nil
         }
@@ -5727,7 +5727,7 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
         }
 
         DebugLogger.shared.log(
-            "Meeting AVCapture input rebind: \(oldComponent.deviceName) -> \(elected.identity.displayName) (\(detail))",
+            "Meeting AVCapture input rebind",
             source: "MeetingCaptureEngine"
         )
 
@@ -6119,7 +6119,7 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
                 }
             )
         } catch {
-            self.abortUpgrade(candidateMicCapture: candidateMicCapture, reason: error.localizedDescription)
+            self.abortUpgrade(candidateMicCapture: candidateMicCapture, reason: "errorCode=\(MeetingSessionFailure.diagnosticCode(for: error))")
             return
         }
         if case .unavailable = outcome {
@@ -6464,7 +6464,8 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             await self.restoreAVCaptureAfterRecoveryFailure(
                 generation: generation,
                 boundary: boundary,
-                detail: "Voice processing could not restart: \(error.localizedDescription)"
+                detail: "Voice processing could not restart: \(error.localizedDescription)",
+                error: error
             )
             return
         }
@@ -6561,7 +6562,8 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             await self.restoreAVCaptureAfterRecoveryFailure(
                 generation: generation,
                 boundary: boundary,
-                detail: "Could not persist voice-processing recovery: \(error.localizedDescription)"
+                detail: "Could not persist voice-processing recovery: \(error.localizedDescription)",
+                error: error
             )
             return
         }
@@ -6609,7 +6611,7 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             return
         }
         DebugLogger.shared.log(
-            "Meeting microphone recovered voice processing on \(elected.identity.displayName).",
+            "Meeting microphone recovered voice processing.",
             source: "MeetingCaptureEngine"
         )
         self.startWatchdog()
@@ -6631,7 +6633,8 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
     private func restoreAVCaptureAfterRecoveryFailure(
         generation: UInt64,
         boundary: MeetingMediaTime?,
-        detail: String
+        detail: String,
+        error: Error? = nil
     ) async {
         guard self.ownsSafeRecovery(generation) else {
             self.finishTransition(generation)
@@ -6849,8 +6852,9 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             self.finishTransition(generation)
             return
         }
+        let errorCode = error.map { " errorCode=\(MeetingSessionFailure.diagnosticCode(for: $0))" } ?? ""
         DebugLogger.shared.warning(
-            "\(detail) Continued with fallback microphone capture.",
+            "Continued with fallback microphone capture.\(errorCode)",
             source: "MeetingCaptureEngine"
         )
         self.startAVCaptureWatchdog(generation: generation, component: component)
