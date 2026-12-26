@@ -107,6 +107,7 @@ struct MeetingHomeList: View {
             self.content
         }
         .fluidPageColumn()
+        .fluidCanvas(base: self.theme.palette.contentBackground)
         // Behind a page the list is disabled, its alert with it, and an alert nobody can close blocks the window.
         // A row's menu that was open when the page came can still ask for one.
         .onChange(of: self.renameSessionID != nil && !self.isEnabled) { _, isBlocked in

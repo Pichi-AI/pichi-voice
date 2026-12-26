@@ -70,8 +70,8 @@ extension View {
     }
 
     /// Paints the shared page background, including under the toolbar.
-    func fluidCanvas() -> some View {
-        self.modifier(FluidCanvas())
+    func fluidCanvas(base: Color? = nil) -> some View {
+        self.modifier(FluidCanvas(base: base))
     }
 
     /// The one card a page leads with: a thin accent outline with a faint glow just outside it.
@@ -180,12 +180,13 @@ private struct FluidLeadGlow: ViewModifier {
 }
 
 private struct FluidCanvas: ViewModifier {
+    let base: Color?
     @Environment(\.theme) private var theme
 
     func body(content: Content) -> some View {
         content.background {
             ZStack {
-                self.theme.look.canvas
+                (self.base ?? self.theme.look.canvas)
                 #if os(macOS)
                 FluidSeasonalBackdrop()
                 #endif

@@ -506,7 +506,8 @@ struct MeetingTranscriptionView: View {
 
     private func meetingPresentation(projection: MeetingViewPrivateProjection.Stamp?, activeSessionID: MeetingSessionID?) -> some View {
         self.meetingLayout(projection: projection, activeSessionID: activeSessionID)
-            .fluidCanvas()
+            // The list and detail paint their own seasonal surfaces above the same opaque base during transitions.
+            .background(self.theme.palette.contentBackground)
             .onChange(of: self.profileService.projectionRevision) { _, _ in self.privateState.clearPayloads() }
             .clipped()
             .onAppear { self.reattachActiveSummary() }
@@ -2444,6 +2445,7 @@ struct MeetingTranscriptionCanvas: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .fluidCanvas(base: self.theme.palette.contentBackground)
         // A title being typed stays open while saving, transcription and the result replace each other.
         .environment(\.editableTitleDraft, self.titleDraft)
         .onChange(of: self.state.editableTitleID) { _, id in self.titleDraft.discard(unlessFor: id) }
