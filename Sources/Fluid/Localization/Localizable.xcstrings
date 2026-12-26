@@ -472,7 +472,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Общий аудиомикс"
+            "value": "Общий звук"
           }
         }
       }
@@ -489,7 +489,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Видео окна с общим аудиомиксом"
+            "value": "Видео окна со звуком"
           }
         }
       }
@@ -562,19 +562,19 @@
         }
       }
     },
-    "Speech is protected on this device. Review the copy before sending. The original stays unchanged.": {
+    "Only the transcript is redacted on this device. Check it before sending. Audio and video may identify people.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Speech is protected on this device. Review the copy before sending. The original stays unchanged."
+            "value": "Only the transcript is redacted on this device. Check it before sending. Audio and video may identify people."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Речь обезличивается на устройстве. Проверьте копию перед отправкой. Исходная запись не изменится."
+            "value": "Приложение обезличивает только текст. Проверьте его перед отправкой. В аудио и видео могут остаться личные данные."
           }
         }
       }

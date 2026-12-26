@@ -92,7 +92,7 @@ struct RecordingSharePanel: View {
                 Text(AppLocalization.text("Only a protected transcript can be sent.")).font(theme.typography.caption)
             }
             if flow.selection.transcript {
-                Text(AppLocalization.text("Speech is protected on this device. Review the copy before sending. The original stays unchanged."))
+                Text(AppLocalization.text("Only the transcript is redacted on this device. Check it before sending. Audio and video may identify people."))
                     .font(theme.typography.caption)
             }
             if flow.problem == .needsModel && flow.selection.transcript {
