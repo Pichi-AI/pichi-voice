@@ -1660,7 +1660,7 @@ private struct MeetingTrackHealthRow: View {
     }
 
     private var statusText: String {
-        if self.isPaused { return AppLocalization.text("Meeting recording paused", language: self.language) }
+        if self.isPaused { return AppLocalization.text("Meeting recording paused", language: self.language, bundle: .main) }
         return self.mutePresentation.blocksMicrophone
             ? self.mutePresentation.title(language: self.language)
             : self.health.localizedStatusText(language: self.language)
