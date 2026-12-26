@@ -232,9 +232,11 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
 
     private func renderSaved(_ variant: Variant, speech: InventedSpeech, shots: URL?) async throws {
         print("LAYOUT_STEP \(variant.name) saved start")
-        let fixture = try Fixture(speech: speech, storage: nil)
+        let fixture = try Fixture(speech: speech, storage: .retainedFiles)
         addTeardownBlock { await fixture.cleanup() }
-        _ = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
+        let started = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
+        XCTAssertEqual(started.effectiveSpeakerProcessingMode, .streaming)
+        XCTAssertFalse(started.events.contains { $0.kind == .liveTranscriptionDeferred })
         let host = try RootWindow(fixture: fixture, variant: variant)
         defer { host.close() }
         try await self.pause()
@@ -385,11 +387,11 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
         let configuration: MeetingCaptureConfiguration
         let settings: SettingsStore
 
-        init(speech: InventedSpeech, storage: MeetingAudioStorageMode?) throws {
+        init(speech: InventedSpeech, storage: MeetingAudioStorageMode) throws {
             self.root = FileManager.default.temporaryDirectory.appendingPathComponent(self.suite)
             self.defaults = try XCTUnwrap(UserDefaults(suiteName: self.suite))
             self.settings = SettingsStore(defaults: self.defaults)
-            self.settings.selectedSpeechModel = .parakeetTDTv2
+            self.settings.selectedSpeechModel = storage == .memoryOnly ? .parakeetTDTv2 : .parakeetTDT
             self.settings.meetingTranscriptionBackendID = .productionDefault
             let track = MeetingAudioTrack(
                 id: speech.trackID,
@@ -414,7 +416,8 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
                 capture: self.capture,
                 processing: self.processing,
                 audioArbiter: InventedArbiter(),
-                settings: self.settings
+                settings: self.settings,
+                registeredModelsExistOnDisk: { _ in true }
             )
             var configuration = MeetingCaptureConfiguration(
                 mode: .inRoom,
@@ -423,7 +426,14 @@ final class MobileRecordingPagesLayoutTests: XCTestCase {
             )
             configuration.languageCode = speech.russian ? "ru" : "en"
             configuration.audioStorageMode = storage
-            configuration.transcriptionBackendID = MeetingBackendID.productionDefault.rawValue
+            if storage == .memoryOnly {
+                configuration.transcriptionBackendID = MeetingBackendID.productionDefault.rawValue
+            } else {
+                // InventedProcessing owns both routes. The independent caption worker would
+                // otherwise download a real recognizer for the saved-page fixture.
+                configuration.speakerProcessingMode = .streaming
+                configuration.speakerLabelsEnabled = false
+            }
             self.configuration = configuration
         }
 
