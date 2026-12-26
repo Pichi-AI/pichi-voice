@@ -1,0 +1,114 @@
+#if os(macOS)
+import ApplicationServices
+import Foundation
+
+/// Owned by a single recording. The existing microphone scheduler offers work
+/// only after binding. AX and image processing never run on the mute queue.
+final nonisolated class MeetingCallSpeakerMonitor: @unchecked Sendable {
+    typealias PageReader = @Sendable (MeetingCallSpeakerPageProfile, String, MeetingAXDocumentVersion) -> [MeetingCallSpeakerTile]
+    let sessionID: MeetingSessionID
+    let ownership: MeetingProfileOwnership?
+    private let readPage: PageReader
+    private let lock = NSLock()
+    private var timeline = MeetingCallSpeakerTimeline()
+    private var pending: Task<Void, Never>?
+    private var stopped = false
+    private var paused = false
+    private var nextRequest = -Double.infinity
+    private let clock: @Sendable () -> TimeInterval
+
+    init(sessionID: MeetingSessionID, ownership: MeetingProfileOwnership? = nil,
+         clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         readPage: @escaping PageReader = { MeetingCallSpeakerAXSource.read($0, document: $1, version: $2) }) {
+        self.sessionID = sessionID
+        self.ownership = ownership
+        self.readPage = readPage
+        self.clock = clock
+    }
+
+    static func enabled(for configuration: MeetingCaptureConfiguration) -> Bool {
+        configuration.useCallSpeakerNames == true && configuration.mode == .onlineCall
+            && configuration.followCallMicrophone != false && configuration.speakerLabelsEnabled != false
+            && configuration.audioStorageMode != .memoryOnly && configuration.piiRedactionEnabled != true
+            && configuration.maskSavedVoices != true
+    }
+
+    func request(_ page: MeetingCallSpeakerPageProfile, document: String, version: MeetingAXDocumentVersion) {
+        self.request { [readPage] in readPage(page, document, version) }
+    }
+
+    func request(_ read: @escaping @Sendable () async -> [MeetingCallSpeakerTile]) {
+        self.lock.withLock {
+            let began = self.clock()
+            guard !self.stopped, !self.paused, self.pending == nil, began >= self.nextRequest else { return }
+            self.nextRequest = began + 0.5
+            self.pending = Task.detached(priority: .utility) { [weak self] in
+                let tiles = Task.isCancelled ? [] : await read()
+                self?.accept(tiles, began: began)
+            }
+        }
+    }
+
+    private func accept(_ tiles: [MeetingCallSpeakerTile], began: TimeInterval) {
+        self.lock.withLock {
+            self.pending = nil
+            guard !self.stopped, !self.paused, !Task.isCancelled else { return }
+            let elapsed = self.clock() - began
+            self.nextRequest = began + min(1.5, max(0.5, elapsed * 3))
+            self.timeline.add((0...0.65).contains(elapsed) ? tiles : [], at: began)
+        }
+    }
+
+    func joinCurrentRead() async {
+        let task = self.lock.withLock { self.pending }
+        await task?.value
+    }
+
+    func setPaused(_ value: Bool) {
+        self.lock.withLock {
+            guard !self.stopped, self.paused != value else { return }
+            self.paused = value
+            self.timeline.add([], at: self.clock())
+            if value { self.pending?.cancel() }
+        }
+    }
+
+    func stop() async {
+        let pending = self.lock.withLock {
+            self.stopped = true
+            return self.pending
+        }
+        pending?.cancel()
+        await pending?.value
+    }
+
+    func takeTimeline() -> MeetingCallSpeakerTimeline? {
+        self.lock.withLock {
+            guard self.stopped, !self.timeline.turns.isEmpty else { return nil }
+            defer { self.timeline = .init() }
+            return self.timeline
+        }
+    }
+}
+
+nonisolated enum MeetingCallSpeakerAXSource {
+    static func read(_ profile: MeetingCallSpeakerPageProfile, document: String,
+                     version: MeetingAXDocumentVersion) -> [MeetingCallSpeakerTile] {
+        guard AXIsProcessTrusted(), let area = version.frames.last else { return [] }
+        let surface = MeetingCommunicationAXHierarchy<AXUIElement>.Surface(
+            document: document,
+            urlFingerprint: version.urlFingerprint,
+            frames: version.frames,
+            controls: []
+        )
+        var reader = MeetingMuteControlLocator.Reader()
+        reader.nodesRemaining = 1_500
+        reader.attributesRemaining = 5_000
+        guard (try? surface.stillOwnsFrames(reader: &reader)) == true else { return [] }
+        var page = MeetingCallSpeakerPage<MeetingMuteControlLocator.Reader>(profile: profile)
+        let reading = page.read(root: area, reader: &reader)
+        guard reading.status == .complete, (try? surface.stillOwnsFrames(reader: &reader)) == true else { return [] }
+        return reading.tiles
+    }
+}
+#endif

@@ -15,8 +15,17 @@ nonisolated struct GoogleMeetCommunicationModule: CommunicationObservationModule
         guard let semantic = try? SemanticCommunicationModule(descriptor: descriptor) else { return nil }
         // Continue to use the pinned accessibility controls after discovery. The local
         // microphone button exposes both transitions even when no icon can be captured.
-        return .init(module: Self(semantic: semantic), allowsLegacyURLDetection: true)
+        return .init(module: Self(semantic: semantic), allowsLegacyURLDetection: true,
+            speakerPage: self.speakerPage)
     }
+
+    static let speakerPage = MeetingCallSpeakerPageProfile(
+        nameClass: "XEazBc",
+        markerClass: "oZRSLe",
+        speakingClasses: ["kssMZb", "v5h6Xc"],
+        marksSpeakerInsideTile: true,
+        otherTileClass: "dkjMxf"
+    )
 
     func matches(bundleIdentifier: String, documentURL: String?) -> Bool {
         self.semantic.matches(bundleIdentifier: bundleIdentifier, documentURL: documentURL)

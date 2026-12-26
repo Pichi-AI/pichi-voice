@@ -13,6 +13,7 @@ struct MeetingCaptureStopResult: Sendable {
     var transcriptionDeferred: Bool = false
     var liveCoverageIncomplete: Bool = false
     var liveAudioShed: Bool = false
+    var nameCallSpeakers: (@Sendable () -> Void)? = nil
 }
 // PRODUCTION_CAPTURE_ERROR
 // PRODUCTION_CAPTURE_CONTINUITY
@@ -108,6 +109,11 @@ actor MeetingDesktopCaptureStopProbe {
     struct PrivacyStopProbe: Sendable {
         func stop() async { fatalError("Mute observation is outside this transport probe") }
     }
+    struct CallStopProbe: Sendable {
+        var speakers: CallStopProbe? { nil }
+        func naming(for _: UUID) -> @Sendable () -> Void { { } }
+        func stop() async { fatalError("No microphone in the stop probe") }
+    }
     struct MicrophoneControlProbe: Sendable {
         func beginFinishing() { fatalError("Microphone control is outside this transport probe") }
         func finish() { fatalError("Microphone control is outside this transport probe") }
@@ -125,7 +131,7 @@ actor MeetingDesktopCaptureStopProbe {
         let comparisonProbe: ComparisonProbe? = nil
         let streamingTee: MeetingMultiTrackCaptureTee?
         let privacyGate: PrivacyStopProbe? = nil
-        let muteMonitor: PrivacyStopProbe? = nil
+        let muteMonitor: CallStopProbe? = nil
         let microphoneControl: MicrophoneControlProbe? = nil
     }
     private var activeCapture: ActiveCapture?

@@ -83,17 +83,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
         let began = mach_absolute_time()
         let options: CGWindowListOption = boundWindowID == nil ? [.optionAll, .excludeDesktopElements] : .optionIncludingWindow
         guard let records = CGWindowListCopyWindowInfo(options, boundWindowID ?? kCGNullWindowID) as? [[String: Any]], records.count <= 4096 else { return nil }
-        let descriptors = records.compactMap { row -> MeetingMuteControlLocator.WindowDescriptor? in
-            guard (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid,
-                  (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
-                  let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
-                  boundWindowID == nil || boundWindowID == id,
-                  let value = row[kCGWindowBounds as String] as? [String: Any],
-                  let frame = CGRect(dictionaryRepresentation: value as CFDictionary) else { return nil }
-            return .init(windowID: id, processID: pid, bundleIdentifier: application.bundleIdentifier,
-                         frame: frame, title: row[kCGWindowName as String] as? String)
-        }
-        guard descriptors.count <= 16 else { return nil }
+        guard let descriptors = Self.windowDescriptors(records, application: application, processID: pid, boundWindowID: boundWindowID) else { return nil }
         if descriptors.isEmpty { return [] }
         do {
             var reader = MeetingMuteControlLocator.Reader()
@@ -135,12 +125,26 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                         areaPath = path
                         browserURL = rawURL
                     }
-                    let selectors = candidates.filter { $0.matches(bundleIdentifier: application.bundleIdentifier, documentURL: browserURL) }
-                        .flatMap { $0.descriptor.selectors }
-                    let surface = try Hierarchy.surface(prefix: areaPath ?? [window], browserURL: browserURL, reader: &reader) { item, reader in
+                    let matching = candidates.filter { $0.matches(bundleIdentifier: application.bundleIdentifier, documentURL: browserURL) }
+                    let selectors = matching.flatMap { $0.descriptor.selectors }
+                    let registrations = matching.compactMap { modules.registration(id: $0.descriptor.id) }
+                    let depth = registrations.map(\.browserControlDepth).max() ?? 16
+                    let connected = matching.flatMap { $0.descriptor.callRules.connected }
+                    let microphones = matching.flatMap { $0.descriptor.microphoneRules.muted + $0.descriptor.microphoneRules.unmuted }
+                    var anchors: [Hierarchy.Control] = [], buttons: [Hierarchy.Control] = [], phases: [Hierarchy.Control] = []
+                    var surface = try Hierarchy.surface(prefix: areaPath ?? [window], browserURL: browserURL, browserDepth: depth, reader: &reader) { item, reader in
                         guard let element = item.path.last else { return false }
                         let value = try self.control(element, ancestors: item.ancestors, reader: &reader)
-                        return selectors.contains { $0.matches(value) }
+                        guard selectors.contains(where: { $0.matches(value) }) else { return false }
+                        if connected.contains(where: { $0.matches(value) }) { anchors.append(item) }
+                        else if microphones.contains(where: { $0.matches(value) }) { buttons.append(item) }
+                        else { phases.append(item) }
+                        return true
+                    }
+                    if registrations.contains(where: \.readsControlsNearLeaveButton) {
+                        // Keep conflicting phases. Never accept an arbitrary peer control or a tied toolbar.
+                        let local = Hierarchy.localMicrophone(near: anchors, among: buttons)
+                        surface = surface?.keeping(anchors + phases + local)
                     }
                     guard let surface else { return nil }
                     cached = CachedWindow(window: window, areaPath: areaPath, surface: surface)
@@ -164,6 +168,21 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             }
             return results
         } catch { return nil }
+    }
+
+    static func windowDescriptors(_ records: [[String: Any]], application: MeetingApplicationIdentity, processID: Int32,
+                                  boundWindowID: UInt32?) -> [MeetingMuteControlLocator.WindowDescriptor]? {
+        let descriptors = records.compactMap { row -> MeetingMuteControlLocator.WindowDescriptor? in
+            guard (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == processID,
+                  (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
+                  let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
+                  boundWindowID == nil || boundWindowID == id,
+                  let value = row[kCGWindowBounds as String] as? [String: Any],
+                  let frame = CGRect(dictionaryRepresentation: value as CFDictionary) else { return nil }
+            return .init(windowID: id, processID: processID, bundleIdentifier: application.bundleIdentifier,
+                         frame: frame, title: row[kCGWindowName as String] as? String)
+        }
+        return descriptors.count <= 512 ? descriptors : nil
     }
 
     /// A full-screen browser can expose its focused window while AXWindows is empty.

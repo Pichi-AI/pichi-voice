@@ -23085,6 +23085,40 @@
         }
       }
     },
+    "Use names from call tiles": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use names from call tiles"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Имена с плиток участников"
+          }
+        }
+      }
+    },
+    "Match voices to tiles in Zoom, Google Meet and Telemost. Zoom window images are checked in memory only. Matched names are saved in the transcript.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Match voices to tiles in Zoom, Google Meet and Telemost. Zoom window images are checked in memory only. Matched names are saved in the transcript."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сопоставлять голоса с плитками в Zoom, Google Meet и Телемосте. Кадры окна Zoom обрабатываются только в памяти. Найденные имена сохраняются в расшифровке."
+          }
+        }
+      }
+    },
     "Sync microphone with call": {
       "extractionState": "manual",
       "localizations": {

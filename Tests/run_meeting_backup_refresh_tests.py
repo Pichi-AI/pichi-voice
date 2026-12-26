@@ -148,8 +148,8 @@ def main() -> None:
     detection_save = "\n".join(declaration(source, marker) for marker in (
         "if self.privateState.setupDraft.autoDetectEnabled != self.privateState.setupDraftBeforeEditing.autoDetectEnabled",
         "if self.privateState.setupDraft.browserDetectionEnabled != self.privateState.setupDraftBeforeEditing.browserDetectionEnabled",
-        "if self.privateState.setupDraft.followCallMicrophone != self.privateState.setupDraftBeforeEditing.followCallMicrophone",
     ))
+    detection_save += "\n" + next(line for line in source.splitlines() if "self.privateState.setupDraft.saveCallObservationChanges(" in line)
     swift = r'''
 import AppKit
 import Combine
@@ -173,6 +173,7 @@ final class SettingsStore {
     var meetingAutoDetectEnabled = true
     var meetingAutoDetectBrowserEnabled = true
     var meetingFollowCallMicrophone = true
+    var meetingUseCallSpeakerNames = false
     var meetingAudioRetentionPolicy = 7
     var fluidMeetEnabled = true
 }
@@ -358,7 +359,9 @@ struct StartReadiness {
     SettingsStore.shared.meetingAutoDetectEnabled = false
     SettingsStore.shared.meetingAutoDetectBrowserEnabled = false
     SettingsStore.shared.meetingFollowCallMicrophone = false
+    SettingsStore.shared.meetingUseCallSpeakerNames = true
     stale.saveDetection()
+    check(SettingsStore.shared.meetingUseCallSpeakerNames, "an unchanged sheet keeps a newer choice of call naming")
     check(!SettingsStore.shared.meetingFollowCallMicrophone, "an unchanged sheet preserves a newer call microphone preference")
     check(!SettingsStore.shared.meetingAutoDetectEnabled && !SettingsStore.shared.meetingAutoDetectBrowserEnabled,
           "saving unchanged settings preserves newer detection choices")
@@ -366,7 +369,9 @@ struct StartReadiness {
     edited.setupDraft.autoDetectEnabled = false
     edited.setupDraft.browserDetectionEnabled = false
     edited.setupDraft.followCallMicrophone = false
+    edited.setupDraft.useCallSpeakerNames.toggle()
     edited.saveDetection()
+    check(SettingsStore.shared.meetingUseCallSpeakerNames == edited.setupDraft.useCallSpeakerNames, "explicit call naming preference is saved")
     check(!SettingsStore.shared.meetingFollowCallMicrophone, "saving an explicit call microphone switch edit persists it")
     check(!SettingsStore.shared.meetingAutoDetectEnabled && !SettingsStore.shared.meetingAutoDetectBrowserEnabled,
           "explicit switch edits are saved")

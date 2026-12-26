@@ -84,7 +84,7 @@ final nonisolated class MeetingMicrophoneMuteMonitor: @unchecked Sendable {
     /// SCScreenshotManager and SCShareableContent expose no cancellation API. Keep at most one
     /// native request across monitor instances, including a retired generation awaiting reply.
     /// Stopping joins observation delivery, not an undocumented native cancellation operation.
-    private final class NativeRequestLease: @unchecked Sendable {
+    final class NativeRequestLease: @unchecked Sendable {
         private let lock = NSLock()
         private var owner: UUID?
         func acquire() -> UUID? {

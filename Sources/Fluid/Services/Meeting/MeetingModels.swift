@@ -346,6 +346,8 @@ nonisolated struct MeetingCaptureConfiguration: Codable, Equatable {
     var piiRedactionEnabled: Bool? = nil
     /// Frozen at macOS capture admission. Missing from older configurations, which followed the call.
     var followCallMicrophone: Bool?
+    /// Opt-in for the bound call only. Absence never authorizes reading names.
+    var useCallSpeakerNames: Bool? = nil
     /// A frozen local data-handling requirement, independent of the inference backend.
     var requiresEncryptedPersistence: Bool? = nil
     /// An explicit request override, separate from ambient saved-backend preferences.
@@ -1131,7 +1133,10 @@ nonisolated struct MeetingSessionSpeaker: Codable, Identifiable, Equatable {
             if speaker.isLocalUser && originalNumber == 0 { return speaker }
             let number = keepsNumber ? originalNumber : reserveNextNumber()
             speaker.generatedParticipantNumber = number
-            if !speaker.isLocalUser {
+            // Renumbering after an owner correction must preserve an assigned
+            // name without treating an automatic match as a user-entered alias.
+            let hasName = speaker.identityCandidates.contains { !$0.rejected && $0.displayName == speaker.displayName }
+            if !speaker.isLocalUser, !hasName {
                 speaker.displayName = String(format: speakerNameFormat, Int64(number))
             }
             return speaker
@@ -2331,6 +2336,8 @@ nonisolated struct MeetingCaptureStopResult {
     var liveCoverageIncomplete: Bool = false
     /// Live recognition shed an interval of this recording and kept running.
     var liveAudioShed: Bool = false
+    /// Ephemeral, one-shot evidence for this stop only. Never encoded with a session or a retry.
+    var nameCallSpeakers: (@Sendable (inout MeetingSession) -> Void)? = nil
 }
 
 nonisolated struct MeetingProcessingResult: Codable {
