@@ -73,7 +73,7 @@ extension MeetingSegmentPlayback {
                         formats[slice.source] = (range.end, scale)
                     }
                     guard let format = formats[slice.source] else { continue }
-                    let start = MeetingSegmentPlaybackPlan.elapsed(at: slice.position, in: stretches)
+                    let start = MeetingSegmentPlaybackPlan.elapsed(at: slice.position, inMerged: stretches)
                     let source = CMTimeRange(start: MeetingAudioExporter.time(slice.start, format.scale), end: MeetingAudioExporter.time(slice.end, format.scale))
                     try MeetingAudioExporter.insert(source, of: sound.track, into: output, start: MeetingAudioExporter.time(start, format.scale),
                                                     end: MeetingAudioExporter.time(start + slice.duration, format.scale),
@@ -163,6 +163,19 @@ nonisolated extension MeetingSegmentPlaybackPlan {
             guard late < slice.duration, slice.start + late < slice.end else { return }
             joined.append(Slice(source: slice.source, start: slice.start + late, end: slice.end, position: slice.position + late, duration: slice.duration - late))
         }
+    }
+
+    /// Only for the union returned by stretches(of:). Its ends increase even when speakers
+    /// overlap. Single-track pieces can have out-of-order ends and keep their first-match rule.
+    static func elapsed(at position: Double, inMerged stretches: [Stretch]) -> Double {
+        var low = 0, high = stretches.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if position < stretches[mid].position + stretches[mid].duration { high = mid } else { low = mid + 1 }
+        }
+        guard low < stretches.count else { return stretches.last.map { $0.elapsed + $0.duration } ?? 0 }
+        let piece = stretches[low]
+        return piece.elapsed + max(0, position - piece.position)
     }
 
     /// The time in which any voice has sound. What plays leaves out only the time without a sound in all of them.

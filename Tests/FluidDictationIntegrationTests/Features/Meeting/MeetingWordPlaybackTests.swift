@@ -116,6 +116,26 @@ final class MeetingWordPlaybackTests: XCTestCase {
         XCTAssertEqual(Plan.position(at: 10, in: pieces), 20)
     }
 
+    func testMergedPlaybackTimeMatchesFirstMatchAcrossManyGapsAndOverlaps() {
+        typealias Plan = MeetingSegmentPlaybackPlan
+        let source = Plan.Source(url: URL(fileURLWithPath: "/synthetic.mp4"), track: 1)
+        let pieces = (0..<4_096).map { index in
+            Plan.Slice(source: source, start: 0, end: 1, position: Double(index) * 2, duration: 1)
+        }
+        let other = stride(from: 0, to: pieces.count, by: 3).map { index in
+            Plan.Slice(source: source, start: 0, end: 1, position: Double(index) * 2 + 0.25, duration: 1)
+        }
+        let merged = Plan.stretches(of: [pieces, other])
+        XCTAssertEqual(merged.count, pieces.count)
+        XCTAssertEqual(Plan.elapsed(at: 1, inMerged: []), 0)
+        for index in stride(from: merged.count - 1, through: 0, by: -17) {
+            let start = merged[index].position, end = start + merged[index].duration
+            for position in [start - 0.25, start, end.nextDown, end, end.nextUp, end + 0.4] {
+                XCTAssertEqual(Plan.elapsed(at: position, inMerged: merged), Plan.elapsed(at: position, in: merged))
+            }
+        }
+    }
+
     private func word(_ text: String, _ start: Double, _ end: Double) -> MeetingTranscriptSegment {
         .init(id: UUID(), start: .init(value: Int64((start * 1000).rounded()), timescale: 1000), end: .init(value: Int64((end * 1000).rounded()), timescale: 1000),
               sourceTrackID: UUID(), speakerID: nil, text: text, revision: 0, status: .final, overlap: .none, completeness: .complete)

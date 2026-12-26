@@ -71,6 +71,34 @@ final class MeetingTranscriptListeningTests: XCTestCase {
 
     // MARK: - The page
 
+    func testAllLightsUseTheSameMomentIncludingTheEndOfAnOverlap() {
+        let listening = MeetingTranscriptListening()
+        func paragraph(_ text: String, until end: Int64) -> MeetingTranscriptListening.Paragraph {
+            let word = MeetingTranscriptSegment(
+                id: UUID(),
+                start: .init(value: 0, timescale: 1),
+                end: .init(value: end, timescale: 1),
+                sourceTrackID: UUID(),
+                speakerID: nil,
+                text: text,
+                revision: 0,
+                status: .final,
+                overlap: .none,
+                completeness: .complete
+            )
+            return .init(segments: [word])
+        }
+        let primary = paragraph("First", until: 4), other = paragraph("Second", until: 2)
+        let before = MeetingTranscriptListening.Moment(position: Double(2).nextDown, segment: primary.id, isWholeRecording: true)
+        XCTAssertEqual(listening.spoken(in: primary, at: before), NSRange(location: 0, length: 5))
+        XCTAssertEqual(listening.spoken(in: other, at: before), NSRange(location: 0, length: 6))
+        let boundary = MeetingTranscriptListening.Moment(position: 2, segment: primary.id, isWholeRecording: true)
+        XCTAssertNil(listening.spoken(in: other, at: boundary))
+        XCTAssertNotNil(listening.spoken(in: primary, at: boundary))
+        XCTAssertNil(listening.spoken(in: other, at: .init(position: 1, segment: primary.id, isWholeRecording: false)))
+        XCTAssertNil(listening.spoken(in: primary, at: nil))
+    }
+
     func testTheSoundGoesOnThroughBothVoicesAndTheirWordsAreLit() async throws {
         let host = try await self.open(Recording.recording(in: MeetingSessionStore.shared), showing: Self.ada)
         defer { host.close() }
@@ -250,6 +278,13 @@ final class MeetingTranscriptListeningTests: XCTestCase {
 
         try self.press("Forward 5 seconds", on: host)
         await self.wait(host, "The page of the chosen moment") { (28...45).contains { self.isLit($0, on: host) && self.inSight($0, on: host) } }
+
+        // Returning to a released page rebuilds its word ranges, even with the player paused.
+        try self.press("Pause playback", on: host)
+        await self.wait(host, "Paused") { host.playerSays("Play recording") }
+        for _ in 0..<6 { try self.press("Back 5 seconds", on: host) }
+        await self.wait(host, "A word on the first page is lit again") { (0...16).contains { self.isLit($0, on: host) && self.inSight($0, on: host) } }
+        XCTAssertTrue(host.playerSays("Play recording"))
     }
 
     // MARK: - The light
