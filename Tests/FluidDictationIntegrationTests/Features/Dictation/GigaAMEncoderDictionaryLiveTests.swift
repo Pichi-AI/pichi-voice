@@ -70,6 +70,7 @@ final class GigaAMEncoderDictionaryLiveTests: XCTestCase {
         }
         do {
             try await referenceProvider.prepare(progressHandler: nil)
+            let referenceKey = try XCTUnwrap(referenceProvider.pronunciationProfileModelKey)
             var captures: [String: [PronunciationEnrollmentCapture]] = [:]
             var key: String?
             for clip in manifest.cases where clip.kind == "reference" {
@@ -78,11 +79,14 @@ final class GigaAMEncoderDictionaryLiveTests: XCTestCase {
                 let alignment = try XCTUnwrap(result.dictionaryLearningAlignment)
                 XCTAssertFalse(alignment.featureFrames.isEmpty)
                 XCTAssertTrue(alignment.featureFrames.allSatisfy { $0.extractorVersion == GigaAMEncoderFeatures.extractorVersion })
+                XCTAssertEqual(referenceKey, alignment.modelKey)
+                XCTAssertEqual(referenceProvider.pronunciationProfileModelKey, referenceKey)
                 key = alignment.modelKey
                 let lower = Int((try XCTUnwrap(clip.focal_start)) * 16_000)
                 let upper = Int((try XCTUnwrap(clip.focal_end)) * 16_000)
                 let selected = alignment.words.filter { ($0.start + $0.end) / 2 >= Double(lower) / 16_000 && ($0.start + $0.end) / 2 <= Double(upper) / 16_000 }
                 let heard = selected.map(\.text).joined(separator: " ")
+                XCTAssertFalse(heard.isEmpty, "An enrolled correction must include at least one recognized word")
                 let evidence = DictionaryLearningAudioEvidence(recordingID: UUID(), modelKey: alignment.modelKey,
                     observedText: heard, sourceWordRange: 0..<max(1, selected.count),
                     sourceSampleRange: 0..<samples.count, focalSampleRange: lower..<upper, samples: samples,
@@ -113,17 +117,32 @@ final class GigaAMEncoderDictionaryLiveTests: XCTestCase {
                 XCTAssertFalse(referenceProvider.isReady)
                 try await provider.prepare(progressHandler: nil)
             }
+            let loadedKey = try XCTUnwrap(provider.pronunciationProfileModelKey)
             var rows: [[String: Any]] = []
+            #if DEBUG
+            provider.dictionaryDiagnosticsForTesting = { diagnostics, confidence in
+                let reasons = diagnostics.map { item in
+                    (entries.firstIndex { $0.id == item.entryID }.map(String.init) ?? "?") + "/" + item.reason.rawValue
+                }
+                print("DICTIONARY_PROBE row=\(rows.count) reasons=\(reasons) confidence=\(confidence)")
+            }
+            #endif
             for clip in manifest.cases where clip.kind != "reference" {
                 let samples = try Self.samples(clip.path)
                 let start = Date()
                 let result = try await provider.transcribeFinal(samples)
                 let alignment = try XCTUnwrap(result.dictionaryLearningAlignment)
                 XCTAssertFalse(alignment.featureFrames.isEmpty)
+                XCTAssertEqual(alignment.modelKey, loadedKey)
+                XCTAssertEqual(provider.pronunciationProfileModelKey, loadedKey)
                 if referenceProvider !== provider {
                     XCTAssertNotEqual(alignment.modelKey, key)
                     XCTAssertEqual(provider.lastFinalizationMetrics?.preparedTerms, manifest.terms.count)
                     XCTAssertEqual(provider.lastFinalizationMetrics?.retryableReferenceIssues, 0)
+                }
+                if clip.kind == "negative" {
+                    XCTAssertTrue(alignment.acousticEvidence.isEmpty, "Unexpected acoustic correction on a control")
+                    XCTAssertEqual(result.text, alignment.originalText)
                 }
                 rows.append(["name": clip.name, "kind": clip.kind, "label": clip.label as Any? ?? NSNull(),
                     "corrected": result.text, "raw_words": alignment.words.map { ["text": $0.text, "start": $0.start, "end": $0.end] as [String: Any] },

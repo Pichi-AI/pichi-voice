@@ -244,6 +244,33 @@ final class GigaAMDictionaryCacheIdentityXCTests: XCTestCase {
             endOfUtteranceProbability: nil, processingDuration: 0)
     }
 
+    func testConfidentMisspellingStillNeedsExactTextAndMatchingAudio() async throws {
+        let reference = try self.features([0, 1, 2, 3, 4, 5])
+        let unrelated = try self.features([7, 8, 9, 10, 11, 12])
+        let model = "synthetic-checkpoint"
+        let term = GigaAMEncoderDictionary.Term(entryID: UUID(), label: "OrbiTex", modelKey: model,
+            references: [reference, reference, reference], observedVariants: ["орбитикс"], confirmedSpellings: ["орбитикс"])
+        let prepared = try GigaAMEncoderDictionary.prepare(terms: [term], modelKey: model)
+        func read(_ word: String, features: GigaAMEncoderFeatures,
+                  entries: [SettingsStore.CustomDictionaryEntry] = []) async throws -> String {
+            try await GigaAMEncoderDictionary.correct(
+                transcript: self.transcript("🙂 " + word, [(word, 0, 0.24)], confidence: 0.97),
+                features: features, modelKey: model, words: prepared.words, entries: entries
+            ).text
+        }
+        let known = try await read("Орбитикс!", features: reference)
+        XCTAssertEqual(known, "🙂 OrbiTex!")
+        for neighbor in ["орбита", "орбитекс", "орбитикс2", "орбитикс+", "орбитикс#"] {
+            let result = try await read(neighbor, features: reference)
+            XCTAssertEqual(result, "🙂 " + neighbor)
+        }
+        let mismatch = try await read("орбитикс", features: unrelated)
+        XCTAssertEqual(mismatch, "🙂 орбитикс")
+        let claimed = try await read("орбитикс", features: reference,
+            entries: [.init(triggers: ["орбитикс"], replacement: "Manual")])
+        XCTAssertEqual(claimed, "🙂 орбитикс")
+    }
+
     func testEncoderDictionaryCorrectionArbitrationWindowsBudgetsAndCancellation() async throws {
         let reference = try self.features([0, 1, 2, 3, 4, 5])
         let model = "synthetic-encoder-checkpoint-v1"

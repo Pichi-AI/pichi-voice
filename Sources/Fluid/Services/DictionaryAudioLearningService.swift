@@ -116,9 +116,7 @@ final class DictionaryAudioLearningService {
         canProcessHistory: @escaping @MainActor () -> Bool = {
             DictionaryMatcherExperiment.sharedFeaturesEnabled && AppServices.shared.asr.activeExclusiveActivity == nil
         },
-        isCurrent: @escaping @MainActor (SettingsStore.CustomDictionaryEntry) -> Bool = {
-            DictionaryMatcherExperiment.sharedFeaturesEnabled && SettingsStore.shared.customDictionaryEntries.contains($0)
-        }
+        isCurrent: (@MainActor (SettingsStore.CustomDictionaryEntry) -> Bool)? = nil
     ) {
         self.store = store
         self.settings = settings ?? .shared
@@ -128,7 +126,15 @@ final class DictionaryAudioLearningService {
         self.prepareSavedPronunciations = prepareSavedPronunciations
         self.canProcess = canProcess
         self.canProcessHistory = canProcessHistory
-        self.isCurrent = isCurrent
+        self.isCurrent = isCurrent ?? { [settings = self.settings] entry in
+            guard DictionaryMatcherExperiment.sharedFeaturesEnabled else { return false }
+            // A later spelling of the same word can arrive before the first
+            // recording drains. Preserve that evidence only for append-only edits.
+            let matches = settings.customDictionaryEntries.filter { $0.id == entry.id }
+            guard matches.count == 1, let current = matches.first else { return false }
+            return current.replacement == entry.replacement && current.caseSensitive == entry.caseSensitive &&
+                current.triggers.starts(with: entry.triggers)
+        }
     }
 
     /// Cancel encoder work immediately when audio activity starts. Retry the same bounded request when it ends.

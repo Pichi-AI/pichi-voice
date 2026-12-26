@@ -59,11 +59,13 @@ final class HistoryDictionaryAudioLearningService {
         let alignment = Self.alignmentSelection(history: history, selection: selection, candidate: candidate, plan: plan)
         let identity = "\(selection.entryID.uuidString):\(audio.fileName):\(selection.range.location):\(selection.range.length):\(dictionaryEntry.id.uuidString):\(selection.sourceText)"
         let selectedModel = SettingsStore.shared.selectedSpeechModel
-        let evidenceID = Self.stableID("history-request:\(selectedModel.rawValue):\(identity)")
+        guard let modelKey = AppServices.shared.asr.fileTranscriptionProvider.pronunciationProfileModelKey else { return false }
+        let evidenceID = Self.requestID(identity: identity, model: selectedModel.rawValue, modelKey: modelKey)
         let generation = DictionaryMatcherExperiment.generation
         let isValid: @MainActor () -> Bool = {
             guard PrivateProfileStorage.isReadable(selection.profile), PrivateProfileStorage.acceptsNewWork,
                   SettingsStore.shared.selectedSpeechModel == selectedModel,
+                  AppServices.shared.asr.fileTranscriptionProvider.pronunciationProfileModelKey == modelKey,
                   DictionaryMatcherExperiment.sharedFeaturesEnabled, generation == DictionaryMatcherExperiment.generation,
                   Self.entryStillEligible(dictionaryEntry, entries: SettingsStore.shared.customDictionaryEntries, allowMissing: wasNew),
                   FileManager.default.fileExists(atPath: url.path),
@@ -100,7 +102,7 @@ final class HistoryDictionaryAudioLearningService {
                 fileURL: url, recordingID: Self.recordingID(entryID: history.id, fileName: audio.fileName), profile: selection.profile, ownedByLearningWorker: true
             )
             try Task.checkCancellation()
-            guard isValid() else { return nil }
+            guard isValid(), recording.alignment.modelKey == modelKey else { return nil }
             let evidence = try DictionaryLearningAlignmentResolver.resolve(
                 recording: recording, deliveredTextBeforeEdit: alignment.text,
                 selectedUTF16Range: alignment.range, observedText: alignment.observed
@@ -153,8 +155,13 @@ final class HistoryDictionaryAudioLearningService {
         return matches.isEmpty ? allowMissing : matches.count == 1 && matches[0] == entry
     }
 
-    /// A selected fragment has one queue identity. Each admitted recognizer owns a
-    /// different audio file and undo receipt for it, even after an artifact update.
+    /// Deleting an old sample must not cancel a replay after an artifact
+    /// change, even if both versions have the same display name.
+    nonisolated static func requestID(identity: String, model: String, modelKey: String) -> UUID {
+        self.stableID("history-request:\(model):\(modelKey.utf8.count):\(modelKey):\(identity)")
+    }
+
+    /// The sample ID also binds the actual alignment returned by the provider.
     nonisolated static func sampleID(for approval: UUID, modelKey: String) -> UUID {
         self.stableID("history-sample:\(approval.uuidString):\(modelKey)")
     }

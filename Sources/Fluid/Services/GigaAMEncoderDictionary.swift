@@ -16,7 +16,15 @@ nonisolated enum GigaAMEncoderDictionary {
         let references: [GigaAMEncoderFeatures]
         let observedVariants: [String]
         var negatives: [GigaAMEncoderFeatures] = []
+        /// Exact misspellings from successfully prepared independent corrections.
+        var confirmedSpellings: Set<String> = []
         var extractorVersion = GigaAMEncoderFeatures.extractorVersion
+    }
+
+    static func spellingKey(_ text: String) -> String {
+        var word = text[...]
+        while let last = word.last, ".,!?…".contains(last) { word.removeLast() }
+        return word.lowercased()
     }
 
     struct Cohort: Sendable {
@@ -314,10 +322,16 @@ nonisolated enum GigaAMEncoderDictionary {
                 guard range.count <= 4, !self.crossesSentence(range, words: source) else {
                     diagnostics.append(.init(.invalidWordSpan, term.entryID)); continue
                 }
-                guard !source[range].contains(where: { $0.confidence >= 0.85 }) else {
-                    diagnostics.append(.init(.confidentSource, term.entryID)); continue
-                }
                 let heard = source[range].map(\.text).joined(separator: " ")
+                let confident = source[range].contains { $0.confidence >= 0.85 }
+                if confident {
+                    // CTC may be confident about exactly the spelling the user
+                    // corrected. Never use this exception for merely similar words.
+                    guard range.count == 1, !term.confirmedSpellings.isEmpty,
+                          term.confirmedSpellings.contains(Self.spellingKey(heard)) else {
+                        diagnostics.append(.init(.confidentSource, term.entryID)); continue
+                    }
+                }
                 guard let lexical = GigaAMDictionaryLexicalEvidence.compare(
                     heard: heard, canonical: term.label, observedVariants: term.observedVariants
                 ) else { diagnostics.append(.init(.protectedContent, term.entryID)); continue }
@@ -356,7 +370,7 @@ nonisolated enum GigaAMEncoderDictionary {
                         if best == nil || ordinary.distance / cohort.calibration.acceptanceDistance < best!.match.distance / best!.limit {
                             best = (ordinary, cohort.calibration.acceptanceDistance, false)
                         }
-                    } else if !terminalLetter, let limit = cohort.calibration.corroboratedAcceptanceDistance,
+                    } else if !confident, !terminalLetter, let limit = cohort.calibration.corroboratedAcceptanceDistance,
                        supportsObservedStem(),
                        let corroborated = try GigaAMAcousticMatcher.matchEncoderCorroborated(
                         query: cut, references: cohort.references, calibration: cohort.calibration,

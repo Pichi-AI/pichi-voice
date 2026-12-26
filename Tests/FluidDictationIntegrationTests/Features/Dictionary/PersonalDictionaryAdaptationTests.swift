@@ -80,6 +80,28 @@ extension PichiDictionaryCorrectionFlowTests {
 
 @MainActor
 final class PersonalDictionaryAdaptationTests: XCTestCase {
+    func testConfidentCorrectionNeedsDistinctRecordingsAndUncommonSpelling() {
+        func capture(_ spelling: String, id: UUID? = UUID()) -> PronunciationEnrollmentCapture {
+            .init(values: [1], sourceFrameCount: 1, modelKey: "synthetic",
+                  observedText: spelling, sourceRecordingID: id)
+        }
+        let first = capture("орбитикс"), second = capture("ОРБИТИКС.")
+        let confirmed = GigaAMEncoderDictionaryStorage.confirmedSpellings
+        XCTAssertTrue(confirmed([first, first, second], "OrbiTex").isEmpty)
+        XCTAssertTrue(confirmed([first, second, capture("орбитикс", id: nil)], "OrbiTex").isEmpty)
+        XCTAssertTrue(confirmed([first, second, capture("орбитикс")], "Other").isEmpty)
+        XCTAssertTrue(confirmed([first, second, capture("орбитикс")], "OrbiTex2").isEmpty)
+        XCTAssertTrue(confirmed([capture("сегодня"), capture("сегодня"), capture("сегодня")], "Segodnya").isEmpty)
+        XCTAssertTrue(confirmed([capture("alpha"), capture("alpha"), capture("alpha")], "Alfa").isEmpty)
+        XCTAssertTrue(confirmed([capture("Orbit"), capture("Orbit"), capture("Orbit")], "Orbit").isEmpty)
+        let result = confirmed([first, second, capture("орбитикс")], "OrbiTex")
+        if DictionaryKnownWords.knows("орбитикс", names: true) == false {
+            XCTAssertEqual(result, ["орбитикс"])
+        } else {
+            XCTAssertTrue(result.isEmpty)
+        }
+    }
+
     /// A history edit supplies the acoustic target. The references below stand in for successful
     /// extractions from separate recordings. No audio file, encoder inference or text alias is used.
     func testGigaAMReplaySeparatesObservedSpellingFromTransfer() async throws {

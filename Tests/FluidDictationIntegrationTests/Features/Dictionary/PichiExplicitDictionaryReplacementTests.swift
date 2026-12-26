@@ -158,6 +158,20 @@ final class PichiExplicitDictionaryReplacementTests: XCTestCase {
     }
 
     #if DEBUG
+    func testVetoLookupReadsOnlyAtFirstMatchAndRefreshesNextPass() throws {
+        let store = DictionaryTextRejectionStore(defaults: try XCTUnwrap(CorrectionMemoryDefaults(suiteName: nil)))
+        let id = UUID()
+        let first = store.rejectionCheck()
+        XCTAssertTrue(store.remember(entryID: id, label: "C++", heard: "C#"))
+        XCTAssertTrue(first(id, "C++", "c#"))
+        XCTAssertFalse(first(id, "C++", "C"))
+        XCTAssertFalse(first(id, "C", "C#"))
+        XCTAssertFalse(first(UUID(), "C++", "C#"))
+        XCTAssertTrue(store.remember(entryID: id, label: "C++", heard: "C"))
+        XCTAssertFalse(first(id, "C++", "C"))
+        XCTAssertTrue(store.rejectionCheck()(id, "C++", "C"))
+    }
+
     func testASRRebuildsAfterEditsAndHonorsVetoesInBothPasses() throws {
         let settings = SettingsStore.shared
         let original = settings.customDictionaryEntries

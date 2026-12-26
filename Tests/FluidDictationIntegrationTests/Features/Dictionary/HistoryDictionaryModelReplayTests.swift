@@ -11,6 +11,7 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
     private let request = UUID()
     private var warmed: [String] = []
     private var store: PronunciationDictionaryStore!
+    private var settings: SettingsStore!
     private var worker: DictionaryAudioLearningService!
 
     override func setUp() async throws {
@@ -19,6 +20,7 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let settings = SettingsStore(defaults: try XCTUnwrap(CorrectionMemoryDefaults(suiteName: nil)), initializeDesktop: false)
         settings.customDictionaryEntries = [self.entry]
+        self.settings = settings
         self.store = PronunciationDictionaryStore(fileURL: directory.appendingPathComponent("profiles.json"))
         self.worker = DictionaryAudioLearningService(
             store: self.store,
@@ -26,8 +28,7 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
             prepareSavedPronunciations: { [weak self] key in self?.warmed.append(key) },
             extract: { .init(values: [1, 0], sourceFrameCount: 4, modelKey: $0.modelKey) },
             canProcess: { true },
-            canProcessHistory: { true },
-            isCurrent: { settings.customDictionaryEntries.contains($0) }
+            canProcessHistory: { true }
         )
         addTeardownBlock { @MainActor [self] in
             await self.worker.prepareForPrivateProfileTransition()
@@ -36,11 +37,11 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
         }
     }
 
-    private func evidence(_ key: String) -> DictionaryLearningAudioEvidence {
+    private func evidence(_ key: String, recordingID: UUID? = nil, spelling: String = "synthetik") -> DictionaryLearningAudioEvidence {
         .init(
-            recordingID: self.recording,
+            recordingID: recordingID ?? self.recording,
             modelKey: key,
-            observedText: "synthetik",
+            observedText: spelling,
             sourceWordRange: 0..<1,
             sourceSampleRange: 0..<3,
             focalSampleRange: 1..<3,
@@ -65,6 +66,32 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
         XCTAssertTrue(accepted)
         await fulfillment(of: [completed], timeout: 3)
         return receipt
+    }
+
+    func testLearningKeepsBothRecordingsWhenTheNextCorrectionAddsAVariant() async throws {
+        let previous = SettingsStore.shared.automaticDictionaryLearningEnabled
+        SettingsStore.shared.automaticDictionaryLearningEnabled = true
+        defer { SettingsStore.shared.automaticDictionaryLearningEnabled = previous }
+        await self.worker.pauseForForegroundAdmission()
+        let completed = expectation(description: "Second correction finished")
+        let first = UUID(), second = UUID()
+        for (id, spelling) in [(first, "пиччи"), (second, "пи чи")] {
+            let candidate = AutomaticDictionaryCorrectionCandidate(heardText: spelling, correctedText: "Pichi")
+            let saved = try XCTUnwrap(self.worker.saveCorrectionWithoutAudio(
+                candidate: candidate, evidenceID: id, learnSpelling: true, isValid: { true }
+            ))
+            XCTAssertEqual(saved.addedTrigger, spelling)
+            let evidence = self.evidence("test-model", recordingID: id, spelling: spelling)
+            XCTAssertTrue(self.worker.enqueue(entry: saved.entry, evidenceID: id, explicitHistory: false,
+                isValid: { true }, didPersist: { _ in if id == second { completed.fulfill() } },
+                prepare: { evidence }))
+        }
+        XCTAssertEqual(self.settings.customDictionaryEntries.last?.triggers, ["пиччи", "пи чи"])
+        self.worker.resumeAfterForegroundAdmission()
+        await fulfillment(of: [completed], timeout: 3)
+        let profiles = await self.store.allProfiles()
+        XCTAssertEqual(profiles.count, 1)
+        XCTAssertEqual(Set(profiles.flatMap(\.enrollments).compactMap(\.sourceRecordingID)), [first, second])
     }
 
     func testOneHistoryApprovalCanTrainTwoModelsWithoutTransferringUndo() async throws {
@@ -119,6 +146,41 @@ final class HistoryDictionaryModelReplayTests: XCTestCase {
         let after = await self.store.allProfiles()
         XCTAssertEqual(after.first(where: { $0.modelKey == original.modelKey }), before.first)
         XCTAssertEqual(after.count, 2)
+    }
+
+    func testUndoAndRemovalKeepThePendingReplayOfANewerArtifact() async throws {
+        func request(_ key: String) -> UUID {
+            HistoryDictionaryAudioLearningService.requestID(identity: "same-fragment", model: "same-model", modelKey: key)
+        }
+        for undo in [false, true] {
+            let previousKey = "old-\(undo)", nextKey = "new-\(undo)"
+            let saved = expectation(description: "Previous sample saved")
+            let previous = self.evidence(previousKey)
+            var receipt: Receipt?
+            XCTAssertTrue(self.worker.enqueue(entry: self.entry, evidenceID: request(previousKey), isValid: { true },
+                didPersist: { receipt = $0; saved.fulfill() }, prepare: { previous }))
+            await fulfillment(of: [saved], timeout: 3)
+            let prior = try XCTUnwrap(receipt)
+            let profiles = await self.store.allProfiles()
+            let capture = try XCTUnwrap(profiles.first { $0.modelKey == previousKey }?.enrollments.first)
+            await self.worker.pauseForForegroundAdmission()
+            let ready = expectation(description: "New sample saved")
+            let next = self.evidence(nextKey)
+            XCTAssertTrue(self.worker.enqueue(entry: self.entry, evidenceID: request(nextKey), isValid: { true },
+                didPersist: { _ in ready.fulfill() }, prepare: { next }))
+            if undo {
+                let undone = try await self.worker.undoSavedCorrection(prior)
+                XCTAssertTrue(undone)
+            } else {
+                try await self.worker.removeSavedSample(capture, dictionaryEntryID: self.entry.id, expectedProfileLabel: self.entry.replacement)
+            }
+            XCTAssertEqual(self.worker.pendingCount, 1)
+            self.worker.resumeAfterForegroundAdmission()
+            await fulfillment(of: [ready], timeout: 3)
+            let updated = await self.store.allProfiles()
+            XCTAssertTrue(updated.contains { $0.modelKey == nextKey })
+            XCTAssertFalse(updated.contains { $0.modelKey == previousKey })
+        }
     }
 
     func testUndoCancelsAPendingRepeatOfTheSameHistoryApproval() async throws {

@@ -151,7 +151,7 @@ nonisolated enum GigaAMEncoderDictionary {
         let entryID: UUID; let label: String; let wordRange: ClosedRange<Int>; let frameRange: Range<Int>; let frameOffset: Int
         var absoluteFrameRange: Range<Int> { (frameOffset + frameRange.lowerBound)..<(frameOffset + frameRange.upperBound) }
     }
-    struct Output: Sendable { let text: String; let accepted: [AcceptedSpan] }
+    struct Output: Sendable { let text: String; let accepted: [AcceptedSpan]; let diagnostics: [Diagnostic] = [] }
     static func correct(transcript: GigaAMTranscript, windows: [GigaAMEncoderWindow], modelKey: String,
                         words: [PreparedTerm], entries: [SettingsStore.CustomDictionaryEntry]) async throws -> Output {
         preconditionFailure("Artifact ownership tests must never match learned encoder templates")
