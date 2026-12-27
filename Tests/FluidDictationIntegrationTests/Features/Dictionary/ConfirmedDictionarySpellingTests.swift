@@ -222,6 +222,70 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         }
     }
 
+    func testRemovingIndependentHistoryApprovalsRetiresOnlyTheirOwnAudioInEitherOrder() async throws {
+        await Worker.prepareSpellingLookup()
+        for order in [[0, 1], [1, 0]] {
+            let rows = [self.add("Open Zarbina"), self.add("Open Zarbina")]
+            var ids: [UUID] = []
+            for (index, id) in rows.enumerated() {
+                let request = UUID(), range = NSRange(location: 5, length: 7)
+                let sample = HistoryDictionaryAudioLearningService.sampleID(for: request, modelKey: "synthetic")
+                ids.append(sample)
+                XCTAssertTrue(self.history.applyWordCorrection(entryID: id,
+                    expectedText: "Open Zarbina",
+                    range: range,
+                    replacement: "Zorbina",
+                    profile: PrivateProfileStorage.current,
+                    isOriginal: true,
+                    confirmationRange: range))
+                let row = try XCTUnwrap(self.history.entries.first { $0.id == id })
+                let approval = try XCTUnwrap(row.sourceFragments.first?.correctionID)
+                let edit = Worker.HistoryEdit(entryID: id,
+                    original: range,
+                    approvalID: approval,
+                    requestID: request,
+                    history: self.history)
+                let receipt = self.worker.saveCorrectionWithoutAudio(candidate: .init(heardText: "Zarbina", correctedText: "Zorbina"),
+                    evidenceID: sample,
+                    learnSpelling: true,
+                    history: edit,
+                    isValid: { true })
+                XCTAssertEqual(receipt != nil, index == 0)
+                let target = try XCTUnwrap(self.worker.dictionaryEntries.first)
+                let evidence = DictionaryLearningAudioEvidence(recordingID: id,
+                    modelKey: "synthetic",
+                    observedText: "Zarbina",
+                    sourceWordRange: 0..<1,
+                    sourceSampleRange: 0..<3,
+                    focalSampleRange: 1..<3,
+                    samples: [0, 0.25, -0.25])
+                let done = expectation(description: "Audio saved")
+                XCTAssertTrue(self.worker.enqueue(entry: target,
+                    evidenceID: request,
+                    isValid: { true },
+                    didPersist: { result in
+                        XCTAssertTrue(result.audioWasSaved)
+                        XCTAssertEqual(result.id, sample)
+                        done.fulfill()
+                    },
+                    prepare: { evidence }))
+                await fulfillment(of: [done], timeout: 3)
+            }
+            let all = await self.store.allProfiles()
+            XCTAssertEqual(Set(all.flatMap(\.enrollments).compactMap(\.originalAudioID)), Set(ids))
+            _ = try self.edit(rows[order[0]], "Zorbina", "")
+            await self.worker.finishHistoryEdits()
+            let remaining = await self.store.allProfiles()
+            XCTAssertEqual(remaining.flatMap(\.enrollments).compactMap(\.originalAudioID), [ids[order[1]]])
+            XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
+            _ = try self.edit(rows[order[1]], "Zorbina", "")
+            await self.worker.finishHistoryEdits()
+            let last = await self.store.allProfiles()
+            XCTAssertTrue(last.isEmpty)
+            XCTAssertTrue(self.worker.dictionaryEntries.isEmpty)
+        }
+    }
+
     func testRetractionLeavesLaterManualEditsAndExpiredApprovalsAlone() async throws {
         let id = self.add("Open Zarbina")
         XCTAssertTrue(try self.edit(id, "Zarbina", "Zorbina"))

@@ -238,22 +238,35 @@ final class DictionaryAudioLearningService {
 
     func supersedeHistoryEdit(_ edit: HistoryEdit) async throws -> SavedCorrection? {
         self.observations = self.observations.filter { $0.value.history?.sameOccurrence(as: edit) != true }
-        guard let previous = self.wordOnlyCorrections.values.first(where: { $0.history?.sameOccurrence(as: edit) == true })?.history,
+        guard let previous = self.historySave(edit, exactApproval: false)?.history,
               previous.approvalID != edit.approvalID else { return nil }
         return try await self.retractHistoryApproval(previous)
     }
 
-    private func historySave(_ edit: HistoryEdit) -> WordSave? {
-        self.wordOnlyCorrections.values.first {
-            $0.history?.approvalID == edit.approvalID && $0.history?.sameOccurrence(as: edit) == true &&
-                self.ownershipNow().timeIntervalSince($0.savedAt) < 600
+    private func historySave(_ edit: HistoryEdit, exactApproval: Bool = true) -> WordSave? {
+        func matches(_ history: HistoryEdit?) -> Bool {
+            history?.sameOccurrence(as: edit) == true && (!exactApproval || history?.approvalID == edit.approvalID)
         }
+        for (id, save) in self.wordOnlyCorrections where self.ownershipNow().timeIntervalSince(save.savedAt) < 600 {
+            if matches(save.history) { return save }
+            guard let (sample, confirmation) = self.confirmations[id]?.first(where: { matches($0.value) }) else { continue }
+            // The repeated approval owns its own audio and pending request only.
+            // It cannot undo the first approval's trigger or remove its word.
+            let receipt = SavedCorrection(id: sample,
+                entry: save.entry,
+                heardText: save.receipt.heardText,
+                correctedText: save.receipt.correctedText,
+                profile: save.receipt.profile,
+                createdEntry: false,
+                audioWasSaved: false,
+                historyRequestID: confirmation.requestID)
+            return WordSave(receipt: receipt, expected: save.expected, savedAt: save.savedAt, history: confirmation)
+        }
+        return nil
     }
 
     func ownsHistoryApproval(_ edit: HistoryEdit) -> Bool {
-        self.historySave(edit) != nil || self.confirmations.values.contains { values in
-            values.values.contains { $0.approvalID == edit.approvalID && $0.sameOccurrence(as: edit) }
-        }
+        self.historySave(edit) != nil
     }
 
     func retractHistoryApproval(_ edit: HistoryEdit) async throws -> SavedCorrection? {
@@ -374,6 +387,7 @@ final class DictionaryAudioLearningService {
         guard receipt.isCurrent, PrivateProfileStorage.isReadable(self.profile), !self.retired else {
             throw PronunciationDictionaryStoreError.staleEvidence
         }
+        let confirmationOwner = isRevision ? self.confirmations.first(where: { $0.value[receipt.id] != nil })?.key : nil
         self.discardPendingEvidence(receipt.historyRequestID ?? receipt.id)
         let profiles = await self.store.allProfiles()
         let matches = profiles.filter { $0.dictionaryEntryID == receipt.entry.id }.flatMap { profile in
@@ -385,12 +399,16 @@ final class DictionaryAudioLearningService {
             guard receipt.isCurrent, !self.retired else { throw PronunciationDictionaryStoreError.staleEvidence }
             try await self.store.removeSavedSample(capture, dictionaryEntryID: receipt.entry.id, expectedProfileLabel: stored.label)
         } else {
-            guard self.wordOnlyCorrections[receipt.id]?.entry == receipt.entry else { return false }
+            guard confirmationOwner != nil || self.wordOnlyCorrections[receipt.id]?.entry == receipt.entry else { return false }
             try Task.checkCancellation()
         }
         let remaining = await self.store.allProfiles()
         guard receipt.isCurrent, PrivateProfileStorage.isReadable(self.profile), !self.retired else {
             throw PronunciationDictionaryStoreError.staleEvidence
+        }
+        if let confirmationOwner {
+            self.confirmations[confirmationOwner]?.removeValue(forKey: receipt.id)
+            return true
         }
         let previous = self.wordOnlyCorrections.removeValue(forKey: receipt.id)
         var confirmations = self.confirmations.removeValue(forKey: receipt.id) ?? [:]
