@@ -1,0 +1,138 @@
+@testable import FluidVoice_Debug
+import XCTest
+
+final class MeetingGenericCallReaderTests: XCTestCase {
+    private let room = "https://call.example.invalid/abc#one"
+
+    private nonisolated struct Tree: MeetingGenericCallReading {
+        enum Error: Swift.Error { case stale }
+        var edges = ["window": ["stage"], "stage": ["bar"], "bar": ["exit", "mic"]]
+        var roles = ["window": "AXWindow", "exit": "AXButton", "mic": "AXButton"]
+        var text = ["exit": ["Leave call"], "mic": ["Mute microphone"]]
+        var document: String?
+        var windows = ["window", "window"]
+        var id: UInt32? = 32
+        var valid = true
+        var nextURL: String?
+        var fail = false
+        var frameURL: String?
+
+        func role(_ element: String) -> String { roles[element] ?? "AXGroup" }
+        func identifier(_ element: String) -> String? { nil }
+        func children(_ element: String) throws -> [String] {
+            if fail { throw Error.stale }
+            return edges[element] ?? []
+        }
+        mutating func documentURL(_ element: String) -> String? {
+            if element == "iframe" { return frameURL }
+            defer { if let nextURL { self.document = nextURL } }
+            return document
+        }
+        mutating func activeWindow(pid: Int32, bundle: String) -> String? {
+            guard pid == 12, bundle == "example.unknown", !windows.isEmpty else { return nil }
+            return windows.removeFirst()
+        }
+        func windowID(_ window: String, pid: Int32, bundle: String) -> UInt32? { id }
+        func labels(_ button: String) -> [String] { text[button] ?? [] }
+        func validate(_ path: [String]) -> Bool { valid }
+
+        func read(browser: Bool = false, pid: Int32 = 12, bundle: String = "example.unknown") -> MeetingGenericCallMatch? {
+            MeetingGenericCallScan(reader: self).match(processID: pid, bundleIdentifier: bundle, browser: browser)
+        }
+    }
+
+    private func browser(_ url: String) -> Tree {
+        var tree = Tree()
+        tree.roles["stage"] = "AXWebArea"
+        tree.document = url
+        return tree
+    }
+
+    func testBoundToolbarWithExplicitExitAndSelfMicrophone() {
+        var tree = Tree()
+        XCTAssertEqual(tree.read(), .init(windowID: 32, documentID: nil))
+        tree.roles["exit"] = "AXPopUpButton"
+        tree.text["exit"] = ["Завершить звонок"]
+        tree.text["mic"] = ["Включить микрофон (⌘ + M)"]
+        XCTAssertEqual(tree.read()?.windowID, 32)
+        tree.text["mic"] = ["Turn off microphone"]
+        tree.edges["bar"] = ["exit", "wrap"]
+        tree.edges["wrap"] = ["mic"]
+        XCTAssertEqual(tree.read()?.windowID, 32)
+        tree.text["exit"] = ["Leave"]
+        XCTAssertNil(tree.read(), "A generic exit control is not a call")
+    }
+
+    func testSettingsPrejoinErrorsAndUnrelatedControlsFailClosed() {
+        var tree = Tree()
+        tree.edges["bar"] = ["mic"]
+        XCTAssertNil(tree.read())
+        tree.edges["bar"] = ["exit"]
+        XCTAssertNil(tree.read())
+        tree.edges["bar"] = ["exit", "mic", "other"]
+        tree.roles["other"] = "AXButton"
+        for label in ["Join now", "Test microphone", "Check speakers", "Присоединиться", "Проверить микрофон", "Rejoin", "Unmute", "End call"] {
+            tree.text["other"] = [label]
+            XCTAssertNil(tree.read(), label)
+        }
+        tree.text["other"] = ["Settings"]
+        tree.text["mic"] = ["Mute participant"]
+        XCTAssertNil(tree.read())
+        tree.text["mic"] = ["Mute"]
+        tree.roles["mic"] = "AXStaticText"
+        XCTAssertNil(tree.read())
+        tree.roles["mic"] = "AXButton"
+        tree.roles["other"] = "AXSheet"
+        XCTAssertNil(tree.read())
+        tree.edges["bar"] = ["exit"]
+        tree.edges["stage"] = ["bar", "participant"]
+        tree.edges["participant"] = ["mic"]
+        XCTAssertNil(tree.read(), "A participant-level mic cannot confirm a local call")
+        tree.edges["bar"] = ["exit", "mic"]
+        tree.roles["participant"] = "AXList"
+        XCTAssertNotNil(tree.read(), "Rows and their participant controls must be skipped")
+    }
+
+    func testWindowFocusAndOwnershipMustSurviveTheRead() {
+        XCTAssertNil(Tree().read(pid: 11))
+        XCTAssertNil(Tree().read(bundle: "example.other"))
+        XCTAssertNil(Tree(windows: []).read())
+        XCTAssertNil(Tree(windows: ["window", "another"]).read())
+        XCTAssertNil(Tree(id: nil).read())
+        XCTAssertNil(Tree(id: 0).read())
+        XCTAssertNil(Tree(valid: false).read())
+        XCTAssertNil(Tree(fail: true).read())
+    }
+
+    func testDocumentIsOpaqueAndCannotChangeOrFallBackToANativeWindow() {
+        var tree = self.browser(room)
+        XCTAssertEqual(tree.read(browser: true), .init(windowID: 32, documentID: room.hashValue))
+        XCTAssertEqual(tree.read()?.documentID, room.hashValue)
+        tree.nextURL = "https://call.example.invalid/abc#two"
+        XCTAssertNil(tree.read(browser: true))
+        tree.nextURL = nil
+        tree.roles["iframe"] = "AXWebArea"
+        tree.frameURL = "https://call.example.invalid/different"
+        tree.edges["window"] = ["stage", "iframe"]
+        XCTAssertNil(tree.read(browser: true))
+        XCTAssertNil(tree.read())
+        tree.edges["window"] = ["stage"]
+        tree.edges["bar"] = ["exit", "iframe"]
+        tree.edges["iframe"] = ["mic"]
+        XCTAssertNil(tree.read(browser: true))
+        tree.frameURL = room
+        XCTAssertNil(tree.read(browser: true))
+        XCTAssertNil(Tree().read(browser: true))
+    }
+
+    func testNoOverridesForKnownPlatformsAndSettingsPages() {
+        for url in [
+            "https://meet.google.com/abc-defg-hij", "https://app.zoom.us/settings",
+            "https://teams.microsoft.com/room", "https://site.webex.com/room", "https://team.ktalk.ru/abc",
+            "https://call.example.invalid/Settings/input", "https://call.example.invalid/prejoin",
+            "file:///Users/preview", "about:blank", "https://@call.example.invalid/room"
+        ] {
+            XCTAssertNil(self.browser(url).read(browser: true), url)
+        }
+    }
+}
