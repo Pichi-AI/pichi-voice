@@ -56,8 +56,7 @@ final class HistoryDictionaryAudioLearningService {
         let id = previous.id
         let raw = previous.rawText
         let edit = DictionaryAudioLearningService.HistoryEdit(entryID: id, original: original, approvalID: approval, requestID: nil, history: history)
-        guard worker.ownsHistoryApproval(edit) else { return }
-        _ = worker.enqueueHistoryEdit {
+        worker.enqueueRetraction(edit) {
             guard !Task.isCancelled, PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork,
                   let current = history.entries.first(where: { $0.id == id }),
                   current.rawText.utf16.elementsEqual(raw.utf16),

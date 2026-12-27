@@ -227,7 +227,7 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
 
     func testRemovingIndependentHistoryApprovalsRetiresOnlyTheirOwnAudioInEitherOrder() async throws {
         await Worker.prepareSpellingLookup()
-        for order in [[0, 1], [1, 0]] {
+        for (order, together) in [([0, 1], false), ([1, 0], false), ([0, 1], true), ([1, 0], true)] {
             let rows = [self.add("Open Zarbina"), self.add("Open Zarbina")]
             var ids: [UUID] = []
             for (index, id) in rows.enumerated() {
@@ -277,10 +277,12 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
             let all = await self.store.allProfiles()
             XCTAssertEqual(Set(all.flatMap(\.enrollments).compactMap(\.originalAudioID)), Set(ids))
             _ = try self.edit(rows[order[0]], "Zorbina", "")
-            await self.worker.finishHistoryEdits()
-            let remaining = await self.store.allProfiles()
-            XCTAssertEqual(remaining.flatMap(\.enrollments).compactMap(\.originalAudioID), [ids[order[1]]])
-            XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
+            if !together {
+                await self.worker.finishHistoryEdits()
+                let remaining = await self.store.allProfiles()
+                XCTAssertEqual(remaining.flatMap(\.enrollments).compactMap(\.originalAudioID), [ids[order[1]]])
+                XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
+            }
             _ = try self.edit(rows[order[1]], "Zorbina", "")
             await self.worker.finishHistoryEdits()
             let last = await self.store.allProfiles()

@@ -109,6 +109,9 @@ final class DictionaryAudioLearningService {
     // Another history edit may confirm the very same spelling without adding
     // a trigger. Keep its approval only for the lifetime of the originating save.
     private var confirmations: [UUID: [UUID: HistoryEdit]] = [:]
+    // An earlier retraction must leave ownership intact until a second
+    // already queued retraction can dispose of its own audio.
+    private var pendingRetractions = Set<UUID>()
     private var historyEdits: [@MainActor () async -> Void] = []
     private var historyTask: Task<Void, Never>?
     private var editedEntries: [UUID: SettingsStore.CustomDictionaryEntry] = [:]
@@ -223,6 +226,15 @@ final class DictionaryAudioLearningService {
             }
         }
         return true
+    }
+
+    func enqueueRetraction(_ edit: HistoryEdit, action: @escaping @MainActor () async -> Void) {
+        guard self.ownsHistoryApproval(edit), self.pendingRetractions.insert(edit.approvalID).inserted else { return }
+        let admitted = self.enqueueHistoryEdit { [weak self] in
+            defer { self?.pendingRetractions.remove(edit.approvalID) }
+            await action()
+        }
+        if !admitted { self.pendingRetractions.remove(edit.approvalID) }
     }
 
     func finishHistoryEdits() async { await self.historyTask?.value }
@@ -414,7 +426,9 @@ final class DictionaryAudioLearningService {
         var confirmations = self.confirmations.removeValue(forKey: receipt.id) ?? [:]
         // Retiring one occurrence differs from an explicit Undo of the rule.
         // Transfer its ownership to a still-confirmed independent occurrence.
-        if isRevision, let previous, let (sample, edit) = confirmations.first(where: { $0.value.isConfirmed(as: receipt.correctedText) }) {
+        if isRevision, let previous, let (sample, edit) = confirmations.first(where: {
+            $0.value.isConfirmed(as: receipt.correctedText) || self.pendingRetractions.contains($0.value.approvalID)
+        }) {
             let successor = SavedCorrection(id: sample,
                 entry: receipt.entry,
                 heardText: receipt.heardText,
@@ -482,6 +496,7 @@ final class DictionaryAudioLearningService {
         self.wordOnlyCorrections.removeAll()
         self.observations.removeAll()
         self.confirmations.removeAll()
+        self.pendingRetractions.removeAll()
         self.historyEdits.removeAll()
         self.historyTask?.cancel()
         self.editedEntries.removeAll()

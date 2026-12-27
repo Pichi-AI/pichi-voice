@@ -1106,6 +1106,13 @@ actor PronunciationDictionaryStore {
         var learning = pending
         if learning != nil {
             learning?.files = try self.displacedFiles(audio: removedAudio, inspections: removedInspections)
+        } else if let active = self.pendingLearning, let inode = active.metadataInode, inode == self.metadataInode,
+                  let original = self.document?.profiles.first(where: { profile in
+                      profile.enrollments.contains { $0.originalAudioID == active.evidenceID }
+                  }), updated.profiles.contains(original) {
+            // Editing an unrelated word while the learning worker awaits its
+            // publication must not lose the right to restore an evicted clip.
+            learning = active
         }
         try FileManager.default.createDirectory(
             at: self.fileURL.deletingLastPathComponent(),
@@ -1117,7 +1124,7 @@ actor PronunciationDictionaryStore {
         guard canPersist() else { throw CancellationError() }
         try self.requireAccess()
         try data.write(to: self.fileURL, options: .atomic)
-        // Every successful write supersedes the previous worker's rollback rights.
+        // Carry the token across unrelated writes only for an unchanged profile.
         learning?.metadataInode = self.metadataInode
         self.pendingLearning = learning
         self.document = updated

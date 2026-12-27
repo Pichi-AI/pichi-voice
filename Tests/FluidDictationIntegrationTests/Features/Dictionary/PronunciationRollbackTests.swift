@@ -121,6 +121,21 @@ final class PronunciationRollbackTests: XCTestCase {
         XCTAssertEqual(try self.files().count, 1)
     }
 
+    func testRollbackSurvivesAnUnrelatedWriteWithoutOverwritingIt() async throws {
+        defer { try? FileManager.default.removeItem(at: self.directory) }
+        let store = try await self.fullStore()
+        let other = UUID(), evidence = UUID(), publication = UUID()
+        let before = await store.allProfiles()
+        try await self.learn(store, evidenceID: evidence, publicationID: publication)
+        let sample = PronunciationEnrollmentCapture(values: [0, 1], sourceFrameCount: 1, modelKey: "synthetic")
+        try await store.upsert(dictionaryEntryID: other, label: "Second", modelKey: "synthetic", enrollments: [sample, sample, sample])
+        try await store.removeOriginalAudio(evidenceID: evidence, publicationID: publication)
+        let profiles = await self.reloaded()
+        XCTAssertEqual(profiles.filter { $0.dictionaryEntryID == self.entry }, before)
+        XCTAssertEqual(profiles.first { $0.dictionaryEntryID == other }?.label, "Second")
+        XCTAssertEqual(try self.files().count, 21)
+    }
+
     func testDeletionFromReopenedStoreCannotBeReverted() async throws {
         defer { try? FileManager.default.removeItem(at: self.directory) }
         let store = try await self.fullStore()
