@@ -682,6 +682,32 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         XCTAssertNil(h.workspace.pendingPID)
     }
 
+    func testLobbyDisappearingWithoutAnyNewAudioOrFocusWakesAndStopsWhenConnected() async {
+        let h = DetectorHarness()
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.workspace.frontmostProcessID = 77
+        h.audioProcessActivity.reading = snapshot(chrome)
+        h.browserReader.result = .init(
+            host: call.host, path: call.path, communicationCallState: .prejoin, communicationModuleID: "google-meet"
+        )
+        events.changed?()
+        await h.detector.pollTick()
+        // Drain the audio setup burst before testing the independent UI transition.
+        try? await Task.sleep(for: .milliseconds(650))
+        h.advance(4)
+        h.browserReader.result?.communicationCallState = nil
+        await h.detector.pollTick()
+        XCTAssertTrue(h.prompts.isEmpty)
+        let recheck = expectation(description: "Lobby removal alone schedules another check")
+        h.detector.onDetectionWakeup = { recheck.fulfill() }
+        await fulfillment(of: [recheck], timeout: 1.5)
+        h.browserReader.result = call
+        await h.detector.pollTick()
+        XCTAssertEqual(h.prompts.count, 1)
+        XCTAssertNil(h.workspace.pendingPID)
+    }
+
     func testSlowOwnerAndMissingControlsDoNotRetireAndReofferTheSameCall() async throws {
         let h = DetectorHarness()
         let events = prepare(h)

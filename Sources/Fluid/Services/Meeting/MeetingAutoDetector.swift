@@ -113,8 +113,19 @@ final class MeetingAutoDetector {
         var explicitCallEndedAt: Date?
         var unregistered = false
         var genericMatch: MeetingGenericCallMatch?
-        var previewSource: String?
+        var previewSource: Preview?
         var joinedFromPreview = false
+    }
+
+    private struct Preview {
+        let module: String
+        let host: String
+        let path: String
+        var awaitingToolbar = false
+
+        func matches(_ tab: BrowserTabURL) -> Bool {
+            host == tab.host && path == tab.path && (tab.communicationModuleID == nil || module == tab.communicationModuleID)
+        }
     }
 
     private enum AudioEvidenceSource: Equatable {
@@ -374,18 +385,23 @@ final class MeetingAutoDetector {
             // UI activity in an unrelated preview does not invalidate a
             // confirmed call's audio or interfere with its pending Start.
             self.wakeForInput()
-            // Join can move focus before Leave is mounted. Bound retries to
-            // one short burst for a verified lobby, only while still waiting.
-            if record.previewSource != nil, self.retryJoin == nil {
-                self.retryJoin = Task { [weak self] in
-                    for delay in [210, 480] {
-                        do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
-                        guard let self, self.pendingJoinPID == pid, !Task.isCancelled else { return }
-                        if self.records[pid]?.previewSource != nil { self.wakeForInput() }
-                    }
-                    self?.retryJoin = nil
-                }
+            if record.previewSource != nil { self.scheduleJoinChecks(pid) }
+        }
+    }
+
+    /// The last prejoin control can disappear just before the Leave button
+    /// mounts without any change of audio ownership or application focus.
+    private func scheduleJoinChecks(_ pid: Int32) {
+        guard self.retryJoin == nil, self.pendingJoinPID == pid else { return }
+        self.retryJoin = Task { [weak self] in
+            for delay in [180, 230, 340, 590] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard let self, !Task.isCancelled, self.pendingJoinPID == pid else { return }
+                guard let record = self.records[pid], record.previewSource != nil, !record.hasLiveWindow,
+                      record.processAudioWasActive, self.shouldObserve(record) else { break }
+                self.wakeForInput()
             }
+            self?.retryJoin = nil
         }
     }
 
@@ -1099,12 +1115,15 @@ final class MeetingAutoDetector {
             // A verified lobby followed by connected controls on the same
             // document is sufficient even if the user switched to taking notes.
             if let url, let module = url.communicationModuleID, let phase = url.communicationCallState {
-                let source = module + "|" + url.host + url.path
-                record.joinedFromPreview = phase == .inCall && (record.previewSource == source ||
+                record.joinedFromPreview = phase == .inCall && (record.previewSource?.matches(url) == true ||
                     (record.joinedFromPreview && record.windowEvidenceKey == "url:\(url.host)\(url.path)"))
-                record.previewSource = phase == .prejoin ? source : nil
-            } else if let url, let previous = record.previewSource, url.callState == .unknown,
-                      previous.hasSuffix("|" + url.host + url.path) {
+                record.previewSource = phase == .prejoin ? Preview(module: module, host: url.host, path: url.path) : nil
+            } else if let url, var previous = record.previewSource, url.callState == .unknown, previous.matches(url) {
+                if !previous.awaitingToolbar {
+                    previous.awaitingToolbar = true
+                    record.previewSource = previous
+                    self.scheduleJoinChecks(pid)
+                }
                 record.joinedFromPreview = false
             } else {
                 record.previewSource = nil
