@@ -105,6 +105,9 @@ nonisolated struct MeetingPCMWindowUpdate: Sendable {
     var samples: [Float]
     let totalFrames: Int
     let isFinal: Bool
+    /// Only finish() seals the recording. A pause, clock discontinuity or full window
+    /// may still need to publish an interim draft while capture continues.
+    let endsRecording: Bool
     /// Present only when complete measured quiet coverage sealed this exact delivered prefix.
     /// Stop and fixed-size boundaries do not establish speech endpoint evidence.
     let speechBoundarySample: Int?
@@ -125,6 +128,7 @@ nonisolated final class MeetingPCMProgressiveWindow: @unchecked Sendable {
     private var deliveredFrames = 0
     private var deliveredAny = false
     private var sealed = false
+    private var endsRecording = false
     private var deliveredFinal = false
     private var speechBoundarySample: Int?
     private var terminalError: Error?
@@ -201,9 +205,10 @@ nonisolated final class MeetingPCMProgressiveWindow: @unchecked Sendable {
         if let (continuation, result) = delivery { continuation.resume(with: result) }
     }
 
-    fileprivate func seal() {
+    fileprivate func seal(endingRecording: Bool = false) {
         let delivery = self.lock.withLock { () -> (CheckedContinuation<MeetingPCMWindowUpdate?, Error>, Result<MeetingPCMWindowUpdate?, Error>)? in
             self.sealed = true
+            self.endsRecording = endingRecording
             return self.takeWaitingDeliveryLocked()
         }
         if let (continuation, result) = delivery { continuation.resume(with: result) }
@@ -247,8 +252,13 @@ nonisolated final class MeetingPCMProgressiveWindow: @unchecked Sendable {
         if self.deliveredFinal { return .success(nil) }
         let threshold = self.deliveredAny ? self.intervalFrames : self.initialFrames
         guard self.sealed || self.pending.count >= threshold else { return nil }
-        let update = MeetingPCMWindowUpdate(samples: self.pending, totalFrames: self.acceptedFrames,
-                                           isFinal: self.sealed, speechBoundarySample: self.speechBoundarySample)
+        let update = MeetingPCMWindowUpdate(
+            samples: self.pending,
+            totalFrames: self.acceptedFrames,
+            isFinal: self.sealed,
+            endsRecording: self.endsRecording,
+            speechBoundarySample: self.speechBoundarySample
+        )
         self.pending = []
         self.deliveredAny = true
         self.deliveredFrames = self.acceptedFrames
@@ -592,7 +602,7 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
                 self.tail = []
             }
             if let window = self.openProgressiveWindow, self.terminalError == nil {
-                window.seal()
+                window.seal(endingRecording: true)
                 if !self.openProgressiveScheduled { self.jobs.append(.progressive(window, self.openProgressiveStart)) }
                 self.openProgressiveWindow = nil
             }

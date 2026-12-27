@@ -406,6 +406,19 @@ final class MeetingGrowingPhraseTests: XCTestCase {
         XCTAssertEqual(result.saved.last, "раз два три четыре")
     }
 
+    func testStopOnTheVisibleScreenGoesStraightToTheFinalPass() async throws {
+        let text = (1...22).map { "слово\($0)" }.joined(separator: " ")
+        let speech = Speech(text, secondsPerWord: 0.5, gap: 0.1)
+        let recognizer = SlowRecognizer(speech, policy: .screen, passMilliseconds: 500)
+        let result = try await self.recognize(seconds: [3, 3, 3, 2.3], with: recognizer, waitsForLast: false)
+        let heard = await recognizer.heardSeconds
+        XCTAssertEqual(heard.count, 4, "Three live passes and one definitive pass: \(heard)")
+        XCTAssertEqual(heard.last, 11.3)
+        XCTAssertTrue(result.previews.contains(text.split(separator: " ").prefix(18).joined(separator: " ")))
+        XCTAssertEqual(result.saved, [text])
+        XCTAssertEqual(result.coveredFrames, [180_800])
+    }
+
     func testLeavingTheScreenAfterADraftStillRecognizesTheLastWordsOnce() async throws {
         let text = (1...22).map { "слово\($0)" }.joined(separator: " ")
         let speech = Speech(text, secondsPerWord: 0.5, gap: 0.1)

@@ -1050,7 +1050,10 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                     DebugLogger.shared.info("progressive_nonspeech_skip offset=\(offset) frames=\(samples.count) sealed=\(update.isFinal)", source: "MeetingPCMRuntime")
                 } else {
                     let draftStarted = timing.beginExclusion()
+                    // On Stop the foreground screen can go directly to the definitive pass.
+                    // A reader still wants the last words early, even at a reduced thermal cadence.
                     let wantsDraft = preview != nil && permitsIntermediateObservations && sessionAllowsObservations
+                        && (!update.endsRecording || phrasePolicy != .screen || MeetingLiveTextAudience.shared.isPresent())
                     recognized = try await phrase.recognize(samples,
                         isFinal: update.isFinal,
                         policy: phrasePolicy,
