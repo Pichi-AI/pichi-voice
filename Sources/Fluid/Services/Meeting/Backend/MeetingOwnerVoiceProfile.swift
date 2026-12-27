@@ -63,15 +63,27 @@ nonisolated enum MeetingOwnerVoiceVerifier {
         case legacy
         case streamingV2
         case streamingV4
-        var maximumReferenceDistance: Float { self == .legacy ? 0.25 : 0.65 }
-        var maximumQuerySelfDistance: Float { self == .legacy ? 0.25 : 0.45 }
+        case streamingV5Short
+        var maximumReferenceDistance: Float { self == .legacy || self == .streamingV5Short ? 0.25 : 0.65 }
+        var maximumQuerySelfDistance: Float { self == .legacy || self == .streamingV5Short ? 0.25 : 0.45 }
         var ambiguityMargin: Float { 0.10 }
+
+        /// Called only for V5's sole native voice at EOF. Both collectors select disjoint
+        /// first/latest halves of the admitted signal. Never accept a repeated PCM clip.
+        func forSingleVoiceAtEOF(_ samples: [MeetingSpeakerVoiceSamples]) -> Self {
+            guard self == .streamingV4, samples.count == 1 else { return self }
+            let clips = samples[0].clips
+            guard clips.count == 2, (48_000..<80_000).contains(clips[0].count),
+                  clips[0].count == clips[1].count, clips[0] != clips[1] else { return self }
+            return .streamingV5Short
+        }
 
         var diagnosticName: String {
             switch self {
             case .legacy: "legacy"
             case .streamingV2: "streamingV2"
             case .streamingV4: "streamingV4"
+            case .streamingV5Short: "streamingV5Short"
             }
         }
     }
@@ -185,6 +197,13 @@ nonisolated enum MeetingOwnerVoiceVerifier {
         // short better match or close rival must never promote a worse mature candidate.
         if policy == .streamingV4 {
             guard tokens.allSatisfy({ clipFramesByToken[$0] == [80_000, 80_000] }) else { return finish(.insufficientEvidence) }
+        } else if policy == .streamingV5Short {
+            // Never discard an inconsistent rival to make a single short match.
+            guard profiles.count == 1, clipFramesByToken.count == 1,
+                  let frames = clipFramesByToken[winner.0], frames.count == 2,
+                  (48_000..<80_000).contains(frames[0]), frames[0] == frames[1],
+                  profiles[0].embeddings[0] != profiles[0].embeddings[1]
+            else { return finish(.insufficientEvidence) }
         }
         return finish(.confirmed, tokens: tokens)
     }

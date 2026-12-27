@@ -745,6 +745,8 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
             implementationFingerprint: fingerprint) ?? false
         let preserveOwnerEvidenceOnInconclusiveRefresh = profile?.preservesStreamingOwnerEvidenceOnInconclusiveRefresh(
             implementationFingerprint: fingerprint) ?? false
+        let allowShortOwnerAtEOF = trackIDs.count == 1 && profile?.allowsShortOwnerAtEOF(
+            implementationFingerprint: fingerprint) == true
         let idleResources = self.takeIdleResources()
         do {
             try idleResources?.claim(configuration: configuration, artifact: artifact)
@@ -771,6 +773,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                                 ownerVerificationPolicy: ownerPolicy,
                                 preserveOwnerCadenceAtEOF: preserveOwnerCadenceAtEOF,
                                 preserveOwnerEvidenceOnInconclusiveRefresh: preserveOwnerEvidenceOnInconclusiveRefresh,
+                                allowShortOwnerAtEOF: allowShortOwnerAtEOF,
                                 inferenceGate: inferenceGate, onProgress: { try await onProgress(trackID, $0) })
                             sessions[trackID] = session
                         }
@@ -1258,7 +1261,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                         && artifact.profile.requiresFullStreamingOwnerEvidence(
                             implementationFingerprint: configuration.diarizationFingerprint)
                     // Saved batch recipes retain their original read-failure behavior.
-                    // Only V4 treats a strict optional identity reread failure as abstention.
+                    // V4 and later treat a strict optional identity reread failure as abstention.
                     let legacyExcerpts = fullOwnerEvidence ? []
                         : try await MeetingSpeakerVoiceSamples.collect(epoch: epoch, source: source, segments: segments)
                     do {
@@ -1270,8 +1273,12 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                         let clipFrames = MeetingOwnerVoiceVerifier.clipFramesByToken(samples: excerpts, profiles: profiles)
                         let complete = !fullOwnerEvidence || MeetingOwnerVoiceVerifier.hasCompleteEncoderResults(
                             samples: excerpts, profiles: profiles)
+                        let ownerPolicy: MeetingOwnerVoiceVerifier.Policy = fullOwnerEvidence ? .streamingV4 : .legacy
+                        let singleVoice = fullOwnerEvidence && artifact.profile.allowsShortOwnerAtEOF(
+                            implementationFingerprint: configuration.diarizationFingerprint)
+                            && Set(segments.lazy.map(\.slotIndex)).count == 1
                         confirmedOwner = complete ? MeetingOwnerVoiceVerifier.confirmedTokens(owner: self.ownerVoiceProfileSnapshot, profiles: profiles,
-                            policy: fullOwnerEvidence ? .streamingV4 : .legacy, clipFramesByToken: clipFrames,
+                            policy: singleVoice ? ownerPolicy.forSingleVoiceAtEOF(excerpts) : ownerPolicy, clipFramesByToken: clipFrames,
                             diagnostics: MeetingPCMRuntimeDiagnostics.ownerVerificationObserver(samples: excerpts, profiles: profiles,
                                 streaming: false, clipFramesByToken: clipFrames)) : []
                     } catch { try Task.checkCancellation() }

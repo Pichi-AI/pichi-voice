@@ -534,9 +534,17 @@ final class MeetingParakeetNemotronBackend: MeetingTranscriptionBackend {
                 let clipFrames = MeetingOwnerVoiceVerifier.clipFramesByToken(samples: phaseA.voiceSamples, profiles: profiles)
                 let complete = !fullOwnerEvidence || MeetingOwnerVoiceVerifier.hasCompleteEncoderResults(
                     samples: phaseA.voiceSamples, profiles: profiles)
+                // Retained epochs can have synthetic join silence between them. A short
+                // proof must come from a single uninterrupted source and one native slot.
+                let singleVoice = fullOwnerEvidence && manifest.tracks.count == 1
+                    && manifest.tracks.first?.epochs.count == 1 && activeTokens.count == 1
+                    && activeTokens.first == phaseA.voiceSamples.first?.token
+                    && artifact?.profile.allowsShortOwnerAtEOF(
+                        implementationFingerprint: request.configuration.diarizationFingerprint) == true
                 let confirmed: Set<MeetingBackendSpeakerToken> = complete
                     ? MeetingOwnerVoiceVerifier.confirmedTokens(owner: ownerProfile, profiles: profiles,
-                    policy: ownerPolicy, clipFramesByToken: clipFrames,
+                    policy: singleVoice ? ownerPolicy.forSingleVoiceAtEOF(phaseA.voiceSamples) : ownerPolicy,
+                    clipFramesByToken: clipFrames,
                     diagnostics: MeetingPCMRuntimeDiagnostics.ownerVerificationObserver(samples: phaseA.voiceSamples,
                         profiles: profiles, streaming: request.configuration.effectiveSpeakerProcessingMode == .streaming,
                         clipFramesByToken: clipFrames)) : []

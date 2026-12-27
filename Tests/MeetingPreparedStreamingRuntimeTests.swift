@@ -52,18 +52,19 @@ nonisolated struct MeetingNemotronModelArtifact: Equatable, Sendable {
         enum Preference: Equatable { case cpuOnly, devicePreferred }
         var streamingImplementationFingerprint = "synthetic-pinned-profile"
         func acceptsStreamingImplementationFingerprint(_ value: String) -> Bool {
-            value == self.streamingImplementationFingerprint || value == "synthetic-legacy-anonymous" || value == "synthetic-owner-v1" || ["synthetic-live", "synthetic-live-v4", "synthetic-live-cadence", "synthetic-live-combined", "synthetic-live-continuity"].contains(value)
+            value == self.streamingImplementationFingerprint || value == "synthetic-legacy-anonymous" || value == "synthetic-owner-v1" || ["synthetic-live", "synthetic-live-v4", "synthetic-live-cadence", "synthetic-live-combined", "synthetic-live-continuity", "synthetic-live-v5"].contains(value)
         }
         func verifiesStreamingOwner(implementationFingerprint value: String) -> Bool {
-            value == self.streamingImplementationFingerprint || value == "synthetic-owner-v1" || ["synthetic-live", "synthetic-live-v4", "synthetic-live-cadence", "synthetic-live-combined", "synthetic-live-continuity"].contains(value)
+            value == self.streamingImplementationFingerprint || value == "synthetic-owner-v1" || ["synthetic-live", "synthetic-live-v4", "synthetic-live-cadence", "synthetic-live-combined", "synthetic-live-continuity", "synthetic-live-v5"].contains(value)
         }
         func usesAdaptiveStreamingOwnerEvidence(implementationFingerprint value: String) -> Bool {
-            value == self.streamingImplementationFingerprint || ["synthetic-live", "synthetic-live-v4", "synthetic-live-cadence", "synthetic-live-combined", "synthetic-live-continuity"].contains(value)
+            value == self.streamingImplementationFingerprint || ["synthetic-live", "synthetic-live-v4", "synthetic-live-cadence", "synthetic-live-combined", "synthetic-live-continuity", "synthetic-live-v5"].contains(value)
         }
-        func verifiesLiveStreamingOwner(implementationFingerprint value: String) -> Bool { ["synthetic-live", "synthetic-live-v4", "synthetic-live-cadence", "synthetic-live-combined", "synthetic-live-continuity"].contains(value) }
-        func requiresFullStreamingOwnerEvidence(implementationFingerprint value: String) -> Bool { value == "synthetic-live-v4" || value == "synthetic-live-combined" || value == "synthetic-live-continuity" }
-        func preservesStreamingOwnerCadenceAtEOF(implementationFingerprint value: String) -> Bool { value == "synthetic-live-cadence" || value == "synthetic-live-combined" || value == "synthetic-live-continuity" }
-        func preservesStreamingOwnerEvidenceOnInconclusiveRefresh(implementationFingerprint value: String) -> Bool { value == "synthetic-live-continuity" }
+        func verifiesLiveStreamingOwner(implementationFingerprint value: String) -> Bool { ["synthetic-live", "synthetic-live-v4", "synthetic-live-cadence", "synthetic-live-combined", "synthetic-live-continuity", "synthetic-live-v5"].contains(value) }
+        func requiresFullStreamingOwnerEvidence(implementationFingerprint value: String) -> Bool { value == "synthetic-live-v4" || value == "synthetic-live-combined" || value == "synthetic-live-continuity" || self.allowsShortOwnerAtEOF(implementationFingerprint: value) }
+        func preservesStreamingOwnerCadenceAtEOF(implementationFingerprint value: String) -> Bool { value == "synthetic-live-cadence" || value == "synthetic-live-combined" || value == "synthetic-live-continuity" || self.allowsShortOwnerAtEOF(implementationFingerprint: value) }
+        func preservesStreamingOwnerEvidenceOnInconclusiveRefresh(implementationFingerprint value: String) -> Bool { value == "synthetic-live-continuity" || self.allowsShortOwnerAtEOF(implementationFingerprint: value) }
+        func allowsShortOwnerAtEOF(implementationFingerprint value: String) -> Bool { value == "synthetic-live-v5" }
         var isExperimental = true
         var computePreference = Preference.cpuOnly
     }
@@ -372,7 +373,8 @@ private actor NativeBoundaryOwnerDiarizer: MeetingIncrementalNemotronDiarizerSes
 
 private actor LaggedOwnerDiarizer: MeetingIncrementalNemotronDiarizerSession {
     private var accepted = 0
-    let voice = 12.0..<19.0
+    let voice: Range<Double>
+    init(voice: Range<Double> = 12.0..<19.0) { self.voice = voice }
     func appendStreaming(_ samples: [Float], sourceStartSample: Int) async throws -> MeetingIncrementalDiarizationUpdate {
         guard sourceStartSample == accepted, samples.count <= 16_000 else { throw FixtureFailure.invalid }
         accepted += samples.count
@@ -664,7 +666,10 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
         try await inconclusiveMeasuredRefreshRetainsFullProof()
         try await continuityProductionRecipeAndMeasuredRival()
         try await ownerEOFCancellationJoins(policy: .streamingV4, preserveUnavailableEvidence: true)
-        print("39 prepared streaming runtime contract groups passed")
+        try await v5ShortOwnerProductionRoute()
+        try await v5OwnerFinalBoundaries()
+        try await v5TwoSourcesAndCancellation()
+        print("42 prepared streaming runtime contract groups passed")
     }
 
     private nonisolated static var ownerDecisionLines: [String] {
@@ -687,13 +692,14 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
     private nonisolated static func ownerAdapter(scope: StreamingScopeFixture, recorder: Recorder,
         diarizer: any MeetingIncrementalNemotronDiarizerSession, trackID: UUID = UUID(),
         policy: MeetingOwnerVoiceVerifier.Policy = .streamingV2,
-        preserveUnavailableEvidence: Bool = false
+        preserveUnavailableEvidence: Bool = false, allowShortAtEOF: Bool = false
     ) -> MeetingPreparedStreamingRuntime {
         MeetingPreparedStreamingRuntime(runtime: .init(scope: scope), asr: SyntheticASR(Recorder()),
             diarizer: diarizer, trackID: trackID, attemptID: UUID(), configuration: .init(),
             speakerNameFormat: "Speaker %lld", collectOwnerEvidence: true, useAdaptiveOwnerEvidence: true,
             verifyOwnerDuringCapture: true, ownerVerificationPolicy: policy, preserveOwnerCadenceAtEOF: true,
             preserveOwnerEvidenceOnInconclusiveRefresh: preserveUnavailableEvidence,
+            allowShortOwnerAtEOF: allowShortAtEOF,
             onProgress: { recorder.observation($0) })
     }
     @discardableResult private nonisolated static func recognizeOwnerRange(
@@ -704,6 +710,117 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
         try await runtime.recordWindowProcessing(.init(sourceStartSample: range.lowerBound,
             sourceFrameCount: range.count, chargedPendingFrames: 0, maximumPendingFrames: 960_000))
         return result
+    }
+
+    private nonisolated static func v5ShortOwnerProductionRoute() async throws {
+        let good = [syntheticVoiceVector(referenceDistance: 0.10), syntheticVoiceVector(referenceDistance: 0.15)]
+        let closeButRejected = [good[0], syntheticVoiceVector(referenceDistance: 0.30)]
+        let mixed = [good[0], syntheticVoiceVector(referenceDistance: 1)]
+        let cases: [(StreamingScopeFixture.Response, [[Float]], Bool)] = [
+            (.matched, good, true), (.matched, closeButRejected, false), (.matched, mixed, false),
+            (.matched, [good[0], good[0]], false), (.differentVoice, good, false), (.duplicate, good, false),
+            (.invalid, good, false), (.missing, good, false), (.foreignToken, good, false), (.failure, good, false)
+        ]
+        for (response, vectors, confirmed) in cases {
+            DebugLogger.shared.reset()
+            let scope = StreamingScopeFixture(responses: [1: response], embeddingsByCall: [1: vectors])
+            let runtime = MeetingParakeetNemotronRuntime(scope: scope), recorder = Recorder(), track = UUID()
+            let config = MeetingFinalProcessingConfiguration(diarizationFingerprint: "synthetic-live-v5")
+            let controller = MeetingStreamingPCMController.deferred { body in
+                try await runtime.withPreparedStreamingPCM(trackID: track, attemptID: UUID(), configuration: config,
+                    onProgress: { recorder.observation($0) }, body: body)
+            }
+            let source = OwnerReplayFixture(frames: 128_000)
+            let live = try await controller.recognize(window: .fixture(samples: source.signal(0..<128_000), final: true), offset: 0)
+            try require(scope.encoderCallCount == 0 && live.confirmedLocalUserTokens == [] && !live.batch.segments.isEmpty,
+                "A lone short voice waits for final activity. Its transcript still flows before Stop.")
+            let result = try await controller.finishStreaming()
+            let token = MeetingBackendSpeakerToken(analysisEpochID: .init(trackID: track, ordinal: 0), label: "slot-0")
+            try require(result.confirmedLocalUserTokens == (confirmed ? [token] : [])
+                && recorder.progress.allSatisfy { $0.confirmedLocalUserTokens == [] },
+                "Only a complete, distinct and strictly matched pair can confirm at EOF")
+            try require(scope.encodedClipFrameHistory == [[[61_440, 61_440]]] && result.acceptedThroughSample == 128_000
+                && result.processedThroughSample == 128_000 && result.asrStableThroughSample == 128_000,
+                "One encoding consumes both disjoint halves including the final quality block, preserving coverage")
+            if confirmed {
+                try require(ownerDecisionLines.count == 1 && ownerDecisionLines[0].contains("policy=streamingV5Short")
+                    && ownerDecisionLines[0].contains("outcome=confirmed"), "The diagnostic must report the actual strict policy")
+            }
+        }
+        print("PASS V5 single short voice at EOF, strict distances, mixed/foreign/invalid/duplicate/failed results and one encode")
+    }
+
+    private nonisolated static func v5OwnerFinalBoundaries() async throws {
+        let frames = 180_800
+        let source = OwnerReplayFixture(frames: frames)
+        for v5 in [false, true] {
+            let scope = StreamingScopeFixture()
+            let adapter = ownerAdapter(scope: scope, recorder: Recorder(),
+                diarizer: LaggedOwnerDiarizer(voice: 0..<11.30), policy: .streamingV4,
+                preserveUnavailableEvidence: true, allowShortAtEOF: v5)
+            let live = try await recognizeOwnerRange(adapter, source: source, range: 0..<frames)
+            let result = try await adapter.finishStreaming()
+            try require(live.confirmedLocalUserTokens == [] && result.confirmedLocalUserTokens?.count == (v5 ? 1 : 0)
+                && scope.encodedClipFrameHistory == (v5 ? [[[80_000, 80_000]]] : [[[76_000, 76_000]]]),
+                "A first full pair at EOF must be measured in V5. V4's last 9.5s measurement stays frozen.")
+            try require(result.acceptedThroughSample == frames && result.processedThroughSample == frames
+                && result.asrStableThroughSample == frames, "The 11.30s source must be completely sealed")
+            await adapter.cleanup()
+        }
+        for rival in [false, true] {
+            let scope = StreamingScopeFixture(embeddingsByCall: [1: [syntheticVoiceVector(), syntheticVoiceVector(referenceDistance: 0.10)]])
+            let rows: [MeetingNemotronSpeakerSegment] = [.init(slotIndex: 0, start: 0, end: 9),
+                .init(slotIndex: 1, start: 0.4, end: 0.8)]
+            let adapter = ownerAdapter(scope: scope, recorder: Recorder(),
+                diarizer: ScheduledOwnerDiarizer(rival ? rows : [rows[0]]), policy: .streamingV4,
+                preserveUnavailableEvidence: true, allowShortAtEOF: true)
+            let audio = rival ? source : OwnerReplayFixture(frames: frames, ranges: [0..<1])
+            _ = try await recognizeOwnerRange(adapter, source: audio, range: 0..<frames)
+            try await adapter.discardActivity(beforeSample: frames)
+            let result = try await adapter.finishStreaming()
+            try require(result.confirmedLocalUserTokens == [] && scope.encoderCallCount == (rival ? 1 : 0),
+                "Silence and an already discarded brief overlapping rival both rule out a short confirmation")
+            await adapter.cleanup()
+        }
+        print("PASS V4/V5 lagged first maturity, complete EOF, silence and prior brief overlapping rival")
+    }
+
+    private nonisolated static func v5TwoSourcesAndCancellation() async throws {
+        let pair = [syntheticVoiceVector(referenceDistance: 0.10), syntheticVoiceVector(referenceDistance: 0.15)]
+        let audio = OwnerReplayFixture(frames: 128_000).signal(0..<128_000)
+        let scope = StreamingScopeFixture(embeddingsByCall: [1: pair, 2: pair])
+        let runtime = MeetingParakeetNemotronRuntime(scope: scope)
+        let config = MeetingFinalProcessingConfiguration(diarizationFingerprint: "synthetic-live-v5")
+        try await runtime.withPreparedStreamingPCMTracks(trackIDs: [UUID(), UUID()], attemptID: UUID(),
+            configuration: config, onProgress: { _, _ in }, body: { sessions in
+                for session in sessions.values {
+                    let live = try await session.recognize(window: .fixture(samples: audio, final: true), offset: 0, preview: nil)
+                    try await session.recordWindowProcessing(.init(sourceStartSample: 0, sourceFrameCount: audio.count,
+                        chargedPendingFrames: 0, maximumPendingFrames: 960_000))
+                    let final = try await session.finishStreaming()
+                    try require(live.confirmedLocalUserTokens == [] && final.confirmedLocalUserTokens == [],
+                        "Two tracks cannot independently claim the same short owner")
+                }
+            })
+        try require(scope.encoderCallCount == 2, "Both competing tracks must actually have eligible short audio")
+
+        let held = StreamingScopeFixture(blockEncoderAtCall: 1, embeddingsByCall: [1: pair])
+        let recorder = Recorder()
+        let adapter = ownerAdapter(scope: held, recorder: recorder, diarizer: SyntheticDiarizer(Recorder()),
+            policy: .streamingV4, preserveUnavailableEvidence: true, allowShortAtEOF: true)
+        _ = try await recognizeOwnerRange(adapter, source: OwnerReplayFixture(frames: audio.count), range: 0..<audio.count)
+        let finish = Task { try await adapter.finishStreaming() }
+        for _ in 0..<5_000 {
+            if !held.encodedClipFrameHistory.isEmpty { break }
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        finish.cancel()
+        held.releaseEncoder()
+        do { _ = try await finish.value; throw FixtureFailure.invalid } catch is CancellationError {}
+        await adapter.cleanup()
+        try require(held.encodedClipFrameHistory.count == 1 && recorder.progress.allSatisfy { $0.confirmedLocalUserTokens == [] },
+            "Cancelling final short evidence joins the one encoder without publishing a match")
+        print("PASS V5 two-source short abstention and cancelled final encoder")
     }
 
     /// Exercise the extracted production scope, rather than passing a test-selected policy
