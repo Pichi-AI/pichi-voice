@@ -711,7 +711,7 @@ final class AppServices: ObservableObject {
             mode: configuration.mode, applicationDisplayName: configuration.application?.displayName
         )
         try Task.checkCancellation()
-        guard detector.canStart(episodeID: episodeID) else { throw startRefusal("episode_ended_during_configuration") }
+        guard await detector.verifyStart(episodeID: episodeID) else { throw startRefusal("episode_ended_during_configuration") }
         _ = try await coordinator.startRecording(configuration: configuration)
         detector.adoptStartedEpisode(episodeID: episodeID)
     }

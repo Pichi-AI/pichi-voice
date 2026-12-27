@@ -8,19 +8,18 @@ import PichiCallObservation
 @MainActor
 final class MeetingGenericCallReader {
     private let queue = DispatchQueue(label: "meeting.generic.controls", qos: .userInitiated)
-    private var reading = false
 
-    func connectedWindow(processID: Int32, bundleIdentifier: String, browser: Bool) async -> MeetingGenericCallMatch? {
-        guard !reading, !Task.isCancelled, processID > 0, processID != ProcessInfo.processInfo.processIdentifier,
+    func connectedWindow(processID: Int32, bundleIdentifier: String, browser: Bool, allowWeb: Bool) async -> MeetingGenericCallMatch? {
+        // The service has one poll slot. A manual Start can overlap it and
+        // must wait on the same serial AX queue, never simulate a lost window.
+        guard !Task.isCancelled, processID > 0, processID != ProcessInfo.processInfo.processIdentifier,
               !bundleIdentifier.isEmpty, !MeetingAppRegistry.isNativeMeetingApp(bundleIdentifier: bundleIdentifier) else { return nil }
-        reading = true
-        defer { reading = false }
         let match: MeetingGenericCallMatch? = await withCheckedContinuation { continuation in
             queue.async {
                 guard AXIsProcessTrusted() else { return continuation.resume(returning: nil) }
                 let reader = MeetingMuteControlLocator.Reader()
                 let scan = MeetingGenericCallScan(reader: reader)
-                continuation.resume(returning: scan.match(processID: processID, bundleIdentifier: bundleIdentifier, browser: browser))
+                continuation.resume(returning: scan.match(processID: processID, bundleIdentifier: bundleIdentifier, browser: browser, allowWeb: allowWeb))
             }
         }
         return Task.isCancelled ? nil : match
@@ -94,14 +93,19 @@ nonisolated struct MeetingGenericCallScan<Reader: MeetingGenericCallReading>: Me
     mutating func documentURL(_ element: Element) throws -> String? { try reader.documentURL(element) }
     func identifier(_ element: Element) -> String? { nil }
 
-    func match(processID: Int32, bundleIdentifier: String, browser: Bool) -> MeetingGenericCallMatch? {
+    func match(processID: Int32, bundleIdentifier: String, browser: Bool, allowWeb: Bool = true) -> MeetingGenericCallMatch? {
         var scan = self
+        // Refuse even the document URL of an unregistered browser or an embedded web view.
+        if !allowWeb {
+            guard !browser else { return nil }
+            scan.native = true
+        }
         do {
             guard let window = try scan.reader.activeWindow(pid: processID, bundle: bundleIdentifier) else { return nil }
             let area = try Hierarchy.outerDocument(in: window, reader: &scan)
             let url: String?
             if let top = area?.last {
-                guard let raw = try scan.documentURL(top), GenericCallControls.eligible(raw) else { return nil }
+                guard allowWeb, let raw = try scan.documentURL(top), GenericCallControls.eligible(raw) else { return nil }
                 url = raw
             } else {
                 guard !browser else { return nil }

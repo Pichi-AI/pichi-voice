@@ -17,6 +17,7 @@ final class MeetingGenericCallReaderTests: XCTestCase {
         var fail = false
         var frameURL: String?
         var replaceMic = false
+        var prohibitDocumentRead = false
 
         func role(_ element: String) -> String { roles[element] ?? "AXGroup" }
         func identifier(_ element: String) -> String? { nil }
@@ -25,6 +26,7 @@ final class MeetingGenericCallReaderTests: XCTestCase {
             return edges[element] ?? []
         }
         mutating func documentURL(_ element: String) -> String? {
+            if prohibitDocumentRead { XCTFail("Web detection disabled") }
             if element == "iframe" { return frameURL }
             defer { if let nextURL { self.document = nextURL } }
             return document
@@ -50,6 +52,17 @@ final class MeetingGenericCallReaderTests: XCTestCase {
         tree.roles["stage"] = "AXWebArea"
         tree.document = url
         return tree
+    }
+
+    func testDisabledWebDetectionRejectsEmbeddedAndBrowserDocumentsBeforeReadingThem() {
+        var tree = browser(room)
+        tree.prohibitDocumentRead = true
+        for browser in [true, false] {
+            let match = MeetingGenericCallScan(reader: tree).match(
+                processID: 12, bundleIdentifier: "example.unknown", browser: browser, allowWeb: false
+            )
+            XCTAssertNil(match)
+        }
     }
 
     func testBoundToolbarWithExplicitExitAndSelfMicrophone() {

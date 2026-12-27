@@ -41,9 +41,12 @@ protocol WorkspaceEventsProviding: AnyObject {
     func stop()
     /// The app in front right now; nil when unknown (tests) or when no app is frontmost.
     var frontmostProcessID: Int32? { get }
+    func observePendingJoin(processID: Int32?, changed: @escaping @MainActor () -> Void)
 }
 
 extension WorkspaceEventsProviding {
+    func observePendingJoin(processID: Int32?, changed: @escaping @MainActor () -> Void) {}
+
     var frontmostProcessID: Int32? {
         nil
     }
@@ -62,8 +65,19 @@ protocol MicActivitySignalProviding: AnyObject {
 }
 
 @MainActor
+protocol MeetingProcessInputObserving: AnyObject {
+    func start(_ changed: @escaping @MainActor @Sendable () -> Void)
+    func stop()
+}
+
+@MainActor
 protocol AudioProcessActivityProviding: AnyObject {
+    var inputEvents: (any MeetingProcessInputObserving)? { get }
     func snapshot() async -> AudioProcessActivitySnapshot
+}
+
+extension AudioProcessActivityProviding {
+    var inputEvents: (any MeetingProcessInputObserving)? { nil }
 }
 
 nonisolated struct AudioProcessDescriptor: Equatable {
@@ -85,6 +99,9 @@ nonisolated struct AudioProcessActivitySnapshot: Equatable {
     var processes: [AudioProcessDescriptor]
     var owners: [MeetingProcessOwner]
     var queryState: QueryState
+    /// Pre-resolved off the UI and HAL queues. Tests and other providers can supply raw descriptors.
+    var ownerActivity: [Int32: Bool]?
+    var ambiguousOwners: Set<Int32> = []
 }
 
 /// Maps HAL process objects to the registered application that owns them. Native meeting apps by
@@ -100,24 +117,46 @@ nonisolated enum MeetingAudioProcessResolver {
         owning isOwner: (String) -> Bool = MeetingAppRegistry.isNativeMeetingApp(bundleIdentifier:)
     ) -> [Int32: Bool]? {
         // swiftlint:enable discouraged_optional_collection
-        guard snapshot.queryState == .valid else { return nil }
+        let resolved = self.resolvingOwners(snapshot)
+        guard resolved.queryState == .valid, let activity = resolved.ownerActivity else { return nil }
+        var filtered = [Int32: Bool]()
+        for owner in resolved.owners where isOwner(owner.bundleIdentifier) {
+            guard !resolved.ambiguousOwners.contains(owner.processID) else { return nil }
+            filtered[owner.processID] = activity[owner.processID]
+        }
+        return filtered
+    }
+
+    static func resolvingOwners(_ snapshot: AudioProcessActivitySnapshot) -> AudioProcessActivitySnapshot {
+        guard snapshot.queryState == .valid, snapshot.ownerActivity == nil else { return snapshot }
+        var resolved = snapshot
         var matches: [Int32: Bool] = [:]
+        var paths: [String: String] = [:]
         for process in snapshot.processes where process.isInputRunning || process.isOutputRunning {
-            guard let path = canonicalPath(process.executablePath), process.processID > 0 else { return nil }
+            guard let path = canonicalPath(process.executablePath), process.processID > 0 else {
+                resolved.queryState = .unknown
+                return resolved
+            }
             let candidates = snapshot.owners.filter { owner in
-                guard isOwner(owner.bundleIdentifier),
-                      let ownerPath = canonicalPath(owner.bundlePath), ownerPath.hasSuffix(".app")
-                else { return false }
+                guard owner.processID > 0,
+                      let ownerPath = paths[owner.bundlePath] ?? canonicalPath(owner.bundlePath),
+                      ownerPath.hasSuffix(".app") else { return false }
+                paths[owner.bundlePath] = ownerPath
                 guard path.hasPrefix(ownerPath + "/Contents/") else { return false }
                 // The owner list is built from live NSRunningApplication instances; requiring a
                 // positive PID prevents stale/placeholder identities from matching.
-                return owner.processID > 0
+                return true
             }
-            guard candidates.count <= 1 else { return nil }
+            if candidates.count > 1 {
+                resolved.ambiguousOwners.formUnion(candidates.map(\.processID))
+                continue
+            }
             guard let owner = candidates.first else { continue }
             matches[owner.processID] = (matches[owner.processID] ?? false) || process.isInputRunning
         }
-        return matches
+        for pid in resolved.ambiguousOwners { matches[pid] = nil }
+        resolved.ownerActivity = matches
+        return resolved
     }
 
     private static func canonicalPath(_ path: String?) -> String? {
@@ -135,6 +174,12 @@ nonisolated struct WindowSnapshot: Equatable {
     var title: String?
     var layer: Int
     var communicationCallState: CommunicationCallState? = nil
+    var isOnScreen = true
+}
+
+nonisolated struct MeetingGenericCallMatch: Equatable, Sendable {
+    let windowID: UInt32
+    let documentID: Int?
 }
 
 /// Readiness is deliberately separate from meeting identity. A busy recorder is not a setup
@@ -154,6 +199,7 @@ nonisolated enum DetectionSetupReason: String, Equatable {
 
 @MainActor
 protocol WindowSnapshotProviding: AnyObject {
+    func connectedWindow(processID: Int32, bundleIdentifier: String, browser: Bool, allowWeb: Bool) async -> MeetingGenericCallMatch?
     /// `.optionAll` + `excludeDesktopElements`, NOT `.optionOnScreenOnly` — a minimized meeting
     /// window must not fail confirmation. Only windows owned by `interestPIDs` are returned.
     func snapshot(interestPIDs: Set<Int32>) async -> [WindowSnapshot]
@@ -199,6 +245,8 @@ protocol DetectionActivityGate: AnyObject {
 }
 
 extension WindowSnapshotProviding {
+    func connectedWindow(processID: Int32, bundleIdentifier: String, browser: Bool, allowWeb: Bool) async -> MeetingGenericCallMatch? { nil }
+
     func titles(processID: Int32) async -> [String] {
         []
     }
@@ -213,6 +261,8 @@ extension DetectionActivityGate {
 
 // MARK: - Live implementations
 
+extension MeetingProcessInputEvents: MeetingProcessInputObserving {}
+
 @MainActor
 final class WorkspaceEventsMonitor: WorkspaceEventsProviding {
     var onEvent: ((WorkspaceEvent) -> Void)?
@@ -221,6 +271,11 @@ final class WorkspaceEventsMonitor: WorkspaceEventsProviding {
     }
 
     private var observers: [NSObjectProtocol] = []
+    private let pendingJoin = MeetingPendingJoinFocus()
+
+    func observePendingJoin(processID: Int32?, changed: @escaping @MainActor () -> Void) {
+        self.pendingJoin.observe(processID: processID, changed: changed)
+    }
 
     func start(isRegistryApp: @escaping (String) -> Bool, onBackfill: @escaping ([WorkspaceEvent]) -> Void) {
         self.stop()
@@ -247,6 +302,7 @@ final class WorkspaceEventsMonitor: WorkspaceEventsProviding {
     }
 
     func stop() {
+        self.pendingJoin.stop()
         let center = NSWorkspace.shared.notificationCenter
         for observer in self.observers {
             center.removeObserver(observer)
@@ -677,6 +733,7 @@ final class CoreAudioMicActivitySignal: MicActivitySignalProviding {
 
 @MainActor
 final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
+    let inputEvents: (any MeetingProcessInputObserving)? = MeetingProcessInputEvents(observeOutput: { $0 == "us.zoom.xos" })
     // LaunchServices may block while reading NSRunningApplication properties.
     // Keep it away from both MainActor and the audio topology control queue.
     private nonisolated static let ownerQueue = DispatchQueue(label: "com.fluidvoice.meeting-process-owners", qos: .utility)
@@ -700,16 +757,24 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
             return AudioProcessActivitySnapshot(processes: [], owners: [], queryState: .unknown)
         }
         let readActivity = self.readActivity
-        return await AudioTopologyListenerExecution.perform { readActivity(owners) }
+        let snapshot = await AudioTopologyListenerExecution.perform { readActivity(owners) }
+        guard snapshot.queryState == .valid, !Task.isCancelled else { return snapshot }
+        return await withCheckedContinuation { continuation in
+            Self.ownerQueue.async {
+                continuation.resume(returning: MeetingAudioProcessResolver.resolvingOwners(snapshot))
+            }
+        }
     }
 
     nonisolated static func runningOwners() -> [MeetingProcessOwner] {
         // AppKit documents runningApplications and these properties as thread safe.
         // The returned value contains no NSRunningApplication instances.
         NSWorkspace.shared.runningApplications.compactMap { app -> MeetingProcessOwner? in
-            // Browsers are listed too: their microphone tells when a web meeting is over.
+            // Regular GUI apps are eligible for a targeted check only when they own
+            // an input stream. Never consider this installation's own recorder.
             guard let bundle = app.bundleIdentifier,
-                  MeetingAppRegistry.tier(forBundleIdentifier: bundle) != nil,
+                  app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+                  app.activationPolicy == .regular || MeetingAppRegistry.tier(forBundleIdentifier: bundle) != nil,
                   !app.isTerminated, app.processIdentifier > 0,
                   let path = app.bundleURL?.path else { return nil }
             return MeetingProcessOwner(processID: app.processIdentifier, bundleIdentifier: bundle, bundlePath: path)
@@ -765,7 +830,7 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
     // nil means unavailable; an empty result means available with no values.
 
     // swiftlint:disable:next discouraged_optional_collection
-    private nonisolated static func processObjectIDs() -> [AudioObjectID]? {
+    nonisolated static func processObjectIDs() -> [AudioObjectID]? {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyProcessObjectList,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -832,7 +897,7 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
         return Array(processIDs.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
     }
 
-    private nonisolated static func bundleIdentifier(for processID: AudioObjectID) -> String? {
+    nonisolated static func bundleIdentifier(for processID: AudioObjectID) -> String? {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioProcessPropertyBundleID,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -870,7 +935,7 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
         return value as String
     }
 
-    private nonisolated static func isRunning(_ processID: AudioObjectID, selector: AudioObjectPropertySelector) -> Bool? {
+    nonisolated static func isRunning(_ processID: AudioObjectID, selector: AudioObjectPropertySelector) -> Bool? {
         var address = AudioObjectPropertyAddress(
             mSelector: selector,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -911,6 +976,11 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
 
 @MainActor
 final class CGWindowSnapshotProvider: WindowSnapshotProviding {
+    private let genericReader = MeetingGenericCallReader()
+
+    func connectedWindow(processID: Int32, bundleIdentifier: String, browser: Bool, allowWeb: Bool) async -> MeetingGenericCallMatch? {
+        await self.genericReader.connectedWindow(processID: processID, bundleIdentifier: bundleIdentifier, browser: browser, allowWeb: allowWeb)
+    }
     private nonisolated static let axTimeout: Float = 0.25
     private nonisolated static let maxAXWindows = 8
     private let axQueue = DispatchQueue(label: "com.fluidvoice.meeting.autodetect.ax-title", qos: .utility)
@@ -925,7 +995,13 @@ final class CGWindowSnapshotProvider: WindowSnapshotProviding {
                   let layer = info[kCGWindowLayer as String] as? Int
             else { return nil }
             let title = info[kCGWindowName as String] as? String
-            return WindowSnapshot(processID: ownerPID, windowID: windowNumber, title: title, layer: layer)
+            return WindowSnapshot(
+                processID: ownerPID,
+                windowID: windowNumber,
+                title: title,
+                layer: layer,
+                isOnScreen: info[kCGWindowIsOnscreen as String] as? Bool == true
+            )
         }
         // The shared reader supplies explicit UI phases for registered modules. Legacy
         // title/audio evidence remains available if AX is temporarily unavailable.

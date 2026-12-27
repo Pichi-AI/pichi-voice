@@ -5,9 +5,14 @@ import Foundation
 /// Platform adapters receive ticks; they do not add another production polling loop.
 @MainActor
 protocol MeetingCallDetectionDriving: AnyObject {
+    func installDetectionWakeup(_ wakeup: (() -> Void)?)
     func startManagedObservation()
     func stopManagedObservation()
     func pollManagedObservation() async
+}
+
+extension MeetingCallDetectionDriving {
+    func installDetectionWakeup(_ wakeup: (() -> Void)?) {}
 }
 
 nonisolated protocol MeetingMicrophoneObservationPolling: AnyObject, Sendable {
@@ -44,6 +49,7 @@ final class MeetingCallObservationService {
     private var scheduledIntervalNanoseconds: UInt64?
     private var detectionPoll: Task<Void, Never>?
     private var detectionPollID: UUID?
+    private var detectionPending = false
     private var generation: UInt64 = 0
     private var lastDetectionPoll = -Double.infinity
     private var shuttingDown = false
@@ -105,16 +111,24 @@ final class MeetingCallObservationService {
     func attachDetection(_ driver: any MeetingCallDetectionDriving) {
         guard !self.shuttingDown else { return }
         if let existing = self.detectionDriver, existing === driver { return }
+        self.detectionDriver?.installDetectionWakeup(nil)
         self.detectionDriver?.stopManagedObservation()
+        self.detectionPending = false
         self.detectionPoll?.cancel()
         self.detectionDriver = driver
         self.lastDetectionPoll = -Double.infinity
+        driver.installDetectionWakeup { [weak self, weak driver] in
+            guard let self, let driver, self.detectionDriver === driver else { return }
+            self.requestDetection(at: ProcessInfo.processInfo.systemUptime, immediate: true)
+        }
         driver.startManagedObservation()
         self.reconcileScheduler()
     }
 
     func detachDetection(_ driver: (any MeetingCallDetectionDriving)?) {
         guard let driver, self.detectionDriver === driver else { return }
+        driver.installDetectionWakeup(nil)
+        self.detectionPending = false
         driver.stopManagedObservation()
         self.detectionDriver = nil
         // Retain the task slot until its bounded native work returns. Restarting detection
@@ -183,8 +197,18 @@ final class MeetingCallObservationService {
     func pollOnce(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         if self.pollingIntervalNanoseconds == nil { self.reconcileScheduler(); return }
         for microphone in self.microphones.values { microphone.driver.requestPoll() }
-        guard let driver = self.detectionDriver, self.detectionPoll == nil,
-              uptime - self.lastDetectionPoll >= 2 else { return }
+        self.requestDetection(at: uptime, immediate: false)
+    }
+
+    /// One serial slot for both the safety tick and input changes. A burst arriving
+    /// during a slow read needs only one follow-up, never a queue of stale scans.
+    private func requestDetection(at uptime: TimeInterval, immediate: Bool) {
+        guard let driver = self.detectionDriver, !self.shuttingDown else { return }
+        guard self.detectionPoll == nil else {
+            if immediate { self.detectionPending = true }
+            return
+        }
+        guard immediate || uptime - self.lastDetectionPoll >= 2 else { return }
         self.lastDetectionPoll = uptime
         let id = UUID()
         self.detectionPollID = id
@@ -193,11 +217,17 @@ final class MeetingCallObservationService {
             guard let self, self.detectionPollID == id else { return }
             self.detectionPollID = nil
             self.detectionPoll = nil
+            if self.detectionPending {
+                self.detectionPending = false
+                self.requestDetection(at: ProcessInfo.processInfo.systemUptime, immediate: true)
+            }
         }
     }
 
     func shutdown() async {
         self.shuttingDown = true
+        self.detectionDriver?.installDetectionWakeup(nil)
+        self.detectionPending = false
         self.detectionDriver?.stopManagedObservation()
         self.detectionDriver = nil
         self.generation &+= 1
@@ -270,6 +300,7 @@ final class MeetingCallMicrophoneObservation {
 }
 
 extension MeetingAutoDetector: MeetingCallDetectionDriving {
+    func installDetectionWakeup(_ wakeup: (() -> Void)?) { self.onDetectionWakeup = wakeup }
     func startManagedObservation() { self.start(externallyDriven: true) }
     func stopManagedObservation() { self.stop() }
     func pollManagedObservation() async { await self.pollTick() }

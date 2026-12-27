@@ -17,6 +17,12 @@ private final class FakeClock: MeetingClockProviding {
 private final class FakeWorkspaceEvents: WorkspaceEventsProviding {
     var onEvent: ((WorkspaceEvent) -> Void)?
     var frontmostProcessID: Int32?
+    var pendingPID: Int32?
+    var focusChanged: (@MainActor () -> Void)?
+    func observePendingJoin(processID: Int32?, changed: @escaping @MainActor () -> Void) {
+        pendingPID = processID
+        focusChanged = processID == nil ? nil : changed
+    }
     /// Applications already running, reported like the live monitor's backfill.
     var running: [WorkspaceEvent] = []
     func start(isRegistryApp: @escaping (String) -> Bool, onBackfill: @escaping ([WorkspaceEvent]) -> Void) {
@@ -34,10 +40,26 @@ private final class FakeMicActivity: MicActivitySignalProviding {
 }
 
 @MainActor
+private final class InputChanges: MeetingProcessInputObserving {
+    var changed: (@MainActor @Sendable () -> Void)?
+    func start(_ changed: @escaping @MainActor @Sendable () -> Void) { self.changed = changed }
+    func stop() { self.changed = nil }
+}
+
+@MainActor
 private final class FakeAudioProcessActivity: AudioProcessActivityProviding {
     var browserInput: Bool?
+    var inputEvents: (any MeetingProcessInputObserving)?
+    var reading: AudioProcessActivitySnapshot?
+    var snapshots = 0
+    var duringRead: (() -> Void)?
 
     func snapshot() async -> AudioProcessActivitySnapshot {
+        snapshots += 1
+        let event = self.duringRead
+        self.duringRead = nil
+        event?()
+        if let reading { return reading }
         guard let browserInput else { return .init(processes: [], owners: [], queryState: .valid) }
         let path = "/Applications/Google Chrome.app"
         let chrome = MeetingProcessOwner(processID: 8, bundleIdentifier: "com.google.Chrome", bundlePath: path)
@@ -54,8 +76,18 @@ private final class FakeAudioProcessActivity: AudioProcessActivityProviding {
 
 @MainActor
 private final class FakeWindowSnapshotProvider: WindowSnapshotProviding {
-    func snapshot(interestPIDs: Set<Int32>) -> [WindowSnapshot] { [] }
-    func titles(processID: Int32) async -> [String] { [] }
+    var windows: [WindowSnapshot] = []
+    var match: MeetingGenericCallMatch?
+    var scans: [Int32] = []
+    var axTitles: [String] = []
+    func connectedWindow(processID: Int32, bundleIdentifier: String, browser: Bool, allowWeb: Bool) async -> MeetingGenericCallMatch? {
+        self.scans.append(processID)
+        return self.match
+    }
+    func snapshot(interestPIDs: Set<Int32>) -> [WindowSnapshot] {
+        self.windows.filter { interestPIDs.contains($0.processID) }
+    }
+    func titles(processID: Int32) async -> [String] { self.axTitles }
 }
 
 @MainActor
@@ -89,6 +121,7 @@ private final class DetectorHarness {
     let gate = FakeActivityGate()
     let flags = ToggleFlags()
     let audioProcessActivity = FakeAudioProcessActivity()
+    let mic = FakeMicActivity()
     let windowProvider = FakeWindowSnapshotProvider()
     let workspace = FakeWorkspaceEvents()
     let browserReader = FakeBrowserTabReader()
@@ -100,7 +133,7 @@ private final class DetectorHarness {
         let flags = self.flags
         self.detector = MeetingAutoDetector(
             workspaceEvents: self.workspace,
-            micActivity: FakeMicActivity(),
+            micActivity: self.mic,
             audioProcessActivity: self.audioProcessActivity,
             windowSnapshotProvider: self.windowProvider,
             browserTabReader: self.browserReader,
@@ -481,5 +514,403 @@ final class MeetingAutoDetectorCallEvidenceTests: XCTestCase {
 
     private func synchronize(_ h: DetectorHarness, _ session: MeetingSession, state: MeetingCoordinatorState? = nil) {
         AppServices.synchronizeMeetingEndWatch(state: state ?? .recording(session.id), session: session, detector: h.detector)
+    }
+}
+
+@MainActor
+final class MeetingProcessInputDetectionTests: XCTestCase {
+    private let chrome = "com.google.Chrome"
+    private let unknown = "example.conference"
+    private let call = BrowserTabURL(
+        host: "meet.google.com", path: "/abc-defg-hij", callState: .inCall,
+        communicationCallState: .inCall, communicationModuleID: "google-meet"
+    )
+
+    private func snapshot(_ bundle: String, input: Bool = true, output: Bool = false) -> AudioProcessActivitySnapshot {
+        let path = "/Applications/" + bundle + ".app"
+        let owner = MeetingProcessOwner(processID: 8, bundleIdentifier: bundle, bundlePath: path)
+        let helper = AudioProcessDescriptor(
+            processID: 39, bundleIdentifier: bundle + ".helper",
+            executablePath: path + "/Contents/Frameworks/Audio.app/Contents/MacOS/Audio",
+            isInputRunning: input, isOutputRunning: output
+        )
+        return .init(processes: [helper], owners: [owner], queryState: .valid)
+    }
+
+    private func prepare(_ h: DetectorHarness, managed: Bool = false) -> InputChanges {
+        let changes = InputChanges()
+        h.audioProcessActivity.inputEvents = changes
+        h.workspace.frontmostProcessID = 8
+        if !managed {
+            h.detector.onDetectionWakeup = {}
+            h.detector.start(externallyDriven: true)
+        }
+        return changes
+    }
+
+    func testInputNotificationDrivesRealServiceWithoutGlobalEdgeOrTimer() async {
+        let h = DetectorHarness()
+        let events = prepare(h, managed: true)
+        let service = MeetingCallObservationService(automaticScheduling: false)
+        h.audioProcessActivity.reading = snapshot(chrome)
+        h.browserReader.result = call
+        let request = expectation(description: "Ready on the event, without a scheduler tick")
+        h.detector.onPromptRequested = { [weak h] prompt in
+            XCTAssertTrue(h?.detector.canStart(episodeID: prompt.episodeID) == true)
+            request.fulfill()
+        }
+        service.attachDetection(h.detector)
+        h.audioProcessActivity.duringRead = {
+            for _ in 0..<50 { events.changed?() }
+        }
+        events.changed?()
+        await fulfillment(of: [request], timeout: 1)
+        await service.shutdown()
+        XCTAssertNil(events.changed)
+        XCTAssertEqual(h.audioProcessActivity.snapshots, 2)
+        XCTAssertEqual(h.browserReader.readPIDs, [8])
+    }
+
+    func testGlobalMicEdgeCannotCreditAnIdleBrowserOrTriggerPeriodicReads() async {
+        let h = DetectorHarness()
+        _ = prepare(h)
+        defer { h.detector.stop() }
+        h.browserReader.result = call
+        h.workspace.onEvent?(.init(kind: .activated, bundleIdentifier: chrome, processID: 8))
+        h.mic.onEdge?(.init(isActive: true))
+        await h.detector.pollTick()
+        for _ in 0..<10 {
+            h.advance(2)
+            await h.detector.pollTick()
+        }
+        XCTAssertEqual(h.audioProcessActivity.snapshots, 1)
+        XCTAssertTrue(h.browserReader.readPIDs.isEmpty)
+        XCTAssertTrue(h.prompts.isEmpty)
+    }
+
+    func testAudioSettingsAndMeetPreviewNeverProposeRecording() async {
+        for bundle in ["us.zoom.xos", "com.microsoft.teams2", unknown, chrome] {
+            let h = DetectorHarness()
+            let events = prepare(h)
+            defer { h.detector.stop() }
+            h.audioProcessActivity.reading = snapshot(bundle, output: true)
+            h.windowProvider.windows = [.init(processID: 8, windowID: 55, title: "Audio Settings", layer: 0)]
+            h.browserReader.result = .init(host: call.host, path: call.path)
+            events.changed?()
+            await h.detector.pollTick()
+            h.browserReader.result?.communicationCallState = .prejoin
+            h.advance(5)
+            await h.detector.pollTick()
+            XCTAssertTrue(h.prompts.isEmpty, bundle)
+        }
+    }
+
+    func testJoinAfterLongPreviewUsesFocusWithoutReopeningMicrophone() async throws {
+        let h = DetectorHarness()
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.browserReader.result = .init(host: call.host, path: call.path, communicationCallState: .prejoin)
+        h.audioProcessActivity.reading = snapshot(chrome)
+        events.changed?()
+        await h.detector.pollTick()
+        XCTAssertEqual(h.workspace.pendingPID, 8)
+        let wake = try XCTUnwrap(h.workspace.focusChanged)
+        h.advance(180)
+        var wakes = 0
+        h.detector.onDetectionWakeup = { wakes += 1 }
+        for _ in 0..<80 { wake() }
+        XCTAssertEqual(wakes, 1)
+        await h.detector.pollTick()
+        XCTAssertTrue(h.prompts.isEmpty, "Focus is not a connection")
+        h.advance(0.3)
+        h.browserReader.result = call
+        wake()
+        XCTAssertEqual(wakes, 2)
+        await h.detector.pollTick()
+        XCTAssertEqual(h.prompts.count, 1)
+        XCTAssertNil(h.workspace.pendingPID)
+        h.advance(1)
+        wake()
+        XCTAssertEqual(wakes, 2)
+    }
+
+    func testPendingFocusStopsOnSwitchReleaseAndLock() async {
+        let h = DetectorHarness()
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot(unknown)
+        events.changed?()
+        await h.detector.pollTick()
+        XCTAssertEqual(h.workspace.pendingPID, 8)
+        h.workspace.frontmostProcessID = 9
+        h.workspace.onEvent?(.init(kind: .activated, bundleIdentifier: "example.other", processID: 9))
+        XCTAssertNil(h.workspace.pendingPID)
+        h.workspace.frontmostProcessID = 8
+        await h.detector.pollTick()
+        XCTAssertEqual(h.workspace.pendingPID, 8)
+        h.audioProcessActivity.reading = snapshot(unknown, input: false)
+        events.changed?()
+        await h.detector.pollTick()
+        XCTAssertNil(h.workspace.pendingPID)
+        h.audioProcessActivity.reading = snapshot(unknown)
+        events.changed?()
+        await h.detector.pollTick()
+        XCTAssertEqual(h.workspace.pendingPID, 8)
+        h.detector.disarmAndClearTransientState()
+        XCTAssertNil(h.workspace.pendingPID)
+        XCTAssertTrue(h.prompts.isEmpty)
+    }
+
+    func testZoomAudioMeterWithHiddenAppWindowCannotPromptOnDelayedActivation() async {
+        let h = DetectorHarness()
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.workspace.frontmostProcessID = 23
+        h.audioProcessActivity.reading = snapshot("us.zoom.xos", output: true)
+        h.windowProvider.windows = [
+            .init(processID: 8, windowID: 31, title: "Zoom", layer: 0, isOnScreen: false),
+            .init(processID: 8, windowID: 32, title: "Zoom Workplace", layer: 0),
+            .init(processID: 8, windowID: 33, title: "Settings", layer: 0)
+        ]
+        events.changed?()
+        await h.detector.pollTick()
+        h.advance(11.4)
+        h.workspace.frontmostProcessID = 8
+        h.workspace.onEvent?(.init(kind: .activated, bundleIdentifier: "us.zoom.xos", processID: 8))
+        await h.detector.pollTick()
+        XCTAssertNil(h.detector.automaticTarget)
+        XCTAssertTrue(h.prompts.isEmpty)
+        h.windowProvider.windows[0].title = "Zoom Meeting"
+        await h.detector.pollTick()
+        h.windowProvider.windows[0].title = "Zoom"
+        h.windowProvider.windows[0].isOnScreen = true
+        await h.detector.pollTick()
+        XCTAssertTrue(h.prompts.isEmpty)
+        h.windowProvider.windows[0].communicationCallState = .inCall
+        await h.detector.pollTick()
+        XCTAssertEqual(h.prompts.count, 1)
+    }
+
+    func testPendingFocusInSettingsDoesNotInvalidateAnotherCallsStart() async throws {
+        let h = DetectorHarness()
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.browserReader.result = call
+        var sample = snapshot(chrome)
+        h.audioProcessActivity.reading = sample
+        events.changed?()
+        await h.detector.pollTick()
+        let id = try XCTUnwrap(h.prompts.first?.episodeID)
+        var zoom = snapshot("us.zoom.xos")
+        zoom.owners[0].processID = 9
+        zoom.processes[0].processID = 40
+        sample.owners += zoom.owners
+        sample.processes += zoom.processes
+        h.audioProcessActivity.reading = sample
+        h.workspace.frontmostProcessID = 9
+        events.changed?()
+        await h.detector.pollTick()
+        XCTAssertEqual(h.workspace.pendingPID, 9)
+        h.workspace.focusChanged?()
+        XCTAssertTrue(h.detector.canStart(episodeID: id))
+        events.changed?()
+        XCTAssertFalse(h.detector.canStart(episodeID: id))
+    }
+
+    func testSystemRecordingCanObserveLaterUnregisteredCallWithoutPrompt() async {
+        let h = DetectorHarness()
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.gate.isIdle = false
+        let session = MeetingSessionID()
+        h.detector.awaitDetectedCall(sessionID: session, applicationBundleIdentifier: nil)
+        h.audioProcessActivity.reading = snapshot(unknown)
+        h.windowProvider.match = .init(windowID: 42, documentID: nil)
+        events.changed?()
+        await h.detector.pollTick()
+        h.audioProcessActivity.reading = snapshot(unknown, input: false)
+        h.windowProvider.match = nil
+        events.changed?()
+        await h.detector.pollTick()
+        h.advance(MeetingAutoDetector.endSignalGraceSeconds + 1)
+        await h.detector.pollTick()
+        XCTAssertTrue(h.prompts.isEmpty)
+        XCTAssertEqual(h.detector.pendingEndConfirmationSessionID, session)
+    }
+
+    func testZoomOutputAloneNeedsMeetingWindowAndRechecksItOnTap() async throws {
+        let h = DetectorHarness()
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot("us.zoom.xos", input: false, output: true)
+        h.windowProvider.windows = [.init(processID: 8, windowID: 33, title: "Zoom Workplace", layer: 0)]
+        events.changed?()
+        await h.detector.pollTick()
+        XCTAssertTrue(h.prompts.isEmpty)
+        h.windowProvider.windows[0].title = "Zoom Meeting"
+        events.changed?()
+        await h.detector.pollTick()
+        let id = try XCTUnwrap(h.prompts.first?.episodeID)
+        let connected = await h.detector.verifyStart(episodeID: id)
+        XCTAssertTrue(connected)
+        h.windowProvider.windows[0].title = "Audio Settings"
+        let stale = await h.detector.verifyStart(episodeID: id)
+        XCTAssertFalse(stale)
+    }
+
+    func testRedactedZoomBindsOneWindowAtBothChecksAndRespectsLobby() async throws {
+        let h = DetectorHarness()
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot("us.zoom.xos")
+        h.windowProvider.windows = [
+            .init(processID: 8, windowID: 33, title: nil, layer: 0),
+            .init(processID: 8, windowID: 44, title: nil, layer: 0)
+        ]
+        h.windowProvider.axTitles = ["Zoom Meeting"]
+        events.changed?()
+        await h.detector.pollTick()
+        XCTAssertTrue(h.prompts.isEmpty)
+        h.windowProvider.windows.removeLast()
+        await h.detector.pollTick()
+        let id = try XCTUnwrap(h.prompts.first?.episodeID)
+        let live = await h.detector.verifyStart(episodeID: id)
+        XCTAssertTrue(live)
+        h.windowProvider.windows[0].communicationCallState = .prejoin
+        h.windowProvider.windows[0].title = "Zoom Meeting"
+        let prejoin = await h.detector.verifyStart(episodeID: id)
+        XCTAssertFalse(prejoin)
+    }
+
+    func testInstalledWebAppUsesParentBrowserInputWhenAlreadyInFront() async throws {
+        let h = DetectorHarness()
+        let webApp = "com.google.Chrome.app.kjgfgldnnfoeklkmfkjfagphfepbbdan"
+        h.workspace.running = [.init(kind: .launched, bundleIdentifier: webApp, processID: 20)]
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.workspace.frontmostProcessID = 20
+        h.audioProcessActivity.reading = snapshot(chrome)
+        h.browserReader.result = call
+        events.changed?()
+        await h.detector.pollTick()
+        XCTAssertEqual(h.prompts.map(\.pid), [20])
+    }
+
+    func testBrowserRequiresLiveControlsAndSameRoomAtTap() async throws {
+        let h = DetectorHarness()
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot(chrome)
+        h.browserReader.result = call
+        events.changed?()
+        await h.detector.pollTick()
+        let id = try XCTUnwrap(h.prompts.first?.episodeID)
+        let connected = await h.detector.verifyStart(episodeID: id)
+        XCTAssertTrue(connected)
+        h.browserReader.result?.path = "/xyz-abcd-efg"
+        let stale = await h.detector.verifyStart(episodeID: id)
+        XCTAssertFalse(stale)
+        events.changed?()
+        XCTAssertFalse(h.detector.canStart(episodeID: id))
+        h.audioProcessActivity.reading = snapshot(chrome, input: false)
+        await h.detector.pollTick()
+        XCTAssertFalse(h.detector.startTapped(episodeID: id))
+    }
+
+    func testUnregisteredNativeAndBrowserCallsNeedCurrentForegroundAndStableDocument() async throws {
+        for bundle in [unknown, chrome] {
+            let h = DetectorHarness()
+            let events = prepare(h)
+            defer { h.detector.stop() }
+            h.workspace.frontmostProcessID = 7
+            h.audioProcessActivity.reading = snapshot(bundle)
+            h.browserReader.result = .init(host: "meet.jit.si", path: "/room")
+            h.windowProvider.match = .init(windowID: 42, documentID: bundle == chrome ? 1 : nil)
+            events.changed?()
+            await h.detector.pollTick()
+            XCTAssertTrue(h.windowProvider.scans.isEmpty)
+            XCTAssertTrue(h.prompts.isEmpty)
+            h.workspace.frontmostProcessID = 8
+            h.workspace.onEvent?(.init(kind: .activated, bundleIdentifier: bundle, processID: 8))
+            await h.detector.pollTick()
+            let id = try XCTUnwrap(h.prompts.first?.episodeID)
+            let connected = await h.detector.verifyStart(episodeID: id)
+            XCTAssertTrue(connected)
+            h.windowProvider.match = .init(windowID: bundle == chrome ? 42 : 43, documentID: bundle == chrome ? 2 : nil)
+            let stale = await h.detector.verifyStart(episodeID: id)
+            XCTAssertFalse(stale)
+            h.detector.disarmAndClearTransientState()
+            XCTAssertNil(events.changed)
+            XCTAssertFalse(h.detector.canStart(episodeID: id))
+            h.detector.rearmAfterTransientDisarm(screenJustUnlocked: true)
+            XCTAssertNotNil(events.changed)
+        }
+    }
+
+    func testMuteWithSameGenericControlsDoesNotEndCall() async throws {
+        for bundle in [unknown, chrome] {
+            let h = DetectorHarness()
+            let events = prepare(h)
+            defer { h.detector.stop() }
+            h.audioProcessActivity.reading = snapshot(bundle)
+            h.windowProvider.match = .init(windowID: 42, documentID: bundle == chrome ? 1 : nil)
+            events.changed?()
+            await h.detector.pollTick()
+            let id = try XCTUnwrap(h.prompts.first?.episodeID)
+            XCTAssertTrue(h.detector.startTapped(episodeID: id))
+            h.gate.isIdle = false
+            h.audioProcessActivity.reading = snapshot(bundle, input: false)
+            events.changed?()
+            await h.detector.pollTick()
+            h.advance(MeetingAutoDetector.endSignalGraceSeconds + 1)
+            await h.detector.pollTick()
+            XCTAssertEqual(h.nudges, 0, bundle)
+            XCTAssertEqual(h.prompts.count, 1)
+        }
+    }
+
+    func testDisabledDetectionDoesNotReadDocumentsOrKeepSubscriptions() async {
+        let h = DetectorHarness()
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.flags.browserEnabled = false
+        h.audioProcessActivity.reading = snapshot(chrome)
+        h.browserReader.result = call
+        events.changed?()
+        await h.detector.pollTick()
+        XCTAssertTrue(h.browserReader.readPIDs.isEmpty)
+        XCTAssertTrue(h.windowProvider.scans.isEmpty)
+        h.flags.nativeEnabled = false
+        await h.detector.pollTick()
+        XCTAssertNil(events.changed)
+        XCTAssertTrue(h.prompts.isEmpty)
+    }
+
+    func testAmbiguousHelperDoesNotSuppressUnrelatedVerifiedCallAndUnknownBlocksTap() async throws {
+        let h = DetectorHarness()
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        var sample = snapshot(chrome)
+        let other = snapshot(unknown)
+        sample.processes += other.processes
+        sample.processes[1].processID = 77
+        for pid: Int32 in [11, 12] {
+            var owner = other.owners[0]
+            owner.processID = pid
+            sample.owners.append(owner)
+        }
+        h.audioProcessActivity.reading = sample
+        h.browserReader.result = call
+        events.changed?()
+        await h.detector.pollTick()
+        let id = try XCTUnwrap(h.prompts.first?.episodeID)
+        h.audioProcessActivity.reading?.queryState = .unknown
+        events.changed?()
+        await h.detector.pollTick()
+        XCTAssertFalse(h.detector.canStart(episodeID: id))
+        h.audioProcessActivity.reading?.queryState = .valid
+        await h.detector.pollTick()
+        XCTAssertTrue(h.detector.canStart(episodeID: id))
+        XCTAssertEqual(h.prompts.count, 1)
     }
 }

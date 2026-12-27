@@ -110,6 +110,40 @@ final class MeetingProcessInputEventTests: XCTestCase {
     private let input = Key(10, kAudioProcessPropertyDevices, kAudioObjectPropertyScopeInput)
     private let running = Key(10, kAudioProcessPropertyIsRunningInput)
 
+    func testJoinFocusRetriesOnceOffMainWhenAXIsUnavailable() async throws {
+        let attempts = expectation(description: "One initial registration and one retry")
+        attempts.expectedFulfillmentCount = 2
+        let focus = MeetingPendingJoinFocus { pid in
+            XCTAssertFalse(Thread.isMainThread)
+            XCTAssertEqual(pid, Int32.max)
+            attempts.fulfill()
+            return nil
+        }
+        defer { focus.stop() }
+        focus.observe(processID: Int32.max) { XCTFail("Unavailable AX cannot signal a meeting") }
+        await fulfillment(of: [attempts], timeout: 2)
+    }
+
+    func testJoinFocusDoesNotRetryRetiredOwnerOrSubscribeToSelf() async {
+        let invalid = expectation(description: "No stale registration")
+        invalid.isInverted = true
+        let first = expectation(description: "Initial attempt")
+        first.assertForOverFulfill = true
+        let focus = MeetingPendingJoinFocus { pid in
+            if pid == Int32.max {
+                first.fulfill()
+            } else {
+                invalid.fulfill()
+            }
+            return nil
+        }
+        focus.observe(processID: ProcessInfo.processInfo.processIdentifier) { XCTFail() }
+        focus.observe(processID: Int32.max) { XCTFail() }
+        await fulfillment(of: [first], timeout: 1)
+        focus.stop()
+        await fulfillment(of: [invalid], timeout: 0.5)
+    }
+
     private func waitFor(_ check: () -> Bool, line: UInt = #line) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(3))
         while !check() {
