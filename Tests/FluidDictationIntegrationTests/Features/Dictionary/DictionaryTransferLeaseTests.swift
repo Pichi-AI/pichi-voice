@@ -10,11 +10,12 @@ final class DictionaryTransferLeaseTests: XCTestCase {
     private func fixture(_ test: (URL, PrivateProfileSnapshot) async throws -> Void) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-        let prior = PrivateProfileStorage.current
+        let prior = PrivateProfileStorage.current, admitted = PrivateProfileStorage.acceptsNewWork
         let profile = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root)
         PrivateProfileStorage.select(profile)
         defer {
             PrivateProfileStorage.select(prior)
+            if !admitted { PrivateProfileStorage.closeAdmission() }
             try? FileManager.default.removeItem(at: root)
         }
         try await test(root, profile)

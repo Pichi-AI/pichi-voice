@@ -19,6 +19,9 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
+        // A first-use logger must bind to the test host's profile. Otherwise
+        // the first diagnostic pins this temporary guest after its teardown.
+        _ = FileLogger.shared
         let guest = try PichiMeetingGuestProfile()
         addTeardownBlock { @MainActor [self] in
             await self.worker?.prepareForPrivateProfileTransition()
