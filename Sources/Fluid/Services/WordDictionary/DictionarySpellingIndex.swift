@@ -77,21 +77,20 @@ nonisolated struct DictionarySpellingIndex: Sendable {
     }
 
     /// Restrict approximate matching to words. Identifiers, numbers and
-    /// mixed Cyrillic/Latin spellings remain searchable by their literal text.
+    /// Cyrillic mixed with other scripts remain searchable by their literal text.
     private static func letterMask(_ key: String) -> UInt64? {
         guard key.utf8.count <= 1024, (4...WordDictionaryFile.maximumLength).contains(key.count) else { return nil }
         var mask: UInt64 = 0
-        var cyrillic = false, latin = false
+        var cyrillic = false, other = false
         var count = 0
         for character in key {
             if character == " " || character == "-" || character == "'" { continue }
             guard character.isLetter, let first = character.unicodeScalars.first else { return nil }
             switch first.value {
-            case 0x0400...0x052F: cyrillic = true
-            case 0x0061...0x007A, 0x00C0...0x024F: latin = true
-            default: break
+            case 0x0400...0x052F, 0x1C80...0x1C8F, 0xA640...0xA69F: cyrillic = true
+            default: other = true
             }
-            if cyrillic && latin { return nil }
+            if cyrillic && other { return nil }
             mask |= 1 << (first.value & 63)
             count += 1
         }

@@ -165,6 +165,7 @@ struct MobileWordListPage: View {
 
     private struct Request: Equatable {
         let source: Source
+        let searchID: ObjectIdentifier
         let query: String
     }
 
@@ -177,7 +178,9 @@ struct MobileWordListPage: View {
 
     var body: some View {
         let source = Source(self.list, in: self.dictionary)
-        let request = self.loaded?.source == source ? Request(source: source, query: self.query) : nil
+        let request = self.loaded.flatMap { loaded in
+            loaded.source == source ? Request(source: source, searchID: ObjectIdentifier(loaded.search), query: self.query) : nil
+        }
         let matches = self.result?.request == request ? self.result?.matches : nil
         List {
             if let matches {
@@ -216,7 +219,9 @@ struct MobileWordListPage: View {
         .navigationTitle(self.list.title)
         .accessibilityIdentifier("dictionary.words.page")
         .task(id: source) {
-            guard self.loaded?.source != source, !Task.isCancelled else { return }
+            // Retry a temporarily unavailable list on the next appearance.
+            // A query edit alone does not restart this task.
+            guard !Task.isCancelled else { return }
             let search = await source.search(in: self.dictionary)
             guard !Task.isCancelled else { return }
             self.loaded = (source, search)

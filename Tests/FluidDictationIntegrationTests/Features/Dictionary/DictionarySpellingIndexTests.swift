@@ -32,7 +32,7 @@ final class DictionarySpellingIndexTests: XCTestCase {
     func testSuggestionsRequireWordsAndNeverInventSymbolsOrNumbers() {
         for (word, query) in [("AI", "IT"), ("API", "APX"), ("Вход", "Вх0д"), ("Код", "Кит"),
                               ("QuasarKit3", "QuasarKit4"), ("Модуль C++", "Модуль C#"),
-                              ("ЗКЛМФ", "ЗКЛМН"), ("APIKey", "АPIKey"), ("MossCenter", "Moss\u{0}Center"),
+                              ("ЗКЛМФ", "ЗКЛМН"), ("APIKey", "АPIKey"), ("молоко", "молокạ"), ("молоко", "молокο"), ("MossCenter", "Moss\u{0}Center"),
                               ("alpha@example", "alphi@example"), ("Astra Core", "Astra\nCore"),
                               ("пример", "помощь"), ("словарь", " ")] {
             XCTAssertEqual(DictionarySpellingIndex([word]).suggestions(for: query, limit: 5), [], query)

@@ -282,6 +282,27 @@ final class MobileWordDictionaryTests: XCTestCase {
         XCTAssertEqual(next?.similar, ["Sunflower"])
     }
 
+    func testUnavailableListCanBeReadAgainWithoutChangingItsIdentity() async throws {
+        let file = self.root.appendingPathComponent("Temporary.csv")
+        let dictionary = self.dictionary()
+        try Data("Sunflower".utf8).write(to: file)
+        let (list, _) = try await dictionary.load(file)
+        let stored = self.root.appendingPathComponent("Dictionaries").appendingPathComponent(list.id)
+        let reopened = self.dictionary()
+        let source = MobileWordListPage.Source(list, in: reopened)
+        let held = self.root.appendingPathComponent("held")
+        try FileManager.default.moveItem(at: stored, to: held)
+        let first = await source.search(in: reopened)
+        let unavailable = await first.find("Sun")
+        XCTAssertEqual(unavailable, MobileWordListPage.Matches())
+        try FileManager.default.moveItem(at: held, to: stored)
+        XCTAssertEqual(source, MobileWordListPage.Source(list, in: reopened))
+        let next = await source.search(in: reopened)
+        XCTAssertFalse(first === next)
+        let available = await next.find("Sun")
+        XCTAssertEqual(available?.letters.flatMap(\.words), ["Sunflower"])
+    }
+
     func testPageSearchFollowsSameNameFileReplacementWithoutChangingTheDictionary() async throws {
         let dictionary = self.dictionary(), file = self.root.appendingPathComponent("Plants.txt")
         try Data("Sunflower\nDaisy".utf8).write(to: file)
