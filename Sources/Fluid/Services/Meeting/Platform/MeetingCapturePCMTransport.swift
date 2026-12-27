@@ -227,23 +227,27 @@ final nonisolated class MeetingCapturePCMConverter {
 
     /// Copy/downmix occurs inside the bounded reservation, before the system reuses its tap PCM.
     static func ownedMonoCopy(of source: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer {
-        let channels = Int(source.format.channelCount)
-        let frames = Int(source.frameLength)
+        let inputFormat = source.format
+        let channels = Int(inputFormat.channelCount)
+        let length = source.frameLength
+        let frames = Int(length)
+        let rate = inputFormat.sampleRate
         guard frames > 0, frames <= 65_536, channels > 0, channels <= 8,
-              source.format.commonFormat == .pcmFormatFloat32,
-              source.format.sampleRate.isFinite,
-              source.format.sampleRate >= 8_000, source.format.sampleRate <= 192_000,
+              inputFormat.commonFormat == .pcmFormatFloat32,
+              rate.isFinite, (8_000...192_000).contains(rate),
               let input = source.floatChannelData,
               let format = AVAudioFormat(commonFormat: .pcmFormatFloat32,
-                                         sampleRate: source.format.sampleRate, channels: 1, interleaved: false),
-              let copied = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: source.frameLength),
+                                         sampleRate: rate, channels: 1, interleaved: false),
+              let copied = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: length),
               let output = copied.floatChannelData?[0]
         else { throw MeetingCapturePCMError.invalidBuffer }
-        copied.frameLength = source.frameLength
+        copied.frameLength = length
+        // Read the layout once while the tap owns the source buffer.
+        let interleaved = inputFormat.isInterleaved
         for frame in 0..<frames {
             var value: Float = 0
             for channel in 0..<channels {
-                let sample = source.format.isInterleaved
+                let sample = interleaved
                     ? input[0][frame * channels + channel] : input[channel][frame]
                 guard sample.isFinite else { throw MeetingCapturePCMError.nonFiniteSample }
                 value += sample / Float(channels)
