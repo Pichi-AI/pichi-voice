@@ -673,8 +673,16 @@ actor PronunciationDictionaryStore {
 
     static func matchingEnrollments(_ captures: [PronunciationEnrollmentCapture]) -> [PronunciationEnrollmentCapture] {
         let manual = Array(captures.filter(\.isManualReference).suffix(3))
-        let original = captures.filter { !$0.isManualReference }.suffix(3 - manual.count)
-        return manual + original
+        guard manual.count < 3 else { return manual }
+        var recordings = Set<UUID>()
+        var selected: [PronunciationEnrollmentCapture] = []
+        // Keep every occurrence on disk, but count one vote per dictation.
+        for item in captures.reversed() where !item.isManualReference {
+            if let id = item.sourceRecordingID, !recordings.insert(id).inserted { continue }
+            selected.append(item)
+            if selected.count + manual.count == 3 { break }
+        }
+        return manual + selected.reversed()
     }
 
     /// Validated focal audio for legacy and new automatically learned references.
@@ -918,6 +926,9 @@ actor PronunciationDictionaryStore {
         )
         var enrolled = capture
         enrolled.extractorVersion = capture.extractorVersion ?? "parakeet-encoder-mean-l2-v1"
+        // History can reuse an approval ID after deletion. Date participates in
+        // exact removal, but deliberately does not invalidate acoustic vetoes.
+        enrolled.capturedAt = Date()
         enrolled.originalAudioID = evidenceID
         enrolled.observedText = evidence.observedText
         enrolled.sourceRecordingID = evidence.recordingID

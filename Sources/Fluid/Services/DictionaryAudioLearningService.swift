@@ -600,6 +600,7 @@ final class DictionaryAudioLearningService {
                 try Task.checkCancellation()
                 guard request.expiresAt > Date(), request.isCurrentForPersistence(), request.isValid(), request.pronunciationGeneration == DictionaryMatcherExperiment.generation else { return }
                 let sampleID = request.sampleID(for: evidence.modelKey)
+                let publicationID = UUID()
                 let inserted = try await self.store.learnOriginalAudio(
                     entryID: request.entry.id,
                     label: request.entry.replacement,
@@ -607,20 +608,21 @@ final class DictionaryAudioLearningService {
                     evidence: evidence,
                     capture: capture,
                     expectedRevision: revision,
+                    publicationID: publicationID,
                     canPersist: { DictionaryMatcherExperiment.sharedFeaturesEnabled && request.pronunciationGeneration == DictionaryMatcherExperiment.generation }
                 )
                 // An edit can happen while awaiting the store actor. Roll back only this event.
                 if Task.isCancelled || request.expiresAt.timeIntervalSinceReferenceDate <= Date().timeIntervalSinceReferenceDate || !request.isValid() ||
                     request.pronunciationGeneration != DictionaryMatcherExperiment.generation ||
                     !request.isCurrentForPersistence() {
-                    if inserted { try await self.store.removeOriginalAudio(evidenceID: sampleID) }
+                    if inserted { try await self.store.removeOriginalAudio(evidenceID: sampleID, publicationID: publicationID) }
                     retry = Task.isCancelled && request.expiresAt > Date()
                     return
                 }
                 if let publish = request.publishTarget {
                     switch publish() {
                     case .rejected:
-                        if inserted { try await self.store.removeOriginalAudio(evidenceID: sampleID) }
+                        if inserted { try await self.store.removeOriginalAudio(evidenceID: sampleID, publicationID: publicationID) }
                         return
                     case .unchanged: break
                     case .created: notifyPublication = true
@@ -666,6 +668,7 @@ final class DictionaryAudioLearningService {
                         self.prepareSavedPronunciations(evidence.modelKey)
                     }
                     request.didPersist?(receipt)
+                    await self.store.commitOriginalAudio(evidenceID: sampleID, publicationID: publicationID)
                 } else {
                     // Idempotent enrollment is still a completed correction.
                     // Acknowledging it must not grant Undo over an older sample.

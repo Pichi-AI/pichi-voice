@@ -48,6 +48,46 @@ final class DictionaryTransferLeaseTests: XCTestCase {
         XCTAssertTrue(PronunciationDictionaryStore.transferCaptures(self.makeProfile([])).isEmpty)
     }
 
+    func testRepeatedWordUsesOneVoiceVoteAndKeepsTheLatestOccurrence() {
+        let id = UUID()
+        let first = self.sample("source", recorded: id)
+        let last = self.sample("source", recorded: id)
+        let other = self.sample("source", recorded: UUID())
+        let manual = self.sample("source")
+        let one = self.makeProfile([first, first, last])
+        XCTAssertEqual(one.matchingEnrollments, [last])
+        XCTAssertFalse(one.hasTemporalRecordings)
+        XCTAssertEqual(self.makeProfile([manual, other, first, last]).matchingEnrollments, [manual, other, last])
+    }
+
+    func testRemovedOriginalCannotDeleteAReapprovedOccurrence() async throws {
+        try await self.fixture { root, profile in
+            let url = root.appendingPathComponent("words.json")
+            let store = PronunciationDictionaryStore(fileURL: url, profile: profile)
+            let id = UUID(), sampleID = UUID()
+            let evidence = DictionaryLearningAudioEvidence(recordingID: UUID(), modelKey: "source", observedText: "heard",
+                sourceWordRange: 0..<1, sourceSampleRange: 0..<3, focalSampleRange: 1..<3, samples: [0, 0.1, 0.3])
+            let capture = Capture(values: [1, 0], sourceFrameCount: 1, modelKey: "source")
+            func learn() async throws -> Capture {
+                try await store.learnOriginalAudio(entryID: id, label: "Laveron", evidenceID: sampleID, evidence: evidence,
+                    capture: capture, expectedRevision: store.revision(for: id))
+                let saved = await store.allProfiles()
+                return try XCTUnwrap(saved.first?.enrollments.first)
+            }
+            let original = try await learn()
+            try await store.removeSavedSample(original, dictionaryEntryID: id, expectedProfileLabel: "Laveron")
+            let current = try await learn()
+            XCTAssertNotEqual(original, current)
+            do {
+                try await store.removeSavedSample(original, dictionaryEntryID: id, expectedProfileLabel: "Laveron")
+                XCTFail("The removed occurrence cannot own its replacement")
+            } catch PronunciationDictionaryStoreError.staleEvidence {}
+            let reloaded = PronunciationDictionaryStore(fileURL: url, profile: profile)
+            let restored = await reloaded.allProfiles()
+            XCTAssertEqual(restored.first?.enrollments, [current])
+        }
+    }
+
     func testDonorFilesAreOptionalFrozenAndScopedToTheirLease() async throws {
         try await self.fixture { root, profile in
             let target = self.sample("target", recorded: UUID())
