@@ -20,7 +20,14 @@ nonisolated enum DictionaryLexicalEvidence {
     static func isUnknownTerm(_ text: String, requiredLanguages: [String]) -> Bool { preconditionFailure("Storage preparation must not query lexicons") }
 }
 
+nonisolated enum ParakeetSpeechModelCatalog {
+    static func descriptor(forPronunciationModelKey key: String) -> String? { key == "parakeet-v3" ? key : nil }
+}
+
 actor PronunciationDictionaryStore {
+    nonisolated static func transferCaptures(_ profile: PronunciationDictionaryProfile) -> [PronunciationEnrollmentCapture] {
+        profile.enrollments
+    }
     private let inspections: [UUID: DictionaryAudioInspection]
     private(set) var reads = 0
     init(inspections: [UUID: DictionaryAudioInspection] = [:]) { self.inspections = inspections }
@@ -35,15 +42,21 @@ actor PronunciationDictionaryStore {
         var isOpen: Bool { lock.withLock { open } }
         func close() { lock.withLock { open = false } }
         let profiles: [PronunciationDictionaryProfile]
+        let transferProfiles: [PronunciationDictionaryProfile]
+        func originalAudioSamples(for capture: PronunciationEnrollmentCapture, entryID: UUID) throws -> [Float] {
+            throw PronunciationDictionaryStoreError.staleEvidence
+        }
         private let pinned: [String: [PronunciationEnrollmentCapture]]
         private let inspections: [UUID: DictionaryAudioInspection]
         private let lock = NSLock()
         private var reads = 0
         var readCount: Int { lock.withLock { reads } }
         init(profiles: [PronunciationDictionaryProfile], inspections: [UUID: DictionaryAudioInspection],
+             transferProfiles: [PronunciationDictionaryProfile] = [],
              pinned: [String: [PronunciationEnrollmentCapture]]? = nil) {
             self.profiles = profiles; self.inspections = inspections
-            self.pinned = pinned ?? Dictionary(uniqueKeysWithValues: profiles.map {
+            self.transferProfiles = transferProfiles
+            self.pinned = pinned ?? Dictionary(uniqueKeysWithValues: (profiles + transferProfiles).map {
                 ($0.id, GigaAMEncoderDictionaryStorage.retainedCaptures($0.enrollments))
             })
         }
@@ -63,6 +76,7 @@ actor PronunciationDictionaryStore {
 nonisolated enum DictionaryNegativeExampleStore {
     final class CaptureRead: @unchecked Sendable {
         let isOpen = true
+        func blocksTransfer(for entryID: UUID) -> Bool { false }
         let entryID: UUID; let profileKey: String; let modelKey: String; let values: [DictionaryMatchFrames]
         init(entryID: UUID, profileKey: String, modelKey: String, values: [DictionaryMatchFrames]) {
             self.entryID = entryID; self.profileKey = profileKey; self.modelKey = modelKey; self.values = values
@@ -118,6 +132,47 @@ nonisolated enum DictionaryNegativeExampleStore {
         expect(term?.references.allSatisfy { $0.frameCount == 5 && $0.values[315] == 1 } == true,
                "Re-extraction crops the original focal interval in the new feature space")
         expect(profile.modelKey == legacy && profile.enrollments == old, "Persisted legacy provenance and original records stay intact")
+        // The same pinned PCM can come from a different encoder. Its old vectors and
+        // spellings must not be used, even if this is the only profile for the word.
+        let samples = saved.prefix(3).map {
+            PronunciationEnrollmentCapture(values: [1, 0], sourceFrameCount: 2, modelKey: "parakeet-v3", observedText: "donor", inspectionID: $0.inspectionID)
+        }
+        let donor = PronunciationDictionaryProfile(dictionaryEntryID: entry, label: "Alpha", modelKey: "parakeet-v3", hiddenSize: 2, enrollments: samples, automaticMatchingEnabled: true)
+        for target in [active, legacy] {
+            let selection = GigaAMEncoderDictionaryStorage.transferSelection(modelKey: target, entries: entries, automaticLearning: false)
+            expect(selection?(donor) == samples, "Explicit manual PCM is eligible for the pinned GigaAM target")
+            let transfer = PronunciationDictionaryStore.CaptureRead(profiles: [], inspections: inspections, transferProfiles: [donor])
+            let frozen = GigaAMDictionaryAcoustics.Snapshot(modelKey: target, generation: "test", enabled: true, entries: entries, pronunciation: transfer, negatives: nil)
+            let prepared = try await GigaAMEncoderDictionaryStorage.preparedWords(frozen, reencode: reencode)
+            let transferred = prepared.words.first?.term
+            expect(transferred?.modelKey == target && transferred?.references == Array(term?.references.prefix(3) ?? []),
+                   "Both targets re-encode the exact cut identically to an equivalent legacy GigaAM recording")
+            expect(transferred?.observedVariants.isEmpty == true && transferred?.confirmedSpellings.isEmpty == true,
+                   "A donor spelling is not a target ASR observation")
+            expect(prepared.feedbackProfileKeys[entry] == DictionaryNegativeEvidenceResolver.profileKey(donor) + ":shared-features-v1:" + target,
+                   "A transferred decision identifies its original donor and target")
+            func replay(_ firstAxis: Int, confidence: Float = 0.2, enabled: Bool = true) async throws -> String {
+                let query = try GigaAMEncoderFeatures(values: window(first: firstAxis, count: 5).frames.values)
+                let transcript = GigaAMTranscript(
+                    text: "Alfa",
+                    confidence: confidence,
+                    words: [.init(text: "Alfa", start: 0, end: 0.2, confidence: confidence)],
+                    endOfUtteranceProbability: nil,
+                    processingDuration: 0
+                )
+                return try await GigaAMEncoderDictionary.correct(
+                    transcript: transcript,
+                    features: query,
+                    modelKey: target,
+                    words: enabled ? prepared.words : [],
+                    entries: entries
+                ).text
+            }
+            expect(try await replay(315, enabled: false) == "Alfa", "No acoustic correction without the transferred references")
+            expect(try await replay(315) == "Alpha", "An exact match uses the transferred references")
+            expect(try await replay(12) == "Alfa", "Unrelated speech remains unchanged")
+            expect(try await replay(315, confidence: 0.95) == "Alfa", "A transfer never bypasses the confidence gate")
+        }
         guard let first = term?.references.first else { preconditionFailure("Missing migrated reference") }
         let offClock = [Float](repeating: 0.25, count: 16_001)
         let ending = DictionaryAudioInspection(samples: offClock, recordedSampleCount: offClock.count,

@@ -22,6 +22,43 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
 
     typealias Reencode = @Sendable ([Float]) async throws -> [DictionaryLearningFeatureFrames]
 
+    /// Keep the identity used to fetch vetoes with the calibrated words, including cache hits.
+    struct Preparation: Sendable {
+        let words: [GigaAMEncoderDictionary.PreparedTerm]
+        let diagnostics: [GigaAMEncoderDictionary.Diagnostic]
+        var feedbackProfileKeys: [UUID: String] = [:]
+    }
+
+    private static func acceptsTransfer(_ modelKey: String) -> Bool {
+        modelKey == self.modelKey(fingerprint: GigaAMModelCatalog.coreMLModel.fingerprint) ||
+            modelKey == self.modelKey(fingerprint: GigaAMModelCatalog.downloadableModel.fingerprint)
+    }
+
+    private static func usableDonor(_ capture: PronunciationEnrollmentCapture) -> Bool {
+        guard capture.extractorVersion == nil || capture.extractorVersion == "parakeet-encoder-mean-l2-v1" else { return false }
+        if capture.isManualReference { return capture.inspectionID != nil }
+        guard capture.sourceRecordingID != nil, capture.inspectionID != nil || capture.originalAudioID != nil,
+              let range = capture.sourceFocalRange, !range.isEmpty, range.lowerBound >= 0,
+              range.upperBound <= DictionaryLearningRecording.maximumSamples else { return false }
+        return range.count <= 240_000
+    }
+
+    /// Freeze consent and the current dictionary labels before pinning any optional files.
+    static func transferSelection(modelKey: String, entries: [SettingsStore.CustomDictionaryEntry], automaticLearning: Bool)
+        -> (@Sendable (PronunciationDictionaryProfile) -> [PronunciationEnrollmentCapture])? {
+        guard self.acceptsTransfer(modelKey), !entries.isEmpty, entries.count <= 4_096 else { return nil }
+        let labels = Dictionary(entries.map { ($0.id, $0.replacement) }, uniquingKeysWith: { first, _ in first })
+        return { profile in
+            guard labels[profile.dictionaryEntryID] == profile.label,
+                  ParakeetSpeechModelCatalog.descriptor(forPronunciationModelKey: profile.modelKey) != nil,
+                  profile.automaticMatchingEnabled == true || (automaticLearning && profile.hasOriginalAudio) else { return [] }
+            return PronunciationDictionaryStore.transferCaptures(profile).filter {
+                self.usableDonor($0) &&
+                    ($0.isManualReference ? profile.automaticMatchingEnabled == true : automaticLearning)
+            }
+        }
+    }
+
     private static func validModelKey(_ value: String) -> Bool {
         value.hasPrefix(self.keyPrefix) && value.utf8.count > self.keyPrefix.utf8.count && value.utf8.count <= 1_024 &&
             value.unicodeScalars.allSatisfy { $0.isASCII && !CharacterSet.whitespacesAndNewlines.contains($0) && !CharacterSet.controlCharacters.contains($0) }
@@ -32,24 +69,66 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
     static func admittedReferenceKey(_ read: PronunciationDictionaryStore.CaptureRead?) -> String {
         guard let read else { return "" }
         var parts: [String] = []
-        for profile in read.profiles {
+        let native = read.profiles
+        parts.append(String(native.count))
+        for (index, profile) in (native + read.transferProfiles).enumerated() {
             parts.append(profile.id)
+            if index >= native.count { parts.append(DictionaryNegativeEvidenceResolver.profileKey(profile)) }
             let captures = read.matchingEnrollments(for: profile)
             parts.append(String(captures.count))
             for capture in captures {
                 parts += [capture.inspectionID?.uuidString ?? "", capture.originalAudioID?.uuidString ?? "",
-                          capture.sourceRecordingID?.uuidString ?? ""]
+                          capture.sourceRecordingID?.uuidString ?? "", capture.extractorVersion ?? "", String(capture.sourceFrameCount)]
+                if let range = capture.sourceFocalRange {
+                    parts += [String(range.lowerBound), String(range.upperBound)]
+                } else { parts += ["", ""] }
             }
         }
         return parts.map { "\($0.utf8.count):" + $0 }.joined()
     }
 
     /// A missing or invalid optional file can recover without a metadata change.
-    static func canCache(_ preparation: GigaAMEncoderDictionary.Preparation) -> Bool {
+    static func canCache(_ preparation: Preparation) -> Bool {
         !preparation.diagnostics.contains { $0.reason == .invalidReferences }
     }
 
-    @concurrent static func preparedWords(_ snapshot: GigaAMDictionaryAcoustics.Snapshot, reencode: Reencode? = nil) async throws -> GigaAMEncoderDictionary.Preparation {
+    private struct Supplement {
+        let source: PronunciationDictionaryProfile
+        let captures: [PronunciationEnrollmentCapture]
+    }
+
+    /// A single persisted donor owns feedback. Never pool partial donors or count a second
+    /// occurrence from a recording already used by either side of the calibration.
+    private static func supplement(
+        _ candidates: [PronunciationDictionaryProfile], read: PronunciationDictionaryStore.CaptureRead,
+        label: String, native: [PronunciationEnrollmentCapture]
+    ) -> Supplement? {
+        let needed = 3 - native.count
+        func identities(_ capture: PronunciationEnrollmentCapture) -> [UUID] {
+            [capture.sourceRecordingID, capture.inspectionID, capture.originalAudioID].compactMap { $0 }
+        }
+        var used = Set<UUID>()
+        for capture in native {
+            let ids = identities(capture)
+            guard capture.inspectionID != nil, capture.isManualReference || capture.sourceRecordingID != nil,
+                  used.isDisjoint(with: ids) else { return nil }
+            used.formUnion(ids)
+        }
+        for source in candidates where source.label == label {
+            guard ParakeetSpeechModelCatalog.descriptor(forPronunciationModelKey: source.modelKey) != nil else { continue }
+            var selected: [PronunciationEnrollmentCapture] = [], seen = used
+            for capture in read.matchingEnrollments(for: source) {
+                let ids = identities(capture)
+                guard capture.modelKey == source.modelKey, self.usableDonor(capture), seen.isDisjoint(with: ids) else { continue }
+                seen.formUnion(ids)
+                selected.append(capture)
+                if selected.count == needed { return Supplement(source: source, captures: selected) }
+            }
+        }
+        return nil
+    }
+
+    @concurrent static func preparedWords(_ snapshot: GigaAMDictionaryAcoustics.Snapshot, reencode: Reencode? = nil) async throws -> Preparation {
         try Task.checkCancellation()
         guard snapshot.enabled, let read = snapshot.pronunciation else { return .init(words: [], diagnostics: []) }
         guard self.validModelKey(snapshot.modelKey) else { return .init(words: [], diagnostics: [.init(.wrongModel)]) }
@@ -58,27 +137,40 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
             return .init(words: [], diagnostics: [.init(.capacityExceeded)])
         }
         let entries = Dictionary(snapshot.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let native = Dictionary(profiles.map { ($0.dictionaryEntryID, $0) }, uniquingKeysWith: { first, _ in first })
+        guard native.count == profiles.count else { return .init(words: [], diagnostics: [.init(.duplicateEntryID)]) }
+        let donors = reencode != nil && self.acceptsTransfer(snapshot.modelKey)
+            ? Dictionary(grouping: read.transferProfiles, by: \.dictionaryEntryID) : [:]
+        // Spend the term and byte budgets on complete native and registered fallback profiles first.
+        let complete = profiles.filter { read.matchingEnrollments(for: $0).count >= 3 }.map(\.dictionaryEntryID)
+        var seen = Set(complete)
+        let remaining = (profiles.map(\.dictionaryEntryID) + snapshot.entries.map(\.id)).filter {
+            (native[$0] != nil || donors[$0] != nil) && seen.insert($0).inserted
+        }
         var terms: [GigaAMEncoderDictionary.Term] = [], diagnostics: [GigaAMEncoderDictionary.Diagnostic] = []
-        var bytes = 0
-        for profile in profiles {
+        var feedback: [UUID: String] = [:], bytes = 0
+        for id in complete + remaining {
             try Task.checkCancellation()
-            let migrating = profile.modelKey != snapshot.modelKey
-            guard !migrating || (profile.modelKey == self.legacyReferenceKey(for: snapshot.modelKey) && reencode != nil),
-                  profile.hiddenSize == GigaAMEncoderFeatures.dimension,
-                  let entry = entries[profile.dictionaryEntryID], profile.label == entry.replacement else {
-                diagnostics.append(.init(.invalidReferences, profile.dictionaryEntryID)); continue
+            guard let entry = entries[id], terms.count < GigaAMEncoderDictionary.maximumTerms else {
+                diagnostics.append(.init(entries[id] == nil ? .invalidReferences : .capacityExceeded, id)); continue
             }
-            let retained = self.retainedCaptures(profile.enrollments)
-            let captures = read.matchingEnrollments(for: profile)
-            // A profile awaiting its third sample is stable metadata, rather
-            // than a missing file that could recover without a metadata change.
-            guard captures.count >= 3 else {
-                diagnostics.append(.init(.insufficientReferences, profile.dictionaryEntryID)); continue
+            let profile = native[id]
+            let captures = profile.map { read.matchingEnrollments(for: $0) } ?? []
+            let migrating = profile.map { $0.modelKey != snapshot.modelKey } ?? false
+            if let profile {
+                let retained = self.retainedCaptures(profile.enrollments)
+                guard !migrating || (profile.modelKey == self.legacyReferenceKey(for: snapshot.modelKey) && reencode != nil),
+                      profile.label == entry.replacement, profile.hiddenSize == GigaAMEncoderFeatures.dimension,
+                      captures.count <= 10, Array(captures.prefix(3)) == Array(retained.prefix(3)),
+                      captures == retained.filter({ captures.contains($0) }),
+                      captures.prefix(3).allSatisfy({ self.validCapture($0, modelKey: profile.modelKey) }) else {
+                    diagnostics.append(.init(.invalidReferences, id)); continue
+                }
             }
-            guard (3...10).contains(captures.count), Array(captures.prefix(3)) == Array(retained.prefix(3)),
-                  captures == retained.filter({ captures.contains($0) }),
-                  captures.prefix(3).allSatisfy({ self.validCapture($0, modelKey: profile.modelKey) }) else {
-                diagnostics.append(.init(.invalidReferences, profile.dictionaryEntryID)); continue
+            let supplement = captures.count < 3 && (profile == nil || !captures.isEmpty) && snapshot.negatives?.blocksTransfer(for: id) != true
+                ? self.supplement(donors[id] ?? [], read: read, label: entry.replacement, native: captures) : nil
+            guard captures.count >= 3 || supplement != nil, let origin = supplement?.source ?? profile else {
+                diagnostics.append(.init(.insufficientReferences, id)); continue
             }
             do {
                 var references: [GigaAMEncoderFeatures] = []
@@ -86,10 +178,13 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                 for (index, capture) in captures.enumerated() {
                     try Task.checkCancellation()
                     do {
-                        guard self.validCapture(capture, modelKey: profile.modelKey), let id = capture.inspectionID else {
+                        guard let profile, self.validCapture(capture, modelKey: profile.modelKey), let inspectionID = capture.inspectionID else {
                             throw PronunciationDictionaryStoreError.inconsistentEnrollment
                         }
-                        let inspection = index < 3 ? try read.inspection(for: id) : try read.optionalInspection(for: id)
+                        // An incomplete native set previously required no files. A missing file
+                        // must only disable this optional transfer, never fail the dictation.
+                        let required = index < 3 && supplement == nil
+                        let inspection = required ? try read.inspection(for: inspectionID) : try read.optionalInspection(for: inspectionID)
                         guard let inspection else { throw PronunciationDictionaryStoreError.inconsistentEnrollment }
                         let features = try await self.reference(capture: capture, inspection: inspection,
                             snapshot: snapshot, reencode: migrating ? reencode : nil)
@@ -99,14 +194,24 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                     catch PronunciationDictionaryStoreError.staleEvidence { throw PronunciationDictionaryStoreError.staleEvidence }
                     catch {
                         if index < 3 { throw error }
-                        diagnostics.append(.init(.invalidReferences, profile.dictionaryEntryID))
+                        diagnostics.append(.init(.invalidReferences, id))
                     }
                 }
-                let vetoKeys = migrating ? [profile.modelKey, snapshot.modelKey] : [snapshot.modelKey]
+                if let supplement, let reencode {
+                    for capture in supplement.captures {
+                        try Task.checkCancellation()
+                        references.append(try await self.transferredReference(capture, entryID: id, read: read, snapshot: snapshot, reencode: reencode))
+                    }
+                }
+                // Only the verified GigaAM pair may reuse earlier GigaAM veto frames. A Parakeet
+                // donor contributes only vetoes collected with the target encoder.
+                let feedbackKey = self.feedbackProfileKey(origin, modelKey: snapshot.modelKey)
+                var vetoes = [(feedbackKey, snapshot.modelKey)]
+                if let profile, supplement != nil { vetoes.append((self.feedbackProfileKey(profile, modelKey: snapshot.modelKey), snapshot.modelKey)) }
+                if let profile, migrating { vetoes.append((self.feedbackProfileKey(profile, modelKey: profile.modelKey), profile.modelKey)) }
                 var negatives: [GigaAMEncoderFeatures] = []
-                for key in vetoKeys {
-                    for frames in snapshot.negatives?.frames(entryID: profile.dictionaryEntryID,
-                        profileKey: self.feedbackProfileKey(profile, modelKey: key), modelKey: key) ?? [] {
+                for (profileKey, key) in vetoes {
+                    for frames in snapshot.negatives?.frames(entryID: id, profileKey: profileKey, modelKey: key) ?? [] {
                         try Task.checkCancellation()
                         guard frames.hiddenSize == GigaAMEncoderFeatures.dimension else {
                             throw PronunciationDictionaryStoreError.inconsistentEnrollment
@@ -114,22 +219,30 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                         negatives.append(try GigaAMEncoderFeatures(values: frames.values))
                     }
                 }
-                for features in references + negatives {
-                    let size = features.values.count * MemoryLayout<Float>.size
-                    guard size <= GigaAMEncoderDictionary.maximumReferenceBytes - bytes else {
-                        return .init(words: [], diagnostics: diagnostics + [.init(.capacityExceeded)])
-                    }
-                    bytes += size
+                let size = (references + negatives).reduce(0) { $0 + $1.values.count * MemoryLayout<Float>.size }
+                guard size <= GigaAMEncoderDictionary.maximumReferenceBytes - bytes else {
+                    if supplement != nil { diagnostics.append(.init(.capacityExceeded, id)); continue }
+                    return .init(words: [], diagnostics: diagnostics + [.init(.capacityExceeded)])
                 }
-                terms.append(.init(entryID: entry.id, label: entry.replacement, modelKey: snapshot.modelKey,
-                    references: references, observedVariants: profile.enrollments.compactMap(\.observedText).filter { !$0.isEmpty },
-                    negatives: negatives, confirmedSpellings: self.confirmedSpellings(corrected, label: entry.replacement)))
+                bytes += size
+                // A spelling heard by a different recognizer cannot relax GigaAM's confidence gate.
+                let variants = (profile?.enrollments ?? []).compactMap(\.observedText).filter { !$0.isEmpty }
+                terms.append(.init(
+                    entryID: id,
+                    label: entry.replacement,
+                    modelKey: snapshot.modelKey,
+                    references: references,
+                    observedVariants: variants,
+                    negatives: negatives,
+                    confirmedSpellings: self.confirmedSpellings(corrected, label: entry.replacement)
+                ))
+                feedback[id] = feedbackKey
             } catch is CancellationError { throw CancellationError() }
             catch PronunciationDictionaryStoreError.staleEvidence { throw PronunciationDictionaryStoreError.staleEvidence }
-            catch { diagnostics.append(.init(.invalidReferences, profile.dictionaryEntryID)) }
+            catch { diagnostics.append(.init(.invalidReferences, id)) }
         }
         let prepared = try GigaAMEncoderDictionary.prepare(terms: terms, modelKey: snapshot.modelKey)
-        return .init(words: prepared.words, diagnostics: diagnostics + prepared.diagnostics)
+        return .init(words: prepared.words, diagnostics: diagnostics + prepared.diagnostics, feedbackProfileKeys: feedback)
     }
 
     /// Do this once per admitted reference set, never per candidate window.
@@ -253,6 +366,33 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
             return stored
         }
         guard let range = self.selectedRange(inspection) else { throw PronunciationDictionaryStoreError.inconsistentEnrollment }
+        return try await self.reencodedReference(inspection.samples, range: range, snapshot: snapshot, reencode: reencode)
+    }
+
+    private static func transferredReference(
+        _ capture: PronunciationEnrollmentCapture, entryID: UUID, read: PronunciationDictionaryStore.CaptureRead,
+        snapshot: GigaAMDictionaryAcoustics.Snapshot, reencode: Reencode
+    ) async throws -> GigaAMEncoderFeatures {
+        let samples: [Float], range: Range<Int>
+        if let id = capture.inspectionID {
+            let inspection = try read.inspection(for: id)
+            guard let selected = self.selectedRange(inspection) else { throw PronunciationDictionaryStoreError.inconsistentEnrollment }
+            samples = Array(inspection.samples.prefix(inspection.recordedSampleCount))
+            range = selected
+        } else {
+            // The store validates the recording and returns only its persisted focal PCM.
+            samples = try read.originalAudioSamples(for: capture, entryID: entryID)
+            range = samples.indices
+        }
+        if !capture.isManualReference, capture.sourceFocalRange?.count != range.count {
+            throw PronunciationDictionaryStoreError.inconsistentEnrollment
+        }
+        return try await self.reencodedReference(samples, range: range, snapshot: snapshot, reencode: reencode)
+    }
+
+    private static func reencodedReference(
+        _ samples: [Float], range: Range<Int>, snapshot: GigaAMDictionaryAcoustics.Snapshot, reencode: Reencode
+    ) async throws -> GigaAMEncoderFeatures {
         func requireOpenLease() throws {
             try Task.checkCancellation()
             guard snapshot.pronunciation?.isOpen == true, snapshot.negatives?.isOpen != false else {
@@ -260,8 +400,7 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
             }
         }
         try requireOpenLease()
-        let samples = inspection.samples
-        guard samples.count <= 240_000 else { throw PronunciationDictionaryStoreError.inconsistentEnrollment }
+        guard !samples.isEmpty, samples.count <= 240_000 else { throw PronunciationDictionaryStoreError.inconsistentEnrollment }
         // A valid legacy cut can include the final partial 40 ms encoder stride.
         // Core ML's uncentered 320-sample STFT (hop 160) may otherwise omit it.
         // Complete that analysis frame with silence, retaining the exact original cut.
@@ -271,7 +410,7 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
         let input = missing == 0 ? samples : samples + [Float](repeating: 0, count: missing)
         let extracted = try await reencode(input)
         try requireOpenLease()
-        guard let cut = try self.focalFeatures(extracted, sampleCount: inspection.samples.count, range: range) else {
+        guard let cut = try self.focalFeatures(extracted, sampleCount: samples.count, range: range) else {
             throw PronunciationDictionaryStoreError.inconsistentEnrollment
         }
         return cut.features

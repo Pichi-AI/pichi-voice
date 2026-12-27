@@ -534,8 +534,8 @@ final class PichiGigaAMProvider: TranscriptionProvider {
     private let pronunciationStore: PronunciationDictionaryStore
     private var dictionarySnapshot: GigaAMDictionaryAcoustics.Snapshot?
     private var dictionaryReferenceCache: (key: String, words: [GigaAMDictionaryAcoustics.Word])?
-    private var encoderReferenceCache: (key: String, preparation: GigaAMEncoderDictionary.Preparation)?
-    private var referenceWarmup: (key: String, task: Task<GigaAMEncoderDictionary.Preparation?, Never>)?
+    private var encoderReferenceCache: (key: String, preparation: GigaAMEncoderDictionaryStorage.Preparation)?
+    private var referenceWarmup: (key: String, task: Task<GigaAMEncoderDictionaryStorage.Preparation?, Never>)?
     private var dictionaryUsesEncoderFeatures = false
 
     var pronunciationProfileModelKey: String? {
@@ -550,6 +550,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
     // MARK: - Admitted transcription configuration
 
     private var admittedSource: (leaseID: UUID, selection: PichiGigaAMModelStore.Selection?)?
+    private var admittedEncoderReferenceKey: String?
 
     func beginAdmittedTranscription(leaseID: UUID) throws {
         if let admitted = self.admittedSource {
@@ -560,8 +561,10 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         let fingerprint = self.expectedModelFingerprint ?? selection?.descriptor.fingerprint ?? self.loadedModelFingerprint
         #if os(macOS)
         let dictionaryEnabled = DictionaryMatcherExperiment.sharedFeaturesEnabled
+        let automaticLearning = dictionaryEnabled && SettingsStore.shared.automaticDictionaryLearningEnabled
         #else
         let dictionaryEnabled = false
+        let automaticLearning = false
         #endif
         let entries = dictionaryEnabled ? SettingsStore.shared.customDictionaryEntries : []
         self.dictionaryUsesEncoderFeatures = fingerprint.map { self.modelStore.encoderDictionarySupported(fingerprint: $0) } ?? false
@@ -577,13 +580,20 @@ final class PichiGigaAMProvider: TranscriptionProvider {
                 fallbackModelKey: legacyKey, maximumReferencesPerProfile: useEncoderReferences ? 10 : 3,
                 referenceSelection: { profile in
                     useEncoderReferences ? GigaAMEncoderDictionaryStorage.retainedCaptures(profile.enrollments)
-                        : GigaAMDictionaryAcoustics.activeCaptures(profile.enrollments) }) : nil
+                        : GigaAMDictionaryAcoustics.activeCaptures(profile.enrollments)
+                }, transfer: GigaAMEncoderDictionaryStorage.transferSelection(modelKey: modelKey, entries: entries, automaticLearning: automaticLearning)) : nil
         let negatives: DictionaryNegativeExampleStore.CaptureRead?
         do {
             let legacyEntryIDs = Set(pronunciation?.profiles.filter { $0.modelKey == legacyKey }.map(\.dictionaryEntryID) ?? [])
             negatives = dictionaryEnabled && DictionaryMatcherExperiment.compareNegatives && !entryIDs.isEmpty
-                ? try DictionaryNegativeExampleStore.shared.admitCaptureRead(leaseID: leaseID, modelKey: modelKey, entryIDs: entryIDs,
-                    fallbackModelKey: legacyKey, fallbackEntryIDs: legacyEntryIDs) : nil
+                ? try DictionaryNegativeExampleStore.shared.admitCaptureRead(
+                    leaseID: leaseID,
+                    modelKey: modelKey,
+                    entryIDs: entryIDs,
+                    fallbackModelKey: legacyKey,
+                    fallbackEntryIDs: legacyEntryIDs,
+                    transferEntryIDs: Set(pronunciation?.transferProfiles.map(\.dictionaryEntryID) ?? [])
+                ) : nil
         } catch {
             pronunciation?.close(leaseID: leaseID)
             throw error
@@ -611,6 +621,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         self.dictionarySnapshot?.pronunciation?.close(leaseID: leaseID)
         self.dictionarySnapshot?.negatives?.close(leaseID: leaseID)
         self.dictionarySnapshot = nil
+        self.admittedEncoderReferenceKey = nil
         self.dictionaryUsesEncoderFeatures = false
         self.admittedSource = nil
         self.executionAttemptPending = false
@@ -984,9 +995,10 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         var text = result.text
         if usesEncoder, let snapshot = self.dictionarySnapshot, snapshot.enabled, snapshot.modelKey == key {
             let preparationStartedAt = ProcessInfo.processInfo.systemUptime
-            let cacheKey = Self.encoderReferenceKey(snapshot)
-            let preparation: GigaAMEncoderDictionary.Preparation
-            var warmed: GigaAMEncoderDictionary.Preparation?
+            // Warmup and finalization share this immutable lease, even on a cache hit.
+            let cacheKey = self.admittedEncoderReferenceKey ?? Self.encoderReferenceKey(snapshot)
+            let preparation: GigaAMEncoderDictionaryStorage.Preparation
+            var warmed: GigaAMEncoderDictionaryStorage.Preparation?
             if let warmup = self.referenceWarmup, warmup.key == cacheKey {
                 warmed = await withTaskCancellationHandler { await warmup.task.value } onCancel: { warmup.task.cancel() }
                 try Task.checkCancellation()
@@ -1016,7 +1028,12 @@ final class PichiGigaAMProvider: TranscriptionProvider {
             if DictionaryMatcherExperiment.sharedFeaturesEnabled, DictionaryMatcherExperiment.generation == snapshot.generation {
                 text = corrected.text
                 alignment.acousticOutput = text
-                alignment.acousticEvidence = Self.encoderEvidence(corrected.accepted, windows: result.encoderWindows, snapshot: snapshot)
+                alignment.acousticEvidence = Self.encoderEvidence(
+                    corrected.accepted,
+                    windows: result.encoderWindows,
+                    modelKey: key,
+                    feedbackProfileKeys: preparation.feedbackProfileKeys
+                )
             }
         } else if let snapshot = self.dictionarySnapshot, snapshot.enabled, snapshot.modelKey == key {
             let preparationStartedAt = ProcessInfo.processInfo.systemUptime
@@ -1069,8 +1086,9 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         guard self.isReady, self.dictionaryUsesEncoderFeatures, let fingerprint = self.loadedModelFingerprint,
               let leaseID = self.admittedSource?.leaseID, let snapshot = self.dictionarySnapshot, snapshot.enabled,
               snapshot.modelKey == GigaAMEncoderDictionaryStorage.modelKey(fingerprint: fingerprint),
-              snapshot.pronunciation?.profiles.isEmpty == false else { return }
+              let read = snapshot.pronunciation, !read.profiles.isEmpty || !read.transferProfiles.isEmpty else { return }
         let key = Self.encoderReferenceKey(snapshot)
+        self.admittedEncoderReferenceKey = key
         guard self.encoderReferenceCache?.key != key else { return }
         let admission = Admission(leaseID: leaseID, generation: self.lifecycleGeneration, fingerprint: fingerprint)
         self.referenceWarmup = (key, Task(priority: .utility) { [weak self] in
@@ -1079,7 +1097,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         })
     }
 
-    private func cancelReferenceWarmup() -> Task<GigaAMEncoderDictionary.Preparation?, Never>? {
+    private func cancelReferenceWarmup() -> Task<GigaAMEncoderDictionaryStorage.Preparation?, Never>? {
         defer { self.referenceWarmup = nil }
         self.referenceWarmup?.task.cancel()
         return self.referenceWarmup?.task
@@ -1105,7 +1123,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
     }
 
     private func prepareEncoderReferences(_ snapshot: GigaAMDictionaryAcoustics.Snapshot, key: String,
-                                          admission: Admission) async throws -> GigaAMEncoderDictionary.Preparation {
+                                          admission: Admission) async throws -> GigaAMEncoderDictionaryStorage.Preparation {
         #if DEBUG
         if let beforeReferencePreparationForTesting { await beforeReferencePreparationForTesting() }
         #endif
@@ -1132,21 +1150,26 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         }
     }
 
-    nonisolated private static func encoderEvidence(_ accepted: [GigaAMEncoderDictionary.AcceptedSpan],
-        windows: [GigaAMEncoderWindow], snapshot: GigaAMDictionaryAcoustics.Snapshot) -> [DictionaryAcousticEvidence] {
+    nonisolated private static func encoderEvidence(
+        _ accepted: [GigaAMEncoderDictionary.AcceptedSpan], windows: [GigaAMEncoderWindow],
+        modelKey: String, feedbackProfileKeys: [UUID: String]
+    ) -> [DictionaryAcousticEvidence] {
         accepted.compactMap { span in
             guard let window = windows.first(where: { Int(($0.offset / 0.04).rounded()) == span.frameOffset }),
-                  let profile = snapshot.pronunciation?.profiles.first(where: {
-                      $0.dictionaryEntryID == span.entryID && ($0.modelKey == snapshot.modelKey ||
-                          $0.modelKey == GigaAMEncoderDictionaryStorage.legacyReferenceKey(for: snapshot.modelKey))
-                  }), span.frameRange.lowerBound >= 0, span.frameRange.upperBound <= window.features.frameCount else { return nil }
+                  let feedbackKey = feedbackProfileKeys[span.entryID], span.frameRange.lowerBound >= 0, span.frameRange.upperBound <= window.features.frameCount else { return nil }
             let lower = span.frameRange.lowerBound * 768, upper = span.frameRange.upperBound * 768
             let frames = DictionaryMatchFrames(hiddenSize: 768, values: Array(window.features.values[lower..<upper]))
             guard frames.isValid else { return nil }
-            return DictionaryAcousticEvidence(id: UUID(), entryID: span.entryID, label: span.label,
-                profileKey: GigaAMEncoderDictionaryStorage.feedbackProfileKey(profile, modelKey: snapshot.modelKey),
-                modelKey: snapshot.modelKey, sourceWordRange: span.wordRange.lowerBound..<(span.wordRange.upperBound + 1),
-                frames: frames, matchFrameRange: span.absoluteFrameRange)
+            return DictionaryAcousticEvidence(
+                id: UUID(),
+                entryID: span.entryID,
+                label: span.label,
+                profileKey: feedbackKey,
+                modelKey: modelKey,
+                sourceWordRange: span.wordRange.lowerBound..<(span.wordRange.upperBound + 1),
+                frames: frames,
+                matchFrameRange: span.absoluteFrameRange
+            )
         }
     }
 
@@ -1285,6 +1308,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
         self.executionStatus = nil
         self.dictionaryReferenceCache = nil
         self.encoderReferenceCache = nil
+        self.admittedEncoderReferenceKey = nil
         let adaptive = self.adaptivePreview
         self.neuralDecoder = nil
         self.adaptivePreview = nil
