@@ -190,7 +190,8 @@ final class MobileWordDictionaryTests: XCTestCase {
         let words = try await dictionary.words(of: Self.medicine(of: dictionary))
         await dictionary.count()
         XCTAssertEqual(words.count, dictionary.counts["medicine"], "The number beside the dictionary is what its page shows")
-        let letters = MobileWordListPage.letters(of: words, with: "")
+        let result = await MobileWordListPage.Search(words).find("")
+        let letters = try XCTUnwrap(result?.letters)
         // On an English phone "Й" is an "И" with a mark, so their words stand mixed in one list and apart under the letters.
         XCTAssertEqual(letters.map(\.words), letters.map { letter in words.filter(Set(letter.words).contains) })
         XCTAssertEqual(letters.reduce(0) { $0 + $1.words.count }, words.count)
@@ -200,18 +201,21 @@ final class MobileWordDictionaryTests: XCTestCase {
         let file = self.root.appendingPathComponent("Команда.txt")
         try Data("Ёлкин\nабрамов\nЕфремцев\nPichi".utf8).write(to: file)
         let (list, _) = try await dictionary.load(file)
-        let team = MobileWordListPage.letters(of: await dictionary.words(of: list), with: "")
+        let loaded = await MobileWordListPage.Source(list, in: dictionary).search(in: dictionary).find("")
+        let team = try XCTUnwrap(loaded?.letters)
         XCTAssertEqual(team.filter { $0.id != "P" }, [.init(id: "А", words: ["абрамов"]), .init(id: "Е", words: ["Ёлкин", "Ефремцев"])])
         XCTAssertEqual(team.filter { $0.id == "P" }.flatMap(\.words), ["Pichi"])
     }
 
     func testNamesThatBeginWithADigitOrASignStandTogether() async throws {
-        let letters = MobileWordListPage.letters(of: ["1С", "2ГИС", "Ozon", ".NET", "абрамов"], with: "")
+        let result = await MobileWordListPage.Search(["1С", "2ГИС", "Ozon", ".NET", "абрамов"]).find("")
+        let letters = try XCTUnwrap(result?.letters)
         XCTAssertEqual(letters, [.init(id: "#", words: ["1С", "2ГИС", ".NET"]), .init(id: "O", words: ["Ozon"]), .init(id: "А", words: ["абрамов"])])
         let dictionary = self.dictionary()
         for name in ["companies", "office"] {
             let list = try XCTUnwrap(dictionary.lists.first { $0.id == name })
-            let shown = MobileWordListPage.letters(of: await dictionary.words(of: list), with: "").map(\.id)
+            let loaded = await MobileWordListPage.Source(list, in: dictionary).search(in: dictionary).find("")
+            let shown = try XCTUnwrap(loaded?.letters).map(\.id)
             XCTAssertEqual(shown.first, "#", name)
             XCTAssertTrue(shown.dropFirst().allSatisfy { $0.count == 1 && $0.first?.isLetter == true }, name)
         }
@@ -219,10 +223,13 @@ final class MobileWordDictionaryTests: XCTestCase {
 
     func testWordsAreFoundByAnyPartOfThem() async throws {
         let dictionary = self.dictionary()
-        let words = try await dictionary.words(of: Self.medicine(of: dictionary))
-        XCTAssertEqual(MobileWordListPage.letters(of: words, with: " нольп "), [.init(id: "Н", words: ["Нольпаза"])])
-        XCTAssertTrue(MobileWordListPage.letters(of: words, with: "ФЛОЗИН").flatMap(\.words).contains("дапаглифлозин"))
-        XCTAssertEqual(MobileWordListPage.letters(of: words, with: "ъъъ"), [])
+        let search = try await MobileWordListPage.Source(Self.medicine(of: dictionary), in: dictionary).search(in: dictionary)
+        let prefix = await search.find(" нольп ")
+        XCTAssertEqual(prefix?.letters, [.init(id: "Н", words: ["Нольпаза"])])
+        let part = await search.find("ФЛОЗИН")
+        XCTAssertTrue(try XCTUnwrap(part).letters.flatMap(\.words).contains("дапаглифлозин"))
+        let none = await search.find("ъъъ")
+        XCTAssertEqual(none, MobileWordListPage.Matches())
     }
 
     func testWordSearchKeepsExactGroupsAndSpellingAheadOfSuggestions() async {
@@ -239,6 +246,9 @@ final class MobileWordDictionaryTests: XCTestCase {
         XCTAssertEqual(straight?.letters, [.init(id: "D", words: ["D’Artagnan"])])
         let curly = await search.find("O’N")
         XCTAssertEqual(curly?.letters, [.init(id: "O", words: ["O'Neil"])])
+        let decomposed = await MobileWordListPage.Search(["Е\u{308}жевика"]).find("еж")
+        XCTAssertEqual(decomposed?.letters, [.init(id: "Е", words: ["Е\u{308}жевика"])])
+        XCTAssertEqual(decomposed?.similar, [])
         let empty = await MobileWordListPage.Search([]).find("пример")
         XCTAssertEqual(empty, MobileWordListPage.Matches())
     }

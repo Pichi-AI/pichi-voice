@@ -202,9 +202,9 @@ final class MobileWordCorrectionUITests: XCTestCase {
     }
 
     func testDictionarySearchShowsReadOnlySimilarWordsOnlyAfterAMiss() {
-        for (language, appearance, settings, dictionary, noMatches) in [
-            ("ru", "dark", "Настройки", "Словарь", "Подходящих слов нет."),
-            ("en", "light", "Settings", "Dictionary", "No matching words."),
+        for (language, appearance, settings, dictionary, title, noMatches) in [
+            ("ru", "dark", "Настройки", "Словарь", "Похожие слова", "Подходящих слов нет."),
+            ("en", "light", "Settings", "Dictionary", "Similar words", "No matching words."),
         ] {
             self.app.terminate()
             self.launch(language: language, appearance: appearance)
@@ -231,6 +231,7 @@ final class MobileWordCorrectionUITests: XCTestCase {
             search.typeText("у")
             XCTAssertTrue(suggestion.waitForExistence(timeout: 5))
             XCTAssertTrue(heading.waitForExistence(timeout: 5))
+            XCTAssertEqual(heading.label.lowercased(), title.lowercased())
             XCTAssertEqual(suggestion.label, "Нольпаза")
             XCTAssertFalse(self.app.staticTexts[noMatches].exists)
             XCTAssertFalse(self.app.buttons["dictionary.words.similar.0"].exists)

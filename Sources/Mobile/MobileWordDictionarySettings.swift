@@ -233,43 +233,43 @@ struct MobileWordListPage: View {
         var similar: [String] = []
     }
 
-    /// Serialize searches for one list and build its spelling index only on the first miss.
+    /// One index for the page's current list. Both searches use the same folded spellings.
     actor Search {
         private let words: [String]
-        private var spelling: DictionarySpellingIndex?
+        private var index: DictionarySpellingIndex?
 
         init(_ words: [String]) { self.words = words }
 
         func find(_ query: String) -> Matches? {
             guard !Task.isCancelled else { return nil }
-            let letters = MobileWordListPage.letters(of: self.words, with: query)
-            guard !Task.isCancelled else { return nil }
             let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard letters.isEmpty, !self.words.isEmpty, !text.isEmpty else { return Matches(letters: letters) }
+            guard !text.isEmpty, !self.words.isEmpty else { return self.group(self.words) }
 
-            let spelling = self.spelling ?? DictionarySpellingIndex(self.words)
+            let index = self.index ?? DictionarySpellingIndex(self.words)
+            // Construction can stop early when cancelled. Never cache a partial index.
             guard !Task.isCancelled else { return nil }
-            self.spelling = spelling
-            let positions = spelling.suggestions(for: text, limit: 5)
+            self.index = index
+            let exact = index.containing(text)
             guard !Task.isCancelled else { return nil }
-            return Matches(similar: positions.map { self.words[$0] })
-        }
-    }
+            if !exact.isEmpty { return self.group(exact.lazy.map { self.words[$0] }) }
 
-    /// The words that hold the text somewhere, whatever their capital letters are. "Ё" stands with "Е", as in any dictionary,
-    /// and names that begin with a digit or a sign stand together, as in Contacts: "1С", "2ГИС", ".NET".
-    nonisolated static func letters(of words: [String], with query: String) -> [Letter] {
-        let query = WordDictionaryIndex.folded(query.trimmingCharacters(in: .whitespacesAndNewlines))
-        var order: [String] = []
-        var groups: [String: [String]] = [:]
-        for word in words {
-            guard !Task.isCancelled else { return [] }
-            guard query.isEmpty || WordDictionaryIndex.folded(word).contains(query) else { continue }
-            let letter = word.first?.isLetter == true ? WordDictionaryIndex.folded(word.prefix(1)).uppercased() : "#"
-            if groups[letter] == nil { order.append(letter) }
-            groups[letter, default: []].append(word)
+            let similar = index.suggestions(for: text, limit: 5)
+            guard !Task.isCancelled else { return nil }
+            return Matches(similar: similar.map { self.words[$0] })
         }
-        return order.map { Letter(id: $0, words: groups[$0] ?? []) }
+
+        /// "Ё" stands with "Е". Names that begin with a digit or a sign stand together, as in Contacts.
+        private func group(_ words: some Sequence<String>) -> Matches? {
+            var order: [String] = []
+            var groups: [String: [String]] = [:]
+            for word in words {
+                guard !Task.isCancelled else { return nil }
+                let letter = word.first?.isLetter == true ? DictionarySpellingIndex.folded(String(word.prefix(1))).uppercased() : "#"
+                if groups[letter] == nil { order.append(letter) }
+                groups[letter, default: []].append(word)
+            }
+            return Matches(letters: order.map { Letter(id: $0, words: groups[$0] ?? []) })
+        }
     }
 }
 
