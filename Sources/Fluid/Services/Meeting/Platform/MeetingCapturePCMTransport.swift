@@ -227,23 +227,29 @@ final nonisolated class MeetingCapturePCMConverter {
 
     /// Copy/downmix occurs inside the bounded reservation, before the system reuses its tap PCM.
     static func ownedMonoCopy(of source: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer {
-        let channels = Int(source.format.channelCount)
-        let frames = Int(source.frameLength)
+        // The channel pointers below borrow the tap's storage, even when
+        // the caller passes a temporary buffer.
+        defer { withExtendedLifetime(source) {} }
+        let inputFormat = source.format
+        let channels = Int(inputFormat.channelCount)
+        let length = source.frameLength
+        let frames = Int(length)
+        let rate = inputFormat.sampleRate
         guard frames > 0, frames <= 65_536, channels > 0, channels <= 8,
-              source.format.commonFormat == .pcmFormatFloat32,
-              source.format.sampleRate.isFinite,
-              source.format.sampleRate >= 8_000, source.format.sampleRate <= 192_000,
+              inputFormat.commonFormat == .pcmFormatFloat32,
+              rate.isFinite, (8_000...192_000).contains(rate),
               let input = source.floatChannelData,
-              let format = AVAudioFormat(commonFormat: .pcmFormatFloat32,
-                                         sampleRate: source.format.sampleRate, channels: 1, interleaved: false),
-              let copied = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: source.frameLength),
+              let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false),
+              let copied = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: length),
               let output = copied.floatChannelData?[0]
         else { throw MeetingCapturePCMError.invalidBuffer }
-        copied.frameLength = source.frameLength
+        copied.frameLength = length
+        // Read the layout once while the tap owns the source buffer.
+        let interleaved = inputFormat.isInterleaved
         for frame in 0..<frames {
             var value: Float = 0
             for channel in 0..<channels {
-                let sample = source.format.isInterleaved
+                let sample = interleaved
                     ? input[0][frame * channels + channel] : input[channel][frame]
                 guard sample.isFinite else { throw MeetingCapturePCMError.nonFiniteSample }
                 value += sample / Float(channels)
@@ -417,17 +423,21 @@ final nonisolated class MeetingCapturePCMConverter {
 
     static func sampleBuffer(buffer: AVAudioPCMBuffer, presentationTime: CMTime,
                              sampleRate: Double = MeetingCapturePCMConverter.sampleRate) throws -> CMSampleBuffer {
+        let frames = Int(buffer.frameLength)
+        let format = buffer.format
         guard sampleRate.isFinite, (8_000...192_000).contains(sampleRate),
-              buffer.format.commonFormat == .pcmFormatFloat32, buffer.format.sampleRate == sampleRate,
-              buffer.format.channelCount == 1, buffer.frameLength > 0, buffer.frameLength <= 65_536,
+              format.commonFormat == .pcmFormatFloat32, format.sampleRate == sampleRate,
+              format.channelCount == 1, frames > 0, frames <= 65_536,
               presentationTime.isNumeric, presentationTime >= .zero,
               let samples = buffer.floatChannelData?[0] else { throw MeetingCapturePCMError.invalidBuffer }
-        guard (0..<Int(buffer.frameLength)).allSatisfy({ samples[$0].isFinite }) else {
-            throw MeetingCapturePCMError.nonFiniteSample
-        }
+        // A maximum over unsigned magnitude bits detects any NaN or infinity
+        // without a branch per frame. Only the live part of the buffer is valid.
+        let active = UnsafeBufferPointer(start: samples, count: frames)
+        let peak = active.reduce(UInt32.zero) { max($0, $1.magnitude.bitPattern) }
+        guard peak < Float.infinity.bitPattern else { throw MeetingCapturePCMError.nonFiniteSample }
         var description: CMAudioFormatDescription?
         let formatStatus = CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault,
-                                                        asbd: buffer.format.streamDescription,
+                                                        asbd: format.streamDescription,
                                                         layoutSize: 0, layout: nil,
                                                         magicCookieSize: 0, magicCookie: nil,
                                                         extensions: nil, formatDescriptionOut: &description)
@@ -437,7 +447,7 @@ final nonisolated class MeetingCapturePCMConverter {
                                         presentationTimeStamp: presentationTime, decodeTimeStamp: .invalid)
         let createStatus = CMSampleBufferCreate(allocator: kCFAllocatorDefault, dataBuffer: nil,
                                                dataReady: false, makeDataReadyCallback: nil, refcon: nil,
-                                               formatDescription: description, sampleCount: Int(buffer.frameLength),
+                                               formatDescription: description, sampleCount: frames,
                                                sampleTimingEntryCount: 1, sampleTimingArray: &timing,
                                                sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &result)
         guard createStatus == noErr, let result else { throw MeetingCapturePCMError.sampleBufferFailed(createStatus) }

@@ -191,6 +191,65 @@ final class MeetingRecordingClockCoreTests: XCTestCase {
                         epoch: UInt64 = 0) -> MeetingCaptureClockMetadata.Packet {
         .init(mapping: mapping, clockID: clockID, sourceID: source ?? sourceID, producerEpoch: epoch)
     }
+    func testTapCopyPreservesFrameAndChannelOrderAndRejectsNonFiniteTails() throws {
+        for count in [1, 2, 3, 8] {
+            for interleaved in [false, true] {
+                let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | UInt32(count)))
+                let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, interleaved: interleaved, channelLayout: layout)
+                let source = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024))
+                source.frameLength = 341
+                let data = try XCTUnwrap(source.floatChannelData)
+                let frames = Int(source.frameLength)
+                var expected = [Float](repeating: 0, count: frames)
+                for frame in 0..<frames {
+                    for channel in 0..<count {
+                        let sample = Float(frame * 9 + channel - 128) / 4096
+                        data[interleaved ? 0 : channel][interleaved ? frame * count + channel : frame] = sample
+                        expected[frame] += sample / Float(count)
+                    }
+                }
+                let copy = try MeetingCapturePCMConverter.ownedMonoCopy(of: source)
+                XCTAssertEqual(copy.format.channelCount, 1)
+                XCTAssertEqual(copy.format.sampleRate, format.sampleRate)
+                XCTAssertFalse(copy.format.isInterleaved)
+                XCTAssertEqual(copy.frameLength, source.frameLength)
+                let tail = data[interleaved ? 0 : count - 1].advanced(by: frames * (interleaved ? count : 1) - 1)
+                for bad in [Float.nan, .infinity, -.infinity] {
+                    tail.pointee = bad
+                    XCTAssertThrowsError(try MeetingCapturePCMConverter.ownedMonoCopy(of: source)) {
+                        XCTAssertEqual($0 as? MeetingCapturePCMError, .nonFiniteSample)
+                    }
+                }
+                let mono = try XCTUnwrap(copy.floatChannelData)
+                XCTAssertEqual((0..<frames).map { mono[0][$0].bitPattern }, expected.map(\.bitPattern))
+            }
+        }
+    }
+
+    func testSampleBufferRejectsInvalidTailAndOwnsOnlyTheActiveFrames() throws {
+        let buffer = try pcm(rate: 16_000, frames: 1024)
+        let samples = try XCTUnwrap(buffer.floatChannelData)[0]
+        let pts = CMTime(value: 7, timescale: 16_000)
+        buffer.frameLength = 341
+        samples[341] = .nan
+        for value in [Float.nan, Float(bitPattern: 0xff80_0001), .infinity, -.infinity] {
+            samples[340] = value
+            XCTAssertThrowsError(try MeetingCapturePCMConverter.sampleBuffer(buffer: buffer, presentationTime: pts)) {
+                XCTAssertEqual($0 as? MeetingCapturePCMError, .nonFiniteSample)
+            }
+        }
+        samples[340] = -.greatestFiniteMagnitude
+        let sample = try MeetingCapturePCMConverter.sampleBuffer(buffer: buffer, presentationTime: pts)
+        XCTAssertEqual(CMSampleBufferGetNumSamples(sample), 341)
+        XCTAssertEqual(CMSampleBufferGetPresentationTimeStamp(sample), pts)
+        samples[340] = 0
+        let data = try XCTUnwrap(CMSampleBufferGetDataBuffer(sample))
+        var last: Float = 0
+        let size = MemoryLayout<Float>.size
+        XCTAssertEqual(CMBlockBufferCopyDataBytes(data, atOffset: 340 * size, dataLength: size, destination: &last), noErr)
+        XCTAssertEqual(last, -.greatestFiniteMagnitude)
+    }
+
     private func pcm(rate: Double, frames: AVAudioFrameCount) throws -> AVAudioPCMBuffer {
         let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false))
         let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
