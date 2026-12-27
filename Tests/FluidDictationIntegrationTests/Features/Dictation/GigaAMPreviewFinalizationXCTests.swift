@@ -477,20 +477,34 @@ final class GigaAMPreviewFinalizationXCTests: XCTestCase {
             try await self.withProvider(descriptor: GigaAMModelCatalog.coreMLModel, output: self.transcript()) { provider, native, store in
                 try await self.savePronunciationsOfTheOlderModel(in: store)
                 let gate = PreparationGate(), lease = UUID()
-                provider.beforeReferencePreparationForTesting = { await gate.suspend() }
+                let cancelled = self.expectation(description: "The in-flight reference preparation was cancelled")
+                provider.beforeReferencePreparationForTesting = {
+                    await withTaskCancellationHandler {
+                        await gate.suspend()
+                    } onCancel: {
+                        cancelled.fulfill()
+                    }
+                }
+                let key = try XCTUnwrap(provider.pronunciationProfileModelKey)
                 try provider.beginAdmittedTranscription(leaseID: lease)
                 try await self.wait(for: "the preparation") { await gate.preparations == 1 }
-                let key = provider.pronunciationProfileModelKey
+                XCTAssertEqual(provider.pronunciationProfileModelKey, key)
                 let closed = Flag()
                 let closing = Task {
                     if unloads { await provider.unloadModel() } else { await provider.endAdmittedTranscription(leaseID: lease) }
                     closed.isSet = true
                 }
-                try await self.wait(for: "the end of the dictation") { provider.pronunciationProfileModelKey != key }
+                // Idle and recording use the same loaded artifact. Observe
+                // cancellation itself, then release the gate even on timeout.
+                await self.fulfillment(of: [cancelled], timeout: 20)
                 let staysReady = await native.isReady
                 XCTAssertTrue(staysReady && !closed.isSet, "The model must stay in memory until the preparation has left it")
                 await gate.resume()
                 await closing.value
+                XCTAssertTrue(closed.isSet)
+                XCTAssertEqual(provider.pronunciationProfileModelKey, unloads ? nil : key)
+                let readyAfterClose = await native.isReady
+                XCTAssertEqual(readyAfterClose, !unloads)
                 let calls = await native.calls
                 XCTAssertTrue(calls.isEmpty, "A closed dictation must not run saved recordings through the model")
                 guard !unloads else {
