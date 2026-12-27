@@ -31,6 +31,8 @@ def method(source, signature):
 options = between(fluid, "    private struct DictationCaptureOptions", "\n    init(")
 getters = between(fluid, "    private var effectiveExperimentalUnifiedFinalEnabled", "    /// Read the actor-owned store")
 getters += method(fluid, "    private var effectiveCustomDictionaryEntries")
+getters += "\n" + method(fluid, "    private func negativeRevision()")
+getters += "\n" + method(fluid, "    private func negativeFrames(entryID: UUID, profileKey:")
 # A new lease retires previous preview and pronunciation decisions even for a warm engine.
 getters += "\n" + method(fluid, "    func resetStreamingPreviewCache()")
 getters += "\n" + method(fluid, "    private func resetIncrementalSession()")
