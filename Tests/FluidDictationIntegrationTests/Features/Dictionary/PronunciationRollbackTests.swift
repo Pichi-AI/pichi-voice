@@ -136,6 +136,20 @@ final class PronunciationRollbackTests: XCTestCase {
         XCTAssertEqual(try self.files().count, 21)
     }
 
+    func testRollbackKeepsLaterSpellingOfTheWord() async throws {
+        defer { try? FileManager.default.removeItem(at: self.directory) }
+        let store = try await self.fullStore()
+        let evidence = UUID(), publication = UUID()
+        var expected = await store.allProfiles()
+        expected[0].label = "PROBE"
+        try await self.learn(store, evidenceID: evidence, publicationID: publication)
+        try await store.updateLabel(dictionaryEntryID: self.entry, label: "PROBE")
+        try await store.removeOriginalAudio(evidenceID: evidence, publicationID: publication)
+        let actual = await self.reloaded()
+        XCTAssertEqual(actual, expected)
+        XCTAssertEqual(try self.files().count, 21)
+    }
+
     func testDeletionFromReopenedStoreCannotBeReverted() async throws {
         defer { try? FileManager.default.removeItem(at: self.directory) }
         let store = try await self.fullStore()

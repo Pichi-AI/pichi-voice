@@ -1109,10 +1109,20 @@ actor PronunciationDictionaryStore {
         } else if let active = self.pendingLearning, let inode = active.metadataInode, inode == self.metadataInode,
                   let original = self.document?.profiles.first(where: { profile in
                       profile.enrollments.contains { $0.originalAudioID == active.evidenceID }
-                  }), updated.profiles.contains(original) {
-            // Editing an unrelated word while the learning worker awaits its
-            // publication must not lose the right to restore an evicted clip.
-            learning = active
+                  }), let current = updated.profiles.first(where: { $0.id == original.id }),
+                  current.enrollments == original.enrollments {
+            // A different word, a rename, or a threshold edit does not own
+            // the pending sample. Carry metadata edits into the rollback.
+            var previous = active.previous
+            if current.label != original.label { previous?.label = current.label }
+            if current.matchThreshold != original.matchThreshold { previous?.matchThreshold = current.matchThreshold }
+            if current.automaticMatchingEnabled != original.automaticMatchingEnabled {
+                previous?.automaticMatchingEnabled = current.automaticMatchingEnabled
+            }
+            learning = PendingLearning(evidenceID: active.evidenceID,
+                publicationID: active.publicationID,
+                previous: previous,
+                files: active.files)
         }
         try FileManager.default.createDirectory(
             at: self.fileURL.deletingLastPathComponent(),
@@ -1124,7 +1134,7 @@ actor PronunciationDictionaryStore {
         guard canPersist() else { throw CancellationError() }
         try self.requireAccess()
         try data.write(to: self.fileURL, options: .atomic)
-        // Carry the token across unrelated writes only for an unchanged profile.
+        // Only unchanged enrollments may carry a pending token across writes.
         learning?.metadataInode = self.metadataInode
         self.pendingLearning = learning
         self.document = updated

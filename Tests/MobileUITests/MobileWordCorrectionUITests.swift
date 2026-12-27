@@ -288,6 +288,9 @@ final class MobileWordCorrectionUITests: XCTestCase {
 
     private func launch(language: String = "ru", appearance: String = "dark", arguments: [String] = []) {
         self.app.launchEnvironment["PICHI_UI_SAVED_MEETING_REVIEW"] = "1"
+        if ProcessInfo.processInfo.environment["PICHI_SETUP_STEP_REVIEW_DIRECTORY"] != nil {
+            self.app.launchEnvironment["PICHI_REVIEW_WORD_NOTICES"] = "1"
+        }
         self.app.launchArguments = [
             "-MobileSetupVersion", "1", "-MobileMeetingBehaviorVersion", "1", "-PichiInterfaceLanguage", language,
             "-ThemePreference", appearance, "-MeetingPIIRedactionEnabled", "NO", "-MeetingPIIRedactionRequested", "NO",
