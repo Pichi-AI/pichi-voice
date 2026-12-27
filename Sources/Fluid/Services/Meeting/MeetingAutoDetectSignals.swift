@@ -5,6 +5,7 @@ import CoreAudio
 import Darwin
 import Foundation
 import PichiCallObservation
+import os
 
 // MARK: - Protocols (unit-testable via fakes; no CoreAudio/AX/NSWorkspace in tests)
 
@@ -741,29 +742,127 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
     private let readOwners: @Sendable () -> [MeetingProcessOwner]
     private let readActivity: @Sendable ([MeetingProcessOwner]) -> AudioProcessActivitySnapshot
 
+    private let resolveOwners: @Sendable (AudioProcessActivitySnapshot) -> AudioProcessActivitySnapshot
+    private let timeout: Duration
+    private let timing: (@MainActor (String, Double) -> Void)?
+    private var inFlight = false
+    private static let unknown = AudioProcessActivitySnapshot(processes: [], owners: [], queryState: .unknown)
+
     init(
         readOwners: @escaping @Sendable () -> [MeetingProcessOwner] = CoreAudioProcessActivityProvider.runningOwners,
-        readActivity: @escaping @Sendable ([MeetingProcessOwner]) -> AudioProcessActivitySnapshot = CoreAudioProcessActivityProvider.readAudioActivity
+        readActivity: @escaping @Sendable ([MeetingProcessOwner]) -> AudioProcessActivitySnapshot = CoreAudioProcessActivityProvider.readAudioActivity,
+        resolveOwners: @escaping @Sendable (AudioProcessActivitySnapshot) -> AudioProcessActivitySnapshot = { MeetingAudioProcessResolver.resolvingOwners($0) },
+        timeout: Duration = .milliseconds(250),
+        timing: (@MainActor (String, Double) -> Void)? = nil
     ) {
         self.readOwners = readOwners
         self.readActivity = readActivity
+        self.resolveOwners = resolveOwners
+        self.timeout = timeout
+        self.timing = timing
     }
 
     func snapshot() async -> AudioProcessActivitySnapshot {
-        let readOwners = self.readOwners
-        let owners = await withCheckedContinuation { continuation in
-            Self.ownerQueue.async { continuation.resume(returning: readOwners()) }
+        guard !Task.isCancelled else { return Self.unknown }
+        guard !self.inFlight else {
+            self.timing?("total.busy", 0)
+            return Self.unknown
         }
-        guard !Task.isCancelled else {
-            return AudioProcessActivitySnapshot(processes: [], owners: [], queryState: .unknown)
-        }
-        let readActivity = self.readActivity
-        let snapshot = await AudioTopologyListenerExecution.perform { readActivity(owners) }
-        guard snapshot.queryState == .valid, !Task.isCancelled else { return snapshot }
-        return await withCheckedContinuation { continuation in
-            Self.ownerQueue.async {
-                continuation.resume(returning: MeetingAudioProcessResolver.resolvingOwners(snapshot))
+        self.inFlight = true
+        let request = Read(timeout: self.timeout, timing: self.timing)
+        // A synchronous macOS query cannot be interrupted. Release only the caller
+        // on expiry. Keep the single slot until the native work really drains.
+        let result = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                request.waiter = continuation
+                let timer = Task {
+                    do { try await Task.sleep(until: request.deadline, clock: .continuous) } catch { return }
+                    request.finish(Self.unknown)
+                }
+                Task {
+                    let value = await self.read(request)
+                    self.inFlight = false
+                    timer.cancel()
+                    request.finish(value)
+                }
             }
+        } onCancel: {
+            request.cancelled.withLock { $0 = true }
+            Task { @MainActor in request.finish(Self.unknown) }
+        }
+        guard !Task.isCancelled, ContinuousClock.now < request.deadline else { return Self.unknown }
+        return result
+    }
+
+    private func read(_ request: Read) async -> AudioProcessActivitySnapshot {
+        let readActivity = self.readActivity
+        let resolveOwners = self.resolveOwners
+        guard let owners = await request.run("owners", work: self.readOwners),
+              let snapshot = await request.run("hal", onHAL: true, work: { readActivity(owners) })
+        else { return Self.unknown }
+        guard snapshot.queryState == .valid else { return snapshot }
+        return await request.run("resolve") { resolveOwners(snapshot) } ?? Self.unknown
+    }
+
+    @MainActor
+    private final class Read {
+        let start = ContinuousClock.now
+        let deadline: ContinuousClock.Instant
+        nonisolated let cancelled = OSAllocatedUnfairLock(initialState: false)
+        var waiter: CheckedContinuation<AudioProcessActivitySnapshot, Never>?
+        private let timing: (@MainActor (String, Double) -> Void)?
+        private var stage = "owners"
+
+        init(timeout: Duration, timing: (@MainActor (String, Double) -> Void)?) {
+            self.deadline = self.start.advanced(by: timeout)
+            self.timing = timing
+        }
+
+        func finish(_ result: AudioProcessActivitySnapshot) {
+            guard let waiter = self.waiter else { return }
+            self.waiter = nil
+            let now = ContinuousClock.now
+            let status: String
+            if self.cancelled.withLock({ $0 }) {
+                status = "cancelled"
+            } else if now >= self.deadline {
+                status = "timeout." + self.stage
+            } else {
+                status = result.queryState == .valid ? "valid" : "unknown"
+            }
+            self.timing?("total." + status, Self.milliseconds(self.start, now))
+            waiter.resume(returning: result)
+        }
+
+        /// A deadline applies to the whole sample, including queue and main actor waits.
+        /// An expired request cannot start a new stage, even if already enqueued.
+        func run<T: Sendable>(_ name: String, onHAL: Bool = false, work: @escaping @Sendable () -> T) async -> T? {
+            let queued = ContinuousClock.now
+            guard self.waiter != nil, queued < self.deadline, !self.cancelled.withLock({ $0 }) else { return nil }
+            self.stage = name
+            let measure: @Sendable () -> (ContinuousClock.Instant, T?, ContinuousClock.Instant) = { [deadline, cancelled] in
+                let started = ContinuousClock.now
+                let value = started < deadline && !cancelled.withLock({ $0 }) ? work() : nil
+                return (started, value, .now)
+            }
+            let sample: (ContinuousClock.Instant, T?, ContinuousClock.Instant)
+            if onHAL {
+                sample = await AudioTopologyListenerExecution.perform(measure)
+            } else {
+                sample = await withCheckedContinuation { continuation in
+                    CoreAudioProcessActivityProvider.ownerQueue.async { continuation.resume(returning: measure()) }
+                }
+            }
+            let resumed = ContinuousClock.now
+            self.timing?(name + ".queue", Self.milliseconds(queued, sample.0))
+            self.timing?(name + ".work", Self.milliseconds(sample.0, sample.2))
+            self.timing?(name + ".resume", Self.milliseconds(sample.2, resumed))
+            return sample.1
+        }
+
+        private static func milliseconds(_ from: ContinuousClock.Instant, _ to: ContinuousClock.Instant) -> Double {
+            let parts = from.duration(to: to).components
+            return Double(parts.seconds) * 1_000 + Double(parts.attoseconds) / 1e15
         }
     }
 
