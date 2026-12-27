@@ -31,11 +31,22 @@ final class MeetingPendingJoinFocus {
             guard status == .success, let observer = result else { return nil }
             let app = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(app, 0.08)
-            let focus = AXObserverAddNotification(observer, app, kAXFocusedUIElementChangedNotification as CFString, nil)
-            let window = AXObserverAddNotification(observer, app, kAXFocusedWindowChangedNotification as CFString, nil)
-            guard focus == .success || window == .success else { return nil }
+            guard MeetingPendingJoinFocus.subscribe({ notification in
+                AXObserverAddNotification(observer, app, notification as CFString, nil) == .success
+            }) else { return nil }
             self.observer = observer
         }
+    }
+
+    /// Some clients only signal the newly created main window. Register all
+    /// supported notifications once per owner, even if an earlier one succeeds.
+    nonisolated static func subscribe(_ install: (String) -> Bool) -> Bool {
+        var available = false
+        for name in [kAXFocusedUIElementChangedNotification, kAXFocusedWindowChangedNotification,
+                     kAXMainWindowChangedNotification, kAXWindowCreatedNotification] {
+            if install(name as String) { available = true }
+        }
+        return available
     }
 
     func observe(processID: Int32?, changed: @escaping @MainActor () -> Void) {

@@ -1483,9 +1483,21 @@ final class AXBrowserTabReader: BrowserTabReading {
         var windowValue: CFTypeRef?
         let windowStatus = AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &windowValue)
         guard windowStatus != .cannotComplete else { return .timedOut }
-        guard windowStatus == .success, let window = windowValue else { return .notFound("focused-window status=\(windowStatus.rawValue)") }
-        // swiftlint:disable:next force_cast
-        let windowElement = window as! AXUIElement
+        let windowElement: AXUIElement
+        if windowStatus == .success, let window = MeetingWindowFocus.owned(windowValue, pid: processID) {
+            windowElement = window
+        } else if windowStatus == .noValue || windowStatus == .attributeUnsupported {
+            var reader = MeetingMuteControlLocator.Reader()
+            do {
+                guard let window = try MeetingWindowFocus.recover(app: appElement, pid: processID, reader: &reader)
+                else { return .notFound("focused-window status=\(windowStatus.rawValue)") }
+                windowElement = window
+            } catch MeetingWindowFocus.FocusError.foreignElement {
+                return .notFound("foreign-focus")
+            } catch { return .timedOut }
+        } else {
+            return .notFound("focused-window status=\(windowStatus.rawValue)")
+        }
 
         let document = self.stringAttribute(windowElement, attribute: "AXDocument")
         let documentURL = document.flatMap(self.parse)

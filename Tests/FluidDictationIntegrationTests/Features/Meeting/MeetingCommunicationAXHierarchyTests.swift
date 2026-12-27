@@ -3,6 +3,24 @@ import PichiCallObservation
 @testable import FluidVoice_Debug
 
 final class MeetingCommunicationAXHierarchyTests: XCTestCase {
+    func testFocusRecoveryNeverSelectsAnUnfocusedWindowOrAnotherProcess() {
+        func recover(_ child: Int?, _ main: Int?, focused: Bool = false, front: Bool = true) -> Int? {
+            MeetingWindowFocus.fallback(
+                foreground: front, controlWindow: child, mainWindow: main, mainHasFocus: focused,
+                owns: { [7, 8].contains($0) }
+            )
+        }
+        XCTAssertEqual(recover(7, nil), 7)
+        XCTAssertEqual(recover(7, 7), 7)
+        XCTAssertEqual(recover(nil, 7, focused: true), 7)
+        XCTAssertNil(recover(nil, 7))
+        XCTAssertNil(recover(nil, nil))
+        XCTAssertNil(recover(7, 8, focused: true))
+        XCTAssertNil(recover(9, nil))
+        XCTAssertNil(recover(nil, 9, focused: true))
+        XCTAssertNil(recover(7, 7, front: false))
+    }
+
     private typealias Hierarchy = MeetingCommunicationAXHierarchy<String>
     private let room = "https://telemost.yandex.ru/j/fixture"
 

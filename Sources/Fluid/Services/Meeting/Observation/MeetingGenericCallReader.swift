@@ -39,13 +39,13 @@ nonisolated protocol MeetingGenericCallReading: MeetingCommunicationAXHierarchyR
 extension MeetingMuteControlLocator.Reader: MeetingGenericCallReading {
     mutating func activeWindow(pid: Int32, bundle: String) throws -> AXUIElement? {
         guard let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier == pid,
-              front.bundleIdentifier == bundle, !front.isTerminated,
-              let value = try value(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute as String),
-              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        // swiftlint:disable:next force_cast - verified type above
-        let window = value as! AXUIElement
-        var owner: pid_t = 0
-        guard AXUIElementGetPid(window, &owner) == .success, owner == pid,
+              front.bundleIdentifier == bundle, !front.isTerminated else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        guard let focused = try value(app, kAXFocusedWindowAttribute as String) else {
+            guard MeetingAppRegistry.isBrowserApp(bundleIdentifier: bundle) else { return nil }
+            return try MeetingWindowFocus.recover(app: app, pid: pid, reader: &self)
+        }
+        guard let window = MeetingWindowFocus.owned(focused, pid: pid),
               try role(window) == "AXWindow",
               try string(window, kAXSubroleAttribute as String) == "AXStandardWindow",
               try self.value(window, kAXModalAttribute as String) as? Bool != true else { return nil }

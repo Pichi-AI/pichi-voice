@@ -5,6 +5,72 @@ import CoreGraphics
 import Foundation
 import PichiCallObservation
 
+/// Chrome can briefly drop AXFocusedWindow while switching Spaces. Use the
+/// window of its focused control, or an explicitly focused main window.
+/// A main window, a frontmost PID or a single listed window alone is not proof.
+nonisolated enum MeetingWindowFocus {
+    static func fallback<Window: Equatable>(
+        foreground: Bool,
+        controlWindow: Window?,
+        mainWindow: Window?,
+        mainHasFocus: Bool,
+        owns: (Window) -> Bool
+    ) -> Window? {
+        guard foreground else { return nil }
+        if let controlWindow {
+            guard owns(controlWindow), mainWindow == nil || mainWindow == controlWindow else { return nil }
+            return controlWindow
+        }
+        guard mainHasFocus, let mainWindow, owns(mainWindow) else { return nil }
+        return mainWindow
+    }
+
+    static func owned(_ value: CFTypeRef?, pid: pid_t) -> AXUIElement? {
+        guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        // swiftlint:disable:next force_cast - CF type checked above
+        let element = value as! AXUIElement
+        var owner: pid_t = 0
+        guard AXUIElementGetPid(element, &owner) == .success, owner == pid else { return nil }
+        return element
+    }
+
+    static func recover(
+        app: AXUIElement,
+        pid: pid_t,
+        reader: inout MeetingMuteControlLocator.Reader
+    ) throws -> AXUIElement? {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
+        func element(_ node: AXUIElement, _ attribute: String, _ reader: inout MeetingMuteControlLocator.Reader) throws -> AXUIElement? {
+            guard let raw = try reader.value(node, attribute) else { return nil }
+            guard let element = owned(raw, pid: pid) else { throw FocusError.foreignElement }
+            return element
+        }
+        let main = try element(app, kAXMainWindowAttribute as String, &reader)
+        var child = try element(app, kAXFocusedUIElementAttribute as String, &reader)
+        if child == nil {
+            child = try element(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as String, &reader)
+        }
+        var window: AXUIElement?
+        if let child {
+            window = try element(child, kAXWindowAttribute as String, &reader)
+            if window == nil, try reader.role(child) == "AXWindow" { window = child }
+            guard window != nil else { return nil }
+        }
+        var mainHasFocus = false
+        if window == nil, let main { mainHasFocus = try reader.value(main, kAXFocusedAttribute as String) as? Bool == true }
+        guard let selected = fallback(
+            foreground: NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+            controlWindow: window, mainWindow: main, mainHasFocus: mainHasFocus, owns: { owned($0, pid: pid) != nil }
+        ), try reader.role(selected) == "AXWindow",
+           try reader.string(selected, kAXSubroleAttribute as String) == "AXStandardWindow",
+           try reader.value(selected, kAXModalAttribute as String) as? Bool != true,
+           try reader.value(selected, kAXMinimizedAttribute as String) as? Bool != true else { return nil }
+        return selected
+    }
+
+    enum FocusError: Error { case foreignElement }
+}
+
 nonisolated struct MeetingCommunicationObservation: Sendable {
     let snapshot: CommunicationObservationSnapshot
     let evidence: CommunicationModuleEvidence
@@ -94,13 +160,11 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             let listed = try reader.elements(app, kAXWindowsAttribute as String)
             let pinnedTab = browser && allowFocusedBrowserWindow && boundDocument != nil && boundWindowID == nil
             func focused(_ reader: inout MeetingMuteControlLocator.Reader) throws -> AXUIElement? {
-                guard let value = try reader.value(app, kAXFocusedWindowAttribute as String),
-                      CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-                // swiftlint:disable:next force_cast - CF type ID verified above.
-                let window = value as! AXUIElement
-                var owner: pid_t = 0
-                guard AXUIElementGetPid(window, &owner) == .success, owner == pid else { return nil }
-                return window
+                if let value = try reader.value(app, kAXFocusedWindowAttribute as String) {
+                    return MeetingWindowFocus.owned(value, pid: pid)
+                }
+                guard pinnedTab else { return nil }
+                return try MeetingWindowFocus.recover(app: app, pid: pid, reader: &reader)
             }
             let windows = try Self.observationWindows(
                 listed, allowFocused: browser && allowFocusedBrowserWindow, requireFocused: pinnedTab

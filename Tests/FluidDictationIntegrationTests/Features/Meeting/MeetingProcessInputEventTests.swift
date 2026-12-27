@@ -1,5 +1,6 @@
 #if os(macOS)
 import CoreAudio
+import ApplicationServices
 @testable import FluidVoice_Debug
 import Foundation
 import XCTest
@@ -109,6 +110,18 @@ final class MeetingProcessInputEventTests: XCTestCase {
     private let restart = Key(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyServiceRestarted)
     private let input = Key(10, kAudioProcessPropertyDevices, kAudioObjectPropertyScopeInput)
     private let running = Key(10, kAudioProcessPropertyIsRunningInput)
+
+    func testPendingJoinHandlesBrowsersThatOnlyPublishMainWindowOrCreationEvents() {
+        var subscribed = Set<String>()
+        XCTAssertTrue(MeetingPendingJoinFocus.subscribe { name in
+            subscribed.insert(name)
+            return name == kAXFocusedWindowChangedNotification as String
+        })
+        XCTAssertTrue(subscribed.contains(kAXWindowCreatedNotification as String))
+        XCTAssertTrue(subscribed.contains(kAXMainWindowChangedNotification as String))
+        XCTAssertTrue(MeetingPendingJoinFocus.subscribe { $0 == kAXWindowCreatedNotification as String })
+        XCTAssertFalse(MeetingPendingJoinFocus.subscribe { _ in false })
+    }
 
     func testJoinFocusRetriesOnceOffMainWhenAXIsUnavailable() async throws {
         let attempts = expectation(description: "One initial registration and one retry")
