@@ -20,6 +20,8 @@ struct DictionaryHomeList<CustomWords: View>: View {
     @ViewBuilder let customWords: () -> CustomWords
 
     @State private var searchText = ""
+    @State private var search = DictionaryHomeSearch()
+    @State private var result: DictionaryHomeSearch.Result?
     @State private var pendingDeletion: SettingsStore.CustomDictionaryEntry?
     @State private var isMoreMenuPresented = false
 
@@ -30,38 +32,16 @@ struct DictionaryHomeList<CustomWords: View>: View {
         self.theme.metrics.spacing.md
     }
 
-    private var filteredEntries: [SettingsStore.CustomDictionaryEntry] {
-        let query = self.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches = query.isEmpty ? self.entries : self.entries.filter { entry in
-            entry.replacement.localizedCaseInsensitiveContains(query) ||
-                entry.triggers.contains { $0.localizedCaseInsensitiveContains(query) }
-        }
-        return matches.sorted { $0.replacement.localizedCaseInsensitiveCompare($1.replacement) == .orderedAscending }
-    }
-
-    private var groupedEntries: [(key: String, entries: [SettingsStore.CustomDictionaryEntry])] {
-        var order: [String] = []
-        var buckets: [String: [SettingsStore.CustomDictionaryEntry]] = [:]
-        for entry in self.filteredEntries {
-            let key = Self.sectionKey(for: entry.replacement)
-            if buckets[key] == nil {
-                buckets[key] = []
-                order.append(key)
-            }
-            buckets[key]?.append(entry)
-        }
-        return order.map { (key: $0, entries: buckets[$0] ?? []) }
-    }
-
-    private static func sectionKey(for word: String) -> String {
-        guard let first = word.trimmingCharacters(in: .whitespacesAndNewlines).first, first.isLetter else { return "#" }
-        return String(first).uppercased()
-    }
-
     var body: some View {
+        let request = DictionaryHomeSearch.Request(entries: self.entries, query: self.searchText)
         VStack(spacing: 0) {
             self.header
-            self.content
+            self.content(for: request)
+        }
+        .task(id: request) {
+            let result = try? await self.search.results(for: request)
+            guard !Task.isCancelled else { return }
+            self.result = result
         }
         .fluidPageColumn()
         .fluidCanvas()
@@ -163,7 +143,7 @@ struct DictionaryHomeList<CustomWords: View>: View {
     }
 
     @ViewBuilder
-    private var content: some View {
+    private func content(for request: DictionaryHomeSearch.Request) -> some View {
         if self.entries.isEmpty {
             ContentUnavailableView {
                 Label("No words yet", systemImage: "character.book.closed")
@@ -177,17 +157,18 @@ struct DictionaryHomeList<CustomWords: View>: View {
             }
             .frame(maxHeight: .infinity)
         } else {
-            let groups = self.groupedEntries
-            if groups.isEmpty {
+            // Keep the scroll view in place while searching. Only the current request can offer row actions.
+            let result = self.result?.matching(request)
+            if result?.groups.isEmpty == true {
                 ContentUnavailableView.search(text: self.searchText)
                     .frame(maxHeight: .infinity)
             } else {
-                self.entryList(groups)
+                self.entryList(result?.groups ?? [])
             }
         }
     }
 
-    private func entryList(_ groups: [(key: String, entries: [SettingsStore.CustomDictionaryEntry])]) -> some View {
+    private func entryList(_ groups: [DictionaryHomeSearch.Group]) -> some View {
         FluidScrollView {
             LazyVStack(alignment: .leading, spacing: 2) {
                 ForEach(groups, id: \.key) { group in
@@ -196,7 +177,7 @@ struct DictionaryHomeList<CustomWords: View>: View {
                             self.row(for: entry)
                         }
                     } header: {
-                        Text(group.key)
+                        Text(group.key ?? AppLocalization.text("Similar words"))
                             .font(self.theme.typography.caption)
                             .foregroundStyle(self.theme.palette.secondaryText)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -205,9 +186,11 @@ struct DictionaryHomeList<CustomWords: View>: View {
                             .padding(.bottom, self.theme.metrics.spacing.xs)
                     }
                 }
-                self.actions.pichi?.privacyNote
-                    .padding(.horizontal, self.rowOutset)
-                    .padding(.top, self.theme.metrics.spacing.xl)
+                if !groups.isEmpty {
+                    self.actions.pichi?.privacyNote
+                        .padding(.horizontal, self.rowOutset)
+                        .padding(.top, self.theme.metrics.spacing.xl)
+                }
             }
             .padding(.horizontal, FluidPageLayout.inset - self.rowOutset)
             .padding(.bottom, FluidPageLayout.inset)

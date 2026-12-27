@@ -179,6 +179,56 @@ final class PichiDictionaryPageTests: XCTestCase {
                        "Opening and closing the menu runs none of its actions")
     }
 
+    func testSearchSuggestsOnlyAfterAMissAndOpensTheOriginalWordOnDemand() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let recorder = Recorder()
+        let word = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Calendarium")
+        let other = SettingsStore.CustomDictionaryEntry(triggers: ["first", "second", "calendariuX"], replacement: "Aquila")
+        let (window, host) = self.host(self.list([word, other], self.actions(recorder, pichi: nil)))
+        defer { window.contentView = nil; window.close() }
+        let heading = AppLocalization.text("Similar words")
+        let name = AppLocalization.format("%@, learned from your voice", word.replacement)
+        func row() -> NSObject? { AccessibilityTree.element(labeled: name, under: host) }
+        func hasHeading() -> Bool { AccessibilityTree.texts(under: host).contains(heading) }
+        try await self.settle(host) { row() != nil }
+        XCTAssertNotNil(row())
+        XCTAssertFalse(hasHeading())
+        let field = try XCTUnwrap(self.all(NSTextField.self, in: host).first(where: \.isEditable))
+        func typeQuery(_ text: String) throws {
+            XCTAssertTrue(window.makeFirstResponder(field))
+            let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+            editor.selectAll(nil)
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            let change = Notification(name: NSControl.textDidChangeNotification, object: field, userInfo: ["NSFieldEditor": editor])
+            field.delegate?.controlTextDidChange?(change)
+        }
+
+        try typeQuery("calendariux")
+        try await self.settle(host) { row() == nil && !AccessibilityTree.controls(naming: "Aquila", under: host).isEmpty }
+        XCTAssertFalse(AccessibilityTree.controls(naming: "Aquila", under: host).isEmpty)
+        XCTAssertNil(row(), "A matching trigger suppresses the similar word")
+        XCTAssertFalse(hasHeading())
+
+        try typeQuery("calendariom")
+        try await self.settle(host) { hasHeading() && row() != nil }
+        XCTAssertTrue(hasHeading())
+        XCTAssertTrue(AccessibilityTree.controls(naming: "Aquila", under: host).isEmpty)
+        XCTAssertTrue(recorder.edited.isEmpty)
+        AccessibilityTree.press(try XCTUnwrap(row()))
+        try await self.settle(host) { !recorder.edited.isEmpty }
+        XCTAssertEqual(recorder.edited, [word.id])
+
+        try typeQuery("zzzzzzzzzzzzzzz")
+        try await self.settle(host) { self.all(NSScrollView.self, in: host).isEmpty }
+        XCTAssertNil(row())
+        XCTAssertFalse(hasHeading())
+        try typeQuery("DARIU")
+        try await self.settle(host) { row() != nil }
+        XCTAssertNotNil(row())
+        XCTAssertFalse(hasHeading())
+        XCTAssertEqual(recorder.edited, [word.id])
+    }
+
     func testPichiCommandsJoinTheRowContextMenuAndRunForThatWord() async throws {
         let recorder = Recorder()
         let (window, host) = self.host(self.list([Self.learned], self.actions(recorder, pichi: self.pichi(recorder, canRecord: true))))
