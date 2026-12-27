@@ -50,6 +50,14 @@ final class DictionarySpellingIndexTests: XCTestCase {
         }
     }
 
+    func testChangingCaseCannotPruneAnEquivalentCompositeLetter() {
+        let words = ["ǰules", "J\u{30C}ulxs"]
+        for (word, query) in [(words[0], words[1]), (words[1], words[0])] {
+            XCTAssertEqual(DictionaryCorrectionEditPolicy.editDistance(word.lowercased(), query.lowercased()), 1)
+            XCTAssertEqual(DictionarySpellingIndex([word]).suggestions(for: query, limit: 5), [0])
+        }
+    }
+
     func testIndexPruningAgreesWithExhaustiveSearch() throws {
         let stems = ["render", "rendered", "rendering", "renamed", "required", "ending", "bending", "pending"]
         let words = stems.flatMap { stem in ["", "s", "er", "ers"].map { stem + $0 } }

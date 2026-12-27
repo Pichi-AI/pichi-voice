@@ -29,7 +29,10 @@ nonisolated struct DictionarySpellingIndex: Sendable {
     }
 
     static func folded(_ text: String) -> String {
-        WordDictionaryIndex.folded(text.precomposedStringWithCanonicalMapping)
+        // Compose ё before folding. Lowercasing can introduce a decomposed
+        // letter again (J + caron), so compose the key before masking it.
+        let key = WordDictionaryIndex.folded(text.precomposedStringWithCanonicalMapping)
+        return key.precomposedStringWithCanonicalMapping
     }
 
     /// Keep original positions and every direct hit, even in a very large list.

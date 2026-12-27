@@ -249,6 +249,8 @@ final class MobileWordDictionaryTests: XCTestCase {
         let decomposed = await MobileWordListPage.Search(["Е\u{308}жевика"]).find("еж")
         XCTAssertEqual(decomposed?.letters, [.init(id: "Е", words: ["Е\u{308}жевика"])])
         XCTAssertEqual(decomposed?.similar, [])
+        let typo = await MobileWordListPage.Search(["ǰules"]).find("J\u{30C}ulxs")
+        XCTAssertEqual(typo?.similar, ["ǰules"])
         let empty = await MobileWordListPage.Search([]).find("пример")
         XCTAssertEqual(empty, MobileWordListPage.Matches())
     }
