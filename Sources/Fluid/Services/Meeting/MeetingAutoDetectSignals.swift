@@ -739,7 +739,7 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
     // LaunchServices may block while reading NSRunningApplication properties.
     // Keep it away from both MainActor and the audio topology control queue.
     private nonisolated static let ownerQueue = DispatchQueue(label: "com.fluidvoice.meeting-process-owners", qos: .utility)
-    private let readOwners: @Sendable () -> [MeetingProcessOwner]
+    private let readOwners: (@Sendable () -> [MeetingProcessOwner])?
     private let readActivity: @Sendable ([MeetingProcessOwner]) -> AudioProcessActivitySnapshot
 
     private let resolveOwners: @Sendable (AudioProcessActivitySnapshot) -> AudioProcessActivitySnapshot
@@ -749,7 +749,7 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
     private static let unknown = AudioProcessActivitySnapshot(processes: [], owners: [], queryState: .unknown)
 
     init(
-        readOwners: @escaping @Sendable () -> [MeetingProcessOwner] = CoreAudioProcessActivityProvider.runningOwners,
+        readOwners: (@Sendable () -> [MeetingProcessOwner])? = nil,
         readActivity: @escaping @Sendable ([MeetingProcessOwner]) -> AudioProcessActivitySnapshot = CoreAudioProcessActivityProvider.readAudioActivity,
         resolveOwners: @escaping @Sendable (AudioProcessActivitySnapshot) -> AudioProcessActivitySnapshot = { MeetingAudioProcessResolver.resolvingOwners($0) },
         timeout: Duration = .milliseconds(250),
@@ -797,9 +797,21 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
     private func read(_ request: Read) async -> AudioProcessActivitySnapshot {
         let readActivity = self.readActivity
         let resolveOwners = self.resolveOwners
-        guard let owners = await request.run("owners", work: self.readOwners),
-              let snapshot = await request.run("hal", onHAL: true, work: { readActivity(owners) })
-        else { return Self.unknown }
+        // Keep the upstream injected catalog contract. In production let HAL
+        // narrow the candidate set before looking up LaunchServices metadata.
+        let snapshot: AudioProcessActivitySnapshot
+        if let readOwners = self.readOwners {
+            guard let owners = await request.run("owners", work: readOwners),
+                  let sample = await request.run("hal", onHAL: true, work: { readActivity(owners) })
+            else { return Self.unknown }
+            snapshot = sample
+        } else {
+            guard let sample = await request.run("hal", onHAL: true, work: { readActivity([]) }),
+                  sample.queryState == .valid,
+                  let verified = await request.run("owners", work: { Self.runningOwners(for: sample) })
+            else { return Self.unknown }
+            snapshot = verified
+        }
         guard snapshot.queryState == .valid else { return snapshot }
         return await request.run("resolve") { resolveOwners(snapshot) } ?? Self.unknown
     }
@@ -866,19 +878,84 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
         }
     }
 
+    // The mute monitor can discover an app before any audio stream is open.
     nonisolated static func runningOwners() -> [MeetingProcessOwner] {
-        // AppKit documents runningApplications and these properties as thread safe.
-        // The returned value contains no NSRunningApplication instances.
-        NSWorkspace.shared.runningApplications.compactMap { app -> MeetingProcessOwner? in
-            // Regular GUI apps are eligible for a targeted check only when they own
-            // an input stream. Never consider this installation's own recorder.
-            guard let bundle = app.bundleIdentifier,
-                  app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-                  app.activationPolicy == .regular || MeetingAppRegistry.tier(forBundleIdentifier: bundle) != nil,
-                  !app.isTerminated, app.processIdentifier > 0,
-                  let path = app.bundleURL?.path else { return nil }
-            return MeetingProcessOwner(processID: app.processIdentifier, bundleIdentifier: bundle, bundlePath: path)
+        NSWorkspace.shared.runningApplications.compactMap(Self.owner)
+    }
+
+    private nonisolated static func owner(_ app: NSRunningApplication) -> MeetingProcessOwner? {
+        let pid = app.processIdentifier
+        guard pid > 0, pid != ProcessInfo.processInfo.processIdentifier,
+              let bundle = app.bundleIdentifier,
+              app.activationPolicy == .regular || MeetingAppRegistry.tier(forBundleIdentifier: bundle) != nil,
+              let path = app.bundleURL?.path, !app.isTerminated, app.processIdentifier == pid else { return nil }
+        return MeetingProcessOwner(processID: pid, bundleIdentifier: bundle, bundlePath: path)
+    }
+
+    private nonisolated static func runningOwners(for sample: AudioProcessActivitySnapshot) -> AudioProcessActivitySnapshot {
+        // An installed web app uses the parent browser's stream. Keep all such
+        // browser instances even at silence so a release can be distinguished
+        // from a missing or ambiguous parent.
+        let parents = Set(MeetingAppRegistry.pwaBundlePrefixes.compactMap(MeetingAppRegistry.parentBrowser(ofWebApp:)))
+        let browsers = parents.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) }
+        var apps = [Int32: NSRunningApplication]()
+        if sample.processes.contains(where: { $0.executablePath?.contains(".app/Contents/") == true }) {
+            for app in NSWorkspace.shared.runningApplications { apps[app.processIdentifier] = app }
         }
+        for browser in browsers { apps[browser.processIdentifier] = browser }
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        apps[ownPID] = nil
+        return self.selectOwners(
+            sample,
+            candidates: apps.keys,
+            parents: Set(browsers.map(\.processIdentifier)),
+            executable: self.executablePath(for:),
+            metadata: { pid in apps[pid].flatMap(self.owner) }
+        )
+    }
+
+    /// The kernel path is only a prefilter. The resolver still verifies canonical
+    /// containment, helper ownership and duplicates. No identity survives this read.
+    nonisolated static func selectOwners(
+        _ sample: AudioProcessActivitySnapshot,
+        candidates: some Sequence<Int32>,
+        parents: Set<Int32>,
+        executable: (Int32) -> String?,
+        metadata: (Int32) -> MeetingProcessOwner?
+    ) -> AudioProcessActivitySnapshot {
+        let roots = Set(sample.processes.compactMap { process -> String? in
+            guard let path = process.executablePath, let end = path.range(of: ".app/Contents/")?.upperBound else { return nil }
+            return String(path[..<end])
+        })
+        var result = sample
+        for pid in candidates where pid > 0 {
+            guard let path = executable(pid) else { continue }
+            guard parents.contains(pid) || roots.contains(where: { path.hasPrefix($0) }) else { continue }
+            guard let owner = metadata(pid) else { continue }
+            guard owner.processID == pid, executable(pid) == path else {
+                return .init(processes: [], owners: [], queryState: .unknown)
+            }
+            result.owners.append(owner)
+        }
+        // A slow lookup may outlive a helper or its PID. Never attribute the
+        // previous sample's input to a replacement process.
+        for process in sample.processes {
+            guard let path = process.executablePath, executable(process.processID) == path else {
+                return .init(processes: [], owners: [], queryState: .unknown)
+            }
+        }
+        return result
+    }
+
+    /// AudioHardware.h defines zero as no I/O in either direction. A running
+    /// process can still have neither stream active. Read both directional
+    /// properties if aggregate state is true or unsupported.
+    @available(macOS 14.4, *)
+    nonisolated static func audioDirections(_ read: (AudioObjectPropertySelector) -> Bool?) -> (input: Bool, output: Bool)? {
+        if read(kAudioProcessPropertyIsRunning) == false { return (false, false) }
+        guard let input = read(kAudioProcessPropertyIsRunningInput),
+              let output = read(kAudioProcessPropertyIsRunningOutput) else { return nil }
+        return (input, output)
     }
 
     private nonisolated static func readAudioActivity(owners: [MeetingProcessOwner]) -> AudioProcessActivitySnapshot {
@@ -890,10 +967,9 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
         }
         var queryFailed = false
         let processes = processIDs.compactMap { processObjectID -> AudioProcessDescriptor? in
-            guard let input = Self.isRunning(processObjectID, selector: kAudioProcessPropertyIsRunningInput),
-                  let output = Self.isRunning(processObjectID, selector: kAudioProcessPropertyIsRunningOutput)
+            guard let directions = Self.audioDirections({ Self.isRunning(processObjectID, selector: $0) })
             else { queryFailed = true; return nil }
-            guard input || output else { return nil }
+            guard directions.input || directions.output else { return nil }
             guard let pid = Self.processID(for: processObjectID), pid > 0,
                   let path = Self.executablePath(for: pid),
                   Self.processID(for: processObjectID) == pid
@@ -902,8 +978,8 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
                 processID: pid,
                 bundleIdentifier: Self.bundleIdentifier(for: processObjectID),
                 executablePath: path,
-                isInputRunning: input,
-                isOutputRunning: output
+                isInputRunning: directions.input,
+                isOutputRunning: directions.output
             )
         }
         // Missing executable identity is not equivalent to silence. Keep the whole sample
