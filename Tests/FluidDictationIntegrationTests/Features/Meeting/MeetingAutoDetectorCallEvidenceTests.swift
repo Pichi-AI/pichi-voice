@@ -708,6 +708,30 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         XCTAssertNil(h.workspace.pendingPID)
     }
 
+    func testTelemostTransitionWithoutReadablePreviewRechecksAfterFocus() async {
+        let h = DetectorHarness()
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot(chrome)
+        events.changed?()
+        await h.detector.pollTick()
+        try? await Task.sleep(for: .milliseconds(650))
+        h.advance(10)
+        h.workspace.focusChanged?()
+        await h.detector.pollTick()
+        XCTAssertTrue(h.prompts.isEmpty)
+        let retry = expectation(description: "Delayed controls after an empty browser surface")
+        h.detector.onDetectionWakeup = { retry.fulfill() }
+        await fulfillment(of: [retry], timeout: 1)
+        h.browserReader.result = .init(
+            host: "telemost.yandex.ru", path: "/j/12345678901234", callState: .inCall,
+            communicationCallState: .inCall, communicationModuleID: "yandex-telemost"
+        )
+        await h.detector.pollTick()
+        XCTAssertEqual(h.prompts.map(\.communicationModuleID), ["yandex-telemost"])
+        XCTAssertNil(h.workspace.pendingPID)
+    }
+
     func testSlowOwnerAndMissingControlsDoNotRetireAndReofferTheSameCall() async throws {
         let h = DetectorHarness()
         let events = prepare(h)

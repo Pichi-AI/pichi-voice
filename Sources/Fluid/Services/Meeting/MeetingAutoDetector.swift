@@ -385,7 +385,7 @@ final class MeetingAutoDetector {
             // UI activity in an unrelated preview does not invalidate a
             // confirmed call's audio or interfere with its pending Start.
             self.wakeForInput()
-            if record.previewSource != nil { self.scheduleJoinChecks(pid) }
+            if record.tier == .browserTier2 { self.scheduleJoinChecks(pid) }
         }
     }
 
@@ -394,11 +394,14 @@ final class MeetingAutoDetector {
     private func scheduleJoinChecks(_ pid: Int32) {
         guard self.retryJoin == nil, self.pendingJoinPID == pid else { return }
         self.retryJoin = Task { [weak self] in
-            for delay in [180, 230, 340, 590] {
+            for (attempt, delay) in [180, 230, 340, 590].enumerated() {
                 do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
                 guard let self, !Task.isCancelled, self.pendingJoinPID == pid else { return }
-                guard let record = self.records[pid], record.previewSource != nil, !record.hasLiveWindow,
+                guard let record = self.records[pid], !record.hasLiveWindow,
                       record.processAudioWasActive, self.shouldObserve(record) else { break }
+                // A browser can expose no preview controls at all during a
+                // route change. Give only the focused owner two short retries.
+                if record.previewSource == nil, attempt >= 2 || self.workspaceEvents.frontmostProcessID != pid { break }
                 self.wakeForInput()
             }
             self?.retryJoin = nil
