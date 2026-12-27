@@ -122,6 +122,28 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
         XCTAssertNotEqual(one, voiceOnly)
     }
 
+    func testSummariesKeepModelOrderAndExcludeStaleLabelsAndOtherEntries() {
+        func profile(_ id: UUID, _ label: String, _ model: String, _ heard: String) -> PronunciationDictionaryProfile {
+            let capture = PronunciationEnrollmentCapture(values: [1], sourceFrameCount: 1, modelKey: model,
+                originalAudioID: UUID(), observedText: heard)
+            return .init(dictionaryEntryID: id, label: label, modelKey: model, hiddenSize: 1, enrollments: [capture])
+        }
+        let word = Self.learned, other = Self.plain
+        let profiles = [
+            profile(word.id, word.replacement.lowercased(), "first", "voice"),
+            profile(word.id, "Earlier name", "second", "stale"),
+            profile(UUID(), word.replacement, "first", "unrelated"),
+            profile(word.id, word.replacement, "third", "vois")
+        ]
+        let summaries = DictionarySavedAudioSummary.byEntry([word, other], profiles: profiles)
+        XCTAssertEqual(summaries.count, 1)
+        XCTAssertEqual(summaries[word.id]?.count, 2)
+        XCTAssertEqual(summaries[word.id]?.heardVariants, ["voice", "vois"])
+        XCTAssertNil(summaries[other.id])
+        XCTAssertTrue(DictionarySavedAudioSummary.byEntry([word], profiles: []).isEmpty)
+        XCTAssertTrue(DictionarySavedAudioSummary.byEntry([other], profiles: [profile(other.id, "Old", "test", "stale")]).isEmpty)
+    }
+
     func testAudioSummaryExcludesFeatureOnlyReferences() {
         let legacy = PronunciationEnrollmentCapture(values: [1], sourceFrameCount: 1, modelKey: "fixture")
         var inspection = legacy

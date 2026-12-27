@@ -229,6 +229,23 @@ final class PichiDictionaryPageTests: XCTestCase {
         XCTAssertEqual(recorder.edited, [word.id])
     }
 
+    func testDeleteConfirmationCannotRemoveARevisedWordOrOverwriteANewerList() {
+        let confirmed = Self.learned, added = Self.plain
+        let remove = CustomDictionaryView.removingConfirmed
+        XCTAssertEqual(remove(confirmed, [added, confirmed]), [added])
+        XCTAssertNil(remove(confirmed, [added]))
+        XCTAssertNil(remove(confirmed, [confirmed, confirmed]))
+        var edited = confirmed
+        edited.replacement = "New name"
+        XCTAssertNil(remove(confirmed, [added, edited]))
+        edited = confirmed
+        edited.triggers.append("another spelling")
+        XCTAssertNil(remove(confirmed, [edited]))
+        edited = confirmed
+        edited.caseSensitive.toggle()
+        XCTAssertNil(remove(confirmed, [edited]))
+    }
+
     func testPichiCommandsJoinTheRowContextMenuAndRunForThatWord() async throws {
         let recorder = Recorder()
         let (window, host) = self.host(self.list([Self.learned], self.actions(recorder, pichi: self.pichi(recorder, canRecord: true))))
