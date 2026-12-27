@@ -220,6 +220,33 @@ final class GigaAMParakeetTransferTests: XCTestCase {
         }
     }
 
+    func testAnUncalibratedDonorCannotDisableAnExistingWord() throws {
+        let features = try Self.features()
+        let native = GigaAMEncoderDictionary.Term(
+            entryID: UUID(),
+            label: "Orbit Desk",
+            modelKey: self.gguf,
+            references: [features, features, features],
+            observedVariants: []
+        )
+        var donor = GigaAMEncoderDictionary.Term(
+            entryID: UUID(),
+            label: "Orbit",
+            modelKey: self.gguf,
+            references: [features, features, features],
+            observedVariants: [],
+            supplemented: true
+        )
+        let alone = try GigaAMEncoderDictionary.prepare(terms: [native], modelKey: self.gguf)
+        let combined = try GigaAMEncoderDictionary.prepare(terms: [donor, native], modelKey: self.gguf)
+        XCTAssertEqual(combined.words.map(\.term.entryID), [native.entryID])
+        XCTAssertEqual(combined.words.first?.cohorts.first?.calibration.acceptanceDistance,
+                       alone.words.first?.cohorts.first?.calibration.acceptanceDistance)
+        XCTAssertTrue(combined.diagnostics.contains { $0.entryID == donor.entryID && $0.reason == .uncalibrated })
+        donor.supplemented = false
+        XCTAssertTrue(try GigaAMEncoderDictionary.prepare(terms: [native, donor], modelKey: self.gguf).words.isEmpty)
+    }
+
     func testCompleteNativeAndRegisteredFallbackPrecedeTransfer() async throws {
         try await self.withStore { store, _ in
             try await self.saveManual(store)

@@ -18,6 +18,9 @@ nonisolated enum GigaAMEncoderDictionary {
         var negatives: [GigaAMEncoderFeatures] = []
         /// Exact misspellings from successfully prepared independent corrections.
         var confirmedSpellings: Set<String> = []
+        /// Optional cross-model references must prove themselves against the
+        /// full vocabulary before they can compete with a calibrated term.
+        var supplemented = false
         var extractorVersion = GigaAMEncoderFeatures.extractorVersion
     }
 
@@ -251,7 +254,12 @@ nonisolated enum GigaAMEncoderDictionary {
             try Task.checkCancellation()
             // All enrolled contrasts are used where possible. Above the native
             // calibration budget, include every other term before extra versions.
-            let others = valid.filter { $0.entryID != term.entryID }
+            // A partial donor can be acoustically indistinguishable from the
+            // prefix of a complete name. It may fail its own calibration, yet
+            // still invalidate every native cohort if used as training data.
+            // Preserve the existing native calibration, including all vetoes.
+            // New terms still see every contrast and share final arbitration.
+            let others = valid.filter { $0.entryID != term.entryID && (term.supplemented || !$0.supplemented) }
             var contrasts = others.compactMap { $0.references.first }
             contrasts += term.negatives
             contrasts += others.flatMap { Array($0.references.dropFirst()) }
