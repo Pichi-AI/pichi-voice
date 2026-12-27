@@ -52,6 +52,38 @@ final class MeetingConferenceDetectionProfileTests: XCTestCase {
         XCTAssertEqual(self.evidence(url: url, controls: [leave, mic])?.microphoneState, .unmuted)
     }
 
+    func testHostPreviewAndEquipmentCannotBecomeMTSCallsWhenJoinIsMissing() {
+        let ownerEnd = CommunicationControlSnapshot(role: "AXButton", labels: ["Завершить встречу"])
+        let mic = CommunicationControlSnapshot(role: "AXButton", labels: ["Включить микрофон"])
+        let leave = CommunicationControlSnapshot(role: "AXButton", labels: ["Покинуть встречу"])
+        let room = "https://my.mts-link.ru/test-room"
+        XCTAssertNotEqual(self.evidence(url: room, controls: [ownerEnd, mic])?.callState, .inCall)
+        for label in ["Check sound", "Check speakers", "Проверить звук", "Подключиться"] {
+            let test = CommunicationControlSnapshot(role: "AXButton", labels: [label])
+            let result = self.evidence(url: room, controls: [test, mic, leave])
+            XCTAssertNotEqual(result?.callState, .inCall)
+            XCTAssertEqual(result?.microphoneState, .indeterminate)
+        }
+        XCTAssertEqual(self.evidence(url: room, controls: [ownerEnd, leave, mic])?.callState, .inCall)
+    }
+
+    func testRussianWebClientsNeedDistinctUniqueExitAndLocalMic() {
+        let mic = CommunicationControlSnapshot(role: "AXButton", labels: ["Включить микрофон"])
+        let reverse = CommunicationControlSnapshot(role: "AXButton", labels: ["Выключить микрофон"])
+        for (url, label) in [("https://team.ktalk.ru/fixture", "Покинуть комнату"),
+                             ("https://events.webinar.ru/fixture", "Выйти из встречи")] {
+            let leave = CommunicationControlSnapshot(role: "AXButton", labels: [label])
+            let merged = CommunicationControlSnapshot(role: "AXButton", labels: [label, "Включить микрофон"])
+            for controls in [[leave], [merged], [mic, mic, leave], [leave, mic, reverse], [leave, leave, mic]] {
+                let result = self.evidence(url: url, controls: controls)
+                XCTAssertNotEqual(result?.callState, .inCall, url)
+                XCTAssertEqual(result?.microphoneState, .indeterminate, url)
+            }
+            XCTAssertEqual(self.evidence(url: url, controls: [leave, mic])?.microphoneState, .muted)
+            XCTAssertEqual(self.evidence(url: url, controls: [leave, reverse])?.microphoneState, .unmuted)
+        }
+    }
+
     private func evidence(url: String, controls: [CommunicationControlSnapshot]) -> CommunicationModuleEvidence? {
         MeetingCommunicationModuleHost.snapshot.registry.resolve(snapshot: .init(
             bundleIdentifier: self.chrome, processID: 42, windowID: 7, documentURL: url, controls: controls
