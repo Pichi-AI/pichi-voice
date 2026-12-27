@@ -207,42 +207,74 @@ public enum GigaAMAcousticMatcher {
             query: query.values, queryRange: q, dimension: GigaAMAcousticFeatures.dimension)
     }
 
-    // Shared arithmetic and cancellation bounds; recipe-specific calibration and
-    // feature validation stay separate. Workspace remains two dynamic-program rows.
+    private struct Alignment {
+        var cost: Float = .infinity
+        var steps: Int = 0
+    }
+
+    // Store just one row. On entry to column j it still holds the cost above.
+    // The left neighbor is current and the old upper-left value is in diagonal.
     private static func sequenceDistance(
         reference: [Float], referenceRange r: Range<Int>, query: [Float], queryRange q: Range<Int>, dimension: Int
     ) throws -> Float? {
         let n = r.count, m = q.count
         guard n >= Self.minimumFrames, m >= Self.minimumFrames,
               Double(max(n, m)) / Double(min(n, m)) <= 1.8 else { return nil }
-        let width = m + 1
-        var previous = [Float](repeating: .infinity, count: width)
-        var previousSteps = [Int](repeating: 0, count: width)
-        previous[0] = 0
+        var row = [Alignment](repeating: Alignment(), count: m + 1)
+        row[0].cost = 0
+        var first = 1, last = 0
         for i in 1...n {
             if i % 8 == 0 { try Task.checkCancellation() }
-            var current = [Float](repeating: .infinity, count: width)
-            var steps = [Int](repeating: 0, count: width)
-            for j in 1...m {
-                guard abs(Double(i - 1) / Double(max(1, n - 1)) - Double(j - 1) / Double(max(1, m - 1))) <= 0.30 else { continue }
-                var dot: Float = 0
-                for k in 0..<dimension {
-                    dot += reference[(r.lowerBound + i - 1) * dimension + k]
-                        * query[(q.lowerBound + j - 1) * dimension + k]
+            // Both edges move right. Keep the original Double subtraction at the boundary.
+            let progress = Double(i - 1) / Double(n - 1)
+            while progress - Double(first - 1) / Double(m - 1) > 0.30 { first += 1 }
+            while last < m, progress - Double(last) / Double(m - 1) >= -0.30 { last += 1 }
+            // The next column past 'last' has never been visited. Clear the left
+            // boundary after reading it so stale paths cannot re-enter the band.
+            var diagonal = row[first - 1]
+            row[first - 1] = Alignment()
+            let start = (r.lowerBound + i - 1) * dimension
+            var j = first
+            while j <= last {
+                let columns = last - j >= 3 ? 4 : 1
+                let base = (q.lowerBound + j - 1) * dimension
+                let dots = self.dotProducts(reference, start, query, base, dimension, columns)
+                for lane in 0..<columns {
+                    let cost = 1 - min(1, max(-1, dots[lane]))
+                    let above = row[j], left = row[j - 1]
+                    var best = diagonal
+                    if above.cost + 0.025 < best.cost { best = Alignment(cost: above.cost + 0.025, steps: above.steps) }
+                    if left.cost + 0.025 < best.cost { best = Alignment(cost: left.cost + 0.025, steps: left.steps) }
+                    row[j] = Alignment(cost: best.cost + cost, steps: best.steps + 1)
+                    diagonal = above
+                    j += 1
                 }
-                let cost = 1 - min(1, max(-1, dot))
-                var best = previous[j - 1], count = previousSteps[j - 1]
-                if previous[j] + 0.025 < best { best = previous[j] + 0.025; count = previousSteps[j] }
-                if current[j - 1] + 0.025 < best { best = current[j - 1] + 0.025; count = steps[j - 1] }
-                current[j] = best + cost
-                steps[j] = count + 1
             }
-            previous = current
-            previousSteps = steps
         }
         try Task.checkCancellation()
-        guard previous[m].isFinite, previousSteps[m] > 0 else { return nil }
-        return previous[m] / Float(previousSteps[m])
+        guard row[m].cost.isFinite, row[m].steps > 0 else { return nil }
+        return row[m].cost / Float(row[m].steps)
+    }
+
+    // Interleave four independent columns, never the dimensions within a dot.
+    // This keeps each Float reduction in its original order, including the tail.
+    private static func dotProducts(
+        _ reference: [Float], _ start: Int, _ query: [Float], _ base: Int, _ dimension: Int, _ columns: Int
+    ) -> SIMD4<Float> {
+        var x: Float = 0, y: Float = 0, z: Float = 0, w: Float = 0
+        if columns == 4 {
+            let b = base + dimension, c = b + dimension, d = c + dimension
+            for k in 0..<dimension {
+                let value = reference[start + k]
+                x += value * query[base + k]
+                y += value * query[b + k]
+                z += value * query[c + k]
+                w += value * query[d + k]
+            }
+        } else {
+            for k in 0..<dimension { x += reference[start + k] * query[base + k] }
+        }
+        return SIMD4(x, y, z, w)
     }
 
     private static func activeBounds(_ features: GigaAMAcousticFeatures) -> Range<Int>? {
