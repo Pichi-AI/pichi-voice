@@ -220,6 +220,7 @@ nonisolated struct FluidAudioProviderEnhancementOptions {
 #if arch(arm64)
 import CoreML
 import FluidAudio
+import PichiGigaAM
 
 /// TranscriptionProvider implementation using FluidAudio (optimized for Apple Silicon)
 /// This wraps the existing FluidAudio-based ASR for use on Apple Silicon Macs.
@@ -375,6 +376,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     private var temporalWarmTask: Task<Void, Never>?
     private var temporalWarmRequest: (source: WarmupSource, generation: String)?
     private var pronunciationProfilesToWarm: [PronunciationDictionaryProfile] = []
+    private var pronunciationTransfers: [ParakeetPronunciationTransfer] = []
 
     /// Optional model override - if set, uses this model instead of the global setting.
     /// Used for downloading specific models without changing the active selection.
@@ -439,12 +441,23 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         } else {
             modelKey = ""
         }
+        #if canImport(PichiGigaAM)
+        let pronunciation = sharedFeatures && !entryIDs.isEmpty
+            ? try self.admitPronunciations(leaseID: leaseID, modelKey: modelKey, enhancements: enhancements, automaticLearning: automaticLearning) : nil
+        #else
         let pronunciation = sharedFeatures && !entryIDs.isEmpty
             ? try self.pronunciationStore.admitCaptureRead(leaseID: leaseID, modelKey: modelKey, entryIDs: entryIDs, includingSharedFamilies: true) : nil
+        #endif
         let negatives: DictionaryNegativeExampleStore.CaptureRead?
         do {
+            #if canImport(PichiGigaAM)
+            let transfers = Set(pronunciation?.transferProfiles.map(\.dictionaryEntryID) ?? [])
+            negatives = sharedFeatures && DictionaryMatcherExperiment.compareNegatives
+                ? try DictionaryNegativeExampleStore.shared.admitCaptureRead(leaseID: leaseID, modelKey: modelKey, entryIDs: entryIDs, transferEntryIDs: transfers) : nil
+            #else
             negatives = sharedFeatures && DictionaryMatcherExperiment.compareNegatives
                 ? try DictionaryNegativeExampleStore.shared.admitCaptureRead(leaseID: leaseID, modelKey: modelKey, entryIDs: entryIDs) : nil
+            #endif
         } catch {
             pronunciation?.close(leaseID: leaseID)
             throw error
@@ -453,14 +466,21 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         let vocabulary: Result<ParakeetVocabularyStore.ResolvedConfig, Error>? = self.configureWordBoosting && !self.isReady
             ? Result { try vocabularyStore.loadResolvedConfig(maximumBytes: 2 * 1024 * 1024) } : nil
         self.dictationCaptureOptions = DictationCaptureOptions(
-            leaseID: leaseID, model: model, descriptor: descriptor, enhancements: enhancements,
-            automaticLearning: automaticLearning, sharedFeatures: sharedFeatures,
+            leaseID: leaseID,
+            model: model,
+            descriptor: descriptor,
+            enhancements: enhancements,
+            automaticLearning: automaticLearning,
+            sharedFeatures: sharedFeatures,
             pronunciationGeneration: DictionaryMatcherExperiment.generation,
             pronunciationModelKey: modelKey,
             collectNegatives: DictionaryMatcherExperiment.collectNegatives,
             compareNegatives: DictionaryMatcherExperiment.compareNegatives,
             captureInspection: DictionaryPronunciationExperiment.captureEnabled,
-            vocabularyStore: vocabularyStore, vocabulary: vocabulary, pronunciation: pronunciation, negatives: negatives
+            vocabularyStore: vocabularyStore,
+            vocabulary: vocabulary,
+            pronunciation: pronunciation,
+            negatives: negatives
         )
         // A file can reuse a warm provider after the dictionary changed, without microphone startup.
         // Reset per-recording decisions once per new lease, keeping the trained reference caches.
@@ -636,18 +656,22 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             includeManual: false,
             includeOriginal: self.automaticLearningEnabled
         )
-        self.didLoadAutomaticPronunciationProfiles = true
         let activeProfiles = Self.matchingProfiles(stored, entries: self.effectiveCustomDictionaryEntries, includeManual: self.explicitPronunciationMatchingEnabled)
         // The switch allows matching; only eligible saved words should change dictation routing.
-        self.hasEligibleExplicitPronunciationProfiles = self.explicitPronunciationMatchingEnabled && !activeProfiles.isEmpty
-        self.updatePronunciationReferences(activeProfiles)
-        if warmReferences { self.scheduleTemporalWarmup(activeProfiles) }
+        let transfers = await self.transfers(supplementing: activeProfiles)
+        try self.requireCurrentRecording(generation)
+        self.didLoadAutomaticPronunciationProfiles = true
+        self.hasEligibleExplicitPronunciationProfiles = self.explicitPronunciationMatchingEnabled && (!activeProfiles.isEmpty || !transfers.isEmpty)
+        self.updatePronunciationReferences(activeProfiles, transfers: transfers)
+        // A resident provider can see a new transfer on a short dictation with no preview.
+        if warmReferences || !transfers.isEmpty { self.scheduleTemporalWarmup(activeProfiles) }
     }
 
     /// Free space for retrained words before checking either cache's limit.
-    private func updatePronunciationReferences(_ activeProfiles: [PronunciationDictionaryProfile]) {
+    private func updatePronunciationReferences(_ activeProfiles: [PronunciationDictionaryProfile], transfers: [ParakeetPronunciationTransfer] = []) {
+        self.pronunciationTransfers = transfers
         let activeKeys = Set(activeProfiles.map(DictionaryNegativeEvidenceResolver.profileKey))
-        self.temporalReferenceCache.retain(keys: activeKeys)
+        self.temporalReferenceCache.retain(keys: activeKeys.union(transfers.map(\.cacheKey)))
         let inspectionIDs = Set(activeProfiles.flatMap(\.enrollments).compactMap(\.inspectionID))
         self.edgeReferenceCache = self.edgeReferenceCache.filter { inspectionIDs.contains($0.key) }
         self.pronunciationProfilesToWarm = activeProfiles
@@ -934,7 +958,8 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
 
         if self.sharedFeaturesEnabled, self.meetingOptions == nil {
             let profiles = await self.savedPronunciationProfiles()
-            self.updatePronunciationReferences(profiles)
+            let transfers = await self.transfers(supplementing: profiles)
+            self.updatePronunciationReferences(profiles, transfers: transfers)
             self.scheduleTemporalWarmup(profiles)
         }
         self.streamingAsrManager = streamingManager
@@ -1290,12 +1315,13 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         var matches = await session.pronunciationMatches
         let originalText = await session.unboostedText.map { UnknownLetters.read($0) }
         try self.requireCurrentRecording(generation)
-        let eligibleIDs = Set(Self.matchingProfiles(
+        var eligibleIDs = Set(Self.matchingProfiles(
             profiles,
             entries: self.effectiveCustomDictionaryEntries,
             includeManual: self.explicitPronunciationMatchingEnabled,
             includeOriginal: self.automaticLearningEnabled
         ).map(\.dictionaryEntryID))
+        eligibleIDs.formUnion(self.pronunciationTransfers.map(\.source.dictionaryEntryID))
         var acousticEvidence: [DictionaryAcousticEvidence] = []
         var acceptedEvidence: [DictionaryAcousticEvidence] = []
         var temporalMatches: Set<TemporalMatchKey> = []
@@ -1420,7 +1446,8 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         let generation = self.recordingGeneration
         let profiles = Self.preparedEdgeProfiles(await self.pronunciationProfiles(), cache: self.edgeReferenceCache, enabled: self.sharedFeaturesEnabled)
         try self.requireCurrentRecording(generation)
-        let references = DictionaryPronunciationReferences.make(profiles: profiles, compatibleModelKey: self.pronunciationModelKey, pronunciationEnabled: self.sharedFeaturesEnabled)
+        let references = try await self.matchingReferences(profiles, hiddenSize: self.temporalModels?.version.encoderHiddenSize)
+        try self.requireCurrentRecording(generation)
         let useSharedFeatures = self.sharedFeaturesEnabled
         let pronunciationGeneration = self.pronunciationGeneration
         let admittedSharedFeatures = self.dictationCaptureOptions?.sharedFeatures
@@ -1455,7 +1482,8 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         guard self.sharedFeaturesEnabled else { return [] }
         let result = Self.readable(chunk.result)
         // Repeat only the cheap vector search with the same candidate windows as short dictation.
-        let matches = PronunciationEmbeddingMatcher.allMatches(prototypes: references.map(\.embedding), in: chunk.features, threshold: 0.25, windowFrameCounts: references.map { reference in
+        let vectors = references.prefix { !ParakeetPronunciationTransfer.supports($0.profile.modelKey) }
+        let matches = PronunciationEmbeddingMatcher.allMatches(prototypes: vectors.map(\.embedding), in: chunk.features, threshold: 0.25, windowFrameCounts: vectors.map { reference in
             reference.profile.edgeCalibration(enabled: self.sharedFeaturesEnabled) != nil ? Array(5...32) : PronunciationEmbeddingMatcher.nearbyWindowCounts(around: reference.embedding.sourceFrameCount)
         }).enumerated().flatMap { index, hits in hits.map { PronunciationWindowMatch(prototypeIndex: index, score: $0.score, frameRange: $0.frameRange) } }
         var evidence: [DictionaryAcousticEvidence] = []
@@ -1655,24 +1683,25 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         let generation = self.recordingGeneration
         let profiles = self.effectivePronunciationMatchingEnabled ? Self.preparedEdgeProfiles(await self.pronunciationProfiles(), cache: self.edgeReferenceCache, enabled: self.sharedFeaturesEnabled) : []
         try self.requireCurrentRecording(generation)
-        if !profiles.isEmpty, samples.count > Self.incrementalChunkingThresholdSamples {
+        let hasProfiles = !profiles.isEmpty || (self.effectivePronunciationMatchingEnabled && !self.pronunciationTransfers.isEmpty)
+        if hasProfiles, samples.count > Self.incrementalChunkingThresholdSamples {
             self.resetIncrementalSession()
             try await self.startIncrementalSession(manager: manager)
             return try (await self.transcribeIncrementalFinal(samples), nil, true)
         }
         // Rewritten text leaves timings on the old tokens; realigning would revert corrections.
-        let textMayBeCorrected = self.isWordBoostingActive || !profiles.isEmpty
-        await manager.setPronunciationCustomizationEnabled(!profiles.isEmpty)
+        let textMayBeCorrected = self.isWordBoostingActive || hasProfiles
+        await manager.setPronunciationCustomizationEnabled(hasProfiles)
         do {
             let result: ASRResult
-            if leadIn, Self.usesFinalLeadIn(sampleCount: samples.count, hasPronunciationProfiles: !profiles.isEmpty) {
+            if leadIn, Self.usesFinalLeadIn(sampleCount: samples.count, hasPronunciationProfiles: hasProfiles) {
                 result = try await Self.readable(Self.removingLeadIn(from: manager.transcribe(Self.withLeadIn(samples), source: AudioSource.microphone)))
             } else {
                 result = try await Self.readable(manager.transcribe(self.meetingInferenceSamples(samples), source: AudioSource.microphone))
             }
             let features = await manager.consumePronunciationEncoderFeatures()
             await manager.setPronunciationCustomizationEnabled(false)
-            guard self.sharedFeaturesEnabled, let features, !profiles.isEmpty else {
+            guard self.sharedFeaturesEnabled, let features, hasProfiles else {
                 return (
                     ASRTranscriptionResult(
                         text: result.text,
@@ -1685,12 +1714,16 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                     textMayBeCorrected
                 )
             }
-            let references = DictionaryPronunciationReferences.make(profiles: profiles, hiddenSize: features.hiddenSize, compatibleModelKey: self.pronunciationModelKey, pronunciationEnabled: self.sharedFeaturesEnabled)
+            let references = try await self.matchingReferences(profiles, hiddenSize: features.hiddenSize)
+            try self.requireCurrentRecording(generation)
+            // Transfer prototypes are appended only for FluidAudio's incremental capture contract.
+            // Their matches come exclusively from the existing batched temporal search below.
+            let vectors = references.prefix { !ParakeetPronunciationTransfer.supports($0.profile.modelKey) }
             let matches = PronunciationEmbeddingMatcher.allMatches(
-                prototypes: references.map(\.embedding),
+                prototypes: vectors.map(\.embedding),
                 in: features,
-                threshold: references.contains { $0.profile.edgeCalibration(enabled: self.sharedFeaturesEnabled) != nil } ? 0.25 : DictionaryPronunciationDecision.minimumSearchScore(profiles: profiles),
-                windowFrameCounts: references.map { reference in
+                threshold: vectors.contains { $0.profile.edgeCalibration(enabled: self.sharedFeaturesEnabled) != nil } ? 0.25 : DictionaryPronunciationDecision.minimumSearchScore(profiles: profiles),
+                windowFrameCounts: vectors.map { reference in
                     reference.profile.edgeCalibration(enabled: self.sharedFeaturesEnabled) != nil ? Array(5...32) : PronunciationEmbeddingMatcher.nearbyWindowCounts(around: reference.embedding.sourceFrameCount)
                 }
             ).enumerated().flatMap { index, hits in
@@ -1810,20 +1843,18 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         // Words recorded in the Add Word screen: slide each recording along the whole dictation.
         // This does not depend on the averaged-window shortlist, which misses words said differently in a sentence.
         let query = DictionaryStampMatcher.prepare(DictionaryMatchFrames(hiddenSize: features.hiddenSize, values: features.values))
-        // Right after a word is saved, its recordings are still being prepared. A dictation that
-        // finishes first would be checked against nothing, so wait briefly for that one preparation.
-        let deadline = ContinuousClock.now + .seconds(2)
-        while self.temporalWarmTask != nil, ContinuousClock.now < deadline,
-              profiles.contains(where: { $0.hasTemporalRecordings && self.temporalReferenceCache[DictionaryNegativeEvidenceResolver.profileKey($0)] == nil })
-        {
-            try await Task.sleep(for: .milliseconds(40))
+        if self.pronunciationTransfers.isEmpty {
+            try await self.waitForTemporalReferences(profiles, transfers: [])
         }
         var stampedProfiles = Set<String>()
         var stamped: [(index: Int, profile: PronunciationDictionaryProfile, referenceKey: String, references: [DictionaryMatchFrames])] = []
-        for (index, profile) in profiles.enumerated() where profile.hasTemporalRecordings {
-            let referenceKey = DictionaryNegativeEvidenceResolver.profileKey(profile)
+        let transfers = Dictionary(uniqueKeysWithValues: self.pronunciationTransfers.map { ($0.source.id, $0) })
+        for (index, profile) in profiles.enumerated() {
+            let transfer = transfers[profile.id]
+            guard transfer != nil || profile.hasTemporalRecordings else { continue }
+            let referenceKey = transfer?.sourceKey ?? DictionaryNegativeEvidenceResolver.profileKey(profile)
             guard stampedProfiles.insert(referenceKey).inserted,
-                  let references = self.temporalReferenceCache[referenceKey] else { continue }
+                  let references = self.temporalReferenceCache[transfer?.cacheKey ?? referenceKey] else { continue }
             stamped.append((index, profile, referenceKey, references))
         }
         // One comparison for every recorded word at once; per word it costs a fraction of a millisecond.
@@ -1873,8 +1904,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                 )
             }
         }
-        output += try self.correctionMatches(matches, profiles: profiles, words: words, wordIndex: wordIndex,
-            entries: self.effectiveCustomDictionaryEntries + BuiltInDictionary.entries)
+        output += try self.correctionMatches(matches, profiles: profiles, words: words, wordIndex: wordIndex, entries: self.effectiveCustomDictionaryEntries + BuiltInDictionary.entries)
         return self.sharedFeaturesEnabled && self.pronunciationGeneration == pronunciationGeneration ? output : []
     }
 
@@ -1892,7 +1922,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                   (used[match.prototypeIndex]?.count ?? 0) < 3 else { continue }
             let profile = profiles[match.prototypeIndex]
             let range = match.frameRange
-            guard !profile.hasTemporalRecordings,
+            guard !ParakeetPronunciationTransfer.supports(profile.modelKey), !profile.hasTemporalRecordings,
                   match.score >= DictionaryPronunciationDecision.minimumScore(for: profile),
                   !(used[match.prototypeIndex] ?? []).contains(where: { $0.overlaps(range) }) else { continue }
             // Score the complete overlapping transcript span, never just the prefix of a split word.
@@ -1939,15 +1969,17 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         self.temporalWarmTask
     }
 
-    var pronunciationWarmupProfileCount: Int { self.pronunciationProfilesToWarm.count }
+    var pronunciationWarmupProfileCount: Int { self.pronunciationProfilesToWarm.count + self.pronunciationTransfers.count }
 
     func hasCachedReferences(for profile: PronunciationDictionaryProfile) -> Bool {
         self.temporalReferenceCache[DictionaryNegativeEvidenceResolver.profileKey(profile)] != nil
+            || self.pronunciationTransfers.contains { $0.source == profile && self.temporalReferenceCache[$0.cacheKey] != nil }
             || profile.enrollments.compactMap(\.inspectionID).contains { self.edgeReferenceCache[$0] != nil }
     }
 
     var pronunciationReferencesReady: Bool {
-        !self.pronunciationProfilesToWarm.isEmpty
+        self.pronunciationWarmupProfileCount > 0
+            && self.pronunciationTransfers.allSatisfy { self.temporalReferenceCache[$0.cacheKey] != nil }
             && self.pronunciationProfilesToWarm.allSatisfy {
                 self.temporalReferenceCache[DictionaryNegativeEvidenceResolver.profileKey($0)] != nil
             }
@@ -1967,7 +1999,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
     }
 
     private func scheduleTemporalWarmup(_ profiles: [PronunciationDictionaryProfile]) {
-        guard !profiles.isEmpty else { return }
+        guard !profiles.isEmpty || !self.pronunciationTransfers.isEmpty else { return }
         self.enqueueTemporalWarmup(.active(profiles))
     }
 
@@ -1989,10 +2021,12 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                     profiles = active
                 case .saved:
                     profiles = await self.savedPronunciationProfiles()
+                    let transfers = await self.transfers(supplementing: profiles)
                     guard !Task.isCancelled, self.sharedFeaturesEnabled,
                           request.generation == self.pronunciationGeneration else { continue }
-                    self.updatePronunciationReferences(profiles)
+                    self.updatePronunciationReferences(profiles, transfers: transfers)
                 }
+                let transfers = self.pronunciationTransfers
                 for profile in profiles {
                     guard !Task.isCancelled, self.sharedFeaturesEnabled,
                           request.generation == self.pronunciationGeneration else { break }
@@ -2001,6 +2035,11 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                     if self.temporalReferenceCache[key] != nil, let manager = self.finalAsrManager ?? self.streamingAsrManager {
                         try? await self.warmEdgeProfile(profile, manager: manager, generation: request.generation)
                     }
+                }
+                for transfer in transfers {
+                    guard !Task.isCancelled, self.sharedFeaturesEnabled,
+                          request.generation == self.pronunciationGeneration else { break }
+                    try? await self.warmTransfer(transfer, models: models, generation: request.generation)
                 }
             }
         }
@@ -2140,6 +2179,9 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             let endTime = Double(match.frameRange.upperBound) * 0.08
             let profile = profiles[match.prototypeIndex]
             let temporalAccepted = temporalMatches.contains(TemporalMatchKey(prototypeIndex: match.prototypeIndex, frameRange: match.frameRange))
+            if ParakeetPronunciationTransfer.supports(profile.modelKey) {
+                guard temporalAccepted, profile.label == label else { continue }
+            }
             let indices: [Int]
             if temporalAccepted {
                 // Recognizer word times are rough, so start from every word the match touches and
@@ -2325,6 +2367,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         self.finalAsrManager = nil
         self.temporalModels = nil
         self.pronunciationProfilesToWarm = []
+        self.pronunciationTransfers = []
         self.edgeReferenceCache.removeAll()
         self.temporalReferenceCache.removeAll()
         self.isWordBoostingActive = false
@@ -2406,6 +2449,226 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
             .filter { !$0.isEmpty }
         return words.joined(separator: " ")
+    }
+}
+
+extension FluidAudioProvider {
+    private func admitPronunciations(
+        leaseID: UUID, modelKey: String, enhancements: FluidAudioProviderEnhancementOptions, automaticLearning: Bool
+    ) throws -> PronunciationDictionaryStore.CaptureRead {
+        let labels = Self.dictionaryLabels(from: enhancements.customDictionaryEntries)
+        return try self.pronunciationStore.admitCaptureRead(
+            leaseID: leaseID,
+            modelKey: modelKey,
+            entryIDs: Set(labels.keys),
+            includingSharedFamilies: true,
+            transfer: { source in
+                guard enhancements.pronunciationMatchingEnabled else { return [] }
+                return ParakeetPronunciationTransfer.captures(from: source, target: modelKey, label: labels[source.dictionaryEntryID], automaticLearning: automaticLearning)
+            }
+        )
+    }
+
+    private func transfers(supplementing native: [PronunciationDictionaryProfile]) async -> [ParakeetPronunciationTransfer] {
+        guard self.meetingOptions == nil, self.sharedFeaturesEnabled, self.explicitPronunciationMatchingEnabled,
+              !self.effectiveCustomDictionaryEntries.isEmpty else { return [] }
+        let read = self.dictationCaptureOptions?.pronunciation
+        let sources: [PronunciationDictionaryProfile]
+        if self.dictationCaptureOptions != nil {
+            sources = read?.transferProfiles ?? []
+        } else {
+            // Idle preparation and offline providers use the same visible store as native warming.
+            sources = await self.pronunciationStore.allProfiles()
+            guard self.dictationCaptureOptions == nil else { return [] }
+        }
+        let selected = ParakeetPronunciationTransfer.select(
+            sources,
+            native: native,
+            target: self.pronunciationModelKey,
+            labels: Self.dictionaryLabels(from: self.effectiveCustomDictionaryEntries),
+            automaticLearning: self.automaticLearningEnabled,
+            read: read
+        )
+        guard !selected.isEmpty, self.compareNegativeExamples else { return selected }
+        if let capture = self.dictationCaptureOptions {
+            return selected.filter { capture.negatives?.blocksTransfer(for: $0.source.dictionaryEntryID) == false }
+        }
+        // Unleased warm-up and offline reads must also respect foreign rejections.
+        let lease = UUID()
+        let ids = Set(selected.map(\.source.dictionaryEntryID))
+        guard let negatives = try? DictionaryNegativeExampleStore.shared.admitCaptureRead(
+            leaseID: lease, modelKey: self.pronunciationModelKey, entryIDs: ids, transferEntryIDs: ids
+        ) else { return [] }
+        defer { negatives.close(leaseID: lease) }
+        return selected.filter { !negatives.blocksTransfer(for: $0.source.dictionaryEntryID) }
+    }
+
+    private func warmTransfer(_ transfer: ParakeetPronunciationTransfer, models: AsrModels, generation: String) async throws {
+        guard self.temporalReferenceCache[transfer.cacheKey] == nil,
+              self.temporalReferenceCache.canFit(transfer.captures.count * 192 * models.version.encoderHiddenSize * MemoryLayout<Float>.size),
+              self.pronunciationTransfers.contains(where: { $0.cacheKey == transfer.cacheKey }) else { return }
+        let lease = self.dictationCaptureOptions?.leaseID
+        let read = self.dictationCaptureOptions?.pronunciation
+        guard lease == nil || read?.isOpen == true else { return }
+        let frames = try await transfer.frames(store: self.pronunciationStore, read: read, hiddenSize: models.version.encoderHiddenSize) {
+            try await DictionaryTemporalEncoder.encode($0, models: models)
+        }
+        try Task.checkCancellation()
+        guard self.sharedFeaturesEnabled, generation == self.pronunciationGeneration,
+              self.dictationCaptureOptions?.leaseID == lease, read?.isOpen != false,
+              self.pronunciationTransfers.contains(where: { $0.cacheKey == transfer.cacheKey }) else { return }
+        self.temporalReferenceCache.insert(frames, for: transfer.cacheKey)
+    }
+
+    private func matchingReferences(_ profiles: [PronunciationDictionaryProfile], hiddenSize: Int?) async throws -> [DictionaryPronunciationReferences.Reference] {
+        var references = DictionaryPronunciationReferences.make(
+            profiles: profiles, hiddenSize: hiddenSize, compatibleModelKey: self.pronunciationModelKey, pronunciationEnabled: self.sharedFeaturesEnabled
+        )
+        // FluidAudio captures incremental encoder frames only for a nonempty prototype list.
+        // Wait once per session, also covering a first short dictation without any preview.
+        let transfers = self.pronunciationTransfers
+        guard !transfers.isEmpty, let hiddenSize else { return references }
+        try await self.waitForTemporalReferences(profiles, transfers: transfers)
+        guard self.effectivePronunciationMatchingEnabled else { return references }
+        for transfer in transfers {
+            guard let frames = self.temporalReferenceCache[transfer.cacheKey],
+                  let embedding = transfer.prototype(frames, hiddenSize: hiddenSize) else { continue }
+            references.append(.init(profile: transfer.source, sampleNumber: 0, embedding: embedding))
+        }
+        return references
+    }
+
+    private func waitForTemporalReferences(_ profiles: [PronunciationDictionaryProfile], transfers: [ParakeetPronunciationTransfer]) async throws {
+        guard self.temporalWarmTask != nil else { return }
+        let keys = Set(profiles.filter(\.hasTemporalRecordings).map(DictionaryNegativeEvidenceResolver.profileKey)).union(transfers.map(\.cacheKey))
+        let deadline = ContinuousClock.now + .seconds(2)
+        while self.temporalWarmTask != nil, ContinuousClock.now < deadline,
+              keys.contains(where: { self.temporalReferenceCache[$0] == nil }) {
+            try await Task.sleep(for: .milliseconds(40))
+        }
+    }
+}
+
+/// Only the original source identifies feedback. The frame cache additionally identifies
+/// the exact pinned subset and is already scoped to the private profile and target model.
+nonisolated struct ParakeetPronunciationTransfer {
+    let source: PronunciationDictionaryProfile
+    let captures: [PronunciationEnrollmentCapture]
+    let sourceKey: String
+    let cacheKey: String
+
+    private static let encoderKeys = Set([GigaAMModelCatalog.coreMLModel, GigaAMModelCatalog.downloadableModel].map {
+        GigaAMEncoderDictionaryStorage.modelKey(fingerprint: $0.fingerprint)
+    })
+    private static let acousticKeys = Set(GigaAMModelCatalog.models.map { GigaAMDictionaryAcoustics.modelKey(fingerprint: $0.fingerprint) })
+
+    static func supports(_ key: String) -> Bool {
+        self.encoderKeys.contains(key) || self.acousticKeys.contains(key)
+    }
+
+    static func captures(
+        from source: PronunciationDictionaryProfile, target: String, label: String?, automaticLearning: Bool
+    ) -> [PronunciationEnrollmentCapture] {
+        guard self.supports(source.modelKey), ParakeetSpeechModelCatalog.descriptor(forInstalledPronunciationModelKey: target) != nil,
+              source.label == label, !source.label.isEmpty, source.isEligibleForMatching else { return [] }
+        let encoder = self.encoderKeys.contains(source.modelKey)
+        let version = encoder ? GigaAMEncoderFeatures.extractorVersion : GigaAMAcousticFeatures.extractorVersion
+        guard source.hiddenSize == (encoder ? GigaAMEncoderFeatures.dimension : GigaAMAcousticFeatures.dimension),
+              source.enrollments.allSatisfy({ $0.extractorVersion == version }) else { return [] }
+        let selected = PronunciationDictionaryStore.transferCaptures(source).filter {
+            $0.isManualReference || automaticLearning || source.automaticMatchingEnabled == true
+        }
+        return selected.count >= 3 ? selected : []
+    }
+
+    static func select(
+        _ sources: [PronunciationDictionaryProfile], native: [PronunciationDictionaryProfile],
+        target: String, labels: [UUID: String], automaticLearning: Bool, read: PronunciationDictionaryStore.CaptureRead? = nil
+    ) -> [Self] {
+        let complete = Set(native.filter { $0.enrollments.count >= 3 }.map(\.dictionaryEntryID))
+        var chosen: [UUID: Self] = [:]
+        for source in sources where !complete.contains(source.dictionaryEntryID) {
+            if Task.isCancelled { return [] }
+            let id = source.dictionaryEntryID
+            var selected = self.captures(from: source, target: target, label: labels[id], automaticLearning: automaticLearning)
+            guard !selected.isEmpty else { continue }
+            if let read {
+                let pinned = read.matchingEnrollments(for: source)
+                selected = selected.filter { pinned.contains($0) }
+            }
+            guard selected.count >= 3, chosen[id] != nil || chosen.count < 128 else { continue }
+            if let previous = chosen[id], previous.captures.count > selected.count ||
+                (previous.captures.count == selected.count && previous.source.modelKey <= source.modelKey) { continue }
+            let key = DictionaryNegativeEvidenceResolver.profileKey(source)
+            let ids = selected.compactMap { $0.inspectionID ?? $0.originalAudioID }.map(\.uuidString)
+            chosen[id] = Self(source: source, captures: selected, sourceKey: key, cacheKey: key + ":" + ids.joined(separator: ":"))
+        }
+        return chosen.values.sorted { $0.source.id < $1.source.id }
+    }
+
+    /// A correction's sourceFocalRange is absolute in the dictation. selectedStart/End
+    /// are local to the saved inspection. Never widen the cut using adjacent words or padding.
+    static func focalSamples(_ inspection: DictionaryAudioInspection, capture: PronunciationEnrollmentCapture) throws -> [Float] {
+        guard inspection.isValid, inspection.selectedEnd <= inspection.duration,
+              inspection.frames.count == 1, let frame = inspection.frames.first,
+              frame.frameDuration == GigaAMEncoderFeatures.frameDuration, frame.hiddenSize == capture.values.count,
+              frame.offset <= inspection.selectedStart + 1e-9,
+              frame.offset + Double(frame.count) * frame.frameDuration >= inspection.selectedEnd - 1e-9 else {
+            throw PronunciationDictionaryStoreError.inconsistentEnrollment
+        }
+        let lower = Int((inspection.selectedStart * 16_000).rounded())
+        let upper = Int((inspection.selectedEnd * 16_000).rounded())
+        guard lower < upper, upper <= inspection.recordedSampleCount, upper - lower <= 240_000,
+              capture.sourceFocalRange.map({ $0.lowerBound >= 0 && $0.count == upper - lower }) != false else {
+            throw PronunciationDictionaryStoreError.inconsistentEnrollment
+        }
+        return Array(inspection.samples[lower..<upper])
+    }
+
+    @concurrent func frames(
+        store: PronunciationDictionaryStore, read: PronunciationDictionaryStore.CaptureRead?, hiddenSize: Int,
+        encode: @Sendable ([Float]) async throws -> DictionaryMatchFrames
+    ) async throws -> [DictionaryMatchFrames] {
+        var result: [DictionaryMatchFrames] = []
+        for capture in self.captures {
+            try Task.checkCancellation()
+            guard read?.isOpen != false else { throw PronunciationDictionaryStoreError.staleEvidence }
+            do {
+                let samples: [Float]
+                if let id = capture.inspectionID {
+                    let inspection: DictionaryAudioInspection
+                    if let read {
+                        inspection = try read.inspection(for: id)
+                    } else {
+                        inspection = try await store.inspection(for: id)
+                    }
+                    samples = try Self.focalSamples(inspection, capture: capture)
+                } else if let read {
+                    samples = try read.originalAudioSamples(for: capture, entryID: self.source.dictionaryEntryID)
+                } else {
+                    samples = try await store.originalAudioSamples(for: capture, entryID: self.source.dictionaryEntryID)
+                }
+                guard DictionaryPronunciationExperiment.trimmedRange(samples) != nil else { continue }
+                let frames = try await encode(samples)
+                try Task.checkCancellation()
+                guard read?.isOpen != false else { throw PronunciationDictionaryStoreError.staleEvidence }
+                if frames.isValid, frames.hiddenSize == hiddenSize { result.append(frames) }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch PronunciationDictionaryStoreError.staleEvidence {
+                throw PronunciationDictionaryStoreError.staleEvidence
+            } catch {
+                continue
+            }
+        }
+        return result.count >= 3 ? result : []
+    }
+
+    func prototype(_ frames: [DictionaryMatchFrames], hiddenSize: Int) -> PronunciationEmbedding? {
+        guard frames.count >= 3, let first = frames.first, first.isValid, first.hiddenSize == hiddenSize else { return nil }
+        return PronunciationEmbeddingMatcher.embedding(from: EncoderFeatureSequence(
+            hiddenSize: hiddenSize, frameCount: first.count, values: first.values
+        ))
     }
 }
 #else
