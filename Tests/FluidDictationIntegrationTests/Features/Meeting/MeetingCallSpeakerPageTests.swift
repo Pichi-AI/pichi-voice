@@ -35,6 +35,42 @@ final class MeetingCallSpeakerPageTests: XCTestCase {
         XCTAssertEqual(organizer.tiles.map(\.isOwn), [false, false])
     }
 
+    func testTelemostConflictingSelfTilesNeverNameARemoteVoice() throws {
+        let button = PageNode("AXButton", label: "Включить микрофон")
+        for useClass in [true, false] {
+            let controls = useClass ? [] : [button]
+            let read = try self.read(self.page([
+                self.tile("Имя А", own: useClass, speaking: true, extra: controls),
+                self.tile("Имя Б", own: useClass, extra: controls),
+                self.tile("Имя В")
+            ]))
+            XCTAssertEqual(read.tiles.map(\.ambiguousSelf), [true, true, false])
+            var timeline = MeetingCallSpeakerTimeline()
+            timeline.add(read.tiles, at: 0)
+            timeline.add(read.tiles, at: 0.5)
+            XCTAssertTrue(timeline.turns.isEmpty)
+            let confirmed = try self.read(self.page([
+                self.tile("Имя А", own: true), self.tile("Имя Б", speaking: true), self.tile("Имя В")
+            ]))
+            timeline.add(confirmed.tiles, at: 1)
+            timeline.add(confirmed.tiles, at: 1.5)
+            XCTAssertEqual(timeline.turns, [.init(name: "Имя Б", start: 1, end: 1.5)])
+        }
+    }
+
+    func testSwitchBetweenRemoteSpeakersBreaksOnSimultaneousSpeechAndUnclearSelf() throws {
+        var timeline = MeetingCallSpeakerTimeline()
+        for (index, active) in [["Б"], ["Б"], ["Б", "В"], ["В"], ["В"], ["А"], ["А"]].enumerated() {
+            let reading = try self.read(self.page(["А", "Б", "В"].map {
+                self.tile($0, own: $0 == "А", speaking: active.contains($0))
+            }))
+            timeline.add(reading.tiles, at: Double(index) * 0.5)
+        }
+        XCTAssertEqual(timeline.turns, [
+            .init(name: "Б", start: 0, end: 0.5), .init(name: "В", start: 1.5, end: 2)
+        ])
+    }
+
     func testUnclearNameIsLeftOutAndOtherPageTextIsNotRead() throws {
         let texts = [PageNode("AXStaticText", value: "ИА"), PageNode("AXStaticText", value: "Имя А")]
         let unclear = PageNode("AXGroup", children: [PageNode("AXGroup", ["rootTeleMessenger_b"]), PageNode("AXGroup", children: texts)])

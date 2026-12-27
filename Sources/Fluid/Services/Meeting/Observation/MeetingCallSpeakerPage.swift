@@ -16,6 +16,9 @@ nonisolated struct MeetingCallSpeakerTile: Equatable, Sendable {
     var name: String?
     var isOwn = false
     var isSpeaking = false
+    /// A moderator can see controls on several tiles, or a transition can
+    /// briefly leave two self tiles. Neither one can safely name a remote voice.
+    var ambiguousSelf = false
 }
 
 nonisolated struct MeetingCallSpeakerReading: Equatable, Sendable {
@@ -124,13 +127,19 @@ nonisolated struct MeetingCallSpeakerPage<Reader: MeetingCallSpeakerTreeReading>
             }
             tiles.append(tile)
         }
-        if !tiles.contains(where: \.isOwn), controlled.count == 1 { tiles[controlled[0]].isOwn = true }
-        if tiles.filter(\.isOwn).count > 1 {
-            for index in tiles.indices { tiles[index].isOwn = false }
+        let declared = tiles.indices.filter { tiles[$0].isOwn }
+        let candidates = declared.isEmpty ? controlled : declared
+        if candidates.count == 1 {
+            tiles[candidates[0]].isOwn = true
+        } else if candidates.count > 1 {
+            for index in candidates {
+                tiles[index].isOwn = false
+                tiles[index].ambiguousSelf = true
+            }
         }
         // A floating self view can also show the speaking animation. A two-person
         // layout alone is not evidence of speech, so keep the actual marker.
-        if self.profile.otherTileClass != nil, tiles.count == 2, others.count == 1 {
+        if candidates.isEmpty, self.profile.otherTileClass != nil, tiles.count == 2, others.count == 1 {
             tiles[1 - others[0]].isOwn = true
         }
         return tiles

@@ -40,7 +40,8 @@ nonisolated struct MeetingCallSpeakerTimeline: Sendable {
             return
         }
         let speaking = tiles.filter(\.isSpeaking)
-        guard speaking.count == 1, let name = speaking[0].name, Self.validName(name),
+        guard speaking.count == 1, !speaking[0].ambiguousSelf,
+              let name = speaking[0].name, Self.validName(name),
               !self.excluded.contains(Self.key(name)) else { return }
         self.previous = (name, time)
         guard let last, last.name == name, time > last.time, time - last.time <= Self.maximumSampleGap,
