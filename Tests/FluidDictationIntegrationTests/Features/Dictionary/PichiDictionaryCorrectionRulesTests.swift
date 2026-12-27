@@ -233,6 +233,21 @@ final class PichiDictionaryCorrectionRulesTests: XCTestCase {
         XCTAssertTrue(cut.hasTyped("Orbit", outside: "Orbis"))
     }
 
+    func testRevisingOneWordRequiresTheCompleteApprovedPhraseAtItsOwnOrigin() throws {
+        let text = "😀 Orbidesk and Orbit Dsek"
+        var map = DictionaryCorrectionTextMap(originalText: text)
+        let origin = (text as NSString).range(of: "Orbidesk")
+        XCTAssertTrue(map.replace(range: origin, replacement: "Orbit Dsek", isTyped: true))
+        let first = (map.text as NSString).range(of: "Dsek")
+        let other = (map.text as NSString).range(of: "Dsek", options: .backwards)
+        XCTAssertEqual(map.revisedPhrase("Orbit Dsek", original: origin, editing: first, heard: "Dsek", replacement: "Desk"), "Orbit Desk")
+        XCTAssertNil(map.revisedPhrase("Orbit Dsek", original: origin, editing: other, heard: "Dsek", replacement: "Desk"))
+        XCTAssertNil(map.revisedPhrase("Orbit Dsek", original: origin, editing: first, heard: "sek", replacement: "esk"))
+        XCTAssertNil(map.revisedPhrase("Dsek", original: origin, editing: first, heard: "Dsek", replacement: "Desk"))
+        XCTAssertTrue(map.replace(range: (map.text as NSString).range(of: "Orbit"), replacement: "Other", isTyped: true))
+        XCTAssertNil(map.revisedPhrase("Orbit Dsek", original: origin, editing: first, heard: "Dsek", replacement: "Desk"))
+    }
+
     func testUndoReturnsEveryPlaceThatStillHoldsOurWord() throws {
         let value = "Orbit Orbital ORBIT Orbit"
         let places = [DictionaryCorrectionPlace(range: .init(location: 20, length: 5), written: "Orbit", dictated: "OrBiS"),

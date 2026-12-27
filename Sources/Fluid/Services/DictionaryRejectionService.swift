@@ -9,7 +9,7 @@ final class DictionaryTextRejectionStore {
             DictionaryTextRejectionStore(defaults: PrivateProfileDefaults.shared)
         }
     }
-    private struct Rejection: Codable {
+    private struct Rejection: Codable, Hashable {
         let entryID: UUID
         let label: String
         let heard: String
@@ -21,6 +21,20 @@ final class DictionaryTextRejectionStore {
     func rejects(entryID: UUID, label: String, heard: String) -> Bool {
         self.load().contains { $0.entryID == entryID && $0.label == label &&
             DictionaryCorrectionEditPolicy.feedbackIdentity($0.heard) == DictionaryCorrectionEditPolicy.feedbackIdentity(heard) }
+    }
+
+    /// One immutable view per text pass. No read or allocation for a pass without a match.
+    func rejectionCheck() -> (UUID, String, String) -> Bool {
+        var rejected: Set<Rejection>?
+        return { [self] id, label, heard in
+            if rejected == nil {
+                rejected = Set(self.load().map {
+                    Rejection(entryID: $0.entryID, label: $0.label, heard: DictionaryCorrectionEditPolicy.feedbackIdentity($0.heard))
+                })
+            }
+            guard let rejected, !rejected.isEmpty else { return false }
+            return rejected.contains(Rejection(entryID: id, label: label, heard: DictionaryCorrectionEditPolicy.feedbackIdentity(heard)))
+        }
     }
 
     func remember(entryID: UUID, label: String, heard: String) -> Bool {

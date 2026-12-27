@@ -540,7 +540,9 @@ final class PichiGigaAMProvider: TranscriptionProvider {
 
     var pronunciationProfileModelKey: String? {
         guard self.isReady, let fingerprint = self.loadedModelFingerprint else { return nil }
-        return self.dictionaryUsesEncoderFeatures
+        // The lease flag resets between dictations. History requests still
+        // need the key of the loaded artifact while the provider is idle.
+        return self.modelStore.encoderDictionarySupported(fingerprint: fingerprint)
             ? GigaAMEncoderDictionaryStorage.modelKey(fingerprint: fingerprint)
             : GigaAMDictionaryAcoustics.modelKey(fingerprint: fingerprint)
     }
@@ -645,6 +647,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
     }
 
     var beforeReferencePreparationForTesting: (@MainActor () async -> Void)?
+    var dictionaryDiagnosticsForTesting: (([GigaAMEncoderDictionary.Diagnostic], [Float]) -> Void)?
 
     func resetPronunciationReferenceCacheForTesting() {
         self.dictionaryReferenceCache = nil
@@ -1007,6 +1010,9 @@ final class PichiGigaAMProvider: TranscriptionProvider {
             dictionaryMilliseconds = elapsed(dictionaryStartedAt)
             try Task.checkCancellation()
             try validateAdmission(snapshot)
+            #if DEBUG
+            self.dictionaryDiagnosticsForTesting?(corrected.diagnostics, result.words.map(\.confidence))
+            #endif
             if DictionaryMatcherExperiment.sharedFeaturesEnabled, DictionaryMatcherExperiment.generation == snapshot.generation {
                 text = corrected.text
                 alignment.acousticOutput = text

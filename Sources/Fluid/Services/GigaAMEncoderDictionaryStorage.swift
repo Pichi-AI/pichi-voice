@@ -82,6 +82,7 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
             }
             do {
                 var references: [GigaAMEncoderFeatures] = []
+                var corrected: [PronunciationEnrollmentCapture] = []
                 for (index, capture) in captures.enumerated() {
                     try Task.checkCancellation()
                     do {
@@ -93,6 +94,7 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                         let features = try await self.reference(capture: capture, inspection: inspection,
                             snapshot: snapshot, reencode: migrating ? reencode : nil)
                         references.append(features)
+                        if capture.sourceRecordingID != nil { corrected.append(capture) }
                     } catch is CancellationError { throw CancellationError() }
                     catch PronunciationDictionaryStoreError.staleEvidence { throw PronunciationDictionaryStoreError.staleEvidence }
                     catch {
@@ -121,13 +123,32 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                 }
                 terms.append(.init(entryID: entry.id, label: entry.replacement, modelKey: snapshot.modelKey,
                     references: references, observedVariants: profile.enrollments.compactMap(\.observedText).filter { !$0.isEmpty },
-                    negatives: negatives))
+                    negatives: negatives, confirmedSpellings: self.confirmedSpellings(corrected, label: entry.replacement)))
             } catch is CancellationError { throw CancellationError() }
             catch PronunciationDictionaryStoreError.staleEvidence { throw PronunciationDictionaryStoreError.staleEvidence }
             catch { diagnostics.append(.init(.invalidReferences, profile.dictionaryEntryID)) }
         }
         let prepared = try GigaAMEncoderDictionary.prepare(terms: terms, modelKey: snapshot.modelKey)
         return .init(words: prepared.words, diagnostics: diagnostics + prepared.diagnostics)
+    }
+
+    /// Do this once per admitted reference set, never per candidate window.
+    /// Require three distinct contextual recordings and an uncommon whole word.
+    static func confirmedSpellings(_ captures: [PronunciationEnrollmentCapture], label: String) -> Set<String> {
+        #if os(macOS) && canImport(PichiRussianMorphology)
+        guard Set(captures.compactMap(\.sourceRecordingID)).count >= 3,
+              label.count <= 40, label.allSatisfy(\.isLetter) else { return [] }
+        let keys = Set(captures.compactMap { capture -> String? in
+            guard capture.sourceRecordingID != nil, let heard = capture.observedText, heard.count <= 80 else { return nil }
+            return GigaAMEncoderDictionary.spellingKey(heard)
+        })
+        return keys.filter { key in
+            key.count >= 5 && key.allSatisfy(\.isLetter) && key != label.lowercased() &&
+                DictionarySoundalike.matches(key, label) && DictionaryKnownWords.knows(key, names: true) == false
+        }
+        #else
+        return []
+        #endif
     }
 
     /// Keep the latest manual set as fallback, followed by recent distinct

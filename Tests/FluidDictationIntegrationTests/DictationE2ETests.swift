@@ -4482,6 +4482,28 @@ extension DictationE2ETests {
     }
 
     #if arch(arm64)
+    func testRejectedSpeechCannotUseUpTheCorrectionMatchLimit() throws {
+        let sample = PronunciationEnrollmentCapture(values: [1, 0], sourceFrameCount: 5, modelKey: "parakeet-v3", originalAudioID: UUID(), observedText: "synthetik")
+        var profile = PronunciationDictionaryProfile(dictionaryEntryID: UUID(), label: "Synthetic", modelKey: "parakeet-v3", hiddenSize: 2, enrollments: [sample])
+        let words = ["one", "two", "three", "synthetik"].enumerated().map { index, text in
+            let start = Double(index) * 0.48
+            return TimedTranscriptWord(text: text, startTime: start, endTime: start + 0.4, confidence: 1)
+        }
+        let matches = [Float(0.84), 0.83, 0.82, 0.75].enumerated().map { index, score in
+            PronunciationWindowMatch(prototypeIndex: 0, score: score, frameRange: (6 * index)..<(6 * index + 5))
+        }
+        let provider = FluidAudioProvider(configureWordBoosting: false)
+        let index = WordAudioOverlapIndex(words: words)
+        let accepted = try provider.correctionMatches(matches, profiles: [profile], words: words, wordIndex: index, entries: [])
+        XCTAssertEqual(accepted.map(\.frameRange), [18..<23])
+        profile.matchThreshold = 0.65
+        let capped = try provider.correctionMatches(matches, profiles: [profile], words: words, wordIndex: index, entries: [])
+        XCTAssertEqual(capped.map(\.frameRange), [0..<5, 6..<11, 12..<17])
+        let free = try provider.correctionMatches(matches, profiles: [profile], words: words, wordIndex: index,
+            entries: [.init(triggers: ["one two", "three"], replacement: "Number")])
+        XCTAssertEqual(free.map(\.frameRange), [18..<23])
+    }
+
     func testDictionaryLearningCombinedDecisionAndConflictingLabels() {
         let id = UUID()
         let otherID = UUID()
@@ -4665,9 +4687,9 @@ extension DictationE2ETests {
         XCTAssertEqual(created, HistoryDictionaryAudioLearningService.targetEntry(candidate: candidate, selection: selection, history: history, entries: []))
         let existing = SettingsStore.CustomDictionaryEntry(triggers: ["another"], replacement: "Fluid Voice")
         XCTAssertEqual(HistoryDictionaryAudioLearningService.targetEntry(candidate: candidate, selection: selection, history: history, entries: [existing]), existing)
-        XCTAssertTrue(HistoryDictionaryAudioLearningService.entryStillEligible(created, entries: [], allowMissing: true))
-        XCTAssertTrue(HistoryDictionaryAudioLearningService.entryStillEligible(created, entries: [created], allowMissing: true))
-        XCTAssertFalse(HistoryDictionaryAudioLearningService.entryStillEligible(created, entries: [existing], allowMissing: true))
+        XCTAssertTrue(DictionaryAudioLearningService.entryStillEligible(created, entries: [], allowMissing: true))
+        XCTAssertTrue(DictionaryAudioLearningService.entryStillEligible(created, entries: [created], allowMissing: true))
+        XCTAssertFalse(DictionaryAudioLearningService.entryStillEligible(created, entries: [existing], allowMissing: true))
         XCTAssertNil(HistoryDictionaryAudioLearningService.targetEntry(candidate: candidate, selection: selection, history: history, entries: [existing, created]))
     }
 
@@ -5132,12 +5154,16 @@ extension DictationE2ETests {
             pronunciationStore: store
         )
         try await provider.prepare()
+        // Both sides of the comparison must use the same provider and audio lead-in.
+        let beforeReuse = try await provider.transcribeFinal(evidence.samples)
+        provider.resetStreamingPreviewCache()
         let reuseStart = ProcessInfo.processInfo.systemUptime
         let reused = try await provider.originalAudioEnrollment(evidence)
         XCTAssertEqual(reused?.values, capture.values, "Warm encoder reuse must preserve the exact embedding")
         print("ORIGINAL_AUDIO_ENCODER_REUSE ms=\((ProcessInfo.processInfo.systemUptime - reuseStart) * 1000)")
         let afterReuse = try await provider.transcribeFinal(evidence.samples)
-        XCTAssertEqual(afterReuse.text, replay.text, "Background enrollment must not change later transcription")
+        XCTAssertEqual(afterReuse.text, beforeReuse.text, "Background enrollment must not change later transcription")
+        await provider.releaseResidency()
         print("ORIGINAL_AUDIO_ROUNDTRIP backgroundWallMs=\(backgroundWallMs) samples=\(evidence.samples.count)")
         await manager.cleanup()
     }
@@ -5323,9 +5349,11 @@ extension DictationE2ETests {
             if let previousEntries { defaults.set(previousEntries, forKey: self.customDictionaryEntriesKey) } else { defaults.removeObject(forKey: self.customDictionaryEntriesKey) }
             ASRService.invalidateDictionaryCache()
         }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let profile = PrivateProfileStorage.current
+        let folder = profile.rootDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let store = PronunciationDictionaryStore(fileURL: folder.appendingPathComponent("profiles.json"))
+        let store = PronunciationDictionaryStore(fileURL: folder.appendingPathComponent("profiles.json"), profile: profile)
         let fullSamples = try AudioConverter().resampleAudioFile(path: path)
         let samples = Array(fullSamples.prefix(160_000))
         let models = try await AsrModels.load(from: URL(fileURLWithPath: modelPath), version: .v3)
@@ -5378,6 +5406,15 @@ extension DictationE2ETests {
         XCTAssertEqual(learned.first?.enrollments.first?.sourceRecordingID, recording.id)
         XCTAssertEqual(learned.first?.enrollments.first?.observedText, candidate.heardText)
         XCTAssertEqual(learned.first?.enrollments.count, 1)
+        // A claimed spelling belongs to the text pass. Check the actual delivered result
+        // first, then isolate acoustic transfer by removing the fixture's spelling only.
+        provider.resetStreamingPreviewCache()
+        let both = try await provider.transcribeFinal(samples)
+        XCTAssertTrue(ASRService.applyCustomDictionary(both.text).contains(intended))
+        var acousticOnly = entry
+        acousticOnly.triggers = []
+        SettingsStore.shared.customDictionaryEntries = [acousticOnly]
+        XCTAssertFalse(ASRService.applyCustomDictionary(beforeApproval.text).contains(intended))
         provider.resetStreamingPreviewCache()
         let corrected = try await provider.transcribeFinal(samples)
         XCTAssertTrue(corrected.text.contains(intended), "Approved audio must work without the Advanced Preview switch")
@@ -5389,10 +5426,41 @@ extension DictationE2ETests {
         _ = try await provider.transcribeStreaming(fullSamples)
         let longResult = try await provider.transcribeFinal(fullSamples)
         XCTAssertTrue(longResult.text.contains(intended), "Automatic evidence also participates in incremental long dictation")
+        if let prefix = environment["PICHI_DICTIONARY_HOLDOUT_PREFIX"] {
+            let target = try XCTUnwrap(environment["PICHI_DICTIONARY_HOLDOUT_TARGET"])
+            XCTAssertEqual(candidate.heardText.lowercased(), target.lowercased())
+            // Measure transfer on new speech only. Never pass these clips to the learner.
+            var positives = 0, falseMatches = 0
+            for index in 1...6 {
+                let probe = try AudioConverter().resampleAudioFile(path: prefix + String(index) + ".wav")
+                let lease = UUID()
+                try provider.beginAdmittedTranscription(leaseID: lease)
+                let output: ASRTranscriptionResult
+                do { output = try await provider.transcribeFinal(probe) } catch {
+                    await provider.endAdmittedTranscription(leaseID: lease)
+                    throw error
+                }
+                await provider.endAdmittedTranscription(leaseID: lease)
+                let applied = output.text.contains(intended)
+                if index <= 3 {
+                    if applied { positives += 1 }
+                } else if applied {
+                    falseMatches += 1
+                }
+                print("DICTIONARY_HOLDOUT case=\(index) expected=\(index <= 3) changed=\(applied)")
+            }
+            print("DICTIONARY_HOLDOUT positives=\(positives)/3 false=\(falseMatches)/3")
+            XCTAssertEqual(positives, 3, "Every held-out target must activate the approved correction")
+            XCTAssertEqual(falseMatches, 0, "A similar sentence alone does not justify a substitution")
+        }
         SettingsStore.shared.automaticDictionaryLearningEnabled = false
+        let previousMatcher = DictionaryMatcherExperiment.sharedFeaturesEnabled
+        defer { DictionaryMatcherExperiment.setEnabled(previousMatcher) }
+        DictionaryMatcherExperiment.setEnabled(false)
         provider.resetStreamingPreviewCache()
         let disabled = try await provider.transcribeFinal(samples)
         XCTAssertFalse(disabled.text.contains(intended), "Disabling both modes must preserve baseline ASR")
+        await provider.releaseResidency()
     }
 
     func testWizardPronunciationOptInRequiresThreeSamplesAndPreservesLegacyPolicy() throws {

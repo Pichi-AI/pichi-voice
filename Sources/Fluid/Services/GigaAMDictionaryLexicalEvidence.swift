@@ -178,6 +178,21 @@ nonisolated enum GigaAMDictionaryLexicalEvidence {
         return !sourceComponents.dropFirst(position).allSatisfy { $0 == sourceComponents[position - 1] }
     }
 
+    /// CTC sometimes glues a preceding word to the corrected one. A good
+    /// suffix match does not authorize deleting the beginning of that token.
+    static func wouldDiscardPrefix(heard: String, canonical: String, variants: [String]) -> Bool {
+        let whole = heard.trimmingCharacters(in: .punctuationCharacters).lowercased()
+        guard whole.count >= 7, whole.allSatisfy(\.isLetter),
+              whole != canonical.lowercased(), !variants.isEmpty else { return false }
+        var suffix = false
+        for variant in variants {
+            let part = variant.trimmingCharacters(in: .punctuationCharacters).lowercased()
+            if whole == part { return false }
+            if part.count >= 4, whole.count >= part.count + 3, whole.hasSuffix(part) { suffix = true }
+        }
+        return suffix
+    }
+
     /// Every canonical component needs actual current-source letters. The best
     /// prefix is consumed greedily, including the whole remaining source as a
     /// possibility, so a shorter prefix cannot fabricate an unspoken suffix.

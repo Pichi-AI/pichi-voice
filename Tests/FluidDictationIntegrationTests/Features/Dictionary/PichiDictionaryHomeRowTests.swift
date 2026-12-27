@@ -11,6 +11,15 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
         var opened: [UUID] = []
     }
 
+    override func setUp() async throws {
+        try await super.setUp()
+        // Compare the rows, excluding the random particles behind each page.
+        let settings = SettingsStore.shared
+        let seasonal = settings.seasonalThemeEnabled
+        settings.seasonalThemeEnabled = false
+        self.addTeardownBlock { @MainActor in settings.seasonalThemeEnabled = seasonal }
+    }
+
     private static let learned = SettingsStore.CustomDictionaryEntry(triggers: ["пичи вой", "pitchy voice"], replacement: "Pichi Voice")
     private static let plain = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Ёжик")
     private static let long = SettingsStore.CustomDictionaryEntry(triggers: ["гит хаб", "гитхаб", "джит хаб"], replacement: "GitHub")

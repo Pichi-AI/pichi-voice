@@ -1804,7 +1804,6 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         var output: [PronunciationWindowMatch] = []
         let words = WordAudioChunkExtractor.words(from: timings)
         let wordIndex = WordAudioOverlapIndex(words: words)
-        var used: [Int: [Range<Int>]] = [:]
         let compareNegatives = self.compareNegativeExamples
         let collectNegatives = self.collectNegativeExamples
         let negativeRevision = compareNegatives ? await self.negativeRevision() : nil
@@ -1874,12 +1873,28 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                 )
             }
         }
-        // Bounded experimental reranking: up to three non-overlapping candidates per word, 24 comparisons total.
+        output += try self.correctionMatches(matches, profiles: profiles, words: words, wordIndex: wordIndex,
+            entries: self.effectiveCustomDictionaryEntries + BuiltInDictionary.entries)
+        return self.sharedFeaturesEnabled && self.pronunciationGeneration == pronunciationGeneration ? output : []
+    }
+
+    func correctionMatches(
+        _ matches: [PronunciationWindowMatch], profiles: [PronunciationDictionaryProfile],
+        words: [TimedTranscriptWord], wordIndex: WordAudioOverlapIndex, entries: [SettingsStore.CustomDictionaryEntry]
+    ) throws -> [PronunciationWindowMatch] {
+        lazy var claimed = DictionaryAudioSpan.textClaimed(words: words.map(\.text), entries: entries)
+        var output: [PronunciationWindowMatch] = []
+        var used: [Int: [Range<Int>]] = [:]
         for match in matches.sorted(by: { $0.score > $1.score }) {
             try Task.checkCancellation()
             guard self.sharedFeaturesEnabled else { break }
-            guard profiles.indices.contains(match.prototypeIndex),
-                  !profiles[match.prototypeIndex].hasTemporalRecordings else { continue }
+            guard profiles.indices.contains(match.prototypeIndex), match.score.isFinite,
+                  (used[match.prototypeIndex]?.count ?? 0) < 3 else { continue }
+            let profile = profiles[match.prototypeIndex]
+            let range = match.frameRange
+            guard !profile.hasTemporalRecordings,
+                  match.score >= DictionaryPronunciationDecision.minimumScore(for: profile),
+                  !(used[match.prototypeIndex] ?? []).contains(where: { $0.overlaps(range) }) else { continue }
             // Score the complete overlapping transcript span, never just the prefix of a split word.
             let indices = wordIndex.substantiallyOverlappingWordIndices(
                 startTime: Double(match.frameRange.lowerBound) * 0.08,
@@ -1887,17 +1902,23 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                 minimumOverlapRatio: 0
             )
             guard !indices.isEmpty else { continue }
-            let range = match.frameRange.lowerBound..<match.frameRange.upperBound
-            guard (used[match.prototypeIndex]?.count ?? 0) < 3,
-                  !(used[match.prototypeIndex] ?? []).contains(where: { $0.overlaps(range) }) else { continue }
-            used[match.prototypeIndex, default: []].append(range)
-            // Words learned from corrections have no recordings; the averaged score decides.
             let heard = indices.map { words[$0].text }.joined(separator: " ")
-            if DictionaryPronunciationDecision.accepts(score: match.score, heardText: heard, profile: profiles[match.prototypeIndex]) {
-                output.append(match)
+            guard DictionaryPronunciationDecision.accepts(score: match.score, heardText: heard, profile: profile) else { continue }
+            // A high score for an existing text rule cannot reserve an audio slot.
+            let covered = wordIndex.substantiallyOverlappingWordIndices(
+                startTime: Double(range.lowerBound) * 0.08, endTime: Double(range.upperBound) * 0.08
+            )
+            guard !covered.isEmpty, covered.allSatisfy({ !claimed.contains($0) }) else { continue }
+            if covered != indices {
+                let finalText = covered.map { words[$0].text }.joined(separator: " ")
+                guard DictionaryPronunciationDecision.accepts(score: match.score, heardText: finalText, profile: profile) else { continue }
             }
+            // Only accepted occurrences count. An unknown variant can score above
+            // a known one while still falling short of its stricter threshold.
+            used[match.prototypeIndex, default: []].append(range)
+            output.append(match)
         }
-        return self.sharedFeaturesEnabled && self.pronunciationGeneration == pronunciationGeneration ? output : []
+        return output
     }
 
     /// Reuse the exact sentence frames covering the selected PCM span; never run inference here.

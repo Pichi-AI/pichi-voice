@@ -1,5 +1,8 @@
 @testable import FluidVoice_Debug
 import Foundation
+#if arch(arm64)
+import FluidAudio
+#endif
 import XCTest
 
 #if DEBUG
@@ -17,6 +20,72 @@ final class PichiDictionaryProviderCorrectionTests: XCTestCase {
             return ASRTranscriptionResult(text: "Пиччи здесь.", confidence: 1)
         }
     }
+
+    #if arch(arm64)
+    /// Check the shared text pass on a real local model with no pronunciation adapter.
+    func testWhisperTinyRuleOnHeldOutSpeechWhenEnabled() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let directory = env["PICHI_WHISPER_MODEL_DIR"], let root = env["PICHI_DICTIONARY_SPEECH_DIR"] else {
+            throw XCTSkip("Set the isolated Whisper Tiny model and synthetic dictionary speech directories")
+        }
+        let settings = SettingsStore.shared
+        let model = settings.selectedSpeechModel, entries = settings.customDictionaryEntries
+        let history = settings.saveTranscriptionHistory
+        defer {
+            settings.selectedSpeechModel = model
+            settings.customDictionaryEntries = entries
+            settings.saveTranscriptionHistory = history
+            ASRService.invalidateDictionaryCache()
+        }
+        settings.selectedSpeechModel = .whisperTiny
+        settings.saveTranscriptionHistory = false
+        for (language, trigger) in [("ru", "сегодня"), ("en", "yesterday")] {
+            let provider = WhisperProvider(modelDirectory: URL(fileURLWithPath: directory), modelOverride: .whisperTiny, languageCodeOverride: language)
+            guard provider.modelsExistOnDisk() else { return XCTFail("Use a verified local Whisper Tiny copy") }
+            let service = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
+            service.modelProvidersForTesting[.whisperTiny] = provider
+            do {
+                var recognized = 0, applied = 0
+                let label = "PersonalName"
+                for index in 1...6 {
+                    let path = URL(fileURLWithPath: root).appendingPathComponent(language + String(index) + ".wav").path
+                    let samples = try AudioConverter().resampleAudioFile(path: path)
+                    settings.customDictionaryEntries = []
+                    ASRService.invalidateDictionaryCache()
+                    let original = try await service.transcribeSamplesForAPI(samples).text
+                    XCTAssertFalse(original.isEmpty)
+                    XCTAssertFalse(original.contains(label))
+                    let match = original.range(of: trigger, options: .caseInsensitive)
+                    if match != nil { recognized += 1 }
+                    settings.customDictionaryEntries = [.init(triggers: [trigger], replacement: label)]
+                    ASRService.invalidateDictionaryCache()
+                    let result = try await service.transcribeSamplesForAPI(samples).text
+                    if result.contains(label) { applied += 1 }
+                    if index > 3 { XCTAssertEqual(result, original) }
+                    let expected = match.map { original.replacingCharacters(in: $0, with: label) } ?? original
+                    XCTAssertEqual(result, expected)
+                    if index == 1 {
+                        settings.customDictionaryEntries = []
+                        ASRService.invalidateDictionaryCache()
+                        let restored = try await service.transcribeSamplesForAPI(samples).text
+                        XCTAssertEqual(restored, original)
+                    }
+                }
+                print("WHISPER_DICTIONARY language=\(language) recognized=\(recognized)/3 applied=\(applied)/3")
+                XCTAssertGreaterThan(recognized, 0)
+                XCTAssertEqual(applied, recognized)
+                XCTAssertNil(provider.pronunciationProfileModelKey)
+            } catch {
+                await service.shutdownForTermination()
+                await provider.releaseResidency()
+                throw error
+            }
+            await service.shutdownForTermination()
+            await provider.releaseResidency()
+        }
+    }
+
+    #endif
 
     func testNextDictationForEachProvider() async throws {
         let settings = SettingsStore.shared

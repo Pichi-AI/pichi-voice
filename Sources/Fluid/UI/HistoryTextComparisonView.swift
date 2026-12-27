@@ -412,12 +412,20 @@ struct HistoryTextComparisonView: View {
     private func confirmInlinePronunciation(range: NSRange) {
         guard let context = self.activeInlineCorrection, context.entryID == self.entry.id,
               context.edit.range == range, PrivateProfileStorage.isReadable(context.profile),
-              let current = (self.historyStore ?? TranscriptionHistoryStore.shared).entries.first(where: { $0.id == context.entryID }),
-              current.sourceTranscriptText == context.edit.sourceText,
-              current.sourceFragments.contains(where: { $0.range == range }),
-              let selection = DictionaryHistoryWordSelection(entryID: context.entryID, sourceText: context.edit.sourceText, range: range, isOriginal: true),
-              let candidate = DictionaryInlineCorrection.explicitCandidate(for: context.edit, replacement: context.edit.heardText) else { return }
-        HistoryDictionaryAudioLearningService.shared.enqueueInline(candidate: candidate, selection: selection, expectedText: current.sourceTranscriptText)
+              PrivateProfileStorage.acceptsNewWork else { return }
+        self.confirmSavedFragment(context.edit, enqueue: self.learnSavedAudio)
+    }
+
+    /// Return on a saved word means the same as "Use original audio". An
+    /// unchanged single word is deliberately ineligible as a new text edit.
+    func confirmSavedFragment(_ edit: DictionaryInlineTextEdit, enqueue: (Int) -> Void) {
+        guard let current = (self.historyStore ?? TranscriptionHistoryStore.shared).entries.first(where: { $0.id == self.entry.id }),
+              current.sourceTranscriptText.utf16.elementsEqual(edit.sourceText.utf16),
+              self.entry.sourceTranscriptText.utf16.elementsEqual(edit.sourceText.utf16),
+              let index = current.sourceFragments.firstIndex(where: { $0.range == edit.range }),
+              self.entry.sourceFragments.indices.contains(index),
+              current.sourceFragments[index] == self.entry.sourceFragments[index] else { return }
+        enqueue(index)
     }
 
     private func openSavedInlinePronunciation() {

@@ -18,14 +18,8 @@ nonisolated enum MeetingTranscriptNormalizer {
                 guard formatted[index].status == .final,
                       !formatted[index].text.contains("\0"),
                       formatted[index].text.utf8.count <= FluidTextNormalizer.maximumUTF8Length else { continue }
-                for rule in rules {
+                formatted[index].text = try DictionaryReplacementRule.apply(formatted[index].text, rules: rules) {
                     try Task.checkCancellation()
-                    formatted[index].text = DictionaryReplacementProtection.replacingMatches(
-                        in: formatted[index].text,
-                        regex: rule.regex,
-                        template: rule.template,
-                        canonical: rule.canonical
-                    )
                 }
                 // Match dictation ordering: saved rules first, then quantity formatting.
                 formatted[index].text = normalizer.normalize(

@@ -10,12 +10,18 @@ nonisolated enum DictionaryPronunciationDecision {
 
     static func requiredScore(heardText: String, profile: PronunciationDictionaryProfile) -> Float {
         if let threshold = self.overrideThreshold(profile) { return threshold }
-        guard profile.hasOriginalAudio else { return 0.70 }
+        guard profile.hasOriginalAudio else { return self.minimumScore }
         let heard = self.normalized(heardText)
         let knownVariant = profile.enrollments.contains {
             $0.observedText.map(self.normalized) == heard
         }
-        return knownVariant ? 0.70 : 0.85
+        return knownVariant ? self.minimumScore : 0.85
+    }
+
+    private static let minimumScore: Float = 0.70
+
+    static func minimumScore(for profile: PronunciationDictionaryProfile) -> Float {
+        self.overrideThreshold(profile) ?? self.minimumScore
     }
 
     static func overrideThreshold(_ profile: PronunciationDictionaryProfile) -> Float? {
@@ -24,7 +30,7 @@ nonisolated enum DictionaryPronunciationDecision {
     }
 
     static func minimumSearchScore(profiles: [PronunciationDictionaryProfile]) -> Float {
-        profiles.reduce(Float(0.70)) { min($0, self.overrideThreshold($1) ?? 0.70) }
+        profiles.reduce(self.minimumScore) { min($0, self.minimumScore(for: $1)) }
     }
 
     /// A new spoken possessive is still the enrolled name. Preserve its grammatical ending,

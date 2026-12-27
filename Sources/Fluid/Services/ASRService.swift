@@ -8492,7 +8492,7 @@ final class ASRService: ObservableObject {
     private static func applyBuiltInDictionary(
         to text: String,
         onReplacement: (CachedDictionaryPattern, NSRange, String, String) -> Void,
-        rejections: DictionaryTextRejectionStore
+        isRejected: (UUID, String, String) -> Bool
     ) -> String {
         let fullRange = NSRange(text.startIndex..., in: text)
         var candidates: [(pattern: CachedDictionaryPattern, match: NSTextCheckingResult)] = []
@@ -8524,8 +8524,7 @@ final class ASRService: ObservableObject {
         for (pattern, match) in accepted.reversed() {
             let replacement = pattern.regex.replacementString(for: match, in: text, offset: 0, template: pattern.template)
             let heard = (text as NSString).substring(with: match.range)
-            if DictionaryMatcherExperiment.compareTextNegatives,
-               rejections.rejects(entryID: pattern.entryID, label: replacement, heard: heard) { continue }
+            if isRejected(pattern.entryID, replacement, heard) { continue }
             if heard != replacement { onReplacement(pattern, match.range, heard, replacement) }
             output.replaceCharacters(in: match.range, with: replacement)
         }
@@ -8547,7 +8546,7 @@ final class ASRService: ObservableObject {
         onInitialReplacement: (@MainActor (DictionaryReplacementRule) -> Void)? = nil,
         rejections: DictionaryTextRejectionStore? = nil
     ) -> String {
-        let rejections = rejections ?? DictionaryTextRejectionStore.shared
+        let isRejected = self.textRejectionCheck(rejections)
         // Built-in spellings always exist, so the compiled patterns decide whether there is work.
 
         // Rebuild cache if needed (lazy initialization)
@@ -8578,29 +8577,11 @@ final class ASRService: ObservableObject {
         }
         // Defaults cannot consume an explicit user phrase. Apply user rules last so a
         // default's corrected spelling can also follow the user's chosen replacement.
-        result = self.applyBuiltInDictionary(to: result, onReplacement: recordReplacement, rejections: rejections)
-        for pattern in self.cachedDictionaryPatterns {
-            if let onInitialReplacement, pattern.formattingOutputRegex != nil,
-               let firstLetter = result.firstIndex(where: { $0.isLetter }),
-               let match = pattern.regex.firstMatch(in: result, range: NSRange(result.startIndex..., in: result)),
-               NSLocationInRange(NSRange(result.startIndex..<firstLetter, in: result).length, match.range)
-            {
-                onInitialReplacement(pattern)
-            }
-            result = DictionaryReplacementProtection.replacingMatches(
-                in: result,
-                regex: pattern.regex,
-                template: pattern.template,
-                canonical: pattern.canonical,
-                onReplacement: { range, heard, replacement in
-                    recordReplacement(pattern, range, heard, replacement)
-                },
-                shouldReplace: { _, heard, replacement in
-                    !DictionaryMatcherExperiment.compareTextNegatives || !rejections.rejects(
-                        entryID: pattern.entryID, label: replacement, heard: heard)
-                }
-            )
-        }
+        result = self.applyBuiltInDictionary(to: result, onReplacement: recordReplacement, isRejected: isRejected)
+        result = DictionaryReplacementRule.applyToDictation(
+            result, rules: self.cachedDictionaryPatterns, onReplacement: recordReplacement,
+            onInitialReplacement: onInitialReplacement, isRejected: isRejected
+        )
         if replacementCount > DictionaryReplacementDiagnostics.maximumEvents {
             DebugLogger.shared.info(
                 "DICTIONARY_REPLACEMENT_SUMMARY total=\(replacementCount) " +
@@ -8610,6 +8591,11 @@ final class ASRService: ObservableObject {
         }
 
         return result
+    }
+
+    private static func textRejectionCheck(_ store: DictionaryTextRejectionStore?) -> (UUID, String, String) -> Bool {
+        guard DictionaryMatcherExperiment.compareTextNegatives else { return { _, _, _ in false } }
+        return (store ?? .shared).rejectionCheck()
     }
 
     /// Freeze explicit case/punctuation preferences before cleanup; content-changing rules run only once.
@@ -8623,13 +8609,11 @@ final class ASRService: ObservableObject {
         self.applyCaseSensitiveDictionary(text, rules: self.caseSensitiveDictionaryRules())
     }
 
-    static func applyCaseSensitiveDictionary(_ text: String, rules: [DictionaryReplacementRule], initialRule: DictionaryReplacementRule? = nil) -> String {
-        var result = text
-        for pattern in rules {
-            result = DictionaryReplacementProtection.replacingMatches(
-                in: result, regex: pattern.regex, template: pattern.template, canonical: pattern.canonical
-            )
-        }
+    static func applyCaseSensitiveDictionary(
+        _ text: String, rules: [DictionaryReplacementRule], initialRule: DictionaryReplacementRule? = nil,
+        rejections: DictionaryTextRejectionStore? = nil
+    ) -> String {
+        let result = DictionaryReplacementRule.applyToDictation(text, rules: rules, isRejected: self.textRejectionCheck(rejections))
         return initialRule?.restoringInitialOutput(in: result) ?? result
     }
 
