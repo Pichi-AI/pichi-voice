@@ -127,12 +127,12 @@ final class MeetingOwnerVoiceProfileTests: XCTestCase {
     @MainActor
     func testNewV5RecipePreservesEarlierAttemptsAcrossMeetingModels() throws {
         let profile = MeetingNemotronModelProfile.experimentalFast128FP16CPU
-        let candidate = profile.ownerV5StreamingImplementationFingerprint
+        let candidate = profile.ownerV5StreamingFingerprint
         XCTAssertEqual(profile.streamingImplementationFingerprint, candidate)
         for saved in [profile.implementationFingerprint, profile.legacyOwnerStreamingImplementationFingerprint,
                       profile.ownerV2StreamingImplementationFingerprint, profile.ownerV3StreamingImplementationFingerprint,
                       profile.ownerCadenceStreamingImplementationFingerprint, profile.ownerV4StreamingImplementationFingerprint,
-                      profile.ownerV4CadenceStreamingImplementationFingerprint, profile.ownerContinuityStreamingImplementationFingerprint] {
+                      profile.ownerV4CadenceStreamingImplementationFingerprint, profile.ownerContinuityFingerprint] {
             XCTAssertTrue(profile.acceptsStreamingImplementationFingerprint(saved))
             XCTAssertFalse(profile.allowsShortOwnerAtEOF(implementationFingerprint: saved))
         }
@@ -146,7 +146,7 @@ final class MeetingOwnerVoiceProfileTests: XCTestCase {
                       diarizationFingerprint: fingerprint, speakerProcessingMode: .streaming)
             }
             let frozen = config(candidate)
-            XCTAssertNotEqual(frozen.identityFingerprint, config(profile.ownerContinuityStreamingImplementationFingerprint).identityFingerprint)
+            XCTAssertNotEqual(frozen.identityFingerprint, config(profile.ownerContinuityFingerprint).identityFingerprint)
             XCTAssertTrue(try PichiMeetingProviderFactory.modelLocator(for: frozen).supportsOwnerVoiceVerification)
             XCTAssertThrowsError(try PichiMeetingProviderFactory.modelLocator(for: config(candidate + ";changed")))
         }

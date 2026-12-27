@@ -125,19 +125,19 @@ extension MeetingNemotronModelProfile {
             ? ";owner-final=live-cadence-v1" : "")
     }
 
-    nonisolated var ownerContinuityStreamingImplementationFingerprint: String {
+    nonisolated var ownerContinuityFingerprint: String {
         self.ownerV4CadenceStreamingImplementationFingerprint + (self.supportsOwnerVoiceVerification
             ? ";owner-refresh=measured-continuity-v1" : "")
     }
 
     // Keep the former continuity recipe available for saved attempts.
-    nonisolated var ownerV5StreamingImplementationFingerprint: String {
-        self.ownerContinuityStreamingImplementationFingerprint + (self.supportsOwnerVoiceVerification
+    nonisolated var ownerV5StreamingFingerprint: String {
+        self.ownerContinuityFingerprint + (self.supportsOwnerVoiceVerification
             ? ";owner-short=single-final-two-3to5s-v5;short-strict=0.25;near=72000;near-self=0.35;near-anchor=margin" : "")
     }
 
     nonisolated var streamingImplementationFingerprint: String {
-        self.ownerV5StreamingImplementationFingerprint
+        self.ownerV5StreamingFingerprint
     }
 
     /// Only exact compiled recipes are admitted. Anonymous and owner-v1 checkpoints keep
@@ -177,12 +177,12 @@ extension MeetingNemotronModelProfile {
     }
 
     nonisolated func preservesStreamingOwnerEvidenceOnInconclusiveRefresh(implementationFingerprint value: String) -> Bool {
-        self.supportsOwnerVoiceVerification && (value == self.ownerContinuityStreamingImplementationFingerprint
+        self.supportsOwnerVoiceVerification && (value == self.ownerContinuityFingerprint
             || self.allowsShortOwnerAtEOF(implementationFingerprint: value))
     }
 
     nonisolated func allowsShortOwnerAtEOF(implementationFingerprint value: String) -> Bool {
-        self.supportsOwnerVoiceVerification && value == self.ownerV5StreamingImplementationFingerprint
+        self.supportsOwnerVoiceVerification && value == self.ownerV5StreamingFingerprint
     }
 }
 

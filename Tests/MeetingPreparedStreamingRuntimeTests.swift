@@ -52,18 +52,26 @@ nonisolated struct MeetingNemotronModelArtifact: Equatable, Sendable {
         enum Preference: Equatable { case cpuOnly, devicePreferred }
         var streamingImplementationFingerprint = "synthetic-pinned-profile"
         func acceptsStreamingImplementationFingerprint(_ value: String) -> Bool {
-            value == self.streamingImplementationFingerprint || value == "synthetic-legacy-anonymous" || value == "synthetic-owner-v1" || ["synthetic-live", "synthetic-live-v4", "synthetic-live-cadence", "synthetic-live-combined", "synthetic-live-continuity", "synthetic-live-v5"].contains(value)
+            value == "synthetic-legacy-anonymous" || verifiesStreamingOwner(implementationFingerprint: value)
         }
         func verifiesStreamingOwner(implementationFingerprint value: String) -> Bool {
-            value == self.streamingImplementationFingerprint || value == "synthetic-owner-v1" || ["synthetic-live", "synthetic-live-v4", "synthetic-live-cadence", "synthetic-live-combined", "synthetic-live-continuity", "synthetic-live-v5"].contains(value)
+            value == "synthetic-owner-v1" || usesAdaptiveStreamingOwnerEvidence(implementationFingerprint: value)
         }
         func usesAdaptiveStreamingOwnerEvidence(implementationFingerprint value: String) -> Bool {
-            value == self.streamingImplementationFingerprint || ["synthetic-live", "synthetic-live-v4", "synthetic-live-cadence", "synthetic-live-combined", "synthetic-live-continuity", "synthetic-live-v5"].contains(value)
+            value == self.streamingImplementationFingerprint || verifiesLiveStreamingOwner(implementationFingerprint: value)
         }
-        func verifiesLiveStreamingOwner(implementationFingerprint value: String) -> Bool { ["synthetic-live", "synthetic-live-v4", "synthetic-live-cadence", "synthetic-live-combined", "synthetic-live-continuity", "synthetic-live-v5"].contains(value) }
-        func requiresFullStreamingOwnerEvidence(implementationFingerprint value: String) -> Bool { value == "synthetic-live-v4" || value == "synthetic-live-combined" || value == "synthetic-live-continuity" || self.allowsShortOwnerAtEOF(implementationFingerprint: value) }
-        func preservesStreamingOwnerCadenceAtEOF(implementationFingerprint value: String) -> Bool { value == "synthetic-live-cadence" || value == "synthetic-live-combined" || value == "synthetic-live-continuity" || self.allowsShortOwnerAtEOF(implementationFingerprint: value) }
-        func preservesStreamingOwnerEvidenceOnInconclusiveRefresh(implementationFingerprint value: String) -> Bool { value == "synthetic-live-continuity" || self.allowsShortOwnerAtEOF(implementationFingerprint: value) }
+        func verifiesLiveStreamingOwner(implementationFingerprint value: String) -> Bool {
+            value == "synthetic-live" || value == "synthetic-live-cadence" || requiresFullStreamingOwnerEvidence(implementationFingerprint: value)
+        }
+        func requiresFullStreamingOwnerEvidence(implementationFingerprint value: String) -> Bool {
+            value == "synthetic-live-v4" || value == "synthetic-live-combined" || preservesStreamingOwnerEvidenceOnInconclusiveRefresh(implementationFingerprint: value)
+        }
+        func preservesStreamingOwnerCadenceAtEOF(implementationFingerprint value: String) -> Bool {
+            value == "synthetic-live-cadence" || value == "synthetic-live-combined" || preservesStreamingOwnerEvidenceOnInconclusiveRefresh(implementationFingerprint: value)
+        }
+        func preservesStreamingOwnerEvidenceOnInconclusiveRefresh(implementationFingerprint value: String) -> Bool {
+            value == "synthetic-live-continuity" || self.allowsShortOwnerAtEOF(implementationFingerprint: value)
+        }
         func allowsShortOwnerAtEOF(implementationFingerprint value: String) -> Bool { value == "synthetic-live-v5" }
         var isExperimental = true
         var computePreference = Preference.cpuOnly

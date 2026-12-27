@@ -265,10 +265,16 @@ actor PronunciationDictionaryStore {
     /// references and 16 MB metadata limits remain in force. Invalid, unavailable or
     /// excess optional candidates are omitted before the immutable snapshot is created. One
     /// fallback per otherwise unrepresented word precedes extra variants for an admitted word.
-    nonisolated func admitCaptureRead(leaseID: UUID, modelKey: String, entryIDs: Set<UUID>, fallbackModelKey: String? = nil,
-                                     includingSharedFamilies: Bool = false, maximumReferencesPerProfile: Int = 3,
-                                     referenceSelection: @Sendable (PronunciationDictionaryProfile) -> [PronunciationEnrollmentCapture] = { $0.matchingEnrollments },
-                                     transfer: (@Sendable (PronunciationDictionaryProfile) -> [PronunciationEnrollmentCapture])? = nil) throws -> CaptureRead {
+    nonisolated func admitCaptureRead(
+        leaseID: UUID,
+        modelKey: String,
+        entryIDs: Set<UUID>,
+        fallbackModelKey: String? = nil,
+        includingSharedFamilies: Bool = false,
+        maximumReferencesPerProfile: Int = 3,
+        referenceSelection: @Sendable (PronunciationDictionaryProfile) -> [PronunciationEnrollmentCapture] = { $0.matchingEnrollments },
+        transfer: (@Sendable (PronunciationDictionaryProfile) -> [PronunciationEnrollmentCapture])? = nil
+    ) throws -> CaptureRead {
         try Task.checkCancellation()
         guard (3...10).contains(maximumReferencesPerProfile) else {
             throw PronunciationDictionaryStoreError.inconsistentEnrollment
@@ -437,10 +443,13 @@ actor PronunciationDictionaryStore {
         for range in [0..<3, 3..<10] {
             for (donor, captures) in candidates {
                 for capture in captures[range.clamped(to: captures.indices)] {
-                    do { _ = try pinReferences(donor, captures: [capture], optional: true, append: true) }
-                    catch is CancellationError { throw CancellationError() }
-                    catch PronunciationDictionaryStoreError.staleEvidence { throw PronunciationDictionaryStoreError.staleEvidence }
-                    catch { continue }
+                    do {
+                        _ = try pinReferences(donor, captures: [capture], optional: true, append: true)
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch PronunciationDictionaryStoreError.staleEvidence {
+                        throw PronunciationDictionaryStoreError.staleEvidence
+                    } catch { continue }
                 }
             }
         }
@@ -449,9 +458,13 @@ actor PronunciationDictionaryStore {
             throw PronunciationDictionaryStoreError.staleEvidence
         }
         try Task.checkCancellation()
-        let result = CaptureRead(profile: profile, leaseID: leaseID, profiles: profiles,
+        let result = CaptureRead(
+            profile: profile,
+            leaseID: leaseID,
+            profiles: profiles,
             omittedSharedProfileCount: sharedCandidateCount - (profiles.count - exact.count),
-            donors: donors, inspections: inspections,
+            donors: donors,
+            inspections: inspections,
             originals: originals,
             selectedReferences: selectedReferences
         )

@@ -87,8 +87,8 @@ private nonisolated enum Refusal: Error { case notUsed }
                         && profile.ownerV4StreamingImplementationFingerprint == ownerV4
                         && profile.ownerCadenceStreamingImplementationFingerprint == cadenceV1
                         && profile.ownerV4CadenceStreamingImplementationFingerprint == combined
-                        && profile.ownerV5StreamingImplementationFingerprint == short
-                        && profile.ownerContinuityStreamingImplementationFingerprint == continuity
+                        && profile.ownerV5StreamingFingerprint == short
+                        && profile.ownerContinuityFingerprint == continuity
                         && profile.streamingImplementationFingerprint == short,
                         "Earlier literal recipes remain frozen and new attempts use V5")
             let recipes: [(String, Bool, Bool, Bool, Bool, Bool)] = [

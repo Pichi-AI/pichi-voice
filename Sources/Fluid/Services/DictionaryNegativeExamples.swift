@@ -235,8 +235,14 @@ actor DictionaryNegativeExampleStore {
 
     /// Called synchronously by the admitted provider before its first suspension. The
     /// value is independent of later store selection and has no write authority.
-    nonisolated func admitCaptureRead(leaseID: UUID, modelKey: String, entryIDs: Set<UUID>, fallbackModelKey: String? = nil,
-                                     fallbackEntryIDs: Set<UUID> = [], transferEntryIDs: Set<UUID> = []) throws -> CaptureRead {
+    nonisolated func admitCaptureRead(
+        leaseID: UUID,
+        modelKey: String,
+        entryIDs: Set<UUID>,
+        fallbackModelKey: String? = nil,
+        fallbackEntryIDs: Set<UUID> = [],
+        transferEntryIDs: Set<UUID> = []
+    ) throws -> CaptureRead {
         try Task.checkCancellation()
         guard let profile = self.profile, PrivateProfileStorage.isReadable(profile),
               PrivateProfileStorage.acceptsNewWork else { throw PronunciationDictionaryStoreError.staleEvidence }
