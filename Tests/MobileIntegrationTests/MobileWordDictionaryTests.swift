@@ -534,6 +534,69 @@ final class MobileWordDictionaryTests: XCTestCase {
         }
     }
 
+    func testUndoOfAPhraseRetainsOnlyTheIndependentlyConfirmedParts() async throws {
+        let phrase = ("рамашка и лютек", "«Ромашка» и «Лютик».")
+        let surname = ("Иван Ефремов, директор", "Иван Эфремов, директор")
+        let cases = [
+            (phrase, ("рамашка", "Ромашка"), "Ромашка", "рамашка"),
+            (phrase, ("лютек", "Лютик"), "Лютик", "лютек"),
+            (surname, ("Ефремов", "Эфремов"), "Эфремов", "Ефремов"),
+            (surname, ("Ефремову", "Эфремову"), "Эфремов", "Ефремов"),
+            (surname, ("ефремов", "эфремов"), "Эфремов", "ефремов"),
+            (("Пичи и Пиччи", "Pichi и Pichi"), ("Пиччи", "Pichi"), "Pichi", "Пиччи"),
+        ]
+        for (whole, single, spelling, trigger) in cases {
+            for first in [0, 1] {
+                let dictionary = MobileWordDictionary(folder: self.root, settings: self.settings, checkSpelling: { _, _ in false })
+                let recordings = [UUID(), UUID()]
+                var steps: [MobileWordDictionary.Step] = []
+                var initial: [MobileWordDictionary.Entry] = []
+                for (id, edit) in zip(recordings, [whole, single]) {
+                    let lesson = await dictionary.learn(
+                        .init(heard: edit.0, shown: edit.0, written: edit.1), in: .init(recording: id, row: UUID(), offset: 0), languageCode: "ru", isRussian: true
+                    )
+                    if steps.isEmpty { initial = dictionary.words }
+                    let step = MobileWordDictionary.Step(correction: UUID(), lesson: try XCTUnwrap(lesson))
+                    dictionary.remember(step, of: id)
+                    steps.append(step)
+                }
+                XCTAssertFalse(initial.isEmpty)
+                try dictionary.undo(steps[first], of: recordings[first])
+                let restored = self.dictionary().words
+                if first == 0 {
+                    XCTAssertEqual(restored.map(\.replacement), [spelling])
+                    XCTAssertEqual(restored.map(\.triggers), [[trigger]])
+                } else {
+                    XCTAssertEqual(restored, initial)
+                }
+                try dictionary.undo(steps[1 - first], of: recordings[1 - first])
+                XCTAssertTrue(self.dictionary().words.isEmpty)
+            }
+        }
+    }
+
+    func testPhraseReconfirmsEarlierRuleAndAddsAnotherForTheSameManualWord() async throws {
+        let dictionary = MobileWordDictionary(folder: self.root, settings: self.settings, checkSpelling: { _, _ in false })
+        try dictionary.add("Pichi")
+        let baseline = dictionary.words
+        let first = UUID(), second = UUID()
+        func apply(_ heard: String, _ written: String, to id: UUID) async throws -> MobileWordDictionary.Step {
+            let lesson = await dictionary.learn(
+                .init(heard: heard, shown: heard, written: written), in: .init(recording: id, row: UUID(), offset: 0), languageCode: "ru", isRussian: true
+            )
+            let step = MobileWordDictionary.Step(correction: UUID(), lesson: try XCTUnwrap(lesson))
+            dictionary.remember(step, of: id)
+            return step
+        }
+        let word = try await apply("Пичи", "Pichi", to: first)
+        let phrase = try await apply("Пичи и Пиччи", "Pichi и Pichi", to: second)
+        XCTAssertEqual(self.dictionary().words.map(\.triggers), [["Пичи", "Пиччи"]])
+        try dictionary.undo(word, of: first)
+        XCTAssertEqual(self.dictionary().words.map(\.triggers), [["Пичи", "Пиччи"]])
+        try dictionary.undo(phrase, of: second)
+        XCTAssertEqual(self.dictionary().words, baseline)
+    }
+
     func testOverlappingSavesKeepOnlyAConfirmedRuleAfterFailureOrUndo() async throws {
         enum Order: CaseIterable { case firstFails, bothFail, secondThenFailure, secondThenUndo }
         for manual in [true, false] {

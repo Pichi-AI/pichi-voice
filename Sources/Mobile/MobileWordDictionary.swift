@@ -150,12 +150,19 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
 
     /// Several places can teach one spelling or rule. Only the last one to go may forget it.
     struct Learned: Equatable {
-        let id: Entry.ID
-        let isNew: Bool
-        let trigger: String?
+        let spelling: String
+        var isNew = false
+        // The same word may occur twice in one edit with different mishearings.
+        var triggers = Set<String>()
         // A place that is no longer undoable keeps what it confirmed.
         var keepWord = false
-        var keepTrigger = false
+        var keepTriggers = Set<String>()
+
+        mutating func keep(_ other: Learned) {
+            guard self.spelling == other.spelling else { return }
+            self.keepWord = true
+            self.keepTriggers.formUnion(other.triggers)
+        }
     }
 
     /// What one correction taught, to take it back together with the correction.
@@ -165,7 +172,7 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
         fileprivate let correction: WordDictionaryLearning.Correction
         let place: Place?
         let spelling: String
-        var learned: Learned?
+        var learned: [Entry.ID: Learned]
         /// The person's words before anything was corrected in this place, before this correction and after it.
         fileprivate let start: [Entry]
         fileprivate let before: [Entry]
@@ -233,7 +240,14 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
         var taught = correction
         // A word that is put back is kept from the one it replaces.
         if correction.isPutBack { taught.shown = shown }
-        let (after, words) = WordDictionaryLearning.learn(taught, into: start, from: dictionary, active: active) {
+        var confirmations: [Entry.ID: Learned] = [:]
+        func confirmed(_ entry: Entry, trigger: String?) {
+            var part = confirmations[entry.id] ?? Learned(spelling: entry.replacement)
+            if part.spelling != entry.replacement { part = Learned(spelling: entry.replacement) }
+            if let trigger { part.triggers.insert(WordDictionaryIndex.folded(trigger)) }
+            confirmations[entry.id] = part
+        }
+        let (after, words) = WordDictionaryLearning.learn(taught, into: start, from: dictionary, active: active, confirmed: confirmed) {
             if isRussian, WordSounds($0)?.script == .cyrillic { return WordDictionaryCorrector.kind($0) == .word }
             return self.checkSpelling($0, languageCode)
         }
@@ -244,12 +258,12 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
             correction: correction,
             place: place,
             spelling: spelling,
-            learned: self.learned(spelling, heard: correction.heard, from: start, to: after),
+            learned: self.learned(confirmations, from: start, to: after),
             start: start,
             before: before,
             after: after
         )
-        if place != nil, lesson.learned != nil { self.saving[lesson.id] = lesson }
+        if place != nil, !lesson.learned.isEmpty { self.saving[lesson.id] = lesson }
         return lesson
     }
 
@@ -269,19 +283,25 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
         self.saving.values.forEach(visit)
     }
 
-    private func learned(_ spelling: String, heard: String, from start: [Entry], to after: [Entry]) -> Learned? {
-        guard let word = after.first(where: { $0.replacement == spelling }) else { return nil }
-        let old = start.first { $0.id == word.id }
-        var created = old == nil
-        var trigger = word.triggers.first { old?.triggers.contains($0) != true }
-        if let old, old.replacement == spelling {
-            self.forEachConfirmation { other in
-                guard let learned = other.learned, learned.id == word.id, other.spelling == spelling else { return }
-                if learned.isNew, !learned.keepWord { created = true }
-                if !learned.keepTrigger, other.correction.heard == heard, let shared = learned.trigger, word.triggers.contains(shared) { trigger = shared }
+    /// Track just the words and rules made here or still owned by another undoable edit.
+    private func learned(_ parts: [Entry.ID: Learned], from start: [Entry], to after: [Entry]) -> [Entry.ID: Learned] {
+        var result: [Entry.ID: Learned] = [:]
+        for (id, part) in parts {
+            guard let word = after.first(where: { $0.id == id && $0.replacement == part.spelling }) else { continue }
+            let old = start.first { $0.id == id }
+            var learned = Learned(spelling: part.spelling, isNew: old == nil)
+            let confirmed = part.triggers.intersection(word.triggers.map(WordDictionaryIndex.folded))
+            learned.triggers = confirmed.subtracting((old?.triggers ?? []).map(WordDictionaryIndex.folded))
+            if old?.replacement == part.spelling {
+                self.forEachConfirmation { other in
+                    guard let previous = other.learned[id], previous.spelling == part.spelling else { return }
+                    if previous.isNew, !previous.keepWord { learned.isNew = true }
+                    learned.triggers.formUnion(confirmed.intersection(previous.triggers).subtracting(previous.keepTriggers))
+                }
             }
+            if learned.isNew || !learned.triggers.isEmpty { result[id] = learned }
         }
-        return created || trigger != nil ? Learned(id: word.id, isNew: created, trigger: trigger) : nil
+        return result
     }
 
     /// Kept as long as the recording itself can take the change back.
@@ -290,28 +310,27 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
         if let lesson = step.lesson, let pending = self.saving.removeValue(forKey: lesson.id) { step.lesson = pending }
         self.steps[recording, default: []].append(step)
         if self.steps[recording, default: []].count > MeetingSessionCoordinator.correctionUndoStackCap,
-           let expired = self.steps[recording]?.removeFirst().lesson, let learned = expired.learned,
+           let expired = self.steps[recording]?.removeFirst().lesson, !expired.learned.isEmpty,
            self.steps[recording]?.contains(where: { $0.lesson?.place == expired.place }) == false {
             // Only the remaining undo steps need this information. No separate history survives the cap.
-            func keeping(_ other: Learned?) -> Learned? {
-                var other = other
-                other?.keepWord = true
-                if other?.trigger == learned.trigger { other?.keepTrigger = true }
-                return other
-            }
-            for (session, history) in self.steps {
-                for index in history.indices where history[index].lesson?.learned?.id == learned.id {
-                    self.steps[session]?[index].lesson?.learned = keeping(history[index].lesson?.learned)
+            for (id, learned) in expired.learned {
+                for (session, history) in self.steps {
+                    for index in history.indices where history[index].lesson?.learned[id] != nil {
+                        self.steps[session]?[index].lesson?.learned[id]?.keep(learned)
+                    }
+                }
+                for (key, pending) in self.saving where pending.learned[id] != nil {
+                    self.saving[key]?.learned[id]?.keep(learned)
                 }
             }
-            for (id, pending) in self.saving where pending.learned?.id == learned.id { self.saving[id]?.learned = keeping(pending.learned) }
         }
         // The checker may have marked the first occurrence ordinary. It confirmed the spelling alone.
-        if let lesson = step.lesson, let learned = lesson.learned, learned.isNew, !lesson.start.contains(where: { $0.id == learned.id }) {
+        guard let lesson = step.lesson else { return }
+        for (id, learned) in lesson.learned where learned.isNew && !lesson.start.contains(where: { $0.id == id }) {
             self.forEachPlace { session, index, earlier in
-                guard earlier.learned == nil, earlier.spelling == lesson.spelling, earlier.correction.heard == lesson.correction.heard,
-                      !earlier.after.contains(where: { $0.replacement == lesson.spelling }) else { return }
-                self.steps[session]?[index].lesson?.learned = Learned(id: learned.id, isNew: true, trigger: nil)
+                guard earlier.learned.isEmpty, earlier.spelling == learned.spelling, earlier.correction.heard == lesson.correction.heard,
+                      !earlier.after.contains(where: { $0.replacement == learned.spelling }) else { return }
+                self.steps[session]?[index].lesson?.learned[id] = Learned(spelling: learned.spelling, isNew: true)
             }
         }
     }
@@ -342,30 +361,32 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
     /// of its mishearings only while another place still confirms them, regardless of undo order.
     private func takingBack(_ lesson: Lesson, to before: [Entry], except place: Place?) -> [Entry] {
         var words = self.words(takingBack: lesson.after, to: before)
-        guard let learned = lesson.learned,
-              let index = self.words.firstIndex(where: { $0.id == learned.id && $0.replacement == lesson.spelling }) else { return words }
-        let current = self.words[index]
-        var keepWord = learned.keepWord, keepTrigger = learned.keepTrigger
-        self.forEachConfirmation { other in
-            guard other.place != place, other.learned?.id == current.id, other.spelling == current.replacement else { return }
-            keepWord = true
-            if other.learned?.trigger == learned.trigger { keepTrigger = true }
-        }
-        var word = words.first(where: { $0.id == current.id }) ?? current
-        guard word.replacement == current.replacement else { return words }
-        if let trigger = learned.trigger {
-            if keepTrigger {
-                if current.triggers.contains(trigger), !word.triggers.contains(trigger) { word.triggers.append(trigger) }
-            } else {
-                word.triggers.removeAll { $0 == trigger }
+        guard !lesson.learned.isEmpty else { return words }
+        for (index, current) in self.words.enumerated() {
+            let id = current.id
+            guard let part = lesson.learned[id], current.replacement == part.spelling else { continue }
+            var learned = part
+            self.forEachConfirmation { other in
+                if other.place != place, let confirmed = other.learned[id] { learned.keep(confirmed) }
             }
-        }
-        if !keepWord, learned.isNew, word.triggers.isEmpty {
-            words.removeAll { $0.id == current.id }
-        } else if let old = words.firstIndex(where: { $0.id == current.id }) {
-            words[old] = word
-        } else if keepWord {
-            words.insert(word, at: min(index, words.count))
+            var word = words.first(where: { $0.id == id }) ?? current
+            guard word.replacement == current.replacement else { continue }
+            let remove = learned.triggers.subtracting(learned.keepTriggers)
+            word.triggers.removeAll { remove.contains(WordDictionaryIndex.folded($0)) }
+            var present = Set(word.triggers.map(WordDictionaryIndex.folded))
+            for (position, trigger) in current.triggers.enumerated() {
+                let key = WordDictionaryIndex.folded(trigger)
+                if learned.keepTriggers.contains(key), present.insert(key).inserted {
+                    word.triggers.insert(trigger, at: min(position, word.triggers.count))
+                }
+            }
+            if !learned.keepWord, learned.isNew, word.triggers.isEmpty {
+                words.removeAll { $0.id == id }
+            } else if let old = words.firstIndex(where: { $0.id == id }) {
+                words[old] = word
+            } else if learned.keepWord {
+                words.insert(word, at: min(index, words.count))
+            }
         }
         return words
     }
