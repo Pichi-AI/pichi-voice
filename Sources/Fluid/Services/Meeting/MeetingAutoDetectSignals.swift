@@ -182,6 +182,13 @@ nonisolated struct WindowSnapshot: Equatable {
 nonisolated struct MeetingGenericCallMatch: Equatable, Sendable {
     let windowID: UInt32
     let documentID: Int?
+    /// Observed toolbar state only. This is not permission to admit microphone audio.
+    var microphoneState: CommunicationMicrophoneState = .indeterminate
+
+    func sameCall(as other: Self?) -> Bool {
+        guard let other else { return false }
+        return windowID == other.windowID && documentID == other.documentID
+    }
 }
 
 /// Readiness is deliberately separate from meeting identity. A busy recorder is not a setup

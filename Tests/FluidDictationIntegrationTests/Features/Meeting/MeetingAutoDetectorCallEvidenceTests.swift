@@ -184,6 +184,8 @@ final class MeetingAutoDetectorCallEvidenceTests: XCTestCase {
         func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?,
                      allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
                      completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void) {
+            XCTAssertTrue(allowFocusedBrowserWindow)
+            XCTAssertNotNil(boundDocument)
             completion(snapshots.compactMap { snapshot in
                 guard let evidence = modules.resolve(snapshot) else { return nil }
                 return .init(snapshot: snapshot, evidence: evidence, acquiredAtHostTime: 1)
@@ -634,6 +636,81 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         XCTAssertEqual(wakes, 2)
     }
 
+    func testBrowserJoinFromBackgroundNeedsTheVerifiedPreviewInTheSameRoom() async {
+        for sameRoom in [true, false] {
+            let h = DetectorHarness()
+            let events = prepare(h)
+            defer { h.detector.stop() }
+            h.workspace.frontmostProcessID = 64
+            h.audioProcessActivity.reading = snapshot(chrome)
+            h.browserReader.result = .init(
+                host: call.host, path: call.path, communicationCallState: .prejoin, communicationModuleID: "google-meet"
+            )
+            events.changed?()
+            await h.detector.pollTick()
+            XCTAssertEqual(h.workspace.pendingPID, 8)
+            XCTAssertTrue(h.prompts.isEmpty)
+            h.browserReader.result = call
+            if !sameRoom { h.browserReader.result?.path = "/zyx-wvut-srq" }
+            h.workspace.focusChanged?()
+            await h.detector.pollTick()
+            XCTAssertEqual(h.prompts.count, sameRoom ? 1 : 0)
+        }
+    }
+
+    func testJoinFocusCanRediscoverToolbarBeforeTheNextTimerTick() async throws {
+        XCTAssertLessThan(MeetingCommunicationAXProbe.discoveryInterval(browser: true, document: call.host, windowID: nil), 0.23)
+        XCTAssertEqual(MeetingCommunicationAXProbe.discoveryInterval(browser: true, document: call.host, windowID: 8), 1)
+        XCTAssertEqual(MeetingCommunicationAXProbe.discoveryInterval(browser: false, document: nil, windowID: nil), 1)
+        let h = DetectorHarness()
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot(chrome)
+        h.browserReader.result = .init(
+            host: call.host, path: call.path, communicationCallState: .prejoin, communicationModuleID: "google-meet"
+        )
+        events.changed?()
+        await h.detector.pollTick()
+        h.workspace.focusChanged?()
+        await h.detector.pollTick()
+        h.browserReader.result = call
+        let retry = expectation(description: "One retry when the toolbar appears after focus")
+        h.detector.onDetectionWakeup = { retry.fulfill() }
+        await fulfillment(of: [retry], timeout: 1)
+        await h.detector.pollTick()
+        XCTAssertEqual(h.prompts.count, 1)
+        XCTAssertNil(h.workspace.pendingPID)
+    }
+
+    func testSlowOwnerAndMissingControlsDoNotRetireAndReofferTheSameCall() async throws {
+        let h = DetectorHarness()
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot(chrome)
+        h.browserReader.result = call
+        events.changed?()
+        await h.detector.pollTick()
+        let first = try XCTUnwrap(h.prompts.first)
+        h.audioProcessActivity.reading = .init(processes: [], owners: [], queryState: .unknown)
+        h.browserReader.result = nil
+        for _ in 0..<3 {
+            h.advance(65)
+            await h.detector.pollTick()
+            XCTAssertFalse(h.detector.canStart(episodeID: first.episodeID))
+        }
+        h.advance(3)
+        h.audioProcessActivity.reading = snapshot(chrome)
+        h.browserReader.result = call
+        await h.detector.pollTick()
+        XCTAssertEqual(h.prompts.count, 1)
+        XCTAssertTrue(h.detector.canStart(episodeID: first.episodeID))
+        h.browserReader.result?.callState = .ended
+        h.browserReader.result?.communicationCallState = .ended
+        events.changed?()
+        await h.detector.pollTick()
+        XCTAssertFalse(h.detector.canStart(episodeID: first.episodeID))
+    }
+
     func testPendingFocusStopsOnSwitchReleaseAndLock() async {
         let h = DetectorHarness()
         let events = prepare(h)
@@ -870,6 +947,7 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
             h.workspace.onEvent?(.init(kind: .activated, bundleIdentifier: bundle, processID: 8))
             await h.detector.pollTick()
             let id = try XCTUnwrap(h.prompts.first?.episodeID)
+            h.windowProvider.match?.microphoneState = .muted
             let connected = await h.detector.verifyStart(episodeID: id)
             XCTAssertTrue(connected)
             h.windowProvider.match = .init(windowID: bundle == chrome ? 42 : 43, documentID: bundle == chrome ? 2 : nil)

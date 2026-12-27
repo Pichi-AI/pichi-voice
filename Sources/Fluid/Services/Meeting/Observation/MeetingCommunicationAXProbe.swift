@@ -40,8 +40,9 @@ nonisolated enum MeetingCommunicationAXValue {
     }
 }
 
-/// Shared, bounded native reader. Discovery scans once per second; active reads use only
-/// validated cached call controls. Text inputs, chat text and participant names are not sampled.
+/// Shared, bounded native reader. A selected meeting document can replace its
+/// lobby controls without navigation. Its short rediscovery window runs only
+/// when requested, never on a new background timer.
 final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObservationReading, @unchecked Sendable {
     static let shared = MeetingCommunicationAXProbe()
     typealias Completion = @Sendable ([MeetingCommunicationObservation]?) -> Void
@@ -95,7 +96,10 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                 guard let value = try reader.value(app, kAXFocusedWindowAttribute as String),
                       CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
                 // swiftlint:disable:next force_cast - CF type ID verified above.
-                return (value as! AXUIElement)
+                let window = value as! AXUIElement
+                var owner: pid_t = 0
+                guard AXUIElementGetPid(window, &owner) == .success, owner == pid else { return nil }
+                return window
             }
             guard windows.count <= 16 else { return nil }
             var results: [MeetingCommunicationObservation] = []
@@ -104,8 +108,11 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                       let descriptor = MeetingMuteControlLocator.matchingWindow(processID: pid, frame: frame,
                         title: try reader.string(window, kAXTitleAttribute as String), windows: descriptors) else { continue }
                 let key = "\(pid):\(descriptor.windowID)"
+                let rediscover = Self.discoveryInterval(
+                    browser: browser && allowFocusedBrowserWindow, document: boundDocument, windowID: boundWindowID
+                )
                 var cached = self.cache[key]
-                if ProcessInfo.processInfo.systemUptime - (self.lastDiscovery[key] ?? -.infinity) >= 1 { cached = nil; self.cache[key] = nil }
+                if ProcessInfo.processInfo.systemUptime - (self.lastDiscovery[key] ?? -.infinity) >= rediscover { cached = nil; self.cache[key] = nil }
                 if let current = cached {
                     let controlsValid = try current.surface.controls.allSatisfy { try reader.validate($0.path) }
                     let areaValid = try current.areaPath.map { try reader.validate($0) } ?? true
@@ -113,7 +120,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                 }
                 if cached == nil {
                     let now = ProcessInfo.processInfo.systemUptime
-                    guard now - (self.lastDiscovery[key] ?? -.infinity) >= 1 else { continue }
+                    guard now - (self.lastDiscovery[key] ?? -.infinity) >= rediscover else { continue }
                     if self.lastDiscovery.count >= 64, self.lastDiscovery[key] == nil, let oldest = self.lastDiscovery.min(by: { $0.value < $1.value })?.key { self.lastDiscovery[oldest] = nil; self.cache[oldest] = nil }
                     self.lastDiscovery[key] = now
                     var areaPath: [AXUIElement]?, browserURL: String?
@@ -185,8 +192,12 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
         return descriptors.count <= 512 ? descriptors : nil
     }
 
+    static func discoveryInterval(browser: Bool, document: String?, windowID: UInt32?) -> TimeInterval {
+        browser && document != nil && windowID == nil ? 0.15 : 1
+    }
+
     /// A full-screen browser can expose its focused window while AXWindows is empty.
-    /// Only selected-browser or already bound microphone observations opt into this fallback.
+    /// Only selected browsers, exact document matches and already bound observations opt in.
     static func observationWindows<Element>(_ listed: [Element], allowFocused: Bool,
                                              focused: () throws -> Element?) rethrows -> [Element] {
         guard listed.isEmpty, allowFocused, let window = try focused() else { return listed }

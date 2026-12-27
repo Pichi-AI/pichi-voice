@@ -113,6 +113,8 @@ final class MeetingAutoDetector {
         var explicitCallEndedAt: Date?
         var unregistered = false
         var genericMatch: MeetingGenericCallMatch?
+        var previewSource: String?
+        var joinedFromPreview = false
     }
 
     private enum AudioEvidenceSource: Equatable {
@@ -205,6 +207,7 @@ final class MeetingAutoDetector {
     private var scanning = false
     private var pendingConfirmations: [Int32: UInt64]?
     private var pendingJoinPID: Int32?
+    private var retryJoin: Task<Void, Never>?
     private var lastJoinWakeup: Date?
     /// When each app was last in front before a disarm cleared the records.
     private var frontmostBeforeDisarm: [Int32: (bundleIdentifier: String, at: Date)] = [:]
@@ -356,11 +359,14 @@ final class MeetingAutoDetector {
     /// as a wakeup only. No focused element or value is used to infer a call.
     private func observePendingJoin(_ pid: Int32?) {
         guard self.pendingJoinPID != pid else { return }
+        self.retryJoin?.cancel()
+        self.retryJoin = nil
         self.pendingJoinPID = pid
         self.lastJoinWakeup = nil
         self.workspaceEvents.observePendingJoin(processID: pid) { [weak self] in
             guard let self, let pid, self.pendingJoinPID == pid, self.inputListening,
-                  self.workspaceEvents.frontmostProcessID == pid, let record = self.records[pid],
+                  let record = self.records[pid],
+                  self.workspaceEvents.frontmostProcessID == pid || record.previewSource != nil,
                   self.shouldObserve(record), record.processAudioWasActive, !record.hasLiveWindow else { return }
             let now = self.clock.now()
             guard self.lastJoinWakeup.map({ now.timeIntervalSince($0) >= 0.25 }) ?? true else { return }
@@ -368,7 +374,31 @@ final class MeetingAutoDetector {
             // UI activity in an unrelated preview does not invalidate a
             // confirmed call's audio or interfere with its pending Start.
             self.wakeForInput()
+            // Join can move focus before Leave is mounted. A single follow-up
+            // for a verified lobby avoids polling an idle browser more often.
+            if record.previewSource != nil, self.retryJoin == nil {
+                self.retryJoin = Task { [weak self] in
+                    do { try await Task.sleep(for: .milliseconds(230)) } catch { return }
+                    guard let self, self.pendingJoinPID == pid, !Task.isCancelled else { return }
+                    self.retryJoin = nil
+                    if self.records[pid]?.previewSource != nil { self.wakeForInput() }
+                }
+            }
         }
+    }
+
+    private func pendingOwner() -> Int32? {
+        guard self.inputListening, self.hasInputOwner, !self.audioQueryUnknown,
+              self.activityGate.isIdle || self.recordingAwaitingCall != nil else { return nil }
+        let front = self.workspaceEvents.frontmostProcessID
+        var preview: Int32?
+        var count = 0
+        for (pid, record) in self.records where record.processAudioWasActive && !record.hasLiveWindow {
+            guard !self.ambiguousOwners.contains(pid), self.shouldObserve(record) else { continue }
+            if front == pid { return pid }
+            if record.previewSource != nil { preview = pid; count += 1 }
+        }
+        return count == 1 ? preview : nil
     }
 
     func pollTick(runGeneration: UInt64? = nil) async {
@@ -425,15 +455,7 @@ final class MeetingAutoDetector {
         }
         guard self.isCurrentRun(runGeneration), self.inputRevision == revision else { return }
         self.committedRevision = revision
-        if self.inputListening, self.hasInputOwner, !self.audioQueryUnknown,
-           self.activityGate.isIdle || self.recordingAwaitingCall != nil,
-           let pid = self.workspaceEvents.frontmostProcessID, let record = self.records[pid],
-           !self.ambiguousOwners.contains(pid), self.shouldObserve(record),
-           record.processAudioWasActive, !record.hasLiveWindow {
-            self.observePendingJoin(pid)
-        } else {
-            self.observePendingJoin(nil)
-        }
+        self.observePendingJoin(self.pendingOwner())
         // Publish only after the complete snapshot is current. The prompt can be
         // tapped synchronously and must never escape from an interrupted scan.
         if let pending = self.pendingConfirmations {
@@ -755,7 +777,7 @@ final class MeetingAutoDetector {
             }
             return
         }
-        if record.genericMatch == match, var watched = self.watchedRecording,
+        if match.sameCall(as: record.genericMatch), var watched = self.watchedRecording,
            watched.pid == pid, watched.incarnation == record.incarnation,
            watched.browserCallEvidenceKey == record.windowEvidenceKey {
             // A muted microphone can release the stream while this call is still connected.
@@ -892,6 +914,8 @@ final class MeetingAutoDetector {
             if confirm { self.attemptConfirm(pid: pid, at: now) }
         } else {
             record.processAudioInactiveAt = now
+            record.previewSource = nil
+            record.joinedFromPreview = false
             if record.audioEvidenceSource == .process {
                 record.audioEvidenceAt = nil
                 record.audioEvidenceSource = nil
@@ -1067,6 +1091,23 @@ final class MeetingAutoDetector {
     }
 
     func handleBrowserTabURL(_ url: BrowserTabURL?, pid: Int32, bundleIdentifier: String, at now: Date) {
+        if self.inputListening, var record = self.records[pid], record.processAudioWasActive {
+            // A verified lobby followed by connected controls on the same
+            // document is sufficient even if the user switched to taking notes.
+            if let url, let module = url.communicationModuleID, let phase = url.communicationCallState {
+                let source = module + "|" + url.host + url.path
+                record.joinedFromPreview = phase == .inCall && (record.previewSource == source ||
+                    (record.joinedFromPreview && record.windowEvidenceKey == "url:\(url.host)\(url.path)"))
+                record.previewSource = phase == .prejoin ? source : nil
+            } else if let url, let previous = record.previewSource, url.callState == .unknown,
+                      previous.hasSuffix("|" + url.host + url.path) {
+                record.joinedFromPreview = false
+            } else {
+                record.previewSource = nil
+                record.joinedFromPreview = false
+            }
+            self.records[pid] = record
+        }
         if let url {
             let source = "url:\(url.host)\(url.path)"
             let record = self.records[pid]
@@ -1194,10 +1235,12 @@ final class MeetingAutoDetector {
         }
         let frontmostPasses = audioEvidenceSource == .process ? record.lastFrontmostAt != nil : self.isFrontmostNearEdge(record, edge: audioEvidenceAt)
         // A verified, uniquely identified Zoom meeting can start minimized.
-        // The foreground requirement still applies to unknown and browser UIs.
+        // Unknown clients still require a foreground toolbar.
         let identifiedZoom = self.inputListening && audioEvidenceSource == .process
             && record.bundleIdentifier == "us.zoom.xos" && record.hasLiveWindow
-        guard frontmostPasses || identifiedZoom else {
+        let joinedInBrowser = self.inputListening && audioEvidenceSource == .process &&
+            record.tier == .browserTier2 && record.joinedFromPreview && record.communicationCallState == .inCall
+        guard frontmostPasses || identifiedZoom || joinedInBrowser else {
             self.logConfirmRejected("frontmost", record: record)
             return
         }
@@ -1327,7 +1370,7 @@ final class MeetingAutoDetector {
         let revision = self.inputRevision
         if let generic = record.genericMatch {
             let current = await self.connectedWindow(for: record)
-            guard current == generic, generic.documentID == nil || self.isBrowserDetectionEnabled() else { return false }
+            guard generic.sameCall(as: current), generic.documentID == nil || self.isBrowserDetectionEnabled() else { return false }
         } else if record.tier == .browserTier2 {
             guard let url = await self.browserTabReader.frontmostTabURL(bundleIdentifier: record.bundleIdentifier, processID: record.pid),
                   url.callState == .inCall || url.communicationCallState == .inCall,
@@ -1577,7 +1620,10 @@ final class MeetingAutoDetector {
                 // audio is app-specific and therefore wins over that global signal.
                 let micReleasedLongEnough = (record.processAudioObserved || (record.tier == .nativeTier1 && self.audioQueryUnknown)) ? false :
                     (self.lastMicReleaseAt.map { now.timeIntervalSince($0) >= Self.micReleaseEpisodeEndSeconds } == true)
-                ended = windowGone || micReleasedLongEnough || processAudioInactiveLongEnough
+                // A stalled owner query plus a missing AX tree is not a hangup.
+                // Keep the suppression key but never allow Start on stale evidence.
+                let uncertain = self.inputListening && (self.audioQueryUnknown || self.ambiguousOwners.contains(episode.pid))
+                ended = !uncertain && (windowGone || micReleasedLongEnough || processAudioInactiveLongEnough)
             } else {
                 ended = true // the app quit
             }

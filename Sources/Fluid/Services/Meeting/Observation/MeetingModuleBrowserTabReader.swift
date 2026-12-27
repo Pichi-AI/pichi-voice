@@ -20,7 +20,9 @@ final class MeetingModuleBrowserTabReader: BrowserTabReading {
         guard modules.registry.candidates(bundleIdentifier: bundleIdentifier).contains(where: { $0.matches(bundleIdentifier: bundleIdentifier, documentURL: document) }) else { return url }
         let application = MeetingApplicationIdentity(bundleIdentifier: bundleIdentifier, processID: processID, displayName: bundleIdentifier)
         let observations: [MeetingCommunicationObservation] = await withCheckedContinuation { continuation in
-            self.probe.request(application: application, boundWindowID: nil, boundDocument: document, allowFocusedBrowserWindow: false, modules: modules) {
+            // Chrome can return an empty AXWindows array for the selected tab.
+            // The fallback still has to match this exact document and its owner.
+            self.probe.request(application: application, boundWindowID: nil, boundDocument: document, allowFocusedBrowserWindow: true, modules: modules) {
                 continuation.resume(returning: $0 ?? [])
             }
         }

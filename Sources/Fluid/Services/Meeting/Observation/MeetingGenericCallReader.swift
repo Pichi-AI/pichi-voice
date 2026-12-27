@@ -122,7 +122,7 @@ nonisolated struct MeetingGenericCallScan<Reader: MeetingGenericCallReading>: Me
                 switch action {
                 case .preview: throw Refusal.ambiguous
                 case .exit: exits.append(control)
-                case .microphone: mics.append(control)
+                case .mute, .unmute: mics.append(control)
                 }
                 return true
             }
@@ -140,17 +140,22 @@ nonisolated struct MeetingGenericCallScan<Reader: MeetingGenericCallReading>: Me
             }
             guard try surface.controls.allSatisfy({ try scan.reader.validate($0.path) }),
                   try GenericCallControls.action(scan.reader.labels(exitButton)) == .exit,
-                  try GenericCallControls.action(scan.reader.labels(micButton)) == .microphone,
+                  let microphone = try GenericCallControls.action(scan.reader.labels(micButton)),
+                  microphone == .mute || microphone == .unmute,
                   let id = try scan.reader.windowID(window, pid: processID, bundle: bundleIdentifier), id != 0,
                   try surface.stillOwnsFrames(reader: &scan),
                   try scan.reader.activeWindow(pid: processID, bundle: bundleIdentifier) == window else { return nil }
-            return MeetingGenericCallMatch(windowID: id, documentID: surface.urlFingerprint)
+            return MeetingGenericCallMatch(
+                windowID: id,
+                documentID: surface.urlFingerprint,
+                microphoneState: microphone == .unmute ? .muted : .unmuted
+            )
         } catch { return nil }
     }
 }
 
 private nonisolated enum GenericCallControls {
-    case exit, microphone, preview
+    case exit, mute, unmute, preview
 
     /// Normalize once per label. Only a potential shortcut suffix needs the
     /// shared selector's stricter check, never a second AX read per unrelated button.
@@ -161,16 +166,19 @@ private nonisolated enum GenericCallControls {
             let name = text.range(of: " (").map { String(text[..<$0.lowerBound]) } ?? text
             let action: Self
             switch name {
-            case "leave call", "end call", "hang up", "leave meeting", "end meeting", "leave conference",
+            case "leave call", "end call", "hang up", "leave meeting", "leave the meeting", "end meeting", "leave conference",
                  "покинуть звонок", "выйти из звонка", "завершить звонок", "завершить вызов",
                  "покинуть встречу", "выйти из встречи", "завершить встречу", "выйти из конференции":
                 action = .exit
-            case "mute", "unmute", "mute microphone", "unmute microphone", "turn on microphone", "turn off microphone",
-                 "mute my audio", "unmute my audio", "включить микрофон", "отключить микрофон", "выключить микрофон",
-                 "включить мой звук", "выключить мой звук":
-                action = .microphone
+            case "mute", "mute microphone", "turn off microphone", "mute my audio",
+                 "отключить микрофон", "выключить микрофон", "выключить мой звук":
+                action = .mute
+            case "unmute", "unmute microphone", "turn on microphone", "unmute my audio",
+                 "включить микрофон", "включить мой звук":
+                action = .unmute
             case "join", "join now", "join meeting", "ask to join", "rejoin", "start meeting", "accept call",
                  "test microphone", "test mic", "test speaker", "test audio", "check speakers",
+                 "log-in", "log in", "sign in", "join options", "i am the host", "войти", "войти в аккаунт",
                  "присоединиться", "присоединиться к встрече", "запросить доступ", "подключиться", "вернуться в звонок",
                  "проверить микрофон", "проверка микрофона", "проверить звук", "ответить":
                 return .preview

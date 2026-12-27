@@ -67,10 +67,11 @@ final class MeetingGenericCallReaderTests: XCTestCase {
 
     func testBoundToolbarWithExplicitExitAndSelfMicrophone() {
         var tree = Tree()
-        XCTAssertEqual(tree.read(), .init(windowID: 32, documentID: nil))
+        XCTAssertEqual(tree.read(), .init(windowID: 32, documentID: nil, microphoneState: .unmuted))
         tree.roles["exit"] = "AXPopUpButton"
         tree.text["exit"] = ["Завершить звонок"]
         tree.text["mic"] = ["Включить микрофон (⌘ + M)"]
+        XCTAssertEqual(tree.read()?.microphoneState, .muted)
         XCTAssertEqual(tree.read()?.windowID, 32)
         tree.text["mic"] = ["Turn off microphone"]
         tree.edges["bar"] = ["exit", "wrap"]
@@ -78,6 +79,27 @@ final class MeetingGenericCallReaderTests: XCTestCase {
         XCTAssertEqual(tree.read()?.windowID, 32)
         tree.text["exit"] = ["Leave"]
         XCTAssertNil(tree.read(), "A generic exit control is not a call")
+    }
+
+    func testJitsiBeforeJoinAndWaitingForModeratorAlreadyHaveBothButtons() throws {
+        var tree = browser("https://meet.jit.si/private-fixture")
+        tree.text["exit"] = ["Leave the meeting"]
+        tree.text["mic"] = ["Unmute microphone"]
+        tree.roles["blocker"] = "AXButton"
+        tree.edges["bar"] = ["exit", "mic", "blocker"]
+        for label in ["Join meeting", "Join options", "Log-in", "Sign in", "Войти"] {
+            tree.text["blocker"] = [label]
+            XCTAssertNil(tree.read(browser: true), label)
+        }
+        tree.edges["bar"] = ["exit", "mic"]
+        let muted = try XCTUnwrap(tree.read(browser: true))
+        XCTAssertEqual(muted.microphoneState, .muted)
+        tree.text["mic"] = ["Mute microphone"]
+        let live = try XCTUnwrap(tree.read(browser: true))
+        XCTAssertEqual(live.microphoneState, .unmuted)
+        XCTAssertTrue(muted.sameCall(as: live))
+        tree.text["mic"] = ["Mute", "Unmute"]
+        XCTAssertNil(tree.read(browser: true))
     }
 
     func testShallowNativeControlsNeedAnActualToolbar() {
@@ -136,7 +158,7 @@ final class MeetingGenericCallReaderTests: XCTestCase {
 
     func testDocumentIsOpaqueAndCannotChangeOrFallBackToANativeWindow() {
         var tree = self.browser(room)
-        XCTAssertEqual(tree.read(browser: true), .init(windowID: 32, documentID: room.hashValue))
+        XCTAssertEqual(tree.read(browser: true), .init(windowID: 32, documentID: room.hashValue, microphoneState: .unmuted))
         XCTAssertEqual(tree.read()?.documentID, room.hashValue)
         tree.nextURL = "https://call.example.invalid/abc#two"
         XCTAssertNil(tree.read(browser: true))
