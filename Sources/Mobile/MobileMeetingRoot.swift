@@ -368,7 +368,9 @@ struct MobileMeetingRoot: View {
                offer.state == .interrupted || offer.state == .failed {
                 historyPath = [offer.id]
             }
-            Task { await refreshHistory() }
+            if Self.reloadsHistory(from: previous, to: state) {
+                Task { await refreshHistory() }
+            }
         }
         .onChange(of: destination) { previous, selected in
             if previous == .settings, selected != .settings, settingsPath.last == .account {
@@ -1339,6 +1341,15 @@ struct MobileMeetingRoot: View {
                       from start: MeetingSegmentPlaybackPlan.Start) {
         following.follow(playback)
         playback.play(session: session, trackID: track, places: MeetingSpokenWords.places(of: words.paragraphs), from: start)
+    }
+
+    /// The list is hidden during Stop. Once it opens, both the row and the page take progress
+    /// directly from the coordinator. Reading the entire library for each stage delays saves
+    /// on the same store. Keep the first read and the one after the result is saved.
+    static func reloadsHistory(from previous: MeetingCoordinatorState, to state: MeetingCoordinatorState) -> Bool {
+        if case .stopping = state { return false }
+        if case let .processing(id, _) = previous, case .processing(id, _) = state { return false }
+        return true
     }
 
     /// Success when capture ends normally and a warning when it ends early; nothing on restore.
