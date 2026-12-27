@@ -739,6 +739,10 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
             try require(result.confirmedLocalUserTokens == (confirmed ? [token] : [])
                 && recorder.progress.allSatisfy { $0.confirmedLocalUserTokens == [] },
                 "Only a complete, distinct and strictly matched pair can confirm at EOF")
+            let events = scope.snapshot
+            try require(events.filter { $0 == "voice-graph-prepared" }.count == 1
+                && (events.firstIndex(of: "voice-graph-prepared") ?? events.count) < (events.firstIndex(of: "voice-encode") ?? 0),
+                "Join the cold graph before the single final encode")
             try require(scope.encodedClipFrameHistory == [[[61_440, 61_440]]] && result.acceptedThroughSample == 128_000
                 && result.processedThroughSample == 128_000 && result.asrStableThroughSample == 128_000,
                 "One encoding consumes both disjoint halves including the final quality block, preserving coverage")

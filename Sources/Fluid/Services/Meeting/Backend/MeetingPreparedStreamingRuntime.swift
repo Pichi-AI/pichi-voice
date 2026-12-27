@@ -100,6 +100,26 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
     private var incompleteOwnerProfiles = Set<MeetingBackendSpeakerToken>()
     private var confirmedOwnerTokens: Set<MeetingBackendSpeakerToken> = []
     private var ownerEncoderUnavailable = false
+    private var ownerPreparation: Task<Void, Never>?
+
+    /// Called before publishing this adapter to the controller. The one worker
+    /// joins the task before encoding, or cancels and joins on every exit.
+    func prepareOwnerGraphIfNeeded() {
+        guard self.verifyOwnerDuringCapture, self.inferenceGate == nil, self.ownerPreparation == nil else { return }
+        self.ownerPreparation = Task(priority: .utility) { [runtime] in
+            await runtime.prepareOwnerGraph()
+        }
+    }
+
+    private func joinOwnerPreparation() async {
+        guard let preparation = self.ownerPreparation else { return }
+        await withTaskCancellationHandler {
+            await preparation.value
+        } onCancel: {
+            preparation.cancel()
+        }
+        self.ownerPreparation = nil
+    }
 
     struct OwnerEvidence: Sendable {
         let samples: [MeetingSpeakerVoiceSamples]
@@ -296,6 +316,8 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
     /// joined cleanup is still awaited before its factory and the prepared ASR can be released.
     func cleanup() async {
         self.lock.withLock { self.closed = true }
+        self.ownerPreparation?.cancel()
+        await self.joinOwnerPreparation()
         await self.diarizer.cleanupStreaming()
         self.speakers.removeAll()
         self.ownerSamples = nil
@@ -358,6 +380,7 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
     private func verifyLiveOwner(final: Bool = false) async throws {
         guard self.verifyOwnerDuringCapture, !self.ownerEncoderUnavailable,
               let samples = self.ownerSamples?.liveExcerpts(final: final, preserveCadenceAtEOF: self.preserveOwnerCadenceAtEOF), !samples.isEmpty else { return }
+        await self.joinOwnerPreparation()
         let policy = final && self.ownerSamples?.isSingleVoiceCandidate == true
             ? self.ownerVerificationPolicy.forSingleVoiceAtEOF(samples) : self.ownerVerificationPolicy
         try Task.checkCancellation()
