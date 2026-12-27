@@ -17,6 +17,8 @@ final class MeetingGenericCallReaderTests: XCTestCase {
         var fail = false
         var frameURL: String?
         var replaceMic = false
+        var disabled = Set<String>()
+        func enabled(_ button: String) -> Bool { !disabled.contains(button) }
         var prohibitDocumentRead = false
 
         func role(_ element: String) -> String { roles[element] ?? "AXGroup" }
@@ -136,6 +138,34 @@ final class MeetingGenericCallReaderTests: XCTestCase {
         tree.roles["anonymous"] = "AXButton"
         tree.edges["stage"] = ["bar", "peer"]
         tree.edges["peer"] = ["mic"]
+        XCTAssertNil(tree.read(browser: true))
+    }
+
+    func testShortFinishRequiresCameraAndScreenSharingBesideLiveLocalMic() throws {
+        var tree = browser("https://unregistered.example.invalid/room")
+        tree.text["exit"] = ["Завершить"]
+        tree.roles["mic"] = "AXCheckBox"
+        tree.text["mic"] = ["Включить микрофон"]
+        XCTAssertNil(tree.read(browser: true))
+        tree.roles["camera"] = "AXCheckBox"
+        tree.text["camera"] = ["Включить камеру"]
+        tree.roles["share"] = "AXButton"
+        tree.text["share"] = ["Показать экран в режиме Текст"]
+        tree.edges["bar"] = ["exit", "wrap"]
+        tree.edges["wrap"] = ["mic", "camera", "share"]
+        XCTAssertEqual(try XCTUnwrap(tree.read(browser: true)).microphoneState, .muted)
+        for name in ["exit", "mic", "camera", "share"] {
+            tree.disabled = [name]
+            XCTAssertNil(tree.read(browser: true), name)
+        }
+        tree.disabled = []
+        tree.roles["join"] = "AXButton"
+        tree.text["join"] = ["Создать встречу"]
+        tree.edges["bar"] = ["exit", "wrap", "join"]
+        XCTAssertNil(tree.read(browser: true))
+        tree.edges["bar"] = ["exit", "wrap"]
+        tree.edges["wrap"] = ["mic", "camera"]
+        tree.edges["stage"] = ["bar", "share"]
         XCTAssertNil(tree.read(browser: true))
     }
 

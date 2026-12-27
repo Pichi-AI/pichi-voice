@@ -32,6 +32,7 @@ nonisolated protocol MeetingGenericCallReading: MeetingCommunicationAXHierarchyR
     mutating func activeWindow(pid: Int32, bundle: String) throws -> Element?
     mutating func windowID(_ window: Element, pid: Int32, bundle: String) throws -> UInt32?
     mutating func labels(_ button: Element) throws -> [String]
+    mutating func enabled(_ button: Element) throws -> Bool
     mutating func validate(_ path: [Element]) throws -> Bool
 }
 
@@ -63,6 +64,10 @@ extension MeetingMuteControlLocator.Reader: MeetingGenericCallReading {
               ) else { return nil }
         // No title fallback: sibling windows at the exact same position are ambiguous.
         return MeetingMuteControlLocator.matchingWindow(processID: pid, frame: frame, title: nil, windows: windows)?.windowID
+    }
+
+    mutating func enabled(_ button: AXUIElement) throws -> Bool {
+        try value(button, kAXEnabledAttribute as String) as? Bool == true
     }
 
     mutating func labels(_ button: AXUIElement) throws -> [String] {
@@ -117,19 +122,23 @@ nonisolated struct MeetingGenericCallScan<Reader: MeetingGenericCallReading>: Me
 
             var exits: [Hierarchy.Control] = [], mics: [Hierarchy.Control] = []
             var rosters: [Hierarchy.Control] = []
+            var cameras: [Hierarchy.Control] = [], shares: [Hierarchy.Control] = []
+            var exitAction: GenericCallControls?
             let surface = try Hierarchy.surface(prefix: area ?? [window], browserURL: url, reader: &scan) { control, scan in
                 guard let element = control.path.last else { return false }
                 guard let action = GenericCallControls.action(try scan.reader.labels(element)) else { return false }
                 switch action {
                 case .preview: throw Refusal.ambiguous
-                case .exit: exits.append(control)
+                case .exit, .finish: exits.append(control); exitAction = action
                 case .mute, .unmute: mics.append(control)
                 case .participants: rosters.append(control)
+                case .camera: cameras.append(control)
+                case .share: shares.append(control)
                 }
                 return true
             }
 
-            guard let surface, exits.count == 1, mics.count == 1 else { return nil }
+            guard let surface, exits.count == 1, mics.count == 1, let exitAction else { return nil }
             let close = exits[0].path, mic = mics[0].path
             guard let exitButton = close.last, let micButton = mic.last,
                   try ["AXButton", "AXPopUpButton"].contains(scan.reader.role(exitButton)),
@@ -141,6 +150,17 @@ nonisolated struct MeetingGenericCallScan<Reader: MeetingGenericCallReading>: Me
                       try scan.reader.role(close[1]) == "AXToolbar" else { return nil }
             }
             var participantCount: Int?
+            if exitAction == .finish {
+                // A short Finish action is also used by recorders and device
+                // tests. Require two more live actions in this same web toolbar.
+                let nearbyCameras = Hierarchy.closest(to: exits[0], among: cameras)
+                let nearbyShares = Hierarchy.closest(to: exits[0], among: shares)
+                guard area != nil, nearbyCameras.count == 1, nearbyShares.count == 1,
+                      let camera = nearbyCameras[0].path.last, let share = nearbyShares[0].path.last,
+                      try scan.reader.enabled(camera), try scan.reader.enabled(share),
+                      try GenericCallControls.action(scan.reader.labels(camera)) == .camera,
+                      try GenericCallControls.action(scan.reader.labels(share)) == .share else { return nil }
+            }
             if rosters.count == 1, let roster = rosters.first,
                Hierarchy.closest(to: exits[0], among: [roster]).count == 1,
                let participants = roster.path.last,
@@ -148,7 +168,8 @@ nonisolated struct MeetingGenericCallScan<Reader: MeetingGenericCallReading>: Me
                 participantCount = count
             }
             guard try surface.controls.allSatisfy({ try scan.reader.validate($0.path) }),
-                  try GenericCallControls.action(scan.reader.labels(exitButton)) == .exit,
+                  try scan.reader.enabled(exitButton), try scan.reader.enabled(micButton),
+                  try GenericCallControls.action(scan.reader.labels(exitButton)) == exitAction,
                   let microphone = try GenericCallControls.action(scan.reader.labels(micButton)),
                   microphone == .mute || microphone == .unmute,
                   let id = try scan.reader.windowID(window, pid: processID, bundle: bundleIdentifier), id != 0,
@@ -165,7 +186,7 @@ nonisolated struct MeetingGenericCallScan<Reader: MeetingGenericCallReading>: Me
 }
 
 private nonisolated enum GenericCallControls: Equatable {
-    case exit, mute, unmute, preview
+    case exit, mute, unmute, preview, finish, camera, share
     case participants(Int)
 
     /// Normalize once per label. Only a potential shortcut suffix needs the
@@ -177,6 +198,11 @@ private nonisolated enum GenericCallControls: Equatable {
             let name = text.range(of: " (").map { String(text[..<$0.lowerBound]) } ?? text
             let action: Self
             switch name {
+            case "завершить", "finish": action = .finish
+            case "включить камеру", "выключить камеру", "отключить камеру", "start camera", "stop camera",
+                 "turn on camera", "turn off camera": action = .camera
+            case "показать экран", "показать экран в режиме текст", "показать экран в режиме движение",
+                 "начать демонстрацию экрана", "share screen", "start sharing your screen": action = .share
             case "leave call", "end call", "hang up", "leave meeting", "leave the meeting", "end meeting", "leave conference",
                  "покинуть звонок", "выйти из звонка", "завершить звонок", "завершить вызов",
                  "покинуть встречу", "выйти из встречи", "завершить встречу", "выйти из конференции":
@@ -190,6 +216,7 @@ private nonisolated enum GenericCallControls: Equatable {
             case "join", "join now", "join meeting", "ask to join", "rejoin", "start meeting", "accept call",
                  "test microphone", "test mic", "test speaker", "test audio", "check speakers",
                  "log-in", "log in", "sign in", "join options", "i am the host", "войти", "войти в аккаунт",
+                 "создать встречу", "создать видеовстречу", "настройки и проверка звука", "остаться",
                  "присоединиться", "присоединиться к встрече", "запросить доступ", "подключиться", "вернуться в звонок",
                  "проверить микрофон", "проверка микрофона", "проверить звук", "ответить":
                 return .preview
