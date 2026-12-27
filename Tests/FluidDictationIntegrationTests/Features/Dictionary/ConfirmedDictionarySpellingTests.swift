@@ -53,19 +53,22 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
 
     @discardableResult
     private func edit(_ id: UUID, _ heard: String, _ label: String) throws -> Bool {
-        let before = try XCTUnwrap(self.history.entries.first { $0.id == id }).sourceTranscriptText
+        let previous = try XCTUnwrap(self.history.entries.first { $0.id == id })
+        let before = previous.sourceTranscriptText
         let range = (before as NSString).range(of: heard)
         let edit = try XCTUnwrap(DictionaryInlineTextEdit(sourceText: before, range: range))
         let change = try XCTUnwrap(DictionaryInlineCorrection(edit: edit, replacement: label, canonicalTerms: self.worker.dictionaryEntries.map(\.replacement)))
-        let candidate = try XCTUnwrap(change.candidate)
-        let selection = try XCTUnwrap(DictionaryHistoryWordSelection(entryID: id, sourceText: before, range: XCTUnwrap(candidate.sourceUTF16Range), isOriginal: true))
+        let profile = PrivateProfileStorage.current
         XCTAssertTrue(self.history.applyWordCorrection(entryID: id,
             expectedText: before,
             range: range,
             replacement: label,
-            profile: selection.profile,
+            profile: profile,
             isOriginal: true,
-            confirmationRange: selection.range))
+            confirmationRange: change.candidate?.sourceUTF16Range))
+        defer { self.service.retractReplacedApproval(previous: previous, range: range, profile: profile) }
+        guard let candidate = change.candidate, let selected = candidate.sourceUTF16Range,
+              let selection = DictionaryHistoryWordSelection(entryID: id, sourceText: before, range: selected, isOriginal: true) else { return false }
         return self.service.enqueueInline(candidate: candidate, selection: selection, expectedText: change.plan.text, correctionPlan: change.plan)
     }
 
@@ -182,6 +185,60 @@ final class ConfirmedDictionarySpellingTests: XCTestCase {
         XCTAssertEqual(self.worker.dictionaryEntries.map(\.replacement), ["Zorbino"])
         XCTAssertEqual(self.replay("Zarbina, Zorbina."), "Zorbino, Zorbina.")
         XCTAssertEqual(self.panel.presentedSessions.count, 1)
+    }
+
+    func testDeletingOrInvalidatingAConfirmedWordRetractsOnlyItsOwnApproval() async throws {
+        let initial = Entry(triggers: ["manual"], replacement: "Zorbina")
+        self.settings.customDictionaryEntries = [initial]
+        for replacement in ["", "???"] {
+            let id = self.add("📌 Open Zarbina.")
+            XCTAssertTrue(try self.edit(id, "Zarbina", "Zorbina"))
+            await self.worker.finishHistoryEdits()
+            XCTAssertEqual(self.replay("Zarbina"), "Zorbina")
+            let previous = try XCTUnwrap(self.history.entries.first)
+            let range = try XCTUnwrap(previous.sourceFragments.first?.range)
+            self.service.retractReplacedApproval(previous: previous, range: range, profile: PrivateProfileStorage.current)
+            await self.worker.finishHistoryEdits()
+            XCTAssertEqual(self.replay("Zarbina"), "Zorbina", "The same approval is still current")
+            _ = try self.edit(id, "Zorbina", replacement)
+            await self.worker.finishHistoryEdits()
+            XCTAssertEqual(self.worker.dictionaryEntries, [initial])
+            XCTAssertEqual(self.replay("Zarbina"), "Zarbina")
+            XCTAssertTrue(self.panel.presentedSessions.isEmpty)
+        }
+    }
+
+    func testRetractionPreservesEachIndependentHistoryConfirmationUntilTheLastOneIsGone() async throws {
+        for order in [[0, 1, 2], [2, 1, 0]] {
+            let entries = (0..<3).map { self.add("Open Zarbina #\($0)") }
+            for id in entries { XCTAssertTrue(try self.edit(id, "Zarbina", "Zorbina")) }
+            await self.worker.finishHistoryEdits()
+            for (index, row) in order.enumerated() {
+                _ = try self.edit(entries[row], "Zorbina", "")
+                await self.worker.finishHistoryEdits()
+                XCTAssertEqual(self.replay("Zarbina"), index == 2 ? "Zarbina" : "Zorbina")
+            }
+            XCTAssertTrue(self.worker.dictionaryEntries.isEmpty)
+        }
+    }
+
+    func testRetractionLeavesLaterManualEditsAndExpiredApprovalsAlone() async throws {
+        let id = self.add("Open Zarbina")
+        XCTAssertTrue(try self.edit(id, "Zarbina", "Zorbina"))
+        await self.worker.finishHistoryEdits()
+        var manual = try XCTUnwrap(self.worker.dictionaryEntries.first)
+        manual.triggers.append("external")
+        self.settings.customDictionaryEntries = [manual]
+        _ = try self.edit(id, "Zorbina", "")
+        await self.worker.finishHistoryEdits()
+        XCTAssertEqual(self.worker.dictionaryEntries, [manual])
+        let next = self.add("Open Pichhii")
+        XCTAssertTrue(try self.edit(next, "Pichhii", "Pichi"))
+        await self.worker.finishHistoryEdits()
+        self.now.addTimeInterval(601)
+        _ = try self.edit(next, "Pichi", "")
+        await self.worker.finishHistoryEdits()
+        XCTAssertEqual(self.replay("Pichhii"), "Pichi")
     }
 
     func testHistoryUndoOwnsOnlyTheAddedTriggerAndItsSampleEvenWhenTheDecoderDisagrees() async throws {

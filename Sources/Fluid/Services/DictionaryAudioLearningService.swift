@@ -106,6 +106,9 @@ final class DictionaryAudioLearningService {
     }
     private var wordOnlyCorrections: [UUID: WordSave] = [:]
     private var observations: [UUID: SpellingObservation] = [:]
+    // Another history edit may confirm the very same spelling without adding
+    // a trigger. Keep its approval only for the lifetime of the originating save.
+    private var confirmations: [UUID: [UUID: HistoryEdit]] = [:]
     private var historyEdits: [@MainActor () async -> Void] = []
     private var historyTask: Task<Void, Never>?
     private var editedEntries: [UUID: SettingsStore.CustomDictionaryEntry] = [:]
@@ -235,10 +238,27 @@ final class DictionaryAudioLearningService {
 
     func supersedeHistoryEdit(_ edit: HistoryEdit) async throws -> SavedCorrection? {
         self.observations = self.observations.filter { $0.value.history?.sameOccurrence(as: edit) != true }
-        guard let previous = self.wordOnlyCorrections.values.first(where: { $0.history?.sameOccurrence(as: edit) == true }),
-              previous.history?.approvalID != edit.approvalID,
-              self.ownershipNow().timeIntervalSince(previous.savedAt) < 600,
-              try await self.undoSavedCorrection(previous.receipt) else { return nil }
+        guard let previous = self.wordOnlyCorrections.values.first(where: { $0.history?.sameOccurrence(as: edit) == true })?.history,
+              previous.approvalID != edit.approvalID else { return nil }
+        return try await self.retractHistoryApproval(previous)
+    }
+
+    private func historySave(_ edit: HistoryEdit) -> WordSave? {
+        self.wordOnlyCorrections.values.first {
+            $0.history?.approvalID == edit.approvalID && $0.history?.sameOccurrence(as: edit) == true &&
+                self.ownershipNow().timeIntervalSince($0.savedAt) < 600
+        }
+    }
+
+    func ownsHistoryApproval(_ edit: HistoryEdit) -> Bool {
+        self.historySave(edit) != nil || self.confirmations.values.contains { values in
+            values.values.contains { $0.approvalID == edit.approvalID && $0.sameOccurrence(as: edit) }
+        }
+    }
+
+    func retractHistoryApproval(_ edit: HistoryEdit) async throws -> SavedCorrection? {
+        guard self.learningEnabled, let previous = self.historySave(edit), !edit.isConfirmed(as: previous.receipt.correctedText),
+              try await self.undoSavedCorrection(previous.receipt, isRevision: true) else { return nil }
         return previous.receipt
     }
 
@@ -280,7 +300,20 @@ final class DictionaryAudioLearningService {
             self.observations[evidenceID] = SpellingObservation(candidate, targetID: entry.id, history: history, savedAt: ownershipDate)
         }
         // History's acoustic-only target still publishes after a successful extraction.
-        if history != nil, target.addedTrigger == nil { return nil }
+        if let history, target.addedTrigger == nil {
+            if target.reason == nil,
+               let owner = self.wordOnlyCorrections.values.first(where: {
+                   $0.history != nil && $0.entry.id == entry.id &&
+                       $0.receipt.addedTrigger?.caseInsensitiveCompare(candidate.heardText) == .orderedSame &&
+                       $0.receipt.correctedText == candidate.correctedText
+               }), owner.history?.approvalID != history.approvalID {
+                self.confirmations = self.confirmations.filter { self.wordOnlyCorrections[$0.key] != nil }
+                if self.confirmations.values.reduce(0, { $0 + $1.count }) < 128 {
+                    self.confirmations[owner.receipt.id, default: [:]][evidenceID] = history
+                }
+            }
+            return nil
+        }
         let retainedIDs = Set(self.wordOnlyCorrections.values.map { $0.entry.id })
         self.editedEntries = self.editedEntries.filter { retainedIDs.contains($0.key) }
         let created = target.previous == nil
@@ -327,17 +360,17 @@ final class DictionaryAudioLearningService {
     }
 
     /// Revert only this event. Existing words, other examples and later edits survive.
-    func undoSavedCorrection(_ receipt: SavedCorrection) async throws -> Bool {
+    func undoSavedCorrection(_ receipt: SavedCorrection, isRevision: Bool = false) async throws -> Bool {
         self.observations.removeValue(forKey: receipt.id)
         guard !receipt.wasAlreadyPresent else { return false }
         if let active = self.undoTasks[receipt.id] { return try await active.value }
-        let task = Task { @MainActor in try await self.performUndo(receipt) }
+        let task = Task { @MainActor in try await self.performUndo(receipt, isRevision: isRevision) }
         self.undoTasks[receipt.id] = task
         defer { self.undoTasks.removeValue(forKey: receipt.id) }
         return try await task.value
     }
 
-    private func performUndo(_ receipt: SavedCorrection) async throws -> Bool {
+    private func performUndo(_ receipt: SavedCorrection, isRevision: Bool) async throws -> Bool {
         guard receipt.isCurrent, PrivateProfileStorage.isReadable(self.profile), !self.retired else {
             throw PronunciationDictionaryStoreError.staleEvidence
         }
@@ -359,7 +392,25 @@ final class DictionaryAudioLearningService {
         guard receipt.isCurrent, PrivateProfileStorage.isReadable(self.profile), !self.retired else {
             throw PronunciationDictionaryStoreError.staleEvidence
         }
-        self.wordOnlyCorrections.removeValue(forKey: receipt.id)
+        let previous = self.wordOnlyCorrections.removeValue(forKey: receipt.id)
+        var confirmations = self.confirmations.removeValue(forKey: receipt.id) ?? [:]
+        // Retiring one occurrence differs from an explicit Undo of the rule.
+        // Transfer its ownership to a still-confirmed independent occurrence.
+        if isRevision, let previous, let (sample, edit) = confirmations.first(where: { $0.value.isConfirmed(as: receipt.correctedText) }) {
+            let successor = SavedCorrection(id: sample,
+                entry: receipt.entry,
+                heardText: receipt.heardText,
+                correctedText: receipt.correctedText,
+                profile: receipt.profile,
+                createdEntry: receipt.createdEntry,
+                audioWasSaved: false,
+                addedTrigger: receipt.addedTrigger,
+                historyRequestID: edit.requestID)
+            self.wordOnlyCorrections[sample] = WordSave(receipt: successor, expected: previous.expected, savedAt: previous.savedAt, history: edit)
+            confirmations.removeValue(forKey: sample)
+            if !confirmations.isEmpty { self.confirmations[sample] = confirmations }
+            return true
+        }
         let id = receipt.entry.id
         var entries = self.settings.customDictionaryEntries
         if let index = entries.firstIndex(where: { $0.id == id }) {
@@ -412,6 +463,7 @@ final class DictionaryAudioLearningService {
         self.createdEntries.removeAll()
         self.wordOnlyCorrections.removeAll()
         self.observations.removeAll()
+        self.confirmations.removeAll()
         self.historyEdits.removeAll()
         self.historyTask?.cancel()
         self.editedEntries.removeAll()

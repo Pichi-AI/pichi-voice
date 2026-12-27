@@ -45,6 +45,28 @@ final class HistoryDictionaryAudioLearningService {
         }
     }
 
+    /// Called only after a committed edit. Scope retraction to the selected fragment,
+    /// never to an automatic repeat, a moved neighbour or a removed history row.
+    func retractReplacedApproval(previous: TranscriptionHistoryEntry, range: NSRange, profile: PrivateProfileSnapshot) {
+        guard PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork,
+              let replaced = previous.sourceFragments.first(where: { $0.range == range && $0.isValid(in: previous.sourceTranscriptText) }),
+              let approval = replaced.correctionID, let original = replaced.originalRange else { return }
+        let history = self.historyStore ?? .shared
+        let worker = self.learning ?? .shared
+        let id = previous.id
+        let raw = previous.rawText
+        let edit = DictionaryAudioLearningService.HistoryEdit(entryID: id, original: original, approvalID: approval, requestID: nil, history: history)
+        guard worker.ownsHistoryApproval(edit) else { return }
+        _ = worker.enqueueHistoryEdit {
+            guard !Task.isCancelled, PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork,
+                  let current = history.entries.first(where: { $0.id == id }),
+                  current.rawText.utf16.elementsEqual(raw.utf16),
+                  !current.sourceFragments.contains(where: { $0.correctionID == approval }),
+                  let old = try? await worker.retractHistoryApproval(edit) else { return }
+            (self.overlay ?? .shared).withdrawSavedCorrection(old.id)
+        }
+    }
+
     /// Only a fresh, exactly mapped edit can approve a spelling. "Use original audio"
     /// is a replay of an existing fragment and stays on the acoustic path.
     @discardableResult

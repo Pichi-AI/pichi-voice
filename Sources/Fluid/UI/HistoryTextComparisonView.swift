@@ -361,15 +361,17 @@ struct HistoryTextComparisonView: View {
 
     private func commitInlineCorrection(range: NSRange, replacement: String) -> Bool {
         let history = self.historyStore ?? TranscriptionHistoryStore.shared
-        let protected = history.entries.first(where: { $0.id == self.entry.id })?.currentDictionaryReplacements.map(\.range) ?? []
-        guard let context = self.activeInlineCorrection,
+        guard let previous = history.entries.first(where: { $0.id == self.entry.id }),
+              let context = self.activeInlineCorrection,
               context.entryID == self.entry.id, context.edit.range == range,
-              let correction = DictionaryInlineCorrection(edit: context.edit, replacement: replacement,
-                                                          canonicalTerms: context.canonicalTerms, protectedRanges: protected)
+              let correction = DictionaryInlineCorrection(edit: context.edit,
+                  replacement: replacement,
+                  canonicalTerms: context.canonicalTerms,
+                  protectedRanges: previous.currentDictionaryReplacements.map(\.range))
         else { return false }
         let plan = correction.plan
         let candidate = correction.candidate
-        let rejected = history.entries.first(where: { $0.id == context.entryID })?.rejectedDictionaryReplacement(at: range, replacement: replacement)
+        let rejected = previous.rejectedDictionaryReplacement(at: range, replacement: replacement)
         guard history.applyWordCorrection(
             entryID: context.entryID, expectedText: context.edit.sourceText,
             range: range, replacement: replacement, profile: context.profile, isOriginal: true,
@@ -380,6 +382,11 @@ struct HistoryTextComparisonView: View {
         }
         self.activeInlineCorrection = nil
         self.inlineError = nil
+        // A valid revision goes first so it can resolve the original spelling. Even
+        // deletion or an edit ineligible for learning retires the replaced approval.
+        defer {
+            HistoryDictionaryAudioLearningService.shared.retractReplacedApproval(previous: previous, range: range, profile: context.profile)
+        }
         if let rejected {
             self.savedInlineCorrection = nil
             self.rejectionTask?.cancel()
