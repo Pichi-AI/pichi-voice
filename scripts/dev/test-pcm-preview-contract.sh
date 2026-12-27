@@ -40,22 +40,27 @@ swiftc -swift-version 6 -parse-as-library -default-isolation MainActor \
 
 # Compile the whole production attempt owner with inert external resource types. This verifies
 # deferred NER ownership without starting a native model or creating an audio file.
-python3 - "$pichi_build/ActualMemoryAttempt.swift" <<'PY'
+python3 - "$pichi_build/ActualMemoryAttempt.swift" "$pichi_build/ActualPCMSourceTimeline.swift" <<'PY'
 from pathlib import Path
 import sys
 source = Path('Sources/Fluid/Services/Meeting/MeetingProcessingPipelineMemoryAttempt.swift').read_text()
 transport = Path('Sources/Fluid/Services/Meeting/MeetingProcessingPipeline+MemoryAudio.swift').read_text()
 query = next(line for line in transport.splitlines() if line.startswith('typealias MeetingConfidentNonSpeechQuery'))
+timeline = Path('Sources/Fluid/Services/Meeting/MeetingPCMSourceTimeline.swift').read_text()
+# Match the production clock extension's nonisolated default in this
+# otherwise MainActor-only projection. Keep the actual timeline attached.
+timeline = timeline.replace('extension MeetingAudioClockMapping {', 'nonisolated extension MeetingAudioClockMapping {')
 # Use the actual capture clock values with the source timeline, without
 # dragging in the rest of the meeting model and its UI resources.
 models = Path('Sources/Fluid/Services/Meeting/MeetingModels.swift').read_text()
 clock = models[models.index('nonisolated struct MeetingMediaTime:'):models.index('nonisolated enum MeetingRecordingTimePolicyError:')]
 clock += models[models.index('nonisolated struct MeetingAudioClockSpan:'):models.index('nonisolated struct MeetingTimebaseMetadata:')]
-Path(sys.argv[1]).write_text('import CryptoKit\nimport Foundation\n' + clock + query + '\n' + source[:source.index('extension MeetingProcessingPipeline {')])
+Path(sys.argv[2]).write_text('import CryptoKit\n' + clock + timeline)
+Path(sys.argv[1]).write_text('import Foundation\n' + query + '\n' + source[:source.index('extension MeetingProcessingPipeline {')])
 PY
 swiftc -swift-version 6 -parse-as-library -default-isolation MainActor \
     -module-cache-path "$pichi_build/ModuleCache" "$pichi_build/ActualMemoryAttempt.swift" \
     Sources/Fluid/Services/Privacy/TranscriptTextRedacting.swift \
-    Sources/Fluid/Services/Meeting/MeetingPCMSourceTimeline.swift \
+    Sources/Fluid/Localization/AppLocalization.swift "$pichi_build/ActualPCMSourceTimeline.swift" \
     Tests/MeetingMemoryPreparationTests.swift -o "$pichi_build/preparation-tests"
 "$pichi_build/preparation-tests"
