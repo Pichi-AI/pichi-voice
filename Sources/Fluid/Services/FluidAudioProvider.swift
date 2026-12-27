@@ -539,16 +539,6 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
         }
         return try await self.pronunciationStore.originalAudioSamples(for: capture, entryID: entryID)
     }
-    private func negativeRevision() async -> UUID {
-        if let capture = self.dictationCaptureOptions { return capture.negatives?.revision ?? capture.leaseID }
-        return await DictionaryNegativeExampleStore.shared.revision()
-    }
-    private func negativeFrames(entryID: UUID, profileKey: String, modelKey: String) async -> [DictionaryMatchFrames] {
-        if let capture = self.dictationCaptureOptions {
-            return capture.negatives?.frames(entryID: entryID, profileKey: profileKey, modelKey: modelKey) ?? []
-        }
-        return await DictionaryNegativeExampleStore.shared.frames(entryID: entryID, profileKey: profileKey, modelKey: modelKey)
-    }
 
     init(
         modelOverride: SettingsStore.SpeechModel? = nil,
@@ -1864,7 +1854,11 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             let (index, profile, referenceKey, references) = word
             // Old isolated-query negatives must not be compared with sentence-context queries.
             let targetSuffix = profile.modelKey == self.pronunciationModelKey ? "" : ":" + self.pronunciationModelKey
-            let evidenceKey = referenceKey + ":shared-features-v1" + targetSuffix
+            let suffix = ":shared-features-v1" + targetSuffix
+            let evidenceKey = referenceKey + suffix
+            let keys = transfers[profile.id]?.vetoKeys ?? [referenceKey]
+            let negatives = compareNegatives && !hits.isEmpty
+                ? try await self.negativeFrames(entryID: profile.dictionaryEntryID, keys: keys, suffix: suffix) : []
             for hit in hits {
                 let indices = wordIndex.substantiallyOverlappingWordIndices(
                     startTime: Double(hit.frames.lowerBound) * 0.08,
@@ -1877,7 +1871,6 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                     values: Array(features.values[(hit.frames.lowerBound * features.hiddenSize)..<(hit.frames.upperBound * features.hiddenSize)])
                 )
                 if compareNegatives {
-                    let negatives = await self.negativeFrames(entryID: profile.dictionaryEntryID, profileKey: evidenceKey, modelKey: self.pronunciationModelKey)
                     let allowed = await DictionaryExperimentalMatcher.compareNegative(query: hitFrames, references: references, negatives: negatives)
                     if !allowed, self.compareNegativeExamples,
                        await self.negativeRevision() == negativeRevision { continue }
@@ -2052,7 +2045,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
             profile.enrollments.allSatisfy({ $0.modelKey == profile.modelKey })
         else { throw PronunciationDictionaryStoreError.outdatedModelRevision }
         if let cached = self.temporalReferenceCache[key] { return cached }
-        guard profile.enrollments.count >= 3 else { return [] }
+        guard profile.hasTemporalRecordings else { return [] }
         // Reserve a worst-case three-reference slot before encoding. Stable admission avoids
         // repeatedly evicting and encoding words when the active dictionary exceeds the budget.
         let reservation = 3 * 192 * 1024 * MemoryLayout<Float>.size
@@ -2455,6 +2448,26 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
 }
 
 extension FluidAudioProvider {
+    private func negativeRevision() async -> UUID {
+        if let capture = self.dictationCaptureOptions { return capture.negatives?.revision ?? capture.leaseID }
+        return await DictionaryNegativeExampleStore.shared.revision()
+    }
+    private func negativeFrames(entryID: UUID, profileKey: String, modelKey: String) async -> [DictionaryMatchFrames] {
+        if let capture = self.dictationCaptureOptions {
+            return capture.negatives?.frames(entryID: entryID, profileKey: profileKey, modelKey: modelKey) ?? []
+        }
+        return await DictionaryNegativeExampleStore.shared.frames(entryID: entryID, profileKey: profileKey, modelKey: modelKey)
+    }
+
+    private func negativeFrames(entryID: UUID, keys: Set<String>, suffix: String) async throws -> [DictionaryMatchFrames] {
+        var result: [DictionaryMatchFrames] = []
+        for key in keys.sorted() {
+            try Task.checkCancellation()
+            result += await self.negativeFrames(entryID: entryID, profileKey: key + suffix, modelKey: self.pronunciationModelKey)
+        }
+        return result
+    }
+
     private func admitPronunciations(
         leaseID: UUID, modelKey: String, enhancements: FluidAudioProviderEnhancementOptions, automaticLearning: Bool
     ) throws -> PronunciationDictionaryStore.CaptureRead {
@@ -2558,6 +2571,7 @@ nonisolated struct ParakeetPronunciationTransfer {
     let captures: [PronunciationEnrollmentCapture]
     let sourceKey: String
     let cacheKey: String
+    var vetoKeys: Set<String> = []
 
     private static let encoderKeys = Set([GigaAMModelCatalog.coreMLModel, GigaAMModelCatalog.downloadableModel].map {
         GigaAMEncoderDictionaryStorage.modelKey(fingerprint: $0.fingerprint)
@@ -2587,8 +2601,9 @@ nonisolated struct ParakeetPronunciationTransfer {
         _ sources: [PronunciationDictionaryProfile], native: [PronunciationDictionaryProfile],
         target: String, labels: [UUID: String], automaticLearning: Bool, read: PronunciationDictionaryStore.CaptureRead? = nil
     ) -> [Self] {
-        let complete = Set(native.filter { $0.enrollments.count >= 3 }.map(\.dictionaryEntryID))
+        let complete = Set(native.filter(\.hasTemporalRecordings).map(\.dictionaryEntryID))
         var chosen: [UUID: Self] = [:]
+        var keys: [UUID: Set<String>] = [:]
         for source in sources where !complete.contains(source.dictionaryEntryID) {
             if Task.isCancelled { return [] }
             let id = source.dictionaryEntryID
@@ -2599,12 +2614,16 @@ nonisolated struct ParakeetPronunciationTransfer {
                 selected = selected.filter { pinned.contains($0) }
             }
             guard selected.count >= 3, chosen[id] != nil || chosen.count < 128 else { continue }
+            let key = DictionaryNegativeEvidenceResolver.profileKey(source)
+            keys[id, default: []].insert(key)
             if let previous = chosen[id], previous.captures.count > selected.count ||
                 (previous.captures.count == selected.count && previous.source.modelKey <= source.modelKey) { continue }
-            let key = DictionaryNegativeEvidenceResolver.profileKey(source)
             let ids = selected.compactMap { $0.inspectionID ?? $0.originalAudioID }.map(\.uuidString)
             chosen[id] = Self(source: source, captures: selected, sourceKey: key, cacheKey: key + ":" + ids.joined(separator: ":"))
         }
+        // A different donor may win the next ranking. Every still-admitted
+        // donor retains its negative evidence in the target frame space.
+        for (id, set) in keys { chosen[id]?.vetoKeys = set }
         return chosen.values.sorted { $0.source.id < $1.source.id }
     }
 

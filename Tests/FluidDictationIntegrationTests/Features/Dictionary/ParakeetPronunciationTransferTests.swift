@@ -85,7 +85,21 @@ final class ParakeetPronunciationTransferTests: XCTestCase {
         XCTAssertEqual(plan.sourceKey, DictionaryNegativeEvidenceResolver.profileKey(second))
         XCTAssertTrue(plan.captures.allSatisfy { $0.modelKey == second.modelKey })
         XCTAssertTrue(DictionaryPronunciationReferences.make(profiles: [second], compatibleModelKey: self.target).isEmpty)
-        native.enrollments += [nativeCapture, nativeCapture]
+        let oldKey = try XCTUnwrap(self.select([source]).first?.sourceKey)
+        XCTAssertEqual(plan.vetoKeys, [oldKey, plan.sourceKey])
+        XCTAssertEqual(self.select([second, source]).first?.vetoKeys, plan.vetoKeys)
+        XCTAssertEqual(self.select([second]).first?.vetoKeys, [plan.sourceKey])
+        let recording = UUID()
+        native.enrollments = (0..<3).map { i in
+            var sample = nativeCapture
+            sample.originalAudioID = UUID()
+            sample.sourceRecordingID = recording
+            sample.sourceFocalRange = (i * 1_280)..<((i + 1) * 1_280)
+            return sample
+        }
+        XCTAssertFalse(native.hasTemporalRecordings)
+        XCTAssertEqual(self.select([source, second], native: [native]).count, 1)
+        for i in native.enrollments.indices { native.enrollments[i].sourceRecordingID = UUID() }
         XCTAssertTrue(self.select([source, second], native: [native]).isEmpty)
         var updated = second
         updated.enrollments.removeLast()
