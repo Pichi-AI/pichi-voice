@@ -255,7 +255,9 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                     observedVariants: variants,
                     negatives: negatives,
                     confirmedSpellings: self.confirmedSpellings(corrected, label: entry.replacement),
-                    supplemented: supplement != nil
+                    supplemented: supplement != nil,
+                    needsSpellingSupport: !captures.contains(where: \.isManualReference) &&
+                        !(supplement?.captures.contains(where: \.isManualReference) ?? false)
                 ))
                 feedback[id] = feedbackKey
             } catch is CancellationError { throw CancellationError() }

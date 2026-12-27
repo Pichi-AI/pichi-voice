@@ -21,6 +21,8 @@ nonisolated enum GigaAMEncoderDictionary {
         /// Optional cross-model references must prove themselves against the
         /// full vocabulary before they can compete with a calibrated term.
         var supplemented = false
+        /// An automatic-only target has never been deliberately trained as a voice command.
+        var needsSpellingSupport = false
         var extractorVersion = GigaAMEncoderFeatures.extractorVersion
     }
 
@@ -341,6 +343,12 @@ nonisolated enum GigaAMEncoderDictionary {
                 guard let lexical = GigaAMDictionaryLexicalEvidence.compare(
                     heard: heard, canonical: term.label, observedVariants: term.observedVariants
                 ) else { diagnostics.append(.init(.protectedContent, term.entryID)); continue }
+                if term.needsSpellingSupport, !lexical.matchesObservedVariant,
+                   !GigaAMDictionaryLexicalEvidence.supportsCanonicalComponents(heard: heard, canonical: term.label),
+                   !GigaAMDictionaryLexicalEvidence.observedStemSupport(heard: heard, canonical: term.label, observedVariants: term.observedVariants) {
+                    diagnostics.append(.init(.protectedContent, term.entryID))
+                    continue
+                }
                 let terminalLetter = lexical.protectsContent && GigaAMDictionaryLexicalEvidence.recordedTerminalLetterI(
                     heard: heard, canonical: term.label, observedVariants: term.observedVariants)
                 guard !lexical.protectsContent || terminalLetter else {

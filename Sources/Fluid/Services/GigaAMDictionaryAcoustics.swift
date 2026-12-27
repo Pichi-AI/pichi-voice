@@ -85,7 +85,7 @@ nonisolated enum GigaAMDictionaryAcoustics {
             let right = $1.element.capturedAt ?? .distantPast
             return left == right ? $0.offset < $1.offset : left < right
         }) else { return PronunciationDictionaryStore.matchingEnrollments(captures) }
-        let remaining = captures.enumerated().filter { $0.offset != newest.offset }.map(\.element)
+        let remaining = captures.filter { $0.sourceRecordingID != newest.element.sourceRecordingID }
         return [newest.element] + Array(PronunciationDictionaryStore.matchingEnrollments(remaining).suffix(2))
     }
 

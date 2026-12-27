@@ -364,6 +364,46 @@ final class GigaAMDictionaryCacheIdentityXCTests: XCTestCase {
         XCTAssertEqual(claimed, "🙂 орбитикс")
     }
 
+    func testFallbackDoesNotCountDistinctOffsetsInOneRecordingTwice() {
+        func sample(_ id: UUID, _ offset: Int) -> PronunciationEnrollmentCapture {
+            PronunciationEnrollmentCapture(
+                values: [1, 0],
+                sourceFrameCount: 1,
+                modelKey: "synthetic",
+                observedText: "Alfa",
+                sourceRecordingID: id,
+                sourceFocalRange: offset..<(offset + 1)
+            )
+        }
+        let recording = UUID(), other = sample(UUID(), 0), third = sample(UUID(), 0)
+        let first = sample(recording, 0), last = sample(recording, 100)
+        XCTAssertEqual(GigaAMDictionaryAcoustics.activeCaptures([other, first, last]), [last, other])
+        XCTAssertEqual(GigaAMDictionaryAcoustics.activeCaptures([third, other, first, last]), [last, third, other])
+    }
+
+    func testAnAutomaticallyLearnedWordNeedsTextSupportEvenAfterAVoiceHit() async throws {
+        let reference = try self.features([0, 1, 2, 3, 4, 5])
+        let term = GigaAMEncoderDictionary.Term(
+            entryID: UUID(),
+            label: "Alpha",
+            modelKey: "synthetic",
+            references: [reference, reference, reference],
+            observedVariants: ["Alfa"],
+            needsSpellingSupport: true
+        )
+        let prepared = try GigaAMEncoderDictionary.prepare(terms: [term], modelKey: term.modelKey)
+        for (input, expected) in [("Alfa", "Alpha"), ("Alphaa", "Alpha"), ("Studio", "Studio")] {
+            let result = try await GigaAMEncoderDictionary.correct(
+                transcript: self.transcript(input, [(input, 0, 0.24)]),
+                features: reference,
+                modelKey: term.modelKey,
+                words: prepared.words,
+                entries: []
+            )
+            XCTAssertEqual(result.text, expected)
+        }
+    }
+
     func testEncoderDictionaryCorrectionArbitrationWindowsBudgetsAndCancellation() async throws {
         let reference = try self.features([0, 1, 2, 3, 4, 5])
         let model = "synthetic-encoder-checkpoint-v1"
