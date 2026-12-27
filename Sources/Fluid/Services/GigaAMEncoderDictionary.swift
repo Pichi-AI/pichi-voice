@@ -343,9 +343,8 @@ nonisolated enum GigaAMEncoderDictionary {
                 guard let lexical = GigaAMDictionaryLexicalEvidence.compare(
                     heard: heard, canonical: term.label, observedVariants: term.observedVariants
                 ) else { diagnostics.append(.init(.protectedContent, term.entryID)); continue }
-                if term.needsSpellingSupport, !lexical.matchesObservedVariant,
-                   !GigaAMDictionaryLexicalEvidence.supportsCanonicalComponents(heard: heard, canonical: term.label),
-                   !GigaAMDictionaryLexicalEvidence.observedStemSupport(heard: heard, canonical: term.label, observedVariants: term.observedVariants) {
+                if term.needsSpellingSupport,
+                   !GigaAMDictionaryLexicalEvidence.supportsCorrection(lexical, heard: heard, canonical: term.label, variants: term.observedVariants) {
                     diagnostics.append(.init(.protectedContent, term.entryID))
                     continue
                 }
