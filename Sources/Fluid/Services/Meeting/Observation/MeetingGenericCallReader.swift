@@ -79,7 +79,9 @@ nonisolated struct MeetingGenericCallScan<Reader: MeetingGenericCallReading>: Me
     typealias Hierarchy = MeetingCommunicationAXHierarchy<Element>
     private enum Refusal: Error { case ambiguous }
     var reader: Reader
-    var native = false
+    private var native = false
+
+    init(reader: Reader) { self.reader = reader }
 
     mutating func role(_ node: Element) throws -> String {
         let role = try reader.role(node)
@@ -112,21 +114,29 @@ nonisolated struct MeetingGenericCallScan<Reader: MeetingGenericCallReading>: Me
             var exits: [Hierarchy.Control] = [], mics: [Hierarchy.Control] = []
             let surface = try Hierarchy.surface(prefix: area ?? [window], browserURL: url, reader: &scan) { control, scan in
                 guard let element = control.path.last else { return false }
-                let labels = try scan.reader.labels(element)
-                let role = try scan.reader.role(element)
-                let button = CommunicationControlSnapshot(role: role, labels: labels)
-                guard !GenericCallControls.prejoin.matches(button) else { throw Refusal.ambiguous }
-                let exit = GenericCallControls.exits.contains { $0.matches(button) }
-                let mic = GenericCallControls.microphone.matches(button)
-                guard !(exit && mic) else { throw Refusal.ambiguous }
-                if exit { exits.append(control) }
-                if mic { mics.append(control) }
-                return exit || mic
+                guard let action = GenericCallControls.action(try scan.reader.labels(element)) else { return false }
+                switch action {
+                case .preview: throw Refusal.ambiguous
+                case .exit: exits.append(control)
+                case .microphone: mics.append(control)
+                }
+                return true
             }
 
-            guard let surface, exits.count == 1, mics.count == 1,
-                  Hierarchy.localMicrophone(near: exits, among: mics).count == 1,
-                  try surface.controls.allSatisfy({ try scan.reader.validate($0.path) }),
+            guard let surface, exits.count == 1, mics.count == 1 else { return nil }
+            let close = exits[0].path, mic = mics[0].path
+            guard let exitButton = close.last, let micButton = mic.last,
+                  try ["AXButton", "AXPopUpButton"].contains(scan.reader.role(exitButton)),
+                  try scan.reader.role(micButton) == "AXButton" else { return nil }
+            if Hierarchy.localMicrophone(near: exits, among: mics).isEmpty {
+                // A native toolbar can be a direct child of the window. A pair
+                // of arbitrary window-level controls still does not count.
+                guard scan.native, close.count == 3, mic.count == 3, close[1] == mic[1],
+                      try scan.reader.role(close[1]) == "AXToolbar" else { return nil }
+            }
+            guard try surface.controls.allSatisfy({ try scan.reader.validate($0.path) }),
+                  try GenericCallControls.action(scan.reader.labels(exitButton)) == .exit,
+                  try GenericCallControls.action(scan.reader.labels(micButton)) == .microphone,
                   let id = try scan.reader.windowID(window, pid: processID, bundle: bundleIdentifier), id != 0,
                   try surface.stillOwnsFrames(reader: &scan),
                   try scan.reader.activeWindow(pid: processID, bundle: bundleIdentifier) == window else { return nil }
@@ -136,32 +146,49 @@ nonisolated struct MeetingGenericCallScan<Reader: MeetingGenericCallReading>: Me
 }
 
 private nonisolated enum GenericCallControls {
-    static let exits = ["AXButton", "AXPopUpButton"].map {
-        CommunicationControlSelector(role: $0,
-                                     labels: [
-            "Leave call", "End call", "Hang up", "Leave meeting", "End meeting", "Leave conference",
-            "Покинуть звонок", "Выйти из звонка", "Завершить звонок", "Завершить вызов",
-            "Покинуть встречу", "Выйти из встречи", "Завершить встречу", "Выйти из конференции"
-                                     ],
-                                     allowsShortcutSuffix: true)
+    case exit, microphone, preview
+
+    /// Normalize once per label. Only a potential shortcut suffix needs the
+    /// shared selector's stricter check, never a second AX read per unrelated button.
+    static func action(_ labels: [String]) -> Self? {
+        var result: Self?
+        for label in labels {
+            let text = label.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased()
+            let name = text.range(of: " (").map { String(text[..<$0.lowerBound]) } ?? text
+            let action: Self
+            switch name {
+            case "leave call", "end call", "hang up", "leave meeting", "end meeting", "leave conference",
+                 "покинуть звонок", "выйти из звонка", "завершить звонок", "завершить вызов",
+                 "покинуть встречу", "выйти из встречи", "завершить встречу", "выйти из конференции":
+                action = .exit
+            case "mute", "unmute", "mute microphone", "unmute microphone", "turn on microphone", "turn off microphone",
+                 "mute my audio", "unmute my audio", "включить микрофон", "отключить микрофон", "выключить микрофон",
+                 "включить мой звук", "выключить мой звук":
+                action = .microphone
+            case "join", "join now", "join meeting", "ask to join", "rejoin", "start meeting", "accept call",
+                 "test microphone", "test mic", "test speaker", "test audio", "check speakers",
+                 "присоединиться", "присоединиться к встрече", "запросить доступ", "подключиться", "вернуться в звонок",
+                 "проверить микрофон", "проверка микрофона", "проверить звук", "ответить":
+                return .preview
+            default: continue
+            }
+            if text != name, !MeetingCommunicationProfiles.button([name]).matches(.init(role: "AXButton", labels: [text])) { continue }
+            if let result, result != action { return .preview }
+            result = action
+        }
+        return result
     }
-    static let microphone = MeetingCommunicationProfiles.button([
-        "Mute", "Unmute", "Mute microphone", "Unmute microphone", "Turn on microphone", "Turn off microphone",
-        "Mute my audio", "Unmute my audio", "Включить микрофон", "Отключить микрофон", "Выключить микрофон",
-        "Включить мой звук", "Выключить мой звук"
-    ])
-    static let prejoin = MeetingCommunicationProfiles.button([
-        "Join", "Join now", "Join meeting", "Ask to join", "Rejoin", "Start meeting", "Accept call",
-        "Test microphone", "Test mic", "Test speaker", "Test audio", "Check speakers",
-        "Присоединиться", "Присоединиться к встрече", "Запросить доступ", "Подключиться", "Вернуться в звонок",
-        "Проверить микрофон", "Проверка микрофона", "Проверить звук", "Ответить"
-    ])
+
+    private static let excluded: Set<String> = ["settings", "preferences", "test", "test-webrtc", "prejoin", "pre-join", "lobby", "login", "signin"]
 
     static func eligible(_ raw: String) -> Bool {
         guard let clean = MeetingCommunicationAXProbe.documentIdentity(raw),
               let url = URLComponents(string: clean), let host = url.host, !host.isEmpty else { return false }
-        let excluded: Set<String> = ["settings", "preferences", "test", "test-webrtc", "prejoin", "pre-join", "lobby", "login", "signin"]
-        guard !url.path.lowercased().split(separator: "/").contains(where: { excluded.contains(String($0)) }) else { return false }
+        // Some clients use hash routes even for their audio setup screen.
+        for route in [url.path, URLComponents(string: raw)?.fragment ?? ""] {
+            let parts = route.lowercased().split { $0 == "/" || $0 == "?" }
+            if parts.contains(where: { excluded.contains(String($0)) }) { return false }
+        }
         return !MeetingCommunicationModuleHost.snapshot.registrations.contains {
             $0.module.descriptor.urlRules.contains { rule in
                 host == rule.host || (rule.allowsSubdomains && host.hasSuffix("." + rule.host))
