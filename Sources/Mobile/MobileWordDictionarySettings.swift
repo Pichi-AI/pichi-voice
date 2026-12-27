@@ -139,29 +139,73 @@ struct MobileWordDictionarySettings: View {
 
 /// The words of one dictionary under their first letters, to see what it knows.
 struct MobileWordListPage: View {
-    struct Letter: Equatable, Identifiable {
+    nonisolated struct Letter: Equatable, Identifiable, Sendable {
         let id: String
         let words: [String]
     }
 
+    /// Loading a file under the same name replaces its words but preserves the navigation value.
+    /// The dictionary rebuilds its index when its lists change. Compare identity without reading it.
+    struct Source: Equatable {
+        private let list: MobileWordList?
+        private let revision: WordIndex
+
+        init(_ list: MobileWordList, in dictionary: MobileWordDictionary) {
+            self.list = dictionary.lists.first { $0 == list }
+            self.revision = dictionary.everything
+        }
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.list == rhs.list && lhs.revision === rhs.revision }
+
+        func search(in dictionary: MobileWordDictionary) async -> Search {
+            guard let list else { return Search([]) }
+            return Search(await dictionary.words(of: list))
+        }
+    }
+
+    private struct Request: Equatable {
+        let source: Source
+        let query: String
+    }
+
     let list: MobileWordList
-    var dictionary = MobileWordDictionary.shared
+    @ObservedObject var dictionary = MobileWordDictionary.shared
     @Environment(\.theme) private var theme
-    @State private var words: [String]?
+    @State private var loaded: (source: Source, search: Search)?
+    @State private var result: (request: Request, matches: Matches)?
     @State private var query = ""
 
     var body: some View {
-        let letters = Self.letters(of: self.words ?? [], with: self.query)
-        List(letters) { letter in
-            Section(letter.id) {
-                ForEach(letter.words, id: \.self) { Text($0).font(self.theme.typography.body) }
+        let source = Source(self.list, in: self.dictionary)
+        let request = self.loaded?.source == source ? Request(source: source, query: self.query) : nil
+        let matches = self.result?.request == request ? self.result?.matches : nil
+        List {
+            if let matches {
+                ForEach(matches.letters) { letter in
+                    Section(letter.id) {
+                        ForEach(letter.words, id: \.self) { Text($0).font(self.theme.typography.body) }
+                    }
+                }
+                if !matches.similar.isEmpty {
+                    Section {
+                        ForEach(Array(matches.similar.enumerated()), id: \.element) { position, word in
+                            Text(verbatim: word).font(self.theme.typography.body)
+                                .accessibilityIdentifier("dictionary.words.similar.\(position)")
+                        }
+                    } header: {
+                        Text(AppLocalization.text("Similar words"))
+                            .accessibilityIdentifier("dictionary.words.similar")
+                    }
+                }
             }
         }
         .overlay {
-            if self.words == nil {
+            if let matches {
+                if matches.letters.isEmpty && matches.similar.isEmpty {
+                    ContentUnavailableView { Image(systemName: "magnifyingglass") } description: { Text(AppLocalization.text("No matching words.")) }
+                }
+            } else {
                 ProgressView()
-            } else if letters.isEmpty {
-                ContentUnavailableView { Image(systemName: "magnifyingglass") } description: { Text(AppLocalization.text("No matching words.")) }
             }
         }
         .mobileReadableColumn()
@@ -171,18 +215,61 @@ struct MobileWordListPage: View {
         .scrollDismissesKeyboard(.immediately)
         .navigationTitle(self.list.title)
         .accessibilityIdentifier("dictionary.words.page")
-        .task { self.words = await self.dictionary.words(of: self.list) }
+        .task(id: source) {
+            guard self.loaded?.source != source, !Task.isCancelled else { return }
+            let search = await source.search(in: self.dictionary)
+            guard !Task.isCancelled else { return }
+            self.loaded = (source, search)
+        }
+        .task(id: request) {
+            guard let request, let loaded = self.loaded, loaded.source == request.source,
+                  let matches = await loaded.search.find(request.query), !Task.isCancelled else { return }
+            self.result = (request, matches)
+        }
+    }
+
+    nonisolated struct Matches: Equatable, Sendable {
+        var letters: [Letter] = []
+        var similar: [String] = []
+    }
+
+    /// Serialize searches for one list and build its spelling index only on the first miss.
+    actor Search {
+        private let words: [String]
+        private var spelling: DictionarySpellingIndex?
+
+        init(_ words: [String]) { self.words = words }
+
+        func find(_ query: String) -> Matches? {
+            guard !Task.isCancelled else { return nil }
+            let letters = MobileWordListPage.letters(of: self.words, with: query)
+            guard !Task.isCancelled else { return nil }
+            let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard letters.isEmpty, !self.words.isEmpty, !text.isEmpty else { return Matches(letters: letters) }
+
+            let spelling = self.spelling ?? DictionarySpellingIndex(self.words)
+            guard !Task.isCancelled else { return nil }
+            self.spelling = spelling
+            let positions = spelling.suggestions(for: text, limit: 5)
+            guard !Task.isCancelled else { return nil }
+            return Matches(similar: positions.map { self.words[$0] })
+        }
     }
 
     /// The words that hold the text somewhere, whatever their capital letters are. "Ё" stands with "Е", as in any dictionary,
     /// and names that begin with a digit or a sign stand together, as in Contacts: "1С", "2ГИС", ".NET".
-    static func letters(of words: [String], with query: String) -> [Letter] {
+    nonisolated static func letters(of words: [String], with query: String) -> [Letter] {
         let query = WordDictionaryIndex.folded(query.trimmingCharacters(in: .whitespacesAndNewlines))
-        let found = words.filter { query.isEmpty || WordDictionaryIndex.folded($0).contains(query) }
-        func letter(_ word: String) -> String { word.first?.isLetter == true ? WordDictionaryIndex.folded(word.prefix(1)).uppercased() : "#" }
-        let groups = Dictionary(grouping: found, by: letter)
-        var shown: Set<String> = []
-        return found.map(letter).filter { shown.insert($0).inserted }.map { Letter(id: $0, words: groups[$0] ?? []) }
+        var order: [String] = []
+        var groups: [String: [String]] = [:]
+        for word in words {
+            guard !Task.isCancelled else { return [] }
+            guard query.isEmpty || WordDictionaryIndex.folded(word).contains(query) else { continue }
+            let letter = word.first?.isLetter == true ? WordDictionaryIndex.folded(word.prefix(1)).uppercased() : "#"
+            if groups[letter] == nil { order.append(letter) }
+            groups[letter, default: []].append(word)
+        }
+        return order.map { Letter(id: $0, words: groups[$0] ?? []) }
     }
 }
 
