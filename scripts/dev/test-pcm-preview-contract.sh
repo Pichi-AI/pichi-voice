@@ -46,7 +46,12 @@ import sys
 source = Path('Sources/Fluid/Services/Meeting/MeetingProcessingPipelineMemoryAttempt.swift').read_text()
 transport = Path('Sources/Fluid/Services/Meeting/MeetingProcessingPipeline+MemoryAudio.swift').read_text()
 query = next(line for line in transport.splitlines() if line.startswith('typealias MeetingConfidentNonSpeechQuery'))
-Path(sys.argv[1]).write_text('import Foundation\n' + query + '\n' + source[:source.index('extension MeetingProcessingPipeline {')])
+# Use the actual capture clock values with the source timeline, without
+# dragging in the rest of the meeting model and its UI resources.
+models = Path('Sources/Fluid/Services/Meeting/MeetingModels.swift').read_text()
+clock = models[models.index('nonisolated struct MeetingMediaTime:'):models.index('nonisolated enum MeetingRecordingTimePolicyError:')]
+clock += models[models.index('nonisolated struct MeetingAudioClockSpan:'):models.index('nonisolated struct MeetingTimebaseMetadata:')]
+Path(sys.argv[1]).write_text('import CryptoKit\nimport Foundation\n' + clock + query + '\n' + source[:source.index('extension MeetingProcessingPipeline {')])
 PY
 swiftc -swift-version 6 -parse-as-library -default-isolation MainActor \
     -module-cache-path "$pichi_build/ModuleCache" "$pichi_build/ActualMemoryAttempt.swift" \
