@@ -96,11 +96,11 @@ final class ParakeetPronunciationTransferTests: XCTestCase {
 
     func testInspectionUsesOnlyLocalFocalPCMAndRejectsPaddingOrInconsistentCuts() throws {
         var capture = try XCTUnwrap(self.profile().enrollments.first)
-        let pcm = try Transfer.focalSamples(self.inspection(level: 0.25), capture: capture)
-        XCTAssertEqual(pcm, Array(repeating: Float(0.25), count: 7_680))
-        XCTAssertThrowsError(try Transfer.focalSamples(self.inspection(level: 0.25, end: 0.81), capture: capture))
+        let range = try Transfer.focalRange(self.inspection(level: 0.25), capture: capture)
+        XCTAssertEqual(range, 2_560..<10_240)
+        XCTAssertThrowsError(try Transfer.focalRange(self.inspection(level: 0.25, end: 0.81), capture: capture))
         capture.sourceFocalRange = 31_000..<38_681
-        XCTAssertThrowsError(try Transfer.focalSamples(self.inspection(level: 0.25), capture: capture))
+        XCTAssertThrowsError(try Transfer.focalRange(self.inspection(level: 0.25), capture: capture))
     }
 
     func testAdmittedTransferUsesTargetFramesAndLeavesOnlyOriginalsOnDisk() async throws {
@@ -144,18 +144,21 @@ final class ParakeetPronunciationTransferTests: XCTestCase {
             read.transferProfiles, native: [], target: target, labels: [self.entry.id: label], automaticLearning: true, read: read
         ).first)
         let frames = try await plan.frames(store: store, read: read, hiddenSize: 2) { samples in
-            XCTAssertEqual(samples.count, 7_680)
-            XCTAssertTrue(samples.allSatisfy { $0 == samples.first && $0 < 0.4 })
-            return DictionaryMatchFrames(hiddenSize: 2, values: [0, 1, 0, 1, 0, 1])
+            XCTAssertEqual(samples.count, 12_800)
+            XCTAssertEqual(samples.first, 0.9)
+            XCTAssertEqual(samples.last, 0.9)
+            let context: [Float] = [1, 0, 1, 0]
+            let selected = [[Float]](repeating: [0, 1], count: 6).flatMap { $0 }
+            return DictionaryMatchFrames(hiddenSize: 2, values: context + selected + context)
         }
         XCTAssertEqual(frames.count, 3)
         let prototype = try XCTUnwrap(plan.prototype(frames, hiddenSize: 2))
         XCTAssertEqual(prototype.values, [0, 1])
-        XCTAssertEqual(prototype.sourceFrameCount, 3)
+        XCTAssertEqual(prototype.sourceFrameCount, 6)
         XCTAssertNil(plan.prototype(frames, hiddenSize: source.hiddenSize))
         XCTAssertNil(plan.prototype(Array(frames.prefix(2)), hiddenSize: 2))
         let invalid = try await plan.frames(store: store, read: read, hiddenSize: 2) { samples in
-            .init(hiddenSize: 2, values: samples.first == 0.2 ? [.nan, 0] : [0, 1])
+            .init(hiddenSize: 2, values: samples[3_000] == 0.2 ? [.nan, 0] : [0, 1])
         }
         XCTAssertTrue(invalid.isEmpty)
         do {

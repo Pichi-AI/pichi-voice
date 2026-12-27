@@ -2073,16 +2073,7 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
                    recorded.count <= 240_000
                 {
                     let encoded = try await DictionaryTemporalEncoder.encode(recorded, models: models)
-                    guard !encoded.values.isEmpty else { return [] }
-                    let first = min(encoded.count - 1, word.lowerBound / 1280)
-                    let last = min(encoded.count, max(first + 1, (word.upperBound + 1279) / 1280))
-                    let hidden = encoded.hiddenSize
-                    let spoken = DictionaryPronunciationExperiment.spokenFrames(recorded, frames: first..<last)
-                    let frames = DictionaryMatchFrames(
-                        hiddenSize: hidden,
-                        values: spoken.flatMap { encoded.values[($0 * hidden)..<(($0 + 1) * hidden)] }
-                    )
-                    guard frames.isValid else { return [] }
+                    guard let frames = Self.spokenFrames(encoded, recorded: recorded, word: word) else { return [] }
                     result.append(frames)
                     continue
                 }
@@ -2098,6 +2089,17 @@ final class FluidAudioProvider: TranscriptionProvider, IncrementalStreamingPrevi
               pronunciationGeneration == self.pronunciationGeneration else { return [] }
         guard self.temporalReferenceCache.insert(result, for: key) else { return [] }
         return result
+    }
+
+    /// Encode with the recorded context, retain only the selected word. Both
+    /// native and transferred inspections use the target encoder's 80 ms clock.
+    nonisolated static func spokenFrames(_ encoded: DictionaryMatchFrames, recorded: [Float], word: Range<Int>) -> DictionaryMatchFrames? {
+        guard encoded.isValid, word.lowerBound >= 0, !word.isEmpty, word.upperBound <= recorded.count else { return nil }
+        let first = min(encoded.count - 1, word.lowerBound / 1280)
+        let last = min(encoded.count, max(first + 1, (word.upperBound + 1279) / 1280))
+        let hidden = encoded.hiddenSize
+        let spoken = DictionaryPronunciationExperiment.spokenFrames(recorded, frames: first..<last)
+        return DictionaryMatchFrames(hiddenSize: hidden, values: spoken.flatMap { encoded.values[($0 * hidden)..<(($0 + 1) * hidden)] })
     }
 
     private func makeEnrollment(
@@ -2608,7 +2610,7 @@ nonisolated struct ParakeetPronunciationTransfer {
 
     /// A correction's sourceFocalRange is absolute in the dictation. selectedStart/End
     /// are local to the saved inspection. Never widen the cut using adjacent words or padding.
-    static func focalSamples(_ inspection: DictionaryAudioInspection, capture: PronunciationEnrollmentCapture) throws -> [Float] {
+    static func focalRange(_ inspection: DictionaryAudioInspection, capture: PronunciationEnrollmentCapture) throws -> Range<Int> {
         guard inspection.isValid, inspection.selectedEnd <= inspection.duration,
               inspection.frames.count == 1, let frame = inspection.frames.first,
               frame.frameDuration == GigaAMEncoderFeatures.frameDuration, frame.hiddenSize == capture.values.count,
@@ -2622,7 +2624,7 @@ nonisolated struct ParakeetPronunciationTransfer {
               capture.sourceFocalRange.map({ $0.lowerBound >= 0 && $0.count == upper - lower }) != false else {
             throw PronunciationDictionaryStoreError.inconsistentEnrollment
         }
-        return Array(inspection.samples[lower..<upper])
+        return lower..<upper
     }
 
     @concurrent func frames(
@@ -2634,7 +2636,7 @@ nonisolated struct ParakeetPronunciationTransfer {
             try Task.checkCancellation()
             guard read?.isOpen != false else { throw PronunciationDictionaryStoreError.staleEvidence }
             do {
-                let samples: [Float]
+                let samples: [Float], word: Range<Int>?
                 if let id = capture.inspectionID {
                     let inspection: DictionaryAudioInspection
                     if let read {
@@ -2642,14 +2644,27 @@ nonisolated struct ParakeetPronunciationTransfer {
                     } else {
                         inspection = try await store.inspection(for: id)
                     }
-                    samples = try Self.focalSamples(inspection, capture: capture)
-                } else if let read {
-                    samples = try read.originalAudioSamples(for: capture, entryID: self.source.dictionaryEntryID)
+                    let range = try Self.focalRange(inspection, capture: capture)
+                    guard inspection.recordedSampleCount <= 240_000 else { continue }
+                    samples = Array(inspection.samples.prefix(inspection.recordedSampleCount))
+                    word = range
                 } else {
-                    samples = try await store.originalAudioSamples(for: capture, entryID: self.source.dictionaryEntryID)
+                    word = nil
+                    if let read {
+                        samples = try read.originalAudioSamples(for: capture, entryID: self.source.dictionaryEntryID)
+                    } else {
+                        samples = try await store.originalAudioSamples(for: capture, entryID: self.source.dictionaryEntryID)
+                    }
                 }
-                guard DictionaryPronunciationExperiment.trimmedRange(samples) != nil else { continue }
-                let frames = try await encode(samples)
+                guard DictionaryPronunciationExperiment.trimmedRange(samples, within: word) != nil else { continue }
+                let encoded = try await encode(samples)
+                let frames: DictionaryMatchFrames
+                if let word {
+                    guard let selected = FluidAudioProvider.spokenFrames(encoded, recorded: samples, word: word) else { continue }
+                    frames = selected
+                } else {
+                    frames = encoded
+                }
                 try Task.checkCancellation()
                 guard read?.isOpen != false else { throw PronunciationDictionaryStoreError.staleEvidence }
                 if frames.isValid, frames.hiddenSize == hiddenSize { result.append(frames) }
