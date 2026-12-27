@@ -17,6 +17,12 @@ nonisolated struct MeetingCommunicationModuleRegistration: Sendable {
     var requiresExplicitBrowserPhase = false
     var browserControlDepth = 16
     var readsControlsNearLeaveButton = false
+    struct Toolbar: Sendable {
+        let root: String
+        let localMicrophone: String
+        let leave: String
+    }
+    var toolbar: Toolbar?
     var speakerPage: MeetingCallSpeakerPageProfile? = nil
     var legacyWindowMatcher: (@Sendable (String?) -> Bool)? = nil
 }

@@ -63,6 +63,36 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
         return candidates.count == 1 ? candidates : []
     }
 
+    /// Some call toolbars nest the microphone and Leave in separate groups.
+    /// Both controls must be rooted in the same verified toolbar. Never take
+    /// an identically labelled control from a tile, a roster or a second window.
+    static func localMicrophone(
+        near anchors: [Control],
+        among buttons: [Control],
+        toolbar: MeetingCommunicationModuleRegistration.Toolbar?,
+        classes: (Element) throws -> [String]
+    ) rethrows -> [Control] {
+        guard anchors.count == 1, let anchor = anchors.first else { return [] }
+        guard let toolbar else { return localMicrophone(near: anchors, among: buttons) }
+        func contains(_ values: [String], _ name: String) -> Bool {
+            values.contains { $0 == name || $0.hasPrefix(name + "_") }
+        }
+        func root(_ control: Control, marker: String) throws -> Element? {
+            var marked = false
+            for node in control.path.dropLast().suffix(7).reversed() {
+                let labels = try classes(node)
+                if contains(labels, toolbar.root) { return marked ? node : nil }
+                if contains(labels, marker) { marked = true }
+            }
+            return nil
+        }
+        guard let bar = try root(anchor, marker: toolbar.leave) else {
+            return localMicrophone(near: anchors, among: buttons)
+        }
+        let verified = try buttons.filter { try root($0, marker: toolbar.localMicrophone) == bar }
+        return verified.count == 1 ? verified : []
+    }
+
     static func closest(to anchor: Control, among controls: [Control]) -> [Control] {
         let shared = controls.map { control in zip(control.path, anchor.path).prefix { $0.0 == $0.1 }.count }
         // Buttons may be wrapped within a common toolbar. A shared stage or

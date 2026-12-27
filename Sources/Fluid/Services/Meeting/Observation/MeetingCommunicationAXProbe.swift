@@ -154,7 +154,9 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                     }
                     if registrations.contains(where: \.readsControlsNearLeaveButton) {
                         // Keep conflicting phases. Never accept an arbitrary peer control or a tied toolbar.
-                        let local = Hierarchy.localMicrophone(near: anchors, among: buttons)
+                        let local = try Hierarchy.localMicrophone(
+                            near: anchors, among: buttons, toolbar: registrations.count == 1 ? registrations.first?.toolbar : nil
+                        ) { try reader.classes($0) }
                         surface = surface?.keeping(anchors + phases + local)
                     }
                     guard let surface else { return nil }

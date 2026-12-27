@@ -1,4 +1,5 @@
 import XCTest
+import PichiCallObservation
 @testable import FluidVoice_Debug
 
 final class MeetingCommunicationAXHierarchyTests: XCTestCase {
@@ -117,6 +118,39 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         let telemost = MeetingCommunicationModuleHost.snapshot.registration(id: "yandex-telemost")
         XCTAssertEqual(telemost?.readsControlsNearLeaveButton, true)
         XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.registration(id: "google-meet")?.readsControlsNearLeaveButton, false)
+    }
+
+    func testTelemostKeepsOnlyLocalToolbarMuteWithParticipantsAndSidebarOpen() throws {
+        let modules = MeetingCommunicationModuleHost.snapshot
+        let profile = try XCTUnwrap(modules.registration(id: "yandex-telemost")?.toolbar)
+        func control(_ parts: String...) -> Hierarchy.Control {
+            .init(path: ["window", "frameCall", "stage"] + parts, ancestors: [])
+        }
+        let leave = control("toolbar_abc", "right", "endCallButtonWrapper_def", "leave")
+        let mic = control("toolbar_abc", "left", "MicrophoneButton_abc", "container", "mic")
+        let tile = control("grid", "participantName", "tile")
+        let sidebar = control("sidebar", "Participant", "mute")
+        let other = control("toolbar_other", "left", "MicrophoneButton_abc", "otherMic")
+        let duplicate = control("toolbar_abc", "left", "MicrophoneButton_def", "otherMic")
+        func select(_ controls: [Hierarchy.Control]) -> [Hierarchy.Control] {
+            Hierarchy.localMicrophone(near: [leave], among: controls, toolbar: profile) { [$0] }
+        }
+        XCTAssertTrue(select([tile, sidebar, other]).isEmpty)
+        XCTAssertTrue(select([mic, duplicate]).isEmpty)
+        XCTAssertTrue(select([control("toolbar_abc", "MicrophoneButtonOutside", "mic")]).isEmpty)
+        let selected = select([sidebar, tile, mic, other])
+        XCTAssertEqual(selected.map(\.path), [mic.path])
+        func state(_ action: String, preview: Bool = false) -> CommunicationModuleEvidence? {
+            var controls = [CommunicationControlSnapshot(role: "AXButton", labels: ["Выйти из встречи"])]
+            controls += selected.map { _ in CommunicationControlSnapshot(role: "AXButton", labels: [action]) }
+            if preview { controls.append(.init(role: "AXButton", labels: ["Подключиться"])) }
+            return modules.resolve(.init(
+                bundleIdentifier: "com.google.Chrome", processID: 33, windowID: 4, documentURL: room, controls: controls
+            ))
+        }
+        XCTAssertEqual(state("Включить микрофон")?.microphoneState, .muted)
+        XCTAssertEqual(state("Выключить микрофон")?.microphoneState, .unmuted)
+        XCTAssertNotEqual(state("Включить микрофон", preview: true)?.callState, .inCall)
     }
 
     func testNestedControlsBelongToOneRoomAndKeepOuterDocument() throws {

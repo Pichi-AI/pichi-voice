@@ -898,14 +898,16 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
             snapshot = verified
         }
         guard snapshot.queryState == .valid else { return snapshot }
-        return await request.run("resolve") {
+        let resolved: AudioProcessActivitySnapshot? = await request.run("resolve") { () -> AudioProcessActivitySnapshot in
             if let resolveOwners { return resolveOwners(snapshot) }
+            guard live else { return MeetingAudioProcessResolver.resolvingOwners(snapshot) }
             return MeetingAudioProcessResolver.resolvingOwners(
                 snapshot,
                 sampledAtMicros: sampledAt,
-                identity: live ? Self.processIdentity : nil
+                identity: { pid, owner in Self.processIdentity(pid, owner) }
             )
-        } ?? Self.unknown
+        }
+        return resolved ?? Self.unknown
     }
 
     @MainActor
