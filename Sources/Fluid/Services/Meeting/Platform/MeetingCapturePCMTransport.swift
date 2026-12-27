@@ -421,17 +421,21 @@ final nonisolated class MeetingCapturePCMConverter {
 
     static func sampleBuffer(buffer: AVAudioPCMBuffer, presentationTime: CMTime,
                              sampleRate: Double = MeetingCapturePCMConverter.sampleRate) throws -> CMSampleBuffer {
+        let frames = Int(buffer.frameLength)
+        let format = buffer.format
         guard sampleRate.isFinite, (8_000...192_000).contains(sampleRate),
-              buffer.format.commonFormat == .pcmFormatFloat32, buffer.format.sampleRate == sampleRate,
-              buffer.format.channelCount == 1, buffer.frameLength > 0, buffer.frameLength <= 65_536,
+              format.commonFormat == .pcmFormatFloat32, format.sampleRate == sampleRate,
+              format.channelCount == 1, frames > 0, frames <= 65_536,
               presentationTime.isNumeric, presentationTime >= .zero,
               let samples = buffer.floatChannelData?[0] else { throw MeetingCapturePCMError.invalidBuffer }
-        guard (0..<Int(buffer.frameLength)).allSatisfy({ samples[$0].isFinite }) else {
-            throw MeetingCapturePCMError.nonFiniteSample
-        }
+        // A maximum over unsigned magnitude bits detects any NaN or infinity
+        // without a branch per frame. Only the live part of the buffer is valid.
+        let active = UnsafeBufferPointer(start: samples, count: frames)
+        let peak = active.reduce(UInt32.zero) { max($0, $1.magnitude.bitPattern) }
+        guard peak < Float.infinity.bitPattern else { throw MeetingCapturePCMError.nonFiniteSample }
         var description: CMAudioFormatDescription?
         let formatStatus = CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault,
-                                                        asbd: buffer.format.streamDescription,
+                                                        asbd: format.streamDescription,
                                                         layoutSize: 0, layout: nil,
                                                         magicCookieSize: 0, magicCookie: nil,
                                                         extensions: nil, formatDescriptionOut: &description)
@@ -441,7 +445,7 @@ final nonisolated class MeetingCapturePCMConverter {
                                         presentationTimeStamp: presentationTime, decodeTimeStamp: .invalid)
         let createStatus = CMSampleBufferCreate(allocator: kCFAllocatorDefault, dataBuffer: nil,
                                                dataReady: false, makeDataReadyCallback: nil, refcon: nil,
-                                               formatDescription: description, sampleCount: Int(buffer.frameLength),
+                                               formatDescription: description, sampleCount: frames,
                                                sampleTimingEntryCount: 1, sampleTimingArray: &timing,
                                                sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &result)
         guard createStatus == noErr, let result else { throw MeetingCapturePCMError.sampleBufferFailed(createStatus) }

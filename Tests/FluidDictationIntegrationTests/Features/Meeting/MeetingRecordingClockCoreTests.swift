@@ -194,8 +194,8 @@ final class MeetingRecordingClockCoreTests: XCTestCase {
     func testTapCopyPreservesFrameAndChannelOrderAndRejectsNonFiniteTails() throws {
         for count in [1, 2, 3, 8] {
             for interleaved in [false, true] {
-                let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000,
-                                                         channels: AVAudioChannelCount(count), interleaved: interleaved))
+                let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | UInt32(count)))
+                let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, interleaved: interleaved, channelLayout: layout)
                 let source = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024))
                 source.frameLength = 341
                 let data = try XCTUnwrap(source.floatChannelData)
@@ -224,6 +224,30 @@ final class MeetingRecordingClockCoreTests: XCTestCase {
                 XCTAssertEqual((0..<frames).map { mono[0][$0].bitPattern }, expected.map(\.bitPattern))
             }
         }
+    }
+
+    func testSampleBufferRejectsInvalidTailAndOwnsOnlyTheActiveFrames() throws {
+        let buffer = try pcm(rate: 16_000, frames: 1024)
+        let samples = try XCTUnwrap(buffer.floatChannelData)[0]
+        let pts = CMTime(value: 7, timescale: 16_000)
+        buffer.frameLength = 341
+        samples[341] = .nan
+        for value in [Float.nan, Float(bitPattern: 0xff80_0001), .infinity, -.infinity] {
+            samples[340] = value
+            XCTAssertThrowsError(try MeetingCapturePCMConverter.sampleBuffer(buffer: buffer, presentationTime: pts)) {
+                XCTAssertEqual($0 as? MeetingCapturePCMError, .nonFiniteSample)
+            }
+        }
+        samples[340] = -.greatestFiniteMagnitude
+        let sample = try MeetingCapturePCMConverter.sampleBuffer(buffer: buffer, presentationTime: pts)
+        XCTAssertEqual(CMSampleBufferGetNumSamples(sample), 341)
+        XCTAssertEqual(CMSampleBufferGetPresentationTimeStamp(sample), pts)
+        samples[340] = 0
+        let data = try XCTUnwrap(CMSampleBufferGetDataBuffer(sample))
+        var last: Float = 0
+        let size = MemoryLayout<Float>.size
+        XCTAssertEqual(CMBlockBufferCopyDataBytes(data, atOffset: 340 * size, dataLength: size, destination: &last), noErr)
+        XCTAssertEqual(last, -.greatestFiniteMagnitude)
     }
 
     private func pcm(rate: Double, frames: AVAudioFrameCount) throws -> AVAudioPCMBuffer {
