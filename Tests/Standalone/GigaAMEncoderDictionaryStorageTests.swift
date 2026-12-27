@@ -132,6 +132,44 @@ nonisolated enum DictionaryNegativeExampleStore {
         expect(term?.references.allSatisfy { $0.frameCount == 5 && $0.values[315] == 1 } == true,
                "Re-extraction crops the original focal interval in the new feature space")
         expect(profile.modelKey == legacy && profile.enrollments == old, "Persisted legacy provenance and original records stay intact")
+        // Preserve a complete fallback despite one new, different Core ML reference.
+        let native = PronunciationEnrollmentCapture(
+            values: saved[0].values,
+            sourceFrameCount: saved[0].sourceFrameCount,
+            modelKey: active,
+            extractorVersion: saved[0].extractorVersion,
+            inspectionID: saved[0].inspectionID
+        )
+        let partial = PronunciationDictionaryProfile(dictionaryEntryID: entry, label: "Alpha", modelKey: active, hiddenSize: 768, enrollments: [native])
+        var fallback = profile
+        fallback.automaticMatchingEnabled = true
+        fallback.enrollments.removeFirst()
+        fallback.enrollments[2].sourceFocalRange = 9_760..<12_320
+        let admit = GigaAMEncoderDictionaryStorage.transferSelection(modelKey: active, entries: entries, automaticLearning: true)
+        expect(admit?(fallback) == fallback.enrollments, "An incomplete native set can admit the registered GGUF recordings")
+        let combined = PronunciationDictionaryStore.CaptureRead(profiles: [partial], inspections: inspections, transferProfiles: [fallback])
+        let mixedInput = GigaAMDictionaryAcoustics.Snapshot(modelKey: active, generation: "test", enabled: true, entries: entries, pronunciation: combined, negatives: nil)
+        let mixed = try await GigaAMEncoderDictionaryStorage.preparedWords(mixedInput, reencode: reencode)
+        expect(mixed.words.count == 1 && mixed.words.first?.term.references.count == 4,
+               "One outlying native reference cannot hide the complete compatible trio")
+        expect(mixed.feedbackProfileKeys[entry] == GigaAMEncoderDictionaryStorage.feedbackProfileKey(fallback, modelKey: active),
+               "Mixed decisions preserve the admitted GGUF identity and the target Core ML key")
+        let boundaryInspection = DictionaryAudioInspection(
+            samples: pcm,
+            recordedSampleCount: pcm.count,
+            frames: [newWindow.frames],
+            words: [],
+            selectedStart: Double(2_002) / 16_000,
+            selectedEnd: Double(5_120) / 16_000
+        )
+        for index in fallback.enrollments.indices {
+            fallback.enrollments[index].sourceRecordingID = UUID()
+            fallback.enrollments[index].sourceFocalRange = 2_002..<5_120
+        }
+        let boundary = PronunciationDictionaryStore.CaptureRead(profiles: [], inspections: inspections.mapValues { _ in boundaryInspection }, transferProfiles: [fallback])
+        let restoredInput = GigaAMDictionaryAcoustics.Snapshot(modelKey: active, generation: "test", enabled: true, entries: entries, pronunciation: boundary, negatives: nil)
+        let restored = try await GigaAMEncoderDictionaryStorage.preparedWords(restoredInput, reencode: reencode)
+        expect(restored.words.first?.term.references.first?.frameCount == 5, "A sample number stored as seconds keeps its exact width")
         // The same pinned PCM can come from a different encoder. Its old vectors and
         // spellings must not be used, even if this is the only profile for the word.
         let samples = saved.prefix(3).map {

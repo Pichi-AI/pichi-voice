@@ -584,7 +584,8 @@ final class PichiGigaAMProvider: TranscriptionProvider {
                 }, transfer: GigaAMEncoderDictionaryStorage.transferSelection(modelKey: modelKey, entries: entries, automaticLearning: automaticLearning)) : nil
         let negatives: DictionaryNegativeExampleStore.CaptureRead?
         do {
-            let legacyEntryIDs = Set(pronunciation?.profiles.filter { $0.modelKey == legacyKey }.map(\.dictionaryEntryID) ?? [])
+            let donors = pronunciation?.transferProfiles ?? []
+            let legacyEntryIDs = Set(((pronunciation?.profiles ?? []) + donors).filter { $0.modelKey == legacyKey }.map(\.dictionaryEntryID))
             negatives = dictionaryEnabled && DictionaryMatcherExperiment.compareNegatives && !entryIDs.isEmpty
                 ? try DictionaryNegativeExampleStore.shared.admitCaptureRead(
                     leaseID: leaseID,
@@ -592,7 +593,7 @@ final class PichiGigaAMProvider: TranscriptionProvider {
                     entryIDs: entryIDs,
                     fallbackModelKey: legacyKey,
                     fallbackEntryIDs: legacyEntryIDs,
-                    transferEntryIDs: Set(pronunciation?.transferProfiles.map(\.dictionaryEntryID) ?? [])
+                    transferEntryIDs: Set(donors.map(\.dictionaryEntryID))
                 ) : nil
         } catch {
             pronunciation?.close(leaseID: leaseID)

@@ -34,7 +34,10 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
             modelKey == self.modelKey(fingerprint: GigaAMModelCatalog.downloadableModel.fingerprint)
     }
 
-    private static func usableDonor(_ capture: PronunciationEnrollmentCapture) -> Bool {
+    private static func usableDonor(_ capture: PronunciationEnrollmentCapture, legacyKey: String?) -> Bool {
+        if let legacyKey, capture.modelKey == legacyKey {
+            return capture.inspectionID != nil && self.validCapture(capture, modelKey: legacyKey)
+        }
         guard capture.extractorVersion == nil || capture.extractorVersion == "parakeet-encoder-mean-l2-v1" else { return false }
         if capture.isManualReference { return capture.inspectionID != nil }
         guard capture.sourceRecordingID != nil, capture.inspectionID != nil || capture.originalAudioID != nil,
@@ -48,12 +51,15 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
         -> (@Sendable (PronunciationDictionaryProfile) -> [PronunciationEnrollmentCapture])? {
         guard self.acceptsTransfer(modelKey), !entries.isEmpty, entries.count <= 4_096 else { return nil }
         let labels = Dictionary(entries.map { ($0.id, $0.replacement) }, uniquingKeysWith: { first, _ in first })
+        let legacyKey = self.legacyReferenceKey(for: modelKey)
         return { profile in
             guard labels[profile.dictionaryEntryID] == profile.label,
-                  ParakeetSpeechModelCatalog.descriptor(forPronunciationModelKey: profile.modelKey) != nil,
                   profile.automaticMatchingEnabled == true || (automaticLearning && profile.hasOriginalAudio) else { return [] }
+            // The store's registered fallback covers an absent profile. A partial Core ML
+            // profile also needs access to the same GGUF recordings as optional donors.
+            guard profile.modelKey == legacyKey || ParakeetSpeechModelCatalog.descriptor(forPronunciationModelKey: profile.modelKey) != nil else { return [] }
             return PronunciationDictionaryStore.transferCaptures(profile).filter {
-                self.usableDonor($0) &&
+                self.usableDonor($0, legacyKey: legacyKey) &&
                     ($0.isManualReference ? profile.automaticMatchingEnabled == true : automaticLearning)
             }
         }
@@ -101,7 +107,7 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
     /// occurrence from a recording already used by either side of the calibration.
     private static func supplement(
         _ candidates: [PronunciationDictionaryProfile], read: PronunciationDictionaryStore.CaptureRead,
-        label: String, native: [PronunciationEnrollmentCapture]
+        label: String, native: [PronunciationEnrollmentCapture], legacyKey: String?
     ) -> Supplement? {
         let needed = 3 - native.count
         func identities(_ capture: PronunciationEnrollmentCapture) -> [UUID] {
@@ -114,16 +120,21 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                   used.isDisjoint(with: ids) else { return nil }
             used.formUnion(ids)
         }
-        for source in candidates where source.label == label {
-            guard ParakeetSpeechModelCatalog.descriptor(forPronunciationModelKey: source.modelKey) != nil else { continue }
+        // Prefer the registered predecessor, regardless of enrollment order. Keep its
+        // complete trio when available so calibration can survive an outlying new sample.
+        let ordered = candidates.filter { $0.modelKey == legacyKey } + candidates.filter { $0.modelKey != legacyKey }
+        for source in ordered where source.label == label {
+            let legacy = source.modelKey == legacyKey
+            guard legacy || ParakeetSpeechModelCatalog.descriptor(forPronunciationModelKey: source.modelKey) != nil else { continue }
             var selected: [PronunciationEnrollmentCapture] = [], seen = used
             for capture in read.matchingEnrollments(for: source) {
                 let ids = identities(capture)
-                guard capture.modelKey == source.modelKey, self.usableDonor(capture), seen.isDisjoint(with: ids) else { continue }
+                guard capture.modelKey == source.modelKey, self.usableDonor(capture, legacyKey: legacyKey), seen.isDisjoint(with: ids) else { continue }
                 seen.formUnion(ids)
                 selected.append(capture)
-                if selected.count == needed { return Supplement(source: source, captures: selected) }
+                if selected.count == (legacy ? 3 : needed) { break }
             }
+            if selected.count >= needed { return Supplement(source: source, captures: selected) }
         }
         return nil
     }
@@ -141,6 +152,7 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
         guard native.count == profiles.count else { return .init(words: [], diagnostics: [.init(.duplicateEntryID)]) }
         let donors = reencode != nil && self.acceptsTransfer(snapshot.modelKey)
             ? Dictionary(grouping: read.transferProfiles, by: \.dictionaryEntryID) : [:]
+        let legacyKey = self.legacyReferenceKey(for: snapshot.modelKey)
         // Spend the term and byte budgets on complete native and registered fallback profiles first.
         let complete = profiles.filter { read.matchingEnrollments(for: $0).count >= 3 }.map(\.dictionaryEntryID)
         var seen = Set(complete)
@@ -168,7 +180,7 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                 }
             }
             let supplement = captures.count < 3 && (profile == nil || !captures.isEmpty) && snapshot.negatives?.blocksTransfer(for: id) != true
-                ? self.supplement(donors[id] ?? [], read: read, label: entry.replacement, native: captures) : nil
+                ? self.supplement(donors[id] ?? [], read: read, label: entry.replacement, native: captures, legacyKey: legacyKey) : nil
             guard captures.count >= 3 || supplement != nil, let origin = supplement?.source ?? profile else {
                 diagnostics.append(.init(.insufficientReferences, id)); continue
             }
@@ -207,7 +219,15 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
                 // donor contributes only vetoes collected with the target encoder.
                 let feedbackKey = self.feedbackProfileKey(origin, modelKey: snapshot.modelKey)
                 var vetoes = [(feedbackKey, snapshot.modelKey)]
-                if let profile, supplement != nil { vetoes.append((self.feedbackProfileKey(profile, modelKey: snapshot.modelKey), snapshot.modelKey)) }
+                if supplement != nil {
+                    if let profile { vetoes.append((self.feedbackProfileKey(profile, modelKey: snapshot.modelKey), snapshot.modelKey)) }
+                    // Switching to the preferred donor must not undo a prior rejection of
+                    // the same label made with the target encoder and a still-admitted donor.
+                    for donor in donors[id] ?? [] where donor.label == entry.replacement {
+                        if donor.id != origin.id { vetoes.append((self.feedbackProfileKey(donor, modelKey: snapshot.modelKey), snapshot.modelKey)) }
+                        if donor.modelKey == legacyKey { vetoes.append((self.feedbackProfileKey(donor, modelKey: donor.modelKey), donor.modelKey)) }
+                    }
+                }
                 if let profile, migrating { vetoes.append((self.feedbackProfileKey(profile, modelKey: profile.modelKey), profile.modelKey)) }
                 var negatives: [GigaAMEncoderFeatures] = []
                 for (profileKey, key) in vetoes {
@@ -419,8 +439,15 @@ nonisolated enum GigaAMEncoderDictionaryStorage {
     private static func selectedRange(_ inspection: DictionaryAudioInspection) -> Range<Int>? {
         guard inspection.isValid, inspection.frames.count == 1,
               inspection.selectedEnd <= inspection.duration + 1e-9 else { return nil }
-        let start = Int((inspection.selectedStart * 16_000).rounded(.down))
-        let end = min(inspection.recordedSampleCount, Int((inspection.selectedEnd * 16_000).rounded(.up)))
+        // An exact sample offset saved in seconds can multiply back to a value one
+        // ULP below the integer. Preserve its original count, including at 2002/16000.
+        func sample(_ seconds: Double, rounding: FloatingPointRoundingRule) -> Int {
+            let offset = seconds * 16_000
+            let nearest = offset.rounded()
+            return Int(nearest / 16_000 == seconds ? nearest : offset.rounded(rounding))
+        }
+        let start = sample(inspection.selectedStart, rounding: .down)
+        let end = min(inspection.recordedSampleCount, sample(inspection.selectedEnd, rounding: .up))
         return start < end ? start..<end : nil
     }
 

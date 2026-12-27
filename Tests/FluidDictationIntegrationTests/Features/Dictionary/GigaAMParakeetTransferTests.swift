@@ -241,6 +241,61 @@ final class GigaAMParakeetTransferTests: XCTestCase {
         }
     }
 
+    func testIncompleteCoreMLUsesRegisteredGGUFBeforeParakeetAndKeepsOneTerm() async throws {
+        for (nativeCount, priorCount) in [(1, 2), (2, 1), (1, 3), (3, 3)] {
+            try await self.withStore { store, _ in
+                try await self.saveManual(store)
+                try await self.saveNative(store, key: self.gguf, recordings: (0..<priorCount).map { _ in UUID() })
+                try await self.saveNative(store, key: self.coreML, recordings: (0..<nativeCount).map { _ in UUID() })
+                let saved = await store.allProfiles()
+                let lease = UUID()
+                let input = try self.snapshot(store, key: self.coreML, lease: lease)
+                defer { input.pronunciation?.close(leaseID: lease) }
+                let result = try await Storage.preparedWords(input) { samples in
+                    XCTAssertLessThan(nativeCount, 3)
+                    XCTAssertEqual(samples, [Float](repeating: 0.75, count: 3_840))
+                    return [try Self.frames()]
+                }
+                XCTAssertEqual(result.words.count, 1)
+                let term = try XCTUnwrap(result.words.first?.term)
+                XCTAssertEqual(term.references.count, nativeCount == 3 ? 3 : nativeCount + priorCount)
+                XCTAssertEqual(term.observedVariants.count, nativeCount)
+                XCTAssertTrue(term.confirmedSpellings.isEmpty)
+                let expectedKey = nativeCount == 3 ? self.coreML : self.gguf
+                let source = try XCTUnwrap(saved.first { $0.modelKey == expectedKey })
+                XCTAssertEqual(result.feedbackProfileKeys[self.entry.id], Storage.feedbackProfileKey(source, modelKey: self.coreML))
+                let after = await store.allProfiles()
+                XCTAssertEqual(after, saved)
+            }
+        }
+    }
+
+    func testRegisteredSupplementRequiresIndependentRecordingsAndPermission() async throws {
+        try await self.withStore { store, _ in
+            let same = UUID()
+            try await self.saveNative(store, key: self.coreML, recordings: [same])
+            try await self.saveNative(store, key: self.gguf, recordings: [same, UUID()])
+            try await self.saveOriginal(store, recording: UUID())
+            for automatic in [true, false] {
+                let lease = UUID()
+                let input = try self.snapshot(store, key: self.coreML, lease: lease, automatic: automatic)
+                defer { input.pronunciation?.close(leaseID: lease) }
+                let read = try XCTUnwrap(input.pronunciation)
+                XCTAssertEqual(read.transferProfiles.count, automatic ? 2 : 0)
+                let result = try await Storage.preparedWords(input) { _ in
+                    XCTFail("Do not count a recording twice or combine two partial donor profiles")
+                    return []
+                }
+                XCTAssertTrue(result.words.isEmpty)
+            }
+            let reverse = UUID()
+            let input = try self.snapshot(store, key: self.gguf, lease: reverse)
+            defer { input.pronunciation?.close(leaseID: reverse) }
+            let read = try XCTUnwrap(input.pronunciation)
+            XCTAssertFalse(read.transferProfiles.contains { $0.modelKey == self.coreML })
+        }
+    }
+
     func testUnrecordedTailIsNotTransferredAndFailureCanRetry() async throws {
         try await self.withStore { store, _ in
             try await self.saveManual(store, end: 0.44)
@@ -324,6 +379,45 @@ extension GigaAMParakeetTransferTests {
                 let result = try await Storage.preparedWords(input) { _ in [try Self.frames()] }
                 XCTAssertTrue(result.words.isEmpty)
                 XCTAssertTrue(result.diagnostics.contains { $0.reason == .uncalibrated })
+            }
+        }
+    }
+
+    func testPreferredGGUFHonorsCurrentRejectionsFromEveryAdmittedProfile() async throws {
+        try await self.withStore { store, root in
+            try await self.saveManual(store)
+            try await self.saveNative(store, key: self.coreML, recordings: [UUID()])
+            try await self.saveNative(store, key: self.gguf, recordings: [UUID(), UUID()])
+            let profiles = await store.allProfiles()
+            XCTAssertEqual(profiles.count, 3)
+            let file = root.appendingPathComponent("negatives.plist")
+            let negatives = DictionaryNegativeExampleStore(url: file, profile: PrivateProfileStorage.current)
+            for profile in profiles {
+                for key in profile.modelKey == self.gguf ? [self.gguf, self.coreML] : [self.coreML] {
+                    let veto = DictionaryNegativeExampleStore.Example(
+                        id: UUID(),
+                        entryID: self.entry.id,
+                        profileKey: Storage.feedbackProfileKey(profile, modelKey: key),
+                        modelKey: key,
+                        frames: .init(hiddenSize: GigaAMEncoderFeatures.dimension, values: try Self.features().values)
+                    )
+                    try PropertyListEncoder().encode([veto]).write(to: file, options: .atomic)
+                    let lease = UUID()
+                    let read = try negatives.admitCaptureRead(
+                        leaseID: lease,
+                        modelKey: self.coreML,
+                        entryIDs: [self.entry.id],
+                        fallbackModelKey: self.gguf,
+                        fallbackEntryIDs: [self.entry.id],
+                        transferEntryIDs: [self.entry.id]
+                    )
+                    defer { read.close(leaseID: lease) }
+                    let input = try self.snapshot(store, key: self.coreML, lease: lease, negatives: read)
+                    defer { input.pronunciation?.close(leaseID: lease) }
+                    let result = try await Storage.preparedWords(input) { _ in [try Self.frames()] }
+                    XCTAssertTrue(result.words.isEmpty)
+                    XCTAssertTrue(result.diagnostics.contains { $0.reason == (key == self.gguf ? .insufficientReferences : .uncalibrated) })
+                }
             }
         }
     }
