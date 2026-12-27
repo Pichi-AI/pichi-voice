@@ -6,6 +6,7 @@ import XCTest
 final class MeetingCallSpeakerPageTests: XCTestCase {
     private let queue = DispatchQueue(label: "meeting.call.speakers.tests")
     private let timelines = MeetingCallSpeakerTimelineStore()
+    private let pause = MeetingCallReadingPause()
 
     func testTelemostTilesGiveNamesTheSpeakerAndTheUser() throws {
         let reading = try self.read(self.page([
@@ -236,6 +237,142 @@ final class MeetingCallSpeakerPageTests: XCTestCase {
         XCTAssertEqual(log.lines, [])
     }
 
+    func testPausedRecordingReadsNoPageAndContinuesAfterwards() async throws {
+        let clock = PageClock(10)
+        let source = PageSource([self.speaking("Имя Б")])
+        let monitor = self.monitor(source, clock: clock, log: PageLog())
+        self.pause.setPaused(true, at: 9)
+        monitor.request(self.target)
+        await self.drain()
+        XCTAssertEqual(source.readCount, 0)
+
+        self.pause.setPaused(false, at: 11)
+        for time in [12.0, 13] {
+            clock.set(time)
+            monitor.request(self.target)
+            await self.drain()
+        }
+        monitor.stop()
+        XCTAssertEqual(source.readCount, 2)
+        let timeline = try XCTUnwrap(self.timelines.timeline(from: 0, to: 100, during: .always))
+        XCTAssertEqual(timeline.turns, [.init(name: "Имя Б", start: 12, end: 13)])
+        XCTAssertEqual(timeline.resumes, [11])
+    }
+
+    func testReadWaitingForItsTurnDoesNotBeginAfterAPause() async {
+        for resumes in [false, true] {
+            let clock = PageClock(10)
+            let source = PageSource([self.speaking("Имя А")])
+            let monitor = self.monitor(source, clock: clock, log: PageLog())
+            self.queue.suspend()
+            monitor.request(self.target)
+            self.pause.setPaused(true)
+            if resumes { self.pause.setPaused(false) }
+            self.queue.resume()
+            await self.drain()
+            XCTAssertEqual(source.readCount, 0)
+
+            self.pause.setPaused(false)
+            clock.set(12)
+            monitor.request(self.target)
+            await self.drain()
+            XCTAssertEqual(source.readCount, 1, "The next read is not blocked")
+        }
+    }
+
+    func testReadBegunBeforeAPauseIsDropped() async throws {
+        for resumes in [false, true] {
+            let clock = PageClock(10)
+            let pause = self.pause
+            let timelines = MeetingCallSpeakerTimelineStore()
+            let source = PageSource([self.speaking("Имя А"), self.speaking("Имя Б")])
+            let log = PageLog()
+            let monitor = self.monitor(source, clock: clock, log: log, timelines: timelines)
+            source.onRead {
+                pause.setPaused(true)
+                if resumes { pause.setPaused(false) }
+            }
+            monitor.request(self.target)
+            await self.drain()
+            XCTAssertEqual(source.readCount, 1)
+            XCTAssertEqual(log.lines, [])
+
+            source.onRead {}
+            pause.setPaused(false)
+            for time in [12.0, 13] {
+                clock.set(time)
+                monitor.request(self.target)
+                await self.drain()
+            }
+            monitor.stop()
+            let timeline = try XCTUnwrap(timelines.timeline(from: 0, to: 100, during: .always))
+            XCTAssertEqual(timeline.names, ["Имя Б"], "resumed=\(resumes)")
+            XCTAssertEqual(timeline.startedAt, 12)
+        }
+    }
+
+    func testShortPauseBreaksMarksAndPairs() async throws {
+        let pair = MeetingCallSpeakerReading(status: .complete, tiles: [
+            .init(name: "Имя А", isOwn: true),
+            .init(name: "Имя Б", isSpeaking: true, isOnlyOther: true),
+        ])
+        let undecided = MeetingCallSpeakerReading(
+            status: .complete,
+            tiles: [.init(name: "Имя А"), .init(name: "Имя Б")],
+            showsUser: false
+        )
+        let unclear = MeetingCallSpeakerReading(status: .partial)
+        for reading in [pair, undecided] {
+            self.pause.reset()
+            let clock = PageClock(10)
+            let timelines = MeetingCallSpeakerTimelineStore()
+            let source = PageSource([reading, reading, unclear, reading, reading])
+            let monitor = self.monitor(source, clock: clock, log: PageLog(), timelines: timelines)
+            for time in [10.0, 10.5, 11, 11.5, 12] {
+                if time == 11 {
+                    self.pause.setPaused(true, at: 10.6)
+                    self.pause.setPaused(false, at: 10.9)
+                }
+                clock.set(time)
+                monitor.request(self.target)
+                await self.drain()
+            }
+            monitor.stop()
+            let timeline = try XCTUnwrap(timelines.timeline(from: 0, to: 100, during: .always))
+            let turns = [
+                MeetingCallSpeakerTimeline.Turn(name: "Имя Б", start: 10, end: 10.5),
+                MeetingCallSpeakerTimeline.Turn(name: "Имя Б", start: 11.5, end: 12),
+            ]
+            XCTAssertEqual(timeline.turns, reading == pair ? turns : [])
+            XCTAssertEqual(timeline.pairTurns, reading == pair ? turns : [])
+            XCTAssertEqual(timeline.undecidedPairs.map(\.start), reading == pair ? [] : [10, 11.5])
+            XCTAssertEqual(timeline.undecidedPairs.map(\.end), reading == pair ? [] : [10.5, 12])
+            XCTAssertEqual(timeline.resumes, [10.9])
+            XCTAssertEqual(timeline.merging(timeline).resumes, [10.9, 10.9])
+        }
+    }
+
+    func testMicrophoneOfTheCallIsStillObservedDuringAPause() async {
+        let probed = self.expectation(description: "microphone probed")
+        let probe = SilentProbe()
+        probe.onRequest { probed.fulfill() }
+        let source = PageSource([self.speaking("Имя А")])
+        let observer = MeetingModuleMicrophoneObserver(
+            application: MeetingApplicationIdentity(bundleIdentifier: "com.google.Chrome", processID: 42, displayName: "Chrome"),
+            snapshot: MeetingCommunicationModuleHost.snapshot,
+            probe: probe,
+            logger: { _ in },
+            speakers: self.monitor(source, clock: PageClock(10), log: PageLog())
+        ) { _ in }
+        self.pause.setPaused(true)
+        observer.start()
+        observer.requestPoll()
+        await self.fulfillment(of: [probed], timeout: 2)
+        await observer.stop()
+        await self.drain()
+        XCTAssertEqual(source.readCount, 0)
+    }
+
     func testCallObserverDrivesAndStopsThePageReader() async {
         let speakers = PageObserver()
         let requested = self.expectation(description: "page requested")
@@ -264,10 +401,20 @@ final class MeetingCallSpeakerPageTests: XCTestCase {
         )
     }
 
-    private func monitor(_ source: PageSource, clock: PageClock, log: PageLog) -> MeetingCallSpeakerMonitor {
+    private func speaking(_ name: String) -> MeetingCallSpeakerReading {
+        MeetingCallSpeakerReading(status: .complete, tiles: [.init(name: name, isSpeaking: true)])
+    }
+
+    private func monitor(
+        _ source: PageSource,
+        clock: PageClock,
+        log: PageLog,
+        timelines: MeetingCallSpeakerTimelineStore? = nil
+    ) -> MeetingCallSpeakerMonitor {
         MeetingCallSpeakerMonitor(
             source: source,
-            timelines: self.timelines,
+            timelines: timelines ?? self.timelines,
+            pause: self.pause,
             queue: self.queue,
             clock: { clock.now },
             now: { Date(timeIntervalSince1970: 1000 + clock.now) },
@@ -371,6 +518,7 @@ private final nonisolated class PageSource: MeetingCallSpeakerReadingSource, @un
     private let readings: [MeetingCallSpeakerReading]
     private let gate: DispatchSemaphore?
     private var reads = 0
+    private var readHandler: (@Sendable () -> Void)?
 
     init(_ readings: [MeetingCallSpeakerReading], gate: DispatchSemaphore? = nil) {
         self.readings = readings
@@ -379,12 +527,15 @@ private final nonisolated class PageSource: MeetingCallSpeakerReadingSource, @un
 
     var readCount: Int { self.lock.withLock { self.reads } }
 
+    func onRead(_ handler: @escaping @Sendable () -> Void) { self.lock.withLock { self.readHandler = handler } }
+
     func read(_: MeetingCallSpeakerTarget) -> (moduleID: String, reading: MeetingCallSpeakerReading)? {
-        let reading = self.lock.withLock {
+        let (reading, handler) = self.lock.withLock {
             let reading = self.readings[min(self.reads, self.readings.count - 1)]
             self.reads += 1
-            return reading
+            return (reading, self.readHandler)
         }
+        handler?()
         self.gate?.wait()
         return ("yandex-telemost", reading)
     }
@@ -427,6 +578,11 @@ private final nonisolated class PageObserver: MeetingCallSpeakerObserving, @unch
 }
 
 private final nonisolated class SilentProbe: MeetingCommunicationObservationReading, @unchecked Sendable {
+    private let lock = NSLock()
+    private var handler: (@Sendable () -> Void)?
+
+    func onRequest(_ handler: @escaping @Sendable () -> Void) { self.lock.withLock { self.handler = handler } }
+
     func request(
         application _: MeetingApplicationIdentity,
         boundWindowID _: UInt32?,
@@ -434,7 +590,10 @@ private final nonisolated class SilentProbe: MeetingCommunicationObservationRead
         allowFocusedBrowserWindow _: Bool,
         modules _: MeetingCommunicationModuleSnapshot,
         completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void
-    ) { completion([]) }
+    ) {
+        self.lock.withLock { self.handler }?()
+        completion([])
+    }
 
     func ownsFocus(
         application _: MeetingApplicationIdentity,

@@ -376,7 +376,9 @@ enum MeetingCallSpeakerNamer {
         guard allowsDelay else { return nil }
         // The call page marks a person a moment after they start talking.
         let next = self.firstTurn(endingAfter: part.end, in: timeline.turns)
-        guard next < timeline.turns.count, timeline.turns[next].start - part.end <= self.markerDelay else { return nil }
+        guard next < timeline.turns.count, timeline.turns[next].start - part.end <= self.markerDelay,
+              !timeline.isInterrupted(from: part.start, to: timeline.turns[next].end)
+        else { return nil }
         return timeline.turns[next].name
     }
 
@@ -400,7 +402,8 @@ enum MeetingCallSpeakerNamer {
         }
         var phrases: [Range<Int>] = []
         for position in times.indices {
-            if let last = phrases.last, times[position].start - times[position - 1].end <= self.phrasePause {
+            if let last = phrases.last, times[position].start - times[position - 1].end <= self.phrasePause,
+               !timeline.isInterrupted(from: times[position - 1].start, to: times[position].end) {
                 phrases[phrases.count - 1] = last.lowerBound..<(position + 1)
             } else {
                 phrases.append(position..<(position + 1))

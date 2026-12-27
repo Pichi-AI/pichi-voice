@@ -501,6 +501,28 @@ final class MeetingCallSpeakerNamerTests: XCTestCase {
         XCTAssertEqual(self.spokenNames(session), Array(repeating: "Имя Б", count: 5) + Array(repeating: "Имя В", count: 5))
     }
 
+    func testPhraseBeforeAPauseDoesNotGetTheNameMarkedAfterIt() {
+        for next in [Int64(13), 14] {
+            for resumedAt in [nil, 113.2] {
+                var timeline = self.timeline([("Имя Б", 5, 10)], own: "Имя А")
+                timeline.add([], at: 113.3, resumedAt: resumedAt)
+                for time in 114...118 {
+                    timeline.add([MeetingCallSpeakerTile(name: "Имя В", isSpeaking: true)], at: Double(time))
+                }
+                XCTAssertEqual(timeline.turns.last, .init(name: "Имя В", start: 113.3, end: 118))
+                var session = self.session(self.words(self.first, 5..<10) + self.words(self.first, 11..<13) + self.words(self.first, next..<18))
+                XCTAssertEqual(self.apply(to: &session, timeline), 2)
+                XCTAssertEqual(
+                    self.spokenNames(session),
+                    Array(repeating: "Имя Б", count: 5)
+                        + Array(repeating: resumedAt == nil ? "Имя В" : "Speaker 2", count: 2)
+                        + Array(repeating: "Имя В", count: Int(18 - next)),
+                    "next=\(next) resumed=\(resumedAt != nil)"
+                )
+            }
+        }
+    }
+
     func testSplitKeepsManualChoicesAndUnmarkedSpeech() {
         var session = self.session(self.words(self.first, 5..<10) + self.words(self.first, 11..<16) + self.words(self.first, 30..<32))
         session.transcriptSegments[0].isUserSpeakerAssigned = true

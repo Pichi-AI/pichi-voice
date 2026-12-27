@@ -86,6 +86,17 @@ final class MeetingZoomSpeakerFrameTests: XCTestCase {
         XCTAssertEqual(answers.values, ["second nil", "hung nil", "third nil", "fifth nil", "next image"])
     }
 
+    func testNoImageIsAwaitedDuringAPause() throws {
+        let pause = MeetingCallReadingPause()
+        let requests = MeetingZoomCaptureRequests(after: ManualTimer().schedule, pause: pause)
+        let id = try XCTUnwrap(requests.begin { _ in })
+        XCTAssertTrue(requests.isWaiting(id))
+        pause.setPaused(true)
+        XCTAssertFalse(requests.isWaiting(id), "The window list can arrive after the pause began")
+        pause.setPaused(false)
+        XCTAssertTrue(requests.isWaiting(id))
+    }
+
     func testNextCaptureCanStartFromTheAnswerOfThePreviousOne() throws {
         let requests = MeetingZoomCaptureRequests(after: ManualTimer().schedule)
         let image = try XCTUnwrap(SyntheticZoomWindow.image(framed: 0))

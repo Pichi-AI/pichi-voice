@@ -9,6 +9,7 @@ nonisolated struct MeetingZoomCallRoster: Equatable, Sendable {
     var ownNames: Set<String> = []
     var sharedNames: Set<String> = []
     var moments: [MeetingZoomSpeakingMoment] = []
+    var resumes: [TimeInterval] = []
 
     func merging(_ other: Self) -> Self {
         Self(
@@ -18,7 +19,8 @@ nonisolated struct MeetingZoomCallRoster: Equatable, Sendable {
             largestCount: max(self.largestCount, other.largestCount),
             ownNames: self.ownNames.union(other.ownNames),
             sharedNames: self.sharedNames.union(other.sharedNames),
-            moments: (self.moments + other.moments).sorted { $0.start < $1.start }
+            moments: (self.moments + other.moments).sorted { $0.start < $1.start },
+            resumes: (self.resumes + other.resumes).sorted()
         )
     }
 
@@ -29,7 +31,8 @@ nonisolated struct MeetingZoomCallRoster: Equatable, Sendable {
             dates: DateInterval(start: self.startedAt, end: max(self.startedAt, self.endedAt)),
             ownNames: ownNames,
             sharedNames: self.sharedNames,
-            coversOnlyCallAudio: true
+            coversOnlyCallAudio: true,
+            resumes: self.resumes
         )
         for moment in self.moments {
             let own = includesOwnTurns ? moment.ownName(in: ownNames) : nil

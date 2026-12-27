@@ -143,12 +143,17 @@ final nonisolated class MeetingZoomCaptureRequests: @unchecked Sendable {
     private static let timeout = 3.0
 
     private let after: Timer
+    private let pause: MeetingCallReadingPause
     private let lock = NSLock()
     private var active: UUID?
     private var waiting: (id: UUID, completion: @Sendable (MeetingZoomWindowImage?) -> Void)?
 
-    init(after: @escaping Timer = { DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + $0, execute: $1) }) {
+    init(
+        after: @escaping Timer = { DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + $0, execute: $1) },
+        pause: MeetingCallReadingPause = .shared
+    ) {
         self.after = after
+        self.pause = pause
     }
 
     /// The system calls cannot be cancelled: a request without an answer keeps its place, and its caller gets nil.
@@ -169,7 +174,7 @@ final nonisolated class MeetingZoomCaptureRequests: @unchecked Sendable {
     }
 
     func isWaiting(_ id: UUID) -> Bool {
-        self.lock.withLock { self.waiting?.id == id }
+        self.pause.current != nil && self.lock.withLock { self.waiting?.id == id }
     }
 
     func finish(_ id: UUID, with image: MeetingZoomWindowImage?) {

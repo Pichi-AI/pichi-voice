@@ -26,12 +26,14 @@ final nonisolated class MeetingCallSpeakerMonitor: MeetingCallSpeakerObserving, 
 
     private let source: any MeetingCallSpeakerReadingSource
     private let timelines: MeetingCallSpeakerTimelineStore
+    private let pause: MeetingCallReadingPause
     private let queue: DispatchQueue
     private let clock: @Sendable () -> TimeInterval
     private let now: @Sendable () -> Date
     private let logger: Logger
     private let lock = NSLock()
     private var timeline: MeetingCallSpeakerTimeline?
+    private var period: MeetingCallReadingPause.Period?
     private var lastSummary: String?
     private var lines = 0
     private var reads = 0
@@ -45,6 +47,7 @@ final nonisolated class MeetingCallSpeakerMonitor: MeetingCallSpeakerObserving, 
     init(
         source: any MeetingCallSpeakerReadingSource = MeetingCallSpeakerAXSource(),
         timelines: MeetingCallSpeakerTimelineStore = .shared,
+        pause: MeetingCallReadingPause = .shared,
         queue: DispatchQueue = DispatchQueue(label: "meeting.call.speakers", qos: .utility),
         clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         now: @escaping @Sendable () -> Date = { Date() },
@@ -52,6 +55,7 @@ final nonisolated class MeetingCallSpeakerMonitor: MeetingCallSpeakerObserving, 
     ) {
         self.source = source
         self.timelines = timelines
+        self.pause = pause
         self.queue = queue
         self.clock = clock
         self.now = now
@@ -59,16 +63,16 @@ final nonisolated class MeetingCallSpeakerMonitor: MeetingCallSpeakerObserving, 
     }
 
     func request(_ target: MeetingCallSpeakerTarget) {
-        let admitted = self.lock.withLock { () -> Bool in
-            guard !self.stopped, !self.pending, self.clock() >= self.nextRequest else { return false }
+        let admitted = self.lock.withLock { () -> MeetingCallReadingPause.Period? in
+            guard !self.stopped, !self.pending, self.clock() >= self.nextRequest, let period = self.pause.current else { return nil }
             self.pending = true
-            return true
+            return period
         }
-        guard admitted else { return }
+        guard let period = admitted else { return }
         self.queue.async {
             let began = self.clock()
-            let result = self.source.read(target)
-            for line in self.accept(result, began: began, ended: self.clock()) {
+            let result = self.pause.current == period ? self.source.read(target) : nil
+            for line in self.accept(result, period: period, began: began, ended: self.clock()) {
                 self.logger(line)
             }
         }
@@ -93,13 +97,14 @@ final nonisolated class MeetingCallSpeakerMonitor: MeetingCallSpeakerObserving, 
 
     private func accept(
         _ result: (moduleID: String, reading: MeetingCallSpeakerReading)?,
+        period: MeetingCallReadingPause.Period,
         began: TimeInterval,
         ended: TimeInterval
     ) -> [String] {
         self.lock.withLock {
             self.pending = false
             self.nextRequest = began + min(Self.maximumInterval, max(Self.interval, (ended - began) * 4))
-            guard !self.stopped, let result else { return [] }
+            guard !self.stopped, self.pause.current == period, let result else { return [] }
             let reading = result.reading
             self.moduleID = result.moduleID
             self.reads += 1
@@ -109,7 +114,8 @@ final nonisolated class MeetingCallSpeakerMonitor: MeetingCallSpeakerObserving, 
                     dates: DateInterval(start: self.now(), duration: 0),
                     showsUser: reading.showsUser
                 )
-                timeline.add(reading.tiles, at: began)
+                timeline.add(reading.tiles, at: began, resumedAt: self.period == period ? nil : period.resumedAt)
+                self.period = period
                 self.timeline = timeline
                 if reading.tiles.contains(where: \.isSpeaking) { self.speakingReads += 1 }
             } else {

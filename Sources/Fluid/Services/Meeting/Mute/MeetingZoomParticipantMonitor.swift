@@ -164,12 +164,14 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
     private let logger: Logger
     private let rosters: MeetingZoomCallRosterStore
     private let capturer: any MeetingZoomWindowCapturing
+    private let pause: MeetingCallReadingPause
     private let now: @Sendable () -> Date
     private let queue: DispatchQueue
     private let lock = NSLock()
     private var tiles: [MeetingZoomParticipant] = []
     private var panel: [MeetingZoomParticipant] = []
     private var roster: MeetingZoomCallRoster?
+    private var period: MeetingCallReadingPause.Period?
     private var ownNameDetector = MeetingZoomOwnNameDetector()
     private var numbers: [Identity: Int] = [:]
     private var summaryLines = 0
@@ -190,6 +192,7 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
         queue: DispatchQueue = DispatchQueue(label: "meeting.zoom.participants", qos: .utility),
         rosters: MeetingZoomCallRosterStore = .shared,
         capturer: any MeetingZoomWindowCapturing = MeetingZoomWindowCapturer(),
+        pause: MeetingCallReadingPause = .shared,
         now: @escaping @Sendable () -> Date = { Date() },
         logger: @escaping Logger = { DebugLogger.shared.info($0, source: "MeetingZoomParticipantMonitor") }
     ) {
@@ -197,6 +200,7 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
         self.queue = queue
         self.rosters = rosters
         self.capturer = capturer
+        self.pause = pause
         self.now = now
         self.logger = logger
     }
@@ -212,25 +216,30 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
         ownMicrophone: MeetingZoomParticipant.Microphone = .unknown,
         at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime
     ) {
-        let admitted = self.lock.withLock { () -> Bool in
-            guard !self.stopped, !self.pending, uptime - self.lastRequest >= Self.interval else { return false }
+        let admitted = self.lock.withLock { () -> MeetingCallReadingPause.Period? in
+            guard !self.stopped, !self.pending, uptime - self.lastRequest >= Self.interval, let period = self.pause.current else { return nil }
             self.pending = true
             self.lastRequest = uptime
-            return true
+            return period
         }
-        guard admitted else { return }
+        guard let period = admitted else { return }
         let target = Target(window: window)
         self.queue.async {
+            guard self.pause.current == period else {
+                self.lock.withLock { self.pending = false }
+                return
+            }
             let reading = self.source.read(window: target.window)
-            for line in self.accept(reading, ownMicrophone: ownMicrophone) {
+            for line in self.accept(reading, period: period, ownMicrophone: ownMicrophone) {
                 self.logger(line)
             }
-            self.observeSpeaker(reading, windowID: windowID, windowFrame: windowFrame, at: uptime)
+            self.observeSpeaker(reading, period: period, windowID: windowID, windowFrame: windowFrame, at: uptime)
         }
     }
 
     private func observeSpeaker(
         _ reading: MeetingZoomParticipantReading,
+        period: MeetingCallReadingPause.Period,
         windowID: UInt32?,
         windowFrame: CGRect?,
         at time: TimeInterval
@@ -238,24 +247,27 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
         guard case let .read(rows) = reading.tiles, !rows.isEmpty else { return }
         let frames = rows.compactMap(\.frame)
         guard rows.count > 2, frames.count == rows.count, let windowID, let windowFrame else {
-            self.record(reading, outlines: nil, at: time)
+            self.record(reading, period: period, outlines: nil, at: time)
             return
         }
+        guard self.pause.current == period else { return }
         self.capturer.capture(windowID: windowID, frame: windowFrame) { [weak self] image in
             self?.queue.async { [weak self] in
                 let outlines = image.flatMap { MeetingZoomSpeakerFrame.outlines(in: $0, window: windowFrame, tiles: frames) }
-                self?.record(reading, outlines: outlines, at: time)
+                self?.record(reading, period: period, outlines: outlines, at: time)
             }
         }
     }
 
     private func record(
         _ reading: MeetingZoomParticipantReading,
+        period: MeetingCallReadingPause.Period,
         outlines: [MeetingZoomSpeakerFrame.Outline]?,
         at time: TimeInterval
     ) {
         let line = self.lock.withLock { () -> String? in
-            guard !self.stopped, var roster = self.roster, time > self.lastMoment ?? -Double.infinity else { return nil }
+            guard !self.stopped, self.pause.current == period, var roster = self.roster,
+                  time > self.lastMoment ?? -Double.infinity else { return nil }
             let previous = self.lastMoment
             self.lastMoment = time
             let people = reading.tiles.rows.map(\.participant)
@@ -347,14 +359,22 @@ final nonisolated class MeetingZoomParticipantMonitor: @unchecked Sendable {
 
     private func accept(
         _ reading: MeetingZoomParticipantReading,
+        period: MeetingCallReadingPause.Period,
         ownMicrophone: MeetingZoomParticipant.Microphone
     ) -> [String] {
         self.lock.withLock {
             self.pending = false
-            guard !self.stopped else { return [] }
+            guard !self.stopped, self.pause.current == period else { return [] }
+            let resumedAt = self.period == period ? nil : period.resumedAt
+            self.period = period
+            if resumedAt != nil {
+                self.ownNameDetector = MeetingZoomOwnNameDetector()
+                self.lastMoment = nil
+            }
             if reading.tiles != .unavailable { self.tiles = reading.tiles.rows.map(\.participant) }
             if reading.panel != .unavailable { self.panel = reading.panel.rows.map(\.participant) }
             self.updateRoster(reading, ownMicrophone: ownMicrophone)
+            if let resumedAt { self.roster?.resumes.append(resumedAt) }
             let summary = self.summary(reading)
             guard summary != self.lastSummary, self.summaryLines < Self.maximumSummaryLines else { return [] }
             self.summaryLines += 1

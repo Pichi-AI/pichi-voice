@@ -36,6 +36,7 @@ nonisolated struct MeetingCallSpeakerTimeline: Equatable, Sendable {
     private(set) var sharedNames: Set<String> = []
     private(set) var coversOnlyCallAudio = false
     private(set) var showsUser = true
+    private(set) var resumes: [TimeInterval] = []
 
     init(
         startedAt: TimeInterval,
@@ -43,7 +44,8 @@ nonisolated struct MeetingCallSpeakerTimeline: Equatable, Sendable {
         ownNames: Set<String> = [],
         sharedNames: Set<String> = [],
         coversOnlyCallAudio: Bool = false,
-        showsUser: Bool = true
+        showsUser: Bool = true,
+        resumes: [TimeInterval] = []
     ) {
         self.startedAt = startedAt
         self.dates = dates
@@ -52,6 +54,11 @@ nonisolated struct MeetingCallSpeakerTimeline: Equatable, Sendable {
         self.sharedNames = sharedNames
         self.coversOnlyCallAudio = coversOnlyCallAudio
         self.showsUser = showsUser
+        self.resumes = resumes
+    }
+
+    func isInterrupted(from start: TimeInterval, to end: TimeInterval) -> Bool {
+        self.resumes.contains { start < $0 && $0 < end }
     }
 
     mutating func addTurn(_ name: String?, from start: TimeInterval, to end: TimeInterval) {
@@ -106,16 +113,17 @@ nonisolated struct MeetingCallSpeakerTimeline: Equatable, Sendable {
         return result
     }
 
-    mutating func add(_ tiles: [MeetingCallSpeakerTile], at time: TimeInterval) {
+    mutating func add(_ tiles: [MeetingCallSpeakerTile], at time: TimeInterval, resumedAt: TimeInterval? = nil) {
         let previous = self.endedAt
         guard time >= previous else { return }
         self.endedAt = time
+        if let resumedAt { self.resumes.append(resumedAt) }
         let names = tiles.compactMap(\.name)
         self.names.formUnion(names)
         self.sharedNames.formUnion(Dictionary(grouping: names) { $0 }.filter { $0.value.count > 1 }.keys)
         let own = tiles.filter(\.isOwn).compactMap(\.name)
         if tiles.contains(where: \.isOnlyOther) { self.pairOwnNames.formUnion(own) } else { self.ownNames.formUnion(own) }
-        guard time - previous <= Self.maximumSampleGap else { return }
+        guard resumedAt == nil, time - previous <= Self.maximumSampleGap else { return }
         if time > previous, let other = tiles.first(where: \.isOnlyOther)?.name {
             Self.extend(&self.pairTurns, with: Turn(name: other, start: previous, end: time))
         } else if time > previous, !self.showsUser, tiles.count == 2, Set(names).count == 2, self.undecidedPairs.count < Self.maximumTurns {
@@ -139,6 +147,7 @@ nonisolated struct MeetingCallSpeakerTimeline: Equatable, Sendable {
         result.undecidedPairs = self.undecidedPairs + other.undecidedPairs
         result.showsUser = self.showsUser && other.showsUser
         result.coversOnlyCallAudio = self.coversOnlyCallAudio || other.coversOnlyCallAudio
+        result.resumes = (self.resumes + other.resumes).sorted()
         return result
     }
 }

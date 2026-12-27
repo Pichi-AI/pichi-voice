@@ -232,12 +232,15 @@ final class MeetingCallMicrophoneObservation {
     private let application: MeetingApplicationIdentity?
     private let onStatus: MeetingMicrophoneMuteMonitor.StatusHandler
     private let handler: MeetingMicrophoneMuteMonitor.Handler
+    private let pause: MeetingCallReadingPause
     private var stopped = false
 
     init(service: MeetingCallObservationService, application: MeetingApplicationIdentity?,
+         pause: MeetingCallReadingPause = .shared,
          onStatus: @escaping MeetingMicrophoneMuteMonitor.StatusHandler,
          handler: @escaping MeetingMicrophoneMuteMonitor.Handler) {
         self.service = service; self.application = application; self.onStatus = onStatus; self.handler = handler
+        self.pause = pause
     }
 
     nonisolated deinit {
@@ -247,12 +250,14 @@ final class MeetingCallMicrophoneObservation {
 
     func start() throws {
         guard !self.stopped else { return }
+        self.pause.reset()
         try self.service.startMicrophone(id: self.id, application: self.application, onStatus: self.onStatus, handler: self.handler)
     }
 
     func stop() async {
         self.stopped = true
         await self.service.stopMicrophone(id: self.id)
+        self.pause.reset()
     }
 }
 
