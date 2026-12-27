@@ -45,6 +45,70 @@ public enum GigaAMAcousticMatcher {
     private static let maximumEncoderReferenceError: Float = 0.35
     private static let maximumEncoderContrasts = 128
 
+    /// One calibrated triple in the original enrollment order. Indices are local
+    /// to the word. At query time the calibration must still own those references.
+    public struct EncoderCohort: Sendable {
+        public let calibration: EncoderCalibration
+        public var references: [GigaAMEncoderFeatures] { self.calibration.references }
+        let indices: [Int]
+    }
+
+    /// A failed duration or activity check is a reusable result too. Each table
+    /// lives only for one word's preparation or one candidate cut.
+    private enum Distance {
+        case missing
+        case measured(Float?)
+
+        mutating func read(_ reference: GigaAMEncoderFeatures, _ query: GigaAMEncoderFeatures) throws -> Float? {
+            if case let .measured(value) = self {
+                try Task.checkCancellation()
+                return value
+            }
+            let value = try GigaAMAcousticMatcher.distanceEncoder(reference, query)
+            self = .measured(value)
+            return value
+        }
+    }
+
+    /// Evaluate the same ordered triples as separate calibration calls. Up to
+    /// 120 triples share at most 45 ordered pairs and 10 x 128 contrast scores.
+    public static func calibrateEncoderCohorts(
+        references: [GigaAMEncoderFeatures], contrastReferences: [GigaAMEncoderFeatures] = []
+    ) throws -> [EncoderCohort] {
+        try Task.checkCancellation()
+        let n = references.count
+        guard (3...Self.maximumReferences).contains(n), contrastReferences.count <= Self.maximumEncoderContrasts else { return [] }
+        if n == 3 {
+            guard let value = try self.calibrateEncoder(references: references, contrastReferences: contrastReferences) else { return [] }
+            return [EncoderCohort(calibration: value, indices: [0, 1, 2])]
+        }
+        var pairs = Array(repeating: Distance.missing, count: n * n)
+        var contrasts = Array(repeating: Distance.missing, count: n * contrastReferences.count)
+        var result: [EncoderCohort] = []
+        for i in 0..<(n - 2) {
+            for j in (i + 1)..<(n - 1) {
+                for k in (j + 1)..<n {
+                    try Task.checkCancellation()
+                    let indices = [i, j, k]
+                    let value = try self.calibrateEncoder(
+                        references: [references[i], references[j], references[k]],
+                        contrastCount: contrastReferences.count,
+                        pair: { a, b in
+                            let left = indices[a], right = indices[b]
+                            return try pairs[left * n + right].read(references[left], references[right])
+                        },
+                        contrast: { a, b in
+                            let left = indices[a]
+                            return try contrasts[b * n + left].read(references[left], contrastReferences[b])
+                        }
+                    )
+                    if let value { result.append(EncoderCohort(calibration: value, indices: indices)) }
+                }
+            }
+        }
+        return result
+    }
+
     /// Derive the operating point only from enrolled references and optional
     /// training contrasts. Every reference must generalize to two other examples.
     /// No held-out query, label spelling or desired success rate enters calibration.
@@ -54,11 +118,23 @@ public enum GigaAMAcousticMatcher {
         try Task.checkCancellation()
         guard (3...Self.maximumReferences).contains(references.count),
               contrastReferences.count <= Self.maximumEncoderContrasts else { return nil }
+        return try self.calibrateEncoder(
+            references: references,
+            contrastCount: contrastReferences.count,
+            pair: { try self.distanceEncoder(references[$0], references[$1]) },
+            contrast: { try self.distanceEncoder(references[$0], contrastReferences[$1]) }
+        )
+    }
+
+    private static func calibrateEncoder(
+        references: [GigaAMEncoderFeatures], contrastCount: Int,
+        pair: (Int, Int) throws -> Float?, contrast: (Int, Int) throws -> Float?
+    ) throws -> EncoderCalibration? {
         var pairwise = [[Float?]](repeating: [Float?](repeating: nil, count: references.count), count: references.count)
         var spread: Float = 0
         for index in references.indices {
             for other in 0..<index {
-                guard let value = try self.distanceEncoder(references[index], references[other]) else { return nil }
+                guard let value = try pair(index, other) else { return nil }
                 pairwise[index][other] = value; pairwise[other][index] = value
                 spread = max(spread, value)
             }
@@ -72,10 +148,10 @@ public enum GigaAMAcousticMatcher {
         guard let maximumError = leaveOneOut.max(), maximumError <= Self.maximumEncoderReferenceError,
               spread <= Self.maximumEncoderDistance else { return nil }
         var closestContrast: Float?
-        for contrast in contrastReferences {
+        for index in 0..<contrastCount {
             try Task.checkCancellation()
-            guard let score = try self.encoderScore(query: contrast, references: references) else { continue }
-            closestContrast = min(closestContrast ?? score, score)
+            let score = try self.encoderScore(count: references.count) { try contrast($0, index) }
+            if let score { closestContrast = min(closestContrast ?? score, score) }
         }
         let threshold: Float
         if let closestContrast {
@@ -90,6 +166,47 @@ public enum GigaAMAcousticMatcher {
         }
         return EncoderCalibration(acceptanceDistance: threshold, referenceSpread: spread,
             maximumLeaveOneOutDistance: maximumError, nearestContrastDistance: closestContrast, references: references)
+    }
+
+    /// All triples of one word are queried against this exact cut. Distances
+    /// belong to the frozen inputs, including this cut's negative references.
+    public struct EncoderQuery {
+        private let query: GigaAMEncoderFeatures
+        private let references: [GigaAMEncoderFeatures]
+        private let negatives: [GigaAMEncoderFeatures]
+        private var distances: [Distance]
+
+        public init?(query: GigaAMEncoderFeatures, references: [GigaAMEncoderFeatures], negativeReferences: [GigaAMEncoderFeatures] = []) {
+            guard (3...GigaAMAcousticMatcher.maximumReferences).contains(references.count), negativeReferences.count <= 32 else { return nil }
+            self.query = query
+            self.references = references
+            self.negatives = negativeReferences
+            self.distances = Array(repeating: .missing, count: references.count + negativeReferences.count)
+        }
+
+        public mutating func match(_ cohort: EncoderCohort) throws -> Match? {
+            try self.evaluate(cohort, limit: cohort.calibration.acceptanceDistance)
+        }
+
+        /// Requires the same independent lexical corroboration as matchEncoderCorroborated.
+        public mutating func matchCorroborated(_ cohort: EncoderCohort) throws -> Match? {
+            try GigaAMAcousticMatcher.corroborated(cohort.calibration) { try self.evaluate(cohort, limit: $0) }
+        }
+
+        private mutating func evaluate(_ cohort: EncoderCohort, limit: Float) throws -> Match? {
+            try Task.checkCancellation()
+            guard cohort.indices.count == 3, cohort.references.count == 3 else { return nil }
+            for (position, index) in cohort.indices.enumerated() {
+                guard self.references.indices.contains(index), self.references[index] == cohort.references[position] else { return nil }
+            }
+            let score = try GigaAMAcousticMatcher.encoderScore(count: cohort.indices.count) { position in
+                let index = cohort.indices[position]
+                return try self.distances[index].read(self.references[index], self.query)
+            }
+            return try GigaAMAcousticMatcher.evaluate(score: score, limit: limit, negativeCount: self.negatives.count) { index in
+                try self.distances[self.references.count + index].read(self.negatives[index], self.query)
+            }
+        }
     }
 
     public static func matchEncoder(
@@ -108,11 +225,21 @@ public enum GigaAMAcousticMatcher {
         query: GigaAMEncoderFeatures, references: [GigaAMEncoderFeatures],
         calibration: EncoderCalibration, negativeReferences: [GigaAMEncoderFeatures] = []
     ) throws -> Match? {
+        try self.corroborated(calibration) { cap in
+            try self.matchEncoder(
+                query: query,
+                references: references,
+                calibration: calibration,
+                negativeReferences: negativeReferences,
+                acceptanceDistance: cap
+            )
+        }
+    }
+
+    private static func corroborated(_ calibration: EncoderCalibration, evaluate: (Float) throws -> Match?) throws -> Match? {
         try Task.checkCancellation()
         guard let contrast = calibration.nearestContrastDistance,
-              let cap = calibration.corroboratedAcceptanceDistance else { return nil }
-        guard let match = try self.matchEncoder(query: query, references: references, calibration: calibration,
-            negativeReferences: negativeReferences, acceptanceDistance: cap) else { return nil }
+              let cap = calibration.corroboratedAcceptanceDistance, let match = try evaluate(cap) else { return nil }
         return Match(distance: match.distance, accepted: match.accepted && match.distance < contrast)
     }
 
@@ -124,11 +251,20 @@ public enum GigaAMAcousticMatcher {
         guard references == calibration.references, (3...Self.maximumReferences).contains(references.count),
               negativeReferences.count <= 32, calibration.acceptanceDistance.isFinite,
               (0...Self.maximumEncoderDistance).contains(calibration.acceptanceDistance),
-              acceptanceDistance.isFinite, (0...Self.maximumEncoderDistance).contains(acceptanceDistance),
-              let score = try self.encoderScore(query: query, references: references) else { return nil }
-        guard score <= acceptanceDistance else { return Match(distance: score, accepted: false) }
-        for negative in negativeReferences {
-            if let distance = try self.distanceEncoder(negative, query),
+              acceptanceDistance.isFinite, (0...Self.maximumEncoderDistance).contains(acceptanceDistance) else { return nil }
+        let score = try self.encoderScore(count: references.count) { try self.distanceEncoder(references[$0], query) }
+        return try self.evaluate(score: score, limit: acceptanceDistance, negativeCount: negativeReferences.count) {
+            try self.distanceEncoder(negativeReferences[$0], query)
+        }
+    }
+
+    private static func evaluate(
+        score: Float?, limit: Float, negativeCount: Int, negativeDistance: (Int) throws -> Float?
+    ) throws -> Match? {
+        guard let score else { return nil }
+        guard score <= limit else { return Match(distance: score, accepted: false) }
+        for index in 0..<negativeCount {
+            if let distance = try negativeDistance(index),
                distance <= min(Self.maximumEncoderDistance, score + 0.01) {
                 return Match(distance: score, accepted: false)
             }
@@ -136,8 +272,8 @@ public enum GigaAMAcousticMatcher {
         return Match(distance: score, accepted: true)
     }
 
-    private static func encoderScore(query: GigaAMEncoderFeatures, references: [GigaAMEncoderFeatures]) throws -> Float? {
-        let scores = try references.compactMap { try self.distanceEncoder($0, query) }.sorted()
+    private static func encoderScore(count: Int, distance: (Int) throws -> Float?) throws -> Float? {
+        let scores = try (0..<count).compactMap(distance).sorted()
         guard scores.count >= 2 else { return nil }
         return (scores[0] + scores[1]) / 2
     }

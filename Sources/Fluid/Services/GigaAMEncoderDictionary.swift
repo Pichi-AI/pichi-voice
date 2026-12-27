@@ -30,10 +30,7 @@ nonisolated enum GigaAMEncoderDictionary {
         return word.lowercased()
     }
 
-    struct Cohort: Sendable {
-        let references: [GigaAMEncoderFeatures]
-        let calibration: GigaAMAcousticMatcher.EncoderCalibration
-    }
+    typealias Cohort = GigaAMAcousticMatcher.EncoderCohort
 
     struct PreparedTerm: Sendable {
         let term: Term
@@ -268,21 +265,9 @@ nonisolated enum GigaAMEncoderDictionary {
             // retained references (at most 120). Each is independently subject
             // to the existing leave-one-out and training-contrast calibration.
             // The baseline manual cohort is included without special thresholds.
-            var indices: [[Int]] = []
-            for i in 0..<(term.references.count - 2) {
-                for j in (i + 1)..<(term.references.count - 1) {
-                    for k in (j + 1)..<term.references.count { indices.append([i, j, k]) }
-                }
-            }
-            var cohorts: [Cohort] = []
-            for cohort in indices {
-                try Task.checkCancellation()
-                let refs = cohort.map { term.references[$0] }
-                guard let calibration = try GigaAMAcousticMatcher.calibrateEncoder(
-                    references: refs, contrastReferences: Array(contrasts.prefix(128))
-                ) else { continue }
-                cohorts.append(Cohort(references: refs, calibration: calibration))
-            }
+            let cohorts = try GigaAMAcousticMatcher.calibrateEncoderCohorts(
+                references: term.references, contrastReferences: Array(contrasts.prefix(128))
+            )
             if cohorts.isEmpty { diagnostics.append(.init(.uncalibrated, term.entryID)) }
             else { result.append(PreparedTerm(term: term, cohorts: cohorts)) }
         }
@@ -384,18 +369,19 @@ nonisolated enum GigaAMEncoderDictionary {
                     observedStemSupport = result
                     return result
                 }
+                guard var comparison = GigaAMAcousticMatcher.EncoderQuery(query: cut, references: term.references, negativeReferences: term.negatives) else {
+                    diagnostics.append(.init(.invalidReferences, term.entryID))
+                    continue
+                }
                 for cohort in prepared.cohorts {
                     try Task.checkCancellation()
-                    if let ordinary = try GigaAMAcousticMatcher.matchEncoder(query: cut, references: cohort.references,
-                        calibration: cohort.calibration, negativeReferences: term.negatives), ordinary.accepted {
+                    if let ordinary = try comparison.match(cohort), ordinary.accepted {
                         if best == nil || ordinary.distance / cohort.calibration.acceptanceDistance < best!.match.distance / best!.limit {
                             best = (ordinary, cohort.calibration.acceptanceDistance, false)
                         }
                     } else if !confident, !terminalLetter, let limit = cohort.calibration.corroboratedAcceptanceDistance,
                        supportsObservedStem(),
-                       let corroborated = try GigaAMAcousticMatcher.matchEncoderCorroborated(
-                        query: cut, references: cohort.references, calibration: cohort.calibration,
-                        negativeReferences: term.negatives), corroborated.accepted {
+                       let corroborated = try comparison.matchCorroborated(cohort), corroborated.accepted {
                         if best == nil || corroborated.distance / limit < best!.match.distance / best!.limit {
                             best = (corroborated, limit, true)
                         }

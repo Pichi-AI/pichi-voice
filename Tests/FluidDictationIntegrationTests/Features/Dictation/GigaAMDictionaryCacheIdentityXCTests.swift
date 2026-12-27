@@ -244,6 +244,43 @@ final class GigaAMDictionaryCacheIdentityXCTests: XCTestCase {
             endOfUtteranceProbability: nil, processingDuration: 0)
     }
 
+    func testCohortDistancesStayWithinEachWordCutAndVetoSet() async throws {
+        let reference = try self.features([0, 1, 2, 3, 4, 5])
+        let other = try self.features([20, 21, 22, 23, 24, 25])
+        let model = "synthetic-checkpoint"
+        let term = GigaAMEncoderDictionary.Term(
+            entryID: UUID(),
+            label: "Alpha",
+            modelKey: model,
+            references: Array(repeating: reference, count: 10),
+            observedVariants: ["Alfa"]
+        )
+        let prepared = try GigaAMEncoderDictionary.prepare(terms: [term], modelKey: model)
+        let word = try XCTUnwrap(prepared.words.first)
+        XCTAssertEqual(word.cohorts.count, 120)
+        let source = self.transcript("Alfa.", [("Alfa.", 0, 0.24)])
+        func replay(_ features: GigaAMEncoderFeatures, veto: GigaAMEncoderFeatures) async throws -> String {
+            var adjusted = term
+            adjusted.negatives = [veto]
+            let result = try await GigaAMEncoderDictionary.correct(
+                transcript: source,
+                features: features,
+                modelKey: model,
+                words: [.init(term: adjusted, cohorts: word.cohorts)],
+                entries: []
+            )
+            return result.text
+        }
+        let matched = try await replay(reference, veto: other)
+        let vetoed = try await replay(reference, veto: reference)
+        let unrelated = try await replay(other, veto: reference)
+        let repeated = try await replay(reference, veto: other)
+        XCTAssertEqual(matched, "Alpha.")
+        XCTAssertEqual(vetoed, source.text)
+        XCTAssertEqual(unrelated, source.text)
+        XCTAssertEqual(repeated, matched)
+    }
+
     func testOneTokenCannotChooseAnUnconfirmedEndingBetweenCompoundNames() async throws {
         let reference = try self.features([0, 1, 2, 3, 4, 5])
         let distant = try self.features([20, 21, 22, 23, 24, 25])
