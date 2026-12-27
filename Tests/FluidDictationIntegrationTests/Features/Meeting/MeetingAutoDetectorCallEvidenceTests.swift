@@ -691,6 +691,33 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         XCTAssertEqual(h.prompts.count, 1)
     }
 
+    func testBackgroundZoomRequiresOneSpecificMeetingInBothWindowLists() async throws {
+        let h = DetectorHarness()
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.workspace.frontmostProcessID = 99
+        h.audioProcessActivity.reading = snapshot("us.zoom.xos")
+        h.windowProvider.windows = [
+            .init(processID: 8, windowID: 31, title: "Zoom Meeting", layer: 0, isOnScreen: false),
+            .init(processID: 8, windowID: 32, title: "Zoom Workplace", layer: 0, isOnScreen: false)
+        ]
+        for titles in [["Zoom"], ["Zoom Webinar"], ["Zoom Meeting", "Zoom Meeting"]] {
+            h.windowProvider.axTitles = titles
+            events.changed?()
+            await h.detector.pollTick()
+            XCTAssertTrue(h.prompts.isEmpty)
+        }
+        h.windowProvider.axTitles = ["Zoom Meeting", "Zoom Workplace"]
+        events.changed?()
+        await h.detector.pollTick()
+        let id = try XCTUnwrap(h.prompts.first?.episodeID)
+        let live = await h.detector.verifyStart(episodeID: id)
+        XCTAssertTrue(live)
+        h.windowProvider.axTitles = ["Settings", "Zoom Workplace"]
+        let gone = await h.detector.verifyStart(episodeID: id)
+        XCTAssertFalse(gone)
+    }
+
     func testPendingFocusInSettingsDoesNotInvalidateAnotherCallsStart() async throws {
         let h = DetectorHarness()
         let events = prepare(h)

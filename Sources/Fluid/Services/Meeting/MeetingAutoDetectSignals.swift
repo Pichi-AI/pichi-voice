@@ -175,6 +175,7 @@ nonisolated struct WindowSnapshot: Equatable {
     var layer: Int
     var communicationCallState: CommunicationCallState? = nil
     var isOnScreen = true
+    var corroboratedByAX = false
 }
 
 nonisolated struct MeetingGenericCallMatch: Equatable, Sendable {

@@ -918,6 +918,20 @@ final class MeetingAutoDetector {
         guard self.inputListening, !Task.isCancelled else { return windows }
         for pid in pids where self.records[pid]?.bundleIdentifier == "us.zoom.xos" {
             let owned = windows.indices.filter { windows[$0].processID == pid && windows[$0].layer == 0 }
+            // A call on another desktop is offscreen too. Require one exact
+            // conference title in both CG and AX, never the generic "Zoom".
+            let conferences = owned.filter {
+                guard let title = windows[$0].title, title != "Zoom" else { return false }
+                return MeetingAppRegistry.isZoomMeetingWindowTitle(title)
+            }
+            if conferences.count == 1, let index = conferences.first, !windows[index].isOnScreen,
+               let title = windows[index].title, windows[index].communicationCallState != .inCall {
+                let titles = await self.windowSnapshotProvider.titles(processID: pid)
+                guard !Task.isCancelled, self.inputListening else { return [] }
+                windows[index].corroboratedByAX = titles.filter {
+                    $0 != "Zoom" && MeetingAppRegistry.isZoomMeetingWindowTitle($0)
+                } == [title]
+            }
             guard owned.count == 1, let index = owned.first, windows[index].title == nil,
                   windows[index].communicationCallState == nil || windows[index].communicationCallState == .indeterminate
             else { continue }
@@ -1032,7 +1046,7 @@ final class MeetingAutoDetector {
         let matching = windows.filter { window in
             // Zoom keeps a hidden "Zoom" window even on its Audio Settings
             // screen. A generic app name or offscreen title is not a meeting.
-            if self.inputListening, !window.isOnScreen || window.title == "Zoom" { return false }
+            if self.inputListening, (!window.isOnScreen && !window.corroboratedByAX) || window.title == "Zoom" { return false }
             return MeetingCommunicationModuleHost.matchesNativeWindow(window, bundleIdentifier: bundleIdentifier)
         }
         return matching.first { $0.windowID == current } ?? matching.first
@@ -1179,7 +1193,11 @@ final class MeetingAutoDetector {
             return
         }
         let frontmostPasses = audioEvidenceSource == .process ? record.lastFrontmostAt != nil : self.isFrontmostNearEdge(record, edge: audioEvidenceAt)
-        guard frontmostPasses else {
+        // A verified, uniquely identified Zoom meeting can start minimized.
+        // The foreground requirement still applies to unknown and browser UIs.
+        let identifiedZoom = self.inputListening && audioEvidenceSource == .process
+            && record.bundleIdentifier == "us.zoom.xos" && record.hasLiveWindow
+        guard frontmostPasses || identifiedZoom else {
             self.logConfirmRejected("frontmost", record: record)
             return
         }
