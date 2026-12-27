@@ -92,7 +92,8 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             _ = try reader.value(app, kAXRoleAttribute as String)
             let browser = candidates.contains { $0.descriptor.matchesBrowserBundleIdentifier(application.bundleIdentifier) }
             let listed = try reader.elements(app, kAXWindowsAttribute as String)
-            let windows = try Self.observationWindows(listed, allowFocused: browser && allowFocusedBrowserWindow) {
+            let pinnedTab = browser && allowFocusedBrowserWindow && boundDocument != nil && boundWindowID == nil
+            func focused(_ reader: inout MeetingMuteControlLocator.Reader) throws -> AXUIElement? {
                 guard let value = try reader.value(app, kAXFocusedWindowAttribute as String),
                       CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
                 // swiftlint:disable:next force_cast - CF type ID verified above.
@@ -101,6 +102,9 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                 guard AXUIElementGetPid(window, &owner) == .success, owner == pid else { return nil }
                 return window
             }
+            let windows = try Self.observationWindows(
+                listed, allowFocused: browser && allowFocusedBrowserWindow, requireFocused: pinnedTab
+            ) { try focused(&reader) }
             guard windows.count <= 16 else { return nil }
             var results: [MeetingCommunicationObservation] = []
             for window in windows {
@@ -173,6 +177,9 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                     results.append(.init(snapshot: snapshot, evidence: evidence, acquiredAtHostTime: began, documentVersion: current.surface.documentVersion))
                 }
             }
+            if pinnedTab, let window = windows.first {
+                guard let current = try focused(&reader), CFEqual(window, current) else { return nil }
+            }
             return results
         } catch { return nil }
     }
@@ -198,8 +205,14 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
 
     /// A full-screen browser can expose its focused window while AXWindows is empty.
     /// Only selected browsers, exact document matches and already bound observations opt in.
-    static func observationWindows<Element>(_ listed: [Element], allowFocused: Bool,
-                                             focused: () throws -> Element?) rethrows -> [Element] {
+    static func observationWindows<Element: Equatable>(
+        _ listed: [Element], allowFocused: Bool, requireFocused: Bool = false,
+        focused: () throws -> Element?
+    ) rethrows -> [Element] {
+        if requireFocused {
+            guard allowFocused, let window = try focused(), listed.isEmpty || listed.contains(window) else { return [] }
+            return [window]
+        }
         guard listed.isEmpty, allowFocused, let window = try focused() else { return listed }
         return [window]
     }

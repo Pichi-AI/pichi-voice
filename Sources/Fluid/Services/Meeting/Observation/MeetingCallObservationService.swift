@@ -209,7 +209,9 @@ final class MeetingCallObservationService {
             return
         }
         guard immediate || uptime - self.lastDetectionPoll >= 2 else { return }
-        self.lastDetectionPoll = uptime
+        // A Join event can precede the toolbar. Do not postpone the next
+        // regular poll when the event-driven read was too early.
+        if !immediate { self.lastDetectionPoll = uptime }
         let id = UUID()
         self.detectionPollID = id
         self.detectionPoll = Task { [weak self, weak driver] in

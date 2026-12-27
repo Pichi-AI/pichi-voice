@@ -116,6 +116,7 @@ nonisolated struct MeetingGenericCallScan<Reader: MeetingGenericCallReading>: Me
             }
 
             var exits: [Hierarchy.Control] = [], mics: [Hierarchy.Control] = []
+            var rosters: [Hierarchy.Control] = []
             let surface = try Hierarchy.surface(prefix: area ?? [window], browserURL: url, reader: &scan) { control, scan in
                 guard let element = control.path.last else { return false }
                 guard let action = GenericCallControls.action(try scan.reader.labels(element)) else { return false }
@@ -123,6 +124,7 @@ nonisolated struct MeetingGenericCallScan<Reader: MeetingGenericCallReading>: Me
                 case .preview: throw Refusal.ambiguous
                 case .exit: exits.append(control)
                 case .mute, .unmute: mics.append(control)
+                case .participants: rosters.append(control)
                 }
                 return true
             }
@@ -131,12 +133,19 @@ nonisolated struct MeetingGenericCallScan<Reader: MeetingGenericCallReading>: Me
             let close = exits[0].path, mic = mics[0].path
             guard let exitButton = close.last, let micButton = mic.last,
                   try ["AXButton", "AXPopUpButton"].contains(scan.reader.role(exitButton)),
-                  try scan.reader.role(micButton) == "AXButton" else { return nil }
+                  try ["AXButton", "AXCheckBox", "AXToggleButton"].contains(scan.reader.role(micButton)) else { return nil }
             if Hierarchy.localMicrophone(near: exits, among: mics).isEmpty {
                 // A native toolbar can be a direct child of the window. A pair
                 // of arbitrary window-level controls still does not count.
                 guard scan.native, close.count == 3, mic.count == 3, close[1] == mic[1],
                       try scan.reader.role(close[1]) == "AXToolbar" else { return nil }
+            }
+            var participantCount: Int?
+            if rosters.count == 1, let roster = rosters.first,
+               Hierarchy.closest(to: exits[0], among: [roster]).count == 1,
+               let participants = roster.path.last,
+               case let .participants(count) = try GenericCallControls.action(scan.reader.labels(participants)) {
+                participantCount = count
             }
             guard try surface.controls.allSatisfy({ try scan.reader.validate($0.path) }),
                   try GenericCallControls.action(scan.reader.labels(exitButton)) == .exit,
@@ -148,14 +157,16 @@ nonisolated struct MeetingGenericCallScan<Reader: MeetingGenericCallReading>: Me
             return MeetingGenericCallMatch(
                 windowID: id,
                 documentID: surface.urlFingerprint,
-                microphoneState: microphone == .unmute ? .muted : .unmuted
+                microphoneState: microphone == .unmute ? .muted : .unmuted,
+                participantCount: participantCount
             )
         } catch { return nil }
     }
 }
 
-private nonisolated enum GenericCallControls {
+private nonisolated enum GenericCallControls: Equatable {
     case exit, mute, unmute, preview
+    case participants(Int)
 
     /// Normalize once per label. Only a potential shortcut suffix needs the
     /// shared selector's stricter check, never a second AX read per unrelated button.
@@ -182,7 +193,15 @@ private nonisolated enum GenericCallControls {
                  "присоединиться", "присоединиться к встрече", "запросить доступ", "подключиться", "вернуться в звонок",
                  "проверить микрофон", "проверка микрофона", "проверить звук", "ответить":
                 return .preview
-            default: continue
+            default:
+                // Only an explicit count on a roster action in the call toolbar.
+                // Never infer presence or activity from arbitrary page numbers.
+                let parts = name.split(separator: " ")
+                guard parts.count == 5, parts[0] == "open" || parts[0] == "close",
+                      parts[1] == "participants", parts[2] == "panel.",
+                      parts[4] == "participants" || parts[4] == "participant",
+                      let count = Int(parts[3]), (1...100_000).contains(count) else { continue }
+                action = .participants(count)
             }
             if text != name, !MeetingCommunicationProfiles.button([name]).matches(.init(role: "AXButton", labels: [text])) { continue }
             if let result, result != action { return .preview }

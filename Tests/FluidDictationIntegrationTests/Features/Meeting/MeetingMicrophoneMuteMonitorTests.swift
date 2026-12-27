@@ -566,6 +566,8 @@ private final nonisolated class CallObservationTestStore: @unchecked Sendable {
 @MainActor
 private final class CallObservationTestDetection: MeetingCallDetectionDriving {
     var starts = 0, stops = 0, polls = 0
+    var wake: (() -> Void)?
+    func installDetectionWakeup(_ wakeup: (() -> Void)?) { wake = wakeup }
     var pollBarrier: CallObservationBarrier?
     func startManagedObservation() { self.starts += 1 }
     func stopManagedObservation() { self.stops += 1 }
@@ -617,6 +619,21 @@ final class MeetingCallObservationServiceTests: XCTestCase {
             .init(name: "Peer", start: 1, end: 2), .init(name: "Peer", start: 3.25, end: 4.25),
         ])
         await service.shutdown()
+    }
+
+    func testOutOfBandNotificationDoesNotPostponeTheSafetyPoll() async {
+        let service = MeetingCallObservationService(automaticScheduling: false)
+        let driver = CallObservationTestDetection()
+        service.attachDetection(driver)
+        service.pollOnce(at: 0)
+        for _ in 0..<50 where driver.polls == 0 { await Task.yield() }
+        driver.wake?()
+        for _ in 0..<50 where driver.polls < 2 { await Task.yield() }
+        service.pollOnce(at: 2)
+        for _ in 0..<50 where driver.polls < 3 { await Task.yield() }
+        XCTAssertEqual(driver.polls, 3)
+        await service.shutdown()
+        XCTAssertNil(driver.wake)
     }
 
     func testSharedScheduleAndSinglePassiveKeyListenerAcrossObservers() async throws {

@@ -374,14 +374,16 @@ final class MeetingAutoDetector {
             // UI activity in an unrelated preview does not invalidate a
             // confirmed call's audio or interfere with its pending Start.
             self.wakeForInput()
-            // Join can move focus before Leave is mounted. A single follow-up
-            // for a verified lobby avoids polling an idle browser more often.
+            // Join can move focus before Leave is mounted. Bound retries to
+            // one short burst for a verified lobby, only while still waiting.
             if record.previewSource != nil, self.retryJoin == nil {
                 self.retryJoin = Task { [weak self] in
-                    do { try await Task.sleep(for: .milliseconds(230)) } catch { return }
-                    guard let self, self.pendingJoinPID == pid, !Task.isCancelled else { return }
-                    self.retryJoin = nil
-                    if self.records[pid]?.previewSource != nil { self.wakeForInput() }
+                    for delay in [210, 480] {
+                        do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                        guard let self, self.pendingJoinPID == pid, !Task.isCancelled else { return }
+                        if self.records[pid]?.previewSource != nil { self.wakeForInput() }
+                    }
+                    self?.retryJoin = nil
                 }
             }
         }
@@ -520,7 +522,7 @@ final class MeetingAutoDetector {
             guard self.isCurrentRun(runGeneration), self.inputRevision == self.sampledRevision, self.shouldObserve(record),
                   self.records[pid]?.incarnation == record.incarnation
             else { continue }
-            self.lastBrowserPollAt[pid] = now
+            if !immediate { self.lastBrowserPollAt[pid] = now }
             if self.inputListening, url?.communicationModuleID == nil, url?.callState != .ended,
                url?.callState != .inCall, record.processAudioWasActive || self.watchedRecording?.pid == pid,
                self.workspaceEvents.frontmostProcessID == pid {
@@ -648,6 +650,7 @@ final class MeetingAutoDetector {
             self.audioQueryUnknown = true
             for (pid, incarnation) in incarnations where self.records[pid]?.incarnation == incarnation {
                 self.records[pid]?.processAudioInactiveAt = nil
+                if observesInputs, self.records[pid]?.windowLostAt != nil { self.records[pid]?.windowLostAt = now }
             }
             return
         }
@@ -658,6 +661,7 @@ final class MeetingAutoDetector {
         self.ambiguousOwners = snapshot.ambiguousOwners
         for pid in self.ambiguousOwners where self.records[pid] != nil {
             self.records[pid]?.processAudioInactiveAt = nil
+            if observesInputs, self.records[pid]?.windowLostAt != nil { self.records[pid]?.windowLostAt = now }
         }
         if observesInputs {
             self.updateInputOwners(snapshot.owners, active: activeInputByPID, at: now)
@@ -1542,6 +1546,11 @@ final class MeetingAutoDetector {
 
     private func publishAutomaticTarget() {
         let eligible = self.episodesByKey.values.filter { episode in
+            if self.inputListening {
+                guard !self.audioQueryUnknown, !self.ambiguousOwners.contains(episode.pid),
+                      self.committedRevision == self.inputRevision,
+                      self.records[episode.pid]?.processAudioWasActive == true else { return false }
+            }
             guard self.isNativeDetectionEnabled(),
                   episode.tier == .nativeTier1 || self.isBrowserDetectionEnabled(),
                   let record = self.records[episode.pid],

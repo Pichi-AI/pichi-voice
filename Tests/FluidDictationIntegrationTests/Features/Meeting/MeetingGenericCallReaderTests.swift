@@ -102,6 +102,43 @@ final class MeetingGenericCallReaderTests: XCTestCase {
         XCTAssertNil(tree.read(browser: true))
     }
 
+    func testJitsiToolbarToggleAndParticipantButtonFromUnknownHost() throws {
+        var tree = browser("https://conference.example.invalid/room")
+        tree.roles["roster"] = "AXCheckBox"
+        tree.roles["mic"] = "AXCheckBox"
+        tree.text["exit"] = ["Leave the meeting"]
+        tree.text["mic"] = ["Unmute microphone"]
+        tree.text["roster"] = ["Open participants panel. 1 participants"]
+        tree.edges["bar"] = ["exit", "roster", "wrap"]
+        tree.edges["wrap"] = ["mic"]
+        let muted = try XCTUnwrap(tree.read(browser: true))
+        XCTAssertEqual(muted.participantCount, 1)
+        XCTAssertEqual(muted.microphoneState, .muted)
+        tree.text["mic"] = ["Mute microphone"]
+        tree.text["roster"] = ["Close participants panel. 2 participants"]
+        let joined = try XCTUnwrap(tree.read(browser: true))
+        XCTAssertTrue(muted.sameCall(as: joined))
+        XCTAssertEqual(joined.participantCount, 2)
+        XCTAssertEqual(joined.microphoneState, .unmuted)
+        tree.text["roster"] = ["3 participants"]
+        XCTAssertNil(tree.read(browser: true)?.participantCount)
+        tree.text["roster"] = ["Open participants panel. 2 participants"]
+        tree.edges["bar"] = ["exit", "wrap"]
+        tree.edges["stage"] = ["bar", "roster"]
+        XCTAssertNil(tree.read(browser: true)?.participantCount)
+    }
+
+    func testRemoteMuteAndPlainLeaveInTalkyCannotProveLocalMuteOrCall() {
+        var tree = browser("https://talky.io/fixture")
+        tree.text["exit"] = ["Leave"]
+        tree.text["mic"] = ["Mute"]
+        tree.edges["bar"] = ["exit", "anonymous"]
+        tree.roles["anonymous"] = "AXButton"
+        tree.edges["stage"] = ["bar", "peer"]
+        tree.edges["peer"] = ["mic"]
+        XCTAssertNil(tree.read(browser: true))
+    }
+
     func testShallowNativeControlsNeedAnActualToolbar() {
         var tree = Tree()
         tree.edges["window"] = ["bar"]

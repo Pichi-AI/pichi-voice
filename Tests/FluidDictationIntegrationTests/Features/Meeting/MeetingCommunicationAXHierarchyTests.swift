@@ -40,6 +40,16 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         XCTAssertEqual(MeetingCommunicationAXProbe.observationWindows([], allowFocused: true) { nil as String? }, [])
     }
 
+    func testOnlyFocusedWindowCanConfirmWhenTwoWindowsOpenTheSameMeetLink() {
+        func selected(_ ids: [Int], focused: Int?) -> [Int] {
+            MeetingCommunicationAXProbe.observationWindows(ids, allowFocused: true, requireFocused: true) { focused }
+        }
+        XCTAssertEqual(selected([1, 2], focused: 2), [2])
+        XCTAssertEqual(selected([1, 2], focused: 3), [])
+        XCTAssertEqual(selected([1, 2], focused: nil), [])
+        XCTAssertEqual(selected([], focused: 2), [2])
+    }
+
     func testMeetToolbarAtObservedBrowserDepth() throws {
         var tree = Tree(links: ["window": ["frameCall"], "frameCall": ["buttonLeave", "group1"]],
                         urls: ["frameCall": "https://meet.google.com/abc-defg-hij"])

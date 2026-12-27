@@ -691,7 +691,11 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         events.changed?()
         await h.detector.pollTick()
         let first = try XCTUnwrap(h.prompts.first)
+        XCTAssertNotNil(h.detector.automaticTarget)
         h.audioProcessActivity.reading = .init(processes: [], owners: [], queryState: .unknown)
+        events.changed?()
+        await h.detector.pollTick()
+        XCTAssertNil(h.detector.automaticTarget)
         h.browserReader.result = nil
         for _ in 0..<3 {
             h.advance(65)
@@ -700,15 +704,37 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         }
         h.advance(3)
         h.audioProcessActivity.reading = snapshot(chrome)
+        await h.detector.pollTick()
+        XCTAssertNil(h.detector.automaticTarget)
+        h.advance(3)
         h.browserReader.result = call
         await h.detector.pollTick()
         XCTAssertEqual(h.prompts.count, 1)
+        XCTAssertNotNil(h.detector.automaticTarget)
         XCTAssertTrue(h.detector.canStart(episodeID: first.episodeID))
         h.browserReader.result?.callState = .ended
         h.browserReader.result?.communicationCallState = .ended
         events.changed?()
         await h.detector.pollTick()
         XCTAssertFalse(h.detector.canStart(episodeID: first.episodeID))
+    }
+
+    func testImmediatePreviewPollDoesNotPostponeTheScheduledBrowserRead() async {
+        let h = DetectorHarness()
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot(chrome)
+        h.browserReader.result = .init(host: call.host, path: call.path, communicationCallState: .prejoin)
+        events.changed?()
+        await h.detector.pollTick()
+        await h.detector.pollTick()
+        h.advance(0.3)
+        h.workspace.focusChanged?()
+        await h.detector.pollTick()
+        h.advance(1.71)
+        h.browserReader.result = call
+        await h.detector.pollTick()
+        XCTAssertEqual(h.prompts.count, 1)
     }
 
     func testPendingFocusStopsOnSwitchReleaseAndLock() async {

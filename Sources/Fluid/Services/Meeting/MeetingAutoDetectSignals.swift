@@ -184,6 +184,7 @@ nonisolated struct MeetingGenericCallMatch: Equatable, Sendable {
     let documentID: Int?
     /// Observed toolbar state only. This is not permission to admit microphone audio.
     var microphoneState: CommunicationMicrophoneState = .indeterminate
+    var participantCount: Int?
 
     func sameCall(as other: Self?) -> Bool {
         guard let other else { return false }
@@ -1214,7 +1215,7 @@ final class CGWindowSnapshotProvider: WindowSnapshotProviding {
 
     /// Zoom can expose a focused conference window but an empty AXWindows list
     /// on another desktop. Never substitute a settings dialog or another owner.
-    nonisolated static func titleWindows<Element>(
+    nonisolated static func titleWindows<Element: Equatable>(
         _ listed: [Element],
         focused: () -> (window: Element, sameProcess: Bool, identifier: String?)?
     ) -> [Element] {
