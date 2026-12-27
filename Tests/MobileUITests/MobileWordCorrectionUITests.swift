@@ -201,6 +201,61 @@ final class MobileWordCorrectionUITests: XCTestCase {
         }
     }
 
+    func testDictionarySearchShowsReadOnlySimilarWordsOnlyAfterAMiss() {
+        for (language, appearance, settings, dictionary, title, noMatches) in [
+            ("ru", "dark", "Настройки", "Словарь", "Похожие слова", "Подходящих слов нет."),
+            ("en", "light", "Settings", "Dictionary", "Similar words", "No matching words."),
+        ] {
+            self.app.terminate()
+            self.launch(language: language, appearance: appearance)
+            self.openSection("settings", title: settings)
+            let row = self.app.buttons["settings.dictionary"]
+            for _ in 0..<4 where !(row.exists && row.isHittable) { self.app.collectionViews.firstMatch.swipeUp() }
+            row.tap()
+            let medicine = self.app.switches["dictionary.list.medicine"]
+            XCTAssertTrue(medicine.waitForExistence(timeout: 5))
+            let enabled = medicine.value as? String
+            let own = self.app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "dictionary.word."))
+            let wordCount = own.count
+            self.app.buttons["dictionary.words.medicine"].tap()
+            XCTAssertTrue(self.app.staticTexts["абакавир"].waitForExistence(timeout: 10))
+
+            let search = self.app.searchFields.firstMatch
+            let heading = self.app.descendants(matching: .any)["dictionary.words.similar"].firstMatch
+            let suggestion = self.app.staticTexts["dictionary.words.similar.0"]
+            let exact = self.app.staticTexts["Нольпаза"]
+            search.tap()
+            search.typeText("нольпаз")
+            XCTAssertTrue(exact.waitForExistence(timeout: 5))
+            XCTAssertFalse(heading.exists)
+            search.typeText("у")
+            XCTAssertTrue(suggestion.waitForExistence(timeout: 5))
+            XCTAssertTrue(heading.waitForExistence(timeout: 5))
+            XCTAssertEqual(heading.label.lowercased(), title.lowercased())
+            XCTAssertEqual(suggestion.label, "Нольпаза")
+            XCTAssertFalse(self.app.staticTexts[noMatches].exists)
+            XCTAssertFalse(self.app.buttons["dictionary.words.similar.0"].exists)
+            self.capture("17-similar-\(language)")
+
+            search.typeText("ъъъъ")
+            XCTAssertTrue(self.app.staticTexts[noMatches].waitForExistence(timeout: 5))
+            XCTAssertFalse(heading.exists)
+            search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5))
+            XCTAssertTrue(suggestion.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(exact.waitForExistence(timeout: 5))
+            XCTAssertFalse(heading.exists)
+            search.typeText("у")
+            XCTAssertTrue(suggestion.waitForExistence(timeout: 5))
+            suggestion.tap()
+            XCTAssertEqual(search.value as? String, "нольпазу")
+            XCTAssertEqual(suggestion.label, "Нольпаза")
+            self.app.navigationBars.buttons[dictionary].firstMatch.tap()
+            XCTAssertTrue(medicine.waitForExistence(timeout: 5))
+            XCTAssertEqual(medicine.value as? String, enabled)
+            XCTAssertEqual(own.count, wordCount)
+        }
+    }
+
     /// A large text size and a low window leave the word, its menu and the line in sight.
     func testCorrectionFitsLargeTextAndLandscape() {
         for (step, size, orientation) in [

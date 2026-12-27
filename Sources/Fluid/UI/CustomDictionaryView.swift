@@ -287,12 +287,7 @@ struct CustomDictionaryView: View {
             let request = self.voiceCountRequest
             let profiles = await PronunciationDictionaryStore.shared.allProfiles()
             guard !Task.isCancelled, self.isProfileVisible, self.voiceCountRequest == request else { return }
-            self.savedVoiceSummaries = Dictionary(uniqueKeysWithValues: self.entries.map { entry in
-                let captures = profiles.filter {
-                    $0.dictionaryEntryID == entry.id && $0.label.caseInsensitiveCompare(entry.replacement) == .orderedSame
-                }.flatMap(\.enrollments)
-                return (entry.id, DictionarySavedAudioSummary.from(captures))
-            })
+            self.savedVoiceSummaries = DictionarySavedAudioSummary.byEntry(self.entries, profiles: profiles)
         }
         .onReceive(NotificationCenter.default.publisher(for: PronunciationDictionaryStore.didChangeNotification).receive(on: RunLoop.main)) { _ in
             self.savedVoiceRevision &+= 1
@@ -2427,12 +2422,26 @@ struct CustomDictionaryView: View {
     private func deleteEntry(_ entry: SettingsStore.CustomDictionaryEntry) {
         guard self.isProfileVisible else { return }
         let pronunciationStore = PronunciationDictionaryStore.shared
-        self.entries.removeAll { $0.id == entry.id }
+        guard let remaining = Self.removingConfirmed(entry, from: self.settings.customDictionaryEntries) else {
+            self.entries = self.settings.customDictionaryEntries
+            return
+        }
+        self.entries = remaining
         self.saveEntries()
         Task {
-            guard self.isProfileVisible else { return }
+            guard self.isProfileVisible,
+                  !self.settings.customDictionaryEntries.contains(where: { $0.id == entry.id }) else { return }
             try? await pronunciationStore.delete(dictionaryEntryID: entry.id)
         }
+    }
+
+    /// The confirmation describes the word as it was when the menu opened.
+    /// A subsequent edit also invalidates consent to remove its recordings.
+    static func removingConfirmed(
+        _ entry: SettingsStore.CustomDictionaryEntry, from current: [SettingsStore.CustomDictionaryEntry]
+    ) -> [SettingsStore.CustomDictionaryEntry]? {
+        guard current.filter({ $0.id == entry.id }) == [entry] else { return nil }
+        return current.filter { $0.id != entry.id }
     }
 
     private func allExistingTriggers(excluding entryId: UUID? = nil) -> DictionaryTriggerIndex {

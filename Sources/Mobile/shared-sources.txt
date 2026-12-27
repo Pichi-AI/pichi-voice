@@ -206,6 +206,7 @@ Sources/Fluid/Services/TranscriptionProvider.swift
 Sources/Fluid/Services/TranscriptionProvider+Pichi.swift
 Sources/Fluid/Services/WhisperDiagnostics.swift
 Sources/Fluid/Services/WhisperProvider.swift
+Sources/Fluid/Services/WordDictionary/DictionarySpellingIndex.swift
 Sources/Fluid/Services/WordDictionary/TranscriptWords.swift
 Sources/Fluid/Services/WordDictionary/WordDictionaryCorrector.swift
 Sources/Fluid/Services/WordDictionary/WordDictionaryFile.swift

@@ -32,8 +32,14 @@ nonisolated enum DictionaryStampMatcher {
     static func prepare(_ query: DictionaryMatchFrames) -> Query? {
         let m = query.count
         guard m > 0, m <= self.maximumQueryFrames, query.values.count == m * query.hiddenSize,
-              query.values.allSatisfy(\.isFinite) else { return nil }
+              self.allFinite(query.values) else { return nil }
         return Query(values: self.normalizedRows(query), count: m, hiddenSize: query.hiddenSize)
+    }
+
+    private static func allFinite(_ values: [Float]) -> Bool {
+        // Magnitude bits sort all infinities and NaNs above finite values. An integer
+        // maximum lets the compiler vectorize this check without floating-point comparisons.
+        values.reduce(UInt32.zero) { max($0, $1.magnitude.bitPattern) } < Float.infinity.bitPattern
     }
 
     /// Up to `limit` non-overlapping stretches of `query` closer than `greyZoneLimit` to any reference.
@@ -57,11 +63,11 @@ nonisolated enum DictionaryStampMatcher {
         let m = query.count, hidden = query.hiddenSize
         let usable = words.map { references in
             references.filter {
-                $0.hiddenSize == hidden && !$0.values.isEmpty && $0.values.count == $0.count * hidden && $0.values.allSatisfy(\.isFinite)
+                $0.hiddenSize == hidden && !$0.values.isEmpty && $0.values.count == $0.count * hidden && self.allFinite($0.values)
             }
         }
         let totalRows = usable.reduce(0) { $0 + $1.reduce(0) { $0 + $1.count } }
-        guard m > 0, totalRows > 0 else { return words.map { _ in [] } }
+        guard m > 0, usable.contains(where: { $0.contains { $0.count <= 2 * m } }) else { return words.map { _ in [] } }
         var stacked = [Float]()
         stacked.reserveCapacity(totalRows * hidden)
         for references in usable {
@@ -92,6 +98,10 @@ nonisolated enum DictionaryStampMatcher {
                 }
             }
         }
+        // Round the required distance up to a multiple of 1/32. This keeps the
+        // corresponding per-step bound and its partial sums exact in Float for
+        // all paths (at most 3 * maximumQueryFrames cells).
+        let distanceBound = (maximumDistance * 32).rounded(.up) / 32
         var row = 0
         return similarity.withUnsafeBufferPointer { sim in
             usable.map { references in
@@ -99,8 +109,15 @@ nonisolated enum DictionaryStampMatcher {
                 var bestStart = [Int](repeating: 0, count: m)
                 for reference in references {
                     let n = reference.count
-                    let (distances, starts) = self.endScores(similarity: UnsafeBufferPointer(rebasing: sim[(row * m)..<((row + n) * m)]), rows: n, columns: m)
+                    let scores = UnsafeBufferPointer(rebasing: sim[(row * m)..<((row + n) * m)])
                     row += n
+                    // Preserve the batch shape and SGEMM rounding even for an impossible stretch.
+                    guard n <= 2 * m else { continue }
+                    // With all similarities <= 1 - 2b, every step costs >= 2b.
+                    // At least max(n, matched) steps divided by n + matched give
+                    // distance >= b. Skip the scan for wide searches.
+                    if distanceBound < 0.5, vDSP.maximum(scores) <= 1 - 2 * distanceBound { continue }
+                    let (distances, starts) = self.endScores(similarity: scores, rows: n, columns: m)
                     for j in 0..<m where distances[j] < bestDistance[j] {
                         bestDistance[j] = distances[j]
                         bestStart[j] = starts[j]
