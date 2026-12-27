@@ -128,7 +128,20 @@ nonisolated enum MeetingAudioProcessResolver {
         return filtered
     }
 
-    static func resolvingOwners(_ snapshot: AudioProcessActivitySnapshot) -> AudioProcessActivitySnapshot {
+    struct ProcessIdentity: Equatable {
+        let pid: Int32
+        let parent: Int32
+        let startedMicros: UInt64
+        let executable: String
+    }
+
+    typealias IdentityReader = (Int32, MeetingProcessOwner?) -> ProcessIdentity?
+
+    static func resolvingOwners(
+        _ snapshot: AudioProcessActivitySnapshot,
+        sampledAtMicros: UInt64 = 0,
+        identity: IdentityReader? = nil
+    ) -> AudioProcessActivitySnapshot {
         guard snapshot.queryState == .valid, snapshot.ownerActivity == nil else { return snapshot }
         var resolved = snapshot
         var matches: [Int32: Bool] = [:]
@@ -148,16 +161,78 @@ nonisolated enum MeetingAudioProcessResolver {
                 // positive PID prevents stale/placeholder identities from matching.
                 return true
             }
+            guard var owner = candidates.first else { continue }
             if candidates.count > 1 {
-                resolved.ambiguousOwners.formUnion(candidates.map(\.processID))
-                continue
+                guard let identity, let root = paths[owner.bundlePath],
+                      let verified = self.browserOwner(
+                          process: process,
+                          path: path,
+                          root: root,
+                          candidates: candidates,
+                          sampledAtMicros: sampledAtMicros,
+                          identity: identity
+                      )
+                else {
+                    resolved.ambiguousOwners.formUnion(candidates.map(\.processID))
+                    continue
+                }
+                owner = verified
             }
-            guard let owner = candidates.first else { continue }
             matches[owner.processID] = (matches[owner.processID] ?? false) || process.isInputRunning
         }
         for pid in resolved.ambiguousOwners { matches[pid] = nil }
         resolved.ownerActivity = matches
         return resolved
+    }
+
+    /// Multiple browser instances can run from one bundle. Only a verified
+    /// PID or a chain of in-bundle audio helpers may select one instance.
+    /// Do not remove the other owners: PWA admission still needs a unique parent.
+    private static func browserOwner(
+        process: AudioProcessDescriptor,
+        path: String,
+        root: String,
+        candidates: [MeetingProcessOwner],
+        sampledAtMicros: UInt64,
+        identity: IdentityReader
+    ) -> MeetingProcessOwner? {
+        guard candidates.count <= 8, let first = candidates.first,
+              MeetingAppRegistry.browserBundleIdentifiers.contains(first.bundleIdentifier),
+              candidates.allSatisfy({ $0.bundleIdentifier == first.bundleIdentifier && canonicalPath($0.bundlePath) == root }),
+              Set(candidates.map(\.processID)).count == candidates.count else { return nil }
+        let owners = Dictionary(uniqueKeysWithValues: candidates.map { ($0.processID, $0) })
+        var records: [Int32: ProcessIdentity] = [:]
+        func read(_ pid: Int32) -> ProcessIdentity? {
+            if let existing = records[pid] { return existing }
+            guard pid > 1, let value = identity(pid, owners[pid]), value.pid == pid,
+                  value.startedMicros > 0, value.startedMicros <= sampledAtMicros,
+                  value.executable.hasPrefix("/") else { return nil }
+            records[pid] = value
+            return value
+        }
+        // Validate the whole set. Losing an instance during a read cannot
+        // turn an ambiguous sample into proof that another browser is idle.
+        guard owners.keys.allSatisfy({ read($0) != nil }) else { return nil }
+        var pid = process.processID
+        var visited: Set<Int32> = []
+        var childStarted = sampledAtMicros
+        for _ in 0...4 {
+            guard visited.insert(pid).inserted, let node = read(pid),
+                  node.startedMicros <= childStarted else { return nil }
+            if pid == process.processID, canonicalPath(node.executable) != path { return nil }
+            if let owner = owners[pid] {
+                // An updated browser's original executable may have been moved.
+                // Use its live application identity and proven ancestry, never
+                // a name match or focus. Confirm all process generations again.
+                guard !visited.contains(node.parent), owners[node.parent] == nil,
+                      records.allSatisfy({ identity($0.key, owners[$0.key]) == $0.value }) else { return nil }
+                return owner
+            }
+            guard let helper = canonicalPath(node.executable), helper.hasPrefix(root + "/Contents/") else { return nil }
+            childStarted = node.startedMicros
+            pid = node.parent
+        }
+        return nil
     }
 
     private static func canonicalPath(_ path: String?) -> String? {
@@ -750,7 +825,7 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
     private let readOwners: (@Sendable () -> [MeetingProcessOwner])?
     private let readActivity: @Sendable ([MeetingProcessOwner]) -> AudioProcessActivitySnapshot
 
-    private let resolveOwners: @Sendable (AudioProcessActivitySnapshot) -> AudioProcessActivitySnapshot
+    private let resolveOwners: (@Sendable (AudioProcessActivitySnapshot) -> AudioProcessActivitySnapshot)?
     private let timeout: Duration
     private let timing: (@MainActor (String, Double) -> Void)?
     private var inFlight = false
@@ -759,7 +834,7 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
     init(
         readOwners: (@Sendable () -> [MeetingProcessOwner])? = nil,
         readActivity: @escaping @Sendable ([MeetingProcessOwner]) -> AudioProcessActivitySnapshot = CoreAudioProcessActivityProvider.readAudioActivity,
-        resolveOwners: @escaping @Sendable (AudioProcessActivitySnapshot) -> AudioProcessActivitySnapshot = { MeetingAudioProcessResolver.resolvingOwners($0) },
+        resolveOwners: (@Sendable (AudioProcessActivitySnapshot) -> AudioProcessActivitySnapshot)? = nil,
         timeout: Duration = .milliseconds(250),
         timing: (@MainActor (String, Double) -> Void)? = nil
     ) {
@@ -805,6 +880,8 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
     private func read(_ request: Read) async -> AudioProcessActivitySnapshot {
         let readActivity = self.readActivity
         let resolveOwners = self.resolveOwners
+        let sampledAt = UInt64(Date().timeIntervalSince1970 * 1_000_000)
+        let live = self.readOwners == nil
         // Keep the upstream injected catalog contract. In production let HAL
         // narrow the candidate set before looking up LaunchServices metadata.
         let snapshot: AudioProcessActivitySnapshot
@@ -821,7 +898,14 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
             snapshot = verified
         }
         guard snapshot.queryState == .valid else { return snapshot }
-        return await request.run("resolve") { resolveOwners(snapshot) } ?? Self.unknown
+        return await request.run("resolve") {
+            if let resolveOwners { return resolveOwners(snapshot) }
+            return MeetingAudioProcessResolver.resolvingOwners(
+                snapshot,
+                sampledAtMicros: sampledAt,
+                identity: live ? Self.processIdentity : nil
+            )
+        } ?? Self.unknown
     }
 
     @MainActor
@@ -1007,6 +1091,29 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
         var size = UInt32(MemoryLayout<pid_t>.size)
         guard AudioObjectGetPropertyData(objectID, &address, 0, nil, &size, &pid) == noErr else { return nil }
         return Int32(pid)
+    }
+
+    /// Only used off the main and HAL queues for duplicate browser roots.
+    private nonisolated static func processIdentity(
+        _ pid: Int32,
+        _ expected: MeetingProcessOwner?
+    ) -> MeetingAudioProcessResolver.ProcessIdentity? {
+        var info = proc_bsdinfo()
+        let size = MemoryLayout<proc_bsdinfo>.size
+        guard pid > 1, proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(size)) == size,
+              info.pbi_pid == UInt32(pid), let parent = Int32(exactly: info.pbi_ppid),
+              let executable = self.executablePath(for: pid) else { return nil }
+        if let expected {
+            guard let app = NSRunningApplication(processIdentifier: pid),
+                  app.processIdentifier == expected.processID, app.bundleIdentifier == expected.bundleIdentifier,
+                  app.bundleURL?.path == expected.bundlePath, !app.isTerminated else { return nil }
+        }
+        return .init(
+            pid: pid,
+            parent: parent,
+            startedMicros: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec,
+            executable: executable
+        )
     }
 
     private nonisolated static func executablePath(for pid: Int32) -> String? {
