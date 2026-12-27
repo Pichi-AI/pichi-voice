@@ -100,6 +100,19 @@ final class PichiSettingsSearchTests: XCTestCase {
         }
     }
 
+    func testTypingErrorsPreserveRankingAndExactLabelsAcrossLanguages() {
+        self.withLanguage(.english) {
+            XCTAssertEqual(self.first("clipbord"), .copyToClipboard)
+            XCTAssertEqual(self.first("interface languae"), .interfaceLanguage)
+            XCTAssertEqual(self.first("interfacelanguae"), .interfaceLanguage)
+            XCTAssertNil(self.first("zzz"))
+        }
+        self.withLanguage(.russian) {
+            XCTAssertEqual(self.first("язык интерфейа"), .interfaceLanguage)
+            XCTAssertEqual(self.first("interface language"), .interfaceLanguage)
+        }
+    }
+
     func testRussianSynonymsFindRowsNamedDifferently() {
         self.withLanguage(.russian) {
             XCTAssertEqual(self.first("порт"), .localAPI)

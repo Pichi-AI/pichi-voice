@@ -47374,6 +47374,23 @@
         }
       }
     },
+    "Similar words": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Similar words"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Похожие слова"
+          }
+        }
+      }
+    },
     "Simultaneous speech: %@": {
       "localizations": {
         "en": {

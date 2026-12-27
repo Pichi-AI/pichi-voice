@@ -179,6 +179,92 @@ final class PichiDictionaryPageTests: XCTestCase {
                        "Opening and closing the menu runs none of its actions")
     }
 
+    func testSearchSuggestsOnlyAfterAMissAndOpensTheOriginalWordOnDemand() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let recorder = Recorder()
+        let word = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Calendarium")
+        let other = SettingsStore.CustomDictionaryEntry(triggers: ["first", "second", "calendariuX"], replacement: "Aquila")
+        let page = self.list([word, other], self.actions(recorder, pichi: nil)).environment(\.locale, AppLocalization.locale)
+        let env = ProcessInfo.processInfo.environment
+        let dark = env["PICHI_DICTIONARY_SEARCH_DARK"] == "1"
+        let (window, host) = self.host(page, theme: dark ? .dark : .light)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        func snapshot(_ step: String) throws {
+            guard let directory = env["PICHI_DICTIONARY_SEARCH_SCREENSHOTS"] else { return }
+            host.layoutSubtreeIfNeeded()
+            let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: image)
+            let data = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+            try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(step).png"), options: .atomic)
+        }
+        defer { window.contentView = nil; window.close() }
+        let heading = AppLocalization.text("Similar words")
+        let name = AppLocalization.format("%@, learned from your voice", word.replacement)
+        func row() -> NSObject? { AccessibilityTree.element(labeled: name, under: host) }
+        func hasHeading() -> Bool { AccessibilityTree.texts(under: host).contains(heading) }
+        try await self.settle(host) { row() != nil }
+        XCTAssertNotNil(row())
+        XCTAssertFalse(hasHeading())
+        let field = try XCTUnwrap(self.all(NSTextField.self, in: host).first(where: \.isEditable))
+        func typeQuery(_ text: String) throws {
+            if field.currentEditor() == nil { XCTAssertTrue(window.makeFirstResponder(field)) }
+            let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+            // A real edit already posts textDidChange. Focus the live editor
+            // once and avoid sending a second synthetic notification.
+            editor.isAutomaticSpellingCorrectionEnabled = false
+            editor.isAutomaticTextReplacementEnabled = false
+            editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+            XCTAssertEqual(editor.string, text)
+        }
+
+        try typeQuery("calendariux")
+        try await self.settle(host) { row() == nil && !AccessibilityTree.controls(naming: "Aquila", under: host).isEmpty }
+        try snapshot("01-trigger")
+        XCTAssertFalse(AccessibilityTree.controls(naming: "Aquila", under: host).isEmpty)
+        XCTAssertNil(row(), "A matching trigger suppresses the similar word")
+        XCTAssertFalse(hasHeading())
+
+        try typeQuery("calendariom")
+        try await self.settle(host) { hasHeading() && row() != nil }
+        try snapshot("02-similar")
+        XCTAssertEqual(field.stringValue, "calendariom")
+        XCTAssertTrue(hasHeading(), "The rendered page contains: \(AccessibilityTree.texts(under: host).sorted())")
+        XCTAssertTrue(AccessibilityTree.controls(naming: "Aquila", under: host).isEmpty)
+        XCTAssertTrue(recorder.edited.isEmpty)
+        AccessibilityTree.press(try XCTUnwrap(row()))
+        try await self.settle(host) { !recorder.edited.isEmpty }
+        XCTAssertEqual(recorder.edited, [word.id])
+
+        try typeQuery("zzzzzzzzzzzzzzz")
+        try await self.settle(host) { self.all(NSScrollView.self, in: host).isEmpty }
+        try snapshot("03-miss")
+        XCTAssertNil(row())
+        XCTAssertFalse(hasHeading())
+        try typeQuery("DARIU")
+        try await self.settle(host) { row() != nil }
+        try snapshot("04-substring")
+        XCTAssertNotNil(row())
+        XCTAssertFalse(hasHeading())
+        XCTAssertEqual(recorder.edited, [word.id])
+    }
+
+    func testDeleteConfirmationCannotRemoveARevisedWordOrOverwriteANewerList() {
+        let confirmed = Self.learned, added = Self.plain
+        let remove = CustomDictionaryView.removingConfirmed
+        XCTAssertEqual(remove(confirmed, [added, confirmed]), [added])
+        XCTAssertNil(remove(confirmed, [added]))
+        XCTAssertNil(remove(confirmed, [confirmed, confirmed]))
+        var edited = confirmed
+        edited.replacement = "New name"
+        XCTAssertNil(remove(confirmed, [added, edited]))
+        edited = confirmed
+        edited.triggers.append("another spelling")
+        XCTAssertNil(remove(confirmed, [edited]))
+        edited = confirmed
+        edited.caseSensitive.toggle()
+        XCTAssertNil(remove(confirmed, [edited]))
+    }
+
     func testPichiCommandsJoinTheRowContextMenuAndRunForThatWord() async throws {
         let recorder = Recorder()
         let (window, host) = self.host(self.list([Self.learned], self.actions(recorder, pichi: self.pichi(recorder, canRecord: true))))

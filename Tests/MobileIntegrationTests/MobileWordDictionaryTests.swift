@@ -190,7 +190,8 @@ final class MobileWordDictionaryTests: XCTestCase {
         let words = try await dictionary.words(of: Self.medicine(of: dictionary))
         await dictionary.count()
         XCTAssertEqual(words.count, dictionary.counts["medicine"], "The number beside the dictionary is what its page shows")
-        let letters = MobileWordListPage.letters(of: words, with: "")
+        let result = await MobileWordListPage.Search(words).find("")
+        let letters = try XCTUnwrap(result?.letters)
         // On an English phone "Й" is an "И" with a mark, so their words stand mixed in one list and apart under the letters.
         XCTAssertEqual(letters.map(\.words), letters.map { letter in words.filter(Set(letter.words).contains) })
         XCTAssertEqual(letters.reduce(0) { $0 + $1.words.count }, words.count)
@@ -200,18 +201,21 @@ final class MobileWordDictionaryTests: XCTestCase {
         let file = self.root.appendingPathComponent("Команда.txt")
         try Data("Ёлкин\nабрамов\nЕфремцев\nPichi".utf8).write(to: file)
         let (list, _) = try await dictionary.load(file)
-        let team = MobileWordListPage.letters(of: await dictionary.words(of: list), with: "")
+        let loaded = await MobileWordListPage.Source(list, in: dictionary).search(in: dictionary).find("")
+        let team = try XCTUnwrap(loaded?.letters)
         XCTAssertEqual(team.filter { $0.id != "P" }, [.init(id: "А", words: ["абрамов"]), .init(id: "Е", words: ["Ёлкин", "Ефремцев"])])
         XCTAssertEqual(team.filter { $0.id == "P" }.flatMap(\.words), ["Pichi"])
     }
 
     func testNamesThatBeginWithADigitOrASignStandTogether() async throws {
-        let letters = MobileWordListPage.letters(of: ["1С", "2ГИС", "Ozon", ".NET", "абрамов"], with: "")
+        let result = await MobileWordListPage.Search(["1С", "2ГИС", "Ozon", ".NET", "абрамов"]).find("")
+        let letters = try XCTUnwrap(result?.letters)
         XCTAssertEqual(letters, [.init(id: "#", words: ["1С", "2ГИС", ".NET"]), .init(id: "O", words: ["Ozon"]), .init(id: "А", words: ["абрамов"])])
         let dictionary = self.dictionary()
         for name in ["companies", "office"] {
             let list = try XCTUnwrap(dictionary.lists.first { $0.id == name })
-            let shown = MobileWordListPage.letters(of: await dictionary.words(of: list), with: "").map(\.id)
+            let loaded = await MobileWordListPage.Source(list, in: dictionary).search(in: dictionary).find("")
+            let shown = try XCTUnwrap(loaded?.letters).map(\.id)
             XCTAssertEqual(shown.first, "#", name)
             XCTAssertTrue(shown.dropFirst().allSatisfy { $0.count == 1 && $0.first?.isLetter == true }, name)
         }
@@ -219,10 +223,119 @@ final class MobileWordDictionaryTests: XCTestCase {
 
     func testWordsAreFoundByAnyPartOfThem() async throws {
         let dictionary = self.dictionary()
-        let words = try await dictionary.words(of: Self.medicine(of: dictionary))
-        XCTAssertEqual(MobileWordListPage.letters(of: words, with: " нольп "), [.init(id: "Н", words: ["Нольпаза"])])
-        XCTAssertTrue(MobileWordListPage.letters(of: words, with: "ФЛОЗИН").flatMap(\.words).contains("дапаглифлозин"))
-        XCTAssertEqual(MobileWordListPage.letters(of: words, with: "ъъъ"), [])
+        let search = try await MobileWordListPage.Source(Self.medicine(of: dictionary), in: dictionary).search(in: dictionary)
+        let prefix = await search.find(" нольп ")
+        XCTAssertEqual(prefix?.letters, [.init(id: "Н", words: ["Нольпаза"])])
+        let part = await search.find("ФЛОЗИН")
+        XCTAssertTrue(try XCTUnwrap(part).letters.flatMap(\.words).contains("дапаглифлозин"))
+        let none = await search.find("ъъъ")
+        XCTAssertEqual(none, MobileWordListPage.Matches())
+    }
+
+    func testWordSearchKeepsExactGroupsAndSpellingAheadOfSuggestions() async {
+        let search = MobileWordListPage.Search(["1С", "Ёлкин", "Ельцов", "D’Artagnan", ".NET", "O'Neil"])
+        let all = await search.find(" \n ")
+        XCTAssertEqual(all?.letters.map(\.id), ["#", "Е", "D", "O"])
+        XCTAssertEqual(all?.letters.first?.words, ["1С", ".NET"])
+        XCTAssertEqual(all?.similar, [])
+
+        let exact = await search.find(" еЛ ")
+        XCTAssertEqual(exact?.letters, [.init(id: "Е", words: ["Ёлкин", "Ельцов"])])
+        XCTAssertEqual(exact?.similar, [])
+        let straight = await search.find("d'art")
+        XCTAssertEqual(straight?.letters, [.init(id: "D", words: ["D’Artagnan"])])
+        let curly = await search.find("O’N")
+        XCTAssertEqual(curly?.letters, [.init(id: "O", words: ["O'Neil"])])
+        let decomposed = await MobileWordListPage.Search(["Е\u{308}жевика"]).find("еж")
+        XCTAssertEqual(decomposed?.letters, [.init(id: "Е", words: ["Е\u{308}жевика"])])
+        XCTAssertEqual(decomposed?.similar, [])
+        let typo = await MobileWordListPage.Search(["ǰules"]).find("J\u{30C}ulxs")
+        XCTAssertEqual(typo?.similar, ["ǰules"])
+        let empty = await MobileWordListPage.Search([]).find("пример")
+        XCTAssertEqual(empty, MobileWordListPage.Matches())
+    }
+
+    func testOnlyAFailedSubstringSearchShowsUpToFiveWordsInIndexOrder() async {
+        let words = ["Photogram", "Photogrem", "Photogrim", "Photogrom", "Photogrum", "Photogrym"]
+        let search = MobileWordListPage.Search(words)
+        let query = "photogrxm"
+        let positions = DictionarySpellingIndex(words).suggestions(for: query, limit: 5)
+        XCTAssertEqual(positions.count, 5)
+        let typo = await search.find("  " + query + "\n")
+        XCTAssertEqual(typo?.letters, [])
+        XCTAssertEqual(typo?.similar, positions.map { words[$0] })
+
+        let prefix = await search.find("photogra")
+        XCTAssertEqual(prefix?.letters, [.init(id: "P", words: ["Photogram"])])
+        XCTAssertEqual(prefix?.similar, [])
+        let failed = await search.find("ъъъъъъъъъ")
+        XCTAssertEqual(failed, MobileWordListPage.Matches())
+        let again = await search.find(query)
+        XCTAssertEqual(again, typo)
+    }
+
+    func testCancelledWordSearchReturnsNoResultAndTheNextQueryStillWorks() async {
+        let search = MobileWordListPage.Search(["Sunflower"])
+        let task = Task { @MainActor in await search.find("sunflouer") }
+        task.cancel()
+        let cancelled = await task.value
+        XCTAssertNil(cancelled)
+        let next = await search.find("sunflouer")
+        XCTAssertEqual(next?.similar, ["Sunflower"])
+    }
+
+    func testUnavailableListCanBeReadAgainWithoutChangingItsIdentity() async throws {
+        let file = self.root.appendingPathComponent("Temporary.csv")
+        let dictionary = self.dictionary()
+        try Data("Sunflower".utf8).write(to: file)
+        let (list, _) = try await dictionary.load(file)
+        let stored = self.root.appendingPathComponent("Dictionaries").appendingPathComponent(list.id)
+        let reopened = self.dictionary()
+        let source = MobileWordListPage.Source(list, in: reopened)
+        let held = self.root.appendingPathComponent("held")
+        try FileManager.default.moveItem(at: stored, to: held)
+        let first = await source.search(in: reopened)
+        let unavailable = await first.find("Sun")
+        XCTAssertEqual(unavailable, MobileWordListPage.Matches())
+        try FileManager.default.moveItem(at: held, to: stored)
+        XCTAssertEqual(source, MobileWordListPage.Source(list, in: reopened))
+        let next = await source.search(in: reopened)
+        XCTAssertFalse(first === next)
+        let available = await next.find("Sun")
+        XCTAssertEqual(available?.letters.flatMap(\.words), ["Sunflower"])
+    }
+
+    func testPageSearchFollowsSameNameFileReplacementWithoutChangingTheDictionary() async throws {
+        let dictionary = self.dictionary(), file = self.root.appendingPathComponent("Plants.txt")
+        try Data("Sunflower\nDaisy".utf8).write(to: file)
+        let (list, _) = try await dictionary.load(file)
+        try dictionary.setEnabled(list, false)
+        let source = MobileWordListPage.Source(list, in: dictionary)
+        let search = await source.search(in: dictionary)
+        let typo = await search.find("sunflouer")
+        XCTAssertEqual(typo?.similar, ["Sunflower"])
+        XCTAssertEqual(source, MobileWordListPage.Source(list, in: dictionary))
+        XCTAssertFalse(dictionary.enabled.contains(list.id))
+        XCTAssertTrue(dictionary.words.isEmpty)
+        XCTAssertNil(dictionary.correction())
+
+        try Data("Moonflower\nDaisy".utf8).write(to: file)
+        let replacement = try await dictionary.load(file)
+        XCTAssertEqual(list, replacement.list)
+        let changed = MobileWordListPage.Source(list, in: dictionary)
+        XCTAssertNotEqual(changed, source)
+        let reloaded = await changed.search(in: dictionary)
+        let current = await reloaded.find("moonflouer")
+        XCTAssertEqual(current?.similar, ["Moonflower"])
+        let previous = await reloaded.find("sunflouer")
+        XCTAssertFalse(try XCTUnwrap(previous).similar.contains("Sunflower"))
+
+        try dictionary.remove(replacement.list)
+        let removed = MobileWordListPage.Source(list, in: dictionary)
+        XCTAssertNotEqual(removed, changed)
+        let missing = await removed.search(in: dictionary).find("moonflouer")
+        XCTAssertEqual(missing, MobileWordListPage.Matches())
+        XCTAssertTrue(self.dictionary().words.isEmpty)
     }
 
     func testAFileIsLoadedOnReplacedByItsNextVersionAndRemoved() async throws {
