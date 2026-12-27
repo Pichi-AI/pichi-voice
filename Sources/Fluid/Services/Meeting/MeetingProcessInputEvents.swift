@@ -38,7 +38,12 @@ final class MeetingProcessInputEvents {
                 initial = false
                 guard !Task.isCancelled else { break }
                 let batch = inbox.drain()
-                let result = await AudioTopologyListenerExecution.perform { ledger.update(batch) }
+                var result = await AudioTopologyListenerExecution.perform { ledger.update(batch) }
+                // Let capture and device changes use the shared HAL queue between batches.
+                while !result.remaining.isEmpty, !Task.isCancelled {
+                    let plan = result
+                    result = await AudioTopologyListenerExecution.perform { ledger.installNext(plan) }
+                }
                 guard !Task.isCancelled else { break }
                 if result.invalidate { changed() }
                 if result.retry {
@@ -154,7 +159,11 @@ private nonisolated final class ProcessChangeInbox: @unchecked Sendable {
 /// Listener blocks capture only an immutable epoch and a weak inbox.
 private nonisolated final class ProcessListenerLedger: @unchecked Sendable {
     typealias Change = ProcessChangeInbox.Change
-    struct Result { var invalidate = false; var retry = false }
+    struct Result: Sendable {
+        var invalidate = false
+        var retry = false
+        var remaining: ArraySlice<AudioObjectID> = []
+    }
     private struct Entry {
         let epoch: UInt64
         let output: Bool
@@ -221,9 +230,18 @@ private nonisolated final class ProcessListenerLedger: @unchecked Sendable {
                 if old.active != false { result.invalidate = true }
             }
         }
-        for id in desired {
+        result.remaining = ArraySlice(desired.filter { id in
+            guard let old = self.entries[id] else { return true }
+            return old.active == nil || old.tokens.count < (old.output ? 3 : 2)
+        })
+        return self.installNext(result)
+    }
+
+    func installNext(_ plan: Result) -> Result {
+        var result = plan
+        for _ in 0..<12 {
+            guard let id = result.remaining.popFirst() else { break }
             let old = self.entries[id]
-            if let old, old.active != nil, old.tokens.count == (old.output ? 3 : 2) { continue }
             self.epoch &+= 1
             var entry = old ?? Entry(epoch: self.epoch, output: self.hal.bundle(id).map(self.observeOutput) ?? false)
             let event = Change.process(id, entry.epoch)

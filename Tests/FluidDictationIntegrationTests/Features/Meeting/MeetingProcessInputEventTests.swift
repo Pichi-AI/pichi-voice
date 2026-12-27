@@ -38,8 +38,11 @@ final class MeetingProcessInputEventTests: XCTestCase {
             var rejectAdd: Key?
             var failRemovalOnce = false
             var onMainThread = false
+            var holdFirstProcess = false
+            var didHold = false
         }
 
+        let resumeInstallation = DispatchSemaphore(value: 0)
         private let lock = NSLock()
         private var storage = State()
         var state: State { self.lock.withLock { self.storage } }
@@ -60,6 +63,12 @@ final class MeetingProcessInputEventTests: XCTestCase {
         func bundle(_ id: AudioObjectID) -> String? { "test.\(id)" }
 
         func active(_ id: AudioObjectID, output: Bool) -> Bool? {
+            let hold = self.lock.withLock {
+                guard self.storage.holdFirstProcess, !self.storage.didHold else { return false }
+                self.storage.didHold = true
+                return true
+            }
+            if hold { _ = self.resumeInstallation.wait(timeout: .now() + 2) }
             let state = self.state
             if state.unavailable.contains(id) { return nil }
             return state.active.contains(id) || output
@@ -202,6 +211,38 @@ final class MeetingProcessInputEventTests: XCTestCase {
         events.stop()
         try await self.waitFor { hal.state.listeners.isEmpty }
         XCTAssertEqual(hal.state.removals, 8)
+    }
+
+    func testStoppingMidInstallReleasesTheFirstBatchWithoutSubscribingTheWholeCatalog() async throws {
+        let hal = HAL()
+        hal.change {
+            $0.holdFirstProcess = true
+            $0.processes = Array(10..<110)
+            $0.active = Set(10..<110)
+        }
+        let events = MeetingProcessInputEvents(hal: hal)
+        defer { events.stop(); hal.resumeInstallation.signal() }
+        events.start { XCTFail("An interrupted setup cannot signal a call") }
+        try await self.waitFor { hal.state.didHold }
+        events.stop()
+        hal.resumeInstallation.signal()
+        try await self.waitFor { hal.state.listeners.isEmpty }
+        XCTAssertGreaterThan(hal.state.adds, 2)
+        XCTAssertLessThan(hal.state.adds, 202)
+        XCTAssertEqual(hal.state.removals, hal.state.adds)
+    }
+
+    func testLargeCatalogInstallsEveryBatchButNotDuplicateOrInvalidObjects() async throws {
+        let hal = HAL()
+        hal.change { $0.processes = [0, 1, 10] + Array(10..<74) }
+        let events = MeetingProcessInputEvents(hal: hal)
+        defer { events.stop() }
+        events.start { XCTFail("Inactive processes never prompt") }
+        try await self.waitFor { hal.state.listeners.count == 130 }
+        XCTAssertEqual(hal.state.adds, 130)
+        events.stop()
+        try await self.waitFor { hal.state.listeners.isEmpty }
+        XCTAssertEqual(hal.state.removals, hal.state.adds)
     }
 
     func testRestartRetiresNotificationsAndUnknownInitialActivityRecovers() async throws {
