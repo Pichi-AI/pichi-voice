@@ -937,6 +937,11 @@ final class CoreAudioProcessActivityProvider: AudioProcessActivityProviding {
             }
             result.owners.append(owner)
         }
+        // If one of two parent apps disappears mid-sample, the surviving
+        // browser must not acquire the other one's PWA by elimination.
+        guard parents.isSubset(of: result.owners.map(\.processID)) else {
+            return .init(processes: [], owners: [], queryState: .unknown)
+        }
         // A slow lookup may outlive a helper or its PID. Never attribute the
         // previous sample's input to a replacement process.
         for process in sample.processes {

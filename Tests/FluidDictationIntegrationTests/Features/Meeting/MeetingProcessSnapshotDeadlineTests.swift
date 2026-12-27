@@ -194,6 +194,19 @@ final class MeetingProcessSnapshotDeadlineTests: XCTestCase {
         XCTAssertEqual(MeetingAudioProcessResolver.resolvingOwners(selected).ownerActivity, [:])
     }
 
+    func testMissingSecondBrowserDuringSilentReadCannotDisambiguateInstalledWebApp() {
+        let silent = Self.sample([])
+        let selected = CoreAudioProcessActivityProvider.selectOwners(
+            silent,
+            candidates: [1, 2],
+            parents: [1, 2],
+            executable: { pid in pid == 1 ? "/Applications/Chrome.app/Contents/MacOS/Chrome" : nil },
+            metadata: { pid in .init(processID: pid, bundleIdentifier: "com.google.Chrome", bundlePath: "/Applications/Chrome.app") }
+        )
+        XCTAssertEqual(selected.queryState, .unknown)
+        XCTAssertTrue(selected.owners.isEmpty)
+    }
+
     func testExecutableReplacementDuringOwnerLookupIsUnknown() {
         let root = "/Applications/Zoom.app"
         let path = root + "/Contents/MacOS/Zoom"
