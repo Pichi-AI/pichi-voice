@@ -125,14 +125,14 @@ final class MeetingOwnerVoiceProfileTests: XCTestCase {
     }
 
     @MainActor
-    func testV5RecipeIsOptInAndExactAcrossMeetingModels() throws {
+    func testNewV5RecipePreservesEarlierAttemptsAcrossMeetingModels() throws {
         let profile = MeetingNemotronModelProfile.experimentalFast128FP16CPU
         let candidate = profile.ownerV5StreamingImplementationFingerprint
-        XCTAssertEqual(profile.streamingImplementationFingerprint, profile.ownerContinuityStreamingImplementationFingerprint)
+        XCTAssertEqual(profile.streamingImplementationFingerprint, candidate)
         for saved in [profile.implementationFingerprint, profile.legacyOwnerStreamingImplementationFingerprint,
                       profile.ownerV2StreamingImplementationFingerprint, profile.ownerV3StreamingImplementationFingerprint,
                       profile.ownerCadenceStreamingImplementationFingerprint, profile.ownerV4StreamingImplementationFingerprint,
-                      profile.ownerV4CadenceStreamingImplementationFingerprint, profile.streamingImplementationFingerprint] {
+                      profile.ownerV4CadenceStreamingImplementationFingerprint, profile.ownerContinuityStreamingImplementationFingerprint] {
             XCTAssertTrue(profile.acceptsStreamingImplementationFingerprint(saved))
             XCTAssertFalse(profile.allowsShortOwnerAtEOF(implementationFingerprint: saved))
         }
@@ -146,7 +146,7 @@ final class MeetingOwnerVoiceProfileTests: XCTestCase {
                       diarizationFingerprint: fingerprint, speakerProcessingMode: .streaming)
             }
             let frozen = config(candidate)
-            XCTAssertNotEqual(frozen.identityFingerprint, config(profile.streamingImplementationFingerprint).identityFingerprint)
+            XCTAssertNotEqual(frozen.identityFingerprint, config(profile.ownerContinuityStreamingImplementationFingerprint).identityFingerprint)
             XCTAssertTrue(try PichiMeetingProviderFactory.modelLocator(for: frozen).supportsOwnerVoiceVerification)
             XCTAssertThrowsError(try PichiMeetingProviderFactory.modelLocator(for: config(candidate + ";changed")))
         }
@@ -162,8 +162,8 @@ final class MeetingOwnerVoiceProfileTests: XCTestCase {
         let short = full.forSingleVoiceAtEOF([input])
         XCTAssertEqual(short, .streamingV5Short)
         XCTAssertEqual(short.diagnosticName, "streamingV5Short")
-        XCTAssertEqual(short.maximumReferenceDistance, 0.25)
-        XCTAssertEqual(short.maximumQuerySelfDistance, 0.25)
+        XCTAssertEqual(short.maximumReferenceDistance, full.maximumReferenceDistance)
+        XCTAssertLessThan(short.maximumQuerySelfDistance, full.maximumQuerySelfDistance)
         XCTAssertEqual(full.forSingleVoiceAtEOF([input, input]), full)
         for clips in [[a], [a, a], [a, Array(b.dropLast())], [Array(a.dropLast()), Array(b.dropLast())]] {
             XCTAssertEqual(full.forSingleVoiceAtEOF([.init(token: token, clips: clips)]), full)
@@ -176,6 +176,11 @@ final class MeetingOwnerVoiceProfileTests: XCTestCase {
         }
         XCTAssertEqual(result(0.1, 0.2), [token])
         XCTAssertEqual(result(0.1, 0.2, frames: [79_999, 79_999]), [token])
+        XCTAssertTrue(result(0.9, 1.1, frames: [71_999, 71_999]).isEmpty)
+        XCTAssertEqual(result(0.9, 1.1, frames: [72_000, 72_000]), [token])
+        XCTAssertTrue(result(1.15, 1.17, frames: [72_000, 72_000]).isEmpty, "Neither clip has the required margin")
+        XCTAssertTrue(result(0.9, 1.3, frames: [72_000, 72_000]).isEmpty, "A good anchor cannot excuse a failed second clip")
+        XCTAssertTrue(result(-0.5, 0.4, frames: [72_000, 72_000]).isEmpty, "The two clips must agree")
         for proof in [[], [48_000], [47_999, 47_999], [48_000, 48_001], [80_000, 80_000]] {
             XCTAssertTrue(result(0.1, 0.2, frames: proof).isEmpty)
         }

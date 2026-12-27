@@ -80,7 +80,7 @@ private nonisolated enum Refusal: Error { case notUsed }
             let combined = ownerV4 + (profile.supportsOwnerVoiceVerification ? ";owner-final=live-cadence-v1" : "")
             let continuity = combined + (profile.supportsOwnerVoiceVerification ? ";owner-refresh=measured-continuity-v1" : "")
             let short = continuity + (profile.supportsOwnerVoiceVerification
-                ? ";owner-short=single-final-two-3to5s-v5;short-ref=0.25;short-self=0.25" : "")
+                ? ";owner-short=single-final-two-3to5s-v5;short-strict=0.25;near=72000;near-self=0.35;near-anchor=margin" : "")
             try require(profile.legacyOwnerStreamingImplementationFingerprint == ownerV1
                         && profile.ownerV2StreamingImplementationFingerprint == ownerV2
                         && profile.ownerV3StreamingImplementationFingerprint == ownerV3
@@ -89,8 +89,8 @@ private nonisolated enum Refusal: Error { case notUsed }
                         && profile.ownerV4CadenceStreamingImplementationFingerprint == combined
                         && profile.ownerV5StreamingImplementationFingerprint == short
                         && profile.ownerContinuityStreamingImplementationFingerprint == continuity
-                        && profile.streamingImplementationFingerprint == continuity,
-                        "Earlier literal recipes remain frozen and V5 is opt-in")
+                        && profile.streamingImplementationFingerprint == short,
+                        "Earlier literal recipes remain frozen and new attempts use V5")
             let recipes: [(String, Bool, Bool, Bool, Bool, Bool)] = [
                 (profile.implementationFingerprint, false, false, false, false, false),
                 (ownerV1, true, false, false, false, false),

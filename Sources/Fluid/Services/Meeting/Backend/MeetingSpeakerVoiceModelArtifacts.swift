@@ -130,14 +130,14 @@ extension MeetingNemotronModelProfile {
             ? ";owner-refresh=measured-continuity-v1" : "")
     }
 
-    // Opt-in attempt only. Retain V4's complete encoder proof, retry and checkpoint rules.
+    // Keep the former continuity recipe available for saved attempts.
     nonisolated var ownerV5StreamingImplementationFingerprint: String {
         self.ownerContinuityStreamingImplementationFingerprint + (self.supportsOwnerVoiceVerification
-            ? ";owner-short=single-final-two-3to5s-v5;short-ref=0.25;short-self=0.25" : "")
+            ? ";owner-short=single-final-two-3to5s-v5;short-strict=0.25;near=72000;near-self=0.35;near-anchor=margin" : "")
     }
 
     nonisolated var streamingImplementationFingerprint: String {
-        self.ownerContinuityStreamingImplementationFingerprint
+        self.ownerV5StreamingImplementationFingerprint
     }
 
     /// Only exact compiled recipes are admitted. Anonymous and owner-v1 checkpoints keep

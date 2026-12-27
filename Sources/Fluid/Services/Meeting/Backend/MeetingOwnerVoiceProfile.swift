@@ -64,8 +64,11 @@ nonisolated enum MeetingOwnerVoiceVerifier {
         case streamingV2
         case streamingV4
         case streamingV5Short
-        var maximumReferenceDistance: Float { self == .legacy || self == .streamingV5Short ? 0.25 : 0.65 }
-        var maximumQuerySelfDistance: Float { self == .legacy || self == .streamingV5Short ? 0.25 : 0.45 }
+        var maximumReferenceDistance: Float { self == .legacy ? 0.25 : 0.65 }
+        var maximumQuerySelfDistance: Float {
+            if self == .streamingV5Short { return 0.35 }
+            return self == .legacy ? 0.25 : 0.45
+        }
         var ambiguityMargin: Float { 0.10 }
 
         /// Called only for V5's sole native voice at EOF. Both collectors select disjoint
@@ -204,6 +207,23 @@ nonisolated enum MeetingOwnerVoiceVerifier {
                   (48_000..<80_000).contains(frames[0]), frames[0] == frames[1],
                   profiles[0].embeddings[0] != profiles[0].embeddings[1]
             else { return finish(.insufficientEvidence) }
+            // For less than nine clean seconds use only the strict enrollment
+            // criterion. Near maturity keep the complete reference gate and
+            // require one whole clip to clear *both* anchors by a full margin.
+            let query = profiles[0]
+            if frames[0] < 72_000 {
+                guard winner.1 <= Policy.legacy.maximumReferenceDistance,
+                      let consistency = MeetingSpeakerVoiceMatcher.distance(query, query),
+                      consistency <= Policy.legacy.maximumQuerySelfDistance else { return finish(.insufficientEvidence) }
+            } else {
+                let anchorLimit = policy.maximumReferenceDistance - policy.ambiguityMargin
+                guard query.embeddings.contains(where: { clip in
+                    owner.embeddings.allSatisfy { reference in
+                        guard let score = MeetingSpeakerEmbeddingIndex.cosineDistance(clip, reference) else { return false }
+                        return score.isFinite && score <= anchorLimit
+                    }
+                }) else { return finish(.insufficientEvidence) }
+            }
         }
         return finish(.confirmed, tokens: tokens)
     }
