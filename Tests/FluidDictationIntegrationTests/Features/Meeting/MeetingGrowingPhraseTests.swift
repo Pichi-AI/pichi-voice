@@ -308,6 +308,33 @@ final class MeetingGrowingPhraseTests: XCTestCase {
         XCTAssertEqual(script.heardSeconds, [6, 6.768])
     }
 
+    func testAnUnobservedTailGoesStraightToTheWholePass() async throws {
+        let script = Script("раз два три четыре пять шесть семь восемь", secondsPerWord: 1)
+        var phrase = MeetingGrowingPhrase()
+        _ = try await script.pass(over: 6, of: &phrase, policy: .screen)
+        let final = try await script.pass(over: 8, of: &phrase, policy: .screen, isFinal: true, wantsDraft: false) { _ in
+            XCTFail("There is no listener for a draft")
+        }
+        XCTAssertEqual(script.heardSeconds, [6, 8])
+        XCTAssertEqual(final, script.text(until: 8))
+        XCTAssertFalse(phrase.isDrafted)
+    }
+
+    func testLosingTheListenerPreservesTheJoinAfterAFinishedSentence() async throws {
+        let script = Script(Self.twoSentences, secondsPerWord: 1)
+        var phrase = MeetingGrowingPhrase()
+        for seconds in stride(from: 4.0, through: 12, by: 1) {
+            _ = try await script.pass(over: seconds, of: &phrase, policy: .reader)
+        }
+        let before = script.heardSeconds.count
+        let final = try await script.pass(over: 14, of: &phrase, policy: .screen, isFinal: true, wantsDraft: false) { _ in
+            XCTFail("The join does not publish an intermediate result")
+        }
+        XCTAssertEqual(script.heardSeconds.count - before, 2)
+        XCTAssertLessThan(try XCTUnwrap(script.heardSeconds.last), 14)
+        XCTAssertEqual(final, script.text(until: 14))
+    }
+
     func testMistakesOfDraftsDoNotReachTheFinishedPhrase() async throws {
         let script = Script("раз два три четыре пять шесть семь восемь девять десять", secondsPerWord: 1)
         var phrase = MeetingGrowingPhrase()
@@ -379,6 +406,31 @@ final class MeetingGrowingPhraseTests: XCTestCase {
         XCTAssertEqual(result.saved.last, "раз два три четыре")
     }
 
+    func testLeavingTheScreenAfterADraftStillRecognizesTheLastWordsOnce() async throws {
+        let text = (1...22).map { "слово\($0)" }.joined(separator: " ")
+        let speech = Speech(text, secondsPerWord: 0.5, gap: 0.1)
+        let recognizer = SlowRecognizer(speech, policy: .screen, passMilliseconds: 500, visibleThrough: 9)
+        let result = try await self.recognize(seconds: [3, 3, 3, 2.3], with: recognizer, waitsForLast: false)
+        let heard = await recognizer.heardSeconds
+        XCTAssertEqual(heard.count, 4, "\(heard)")
+        XCTAssertLessThan(try XCTUnwrap(heard.dropFirst(2).first), 9, "the last visible draft heard only the tail")
+        XCTAssertEqual(heard.last, 11.3)
+        XCTAssertTrue(result.previews.contains(text.split(separator: " ").prefix(18).joined(separator: " ")))
+        XCTAssertEqual(result.saved, [text])
+        XCTAssertEqual(result.coveredFrames, [180_800])
+    }
+
+    func testWithoutPreviewDeliveryARejectedFinalStillKeepsOnlyTheAcceptedPrefix() async throws {
+        let speech = Speech("раз два три четыре пять", secondsPerWord: 1, gap: 0.2)
+        let recognizer = SlowRecognizer(speech, policy: .screen, longestPassWithSpeech: 4, passMilliseconds: 700)
+        let result = try await self.recognize(seconds: [4, 1.5], with: recognizer, waitsForLast: false, deliversPreviews: false)
+        let heard = await recognizer.heardSeconds
+        XCTAssertEqual(heard, [4, 5.5])
+        XCTAssertTrue(result.previews.isEmpty)
+        XCTAssertEqual(result.saved, ["раз два три четыре"])
+        XCTAssertEqual(result.coveredFrames, [64_000])
+    }
+
     func testDraftsThatRestForTheirOwnCostDoNotCountAsWorkOfThePhrase() async throws {
         // Every pass takes ten seconds of this clock. Work that is counted switches drafts off.
         for (rest, counted) in [(2.0, 10.0), (0, 30)] {
@@ -433,19 +485,29 @@ final class MeetingGrowingPhraseTests: XCTestCase {
 
     /// Real transport and loop; only the recognizer is a double. A capture packet holds up to four seconds.
     private func recognize(
-        seconds: [Double], with recognizer: SlowRecognizer, timing: MeetingPCMWindowComputeTiming = .init(), waitsForLast: Bool = true
+        seconds: [Double], with recognizer: SlowRecognizer, timing: MeetingPCMWindowComputeTiming = .init(),
+        waitsForLast: Bool = true, deliversPreviews: Bool = true
     ) async throws -> (previews: [String], saved: [String], coveredFrames: [Int]) {
         let runtime = MeetingParakeetNemotronRuntime(asrServiceProvider: { fatalError("No speech model in this test") },
             modelLocator: NoSpeakerModel(), ownerVoiceProfileSnapshot: nil)
         let previews = Texts(), saved = Texts(), covered = Texts(), track = UUID(), attempt = UUID()
+        let preview: (@Sendable (MeetingPCMTranscriptBatch) async throws -> Void)?
+        if deliversPreviews {
+            preview = { batch in await previews.add(batch.segments.map(\.text).joined(separator: " ")) }
+        } else { preview = nil }
         let consumer = try MeetingProcessingPipeline.makeProgressiveMemoryAudioConsumer(
             chunkSeconds: 20, initialPreviewSeconds: 0.5, previewIntervalSeconds: 0.5,
             confidentlyNonSpeech: { _, _ in false }, pauseEndpointSilenceSeconds: 0.768,
             recognize: { window, offset in
                 let epoch = MeetingAnalysisEpochID(trackID: track, ordinal: 0)
-                let result = try await runtime.recognizeProgressivePCMPhase(session: recognizer, window: window, offset: offset,
-                    epoch: epoch, attemptID: attempt, timing: timing, permitsIntermediateObservations: true,
-                    preview: { batch in await previews.add(batch.segments.map(\.text).joined(separator: " ")) })
+                let result = try await runtime.recognizeProgressivePCMPhase(session: recognizer,
+                    window: window,
+                    offset: offset,
+                    epoch: epoch,
+                    attemptID: attempt,
+                    timing: timing,
+                    permitsIntermediateObservations: true,
+                    preview: preview)
                 let output = try XCTUnwrap(result.outputs.first)
                 await covered.add(String(output.sampleCount))
                 return try runtime.pcmSpeechObservation(output: output, epoch: epoch, offset: offset,
@@ -550,14 +612,19 @@ private final class Script {
     }
 
     func pass(over seconds: Double, of phrase: inout MeetingGrowingPhrase, policy: MeetingGrowingPhrasePolicy,
-              isFinal: Bool = false, draft: (String) -> Void = { _ in }) async throws -> String {
-        try await self.recognize(seconds, of: &phrase, policy: policy, isFinal: isFinal, draft: draft).result.text
+              isFinal: Bool = false, wantsDraft: Bool = true, draft: (String) -> Void = { _ in }) async throws -> String {
+        try await self.recognize(seconds, of: &phrase, policy: policy, isFinal: isFinal, wantsDraft: wantsDraft, draft: draft).result.text
     }
 
     private func recognize(_ seconds: Double, of phrase: inout MeetingGrowingPhrase, policy: MeetingGrowingPhrasePolicy,
-                           isFinal: Bool, draft: (String) -> Void) async throws -> MeetingGrowingPhrase.Pass {
-        try await phrase.recognize(self.speech.samples(seconds), isFinal: isFinal, policy: policy, now: { self.clock },
-            draft: { draft($0.result.text) }, with: { samples in
+                           isFinal: Bool, wantsDraft: Bool = true, draft: (String) -> Void) async throws -> MeetingGrowingPhrase.Pass {
+        try await phrase.recognize(self.speech.samples(seconds),
+            isFinal: isFinal,
+            policy: policy,
+            wantsDraft: wantsDraft,
+            now: { self.clock },
+            draft: { draft($0.result.text) },
+            with: { samples in
                 let length = Double(samples.count) / 16_000
                 self.heardSeconds.append((length * 1_000).rounded() / 1_000)
                 self.clock += length * self.secondsPerSpokenSecond
@@ -572,20 +639,25 @@ private actor SlowRecognizer: MeetingParakeetASRSession {
     private let policy: MeetingGrowingPhrasePolicy
     private let longestPassWithSpeech: Double
     private let passMilliseconds: Int
+    private let visibleThrough: Double
     private let clock: Clock?
     private var spoken = 0.0
     private(set) var heardSeconds: [Double] = []
 
     init(_ speech: Speech, policy: MeetingGrowingPhrasePolicy = .init(wait: 1...1, rest: 0, hearsOnlyTheEnd: true),
-         longestPassWithSpeech: Double = .infinity, passMilliseconds: Int = 400, clock: Clock? = nil) {
+         longestPassWithSpeech: Double = .infinity, passMilliseconds: Int = 400, clock: Clock? = nil,
+         visibleThrough: Double = .infinity) {
         self.speech = speech
         self.policy = policy
         self.longestPassWithSpeech = longestPassWithSpeech
         self.passMilliseconds = passMilliseconds
+        self.visibleThrough = visibleThrough
         self.clock = clock
     }
 
     func speak(_ seconds: Double) { self.spoken += seconds }
+
+    func allowsIntermediatePCMObservations() async -> Bool { self.spoken <= self.visibleThrough }
 
     func growingPhrasePolicy() async -> MeetingGrowingPhrasePolicy { self.policy }
 

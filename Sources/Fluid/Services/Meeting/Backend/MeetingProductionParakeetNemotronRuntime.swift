@@ -1027,13 +1027,19 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                     DebugLogger.shared.info("progressive_nonspeech_skip offset=\(offset) frames=\(samples.count) sealed=\(update.isFinal)", source: "MeetingPCMRuntime")
                 } else {
                     let draftStarted = timing.beginExclusion()
-                    recognized = try await phrase.recognize(samples, isFinal: update.isFinal, policy: phrasePolicy, draft: { draft in
-                        guard let preview, !draft.words.isEmpty else { return }
-                        try Task.checkCancellation()
-                        try await preview(self.pcmSpeechObservation(output: .init(epochID: epoch, text: draft.result.text,
-                            words: draft.words, sampleRate: 16_000, sampleCount: samples.count, spanSamples: []), epoch: epoch,
-                            offset: offset, duration: Double(samples.count) / 16_000, attemptID: attemptID, isFinal: false))
-                    }, with: { try await session.transcribeWithTimings($0) })
+                    let wantsDraft = preview != nil && permitsIntermediateObservations && sessionAllowsObservations
+                    recognized = try await phrase.recognize(samples,
+                        isFinal: update.isFinal,
+                        policy: phrasePolicy,
+                        wantsDraft: wantsDraft,
+                        draft: { draft in
+                            guard let preview, !draft.words.isEmpty else { return }
+                            try Task.checkCancellation()
+                            try await preview(self.pcmSpeechObservation(output: .init(epochID: epoch, text: draft.result.text,
+                                words: draft.words, sampleRate: 16_000, sampleCount: samples.count, spanSamples: []), epoch: epoch,
+                                offset: offset, duration: Double(samples.count) / 16_000, attemptID: attemptID, isFinal: false))
+                        },
+                        with: { try await session.transcribeWithTimings($0) })
                     // Drafts that rest in proportion to their own cost must not switch themselves off.
                     if !update.isFinal, phrasePolicy.rest > 0 { timing.endExclusion(since: draftStarted) }
                 }
