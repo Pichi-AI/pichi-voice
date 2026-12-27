@@ -296,7 +296,7 @@ final class MeetingOwnerVoiceEnrollmentCaptureTests: XCTestCase {
         let chunk = try XCTUnwrap(stopped.chunks.first)
         XCTAssertEqual(stopped.chunks.count, 1)
         XCTAssertEqual(chunk.finalizationState, .finalized)
-        let audio = try AVAudioFile(forReading: directory.appendingPathComponent(chunk.relativeFilePath))
+        let audio = try chunk.storedSound.open(at: chunk.fileURL(relativeTo: directory))
         XCTAssertEqual(audio.length, 16_000, "The synthetic admitted callback must reach the retained-file sink")
     }
 

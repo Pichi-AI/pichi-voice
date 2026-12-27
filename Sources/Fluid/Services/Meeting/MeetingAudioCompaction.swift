@@ -51,8 +51,11 @@ nonisolated enum MeetingAudioCompactor {
         var copies: [MeetingAudioChunkID: MeetingAudioAsset] = [:]
         for track in session.audioTracks {
             // A track that is done costs no reading of its files at every launch.
-            guard track.chunks.contains(where: { $0.captureAnalysisAsset?.presence == .ready || self.hasCapture($0, in: directory) })
-            else { continue }
+            // Neither does one that was compressed while it was recorded.
+            guard track.chunks.contains(where: {
+                $0.captureAnalysisAsset?.encoding == .linearPCMFloat32CAFV1
+                    && ($0.captureAnalysisAsset?.presence == .ready || self.hasCapture($0, in: directory))
+            }) else { continue }
             let recorded = Dictionary((try ledger.readCaptures(trackID: track.id, kind: track.kind)).map { ($0.id, $0) },
                                       uniquingKeysWith: { first, _ in first })
             for listed in track.chunks {
@@ -179,7 +182,9 @@ nonisolated enum MeetingAudioCompactor {
         let format = actual.processingFormat
         guard actual.length == expected.length, actual.length == capture.frameCount,
               format.commonFormat == .pcmFormatFloat32, format.sampleRate == capture.sampleRate,
-              Int(format.channelCount) == capture.channelCount, format.isInterleaved == expected.processingFormat.isInterleaved,
+              Int(format.channelCount) == capture.channelCount, !format.isInterleaved,
+              expected.processingFormat.commonFormat == .pcmFormatFloat32, !expected.processingFormat.isInterleaved,
+              expected.processingFormat.sampleRate == format.sampleRate, expected.processingFormat.channelCount == format.channelCount,
               let left = AVAudioPCMBuffer(pcmFormat: expected.processingFormat, frameCapacity: AVAudioFrameCount(format.sampleRate)),
               let right = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(format.sampleRate))
         else { throw MeetingAudioCompactorError.copyDiffers }
@@ -190,17 +195,17 @@ nonisolated enum MeetingAudioCompactor {
             guard left.frameLength > 0, let a = left.floatChannelData, let b = right.floatChannelData else {
                 throw MeetingAudioCompactorError.copyDiffers
             }
-            var sound = 0.0, difference = 0.0
+            // A loud channel must not hide the loss of a quieter speaker on the other channel.
+            let quiet = Double(left.frameLength) * 1e-8
             for channel in 0..<Int(format.channelCount) {
+                var sound = 0.0, difference = 0.0
                 for frame in 0..<Int(left.frameLength) {
                     let value = Double(a[channel][frame]), delta = value - Double(b[channel][frame])
                     sound += value * value
                     difference += delta * delta
                 }
+                guard difference <= max(sound * 0.25, quiet) else { throw MeetingAudioCompactorError.copyDiffers }
             }
-            // Near silence there is nothing to compare: the codec may drop it, and no word is in it.
-            let quiet = Double(left.frameLength) * 1e-8
-            guard difference <= max(sound * 0.25, quiet) else { throw MeetingAudioCompactorError.copyDiffers }
         }
     }
 
@@ -265,9 +270,44 @@ final class MeetingAudioCompaction {
     private let compressResults: @Sendable (URL) async -> Void
     /// Only what is needed to find a recording again: a history with its transcripts takes hundreds of megabytes.
     private struct Waiting { let id: MeetingSessionID, startedAt: Date, owner: MeetingProfileOwnership? }
-    private var wanted: [Waiting] = []
+
+    /// The store normally supplies newest first. Keep just the names we need, and advance
+    /// the slice instead of scanning and shifting the whole library after each recording.
+    private struct WaitingList {
+        private var entries: ArraySlice<Waiting> = []
+        var first: Waiting? { self.entries.first }
+        var isEmpty: Bool { self.entries.isEmpty }
+
+        mutating func replace(_ sessions: [MeetingSession], accepting: (MeetingSession) -> Bool) {
+            var ordered = true
+            var items: [Waiting] = []
+            for session in sessions where accepting(session) {
+                if let last = items.last, last.startedAt < session.startedAt { ordered = false }
+                items.append(Waiting(id: session.id, startedAt: session.startedAt, owner: session.profileOwnership))
+            }
+            if !ordered { items.sort { $0.startedAt > $1.startedAt } }
+            var seen = Set<MeetingSessionID>()
+            items.removeAll { !seen.insert($0.id).inserted }
+            self.entries = items[...]
+        }
+
+        mutating func remove(_ id: MeetingSessionID, postponing: Bool = false) {
+            // The list can be replaced during an awaited store read. Never drop its new head.
+            guard let index = self.entries.firstIndex(where: { $0.id == id }) else { return }
+            let item = index == self.entries.startIndex ? self.entries.removeFirst() : self.entries.remove(at: index)
+            if postponing { self.entries.append(item) }
+            // Bound the backing storage even if a busy recording keeps rotating for hours.
+            if self.entries.isEmpty {
+                self.entries = []
+            } else if self.entries.startIndex > self.entries.count {
+                self.entries = Array(self.entries)[...]
+            }
+        }
+    }
+
+    private var wanted = WaitingList()
     /// Finished meetings whose result files were not looked at since the app started.
-    private var withResults: [Waiting] = []
+    private var withResults = WaitingList()
     private var finished: Set<MeetingSessionID> = []
     private var lookedAt: Set<MeetingSessionID> = []
     private var work: Task<Void, Never>?
@@ -302,8 +342,14 @@ final class MeetingAudioCompaction {
     }
 
     static func wants(_ session: MeetingSession, includesEarlier: Bool = false, now: Date = Date()) -> Bool {
-        guard session.retention.compactsAudio ?? includesEarlier, session.retention.audioDeletedAt == nil, session.state == .completed,
-              session.audioTracks.contains(where: { !$0.chunks.isEmpty }) else { return false }
+        guard session.retention.compactsAudio ?? includesEarlier, session.retention.audioDeletedAt == nil, session.state == .completed else { return false }
+        // The maintenance list already knows which recordings were compressed during capture.
+        // Skip their transcript read, but keep mixed recordings with a CAF fallback in the queue.
+        guard session.audioTracks.contains(where: { track in
+            track.chunks.contains { chunk in
+                chunk.finalizationState != .finalized || chunk.captureAnalysisAsset?.presence != .ready || chunk.captureAnalysisAsset?.encoding != .aacLCRecordingV1
+            }
+        }) else { return false }
         return !session.hasIncompleteTranscriptCoverage
             || now.timeIntervalSince(session.endedAt ?? session.startedAt) >= self.incompleteDelay
     }
@@ -324,15 +370,11 @@ final class MeetingAudioCompaction {
     #endif
 
     func consider(_ sessions: [MeetingSession], keepsSound: Bool = true) {
-        self.wanted = self.waiting(sessions.filter { keepsSound && !self.finished.contains($0.id) && Self.wants($0, includesEarlier: self.includesEarlier) })
+        self.wanted.replace(sessions) { keepsSound && !self.finished.contains($0.id) && Self.wants($0, includesEarlier: self.includesEarlier) }
         #if os(macOS)
-        self.withResults = self.waiting(sessions.filter { !self.lookedAt.contains($0.id) && $0.state == .completed && $0.resultSidecarReference != nil })
+        self.withResults.replace(sessions) { !self.lookedAt.contains($0.id) && $0.state == .completed && $0.resultSidecarReference != nil }
         #endif
         self.run()
-    }
-
-    private func waiting(_ sessions: [MeetingSession]) -> [Waiting] {
-        sessions.map { Waiting(id: $0.id, startedAt: $0.startedAt, owner: $0.profileOwnership) }.sorted { $0.startedAt > $1.startedAt }
     }
 
     private func run() {
@@ -351,8 +393,8 @@ final class MeetingAudioCompaction {
 
     /// Joins the work on this recording before its files are deleted. The others go on.
     func remove(_ id: MeetingSessionID) async {
-        self.wanted.removeAll { $0.id == id }
-        self.withResults.removeAll { $0.id == id }
+        self.wanted.remove(id)
+        self.withResults.remove(id)
         guard self.current == id else { return }
         await self.stopWork()
         self.run()
@@ -360,8 +402,8 @@ final class MeetingAudioCompaction {
 
     /// The profile is being left or the app is ending.
     func forget() async {
-        self.wanted = []
-        self.withResults = []
+        self.wanted = WaitingList()
+        self.withResults = WaitingList()
         self.finished = []
         self.lookedAt = []
         await self.stopWork()
@@ -383,7 +425,7 @@ final class MeetingAudioCompaction {
             // A recording that stays open does not hold up the results of all the others.
             return await self.compressNextResults() ?? delay
         }
-        self.wanted.removeAll { $0.id == next.id }
+        self.wanted.remove(next.id)
         return .zero
     }
 
@@ -406,7 +448,7 @@ final class MeetingAudioCompaction {
     private func compressNextResults() async -> Duration? {
         guard let next = self.withResults.first else { return nil }
         guard self.isAllowed(), self.isFree(next.id) else {
-            self.withResults.append(self.withResults.removeFirst())
+            self.withResults.remove(next.id, postponing: true)
             return self.retryDelay
         }
         self.current = next.id
@@ -423,13 +465,13 @@ final class MeetingAudioCompaction {
         }
         guard !Task.isCancelled else { return nil }
         self.lookedAt.insert(next.id)
-        self.withResults.removeAll { $0.id == next.id }
+        self.withResults.remove(next.id)
         return .zero
     }
 
     /// One recording that is busy or being played does not hold up the others.
     private func postpone(_ session: Waiting) -> Duration {
-        if let index = self.wanted.firstIndex(where: { $0.id == session.id }) { self.wanted.append(self.wanted.remove(at: index)) }
+        self.wanted.remove(session.id, postponing: true)
         return self.retryDelay
     }
 

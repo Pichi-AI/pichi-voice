@@ -1,8 +1,8 @@
 import Combine
 import UIKit
 
-/// Keeps the phrase being said in sight while the recording plays. A person who moves the page away reads on
-/// undisturbed, until the phrase is in sight again or they choose another moment of the recording.
+/// Keeps the word being said in sight while the recording plays. A person who moves the page away reads on
+/// undisturbed, until the word is in sight again or they choose another moment of the recording.
 @MainActor
 final class MobileTranscriptFollowing {
     /// Brings a paragraph that is too far away to have a text on the page yet.
@@ -25,12 +25,13 @@ final class MobileTranscriptFollowing {
     private var changes: AnyCancellable?
     private var seenJumps = 0
     private var shown: Spoken?
-    /// The text of the phrase was not there yet when it had to be shown.
+    /// The text of the word was not there yet when it had to be shown.
     private var isWaiting = false
 
+    /// The page moves by lines, so it can come to rest while the words go on.
     private struct Spoken: Equatable {
         let segment: MeetingTranscriptSegmentID
-        let phrase: NSRange?
+        let line: CGFloat?
     }
 
     func follow(_ playback: MeetingSegmentPlayback) {
@@ -58,16 +59,16 @@ final class MobileTranscriptFollowing {
         let text = self.text(of: active)
         text?.follow()
         if let page = text?.page { self.page = page }
-        let spoken = Spoken(segment: active, phrase: text?.spoken), isJump = playback.seekRevision != self.seenJumps
+        let place = self.page.flatMap { page in text?.spokenLine(on: page).map { (page, $0) } }
+        let spoken = Spoken(segment: active, line: place?.1.minY), isJump = playback.seekRevision != self.seenJumps
         self.seenJumps = playback.seekRevision
         if isJump { self.isFollowing = true }
-        let place = self.page.flatMap { page in text?.spokenPlace(on: page).map { (page, $0) } }
         if isJump || self.isWaiting || spoken != self.shown {
             self.shown = spoken
             // Someone who moves through the page with VoiceOver is not carried away by the sound.
             guard self.isFollowing, isJump || self.isWaiting || !(self.isHeld || UIAccessibility.isVoiceOverRunning) else { return }
             guard let place else {
-                // At its end nothing is being said, so a text on the page can be without a phrase.
+                // At its end nothing is being said, so a text on the page can be without a word.
                 let isMissing = text?.bounds.isEmpty ?? true
                 if isMissing, !self.isWaiting { self.bring(active) }
                 self.isWaiting = isMissing
@@ -88,7 +89,7 @@ final class MobileTranscriptFollowing {
     private func moved() {
         guard let page, page.isTracking || page.isDecelerating, let active = self.playback?.activeSegmentID else { return }
         self.isWaiting = false
-        self.isFollowing = self.text(of: active)?.spokenPlace(on: page).map { Self.isInSight($0, on: page) } ?? false
+        self.isFollowing = self.text(of: active)?.spokenLine(on: page).map { Self.isInSight($0, on: page) } ?? false
     }
 
     /// The part of the page between its bars.
@@ -96,7 +97,7 @@ final class MobileTranscriptFollowing {
 
     private static func isInSight(_ place: CGRect, on page: UIScrollView) -> Bool {
         let sight = self.sight(of: page)
-        // Of a phrase taller than half the page its beginning is enough.
+        // Of a piece taller than half the page its beginning is enough.
         return sight.contains(CGRect(x: sight.minX, y: place.minY, width: 1, height: min(place.height, sight.height / 2)))
     }
 

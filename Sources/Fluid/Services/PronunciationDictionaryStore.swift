@@ -18,6 +18,10 @@ nonisolated struct PronunciationEnrollmentCapture: Codable, Equatable {
     /// Only held until the profile save. Large evidence is stored separately on disk.
     var pendingInspection: DictionaryAudioInspection? = nil
 
+    // A correction used to start voice training can carry its audio in the
+    // inspection alone. Its source recording still identifies it as contextual.
+    var isManualReference: Bool { self.originalAudioID == nil && self.sourceRecordingID == nil }
+
     private enum CodingKeys: String, CodingKey {
         case values, sourceFrameCount, modelKey, originalAudioID, observedText
         case sourceRecordingID, sourceFocalRange, extractorVersion, capturedAt, inspectionID, edgeEmbedding, edgeFrameCount
@@ -548,33 +552,47 @@ actor PronunciationDictionaryStore {
     }
 
     static func retainedEnrollments(_ captures: [PronunciationEnrollmentCapture]) -> [PronunciationEnrollmentCapture] {
-        let protected = Set(captures.indices.filter { captures[$0].originalAudioID == nil }.suffix(3))
-        let candidates = captures.indices.filter { !protected.contains($0) }.reversed()
+        var selected = Set(captures.indices.filter { captures[$0].isManualReference }.suffix(3))
         var seen = Set<String>(), distinct: [Int] = [], repeated: [Int] = []
-        for index in candidates {
+        for index in captures.indices.reversed() where !selected.contains(index) {
             let observed = captures[index].observedText ?? ""
             let text = observed.count <= 80 ? observed : ""
             let latin = text.applyingTransform(.toLatin, reverse: false) ?? text
             let key = (latin.applyingTransform(.stripCombiningMarks, reverse: false) ?? latin)
                 .lowercased().filter { $0.isLetter || $0.isNumber }
-            if captures[index].originalAudioID != nil, !key.isEmpty, seen.insert(key).inserted {
+            if !captures[index].isManualReference, !key.isEmpty, seen.insert(key).inserted {
                 distinct.append(index)
             } else { repeated.append(index) }
         }
-        // Retain the newest representative of each observed spelling first;
-        // use remaining slots for the newest repeats or legacy references.
-        let selected = protected.union((distinct + repeated).prefix(10 - protected.count))
+        // A recording can contribute many occurrences but only one reference
+        // to calibration. Older clips only have an audio ID.
+        let ranked = distinct + repeated
+        var recordings = Set<UUID>()
+        for index in ranked {
+            if selected.count == 3 { break }
+            let capture = captures[index]
+            guard let id = capture.sourceRecordingID ?? capture.originalAudioID,
+                  capture.sourceRecordingID == nil || capture.observedText?.isEmpty == false,
+                  recordings.insert(id).inserted else { continue }
+            selected.insert(index)
+        }
+        // Fill remaining slots with the newest representative of each spelling,
+        // then the newest repeats or legacy references.
+        for index in ranked {
+            if selected.count == 10 { break }
+            selected.insert(index)
+        }
         // Manual references first so the matcher can keep its existing calibration.
         return selected.sorted { lhs, rhs in
-            let leftManual = captures[lhs].originalAudioID == nil
-            let rightManual = captures[rhs].originalAudioID == nil
+            let leftManual = captures[lhs].isManualReference
+            let rightManual = captures[rhs].isManualReference
             return leftManual == rightManual ? lhs < rhs : leftManual
         }.map { captures[$0] }
     }
 
     static func matchingEnrollments(_ captures: [PronunciationEnrollmentCapture]) -> [PronunciationEnrollmentCapture] {
-        let manual = Array(captures.filter { $0.originalAudioID == nil }.suffix(3))
-        let original = captures.filter { $0.originalAudioID != nil }.suffix(3 - manual.count)
+        let manual = Array(captures.filter(\.isManualReference).suffix(3))
+        let original = captures.filter { !$0.isManualReference }.suffix(3 - manual.count)
         return manual + original
     }
 

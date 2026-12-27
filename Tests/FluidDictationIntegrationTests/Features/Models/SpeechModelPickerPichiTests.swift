@@ -25,9 +25,9 @@ final class SpeechModelPickerPichiTests: XCTestCase {
 
     private static let memoryBytes: UInt64 = 16 * 1024 * 1024 * 1024
 
-    private func openPicker(_ speech: VoiceEngineSettingsViewModel, width: CGFloat = 1000) -> PichiMeetingUIHost {
+    private func openPicker(_ speech: VoiceEngineSettingsViewModel, width: CGFloat = 1000, preview: SettingsStore.SpeechModel? = nil) -> PichiMeetingUIHost {
         let host = PichiMeetingUIHost(
-            SpeechModelPicker(viewModel: speech, settings: .shared, memoryBytes: Self.memoryBytes) { EmptyView() }
+            SpeechModelPicker(viewModel: speech, settings: .shared, memoryBytes: Self.memoryBytes, preview: preview) { EmptyView() }
                 .environmentObject(AppServices.shared)
                 .environment(\.locale, PichiInterfaceLanguage.russian.locale),
             size: NSSize(width: width, height: 900)
@@ -38,6 +38,30 @@ final class SpeechModelPickerPichiTests: XCTestCase {
 
     private func shows(_ text: String, in host: PichiMeetingUIHost) -> Bool {
         AccessibilityTree.texts(under: host.view).contains { $0.contains(text) }
+    }
+
+    func testIndicPreviewShowsTheWritingSystemWithoutSwitchingTheActiveModel() async throws {
+        try XCTSkipUnless(SettingsStore.SpeechModel.availableModels.contains(.indic), "Indic needs a supported Mac")
+        await PichiInterfaceLanguageOverride.run(.russian) {
+            let speech = VoiceEngineSettingsViewModel(settings: .shared, appServices: .shared)
+            let saved = VoiceEngineLanguageCatalog.binding(for: .indic, settings: .shared)
+            speech.providerFilter = .bodhan
+            XCTAssertEqual(speech.filteredSpeechModels, [.indic])
+            speech.providerFilter = .saluteDevices
+            let host = self.openPicker(speech, preview: .indic)
+            let title = AppLocalization.text("Writing system")
+            XCTAssertNotEqual(title, "Writing system")
+            let visible = await host.settle(timeout: 5) {
+                let texts = AccessibilityTree.texts(under: host.view)
+                return texts.contains(title) && texts.contains(SettingsStore.shared.selectedIndicScript.title)
+            }
+            XCTAssertTrue(visible, "The preview shows the writing system even after filtering for another provider")
+            XCTAssertTrue(self.shows("Built with Indic-Transcribe from Bodhan AI / AI4Bharat.", in: host))
+            XCTAssertEqual(speech.providerFilter, .all)
+            XCTAssertEqual(SettingsStore.shared.selectedSpeechModel, .gigaam)
+            XCTAssertEqual(VoiceEngineLanguageCatalog.binding(for: .indic, settings: .shared), saved)
+            XCTAssertNil(speech.downloadingModel)
+        }
     }
 
     func testPichisEngineTellsItsHardwareAndTheSourceOfItsFiles() async throws {

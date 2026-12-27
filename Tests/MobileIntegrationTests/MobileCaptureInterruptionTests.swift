@@ -32,7 +32,7 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         XCTAssertEqual(second.discontinuities.map(\.kind), [.clockDiscontinuity])
         for chunk in track.chunks {
             XCTAssertEqual(chunk.finalizationState, .finalized)
-            let audio = try AVAudioFile(forReading: rig.directory.appendingPathComponent(chunk.relativeFilePath))
+            let audio = try chunk.storedSound.open(at: chunk.fileURL(relativeTo: rig.directory))
             XCTAssertEqual(audio.length, 16_000)
         }
         XCTAssertEqual(rig.input.shutdowns, 1)
@@ -279,7 +279,7 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         }
         let track = await rig.writer.stop()
         let chunk = try XCTUnwrap(track.chunks.first)
-        let audio = try AVAudioFile(forReading: rig.directory.appendingPathComponent(chunk.relativeFilePath))
+        let audio = try chunk.storedSound.open(at: chunk.fileURL(relativeTo: rig.directory))
         XCTAssertEqual(audio.length, 16_000)
     }
 
@@ -788,7 +788,7 @@ final class MobileCaptureInterruptionTests: XCTestCase {
 
         func recordedFrames(_ track: MeetingAudioTrack) throws -> AVAudioFramePosition {
             try track.chunks.reduce(0) {
-                $0 + (try AVAudioFile(forReading: directory.appendingPathComponent($1.relativeFilePath)).length)
+                $0 + (try $1.storedSound.open(at: $1.fileURL(relativeTo: directory)).length)
             }
         }
 
@@ -796,14 +796,17 @@ final class MobileCaptureInterruptionTests: XCTestCase {
     }
 
     private final class CoordinatorRig {
+        private enum FixtureError: Error { case unexpectedCaptionEngine }
         let suite = "MobileCaptureInterruptionTests.\(UUID().uuidString)"
         let root: URL
         let input = FakeAudioInput()
         let center = NotificationCenter()
         let processing = Processing()
         let coordinator: MeetingSessionCoordinator
+        // The compatibility backend starts a separate English recognizer. The processing
+        // fixture already supplies all the words, so keep the recording tests offline.
         let configuration = MeetingCaptureConfiguration(mode: .inRoom, title: "Synthetic interrupted meeting",
-            languageCode: "en", microphone: .init(captureDeviceID: "synthetic-input", displayName: "Synthetic input"),
+            languageCode: "ru", microphone: .init(captureDeviceID: "synthetic-input", displayName: "Synthetic input"),
             audioStorageMode: .retainedFiles, speakerLabelsEnabled: false,
             transcriptionBackendID: MeetingBackendID.legacyCompatibility.rawValue)
 
@@ -813,6 +816,9 @@ final class MobileCaptureInterruptionTests: XCTestCase {
             let settings = SettingsStore(defaults: defaults)
             settings.fluidMeetEnabled = true
             settings.selectedSpeechModel = .whisperSmall
+            guard case .unavailable = MeetingLiveTranscriptionCoordinator.captionRoute(
+                languageCode: configuration.languageCode, modelID: settings.selectedSpeechModel.rawValue
+            ) else { throw FixtureError.unexpectedCaptionEngine }
             settings.meetingSaveAudio = true
             settings.meetingAudioRetentionPolicy = .never
             settings.meetingSpeakerLabelsEnabled = false

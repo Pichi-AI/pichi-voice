@@ -170,6 +170,21 @@ class StageMobileUIFixturesTests(unittest.TestCase):
                 self.assertEqual(len(audio), chunk['byteCount'])
                 self.assertEqual(hashlib.sha256(audio).hexdigest(), chunk['sha256'])
 
+    def test_audio_only_export_keeps_the_sound_and_leaves_playback_untouched(self):
+        code, output = self.stage('--set', 'audio-only', '--set', 'playback')
+        self.assertEqual(code, 0)
+        self.assertIn('TEST_RUNNER_PICHI_AUDIO_ONLY_FIXTURE_STAGED=1', output)
+        folder = self.meetings / stage.sid(124)
+        session = json.loads((folder / 'session.json').read_text())
+        self.assertEqual(session['transcriptSegments'], [])
+        self.assertEqual(session['state'], 'completed')
+        chunk = session['audioTracks'][0]['chunks'][0]
+        self.assertEqual(chunk['finalizationState'], 'finalized')
+        self.assertEqual(hashlib.sha256((folder / chunk['relativeFilePath']).read_bytes()).hexdigest(), chunk['sha256'])
+        self.assertEqual(self.stage('--set', 'audio-only', '--clean')[0], 0)
+        self.assertFalse(folder.exists())
+        self.assertEqual(self.session_file('SavedPlaybackMeeting.json').read_bytes(), (FIXTURES / 'SavedPlaybackMeeting.json').read_bytes())
+
     def test_listening_rows_stay_inside_their_sound(self):
         self.stage('--set', 'listening')
         for number in (122, 123):
@@ -184,6 +199,13 @@ class StageMobileUIFixturesTests(unittest.TestCase):
                 times = [(row[edge]['value'] / row[edge]['timescale']) for row in rows for edge in ('start', 'end')]
                 self.assertEqual(times, sorted(times))
                 self.assertLessEqual(times[-1], chunk['presentationEnd']['value'] / chunk['presentationEnd']['timescale'])
+                # The player shows how loud the recording is: every word is heard, and nothing after a speaker has ended.
+                with wave.open(str(folder / chunk['relativeFilePath']), 'rb') as audio:
+                    frames = memoryview(audio.readframes(audio.getnframes())).cast('h')
+                self.assertEqual(len(frames), chunk['presentationEnd']['value'])
+                if number == 122:  # The other recording has the same sound under other paragraphs.
+                    self.assertTrue(all(max(frames[int(start * 16000):int(end * 16000)]) > 800 for start, end in zip(times[::2], times[1::2])))
+                    self.assertFalse(any(frames[int(9.1 * 16000):int(9.4 * 16000)]))
 
     def test_debug_audio_needs_explicit_permission_for_its_folder(self):
         with self.assertRaises(SystemExit):

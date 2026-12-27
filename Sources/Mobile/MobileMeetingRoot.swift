@@ -167,7 +167,6 @@ struct MobileMeetingRoot: View {
     }
     @StateObject private var playback = MeetingSegmentPlayback()
     @State private var following = MobileTranscriptFollowing()
-    @State private var pendingExport: MobileTranscriptExport?
     @AppStorage(MobileTranscriptNotice.wordHintSeenKey) private var wordHintSeen = false
     // Projection is independent of microphone meters, pending audio, playback progress
     // and other frequent view invalidations. Keep one result for the visible transcript.
@@ -920,6 +919,7 @@ struct MobileMeetingRoot: View {
     }
 
     private func transcript(_ session: MeetingSession) -> some View {
+        let export = MobileTranscriptExportRequest.of(session.id, in: $privatePresentation.exportRequest)
         let speakerIndices = MeetingSpeakerPalette.tintIndices(for: session.speakers)
         let names = Dictionary(uniqueKeysWithValues: session.readableSpeakers.map {
             ($0.id, MeetingTranscriptExporter.speakerDisplayName($0, language: AppLocalization.language))
@@ -1001,12 +1001,10 @@ struct MobileMeetingRoot: View {
                 .scrollDismissesKeyboard(.interactively)
                 .safeAreaInset(edge: .bottom, spacing: 0) { transcriptBottomBar(session, words: words, names: names) }
                 .toolbar { transcriptToolbar(session, words: words) }
-                .sheet(item: MobileTranscriptExportRequest.of(session.id, in: $privatePresentation.exportRequest),
-                       onDismiss: { performPendingExport(session) }) { _ in
+                .sheet(item: export, onDismiss: { performPendingExport(session) }) { request in
                     MobileTranscriptExportSheet(options: .init(session), choose: {
-                        pendingExport = $0
-                        privatePresentation.exportRequest = nil
-                    }, close: { privatePresentation.exportRequest = nil })
+                        export.wrappedValue = .init(id: request.id, choice: $0)
+                    }, close: { export.wrappedValue = nil })
                 }
                 .background {
                     // While something else is typed or open, the keyboard belongs to that.
@@ -1036,7 +1034,7 @@ struct MobileMeetingRoot: View {
                         guard privatePresentation.publications.canPublish(admission) else { return }
                         if let words = transcriptWords, words.isText(of: session) {
                             words.show(projection, of: session)
-                            return playback.show(places: MobileTranscriptPhrases.places(of: words.paragraphs), of: session.id)
+                            return playback.show(places: MeetingSpokenWords.places(of: words.paragraphs), of: session.id)
                         }
                         let words = MobileTranscriptWords(projection, of: session, coordinator: coordinator,
                                                           dictionary: .shared, accept: acceptCommittedSession)
@@ -1155,12 +1153,11 @@ struct MobileMeetingRoot: View {
     /// What only the open page needs ends with it, also when another app starts the next recording.
     private func leavePage() {
         playback.stop(); participantEdit = nil
-        privatePresentation.exportRequest = nil; pendingExport = nil
+        privatePresentation.exportRequest = nil
     }
 
     private func performPendingExport(_ session: MeetingSession) {
-        guard let export = pendingExport else { return }
-        pendingExport = nil
+        guard let export = MobileTranscriptExportRequest.takeChoice(for: session.id, in: $privatePresentation.exportRequest) else { return }
         switch export {
         case .text: exportTranscript(session, json: false)
         case .json: exportTranscript(session, json: true)
@@ -1266,7 +1263,7 @@ struct MobileMeetingRoot: View {
         // Style that same readable identity without changing the stored attribution.
         let presentation = MeetingTranscriptExporter.speakerPresentation(for: paragraph, in: session, speakerNames: names)
         let participant = presentation.participantID.flatMap { id in session.speakers.first { $0.id == id } }
-        let isAudioExpanded = paragraph.segments.contains { $0.id == playback.activeSegmentID }
+        let isAudioExpanded = !playback.hasEnded && paragraph.segments.contains { $0.id == playback.activeSegmentID }
         return VStack(alignment: .leading, spacing: 0) {
             // Time and name share one line, one baseline and one size, in the live text's order.
             HStack(alignment: .firstTextBaseline, spacing: theme.metrics.spacing.md) {
@@ -1276,7 +1273,7 @@ struct MobileMeetingRoot: View {
                     // The time itself plays from this place.
                     Button {
                         if isAudioExpanded { playback.stop() }
-                        else { play(session, words: words, track: segment.sourceTrackID, from: segment.start.seconds - MobileTranscriptPhrases.lead) }
+                        else { play(session, words: words, track: segment.sourceTrackID, from: MeetingSpokenWords.start(of: paragraph)) }
                     } label: {
                         HStack(alignment: .firstTextBaseline, spacing: theme.metrics.spacing.xs) {
                             Image(systemName: isAudioExpanded ? "stop.fill" : "play.fill")
@@ -1325,9 +1322,9 @@ struct MobileMeetingRoot: View {
                draft.speakerID == participant.id, draft.paragraphID == paragraph.id {
                 participantEditor(participant, session: session, draft: draft, segments: paragraph.segments)
             }
-            MobileTranscriptText(paragraph: paragraph, words: words, playback: playback, following: following, play: { position in
+            MobileTranscriptText(paragraph: paragraph, words: words, playback: playback, following: following, play: { start in
                 guard coordinator.canMutateSession(session.id) else { return }
-                play(session, words: words, track: segment.sourceTrackID, from: position)
+                play(session, words: words, track: segment.sourceTrackID, from: start)
             }) {
                 guard coordinator.canCorrectTranscript(session.id) else { return }
                 edit = MeetingEditDraft(session: session,
@@ -1338,9 +1335,10 @@ struct MobileMeetingRoot: View {
     }
 
     /// The sound goes on through the paragraphs to the end of the recording.
-    private func play(_ session: MeetingSession, words: MobileTranscriptWords, track: MeetingAudioTrackID, from position: Double) {
+    private func play(_ session: MeetingSession, words: MobileTranscriptWords, track: MeetingAudioTrackID,
+                      from start: MeetingSegmentPlaybackPlan.Start) {
         following.follow(playback)
-        playback.play(session: session, trackID: track, places: MobileTranscriptPhrases.places(of: words.paragraphs), from: position)
+        playback.play(session: session, trackID: track, places: MeetingSpokenWords.places(of: words.paragraphs), from: start)
     }
 
     /// Success when capture ends normally and a warning when it ends early; nothing on restore.

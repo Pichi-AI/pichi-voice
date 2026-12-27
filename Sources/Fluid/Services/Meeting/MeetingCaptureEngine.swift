@@ -41,6 +41,12 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         self.memoryConsumerFactory = memoryConsumerFactory
     }
 
+    private nonisolated let pauseGate = MeetingCapturePauseGate()
+
+    nonisolated func setPaused(_ paused: Bool) {
+        self.pauseGate.setPaused(paused)
+    }
+
     func preflightPermissions() async throws {
         try await Self.requestMicrophonePermissionIfNeeded()
     }
@@ -73,6 +79,8 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         // That refusal belongs to the start it interrupted, never to the next recording.
         self.terminating = false
         defer { self.startingSessionID = nil }
+        let pauseGate = self.pauseGate
+        pauseGate.reset()
         try Self.preflightStorage(
             at: sessionDirectory,
             trackCount: MeetingPCMStoragePolicy.trackCount(for: configuration.mode)
@@ -85,7 +93,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             let directory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("FluidVoice-AudioComparison", isDirectory: true)
                 .appendingPathComponent(session.id.uuidString, isDirectory: true)
-            comparisonProbe = try? MeetingAudioComparisonProbe(session: session, directory: directory, onUsefulComparison: {
+            comparisonProbe = try? MeetingAudioComparisonProbe(session: session, directory: directory, pauseGate: pauseGate, onUsefulComparison: {
                 MeetingAudioComparisonProbe.completeRequest(expiration: expiration)
             })
             DebugLogger.shared.info("Audio comparison probe \(comparisonProbe == nil ? "failed to start" : "armed") at \(directory.path)", source: "MeetingCaptureEngine")
@@ -165,6 +173,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         startingRuntime: inout (any MeetingCaptureRuntime)?,
         startingStreamingTee: inout MeetingMultiTrackCaptureTee?
     ) async throws -> MeetingCaptureStartResult {
+        let pauseGate = self.pauseGate
         try await muteMonitor?.start()
         for track in tracks {
             let writer = try MeetingAudioChunkWriter(
@@ -172,6 +181,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
                 sessionDirectory: sessionDirectory,
                 chunkDuration: configuration.chunkDuration,
                 eventHandler: eventHandler,
+                pauseGate: pauseGate,
                 diagnosticSampleObserver: comparisonProbe.map { probe in
                     let stage: MeetingAudioComparisonProbe.Stage = track.kind == .microphone ? .microphoneOutput : .browser
                     return { sample, epoch in probe.offer(sample, stage: stage, producerEpoch: epoch) }
@@ -198,6 +208,12 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
         let admittedLiveAudioHandler = captureAudioHandler.map { handler in
             { @Sendable (kind: MeetingAudioTrackKind, sample: CMSampleBuffer) in
                 guard kind != .microphone || privacyGate?.permitsReleasedSample(sample) != false else { return }
+                // Silence both local previews and the streaming consumer, after the call's own mute admission.
+                guard let sample = pauseGate.silencingPaused(sample) else {
+                    eventHandler(.interrupted(kind: .transcriptCoverageIncomplete, trackID: nil,
+                        detail: AppLocalization.text("Paused audio could not be silenced.")))
+                    return
+                }
                 handler(kind, sample)
             }
         }
@@ -367,7 +383,7 @@ actor MeetingCaptureEngine: MeetingCaptureControlling {
             activeCapture.microphoneControl?.beginFinishing()
             await activeCapture.muteMonitor?.stop()
             activeCapture.microphoneControl?.finish()
-            await activeCapture.privacyGate?.stop()
+            await activeCapture.privacyGate?.stop(drainingEcho: activeCapture.runtime.drainEchoCapture)
             #if DEBUG
             AudioTopologyDiagnostics.record(.phaseBegin, owner: .meetingCaptureEngine, queueRole: .actorControl, phase: .runtimeStop)
             #endif
@@ -605,6 +621,7 @@ nonisolated protocol MeetingCaptureRuntime: AnyObject, Sendable {
     /// The ScreenCaptureKit scope actually in effect. `nil` for runtimes with no SCK stream.
     var captureScope: MeetingCaptureScope? { get }
     func start() async throws
+    func drainEchoCapture()
     func stop() async throws
 }
 
@@ -1066,6 +1083,15 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
         }
     }
 
+    /// With no further speaker callbacks the joiner holds up to 100 ms. Send that tail through
+    /// the closed prefix as unfiltered audio, leaving the committer alive for queued deliveries.
+    func drainEchoCapture() {
+        self.performOnCallbackQueueSynchronously {
+            let pipeline = self.stateLock.withLock { self.aecPipeline }
+            pipeline?.retireForEchoChange(retainOnly: true)
+        }
+    }
+
     func stop() async throws {
         #if DEBUG
         AudioTopologyDiagnostics.record(.phaseBegin, owner: .screenCapture, queueRole: .actorControl, phase: .screenCaptureStop)
@@ -1226,7 +1252,12 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
             // Echo cancellation needs the microphone together with the speaker sound, so it runs before
             // the gate's delay. What it returns takes the gate through MeetingAECPrivacyAdmission.
             if case .active = aecState, let pipeline {
-                pipeline.consumeCapture(self.microphonePCMNormalizer.normalize(sampleBuffer), stream: streamToken)
+                guard let input = self.microphoneWriter.sampleForEchoCancellation(sampleBuffer) else {
+                    self.microphoneWriter.recordSkippedInput()
+                    self.reportCaptureClockFailure()
+                    return
+                }
+                pipeline.consumeCapture(self.microphonePCMNormalizer.normalize(input), stream: streamToken)
                 return
             }
             // A route change or a terminal failure turns the state raw before the canceller is detached.
@@ -1252,7 +1283,10 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
         case .audio:
             switch aecState {
             case .active:
-                pipeline?.consumeRender(sampleBuffer, stream: streamToken)
+                // Even the reference track must be silent before the filter sees it.
+                if let render = self.applicationWriter.sampleForEchoCancellation(sampleBuffer) {
+                    pipeline?.consumeRender(render, stream: streamToken)
+                }
             case .armed:
                 self.validateArmedCallback(
                     sampleBuffer,
@@ -1270,7 +1304,12 @@ private final nonisolated class ScreenCaptureMeetingRuntime: NSObject, MeetingCa
             self.comparisonProbe?.offer(sampleBuffer, stage: .microphoneInput, producerEpoch: streamToken.generation)
             switch privacyPassed ? .raw : aecState {
             case .active:
-                pipeline?.consumeCapture(sampleBuffer, stream: streamToken)
+                guard let input = self.microphoneWriter.sampleForEchoCancellation(sampleBuffer) else {
+                    self.microphoneWriter.recordSkippedInput()
+                    self.reportCaptureClockFailure()
+                    return
+                }
+                pipeline?.consumeCapture(input, stream: streamToken)
             case .armed:
                 // The format handshake is raw warm-up too. Persist its provenance before
                 // validation can activate or invalidate the pipeline; never drop the first PCM.
@@ -2505,6 +2544,8 @@ private final nonisolated class InRoomMicrophoneCaptureRuntime: NSObject, Meetin
         }
         guard started else { throw MeetingCaptureError.captureStartFailed("The microphone did not start.") }
     }
+
+    func drainEchoCapture() {} // No speaker stream in this mode.
 
     func stop() async throws {
         #if DEBUG
@@ -6900,6 +6941,11 @@ private final nonisolated class VoiceProcessingMeetingRuntime: MeetingCaptureRun
             return true
         }
         if shouldReplayRouteChange { self.handleRouteChange() }
+    }
+
+    func drainEchoCapture() {
+        let fallback = self.stateLock.withLock { self.fallbackRuntime }
+        fallback?.drainEchoCapture()
     }
 
     func stop() async throws {

@@ -4,7 +4,7 @@ import Foundation
 // Pichi's public-runtime summary path is independent of Fluid Intelligence.
 nonisolated struct PichiMeetingSummaryEvidence: Codable, Hashable, Sendable {
     let segmentID: UUID
-    let quote: String
+    @ReadableText var quote: String
 }
 
 /// A safe, machine-readable rejection reason. Never include private source text in
@@ -70,6 +70,12 @@ nonisolated struct PichiMeetingSummaryItem: Codable, Equatable, Sendable {
     var urgency: PichiMeetingSummaryActionUrgency? = nil
 
     var hasActionMetadata: Bool { self.title != nil || self.status != nil || self.urgency != nil }
+
+    var readable: Self {
+        Self(text: UnknownLetters.read(self.text), evidence: self.evidence, owner: self.owner.map { UnknownLetters.read($0) },
+             deadline: self.deadline.map { UnknownLetters.read($0) }, superseded: self.superseded, resolved: self.resolved,
+             title: self.title.map { UnknownLetters.read($0) }, status: self.status, urgency: self.urgency)
+    }
 }
 
 nonisolated struct PichiMeetingSummaryDocument: Codable, Equatable, Sendable {
@@ -105,9 +111,12 @@ nonisolated struct PichiMeetingSummaryDocument: Codable, Equatable, Sendable {
                 let quote = PichiMeetingSummaryInput.normalized(evidence.quote)
                 guard let candidates = sources[evidence.segmentID] else { throw PichiMeetingSummaryValidationIssue.unknownSource }
                 guard !quote.isEmpty, quote.count <= 500,
-                      let source = candidates.first(where: { PichiMeetingSummaryInput.normalized($0.text).contains(quote) })
+                      let source = candidates.first(where: {
+                          let speech = PichiMeetingSummaryInput.normalized($0.text)
+                          return speech.contains(quote) || speech.contains(PichiMeetingSummaryInput.normalized(evidence.$quote.saved))
+                      })
                 else { throw PichiMeetingSummaryValidationIssue.nonliteralQuote }
-                citedSpeech.append(evidence.quote)
+                citedSpeech += [evidence.quote, evidence.$quote.saved]
                 citedSpeakers.append(source.speaker)
             }
             // Keep owners and dates verbatim. Do not accept a model-invented attribution/date.
@@ -121,6 +130,31 @@ nonisolated struct PichiMeetingSummaryDocument: Codable, Equatable, Sendable {
             }
         }
         return self
+    }
+
+    func restoringLiteralQuotes(in sources: [PichiMeetingSummaryTurn]) -> Self {
+        guard self.allItems.contains(where: { $0.evidence.contains { $0.quote != $0.$quote.saved } }) else { return self }
+        let byID = Dictionary(grouping: sources, by: \.id)
+        func restore(_ items: [PichiMeetingSummaryItem]) -> [PichiMeetingSummaryItem] {
+            items.map { item in
+                var result = item
+                for (index, evidence) in item.evidence.enumerated() {
+                    let saved = evidence.$quote.saved
+                    guard evidence.quote != saved, byID[evidence.segmentID]?.contains(where: { $0.text.contains(saved) }) == true else { continue }
+                    result.evidence[index].$quote = ReadableText(wrappedValue: saved)
+                }
+                return result
+            }
+        }
+        return Self(summary: restore(self.summary), decisions: restore(self.decisions), actions: restore(self.actions),
+                    openQuestions: restore(self.openQuestions), changes: self.changes.map(restore), answers: self.answers.map(restore))
+    }
+
+    /// What the summary took from the transcript word for word can hold the same mark.
+    var readable: Self {
+        func read(_ items: [PichiMeetingSummaryItem]) -> [PichiMeetingSummaryItem] { items.map(\.readable) }
+        return Self(summary: read(self.summary), decisions: read(self.decisions), actions: read(self.actions),
+                    openQuestions: read(self.openQuestions), changes: self.changes.map(read), answers: self.answers.map(read))
     }
 
     private static func isStated(_ value: String?, in choices: [String]) -> Bool {
@@ -217,6 +251,15 @@ nonisolated enum PichiMeetingSummaryInput {
             }
     }
 
+    /// An older passage may begin on a marker that now reads as an empty word. Keep the
+    /// original source identity, speaker and time without inserting it into new summaries.
+    static func citationSources(for session: MeetingSession) -> [PichiMeetingSummaryTurn] {
+        let current = self.turns(for: session)
+        guard session.transcriptSegments.contains(where: { $0.text.allSatisfy(\.isWhitespace) && $0.text != $0.$text.saved }) else { return current }
+        let present = Set(current.map(\.id))
+        return current + self.turns(for: session.asSaved).filter { !present.contains($0.id) }
+    }
+
     /// What the model reads and cites. The recognizer saves one word per segment, and every source costs the
     /// request its number, time and speaker, so neighbouring words of one speaker travel as one excerpt.
     /// An excerpt has the identity and time of its first segment, and no source grows past one citation. A pause
@@ -253,6 +296,7 @@ nonisolated enum PichiMeetingSummaryInput {
     }
 
     private static func digest(_ session: MeetingSession, title: String?) -> String {
+        let session = session.asSaved
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         struct Snapshot: Encodable {
@@ -418,11 +462,16 @@ nonisolated struct PichiMeetingSummaryArtifact: Codable, Sendable {
         else {
             throw PichiMeetingSummaryError.invalidOutput
         }
-        let turns = PichiMeetingSummaryInput.turns(for: session)
+        // A quotation can be older than the reading of a sign the model could not write.
+        let turns = PichiMeetingSummaryInput.turns(for: session), saved = PichiMeetingSummaryInput.turns(for: session.asSaved)
+        let sources = turns + PichiMeetingSummaryInput.passages(turns)
+        // The decoded quote alone cannot tell an old recognizer marker from a literal typed by a person.
+        // Only restore a literal that actually occurs in the readable source with that identity.
+        let document = self.document.restoringLiteralQuotes(in: sources)
         return Self(version: self.version, transcriptHash: self.transcriptHash,
                     configurationIdentity: self.configurationIdentity, generatedAt: self.generatedAt,
                     // Older files cite single segments, newer ones cite the excerpts joined from them.
-                    document: try self.document.validated(against: turns + PichiMeetingSummaryInput.passages(turns)),
+                    document: try document.validated(against: saved == turns ? sources : sources + saved + PichiMeetingSummaryInput.passages(saved)).readable,
                     baseConfigurationIdentity: self.baseConfigurationIdentity, modelArtifactID: self.modelArtifactID)
     }
 

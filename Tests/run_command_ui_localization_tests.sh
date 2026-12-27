@@ -103,7 +103,7 @@ xcrun swiftc -default-isolation MainActor -parse-as-library -module-cache-path "
     Sources/Fluid/Theme/Components/FluidGlassControls.swift Sources/Fluid/Theme/Components/FluidPageLayout.swift \
     Sources/Fluid/Theme/Components/FluidLookControls.swift Sources/Fluid/Theme/Components/FluidListControls.swift \
     Sources/Fluid/Theme/Components/FluidSettingsControls.swift \
-    Sources/Fluid/UI/AppNavigationState.swift \
+    Sources/Fluid/UI/AppNavigationState.swift Tests/Support/StandaloneCanvasFixtures.swift \
     Sources/Fluid/Theme/Components/FluidDropdown.swift Sources/Fluid/Theme/Components/FluidEditControls.swift \
     Sources/Fluid/Theme/Components/EditableTitle.swift Sources/Fluid/Theme/Components/EditableTitle+Pichi.swift \
     Sources/Fluid/Theme/Components/FluidScrollView.swift \

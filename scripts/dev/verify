@@ -80,6 +80,7 @@ NO_MODELS = {"REGISTRY_URL": "https://127.0.0.1:9", "PICHI_REGRESSION_HOME_SEED"
 # and every test that starts a recording would load the model.
 REAL_MODEL_TESTS = (
     "FluidDictationIntegrationTests/CustomDictionaryManualEntryTests/testProfileFreeLongDictationPreservesTextAndWordTimings",
+    "FluidDictationIntegrationTests/CustomDictionaryManualEntryTests/testSavedPronunciationIsPreparedBeforeFirstDictationWithoutPreview",
     "FluidDictationIntegrationTests/CustomDictionaryManualEntryTests/testTrainingTranscribesSpellingsAcrossPronunciationToggle",
     "FluidDictationIntegrationTests/CustomDictionaryManualEntryTests/testAutomaticSpeechEndWorksWithPronunciationOffAndAcrossToggles",
     "FluidDictationIntegrationTests/CustomDictionaryManualEntryTests/testCancelledSpeechMonitorCannotStopReplacementCapture",
@@ -714,14 +715,14 @@ def waited_for_lock(row):
         return False
 
 
-def disposable_simulator(name):
+def disposable_simulator(name, family="iPhone"):
     """Create a simulator nobody else uses, on the newest iOS runtime."""
     listing = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "-j", "runtimes"]))
     runtimes = [item for item in listing["runtimes"] if item.get("isAvailable") and item.get("platform") == "iOS"]
     if not runtimes:
         raise Unavailable("no iOS simulator runtime is installed here")
     runtime = max(runtimes, key=lambda item: [int(part) for part in item["version"].split(".")])
-    device = next(item for item in runtime["supportedDeviceTypes"] if item["productFamily"] == "iPhone")
+    device = next(item for item in runtime["supportedDeviceTypes"] if item["productFamily"] == family)
     return subprocess.check_output(["xcrun", "simctl", "create", name, device["identifier"], runtime["identifier"]], text=True).strip()
 
 

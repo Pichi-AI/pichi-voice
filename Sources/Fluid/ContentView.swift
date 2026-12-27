@@ -302,6 +302,7 @@ struct ContentView: View {
     /// search match until the user searches or leaves settings.
     @State private var settingsRevealTarget: SettingsSearchTarget?
     @ObservedObject private var appSearch = AppSearchService.shared
+    @ObservedObject private var seasonalTheme = SeasonalTheme.shared
     @State private var appSearchCursor: AppSearchHit.Target?
     /// A dictionary, vocabulary, or punctuation row chosen from the sidebar
     /// search. The screen it belongs to opens that row and clears this.
@@ -622,7 +623,6 @@ struct ContentView: View {
                 self.reloadSettingsStateAfterBackupRestore()
             }
             .onReceive(self.asr.$partialTranscription) { text in
-                self.handleSpokenSendPartialTranscription(text)
                 self.handleLivePartialAIPrefill(text)
             }
             .overlay(alignment: .center) {}
@@ -1363,6 +1363,8 @@ struct ContentView: View {
         switch destination {
         case .speechModel:
             self.navigateToApp(.models, modelsSection: .speechPicker)
+        case let .previewSpeechModel(model):
+            self.navigateToApp(.models, modelsSection: .speechPreview(model))
         case .cleanupModel:
             self.navigateToApp(.models, modelsSection: .cleanupPicker)
         case let .previewCleanupModel(id):
@@ -1897,7 +1899,8 @@ struct ContentView: View {
                 savesTranscriptionHistory: SettingsStore.shared.saveTranscriptionHistory,
                 savesAudioWithTranscriptionHistory: SettingsStore.shared.saveAudioWithTranscriptionHistory,
                 overlayAtBottom: self.settings.overlayPosition == .bottom,
-                dictationScreenContextAvailable: !PrivateAIIntegrationService.dictationContextModelIDs.isEmpty
+                dictationScreenContextAvailable: !PrivateAIIntegrationService.dictationContextModelIDs.isEmpty,
+                seasonalTheme: self.seasonalTheme.current
             )
         )
     }
@@ -5817,6 +5820,10 @@ struct ContentView: View {
             DictationAppSession.shared.select(selection, slot: slot, appID: DictationAppSession.shared.appID)
             self.applyDictationShortcutSelectionContext(for: slot)
             self.prewarmAIDictationIfNeeded(for: slot)
+        }
+
+        manager.bindSpokenSendPartials { text in
+            self.handleSpokenSendPartialTranscription(text)
         }
 
         manager.bindWindowActions(

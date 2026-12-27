@@ -8,36 +8,50 @@ import XCTest
 final class MobileTranscriptListeningTests: XCTestCase {
     private typealias Paragraph = MeetingTranscriptExporter.DisplayParagraph
 
-    // MARK: - Phrases
+    // MARK: - Words
 
-    func testAPhraseEndsWithItsSentenceOrAPause() {
+    func testEachWordIsMarkedWhileItIsSaidAndThroughThePauseAfterIt() {
         let paragraph = self.paragraph([
-            ("Добрый", 0, 0.4), ("день.", 0.5, 0.9), ("»", 0.9, 0.9), ("Начнём", 1.2, 1.5), ("с", 1.6, 1.7), ("планов", 3.0, 3.4), ("на", 3.5, 3.6),
+            ("Добрый", 0, 0.4), ("«день».", 0.5, 0.9), ("—", 0.9, 0.9), ("Начнём", 1.2, 1.5), ("с", 1.6, 1.7), ("5%", 3.0, 3.4),
         ])
-        let phrases = MobileTranscriptPhrases(paragraph)
-        XCTAssertEqual(phrases.phrases.map { self.text($0.place, in: paragraph) }, ["Добрый день.»", "Начнём с", "планов на"])
-        XCTAssertEqual(phrases.phrases.map(\.start), [0, 1.2, 3.0])
-        for (time, phrase) in [(-1, 0), (0, 0), (1.0, 0), (1.2, 1), (2.8, 1), (3.0, 2), (60, 2)] as [(Double, Int)] {
-            XCTAssertEqual(phrases.place(at: time), phrases.phrases[phrase].place, "\(time)")
+        let words = MeetingSpokenWords(paragraph)
+        XCTAssertEqual(words.words.map { self.text($0.place, in: paragraph) }, ["Добрый", "день", "Начнём", "с", "5%"])
+        for (time, word) in [(-1, "Добрый"), (0.38, "Добрый"), (0.4, "день"), (1.0, "день"), (1.1, "Начнём"), (1.5, "с"), (2.8, "с"), (60, "5%")]
+            as [(Double, String)] {
+            XCTAssertEqual(words.place(at: time).map { self.text($0, in: paragraph) }, word, "\(time)")
         }
-        // Whichever word is asked for, its own phrase shows.
-        for (word, start) in [("Добрый", 0), ("Начнём", 1.2), ("планов", 3.0)] as [(String, Double)] {
-            let place = (paragraph.text as NSString).range(of: word), time = phrases.time(of: place)
-            XCTAssertEqual(time ?? -9, start - MobileTranscriptPhrases.lead, accuracy: 0.001)
-            XCTAssertEqual(time.flatMap(phrases.place).map { NSIntersectionRange($0, place) }, place)
+        // Whichever word is asked for, it is the one that shows.
+        for word in ["Добрый", "день", "Начнём", "5%"] {
+            let place = (paragraph.text as NSString).range(of: word)
+            XCTAssertEqual(words.start(of: place).flatMap { words.place(at: $0.position) }, place, word)
         }
+        XCTAssertEqual(MeetingSpokenWords.places(of: [paragraph]).map(\.start), [-0.11])
+        XCTAssertEqual(MeetingSpokenWords.start(of: paragraph), words.start(of: NSRange()))
+    }
+
+    /// The model puts a word anywhere in the pause before it. Nobody waits for it there, and it is not marked there either.
+    func testAWordAfterAPauseBeginsWhereItsLettersFit() throws {
+        let paragraph = self.paragraph([("Вот", 9.8, 10.0), ("Отлично.", 10.8, 14.16), ("Дальше", 14.3, 14.7)]), words = MeetingSpokenWords(paragraph)
+        let start = try XCTUnwrap(words.start(of: (paragraph.text as NSString).range(of: "Отлично")))
+        XCTAssertEqual(start.position, 14.16 - 7 * 0.08 - 0.25, accuracy: 0.001)
+        XCTAssertEqual(start.soundLimit, 14.16)
+        XCTAssertEqual(words.place(at: 12).map { self.text($0, in: paragraph) }, "Вот")
+        XCTAssertEqual(words.place(at: 13.4).map { self.text($0, in: paragraph) }, "Отлично")
     }
 
     func testAWordOfALongRowIsGuessedAndACorrectedOneKeepsItsTime() {
-        let long = self.paragraph([("Один два три четыре", 10, 20)]), phrases = MobileTranscriptPhrases(long)
-        XCTAssertEqual(phrases.time(of: (long.text as NSString).range(of: "Один")) ?? 0, 9.9, accuracy: 0.001)
-        XCTAssertEqual(phrases.time(of: (long.text as NSString).range(of: "три")) ?? 0, 10 + 10 * 9.0 / 19 - 0.1, accuracy: 0.001)
+        let long = self.paragraph([("Один два три четыре", 10, 20)]), words = MeetingSpokenWords(long)
+        XCTAssertEqual(words.start(of: (long.text as NSString).range(of: "Один"))?.position ?? 0, 9.9, accuracy: 0.001)
+        XCTAssertEqual(words.start(of: (long.text as NSString).range(of: "три"))?.position ?? 0, 10 + 10 * 9.0 / 19 - 0.1, accuracy: 0.001)
+        XCTAssertEqual(words.words.map { self.text($0.place, in: long) }, [long.text], "A guess over ten seconds marks no single word")
+        let short = self.paragraph([("Один два, три", 10, 10.9)])
+        XCTAssertEqual(MeetingSpokenWords(short).words.map { self.text($0.place, in: short) }, ["Один", "два", "три"])
 
         // "при габалин" became one word, so its second row is empty.
         let corrected = self.paragraph([("Прегабалин", 0, 0.4), ("", 0.4, 0.8), ("утром.", 1, 1.4)])
-        XCTAssertEqual(MobileTranscriptPhrases(corrected).phrases.map { self.text($0.place, in: corrected) }, [corrected.text])
-        XCTAssertEqual(MobileTranscriptPhrases(corrected).time(of: (corrected.text as NSString).range(of: "утром")) ?? 0, 0.9, accuracy: 0.001)
-        XCTAssertNil(MobileTranscriptPhrases(self.paragraph([("", 0, 1)])).place(at: 0))
+        XCTAssertEqual(MeetingSpokenWords(corrected).words.map { self.text($0.place, in: corrected) }, ["Прегабалин", "утром"])
+        XCTAssertEqual(MeetingSpokenWords(corrected).start(of: (corrected.text as NSString).range(of: "утром"))?.position ?? 0, 0.9, accuracy: 0.001)
+        XCTAssertNil(MeetingSpokenWords(self.paragraph([("", 0, 1)])).place(at: 0))
     }
 
     func testTimeWithoutSoundIsLeftOut() {
@@ -74,26 +88,26 @@ final class MobileTranscriptListeningTests: XCTestCase {
         first.touch(plans)
         XCTAssertNil(first.marked, "Even a player that still loads makes a touch a move")
         try await page.wait("the sound") { page.playback.progress.isPlaying }
-        try await page.wait("the phrase of the word") { page.spoken(0) == "Начнём с планов." }
+        try await page.wait("the word") { page.spoken(0) == "планов" }
         let position = try XCTUnwrap(page.playback.position)
         XCTAssertEqual(position, 3.0, accuracy: 0.8)
         XCTAssertNil(second.spoken)
 
         first.touch(day)
-        try await page.wait("the phrase before") { page.spoken(0) == "Добрый день." }
+        try await page.wait("the word before") { page.spoken(0) == "день" }
         XCTAssertTrue(page.playback.progress.isPlaying)
         XCTAssertLessThan(page.playback.position ?? 9, 1.5)
         XCTAssertNil(first.menu)
         XCTAssertNil(first.textView(first.textView, editMenuForTextIn: day, suggestedActions: []), "Selected words are not corrected either")
-        try await page.wait("the text to follow the sound") { page.spoken(0) == "Начнём с планов." }
+        try await page.wait("the text to follow the sound") { page.spoken(0) == "Начнём" }
 
         second.touch(later)
-        try await page.wait("the other paragraph") { page.spoken(1) == "Остальное завтра." && first.spoken == nil }
+        try await page.wait("the other paragraph") { page.spoken(1) == "завтра" && first.spoken == nil }
         XCTAssertEqual(page.playback.activeSegmentID, page.paragraphs[1].id)
         try await page.wait("its sound") { page.playback.progress.isPlaying }
 
         page.playback.togglePause()
-        XCTAssertEqual(page.spoken(1), "Остальное завтра.", "A pause keeps the place")
+        XCTAssertEqual(page.spoken(1), "завтра", "A pause keeps the place")
         second.touch(later)
         XCTAssertEqual(second.marked, later)
         XCTAssertFalse(page.playback.progress.isPlaying)
@@ -106,6 +120,75 @@ final class MobileTranscriptListeningTests: XCTestCase {
         XCTAssertNil(page.playback.position)
     }
 
+    /// Keep the old AVPlayer alive so hiding its controls alone cannot make this pass.
+    func testStoppingBetweenRecordingsReleasesSoundAndClearsTheSpokenWord() async throws {
+        let page = try await Page(self)
+        defer { page.close() }
+        let playback = page.playback, other = try await page.anotherRecording()
+        let paragraphs = try await MeetingTranscriptExporter.readingParagraphs(for: other)
+        let first = try XCTUnwrap(paragraphs.first)
+        page.play(0)
+        try await page.wait("a playing word on the first page") {
+            playback.player?.timeControlStatus == .playing && playback.progress.elapsed > 0.1 && page.views[0].spokenMark.place != nil
+        }
+        let previous = try XCTUnwrap(playback.player)
+        XCTAssertTrue(page.audio.isActive)
+        playback.stop()
+        XCTAssertEqual(previous.rate, 0)
+        XCTAssertNil(previous.currentItem)
+        XCTAssertFalse(page.audio.isActive)
+        XCTAssertFalse(playback.progress.isPlaying)
+        XCTAssertNil(playback.activeSessionID)
+        XCTAssertNil(playback.activeSegmentID)
+        XCTAssertNil(playback.progress.wave)
+        XCTAssertNil(playback.position)
+        try await page.wait("the old paragraph to lose its mark") {
+            page.views.allSatisfy { $0.spoken == nil && $0.spokenMark.place == nil }
+        }
+
+        playback.play(
+            session: other,
+            trackID: first.firstSegment.sourceTrackID,
+            places: MeetingSpokenWords.places(of: paragraphs),
+            from: MeetingSpokenWords.start(of: first)
+        )
+        try await page.wait("the next recording to advance") {
+            playback.player?.timeControlStatus == .playing && playback.progress.elapsed > 0.2
+        }
+        XCTAssertTrue(page.audio.isActive)
+        XCTAssertEqual(playback.activeSessionID, other.id)
+        XCTAssertEqual(playback.activeSegmentID, first.id)
+        XCTAssertEqual(previous.rate, 0)
+        XCTAssertTrue(page.views.allSatisfy { $0.spoken == nil && $0.spokenMark.place == nil })
+
+        playback.stop()
+        page.play(1)
+        try await page.wait("the first page to follow its own sound again") {
+            playback.player?.timeControlStatus == .playing && page.views[1].spokenMark.place != nil
+        }
+        XCTAssertEqual(playback.activeSessionID, page.session.id)
+        XCTAssertEqual(playback.activeSegmentID, page.paragraphs[1].id)
+        XCTAssertNil(page.views[0].spoken)
+    }
+
+    /// The clock on the page counts in steps, and the words between two steps are not lost by a pause.
+    func testAPauseKeepsTheWordThatIsMarked() async throws {
+        let page = try await Page(self)
+        defer { page.close() }
+        let playback = page.playback
+        page.play(0)
+        try await page.wait("the sound") { playback.progress.elapsed > 0.1 }
+        for _ in 0..<5 {
+            let elapsed = playback.progress.elapsed
+            try await page.wait("the sound to be ahead of the clock") { playback.progress.elapsed >= elapsed && (playback.position ?? 0) > playback.progress.elapsed + 0.05 }
+            let position = try XCTUnwrap(playback.position)
+            playback.togglePause()
+            XCTAssertGreaterThanOrEqual(playback.progress.elapsed, position)
+            XCTAssertEqual(playback.position, playback.progress.elapsed)
+            playback.togglePause()
+        }
+    }
+
     func testTheMarkLeavesWhenTheSoundEndsAndAPersonWithoutSightStartsAParagraph() async throws {
         let page = try await Page(self)
         defer { page.close() }
@@ -116,9 +199,10 @@ final class MobileTranscriptListeningTests: XCTestCase {
         XCTAssertTrue(page.views[1].accessibilityActivate())
         XCTAssertEqual(opened, 0)
         XCTAssertEqual(page.playback.activeSegmentID, page.paragraphs[1].id)
-        try await page.wait("the first phrase") { page.spoken(1) == "Хорошо." }
+        try await page.wait("the first word") { page.spoken(1) == "Хорошо" }
         try page.views[1].touch(page.place(of: "завтра", in: 1))
         try await page.wait("the end") { page.playback.progress.elapsed > 0 && !page.playback.progress.isPlaying && !page.playback.isLoading }
+        try await page.wait("a page where nothing plays") { page.playback.hasEnded }
         try await page.wait("the mark to go") { page.views[1].spoken == nil }
         XCTAssertTrue(page.views[1].accessibilityActivate())
         XCTAssertEqual(opened, 1)
@@ -147,24 +231,30 @@ final class MobileTranscriptListeningTests: XCTestCase {
         XCTAssertTrue(playback.isWholeRecording)
         try await page.wait("the sound") { playback.progress.elapsed > 0.1 }
         XCTAssertEqual(playback.progress.duration, 8, accuracy: 0.05)
+        try await page.wait("the picture of the sound") { playback.progress.wave?.powers.allSatisfy { $0 != nil } ?? false }
+        XCTAssertEqual(playback.progress.wave?.duration, playback.progress.duration)
 
         playback.seek(to: 4.4)
         XCTAssertEqual(playback.activeSegmentID, first)
-        try await page.wait("the next paragraph") { page.spoken(1) == "Хорошо." && page.spoken(0) == nil }
+        try await page.wait("the next paragraph") { page.spoken(1) == "Хорошо" && page.spoken(0) == nil }
         XCTAssertTrue(playback.progress.isPlaying, "The end of a paragraph is not the end of the recording")
         XCTAssertEqual(playback.activeSegmentID, second)
 
         playback.togglePause()
         playback.seek(to: 2.3)
-        try await page.wait("the phrase under the slider") { page.spoken(0) == "Начнём с планов." && page.spoken(1) == nil }
+        try await page.wait("the word under the slider") { page.spoken(0) == "Начнём" && page.spoken(1) == nil }
         XCTAssertEqual(playback.activeSegmentID, first)
         XCTAssertFalse(playback.progress.isPlaying, "A paused recording stays paused")
         playback.skip(by: 5)
         XCTAssertEqual(playback.progress.elapsed, 7.3, accuracy: 0.001)
         XCTAssertEqual(playback.activeSegmentID, second)
+        XCTAssertFalse(playback.hasEnded)
         playback.skip(by: 5)
         XCTAssertEqual(playback.progress.elapsed, playback.progress.duration)
+        try await page.wait("the end") { playback.hasEnded }
+        XCTAssertNotNil(playback.activeSegmentID, "The player stays for whoever wants to hear a part again")
         playback.togglePause()
+        XCTAssertFalse(playback.hasEnded)
         try await page.wait("the beginning again") { playback.progress.elapsed > 0.1 && playback.progress.elapsed < 4 }
         XCTAssertEqual(playback.activeSegmentID, first)
         XCTAssertTrue(playback.progress.isPlaying)
@@ -172,7 +262,7 @@ final class MobileTranscriptListeningTests: XCTestCase {
         XCTAssertFalse(playback.isWholeRecording)
     }
 
-    func testThePageKeepsThePhraseInSightUntilItIsMovedAway() async throws {
+    func testThePageKeepsTheWordInSightUntilItIsMovedAway() async throws {
         let page = try await Page(self)
         defer { page.close() }
         func isInSight(_ paragraph: Int) -> Bool { page.scroll.bounds.contains(page.views[paragraph].frame) }
@@ -195,7 +285,7 @@ final class MobileTranscriptListeningTests: XCTestCase {
         try await page.wait("a chosen moment to bring the page back") { isInSight(1) && page.following.isFollowing }
     }
 
-    /// Back again while the page has only begun to leave: the phrase is still in sight then, and has to stay there.
+    /// Back again while the page has only begun to leave: the word is still in sight then, and has to stay there.
     func testThePageDoesNotLeaveForAPlaceThatIsNoLongerChosen() async throws {
         let page = try await Page(self)
         defer { page.close() }
@@ -203,10 +293,10 @@ final class MobileTranscriptListeningTests: XCTestCase {
         page.play(0)
         try await page.wait("the sound") { page.playback.progress.elapsed > 0.1 }
         page.playback.togglePause()
-        page.scroll.whenSetOff = { page.playback.seek(to: 3.6) }
+        page.scroll.whenSetOff = { page.playback.seek(to: 4.6) }
         page.playback.seek(to: 6)
         try await page.wait("the page to set off") { page.scroll.whenSetOff == nil }
-        try await page.wait("the phrase before") { page.spoken(0) == "Начнём с планов." }
+        try await page.wait("the word before") { page.spoken(0) == "планов" }
         try await Task.sleep(for: .milliseconds(700))
         XCTAssertTrue(page.scroll.bounds.contains(page.views[0].frame), "The page is at \(page.scroll.contentOffset.y)")
     }
@@ -219,7 +309,7 @@ final class MobileTranscriptListeningTests: XCTestCase {
         try await page.wait("the sound") { page.playback.progress.elapsed > 0.1 }
         page.playback.togglePause()
         page.playback.seek(to: 4.4)
-        try await page.wait("the moment") { page.spoken(0) == "Начнём с планов." }
+        try await page.wait("the moment") { page.spoken(0) == "планов" }
         page.drag(to: 1500)
         XCTAssertFalse(page.following.isFollowing)
         page.scroll.isHeld = false
@@ -257,6 +347,63 @@ final class MobileTranscriptListeningTests: XCTestCase {
         XCTAssertEqual(playback.progress.elapsed, 3, accuracy: 0.001)
     }
 
+    /// The light rests on a word, darts to the next one, and does not fly over the text between two lines.
+    func testTheLightGoesFromWordToWord() async throws {
+        let page = try await Page(self)
+        defer { page.close() }
+        let view = page.views[0], mark = view.spokenMark
+        page.play(0)
+        try await page.wait("the sound") { page.playback.progress.elapsed > 0.1 }
+        page.playback.togglePause()
+        page.playback.seek(to: 0.2)
+        try await page.wait("the first word") { page.spoken(0) == "Добрый" }
+        let first = try XCTUnwrap(mark.place)
+        XCTAssertLessThan(first.width, 100, "One word and not its phrase")
+        page.playback.seek(to: 0.7)
+        try await page.wait("the next word") { page.spoken(0) == "день" }
+        let next = try XCTUnwrap(mark.place)
+        XCTAssertEqual(next.minY, first.minY, accuracy: 1)
+        XCTAssertGreaterThan(next.minX, first.maxX - 8)
+        try await page.wait("the light and its shadows to rest there") {
+            mark.subviews.count == 3 && mark.subviews.allSatisfy { ($0.layer.presentation()?.frame ?? .zero).insetBy(dx: -1, dy: -1).contains(next) && $0.alpha > 0 }
+        }
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        XCTAssertEqual(mark.place, next, "A new layout keeps the light where it is")
+
+        mark.move(to: next.offsetBy(dx: -next.minX, dy: next.height + 4))
+        XCTAssertEqual(mark.subviews.count, 4, "It leaves one line while it comes into the other")
+        try await page.wait("the old one to go") { mark.subviews.count == 3 }
+        mark.move(to: nil)
+        XCTAssertNil(mark.place)
+        XCTAssertTrue(mark.subviews.allSatisfy { $0.alpha == 0 })
+    }
+
+    /// The silence before a word is passed over, and pausing meanwhile keeps the player quiet.
+    func testATouchedWordAfterASilenceIsHeardAtOnce() async throws {
+        let page = try await Page(self, silence: 5.5..<6.9)
+        defer { page.close() }
+        page.play(0)
+        try await page.wait("the sound") { page.playback.progress.isPlaying }
+        page.playback.togglePause()
+        let track = try XCTUnwrap(page.session.audioTracks.first?.id), places = MeetingSpokenWords.places(of: page.paragraphs)
+        var shown: [Double] = []
+        let changes = page.playback.progress.$elapsed.dropFirst().sink { shown.append($0) }
+        defer { changes.cancel() }
+        page.playback.play(session: page.session, trackID: track, places: places, from: .init(position: 6, soundLimit: 7.9))
+        try await page.wait("the sound of the word") { (page.playback.position ?? 0) > 6.5 }
+        XCTAssertEqual(shown.first ?? 0, 6, accuracy: 0.001, "The word shows before its sound is found")
+        XCTAssertEqual(shown.first { $0 > 6 } ?? 0, 6.85, accuracy: 0.06)
+
+        page.playback.play(session: page.session, trackID: track, places: places, from: .init(position: 6, soundLimit: 7.9))
+        page.playback.togglePause()
+        try await page.wait("the place of the word") { page.playback.progress.elapsed > 6.5 }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(page.playback.progress.isPlaying)
+        XCTAssertEqual(page.playback.player?.rate, 0)
+        XCTAssertEqual(page.playback.position ?? 0, 6.85, accuracy: 0.06)
+    }
+
     /// A long page holds only the paragraphs near the screen.
     func testAParagraphThatIsNotOnThePageYetIsBrought() async throws {
         let page = try await Page(self)
@@ -274,8 +421,8 @@ final class MobileTranscriptListeningTests: XCTestCase {
         page.scroll.addSubview(page.views[1])
         page.views[1].follows(page.playback, on: page.following) { _ in }
         page.views[1].setNeedsLayout()
-        try await page.wait("the phrase in sight") { page.scroll.bounds.contains(page.views[1].frame) }
-        XCTAssertEqual(page.spoken(1), "Остальное завтра.")
+        try await page.wait("the word in sight") { page.scroll.bounds.contains(page.views[1].frame) }
+        XCTAssertEqual(page.spoken(1), "завтра")
         XCTAssertEqual(brought.count, 1)
     }
 
@@ -302,6 +449,7 @@ final class MobileTranscriptListeningTests: XCTestCase {
 private final class Page {
     let session: MeetingSession
     let playback: MeetingSegmentPlayback
+    let audio = SilentAudioOwner()
     let words: MobileTranscriptWords
     let views: [MobileTranscriptTextView]
     let following = MobileTranscriptFollowing()
@@ -312,19 +460,19 @@ private final class Page {
 
     var paragraphs: [MeetingTranscriptExporter.DisplayParagraph] { self.words.paragraphs }
 
-    init(_ test: XCTestCase) async throws {
+    init(_ test: XCTestCase, silence: Range<Double> = 0..<0) async throws {
         let name = "MobileTranscriptListening.\(UUID().uuidString)", root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         test.addTeardownBlock { defaults.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: root) }
         let settings = SettingsStore(defaults: defaults), store = MeetingSessionStore(rootDirectory: root.appendingPathComponent("Meetings"))
         let dictionary = MobileWordDictionary(folder: root.appendingPathComponent("Dictionaries"), settings: settings)
         self.services = AppServices(store: store, settings: settings, wordDictionary: { dictionary })
-        self.session = try await Self.recording(in: store)
+        self.session = try await Self.recording(in: store, silence: silence)
         self.words = try await MobileTranscriptWords(
             MeetingTranscriptExporter.readingParagraphs(for: self.session), of: self.session,
             coordinator: self.services.meetingSessionCoordinator, dictionary: dictionary
         ) { _ in }
-        let playback = MeetingSegmentPlayback(store: store, audioSession: SilentAudioOwner()), session = self.session, words = self.words
+        let playback = MeetingSegmentPlayback(store: store, audioSession: self.audio), session = self.session, words = self.words
         self.playback = playback
         let following = self.following
         following.follow(playback)
@@ -333,7 +481,7 @@ private final class Page {
             let view = MobileTranscriptTextView(paragraph, words: words)
             view.follows(playback, on: following) {
                 playback.play(session: session, trackID: paragraph.firstSegment.sourceTrackID,
-                              places: MobileTranscriptPhrases.places(of: words.paragraphs), from: $0)
+                              places: MeetingSpokenWords.places(of: words.paragraphs), from: $0)
             }
             view.show(paragraph, in: .init(font: .systemFont(ofSize: 17), spacing: 4, radius: 6, text: .black, accent: .purple))
             view.frame = CGRect(x: 20, y: 160 + CGFloat(index) * 200, width: 300, height: view.height(for: 300))
@@ -385,8 +533,12 @@ private final class Page {
         XCTAssertTrue(isDone(), "Waited for \(what)")
     }
 
+    func anotherRecording() async throws -> MeetingSession {
+        try await Self.recording(in: self.services.meetingStore, silence: 0..<0)
+    }
+
     /// Eight seconds of a tone nobody hears.
-    private static func recording(in store: MeetingSessionStore) async throws -> MeetingSession {
+    private static func recording(in store: any MeetingSessionStoring, silence: Range<Double>) async throws -> MeetingSession {
         let timebase = MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil)
         var session = MeetingSession(configuration: .init(
             mode: .inRoom, title: "Synthetic listening", languageCode: "ru",
@@ -405,7 +557,9 @@ private final class Page {
             let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000))
             pcm.frameLength = 16_000
             let channel = try XCTUnwrap(pcm.floatChannelData?[0])
-            for frame in 0..<16_000 { channel[frame] = 0.001 * sin(Float(frame) * 0.1) }
+            for frame in 0..<16_000 {
+                channel[frame] = silence.contains(Double(second) + Double(frame) / 16_000) ? 0 : 0.001 * sin(Float(frame) * 0.1)
+            }
             XCTAssertTrue(writer.enqueue(try MeetingCapturePCMConverter.sampleBuffer(
                 buffer: pcm, presentationTime: CMTime(value: Int64(second) * 16_000, timescale: 16_000)
             )))
@@ -422,7 +576,7 @@ private final class Page {
         }
         let speakers = session.speakers.map(\.id)
         session.transcriptSegments = [
-            ("Добрый", 0.0, 0.5, 0), ("день.", 0.6, 1.0, 0), ("Начнём", 2.0, 2.4, 0), ("с", 2.5, 2.6, 0), ("планов.", 3.0, 5.0, 0),
+            ("Добрый", 0.0, 0.5, 0), ("день.", 0.6, 1.0, 0), ("Начнём", 2.0, 2.4, 0), ("с", 2.5, 2.6, 0), ("планов.", 3.0, 3.6, 0),
             ("Хорошо.", 5.2, 5.8, 1), ("Остальное", 6.4, 6.9, 1), ("завтра.", 7.0, 7.9, 1),
         ].map { MobileTranscriptListeningTests.row($0.0, $0.1, $0.2, track: track.id, speaker: speakers[$0.3]) }
         session.state = .completed
@@ -451,6 +605,7 @@ private final class MovedPage: UIScrollView {
 
 @MainActor
 private final class SilentAudioOwner: MeetingPlaybackAudioSessionControlling {
-    func activate() throws {}
-    func deactivate() {}
+    private(set) var isActive = false
+    func activate() throws { self.isActive = true }
+    func deactivate() { self.isActive = false }
 }

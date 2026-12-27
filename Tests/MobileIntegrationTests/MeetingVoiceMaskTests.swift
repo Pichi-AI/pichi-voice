@@ -3,6 +3,34 @@ import Foundation
 import XCTest
 
 final class MeetingVoiceMaskTests: XCTestCase {
+    func testScalarBitsAtCarrierWrapsAndAfterReset() {
+        // Float32 outputs from the original 22-band scalar mask (f453493da), at both
+        // period extremes and opposite warps. A regrouped sum changes the low bits.
+        let profiles: [(seed: UInt32, period: Int, bits: [UInt32])] = [
+            (0, 96, [0x3a18fb70, 0x3bbe0c0d, 0x3c5635e1, 0x3e6ce4d2, 0x3e20f2cb,
+                     0xbd7d17f1, 0x3e2c3b0c, 0x3e06a349, 0x3dd38589]),
+            (0xffff, 159, [0x3945784f, 0x3bd0011a, 0xbc2b1b2b, 0x3dd7a945, 0x3ec4d1b6,
+                           0xbd8dd324, 0x3ddf8a62, 0x3df14e31, 0xbe0a7763])
+        ]
+        let pattern: [Float] = [1, -0.0, .nan, .infinity, -.infinity, -0.25, 0.5, -2, 1.5, .leastNonzeroMagnitude]
+        for (seed, period, bits) in profiles {
+            let mask = MeetingVoiceMask(seed: seed)
+            let input = (0...2 * period).map { pattern[$0 % pattern.count] }
+            var streamed = input
+            streamed.withUnsafeMutableBufferPointer { samples in
+                var start = 0
+                for end in [1, period - 1, period, period, period + 1, 2 * period, samples.count] {
+                    mask.process(UnsafeMutableBufferPointer(rebasing: samples[start..<end]))
+                    start = end
+                }
+            }
+            let frames = [0, 1, 9, period - 2, period - 1, period, period + 1, 2 * period - 1, 2 * period]
+            XCTAssertEqual(frames.map { streamed[$0].bitPattern }, bits, "seed \(seed)")
+            mask.reset()
+            XCTAssertEqual(masked(input, by: mask).map(\.bitPattern), streamed.map(\.bitPattern), "seed \(seed)")
+        }
+    }
+
     func testStreamingThroughUnevenPacketsPreservesEveryFrameAndFilterState() {
         let input = (0..<8_037).map { Float(sin(Double($0) * 0.09) * cos(Double($0) * 0.002)) }
         let expected = masked(input)

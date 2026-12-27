@@ -363,7 +363,7 @@ nonisolated enum FluidServeMeetings {
         let names = try directory.names(maximumEntries: self.maximumDirectoryEntries)
             .filter { $0.hasPrefix(prefix) && $0.hasSuffix(".json") }
         let timeZone = self.systemTimeZone()
-        let legacyHash = MeetingSummaryInput.fingerprint(MeetingSummaryInput.transcript(for: entry.source, timeZone: timeZone))
+        let legacyHash = MeetingSummaryInput.fingerprint(MeetingSummaryInput.transcript(for: entry.source.asSaved, timeZone: timeZone))
         let contentHash = MeetingSummaryInput.contentFingerprint(for: entry.source, timeZone: timeZone)
         // An oversized summary is left out like an undecodable one; unsafe or changed files still fail the command.
         func readSummary(_ name: String) throws -> FluidServeFileBoundary.File? {
@@ -395,7 +395,7 @@ nonisolated enum FluidServeMeetings {
            let artifact = try? JSONDecoder().decode(PichiMeetingSummaryArtifact.self, from: file.data),
            let current = try? artifact.validated(for: entry.source) {
             summaries.append(SavedSummary(style: "sources",
-                text: current.document.copyMarkdown(language: .english, sources: PichiMeetingSummaryInput.turns(for: entry.source)),
+                text: current.document.copyMarkdown(language: .english, sources: PichiMeetingSummaryInput.citationSources(for: entry.source)),
                 modelName: nil, generatedAt: current.generatedAt))
         }
         return summaries

@@ -275,7 +275,7 @@ nonisolated struct MeetingEpochAudioMaterializer: MeetingEpochAudioMaterializing
         _ span: MeetingAnalysisSpan,
         sessionDirectory: URL
     ) throws -> SourceSlice {
-        if let encoding = span.chunk.analysisEncoding, encoding != .linearPCMFloat32CAFV1 {
+        if let encoding = span.chunk.analysisEncoding, !encoding.isCapture {
             throw MeetingEpochMaterializationError.unreadable(spanID: span.id)
         }
         let url: URL
@@ -294,10 +294,12 @@ nonisolated struct MeetingEpochAudioMaterializer: MeetingEpochAudioMaterializing
         else {
             throw MeetingEpochMaterializationError.fileMissing(spanID: span.id)
         }
-        guard (attributes[.size] as? NSNumber)?.int64Value == span.storedFile.byteCount else {
+        let found = span.storedFile.measured(at: url)
+        guard found.byteCount == span.storedFile.byteCount else {
+            try Task.checkCancellation()
             throw MeetingEpochMaterializationError.byteCountChanged(spanID: span.id)
         }
-        guard let digest = MeetingChunkPathConfinement.sha256Hex(contentsOf: url) else {
+        guard let digest = found.sha256 else {
             try Task.checkCancellation()
             throw MeetingEpochMaterializationError.unreadable(spanID: span.id)
         }
@@ -305,9 +307,9 @@ nonisolated struct MeetingEpochAudioMaterializer: MeetingEpochAudioMaterializing
             throw MeetingEpochMaterializationError.hashChanged(spanID: span.id)
         }
 
-        let file: AVAudioFile
+        let file: any MeetingSoundReading
         do {
-            file = try AVAudioFile(forReading: url)
+            file = try span.storedFile.open(at: url)
         } catch {
             throw MeetingEpochMaterializationError.unreadable(spanID: span.id)
         }
@@ -406,7 +408,7 @@ nonisolated struct MeetingEpochAudioMaterializer: MeetingEpochAudioMaterializing
         // Close the hash/open/read race: the path must still name the same bytes after decoding.
         // A replacement or in-place rewrite during the read is therefore refused rather than
         // becoming evidence under the manifest's earlier digest.
-        guard MeetingChunkPathConfinement.sha256Hex(contentsOf: url) == span.storedFile.sha256.lowercased() else {
+        guard span.storedFile.measured(at: url).sha256 == span.storedFile.sha256.lowercased() else {
             try Task.checkCancellation()
             throw MeetingEpochMaterializationError.hashChanged(spanID: span.id)
         }

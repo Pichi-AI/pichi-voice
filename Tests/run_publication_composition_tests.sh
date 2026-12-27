@@ -54,6 +54,7 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor \
     Sources/Fluid/Account/PrivateProfileService.swift Sources/Fluid/Account/PrivateProfileMeetingStore.swift \
     Sources/Fluid/Services/Meeting/MeetingAudioAsset.swift Sources/Fluid/Services/Meeting/MeetingCompactAudio.swift \
     Sources/Fluid/Services/Meeting/MeetingPersistedMetadata.swift \
+    Sources/Fluid/Services/UnknownLetters.swift \
     Sources/Fluid/Services/Meeting/MeetingModels.swift \
     Sources/Fluid/Services/Meeting/MeetingTitleGeneration.swift \
     Sources/Fluid/Services/Meeting/Calendar/MeetingCalendarModels.swift \
@@ -71,6 +72,9 @@ xcrun swiftc -parse-as-library -swift-version 5 -default-isolation MainActor \
     Sources/Fluid/Services/Meeting/MeetingAudioRecordingJournal.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingVoiceMask.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingAudioChunkSink.swift Sources/Fluid/Services/Meeting/Backend/MeetingAudioFilePCMChunkSink.swift \
+    Sources/Fluid/Services/Meeting/Backend/MeetingRecordedSound.swift Sources/Fluid/Services/Meeting/Backend/MeetingRecordingCodec.swift \
+    Sources/Fluid/Services/Meeting/Backend/MeetingRecordingContainer.swift Sources/Fluid/Services/Meeting/Backend/MeetingRecordingReader.swift \
+    Sources/Fluid/Services/Meeting/Backend/MeetingRecordingStream.swift Sources/Fluid/Services/Meeting/Backend/MeetingRecordingStreamSink.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingPCMFormatContract.swift \
     Sources/Fluid/Services/Meeting/MeetingRecordingCipher.swift \
     Sources/Fluid/Services/Meeting/MeetingRecordingKeychainStore.swift \

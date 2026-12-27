@@ -82,7 +82,7 @@ final class MeetingMissingSpeakersTests: XCTestCase {
                 applications: [], microphones: [], readiness: .checking, errorMessage: nil,
                 notes: MeetingNotesModel { _, _ in throw CancellationError() },
                 onStart: {}, onStop: {}, onRetrySession: { _ in }, onRevealAudio: { _ in }, onRecordAgain: { _ in },
-                onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _, _ in },
+                onCopyTranscript: { _, _ in true }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _, _ in },
                 onNameUnknownSegment: { _, _, _ in }, onUndoCorrection: { _ in false }, onRenameSession: { _, _ in },
                 onAssignSpeakers: { _, _ in nil }, canUndoCorrection: { _ in false }, isQuiescent: true,
                 onRepairSetup: {}, isRetrying: false, onCloseSelection: nil)
@@ -175,7 +175,7 @@ final class MeetingMissingSpeakersTests: XCTestCase {
         MeetingResultCanvas(
             session: session, isQuiescent: true, canUndo: false, notes: MeetingNotesModel { _, _ in throw CancellationError() },
             canRetranscribe: canRedo,
-            onCopyTranscript: { _, _ in }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
+            onCopyTranscript: { _, _ in true }, onExportTranscript: { _, _, _ in }, onReassignSegments: { _, _ in },
             onEditTranscriptSegments: { _, _ in nil }, onNameUnknownSegment: { _, _ in }, onUndo: { false },
             onRenameSession: { _ in }, onRetranscribe: { _ in }, onAssignSpeakers: { _ in nil }, onClose: nil
         )

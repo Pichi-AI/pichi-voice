@@ -11,6 +11,15 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
         var opened: [UUID] = []
     }
 
+    override func setUp() async throws {
+        try await super.setUp()
+        // Compare the rows, excluding the random particles behind each page.
+        let settings = SettingsStore.shared
+        let seasonal = settings.seasonalThemeEnabled
+        settings.seasonalThemeEnabled = false
+        self.addTeardownBlock { @MainActor in settings.seasonalThemeEnabled = seasonal }
+    }
+
     private static let learned = SettingsStore.CustomDictionaryEntry(triggers: ["пичи вой", "pitchy voice"], replacement: "Pichi Voice")
     private static let plain = SettingsStore.CustomDictionaryEntry(triggers: [], replacement: "Ёжик")
     private static let long = SettingsStore.CustomDictionaryEntry(triggers: ["гит хаб", "гитхаб", "джит хаб"], replacement: "GitHub")
@@ -111,6 +120,33 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
         XCTAssertEqual(one, again)
         XCTAssertNotEqual(one, another, "The row shows what was heard")
         XCTAssertNotEqual(one, voiceOnly)
+    }
+
+    func testSummariesKeepModelOrderAndExcludeStaleLabelsAndOtherEntries() {
+        func profile(_ id: UUID, _ label: String, _ model: String, _ heard: String) -> PronunciationDictionaryProfile {
+            let capture = PronunciationEnrollmentCapture(
+                values: [1],
+                sourceFrameCount: 1,
+                modelKey: model,
+                originalAudioID: UUID(),
+                observedText: heard
+            )
+            return .init(dictionaryEntryID: id, label: label, modelKey: model, hiddenSize: 1, enrollments: [capture])
+        }
+        let word = Self.learned, other = Self.plain
+        let profiles = [
+            profile(word.id, word.replacement.lowercased(), "first", "voice"),
+            profile(word.id, "Earlier name", "second", "stale"),
+            profile(UUID(), word.replacement, "first", "unrelated"),
+            profile(word.id, word.replacement, "third", "vois")
+        ]
+        let summaries = DictionarySavedAudioSummary.byEntry([word, other], profiles: profiles)
+        XCTAssertEqual(summaries.count, 1)
+        XCTAssertEqual(summaries[word.id]?.count, 2)
+        XCTAssertEqual(summaries[word.id]?.heardVariants, ["voice", "vois"])
+        XCTAssertNil(summaries[other.id])
+        XCTAssertTrue(DictionarySavedAudioSummary.byEntry([word], profiles: []).isEmpty)
+        XCTAssertTrue(DictionarySavedAudioSummary.byEntry([other], profiles: [profile(other.id, "Old", "test", "stale")]).isEmpty)
     }
 
     func testAudioSummaryExcludesFeatureOnlyReferences() {

@@ -257,6 +257,7 @@ enum ReleaseHighlightsRoute: Equatable {
         case .privacy: self = .settings(.dataAndDiagnostics)
         case .dictionary: self = .app(.customDictionary)
         case .agents: self = .settings(.agents)
+        case .dictations: self = .app(.history)
         }
     }
 }

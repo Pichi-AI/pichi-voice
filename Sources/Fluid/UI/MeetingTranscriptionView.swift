@@ -506,7 +506,8 @@ struct MeetingTranscriptionView: View {
 
     private func meetingPresentation(projection: MeetingViewPrivateProjection.Stamp?, activeSessionID: MeetingSessionID?) -> some View {
         self.meetingLayout(projection: projection, activeSessionID: activeSessionID)
-            .fluidCanvas()
+            // The list and detail paint their own seasonal surfaces above the same opaque base during transitions.
+            .background(self.theme.palette.contentBackground)
             .onChange(of: self.profileService.projectionRevision) { _, _ in self.privateState.clearPayloads() }
             .clipped()
             .onAppear { self.reattachActiveSummary() }
@@ -819,7 +820,7 @@ struct MeetingTranscriptionView: View {
             onRetranscribe: { if self.privateState.accepts(projection) { self.retryProcessingSession(id: $0, languageCode: $1) } },
             onRevealAudio: { if self.privateState.accepts(projection) { self.revealCapturedAudio($0) } },
             onRecordAgain: { if self.privateState.accepts(projection) { self.recordAgain($0) } },
-            onCopyTranscript: { if self.privateState.accepts(projection) { self.copyTranscript($0, includeEchoes: $1) } },
+            onCopyTranscript: { self.privateState.accepts(projection) && self.copyTranscript($0, includeEchoes: $1) },
             onExportTranscript: { if self.privateState.accepts(projection) { self.exportTranscript($0, format: $1, includeEchoes: $2) } },
             onReassignSegments: { if self.privateState.accepts(projection) { self.reassignSegments(source: $0, segmentIDs: $1, to: $2) } },
             onEditTranscriptSegments: { source, edits, speakerID in
@@ -863,6 +864,11 @@ struct MeetingTranscriptionView: View {
             summaryASRService: self.asrService,
             onOpenIntegrations: self.openMeetingIntegrations,
             onSetLocalUserSpeaker: { if self.privateState.accepts(projection) { self.setLocalUserSpeaker(source: $0, speakerID: $1) } },
+            isPaused: self.coordinator.isPaused,
+            onTogglePause: {
+                guard self.coordinator.activeSession?.id == activeSessionID else { return }
+                self.coordinator.setPaused(!self.coordinator.isPaused)
+            },
             calendarChoices: self.coordinator.calendarChoices,
             onChooseCalendarEvent: { if self.privateState.accepts(projection) { self.chooseCalendarEvent(source: $0, event: $1) } },
             onDeclineCalendarEvent: { if self.privateState.accepts(projection) { self.declineCalendarEvent(source: $0) } },
@@ -2052,20 +2058,20 @@ struct MeetingTranscriptionView: View {
         return true
     }
 
-    private func copyTranscript(_ session: MeetingSession, includeEchoes: Bool) {
-        guard !session.isLocalContentConcealed, self.privateState.capture() != nil else { return }
+    private func copyTranscript(_ session: MeetingSession, includeEchoes: Bool) -> Bool {
+        guard !session.isLocalContentConcealed, self.privateState.capture() != nil else { return false }
         guard !session.needsTranscript else {
-            return self.privateState.run { stamp in
+            self.privateState.run { stamp in
                 let whole = try? await self.historySnapshot.withTranscript(session)
                 guard self.privateState.accepts(stamp) else { return }
-                if let whole { return self.copyTranscript(whole, includeEchoes: includeEchoes) }
+                if let whole { _ = self.copyTranscript(whole, includeEchoes: includeEchoes); return }
                 self.privateState.actionErrorMessage = MeetingDomainError.transcriptNotLoaded.localizedDescription
             }
+            // A pending history read has no confirmed clipboard write yet.
+            return false
         }
         let text = MeetingTranscriptExporter.text(for: session, includeEchoes: includeEchoes, language: AppLocalization.language)
-        guard !text.isEmpty else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        return ClipboardService.copyToClipboard(text)
     }
 
     private func exportTranscript(_ session: MeetingSession, format: MeetingTranscriptExportFormat, includeEchoes: Bool) {
@@ -2386,7 +2392,7 @@ struct MeetingTranscriptionCanvas: View {
     var onRetranscribe: (MeetingSessionID, String) -> Void = { _, _ in }
     let onRevealAudio: (MeetingSession) -> Void
     let onRecordAgain: (MeetingSession) -> Void
-    let onCopyTranscript: (MeetingSession, Bool) -> Void
+    let onCopyTranscript: (MeetingSession, Bool) -> Bool
     let onExportTranscript: (MeetingSession, MeetingTranscriptExportFormat, Bool) -> Void
     let onReassignSegments: (MeetingSession, [MeetingTranscriptSegmentID], SessionSpeakerID) -> Void
     var onEditTranscriptSegments: (MeetingSession, [MeetingTranscriptTextEdit], SessionSpeakerID?) async -> String? = { _, _, _ in AppLocalization.text("Transcript editing is unavailable.") }
@@ -2408,6 +2414,8 @@ struct MeetingTranscriptionCanvas: View {
     var summaryASRService: ASRService? = nil
     var onOpenIntegrations: (() -> Void)? = nil
     var onSetLocalUserSpeaker: ((MeetingSession, SessionSpeakerID?) -> Void)? = nil
+    var isPaused = false
+    var onTogglePause: (() -> Void)? = nil
     var calendarChoices: [MeetingCalendarEvent] = []
     var onChooseCalendarEvent: (MeetingSession, MeetingCalendarEvent) -> Void = { _, _ in }
     var onDeclineCalendarEvent: (MeetingSession) -> Void = { _ in }
@@ -2437,7 +2445,7 @@ struct MeetingTranscriptionCanvas: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(self.theme.palette.contentBackground)
+        .fluidCanvas(base: self.theme.palette.contentBackground)
         // A title being typed stays open while saving, transcription and the result replace each other.
         .environment(\.editableTitleDraft, self.titleDraft)
         .onChange(of: self.state.editableTitleID) { _, id in self.titleDraft.discard(unlessFor: id) }
@@ -2485,6 +2493,8 @@ struct MeetingTranscriptionCanvas: View {
                         microphoneMuteState: self.microphoneMuteState,
                         onToggleMicrophone: isStopping ? nil : self.onToggleMicrophone,
                         isStopping: isStopping,
+                        isPaused: self.isPaused,
+                        onTogglePause: self.onTogglePause,
                         notes: self.notes,
                         onStop: self.onStop,
                         // Stopping keeps the title editable; the coordinator carries the edit.
@@ -2877,8 +2887,9 @@ private struct MeetingSetupCanvas: View {
                         Text(recentSession.displayTitle).font(self.theme.typography.bodyStrong).lineLimit(2)
                     }
                     Spacer()
-                    Text(Self.durationText(recentSession.duration))
+                    Text(MeetingTranscriptExporter.durationText(recentSession.duration))
                         .font(self.theme.typography.codeCaption).foregroundStyle(self.theme.palette.secondaryText)
+                        .fixedSize()
                 }
             }
         }
@@ -2913,11 +2924,6 @@ private struct MeetingSetupCanvas: View {
         .fluidAction(.primary, size: .large)
         .disabled(!self.canStart || self.isStarting)
         .keyboardShortcut(.defaultAction)
-    }
-
-    private static func durationText(_ duration: TimeInterval) -> String {
-        let total = max(0, Int(duration.rounded(.down)))
-        return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
 

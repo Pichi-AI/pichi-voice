@@ -40,7 +40,7 @@ xcrun swiftc -default-isolation MainActor -parse-as-library -module-cache-path "
     Sources/Fluid/Theme/Components/FluidPageLayout.swift \
     Sources/Fluid/Theme/Components/FluidLookControls.swift Sources/Fluid/Theme/Components/FluidListControls.swift \
     Sources/Fluid/Theme/Components/FluidSettingsControls.swift \
-    Sources/Fluid/UI/AppNavigationState.swift \
+    Sources/Fluid/UI/AppNavigationState.swift Tests/Support/StandaloneCanvasFixtures.swift \
     "$task_test_dir/LogoVariantProbe.swift" Tests/NativeWindowAppearanceTests.swift \
     -o "$task_test_dir/tests"
 "$task_test_dir/tests"

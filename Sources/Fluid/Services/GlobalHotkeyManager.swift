@@ -279,6 +279,13 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
         }
     }
 
+    private var spokenSendPartials: AnyCancellable?
+
+    // Closing Settings keeps the listener alive. A new owner only receives future partials.
+    func bindSpokenSendPartials(_ receive: @escaping (String) -> Void) {
+        self.spokenSendPartials = self.asrService.$partialTranscription.dropFirst().sink(receiveValue: receive)
+    }
+
     private(set) var windowOwner: UUID?
     private var pendingWindowActions: (id: UUID, install: () -> Void)?
 
@@ -289,6 +296,7 @@ final class GlobalHotkeyManager: NSObject, ObservableObject {
 
     /// Pichi: the next window that asks gets the shortcuts, also while another app is in front.
     func releaseWindowOwner() {
+        self.spokenSendPartials = nil
         self.windowOwner = nil
         self.pendingWindowActions = nil
     }

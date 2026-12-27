@@ -66,7 +66,7 @@ final class MeetingAudioCompactionTests: XCTestCase {
         let slicesAfter = try MeetingSegmentPlaybackPlan.slices(session: after, segment: segment, directory: recording.directory)
         XCTAssertEqual(slicesAfter.map(\.start), slicesBefore.map(\.start))
         XCTAssertEqual(slicesAfter.map(\.end), slicesBefore.map(\.end))
-        XCTAssertEqual(slicesAfter.map(\.url.lastPathComponent), ["000001.m4a"])
+        XCTAssertEqual(slicesAfter.map(\.source.url.lastPathComponent), ["000001.m4a"])
         let samplesAfter = try await self.materialized(after, in: recording.directory)
         XCTAssertEqual(samplesAfter.count, samplesBefore.count)
         // An unfinished transcription goes on from its saved state only when its input looks the same.
@@ -114,8 +114,8 @@ final class MeetingAudioCompactionTests: XCTestCase {
         let after = try await self.stored(recording.id)
         let slices = try MeetingSegmentPlaybackPlan.slices(session: after, segment: self.segment(after, from: 1.5, to: 4.5),
                                                            directory: recording.directory)
-        XCTAssertEqual(slices.map(\.url.lastPathComponent), ["000000.m4a", "000001.m4a", "000002.m4a"])
-        XCTAssertTrue(slices.allSatisfy { FileManager.default.fileExists(atPath: $0.url.path) })
+        XCTAssertEqual(slices.map(\.source.url.lastPathComponent), ["000000.m4a", "000001.m4a", "000002.m4a"])
+        XCTAssertTrue(slices.allSatisfy { FileManager.default.fileExists(atPath: $0.source.url.path) })
 
         // The whole recording is heard through the saved result too, also without a file that is gone.
         let whole = try MeetingSegmentPlaybackPlan.wholeTrack(after.audioTracks[0].id, of: after)
@@ -124,7 +124,7 @@ final class MeetingAudioCompactionTests: XCTestCase {
         )
         XCTAssertEqual(stretches.map(\.position), [0, 2, 4])
         self.assertTones(try self.heard(sound))
-        try FileManager.default.removeItem(at: slices[1].url)
+        try FileManager.default.removeItem(at: slices[1].source.url)
         let (_, rest) = try await MeetingSegmentPlayback.composition(
             session: after, segment: whole, directory: recording.directory, skippingUnreadable: true
         )
@@ -172,7 +172,7 @@ final class MeetingAudioCompactionTests: XCTestCase {
         defer { playback.stop() }
         let ids = [UUID(), UUID()]
         let places = [MeetingSegmentPlaybackPlan.Place(segmentID: ids[0], start: 0), .init(segmentID: ids[1], start: 4)]
-        playback.play(session: session, trackID: track, places: places, from: 1)
+        playback.play(session: session, trackID: track, places: places, from: .init(position: 1))
         await self.until { !playback.isLoading }
         XCTAssertEqual(playback.progress.duration, 6, accuracy: 0.001)
         playback.togglePause()
@@ -181,7 +181,7 @@ final class MeetingAudioCompactionTests: XCTestCase {
         XCTAssertEqual(playback.activeSegmentID, ids[1])
         XCTAssertNil(playback.errorMessage)
 
-        playback.play(session: session, trackID: track, places: places, from: 4.5)
+        playback.play(session: session, trackID: track, places: places, from: .init(position: 4.5))
         XCTAssertNotNil(playback.errorMessage)
         XCTAssertNil(playback.activeSegmentID)
         XCTAssertFalse(playback.progress.isPlaying)
@@ -301,6 +301,15 @@ final class MeetingAudioCompactionTests: XCTestCase {
         }
         XCTAssertEqual(level(0), 0.3, accuracy: 0.03)
         XCTAssertEqual(level(1), 0.1, accuracy: 0.03)
+
+        // Across both channels the missing voice costs only 10% of the energy, below the 25% limit.
+        let missing = self.root.appendingPathComponent("missing-right.caf")
+        let channels = try XCTUnwrap(buffer.floatChannelData)
+        channels[1].update(repeating: 0, count: Int(frames))
+        try autoreleasepool { try AVAudioFile(forWriting: missing, settings: format.settings).write(from: buffer) }
+        XCTAssertThrowsError(try MeetingAudioCompactor.compare(missing, with: source, capture: capture)) { error in
+            guard case MeetingAudioCompactorError.copyDiffers = error else { return XCTFail("Unexpected error: \(error)") }
+        }
     }
 
     func testARecordingWithoutTheMarkKeepsItsFiles() async throws {
@@ -481,9 +490,18 @@ final class MeetingAudioCompactionTests: XCTestCase {
         settings.meetingLocationEnabled = false
         let store = MeetingSessionStore(rootDirectory: self.root)
         let capture = Capture()
-        let coordinator = MeetingSessionCoordinator(store: store, capture: capture, processing: Processing(), audioArbiter: Arbiter(),
-                                                    settings: settings, keepsNewAudioCompact: true)
-        let started = try await coordinator.startRecording(configuration: Self.configuration)
+        // Use the injected processing owner for live input as well as the final transcript.
+        // The separate caption worker can install a model into the first-use tests' container.
+        let processing = Processing()
+        let coordinator = MeetingSessionCoordinator(
+            store: store, capture: capture, processing: processing, audioArbiter: Arbiter(), settings: settings,
+            registeredModelsExistOnDisk: { _ in true }, keepsNewAudioCompact: true
+        )
+        var configuration = Self.configuration
+        configuration.speakerProcessingMode = .streaming
+        configuration.speakerLabelsEnabled = false
+        let started = try await coordinator.startRecording(configuration: configuration)
+        XCTAssertEqual(processing.preparedSession, started.id)
         XCTAssertEqual(started.retention.compactsAudio, true)
         let directory = try await store.sessionDirectory(for: started.id)
         _ = try await coordinator.stopAndTranscribe()
@@ -584,8 +602,9 @@ final class MeetingAudioCompactionTests: XCTestCase {
     /// One closed file for every tone.
     fileprivate static func write(_ track: MeetingAudioTrack, into directory: URL, tones: [Double] = MeetingAudioCompactionTests.tones) async throws
         -> MeetingAudioTrack {
-        let writer = try MeetingAudioChunkWriter(track: track, sessionDirectory: directory, chunkDuration: 60,
-                                                 eventHandler: { _ in })
+        let writer = try MeetingAudioChunkWriter.withAFileForEachChunk(in: directory) {
+            try MeetingAudioChunkWriter(track: track, sessionDirectory: directory, chunkDuration: 60, eventHandler: { _ in })
+        }
         for (file, tone) in tones.enumerated() {
             for packet in 0..<(self.fileSeconds * 10) {
                 let start = (file * self.fileSeconds * 10 + packet) * 1_600
@@ -756,6 +775,13 @@ private final class Capture: MeetingCaptureControlling, @unchecked Sendable {
 }
 
 private final class Processing: MeetingProcessingControlling {
+    private(set) var preparedSession: MeetingSessionID?
+
+    func prepareMemoryAudio(session: MeetingSession, sessionDirectory: URL,
+                            checkpoint: @escaping @MainActor (MeetingPCMTranscriptBatch) async throws -> Void) async throws {
+        self.preparedSession = session.id
+    }
+
     func process(session: MeetingSession, sessionDirectory: URL,
                  progress: @escaping @MainActor (MeetingProcessingStage) -> Void) async throws -> MeetingProcessingResult {
         await progress(.transcribing)
@@ -771,4 +797,17 @@ private final class Processing: MeetingProcessingControlling {
 private final class Arbiter: MeetingAudioActivityArbitrating {
     func acquireMeetingCapture() async throws -> MeetingAudioActivityLease { MeetingAudioActivityLease(id: UUID()) }
     func release(_ lease: MeetingAudioActivityLease) async {}
+}
+
+extension MeetingAudioChunkWriter {
+    /// Records as versions before 0.9.3 did, a file for every chunk. The recorder still does this by itself where
+    /// something else has the name of the recording's one file.
+    static func withAFileForEachChunk(in directory: URL, _ make: () throws -> MeetingAudioChunkWriter) throws -> MeetingAudioChunkWriter {
+        let taken = MeetingRecordingStream.url(in: directory)
+        try FileManager.default.createDirectory(at: taken.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: NSNumber(value: Int16(0o700))])
+        try Data("not a recording".utf8).write(to: taken)
+        defer { try? FileManager.default.removeItem(at: taken) }
+        return try make()
+    }
 }

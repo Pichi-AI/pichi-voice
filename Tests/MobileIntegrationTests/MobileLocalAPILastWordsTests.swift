@@ -110,7 +110,7 @@ final class MobileLocalAPILastWordsTests: XCTestCase {
             let answer = try await next.stop(id)
             XCTAssertEqual(answer["status"], "stopping", end)
             XCTAssertNotNil(answer["port"], end)
-            try await waitUntil { next.fixture.processing.isWaiting }
+            try await waitForProcessing(next)
             let early = try await next.transcript(id)
             XCTAssertEqual(Received.text(early), Self.said, "\(end): what was recognized before is there at once")
             XCTAssertEqual(early["complete"] as? Bool, false, end)
@@ -165,11 +165,13 @@ final class MobileLocalAPILastWordsTests: XCTestCase {
         next.fixture.processing.hold = true
         let answer = try await next.stop(id)
         XCTAssertEqual(answer["status"], "stopping")
-        try await waitUntil { next.fixture.processing.isWaiting }
+        try await waitForProcessing(next)
         let app = next.read(id)
         next.fixture.processing.finish()
         let received = try await app.toTheEnd()
-        XCTAssertEqual(sound, [24_000], "every frame that was written")
+        // A killed process loses what it had not handed to the file yet, a little more than a second at most.
+        XCTAssertEqual(sound.count, 1)
+        XCTAssertTrue((6_000...24_000).contains(try XCTUnwrap(sound.first ?? nil)), "\(sound)")
         XCTAssertEqual(received.text, "\(Self.said) \(Self.lastWords)")
         XCTAssertEqual(received.end?["complete"] as? Bool, true)
         XCTAssertEqual(received.end?["state"] as? String, "interrupted")
@@ -239,7 +241,7 @@ final class MobileLocalAPILastWordsTests: XCTestCase {
         try await visit.say(Self.said)
         visit.fixture.processing.hold = true
         _ = try await visit.stop(first)
-        try await waitUntil { visit.fixture.processing.isWaiting }
+        try await waitForProcessing(visit)
 
         let second = try await visit.start("visit-2")
         XCTAssertNotEqual(second, first)
@@ -276,7 +278,7 @@ final class MobileLocalAPILastWordsTests: XCTestCase {
             try await visit.say(Self.said)
             visit.fixture.processing.hold = true
             let stop = Task { try await visit.stop(first) }
-            try await waitUntil { visit.fixture.processing.isWaiting }
+            try await waitForProcessing(visit)
             // Links are answered one after another, so a start that comes at once waits for the answer to the stop too.
             if !arrivesEarly { _ = try await stop.value }
             let next = Task { try await visit.start("visit-2") }
@@ -309,7 +311,7 @@ final class MobileLocalAPILastWordsTests: XCTestCase {
         let own = try await next.start("visit-2")
         next.fixture.processing.hold = true
         _ = try await next.stop(own)
-        try await waitUntil { next.fixture.processing.isWaiting }
+        try await waitForProcessing(next)
         let answer = try await next.stop(cut)
         XCTAssertEqual(answer["status"], "stopping")
         let app = next.read(cut)
@@ -517,5 +519,14 @@ final class MobileLocalAPILastWordsTests: XCTestCase {
         let deadline = ContinuousClock.now.advanced(by: .seconds(15))
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(condition(), line: line)
+    }
+
+    /// The step from Stop to the recognizer is rarely slow on GitHub's runner; `MobileKioskRecordingTests` waits as long for it.
+    private func waitForProcessing(_ visit: Visit, line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(90))
+        while !visit.fixture.processing.isWaiting, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        guard !visit.fixture.processing.isWaiting else { return }
+        let closed = await visit.fixture.capture.hasStopped
+        XCTFail("Stop did not reach the recognizer: state \(visit.fixture.coordinator.state), audio files closed: \(closed)", line: line)
     }
 }

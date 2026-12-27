@@ -104,16 +104,51 @@ nonisolated enum DictionaryCorrectionEditPolicy {
     }
 
     static func editDistance(_ first: String, _ second: String) -> Int {
-        let left = Array(first), right = Array(second)
-        var previous = Array(0...right.count)
-        for (i, character) in left.enumerated() {
-            var current = [i + 1]
-            for (j, other) in right.enumerated() {
-                current.append(min(current[j] + 1, previous[j + 1] + 1, previous[j] + (character == other ? 0 : 1)))
-            }
-            previous = current
+        self.editDistance(first, second, limit: .max)
+    }
+
+    /// Unit-cost Levenshtein distance in Swift Characters. Return limit + 1 above
+    /// the cutoff. Treat a negative cutoff as zero.
+    static func editDistance(_ first: String, _ second: String, limit: Int) -> Int {
+        if first == second { return 0 }
+        guard limit > 0 else { return 1 }
+        var left = Array(first), right = Array(second)
+        if left.count < right.count { swap(&left, &right) }
+        guard left.count - right.count <= limit else { return limit + 1 }
+
+        // Equal ends cost nothing. Trim whole graphemes, including composite ones.
+        var start = 0
+        while start < right.count, left[start] == right[start] { start += 1 }
+        var rows = left.count - start, columns = right.count - start
+        while columns > 0, left[start + rows - 1] == right[start + columns - 1] {
+            rows -= 1
+            columns -= 1
         }
-        return previous[right.count]
+        guard columns > 0 else { return rows }
+
+        // No distance exceeds the longer remainder. Clamp before arithmetic
+        // so the exact call can use Int.max without overflowing.
+        let width = min(limit, rows)
+        let outside = width + 1
+        var costs = Array(0...columns)
+        for i in 1...rows {
+            let low = max(1, i - width), high = min(columns, i + width)
+            var diagonal = costs[low - 1]
+            costs[low - 1] = low == 1 ? i : outside
+            var best = outside
+            let character = left[start + i - 1]
+            for j in low...high {
+                let above = costs[j]
+                let cost = character == right[start + j - 1] ? diagonal : min(diagonal, above, costs[j - 1]) + 1
+                costs[j] = cost
+                diagonal = above
+                best = min(best, cost)
+            }
+            // Any path within the cutoff must cross this row inside the band.
+            guard best <= width else { return outside }
+            if high < columns { costs[high + 1] = outside }
+        }
+        return min(costs[columns], outside)
     }
 
     /// The same word with another ending: "Маша" and "Маше", but also names and loanwords the lexicon does not know, such as

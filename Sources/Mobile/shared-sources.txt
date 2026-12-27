@@ -37,6 +37,7 @@ Sources/Fluid/Persistence/SettingsStore+NemotronLanguage.swift
 Sources/Fluid/Persistence/SettingsStore+PichiKeys.swift
 Sources/Fluid/Persistence/SettingsStore+PichiPreferences.swift
 Sources/Fluid/Persistence/SettingsStore.swift
+Sources/Fluid/Persistence/IndicLanguage.swift
 Sources/Fluid/Persistence/VoiceEngineLanguageCatalog.swift
 Sources/Fluid/Services/ASRActivityLease.swift
 Sources/Fluid/Services/ASRService+iOS.swift
@@ -133,6 +134,7 @@ Sources/Fluid/Services/Meeting/MeetingAudioChunkWriter.swift
 Sources/Fluid/Services/Meeting/MeetingAudioExporter.swift
 Sources/Fluid/Services/Meeting/MeetingAudioRecordingJournal.swift
 Sources/Fluid/Services/Meeting/MeetingCaptureControlling.swift
+Sources/Fluid/Services/Meeting/MeetingCapturePauseGate.swift
 Sources/Fluid/Services/Meeting/MeetingEchoDetector.swift
 Sources/Fluid/Services/Meeting/MeetingEchoSignalScorer.swift
 Sources/Fluid/Services/Meeting/MeetingMicrophonePCMNormalizer.swift
@@ -156,7 +158,11 @@ Sources/Fluid/Services/Meeting/MeetingRetainedProcessingCheckpoint.swift
 Sources/Fluid/Services/Meeting/MeetingProcessingPipeline+MemoryAudio.swift
 Sources/Fluid/Services/Meeting/MeetingProcessingPipeline.swift
 Sources/Fluid/Services/Meeting/MeetingProcessingPipelineMemoryAttempt.swift
+Sources/Fluid/Services/Meeting/MeetingSegmentPlayback+Pichi.swift
 Sources/Fluid/Services/Meeting/MeetingSegmentPlayback.swift
+Sources/Fluid/Services/Meeting/MeetingSoundStart.swift
+Sources/Fluid/Services/Meeting/MeetingSoundWave.swift
+Sources/Fluid/Services/Meeting/MeetingSpokenWords.swift
 Sources/Fluid/Services/Meeting/MeetingSessionCoordinator.swift
 Sources/Fluid/Services/Meeting/MeetingSessionPersistenceQueue.swift
 Sources/Fluid/Services/Meeting/MeetingSessionStore.swift
@@ -200,6 +206,7 @@ Sources/Fluid/Services/TranscriptionProvider.swift
 Sources/Fluid/Services/TranscriptionProvider+Pichi.swift
 Sources/Fluid/Services/WhisperDiagnostics.swift
 Sources/Fluid/Services/WhisperProvider.swift
+Sources/Fluid/Services/WordDictionary/DictionarySpellingIndex.swift
 Sources/Fluid/Services/WordDictionary/TranscriptWords.swift
 Sources/Fluid/Services/WordDictionary/WordDictionaryCorrector.swift
 Sources/Fluid/Services/WordDictionary/WordDictionaryFile.swift
@@ -234,8 +241,10 @@ Sources/Fluid/UI/MeetingNativeCaptionTable.swift
 Sources/Fluid/UI/MeetingPendingSpeechView.swift
 Sources/Fluid/UI/MeetingSegmentAudioPlayer.swift
 Sources/Fluid/UI/MeetingSpeakerPalette.swift
+Sources/Fluid/UI/SpokenLight.swift
 Sources/Fluid/UI/MeetingUILocalization.swift
 Sources/Fluid/UI/Visualization/AudioWaveformBars.swift
+Sources/Fluid/UI/Visualization/MeetingSoundWaveSlider.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingOwnerVoiceProfile.swift
 Sources/Fluid/Services/Meeting/Backend/MeetingSpeakerVoiceEncoder.swift
 Sources/Fluid/Services/Meeting/MeetingOwnerVoiceEnrollmentCapture.swift
@@ -296,3 +305,10 @@ Sources/Fluid/TextNormalization/SpokenEmojiRules.swift
 Sources/Fluid/TextNormalization/DictationNumberParser.swift
 Sources/Fluid/TextNormalization/DictationQuantityFormatter.swift
 Sources/Fluid/Persistence/DictionaryCorrectionArchive.swift
+Sources/Fluid/Services/Meeting/Backend/MeetingRecordedSound.swift
+Sources/Fluid/Services/Meeting/Backend/MeetingRecordingCodec.swift
+Sources/Fluid/Services/Meeting/Backend/MeetingRecordingContainer.swift
+Sources/Fluid/Services/Meeting/Backend/MeetingRecordingReader.swift
+Sources/Fluid/Services/Meeting/Backend/MeetingRecordingStream.swift
+Sources/Fluid/Services/Meeting/Backend/MeetingRecordingStreamSink.swift
+Sources/Fluid/Services/UnknownLetters.swift

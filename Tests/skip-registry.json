@@ -241,6 +241,10 @@
    "layer": "disabled-downstream",
    "reason": "Pichi keeps an unread dictation as a temporary private pasteboard item and restores the original before the next delivery; Tests/PrivatePasteRecoveryTests.swift checks that."
   },
+  "FluidDictationIntegrationTests/PichiDictionaryProviderCorrectionTests/testWhisperTinyRuleOnHeldOutSpeechWhenEnabled()": {
+   "layer": "L3-real-model",
+   "reason": "Set the isolated Whisper Tiny model and synthetic dictionary speech directories"
+  },
   "FluidDictationIntegrationTests/PichiGigaAMIntegrationTests/testRealLocalAudioThroughProviderFilesAndAPIWhenEnabled()": {
    "layer": "L3-real-model",
    "reason": "Set local model and approved audio paths to run real inference."

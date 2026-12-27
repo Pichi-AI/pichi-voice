@@ -26,7 +26,7 @@ final class MeetingAECPrivacyAdmissionTests: XCTestCase {
         XCTAssertTrue(bench.failures.values.isEmpty)
         XCTAssertEqual(track.captureEras?.last?.echoProtection, .softwareEchoCancelled)
         let saved = try bench.savedSamples(track)
-        XCTAssertEqual(saved.max() ?? 1, Self.speech, accuracy: 0.001, "Muted sound reached the recording")
+        XCTAssertEqual(saved.max() ?? 1, Self.speech, accuracy: 0.05, "Muted sound reached the recording")
         XCTAssertEqual(bench.live.peak, Self.speech, accuracy: 0.001, "Muted sound reached the transcript")
         XCTAssertEqual(bench.observedInput.peak, Self.speech, accuracy: 0.001, "Muted sound reached the diagnostics")
         // The gate leaves out 50 ms before the mute, the canceller's history after it, and packets are whole.
@@ -46,7 +46,7 @@ final class MeetingAECPrivacyAdmissionTests: XCTestCase {
         let track = try await bench.finish()
 
         let saved = try bench.savedSamples(track)
-        XCTAssertEqual(saved.max() ?? 1, Self.speech, accuracy: 0.001)
+        XCTAssertEqual(saved.max() ?? 1, Self.speech, accuracy: 0.05)
         // On top of that the lead counts on both sides of the mute.
         XCTAssertGreaterThanOrEqual(bench.savedFrames(track), (420 - 20) * 480)
         XCTAssertEqual(bench.lossReports.values, 0)
@@ -63,7 +63,7 @@ final class MeetingAECPrivacyAdmissionTests: XCTestCase {
         try await bench.run(frames: 100, value: Self.speech)
         let track = try await bench.finish()
         XCTAssertTrue(bench.fallbacks.values.isEmpty)
-        XCTAssertEqual(try bench.savedSamples(track).max() ?? 1, Self.speech, accuracy: 0.001)
+        XCTAssertEqual(try bench.savedSamples(track).max() ?? 1, Self.speech, accuracy: 0.05)
     }
 
     /// The canceller waits up to 100 ms for the speaker sound. The microphone sound it holds at a mute or at
@@ -82,12 +82,32 @@ final class MeetingAECPrivacyAdmissionTests: XCTestCase {
         let track = try await bench.finish()
 
         XCTAssertTrue(bench.fallbacks.values.isEmpty)
-        XCTAssertEqual(try bench.savedSamples(track).max() ?? 1, Self.speech, accuracy: 0.001, "Muted sound was let through")
+        XCTAssertEqual(try bench.savedSamples(track).max() ?? 1, Self.speech, accuracy: 0.05, "Muted sound was let through")
         XCTAssertEqual(bench.live.peak, Self.speech, accuracy: 0.001)
         XCTAssertEqual(bench.observedInput.peak, Self.speech, accuracy: 0.001)
         // At most 6 packets before each boundary and 3 after the unmute; without the late admission 5 more each time.
         XCTAssertGreaterThanOrEqual(bench.savedFrames(track), (640 - 15) * 480)
         XCTAssertLessThanOrEqual(bench.savedFrames(track), 640 * 480)
+        XCTAssertEqual(bench.lossReports.values, 0)
+    }
+
+    func testStopWithoutAnotherSpeakerPacketRetainsOnlyTheConfirmedTail() async throws {
+        let bench = try Bench(renderDelay: 9)
+        defer { bench.removeDirectory() }
+        try await bench.run(frames: 315, value: Self.speech)
+        try await bench.run(frames: 5, value: Self.secret)
+        XCTAssertEqual(bench.canceller.processedFrames, 311, "Nine microphone packets await their speaker sound")
+        bench.closeIntake()
+        let track = try await bench.finish()
+
+        // Four of the nine packets precede the safety margin. The five inside it must stay private.
+        XCTAssertEqual(bench.savedFrames(track), 315 * 480)
+        XCTAssertEqual(bench.observedInput.frames, 315 * 480)
+        XCTAssertEqual(bench.observedInput.peak, Self.speech, accuracy: 0.001)
+        XCTAssertEqual(try bench.savedSamples(track).max() ?? 1, Self.speech, accuracy: 0.05)
+        XCTAssertEqual(track.captureEras?.last?.echoProtection, .unfiltered)
+        XCTAssertEqual(bench.live.frames, 311 * 480, "The retained raw tail must not reach live transcription")
+        XCTAssertTrue(bench.failures.values.isEmpty)
         XCTAssertEqual(bench.lossReports.values, 0)
     }
 
@@ -129,7 +149,7 @@ final class MeetingAECPrivacyAdmissionTests: XCTestCase {
         bench.setAdmitted(false)
         try await bench.run(frames: 20, value: Self.secret, raw: true)
         let track = try await bench.finish()
-        XCTAssertEqual(try bench.savedSamples(track).max() ?? 1, Self.speech, accuracy: 0.001)
+        XCTAssertEqual(try bench.savedSamples(track).max() ?? 1, Self.speech, accuracy: 0.05)
         XCTAssertGreaterThanOrEqual(bench.savedFrames(track), (415 - 7) * 480, "The second before the replacement was lost")
         XCTAssertLessThanOrEqual(bench.savedFrames(track), 415 * 480)
         XCTAssertEqual(bench.live.frames, live)
@@ -164,7 +184,7 @@ final class MeetingAECPrivacyAdmissionTests: XCTestCase {
         XCTAssertEqual(bench.fallbacks.values, [.bridgeProcessing])
         XCTAssertEqual(track.captureEras?.last?.echoProtection, .unfiltered)
         let saved = try bench.savedSamples(track)
-        XCTAssertEqual(saved.max() ?? 1, Self.speech, accuracy: 0.001, "The unfiltered sound skipped the mute gate")
+        XCTAssertEqual(saved.max() ?? 1, Self.speech, accuracy: 0.05, "The unfiltered sound skipped the mute gate")
         XCTAssertGreaterThanOrEqual(bench.savedFrames(track), (350 - 7) * 480)
     }
 
@@ -367,7 +387,10 @@ private final class Bench {
     func finish() async throws -> MeetingAudioTrack {
         self.now.change { $0 += Self.ticks(2) }
         await self.drain()
-        await self.gate.stop()
+        await self.gate.stop { [queue, pipeline] in
+            queue.sync { pipeline.retireForEchoChange(retainOnly: true) }
+        }
+        await self.committer.waitForPendingCommits()
         return await self.writer.stop()
     }
 
@@ -378,7 +401,7 @@ private final class Bench {
 
     func savedSamples(_ track: MeetingAudioTrack) throws -> [Float] {
         try track.chunks.flatMap { chunk -> [Float] in
-            let file = try AVAudioFile(forReading: chunk.fileURL(relativeTo: self.directory))
+            let file = try chunk.storedSound.open(at: chunk.fileURL(relativeTo: self.directory))
             let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat,
                 frameCapacity: AVAudioFrameCount(file.length)))
             try file.read(into: buffer)

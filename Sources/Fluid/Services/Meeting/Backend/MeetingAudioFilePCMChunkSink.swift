@@ -251,7 +251,7 @@ final nonisolated class MeetingAudioFilePCMChunkSink: MeetingAudioChunkSink, @un
 
     // MARK: - ABL and checked arithmetic
 
-    private final class AudioList {
+    final class AudioList {
         let pointer: UnsafeMutablePointer<AudioBufferList>; let retained: CMBlockBuffer?
         init(sampleBuffer: CMSampleBuffer) throws {
             var size = 0
@@ -284,40 +284,59 @@ final nonisolated class MeetingAudioFilePCMChunkSink: MeetingAudioChunkSink, @un
 
         deinit { pointer.deallocate() }
         func interleavedFloat32(frames: Int, channels: Int, inputASBD: AudioStreamBasicDescription) throws -> Data {
+            // The ABL and its sample storage belong to this list and its retained CMBlockBuffer.
+            defer { withExtendedLifetime(self) {} }
             let buffers = UnsafeMutableAudioBufferListPointer(pointer)
             let nonInterleaved = (inputASBD.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
-            guard nonInterleaved ? buffers.count == channels : buffers.count == 1,
-                  buffers.allSatisfy({ $0.mData != nil && $0.mNumberChannels == (nonInterleaved ? 1 : UInt32(channels)) })
+            guard frames > 0, channels > 0, let channelCount = UInt32(exactly: channels),
+                  nonInterleaved ? buffers.count == channels : buffers.count == 1,
+                  buffers.allSatisfy({ $0.mData != nil && $0.mNumberChannels == (nonInterleaved ? 1 : channelCount) })
             else { throw MeetingPCMSinkError.invalidSampleBuffer("ABL topology mismatch") }
             let bytesPerChannel = try MeetingAudioFilePCMChunkSink.checkedMultiply(Int64(frames), 4)
             let expectedBytes = try MeetingAudioFilePCMChunkSink.checkedMultiply(bytesPerChannel, nonInterleaved ? 1 : Int64(channels))
             guard buffers.allSatisfy({ Int64($0.mDataByteSize) == expectedBytes }) else { throw MeetingPCMSinkError.invalidSampleBuffer("ABL byte count mismatch") }
             let count = try MeetingAudioFilePCMChunkSink.checkedMultiply(Int64(frames), Int64(channels))
             var output = try Data(count: Int(MeetingAudioFilePCMChunkSink.checkedMultiply(count, 4)))
-            output.withUnsafeMutableBytes { out in
-                // Buffer size and channel topology are validated before this synchronous C call.
+
+            // Every source was checked above and Core Media supplied 16-byte alignment.
+            func source(_ index: Int) -> UnsafePointer<Float> {
                 // swiftlint:disable:next force_unwrapping
-                let dst = out.baseAddress!.assumingMemoryBound(to: Float.self)
-                if nonInterleaved {
-                    // Buffer size and channel topology are validated before this synchronous C call.
-                    // swiftlint:disable:next force_unwrapping
-                    let src = buffers.map { $0.mData!.assumingMemoryBound(to: Float.self) }
-                    for frame in 0..<frames {
-                        for channel in 0..<channels {
-                            dst[frame * channels + channel] = src[channel][frame]
-                        }
+                UnsafePointer(buffers[index].mData!.assumingMemoryBound(to: Float.self))
+            }
+            try output.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
+                guard let dst = bytes.baseAddress else { throw MeetingPCMSinkError.invalidSampleBuffer("empty PCM storage") }
+                // The magnitude bits of every NaN or infinity are >= +infinity. Reduce them
+                // while copying so that validation needs neither a branch per sample nor a second pass.
+                var peak: UInt32 = 0
+                if buffers.count == 1 {
+                    let samples = source(0)
+                    for i in 0..<Int(count) {
+                        let value = samples[i]
+                        dst.storeBytes(of: value, toByteOffset: i * 4, as: Float.self)
+                        peak = max(peak, value.magnitude.bitPattern)
+                    }
+                } else if buffers.count == 2 {
+                    let left = source(0), right = source(1)
+                    for i in 0..<frames {
+                        let l = left[i], r = right[i]
+                        dst.storeBytes(of: l, toByteOffset: i * 8, as: Float.self)
+                        dst.storeBytes(of: r, toByteOffset: i * 8 + 4, as: Float.self)
+                        peak = max(peak, l.magnitude.bitPattern, r.magnitude.bitPattern)
                     }
                 } else {
-                    // Buffer size and channel topology are validated before this synchronous C call.
-                    // swiftlint:disable:next force_unwrapping
-                    let src = buffers[0].mData!.assumingMemoryBound(to: Float.self)
-                    for i in 0..<Int(count) {
-                        dst[i] = src[i]
+                    let frameBytes = channels * MemoryLayout<Float>.stride
+                    for channel in buffers.indices {
+                        let samples = source(channel)
+                        var offset = channel * MemoryLayout<Float>.stride
+                        for frame in 0..<frames {
+                            let value = samples[frame]
+                            dst.storeBytes(of: value, toByteOffset: offset, as: Float.self)
+                            offset += frameBytes
+                            peak = max(peak, value.magnitude.bitPattern)
+                        }
                     }
                 }
-            }
-            for value in output.withUnsafeBytes({ $0.bindMemory(to: Float.self) }) where !value.isFinite {
-                throw MeetingPCMSinkError.nonFiniteSample
+                guard peak < Float.infinity.bitPattern else { throw MeetingPCMSinkError.nonFiniteSample }
             }
             return output
         }

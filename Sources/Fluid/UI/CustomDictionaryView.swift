@@ -287,12 +287,7 @@ struct CustomDictionaryView: View {
             let request = self.voiceCountRequest
             let profiles = await PronunciationDictionaryStore.shared.allProfiles()
             guard !Task.isCancelled, self.isProfileVisible, self.voiceCountRequest == request else { return }
-            self.savedVoiceSummaries = Dictionary(uniqueKeysWithValues: self.entries.map { entry in
-                let captures = profiles.filter {
-                    $0.dictionaryEntryID == entry.id && $0.label.caseInsensitiveCompare(entry.replacement) == .orderedSame
-                }.flatMap(\.enrollments)
-                return (entry.id, DictionarySavedAudioSummary.from(captures))
-            })
+            self.savedVoiceSummaries = DictionarySavedAudioSummary.byEntry(self.entries, profiles: profiles)
         }
         .onReceive(NotificationCenter.default.publisher(for: PronunciationDictionaryStore.didChangeNotification).receive(on: RunLoop.main)) { _ in
             self.savedVoiceRevision &+= 1
@@ -372,7 +367,10 @@ struct CustomDictionaryView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .parakeetVocabularyDidChange)) { _ in
             self.reloadTracker.needsReload = true
-            guard !self.formattingOnly else { return }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .dictionaryReplacementsDidChange)) { _ in
+            self.reloadTracker.needsReload = true
+            guard !self.formattingOnly, self.isProfileVisible else { return }
             self.entries = SettingsStore.shared.customDictionaryEntries
             self.pronunciationRevisionNoticeRefresh &+= 1
         }
@@ -1410,9 +1408,6 @@ struct CustomDictionaryView: View {
         guard self.isProfileVisible else { return }
         SettingsStore.shared.customDictionaryEntries = self.entries
         if let entry { DictionaryRejectionService.shared.confirm(entry, spellings: spellings) }
-        // Invalidate cached regex patterns so changes take effect immediately
-        ASRService.invalidateDictionaryCache()
-        NotificationCenter.default.post(name: .parakeetVocabularyDidChange, object: nil)
     }
 
     private func addReplacementEntry(_ entry: SettingsStore.CustomDictionaryEntry) {
@@ -2055,6 +2050,7 @@ struct CustomDictionaryView: View {
             self.trainingStatusMessage = "These spellings are already covered. Nothing new was saved."
             return
         }
+        var savedPronunciation = false
         if savePronunciation, let entry, let modelKey = enrollments.first?.modelKey {
             do {
                 let savedProfiles = await pronunciationStore.profiles(modelKey: modelKey)
@@ -2091,6 +2087,7 @@ struct CustomDictionaryView: View {
                             SettingsStore.shared.customDictionaryEntries == originalEntries
                     }
                 )
+                savedPronunciation = true
             } catch {
                 guard PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork,
                       self.trainingSaveID == saveID, !Task.isCancelled else { return }
@@ -2116,6 +2113,9 @@ struct CustomDictionaryView: View {
         }
         self.entries = updatedEntries
         self.saveEntries(confirming: entry, spellings: confirmed)
+        if savedPronunciation, selectionIsCurrent() {
+            self.asr.prepareSavedPronunciations()
+        }
         self.wizardSavedWord = replacementText
         self.resetTraining()
         self.wizardStep = .saved
@@ -2422,12 +2422,26 @@ struct CustomDictionaryView: View {
     private func deleteEntry(_ entry: SettingsStore.CustomDictionaryEntry) {
         guard self.isProfileVisible else { return }
         let pronunciationStore = PronunciationDictionaryStore.shared
-        self.entries.removeAll { $0.id == entry.id }
+        guard let remaining = Self.removingConfirmed(entry, from: self.settings.customDictionaryEntries) else {
+            self.entries = self.settings.customDictionaryEntries
+            return
+        }
+        self.entries = remaining
         self.saveEntries()
         Task {
-            guard self.isProfileVisible else { return }
+            guard self.isProfileVisible,
+                  !self.settings.customDictionaryEntries.contains(where: { $0.id == entry.id }) else { return }
             try? await pronunciationStore.delete(dictionaryEntryID: entry.id)
         }
+    }
+
+    /// The confirmation describes the word as it was when the menu opened.
+    /// A subsequent edit also invalidates consent to remove its recordings.
+    static func removingConfirmed(
+        _ entry: SettingsStore.CustomDictionaryEntry, from current: [SettingsStore.CustomDictionaryEntry]
+    ) -> [SettingsStore.CustomDictionaryEntry]? {
+        guard current.filter({ $0.id == entry.id }) == [entry] else { return nil }
+        return current.filter { $0.id != entry.id }
     }
 
     private func allExistingTriggers(excluding entryId: UUID? = nil) -> DictionaryTriggerIndex {

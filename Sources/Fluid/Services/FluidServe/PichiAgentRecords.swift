@@ -264,7 +264,7 @@ nonisolated enum PichiAgentMeetings {
                 return !isEcho
             }
             if !isEcho, let text = text.flatMap(scan.string) {
-                result.append((start.map { self.seconds(scan, $0) } ?? 0, end.map { self.seconds(scan, $0) } ?? 0, result.count, text))
+                result.append((start.map { self.seconds(scan, $0) } ?? 0, end.map { self.seconds(scan, $0) } ?? 0, result.count, UnknownLetters.read(text)))
             }
             return true
         }

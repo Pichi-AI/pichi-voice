@@ -100,7 +100,7 @@ struct DictionarySavedSamplesView: View {
         .onReceive(NotificationCenter.default.publisher(for: PrivateProfileService.willConceal)) { _ in
             self.playback.stop(); self.samples = []; self.deletion = nil; self.error = nil; self.dismiss()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .parakeetVocabularyDidChange).receive(on: RunLoop.main)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .dictionaryReplacementsDidChange).receive(on: RunLoop.main)) { _ in
             if !self.isCurrent { self.playback.stop(); self.dismiss() }
         }
         .onChange(of: self.recordingBusy) { _, busy in if busy { self.playback.stop() } }

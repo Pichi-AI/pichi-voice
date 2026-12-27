@@ -306,7 +306,8 @@ final class AutomaticDictionaryCorrectionTracker {
     private var verificationTask: Task<Void, Never>?
     private var timeoutTask: Task<Void, Never>?
     private var debounceTask: Task<Void, Never>?
-    private var evidencePreparationTasks: [UUID: Task<Void, Never>] = [:]
+    private var pendingSaves: [(id: UUID, save: @MainActor () -> Void)] = []
+    private var preparationTask: Task<Void, Never>?
     private var undoDelays: [UUID: Task<Void, Never>] = [:]
     private var pendingUndo: PendingUndo?
     private var silence: Task<Void, Never>?
@@ -340,9 +341,8 @@ final class AutomaticDictionaryCorrectionTracker {
     private var keysPressed: Int? { self.editor == nil ? PasteVerifier.keysPressed() : self.editor?.keysPressed }
 
     func settleCorrections() async {
-        for task in Array(self.evidencePreparationTasks.values) + Array(self.correctionRevocations.values) {
-            await task.value
-        }
+        await self.preparationTask?.value
+        for task in Array(self.correctionRevocations.values) { await task.value }
     }
 
 
@@ -419,15 +419,16 @@ final class AutomaticDictionaryCorrectionTracker {
         self.fieldBeforeDictation = nil
         self.expirePrevious?.cancel()
         self.suggestionGeneration = UUID()
-        self.evidencePreparationTasks.values.forEach { $0.cancel() }
-        self.evidencePreparationTasks.removeAll()
+        self.preparationTask?.cancel()
+        self.preparationTask = nil
+        self.pendingSaves.removeAll()
         self.stopObservation("cancelled")
         self.overlay.hideSuggestion()
     }
 
     func prepareForPrivateProfileTransition() async {
-        let tasks = [verificationTask, timeoutTask, debounceTask, repeatVerificationTask, selectionSettlingTask, echoSettlingTask, silence, polling, evidenceExpiry, expirePrevious] +
-            (Array(self.undoDelays.values) + Array(self.evidencePreparationTasks.values) + Array(self.correctionRevocations.values)).map(Optional.some)
+        let tasks = [verificationTask, timeoutTask, debounceTask, repeatVerificationTask, selectionSettlingTask, echoSettlingTask, silence, polling, evidenceExpiry, expirePrevious, preparationTask] +
+            (Array(self.undoDelays.values) + Array(self.correctionRevocations.values)).map(Optional.some)
         self.cancel()
         self.undoDelays.values.forEach { $0.cancel() }
         self.undoDelays.removeAll()
@@ -437,10 +438,12 @@ final class AutomaticDictionaryCorrectionTracker {
     }
 
     /// Recording and delivery finish the old edit without cancelling its admitted save.
-    /// The last keystrokes may not have been read yet, so an unfinished word is read once more.
+    /// Even a whole correction can arrive between the last read and the recording shortcut.
     func finishForDictation() {
         defer { self.readFieldBeforeDictation() }
-        guard let session = self.session, session.pendingCorrection != nil else { return self.finishObservation() }
+        guard let session = self.session else { return self.finishObservation() }
+        guard !self.isClosing else { return }
+        self.isClosing = true
         if self.editor?.endsWithModifier ?? PasteVerifier.endsWithModifier() { self.session?.field.countModifier() }
         if let editor = self.editor { return self.finishObservation(reading: editor.snapshot()) }
         let generation = self.observationID, element = session.element, pid = session.pid
@@ -1038,15 +1041,32 @@ final class AutomaticDictionaryCorrectionTracker {
     }
 
     private func detected(in pending: PendingCorrection) -> AutomaticDictionaryCorrectionCandidate? {
-        AutomaticDictionaryCorrectionDetector.candidate(
-            before: pending.beforeValue,
-            after: pending.afterValue,
-            insertedRange: pending.insertedRange,
-            allowsInsertionAtEnd: true,
-            knownCanonicalTerms: self.session?.knownCanonicalTerms ?? [],
-            endingAt: pending.end,
-            isTypedOn: pending.isTypedOn
-        )
+        func detect(terms: [String]) -> AutomaticDictionaryCorrectionCandidate? {
+            AutomaticDictionaryCorrectionDetector.candidate(
+                before: pending.beforeValue,
+                after: pending.afterValue,
+                insertedRange: pending.insertedRange,
+                allowsInsertionAtEnd: true,
+                knownCanonicalTerms: terms,
+                endingAt: pending.end,
+                isTypedOn: pending.isTypedOn
+            )
+        }
+        let terms = self.session?.knownCanonicalTerms ?? []
+        let candidate = detect(terms: terms)
+        guard let candidate, let range = candidate.sourceUTF16Range, candidate.addedStart.isEmpty else { return candidate }
+        for approval in self.session?.approvals ?? [] where approval.isValid {
+            guard let original = approval.originalRange,
+                  let phrase = pending.sourceMap.revisedPhrase(approval.text,
+                      original: original,
+                      editing: range,
+                      heard: candidate.heardText,
+                      replacement: candidate.correctedText) else { continue }
+            // Reuse the compound detector's range, boundary and ambiguity checks. The
+            // proposed spelling is local to this edit and is never a dictionary rule.
+            return detect(terms: terms + [phrase])
+        }
+        return candidate
     }
 
     private func evaluate(_ pending: PendingCorrection, teaches: Bool = true) {
@@ -1222,9 +1242,7 @@ final class AutomaticDictionaryCorrectionTracker {
         if let map = self.session?.textMap, self.session?.repeats.isStopped == true,
            !DictionaryCorrectionReplacementPlan.unfinishedRanges(of: repeatSource, replacement: candidate.correctedText, in: map.text,
                scope: NSRange(location: 0, length: map.text.utf16.count), ignoringCase: true).isEmpty { approval.failedRepeat = true }
-        let generation = self.suggestionGeneration
-        let preparationID = candidate.id
-        guard self.evidencePreparationTasks.count < 32 else {
+        guard self.pendingSaves.count < 32 else {
             self.skipped("preparation_capacity")
             self.overlay.show(candidate: candidate) { _ in }
             return
@@ -1234,16 +1252,28 @@ final class AutomaticDictionaryCorrectionTracker {
         var wordCandidate = candidate
         wordCandidate.trainingExample = nil
         let evidence = context.flatMap { self.evidence(for: $0) }
-        // Corrections are saved and shown in the order the person made them.
-        let earlier = Array(self.evidencePreparationTasks.values) + Array(self.correctionRevocations.values)
-        self.evidencePreparationTasks[preparationID] = Task { @MainActor [weak self, approval] in
-            defer { self?.evidencePreparationTasks.removeValue(forKey: preparationID) }
+        // Only live approvals occupy a slot. A revision releases its predecessor's
+        // evidence immediately, even if the spelling lookup has not run yet.
+        self.pendingSaves.append((approval.id, { [weak self] in
+            self?.saveApproved(wordCandidate, approval: approval, evidence: evidence, pendingArchive: pendingArchive, archiveWasRequested: archiveWasRequested)
+        }))
+        guard self.preparationTask == nil else { return }
+        let generation = self.suggestionGeneration
+        self.preparationTask = Task { @MainActor [weak self] in
             await DictionaryAudioLearningService.prepareSpellingLookup()
-            for task in earlier {
-                await task.value
+            guard let self else { return }
+            defer {
+                if self.suggestionGeneration == generation { self.preparationTask = nil }
             }
-            guard !Task.isCancelled, approval.isValid, let self, self.suggestionGeneration == generation else { return }
-            self.saveApproved(wordCandidate, approval: approval, evidence: evidence, pendingArchive: pendingArchive, archiveWasRequested: archiveWasRequested)
+            while !Task.isCancelled, self.suggestionGeneration == generation, !self.pendingSaves.isEmpty {
+                // A previous spelling may still own the trigger needed by the next save.
+                if let revocation = self.correctionRevocations.values.first {
+                    await revocation.value
+                    continue
+                }
+                self.pendingSaves.removeFirst().save()
+                if !self.pendingSaves.isEmpty { await Task.yield() }
+            }
         }
     }
 
@@ -1336,7 +1366,7 @@ final class AutomaticDictionaryCorrectionTracker {
     private func revoke(_ approval: CorrectionApproval) {
         guard approval.isValid else { return }
         approval.isValid = false
-        self.evidencePreparationTasks[approval.id]?.cancel()
+        self.pendingSaves.removeAll { $0.id == approval.id }
         let learning = self.learning
         learning.discardPendingEvidence(approval.id)
         self.overlay.withdrawSavedCorrection(approval.id)

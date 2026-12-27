@@ -658,6 +658,7 @@ private final class MeetingProviderLanguagePin {
         case apple(String)
         case cohere(SettingsStore.CohereLanguage)
         case cohereV2(SettingsStore.CohereV2Language)
+        case indic(IndicLanguage)
         case nemotron(SettingsStore.NemotronLanguage)
     }
 
@@ -666,6 +667,7 @@ private final class MeetingProviderLanguagePin {
         case apple(String)
         case cohere(SettingsStore.CohereLanguage)
         case cohereV2(SettingsStore.CohereV2Language)
+        case indic(IndicLanguage)
         case nemotron(SettingsStore.NemotronLanguage)
     }
 
@@ -694,6 +696,9 @@ private final class MeetingProviderLanguagePin {
         case let .cohereV2(language):
             self.desired = .cohereV2(language)
             self.restoration = .cohereV2(settings.selectedCohereV2Language)
+        case let .indic(language, _):
+            self.desired = .indic(language)
+            self.restoration = .indic(settings.selectedIndicLanguage)
         case let .nemotron(language):
             self.desired = .nemotron(language)
             self.restoration = .nemotron(settings.selectedNemotronLanguage)
@@ -707,6 +712,7 @@ private final class MeetingProviderLanguagePin {
         case let .apple(identifier): self.settings.selectedAppleSpeechLocaleIdentifier = identifier
         case let .cohere(language): self.settings.selectedCohereLanguage = language
         case let .cohereV2(language): self.settings.selectedCohereV2Language = language
+        case let .indic(language): self.settings.selectedIndicLanguage = language
         case let .nemotron(language): self.settings.selectedNemotronLanguage = language
         }
     }
@@ -721,6 +727,8 @@ private final class MeetingProviderLanguagePin {
             self.settings.selectedCohereLanguage = language
         case let .cohereV2(language):
             self.settings.selectedCohereV2Language = language
+        case let .indic(language):
+            self.settings.selectedIndicLanguage = language
         case let .nemotron(language):
             self.settings.selectedNemotronLanguage = language
         }
@@ -1076,7 +1084,7 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         var output = [Float](repeating: 0, count: totalSamples)
         for span in Self.referenceSpans(micSessionRange: micSessionRange, appChunks: appChunks, origin: origin) {
             guard let samples = try? Self.readSamples(
-                fileURL: span.chunk.fileURL(relativeTo: sessionDirectory),
+                file: span.chunk.storedSound.open(at: span.chunk.fileURL(relativeTo: sessionDirectory)),
                 startSeconds: span.localRange.lowerBound,
                 endSeconds: span.localRange.upperBound
             ) else { continue }
@@ -2921,7 +2929,9 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         remoteSpeech: inout [TimelineInterval],
         pendingTurns: inout [PendingDiarizedTurn]
     ) async throws {
-        let url = chunk.fileURL(relativeTo: context.sessionDirectory)
+        let sound = try await chunk.soundFile(in: context.sessionDirectory)
+        defer { withExtendedLifetime(sound) {} }
+        let url = sound.url
         let chunkOffset = chunk.presentationStart.seconds - context.origin
         // Preflight readability once, provider-independent, so a garbage file is skipped
         // uniformly instead of only surfacing via a post-transcription duration read.
@@ -3165,7 +3175,9 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         stagedTurns: inout [StagedMicrophoneTurn],
         pendingTurns: inout [PendingDiarizedTurn]
     ) async throws {
-        let url = chunk.fileURL(relativeTo: context.sessionDirectory)
+        let sound = try await chunk.soundFile(in: context.sessionDirectory)
+        defer { withExtendedLifetime(sound) {} }
+        let url = sound.url
         let chunkOffset = chunk.presentationStart.seconds - context.origin
         let chunkDuration = try await Task.detached(priority: .userInitiated) {
             try Self.audioDuration(url)
@@ -3865,6 +3877,12 @@ final class MeetingProcessingPipeline: MeetingProcessingControlling {
         } catch {
             throw MeetingProcessingError.audioUnreadable
         }
+        return try self.readSamples(file: audioFile, startSeconds: startSeconds, endSeconds: endSeconds)
+    }
+
+    private nonisolated static func readSamples(
+        file audioFile: any MeetingSoundReading, startSeconds: TimeInterval, endSeconds: TimeInterval?
+    ) throws -> [Float] {
         let sampleRate = audioFile.processingFormat.sampleRate
         guard sampleRate > 0 else { throw MeetingProcessingError.audioUnreadable }
         let fileDuration = Double(audioFile.length) / sampleRate

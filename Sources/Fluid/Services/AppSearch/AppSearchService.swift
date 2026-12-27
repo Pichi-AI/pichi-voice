@@ -97,7 +97,9 @@ final class AppSearchService: ObservableObject {
     private var token: ZeppelinCancellationToken?
     private var tokenID: UUID?
     private var chatAvailabilitySubscription: AnyCancellable?
+    private var replacementSubscription: AnyCancellable?
     private var vocabularySubscription: AnyCancellable?
+    private var seasonalThemeSubscription: AnyCancellable?
     private var vocabularyTerms: [ParakeetVocabularyStore.VocabularyConfig.Term] = []
     private var hasVocabularySnapshot = false
     private var opened: (target: AppSearchHit.Target, words: String)?
@@ -125,6 +127,9 @@ final class AppSearchService: ObservableObject {
     }
 
     private func subscribe(notificationCenter: NotificationCenter = .default) {
+        self.replacementSubscription = notificationCenter.publisher(for: .dictionaryReplacementsDidChange)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refresh() }
         self.vocabularySubscription = notificationCenter.publisher(for: .parakeetVocabularyDidChange)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
@@ -134,6 +139,8 @@ final class AppSearchService: ObservableObject {
                 self.hasVocabularySnapshot = false
                 self.refresh()
             }
+        self.seasonalThemeSubscription = SeasonalTheme.shared.$current.dropFirst()
+            .sink { [weak self] _ in self?.refresh() }
         self.chatAvailabilitySubscription = ChatHistoryStore.shared.$sessions
             .map { Set($0.filter { !$0.isArchived }.map(\.id)) }
             .removeDuplicates()
@@ -184,6 +191,8 @@ final class AppSearchService: ObservableObject {
         self.query = ""
         self.opened = nil
         self.chatAvailabilitySubscription = nil
+        self.replacementSubscription = nil
+        self.seasonalThemeSubscription = nil
         self.vocabularySubscription = nil
         self.vocabularyGeneration &+= 1
         self.vocabularyTerms = []

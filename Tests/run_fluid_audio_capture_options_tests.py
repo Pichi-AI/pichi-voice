@@ -31,6 +31,9 @@ def method(source, signature):
 options = between(fluid, "    private struct DictationCaptureOptions", "\n    init(")
 getters = between(fluid, "    private var effectiveExperimentalUnifiedFinalEnabled", "    /// Read the actor-owned store")
 getters += method(fluid, "    private var effectiveCustomDictionaryEntries")
+# A new lease retires previous preview and pronunciation decisions even for a warm engine.
+getters += "\n" + method(fluid, "    func resetStreamingPreviewCache()")
+getters += "\n" + method(fluid, "    private func resetIncrementalSession()")
 enhancements = between(fluid, "nonisolated struct FluidAudioProviderEnhancementOptions", "\n#if arch(arm64)")
 # Compile the whole actual vocabulary store, including its existing tokenization method.
 # The neighboring CTC types below perform no download, loading or inference.
@@ -54,7 +57,17 @@ fields = '''
     var pronunciationModelKey = ""
     var modelCacheRootForTesting: URL?
     var automaticPronunciationProfiles: [PronunciationDictionaryProfile] = []
-    var hasEligibleExplicitPronunciationProfiles = true
+    var hasEligibleExplicitPronunciationProfiles = false
+    var didLoadAutomaticPronunciationProfiles = false
+    var latestStreamingPreviewText = ""
+    var latestStreamingPreviewSampleCount = 0
+    var latestStreamingPreviewFinishedAt: TimeInterval?
+    var recordingGeneration = UUID()
+    var incrementalSession: Int?
+    var incrementalAcceptedSampleCount = 0
+    var incrementalPronunciationProfiles: [PronunciationDictionaryProfile] = []
+    var incrementalSharedFeatures = false
+    var incrementalSharedEvidence: [Int] = []
     var temporalWarmRequest: Int?
     var temporalWarmTask: Task<Void, Never>?
     init(model: SettingsStore.SpeechModel? = nil, boosting: Bool = true, enhancements: FluidAudioProviderEnhancementOptions? = nil) {

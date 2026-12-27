@@ -171,6 +171,10 @@ final class PichiMeetingPageUITests: XCTestCase {
     // MARK: - Navigation
 
     func testPageOpensMeetingsByRouteAndReturnsHome() async throws {
+        // Compare the card itself. A randomly placed seasonal particle can cover the sampled pixel.
+        let seasonal = SettingsStore.shared.seasonalThemeEnabled
+        defer { SettingsStore.shared.seasonalThemeEnabled = seasonal }
+        SettingsStore.shared.seasonalThemeEnabled = false
         let fixture = try await self.makeFixture()
         let model = RouteModel()
         let host = self.host(fixture, model: model)

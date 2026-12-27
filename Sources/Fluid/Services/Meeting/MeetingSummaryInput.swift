@@ -72,7 +72,7 @@ nonisolated enum MeetingSummaryInput {
 
     static func contentFingerprint(for session: MeetingSession, timeZone: TimeZone? = nil) -> String {
         // Keep the title in the model's input, but exclude it from summary validity.
-        var source = session
+        var source = session.asSaved
         source.title = ""
         return self.fingerprint(self.transcript(for: source, timeZone: timeZone))
     }

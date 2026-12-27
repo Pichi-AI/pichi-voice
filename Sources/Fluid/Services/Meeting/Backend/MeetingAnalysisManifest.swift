@@ -98,7 +98,7 @@ nonisolated enum MeetingCodecPriming: Codable, Equatable {
     var isKnown: Bool {
         switch self {
         case .measuredFrames: return true
-        case .notApplicable(.linearPCMFloat32CAFV1): return true
+        case let .notApplicable(encoding) where encoding.isCapture: return true
         case .unknown, .notApplicable: return false
         }
     }
@@ -115,12 +115,12 @@ nonisolated struct MeetingHostClockMapping {
     let mapping: MeetingAudioClockMapping
     private let sampleRate: Double
     private let channelCount: Int?
-    private let hasDisjointHostSpans: Bool
+    private let hasOrderedHostBounds: Bool
 
     init(chunk: MeetingAudioChunk) throws {
         guard let mapping = chunk.clockMapping, let asset = chunk.captureAnalysisAsset,
               asset.role == .captureAnalysis, asset.presence == .ready || chunk.compactAudio != nil,
-              asset.encoding == .linearPCMFloat32CAFV1, asset.validationIssues().isEmpty,
+              asset.encoding.isCapture, asset.validationIssues().isEmpty,
               let assetFrames = asset.frameCount, assetFrames == mapping.frameCount,
               let sampleRate = asset.sampleRate, sampleRate.isFinite, sampleRate > 0 else { throw Failure.invalid }
         let validated = try mapping.validated(expectedFrameCount: assetFrames)
@@ -131,8 +131,8 @@ nonisolated struct MeetingHostClockMapping {
         self.mapping = validated
         self.sampleRate = sampleRate
         self.channelCount = asset.channelCount
-        self.hasDisjointHostSpans = zip(validated.spans, validated.spans.dropFirst()).allSatisfy {
-            $0.hostEnd.seconds <= $1.hostStart.seconds
+        self.hasOrderedHostBounds = zip(validated.spans, validated.spans.dropFirst()).allSatisfy {
+            $0.hostStart.seconds <= $1.hostStart.seconds && $0.hostEnd.seconds <= $1.hostEnd.seconds
         }
     }
 
@@ -148,26 +148,33 @@ nonisolated struct MeetingHostClockMapping {
         return clock.mapping
     }
 
-    static func validatePlaybackSpan(_ span: MeetingAnalysisSpan, chunk: MeetingAudioChunk, origin: Double) throws {
-        let tolerance = MeetingAnalysisManifestSchema.mappingToleranceSeconds
-        guard span.chunk == MeetingAnalysisChunkIdentity(trackID: span.trackID, chunk: chunk),
-              let mapped = try piece(in: span.recordedInterval, chunk: chunk, origin: origin, decoded: span.observed.decoded),
-              abs(mapped.rate - span.presentationMapping.rateRatio) <= tolerance,
-              abs(mapped.source.start - span.sourceLocalInterval.start) <= tolerance,
-              abs(mapped.source.end - span.sourceLocalInterval.end) <= tolerance,
-              abs(span.presentationInterval.start - span.recordedInterval.start) <= tolerance,
-              abs(span.presentationInterval.end - span.recordedInterval.end) <= tolerance,
-              abs(span.presentationMapping.presentationTime(forAnalysisTime: span.analysisInterval.start)
-                - span.recordedInterval.start) <= tolerance,
-              abs(span.presentationMapping.presentationTime(forAnalysisTime: span.analysisInterval.end)
-                - span.recordedInterval.end) <= tolerance else { throw Failure.invalid }
-    }
+    /// Frozen for one playback plan. The identity and clock describe a chunk, but each piece must
+    /// still agree with both, including its own decoded facts and timing.
+    struct PlaybackChunk {
+        private let identity: MeetingAnalysisChunkIdentity
+        private let clock: Result<MeetingHostClockMapping, Error>
 
-    static func piece(in interval: MeetingAnalysisInterval, chunk: MeetingAudioChunk,
-                      origin: Double, decoded: MeetingChunkDecodedFacts? = nil) throws -> Piece? {
-        let clock = try Self(chunk: chunk)
-        if let decoded { try clock.validateDecoded(decoded) }
-        return clock.piece(in: interval, origin: origin)
+        init(trackID: MeetingAudioTrackID, chunk: MeetingAudioChunk) {
+            self.identity = MeetingAnalysisChunkIdentity(trackID: trackID, chunk: chunk)
+            self.clock = Result { try MeetingHostClockMapping(chunk: chunk) }
+        }
+
+        func validate(_ span: MeetingAnalysisSpan, origin: Double) throws {
+            guard span.chunk == self.identity else { throw Failure.invalid }
+            let clock = try self.clock.get()
+            try clock.validateDecoded(span.observed.decoded)
+            let tolerance = MeetingAnalysisManifestSchema.mappingToleranceSeconds
+            guard let mapped = clock.piece(in: span.recordedInterval, origin: origin),
+                  abs(mapped.rate - span.presentationMapping.rateRatio) <= tolerance,
+                  abs(mapped.source.start - span.sourceLocalInterval.start) <= tolerance,
+                  abs(mapped.source.end - span.sourceLocalInterval.end) <= tolerance,
+                  abs(span.presentationInterval.start - span.recordedInterval.start) <= tolerance,
+                  abs(span.presentationInterval.end - span.recordedInterval.end) <= tolerance,
+                  abs(span.presentationMapping.presentationTime(forAnalysisTime: span.analysisInterval.start)
+                    - span.recordedInterval.start) <= tolerance,
+                  abs(span.presentationMapping.presentationTime(forAnalysisTime: span.analysisInterval.end)
+                    - span.recordedInterval.end) <= tolerance else { throw Failure.invalid }
+        }
     }
 
     func piece(in interval: MeetingAnalysisInterval, origin: Double) -> Piece? {
@@ -189,15 +196,17 @@ nonisolated struct MeetingHostClockMapping {
             start >= span.hostStart.seconds - tolerance && end <= span.hostEnd.seconds + tolerance
                 && start < span.hostEnd.seconds - tolerance
         }
-        // Legacy anchors can overlap by one nanosecond due to clock rounding.
-        guard self.hasDisjointHostSpans else { return spans.first(where: containsInterval) }
+        // A one-nanosecond overlap from clock rounding still allows binary search when both
+        // bounds are ordered. Find the first end satisfying both tests, then check its start.
+        // Every later start is at least as late, so it cannot rescue a failed start check.
+        guard self.hasOrderedHostBounds else { return spans.first(where: containsInterval) }
 
         var lower = spans.startIndex
         var upper = spans.endIndex
         while lower < upper {
             let middle = lower + (upper - lower) / 2
-            if start < spans[middle].hostEnd.seconds - tolerance { upper = middle }
-            else { lower = middle + 1 }
+            let spanEnd = spans[middle].hostEnd.seconds
+            if start < spanEnd - tolerance, end <= spanEnd + tolerance { upper = middle } else { lower = middle + 1 }
         }
         guard lower < spans.endIndex, containsInterval(spans[lower]) else { return nil }
         return spans[lower]
@@ -680,6 +689,9 @@ nonisolated struct MeetingAnalysisChunkIdentity: Codable, Equatable, Hashable {
     /// The authoritative bytes used for analysis. For legacy chunks these equal the stored chunk
     /// fields; for an activated PCM-first chunk they point at the ready capture-analysis asset.
     let analysisEncoding: MeetingAudioEncoding?
+    /// Pichi: where the chunk begins in the recording's one file. Nil for a file of its own.
+    let recordingTrack: UInt32?
+    let recordingStartFrame: Int64?
 
     init(trackID: MeetingAudioTrackID, chunk: MeetingAudioChunk) {
         self.trackID = trackID
@@ -689,12 +701,14 @@ nonisolated struct MeetingAnalysisChunkIdentity: Codable, Equatable, Hashable {
         if let asset = chunk.captureAnalysisAsset,
            asset.presence == .ready || chunk.compactAudio != nil,
            asset.role == .captureAnalysis,
-           asset.encoding == .linearPCMFloat32CAFV1
+           asset.encoding.isCapture
         {
             self.relativeFilePath = asset.relativeFilePath
             self.storedByteCount = asset.byteCount
             self.storedSHA256 = asset.sha256 ?? ""
             self.analysisEncoding = asset.encoding
+            self.recordingTrack = asset.recordingTrack
+            self.recordingStartFrame = asset.startFrame
         } else {
             self.relativeFilePath = chunk.relativeFilePath
             self.storedByteCount = chunk.byteCount
@@ -705,6 +719,8 @@ nonisolated struct MeetingAnalysisChunkIdentity: Codable, Equatable, Hashable {
             self.analysisEncoding = chunk.audioSchemaVersion == nil
                 ? nil
                 : .legacyAACUnknownPrimingV1
+            self.recordingTrack = nil
+            self.recordingStartFrame = nil
         }
     }
 
@@ -871,9 +887,12 @@ nonisolated struct MeetingAnalysisSpan: Codable, Equatable, Identifiable {
     }
 
     /// The file that was read. It differs from the captured one when a compact copy has replaced that.
-    var storedFile: (path: String, byteCount: Int64, sha256: String) {
-        if let compact = self.observed.compactAudio { return (compact.relativeFilePath, compact.byteCount, compact.sha256 ?? "") }
-        return (self.chunk.relativeFilePath, self.storedByteCount, self.storedSHA256)
+    var storedFile: MeetingStoredSound {
+        if let compact = self.observed.compactAudio { return .init(compact) }
+        let place = self.chunk.recordingTrack.flatMap { track in
+            self.chunk.recordingStartFrame.map { MeetingStoredSound.Place(track: track, frames: $0..<($0 + self.observed.decoded.frameCount)) }
+        }
+        return .init(path: self.chunk.relativeFilePath, byteCount: self.storedByteCount, sha256: self.storedSHA256, place: place)
     }
 
     /// Stable across rebuilds of the same attempt: derived from identity and piece position, not

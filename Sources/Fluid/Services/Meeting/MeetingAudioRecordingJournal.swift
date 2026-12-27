@@ -36,6 +36,9 @@ final nonisolated class MeetingAudioRecordingJournal: @unchecked Sendable {
     private var finishing = false
     private var recordedThrough = -1
     private var pendingRecovery = Set<UUID>()
+    // The writer appends chunks in place. A checkpoint need not revisit a settled prefix.
+    // This is an array count, independent of gaps in the recorded sequence numbers.
+    private var settledCount = 0
     /// The last header (a track without chunks) that reached the disk. Guarded by `lock`.
     private var persistedHeader: MeetingAudioTrack?
 
@@ -95,7 +98,10 @@ final nonisolated class MeetingAudioRecordingJournal: @unchecked Sendable {
         if snapshot.final {
             recovered = Dictionary((try? self.ledger.readCaptures(trackID: track.id, kind: track.kind))?.map { ($0.id, $0) } ?? [], uniquingKeysWith: { first, _ in first })
         } else { recovered = [:] }
-        for index in track.chunks.indices {
+        // At Stop a journal receipt may still be travelling back to the writer, so reconcile
+        // the entire final snapshot against the ledger, including already settled records.
+        let first = snapshot.final ? 0 : min(self.settledCount, track.chunks.count)
+        for index in first..<track.chunks.count {
             var chunk = track.chunks[index]
             if chunk.sequence <= self.recordedThrough, !self.pendingRecovery.contains(chunk.id) {
                 if snapshot.final, chunk.finalizationState == .writing,
@@ -107,15 +113,13 @@ final nonisolated class MeetingAudioRecordingJournal: @unchecked Sendable {
             if chunk.finalizationState == .writing {
                 do {
                     try self.hook?(.finalize)
-                    let file = try MeetingAudioFilePCMChunkSink.recoverClosedCapture(chunk, in: self.directory)
-                    chunk.relativeFilePath = file.relativeFilePath
-                    chunk.byteCount = file.byteCount; chunk.sha256 = file.sha256
-                    chunk.finalizationState = .finalized
-                    chunk.captureAnalysisAsset = .init(role: .captureAnalysis, encoding: .linearPCMFloat32CAFV1,
-                        presence: .ready, relativeFilePath: file.relativeFilePath, byteCount: file.byteCount,
-                        sha256: file.sha256, sampleRate: file.sampleRate, channelCount: file.channelCount, frameCount: file.frameCount)
+                    // Nothing follows the last snapshot: what the disk did not take by now is lost, the rest is kept.
+                    chunk = try chunk.recovered(in: self.directory, isRecovering: snapshot.final)
+                } catch MeetingRecordingContainer.Failure.notYetWritten where !snapshot.final {
+                    // Its last packets come with the sound that follows; the next snapshot finds them.
                 } catch { failure = failure ?? error }
             }
+            if snapshot.final, chunk.lacksSound(of: track.chunks[index]) { track.health.droppedSampleCount += 1 }
             // Even a not-yet-verified partial has an exact recovery extent and clock. It is
             // never admitted to inference until recovery independently validates the container.
             var captureRecorded = false
@@ -126,7 +130,12 @@ final nonisolated class MeetingAudioRecordingJournal: @unchecked Sendable {
                 if chunk.finalizationState == .writing { self.pendingRecovery.insert(chunk.id) }
                 else { self.pendingRecovery.remove(chunk.id) }
                 captureRecorded = true
-            } catch { failure = failure ?? error }
+            } catch {
+                // A later chunk can succeed in this same batch. Its sequence must not
+                // let recordedThrough hide the earlier write failure on the next retry.
+                self.pendingRecovery.insert(chunk.id)
+                failure = failure ?? error
+            }
             // The ready terminal is an optional acknowledgement of PCM and a capture record that are
             // already durable. Its failure is logged once and never fails the journal or keeps the
             // chunk pending, so later metadata completions and the Stop receipt still succeed.
@@ -137,11 +146,14 @@ final nonisolated class MeetingAudioRecordingJournal: @unchecked Sendable {
                                                source: "MeetingAudioRecordingJournal")
                 }
             }
-            track.chunks[index] = chunk
+            // Only the final manifest needs a modified copy of the complete chunk array.
+            if snapshot.final { track.chunks[index] = chunk }
             updates.append(chunk)
         }
         if snapshot.final {
             do { try self.writeManifest(track, includeChunks: true) } catch { failure = failure ?? error }
+        } else if failure == nil, self.pendingRecovery.isEmpty {
+            self.settledCount = track.chunks.count
         }
         return (updates, failure)
     }

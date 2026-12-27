@@ -8,6 +8,8 @@ final class MeetingPlaybackProgress: ObservableObject {
     @Published var elapsed: Double = 0
     @Published var duration: Double = 0
     @Published var isPlaying = false
+    /// The picture of what plays. It fills while the sound is being read.
+    @Published var wave: MeetingSoundWave?
 }
 
 /// One player for the visible transcript. Never changes capture, speaker or persisted state.
@@ -15,15 +17,31 @@ final class MeetingPlaybackProgress: ObservableObject {
 final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionParticipant {
     @Published private(set) var activeSegmentID: MeetingTranscriptSegmentID?
     @Published private(set) var isLoading = false
+    /// The sound came to its end, so no paragraph plays any more. The player stays for whoever wants to hear a part again.
+    @Published private(set) var hasEnded = false
     @Published private(set) var errorMessage: String?
     let progress = MeetingPlaybackProgress()
+    /// Many times a second while a whole recording plays, for a text that marks each word as it is said.
+    let moments = PassthroughSubject<Void, Never>()
     private var timeObserver: Any?
+    private var momentObserver: Any?
     private var isSeeking = false
     private static let unavailable = "This audio chunk is unavailable. Its recording may have been deleted or its timing could not be verified."
     /// Grows with every jump to another moment.
     private(set) var seekRevision = 0
     private(set) var player: AVPlayer?
     private var loadTask: Task<Void, Never>?
+    private var waveTask: Task<Void, Never>?
+    private var wordTask: Task<Void, Never>?
+    private var finishing: [UUID: Task<Void, Never>] = [:]
+    /// The last picture that was read to its end, so that playing the same again shows it at once.
+    private var lastWave: (sound: PlayedSound, wave: MeetingSoundWave)?
+    private struct PlayedSound: Equatable {
+        /// No paragraph stands for the whole recording, which sounds the same whichever word began it.
+        let session: MeetingSessionID, segments: [MeetingTranscriptSegmentID]
+        let stretches: [MeetingSegmentPlaybackPlan.Stretch], duration: Double
+    }
+
     private var endObserver: NSObjectProtocol?
     private var failureObserver: NSObjectProtocol?
     private var statusObserver: NSKeyValueObservation?
@@ -32,13 +50,17 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     private var activeSegmentIDs: [MeetingTranscriptSegmentID] = []
     /// Set while a whole track plays rather than a paragraph. Then the times are the recording's own.
     private var activeTrackID: UUID?
-    private var activeSessionID: MeetingSessionID?
-    private var places: [MeetingSegmentPlaybackPlan.Place] = []
+    /// The tracks of a whole recording as the player has them.
+    private var soundTracks: [UUID: CMPersistentTrackID] = [:]
+    private(set) var activeSessionID: MeetingSessionID?
+    private var timeline = MeetingSegmentPlaybackPlan.Timeline([])
     private var activeOwnership: MeetingProfileOwnership?
     /// Where the sound that plays stands in the recording. Time without sound is left out of what plays.
     private var stretches: [MeetingSegmentPlaybackPlan.Stretch] = []
     /// Where playback begins once the sound is loaded; nil begins at the start.
     private var firstPosition: Double?
+    /// The silence before this moment is passed over when playback begins there.
+    private var firstSoundLimit: Double?
     /// Pichi: the clicked word has no time of its own, so the sound began near it.
     @Published private(set) var isApproximate = false
     /// The files being played stay where they are until playback stops.
@@ -47,17 +69,36 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     private let store: any MeetingSessionStoring
     private let audioSession: any MeetingPlaybackAudioSessionControlling
 
+    typealias SoundStart = @MainActor (AVAsset, CMPersistentTrackID?, Double, Double) async -> Double
+    private let soundStart: SoundStart
+
     init(store: any MeetingSessionStoring = MeetingSessionStore.shared,
-         audioSession: (any MeetingPlaybackAudioSessionControlling)? = nil) {
+         audioSession: (any MeetingPlaybackAudioSessionControlling)? = nil,
+         soundStart: @escaping SoundStart = { await MeetingSoundStart.find(in: $0, track: $1, from: $2, to: $3) }) {
         self.store = store
+        self.soundStart = soundStart
         self.audioSession = audioSession ?? MeetingPlaybackAudioSession()
         PrivateProfileService.shared.register(self)
     }
 
     func prepareForPrivateProfileTransition() async throws {
-        let task = loadTask
-        stop()
-        await task?.value
+        self.stop()
+        self.lastWave = nil
+        for task in Array(self.finishing.values) { await task.value }
+    }
+
+    /// Closing the player never waits on disk. Keep both the source and its transition participant
+    /// alive until the cancelled readers finish, even if the page has already gone away.
+    private func cancelReads(_ tasks: Task<Void, Never>?...) {
+        let pending = tasks.compactMap { $0 }
+        guard !pending.isEmpty else { return }
+        for task in pending { task.cancel() }
+        let id = UUID()
+        self.finishing[id] = Task { [reading] in
+            for task in pending { await task.value }
+            withExtendedLifetime(reading) {}
+            self.finishing[id] = nil
+        }
     }
 
     func toggle(sessionID: MeetingSessionID, segmentID: MeetingTranscriptSegmentID) {
@@ -70,29 +111,37 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                     expectedOwnership: session.profileOwnership ?? .guest, shown: session)
     }
 
-    /// Plays a track from a moment to its end, or goes there when it plays already. The place being said
-    /// is the active one, so it changes while the sound goes on.
-    func play(session: MeetingSession, trackID: UUID, places: [MeetingSegmentPlaybackPlan.Place], from position: Double) {
+    /// Plays a recording from a moment to its end, or goes there when it plays already. The place being said
+    /// is the active one, so it changes while the sound goes on. `trackID` is where the word at that moment was
+    /// recorded, and `segmentID` its paragraph, for the case that somebody else speaks at the same time.
+    func play(session: MeetingSession, trackID: UUID, places: [MeetingSegmentPlaybackPlan.Place], from start: MeetingSegmentPlaybackPlan.Start,
+              in segmentID: MeetingTranscriptSegmentID? = nil, isApproximate: Bool = false) {
+        // The end of a word whose place is a guess bounds nothing.
+        let position = start.position, soundLimit = isApproximate ? nil : start.soundLimit
         guard PrivateProfileStorage.isReadable(self.profile), !places.isEmpty else { return }
         let ownership = session.profileOwnership ?? .guest
-        if self.activeSessionID == session.id, self.activeTrackID == trackID, self.activeOwnership == ownership {
-            self.places = places
-            self.firstPosition = position
+        defer { if self.isWholeRecording, self.isApproximate != isApproximate { self.isApproximate = isApproximate } }
+        if self.activeSessionID == session.id, self.isWholeRecording, self.activeOwnership == ownership {
+            self.activeTrackID = trackID
+            self.timeline = .init(places)
+            if let segmentID, segmentID != self.activeSegmentID { self.activeSegmentID = segmentID }
+            (self.firstPosition, self.firstSoundLimit) = (position, soundLimit)
             if self.isLoading { self.showPlace(at: position) } else { self.start() }
             return
         }
         self.stop()
         self.activeTrackID = trackID
-        self.places = places
-        self.firstPosition = position
+        self.timeline = .init(places)
+        self.activeSegmentID = segmentID
+        (self.firstPosition, self.firstSoundLimit) = (position, soundLimit)
         self.showPlace(at: position)
         self.load(sessionID: session.id, expectedOwnership: ownership)
     }
 
     /// The paragraphs of the text changed while the sound goes on.
     func show(places: [MeetingSegmentPlaybackPlan.Place], of sessionID: MeetingSessionID) {
-        guard self.isWholeRecording, self.activeSessionID == sessionID, !places.isEmpty, places != self.places else { return }
-        self.places = places
+        guard self.isWholeRecording, self.activeSessionID == sessionID, !places.isEmpty, places != self.timeline.places else { return }
+        self.timeline = .init(places)
         if let position { self.showPlace(at: position) }
     }
 
@@ -107,7 +156,10 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     var position: Double? {
         guard self.activeSegmentID != nil else { return nil }
         if self.isLoading { return self.firstPosition }
-        if self.isWholeRecording { return self.progress.elapsed }
+        if self.isWholeRecording {
+            guard self.progress.isPlaying, !self.isSeeking, let now = self.player?.currentTime().seconds, now.isFinite else { return self.progress.elapsed }
+            return min(self.shown(max(0, now)), self.progress.duration)
+        }
         return MeetingSegmentPlaybackPlan.position(at: self.progress.elapsed, in: self.stretches)
     }
 
@@ -126,8 +178,11 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     }
 
     private func showPlace(at position: Double) {
-        let id = (self.places.last { $0.start <= position } ?? self.places.first)?.segmentID
-        if id != self.activeSegmentID { self.activeSegmentID = id }
+        let id = self.timeline.place(at: position, keeping: self.activeSegmentID)
+        guard id != self.activeSegmentID else { return }
+        self.activeSegmentID = id
+        // The words of the next paragraph are where they are said.
+        if self.isApproximate { self.isApproximate = false }
     }
 
     /// Read the requested paragraph from fresh canonical data before resolving audio. The first
@@ -164,8 +219,8 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     /// Pichi: corrected words and names leave their sound as it is. Another transcript has other words.
     func stopIfReplaced(in session: MeetingSession) {
         guard self.activeSegmentID != nil else { return }
-        let segments = Set(session.transcriptSegments.map(\.id))
-        if !self.activeSegmentIDs.allSatisfy(segments.contains) { self.stop() }
+        let segments = Set(session.transcriptSegments.map(\.id)), shown = self.isWholeRecording ? self.timeline.places.map(\.segmentID) : self.activeSegmentIDs
+        if !shown.allSatisfy(segments.contains) { self.stop() }
     }
 
     private func toggle(sessionID: MeetingSessionID, segmentIDs: [MeetingTranscriptSegmentID], expectedOwnership: MeetingProfileOwnership,
@@ -194,26 +249,33 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         let store = self.store
         self.loadTask = Task { [weak self] in
             do {
+                try Task.checkCancellation()
                 guard let source = try await store.loadExistingSource(id: sessionID,
                     expectedOwnership: expectedOwnership)
                 else { throw MeetingSegmentPlaybackError.unavailable }
+                try Task.checkCancellation()
                 let session = source.session, directory = source.directory
                 // Finding a paragraph reads the whole transcript, outside the main actor.
-                let segment = try await Task.detached(priority: .userInitiated) {
-                    try trackID.map { try MeetingSegmentPlaybackPlan.wholeTrack($0, of: session) }
-                        ?? MeetingSegmentPlaybackPlan.segmentRange(in: session, segmentIDs: segmentIDs, shown: shown)
-                }.value
-                let (composition, stretches) = try await Self.composition(session: session, segment: segment, directory: directory,
-                                                                          skippingUnreadable: trackID != nil)
+                let sound: MeetingPlaybackSound
+                if trackID != nil {
+                    sound = try await Self.wholeRecording(of: session, directory: directory)
+                } else {
+                    let segment = try await MeetingSegmentPlaybackPlan.prepare {
+                        try MeetingSegmentPlaybackPlan.segmentRange(in: session, segmentIDs: segmentIDs, shown: shown)
+                    }
+                    sound = try await Self.paragraph(of: session, segment: segment, directory: directory)
+                }
                 try Task.checkCancellation()
                 guard let self, self.requestID == requestID else { return }
                 defer { self.loadTask = nil }
-                let item = AVPlayerItem(asset: composition)
+                let item = AVPlayerItem(asset: sound.composition)
+                item.audioMix = sound.mix
                 let player = AVPlayer(playerItem: item)
                 self.player = player
-                self.stretches = stretches
+                self.stretches = sound.stretches
+                self.soundTracks = sound.tracks
                 // The end of a recording whose last sound is gone stays on the slider.
-                self.progress.duration = trackID == nil ? composition.duration.seconds : max(segment.end.seconds, self.shown(self.playable))
+                self.progress.duration = trackID == nil ? sound.composition.duration.seconds : max(sound.end, self.shown(self.playable))
                 self.isLoading = false
                 self.timeObserver = player.addPeriodicTimeObserver(
                     forInterval: CMTime(seconds: 0.2, preferredTimescale: 600), queue: .main
@@ -221,7 +283,19 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                     Task { @MainActor [weak self] in
                         guard let self, self.requestID == requestID, self.progress.isPlaying, !self.isSeeking,
                               time.seconds.isFinite else { return }
-                        self.show(min(self.shown(max(0, time.seconds)), self.progress.duration))
+                        // This arrives a moment later than it was sent, and the text has gone on meanwhile.
+                        self.show(self.isWholeRecording ? self.position ?? 0 : min(max(0, time.seconds), self.progress.duration))
+                    }
+                }
+                if trackID != nil {
+                    self.momentObserver = player.addPeriodicTimeObserver(
+                        forInterval: CMTime(value: 1, timescale: 30), queue: .main
+                    ) { [weak self] _ in
+                        MainActor.assumeIsolated {
+                            guard let self, self.requestID == requestID, self.progress.isPlaying, !self.isSeeking else { return }
+                            if let position = self.position { self.showPlace(at: position) }
+                            self.moments.send()
+                        }
                     }
                 }
                 self.endObserver = NotificationCenter.default.addObserver(
@@ -234,6 +308,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                         self.progress.isPlaying = false
                         self.audioSession.deactivate()
                         self.show(self.progress.duration)
+                        self.hasEnded = true
                     }
                 }
                 self.failureObserver = NotificationCenter.default.addObserver(
@@ -258,11 +333,13 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                     Task { @MainActor [weak self] in
                         guard let self, self.requestID == requestID, self.progress.isPlaying, !self.isSeeking,
                               let player = self.player, Self.isPaused(player.timeControlStatus, rate: player.rate) else { return }
+                        self.keepMoment()
                         self.progress.isPlaying = false
                         self.audioSession.deactivate()
                     }
                 }
                 self.start()
+                self.readWave(of: sound.composition, sessionID: sessionID)
             } catch {
                 guard let self, !Task.isCancelled, self.requestID == requestID else { return }
                 self.stop()
@@ -271,10 +348,37 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         }
     }
 
+    private func readWave(of sound: AVAsset, sessionID: MeetingSessionID) {
+        guard self.player != nil else { return }
+        let stretches = self.stretches, duration = self.progress.duration, requestID = self.requestID
+        let played = PlayedSound(session: sessionID, segments: self.isWholeRecording ? [] : self.activeSegmentIDs, stretches: stretches, duration: duration)
+        if let last = self.lastWave, last.sound == played {
+            self.progress.wave = last.wave
+            return
+        }
+        // A paragraph shows its sound without the time that was not recorded, as its slider does.
+        let shown = self.isWholeRecording ? stretches : stretches.map { .init(position: $0.elapsed, elapsed: $0.elapsed, duration: $0.duration) }
+        self.waveTask = Task.detached(priority: .utility) { [weak self] in
+            // Without the picture everything else goes on.
+            guard let wave = try? await MeetingSoundWave.read(sound, stretches: shown, duration: duration, show: { wave in
+                await self?.show(wave, for: requestID)
+            }) else { return }
+            await self?.show(wave, for: requestID, of: played)
+        }
+    }
+
+    private func show(_ wave: MeetingSoundWave, for requestID: UUID, of sound: PlayedSound? = nil) {
+        guard self.requestID == requestID else { return }
+        self.progress.wave = wave
+        // What could not be read this time, perhaps because the app was hidden, is read again the next time.
+        if let sound, wave.isComplete { self.lastWave = (sound, wave) }
+    }
+
     func togglePause() {
         guard let player, !self.isLoading else { return }
         if self.progress.isPlaying {
             player.pause()
+            self.keepMoment()
             self.progress.isPlaying = false
             self.audioSession.deactivate()
         } else {
@@ -286,6 +390,11 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                 player.play()
             }
         }
+    }
+
+    /// The clock on the page is a little behind the sound. A pause may not lead the text back to the word before.
+    private func keepMoment() {
+        if self.isWholeRecording, let position { self.show(position) }
     }
 
     /// Right after `play()` the player can still name its old status for a moment. Its rate is never late.
@@ -305,14 +414,17 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     /// Begins at the moment that was asked for, or goes on.
     private func start() {
         let position = self.firstPosition
-        if self.isWholeRecording, let position, self.played(position) >= self.playable {
+        if self.hasEnded { self.hasEnded = false }
+        if let trackID = self.activeTrackID, let position, self.played(position) >= self.playable || self.soundTracks[trackID] == nil {
             self.stop()
             self.errorMessage = Self.unavailable
             return
         }
         guard self.progress.isPlaying || self.activateAudioSession() else { return }
         self.progress.isPlaying = true
-        if let position {
+        if let position, self.isWholeRecording, let limit = self.firstSoundLimit {
+            self.begin(at: position, soundBefore: limit)
+        } else if let position {
             self.seek(to: self.isWholeRecording ? position : MeetingSegmentPlaybackPlan.elapsed(at: position, in: self.stretches))
             self.firstPosition = nil
         } else {
@@ -320,8 +432,32 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         }
     }
 
+    /// Goes on from the first sound after a moment. The moment shows at once, looking for the sound takes a little.
+    private func begin(at position: Double, soundBefore limit: Double) {
+        (self.firstPosition, self.firstSoundLimit) = (nil, nil)
+        guard let asset = self.player?.currentItem?.asset else { return self.seek(to: position) }
+        self.seekRevision += 1
+        let revision = self.seekRevision, requestID = self.requestID
+        // Somebody else may speak through the silence before the word.
+        let track = self.activeTrackID.flatMap { self.soundTracks[$0] }
+        let start = self.played(position), end = self.played(limit)
+        self.isSeeking = true
+        self.show(position)
+        self.player?.pause()
+        self.cancelReads(self.wordTask)
+        self.wordTask = Task { [weak self, soundStart] in
+            guard !Task.isCancelled else { return }
+            let sound = await soundStart(asset, track, start, end)
+            guard let self, !Task.isCancelled, self.requestID == requestID, self.seekRevision == revision else { return }
+            self.wordTask = nil
+            self.seek(to: self.shown(sound))
+        }
+    }
+
     func seek(to seconds: Double) {
         guard let player, seconds.isFinite, self.progress.duration > 0 else { return }
+        self.cancelReads(self.wordTask)
+        self.wordTask = nil
         if self.isApproximate, self.firstPosition == nil { self.isApproximate = false }
         self.seekRevision += 1
         let revision = self.seekRevision
@@ -330,6 +466,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         // Two sums of the same pieces can differ in the last digit.
         let isEnd = position >= self.playable - 0.001
         self.isSeeking = true
+        if self.hasEnded { self.hasEnded = false }
         self.show(isEnd ? self.progress.duration : self.shown(position))
         player.pause()
         player.seek(to: CMTime(seconds: position, preferredTimescale: 48_000), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
@@ -341,6 +478,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                 } else if isEnd || !finished {
                     self.progress.isPlaying = false
                     self.audioSession.deactivate()
+                    if isEnd { self.hasEnded = true }
                 }
             }
         }
@@ -354,18 +492,25 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     func stop() {
         self.requestID = UUID()
         self.errorMessage = nil
+        if self.hasEnded { self.hasEnded = false }
         self.activeOwnership = nil
-        self.loadTask?.cancel()
+        self.cancelReads(self.loadTask, self.waveTask, self.wordTask)
         self.loadTask = nil
+        self.waveTask = nil
+        self.wordTask = nil
         self.player?.pause()
+        self.player?.currentItem?.cancelPendingSeeks()
         self.audioSession.deactivate()
         if let timeObserver { self.player?.removeTimeObserver(timeObserver) }
         self.timeObserver = nil
+        if let momentObserver { self.player?.removeTimeObserver(momentObserver) }
+        self.momentObserver = nil
         self.isSeeking = false
         self.seekRevision += 1
         self.progress.isPlaying = false
         self.progress.elapsed = 0
         self.progress.duration = 0
+        self.progress.wave = nil
         self.statusObserver = nil
         self.pauseObserver = nil
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
@@ -378,10 +523,11 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         self.activeSegmentID = nil
         self.activeSegmentIDs = []
         self.activeTrackID = nil
+        self.soundTracks = [:]
         self.activeSessionID = nil
-        self.places = []
+        self.timeline = .init([])
         self.stretches = []
-        self.firstPosition = nil
+        (self.firstPosition, self.firstSoundLimit) = (nil, nil)
         self.isApproximate = false
         self.isLoading = false
     }
@@ -390,19 +536,19 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         session: MeetingSession, segment: MeetingTranscriptSegment, directory: URL, skippingUnreadable: Bool
     ) async throws -> (AVMutableComposition, [MeetingSegmentPlaybackPlan.Stretch]) {
         // Sidecar verification and path resolution are disk work, outside the main actor.
-        let plan = try await Task.detached(priority: .userInitiated) {
+        let plan = try await MeetingSegmentPlaybackPlan.prepare {
             try MeetingSegmentPlaybackPlan.slices(session: session, segment: segment, directory: directory,
                                                   skippingUnreadable: skippingUnreadable)
-        }.value
+        }
         try Task.checkCancellation()
-        let sounds = try await Self.sounds(of: plan.map(\.url), skippingUnreadable: skippingUnreadable)
+        let sounds = try await Self.sounds(of: plan.map(\.source), skippingUnreadable: skippingUnreadable)
         let composition = AVMutableComposition()
         guard let output = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
         else { throw MeetingSegmentPlaybackError.unavailable }
         var cursor = CMTime.zero, stretches: [MeetingSegmentPlaybackPlan.Stretch] = []
         for slice in plan {
             try Task.checkCancellation()
-            guard let sound = sounds[slice.url] else { continue }
+            guard let sound = sounds[slice.source] else { continue }
             let range = CMTimeRange(
                 start: CMTime(seconds: slice.start, preferredTimescale: 48_000),
                 duration: CMTime(seconds: slice.end - slice.start, preferredTimescale: 48_000)
@@ -419,36 +565,37 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     }
 
     /// A track is only good as long as its file is held.
-    private nonisolated struct Sound: @unchecked Sendable {
+    nonisolated struct Sound: @unchecked Sendable {
         let asset: AVURLAsset
         let track: AVAssetTrack
     }
 
-    /// A long recording has a file for every minute, so several are opened at a time.
-    private nonisolated static func sounds(of urls: [URL], skippingUnreadable: Bool) async throws -> [URL: Sound] {
-        var waiting = Array(Set(urls))[...], sounds: [URL: Sound] = [:]
-        try await withThrowingTaskGroup(of: (URL, Sound?).self) { group in
+    /// A long recording of an earlier version has a file for every minute, so several are opened at a time.
+    nonisolated static func sounds(of sources: [MeetingSegmentPlaybackPlan.Source],
+                                   skippingUnreadable: Bool) async throws -> [MeetingSegmentPlaybackPlan.Source: Sound] {
+        var waiting = Array(Set(sources))[...], sounds: [MeetingSegmentPlaybackPlan.Source: Sound] = [:]
+        try await withThrowingTaskGroup(of: (MeetingSegmentPlaybackPlan.Source, Sound?).self) { group in
             func open() {
-                guard let url = waiting.popFirst() else { return }
+                guard let source = waiting.popFirst() else { return }
                 group.addTask {
-                    do { return (url, try await Self.sound(of: url)) } catch {
+                    do { return (source, try await Self.sound(of: source)) } catch {
                         // One lost minute does not take the rest of the recording with it.
                         guard skippingUnreadable, !Task.isCancelled else { throw error }
-                        return (url, nil)
+                        return (source, nil)
                     }
                 }
             }
             for _ in 0..<8 { open() }
-            while let (url, sound) = try await group.next() {
-                sounds[url] = sound
+            while let (source, sound) = try await group.next() {
+                sounds[source] = sound
                 open()
             }
         }
         return sounds
     }
 
-    private nonisolated static func sound(of url: URL) async throws -> Sound {
-        let asset = AVURLAsset(url: url)
+    private nonisolated static func sound(of source: MeetingSegmentPlaybackPlan.Source) async throws -> Sound {
+        let asset = AVURLAsset(url: source.url)
         let deadline = Task {
             do { try await Task.sleep(for: .seconds(15)) } catch { return }
             asset.cancelLoading()
@@ -457,7 +604,7 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         let tracks = try await withTaskCancellationHandler {
             try await asset.loadTracks(withMediaType: .audio)
         } onCancel: { asset.cancelLoading() }
-        guard let track = tracks.first else { throw MeetingSegmentPlaybackError.unavailable }
+        guard let track = tracks.first(where: { source.track == nil || $0.trackID == source.track }) else { throw MeetingSegmentPlaybackError.unavailable }
         return Sound(asset: asset, track: track)
     }
 }
@@ -467,12 +614,28 @@ nonisolated enum MeetingSegmentPlaybackError: Error {
 }
 
 nonisolated enum MeetingSegmentPlaybackPlan {
-    struct Slice: Equatable {
+    /// Run disk and transcript work off the main actor in the caller's task, including its cancellation.
+    @concurrent static func prepare<Value: Sendable>(_ work: @Sendable () throws -> Value) async throws -> Value {
+        try Task.checkCancellation()
+        let value = try work()
+        try Task.checkCancellation()
+        return value
+    }
+
+    /// A file, and which of its tracks where it holds several sources.
+    struct Source: Hashable {
         let url: URL
+        let track: CMPersistentTrackID?
+    }
+
+    struct Slice: Equatable {
+        let source: Source
         let start: Double
         let end: Double
         /// Where it begins in the recording.
         let position: Double
+        /// How long it lasts there. The clock of a microphone runs a little faster or slower than the one of the recording.
+        let duration: Double
     }
 
     /// A piece of sound as it plays: where it begins in the recording and after how many seconds of playing.
@@ -486,11 +649,44 @@ nonisolated enum MeetingSegmentPlaybackPlan {
     struct Place: Equatable {
         let segmentID: MeetingTranscriptSegmentID
         let start: Double
+        /// Nil where a paragraph lasts until the next one begins.
+        var end: Double?
+    }
+
+    /// Where to begin so that a word is heard whole.
+    struct Start: Equatable {
+        let position: Double
+        /// The word may be preceded by silence, which is left out up to this moment.
+        var soundLimit: Double?
+    }
+
+    /// Recognition names a word a moment after it begins, so the sound starts a little earlier.
+    static let lead = 0.1
+
+    /// Models notice the end of a word when it is said. The beginning of a word after a pause they can put anywhere in
+    /// that pause, seconds too early. A word cannot last longer than its letters take, so its start is counted from its end.
+    static func start(of word: MeetingTranscriptSegment, after previous: MeetingTranscriptSegment?) -> Start {
+        let start = word.start.seconds - self.lead, end = word.end.seconds
+        let text = word.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.contains(where: \.isWhitespace) else { return Start(position: start) }
+        let position = max(start, end - self.longest(text)), isAfterPause = previous.map { word.start.seconds - $0.end.seconds > 0.3 } ?? true
+        return Start(position: position, soundLimit: position > start || isAfterPause ? end : nil)
+    }
+
+    /// Even a slow voice says a word faster. Numbers, signs and abbreviations are longer than they look.
+    private static func longest(_ word: String) -> Double {
+        let isCapital = word.filter(\.isUppercase).count > 1, isShortened = !word.lowercased().contains { "аеёиоуыэюяaeiouy".contains($0) }
+        let letters = word.reduce(0) { letters, sign in
+            if sign.isNumber { return letters + 6 }
+            if sign.isLetter { return letters + (isShortened ? 5 : isCapital && sign.isUppercase ? 3 : 1) }
+            return letters + ("%‰№°".contains(sign) || sign.isCurrencySymbol || sign.isMathSymbol ? 12 : 0)
+        }
+        return Double(letters) * 0.08 + 0.25
     }
 
     /// Everything a track holds, also where nothing was recognized.
     static func wholeTrack(_ trackID: UUID, of session: MeetingSession) throws -> MeetingTranscriptSegment {
-        guard let end = session.audioTracks.first(where: { $0.id == trackID })?.chunks.map(\.presentationEnd.seconds).max() else {
+        guard let end = session.audioTracks.first(where: { $0.id == trackID })?.chunks.lazy.map(\.presentationEnd.seconds).max() else {
             throw MeetingSegmentPlaybackError.unavailable
         }
         let duration = end - MeetingAnalysisManifest.presentationOrigin(of: session)
@@ -501,7 +697,14 @@ nonisolated enum MeetingSegmentPlaybackPlan {
     }
 
     static func position(at elapsed: Double, in stretches: [Stretch]) -> Double? {
-        guard let stretch = stretches.last(where: { $0.elapsed <= elapsed }) ?? stretches.first else { return nil }
+        guard !stretches.isEmpty else { return nil }
+        // The composition cursor only moves forwards. At a shared boundary the later piece wins.
+        var lower = 0, upper = stretches.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if stretches[middle].elapsed <= elapsed { lower = middle + 1 } else { upper = middle }
+        }
+        let stretch = stretches[max(0, lower - 1)]
         return stretch.position + min(max(0, elapsed - stretch.elapsed), stretch.duration)
     }
 
@@ -554,47 +757,63 @@ nonisolated enum MeetingSegmentPlaybackPlan {
     /// A paragraph is refused when any of its sound cannot be verified. A whole recording leaves that part out.
     static func slices(session: MeetingSession, segment: MeetingTranscriptSegment, directory: URL,
                        skippingUnreadable: Bool = false) throws -> [Slice] {
+        try self.slices(session: session, segment: segment, manifest: self.manifest(of: session, in: directory), directory: directory,
+                        skippingUnreadable: skippingUnreadable)
+    }
+
+    /// What a finished transcription has checked of the sound, nil without one.
+    static func manifest(of session: MeetingSession, in directory: URL) throws -> MeetingAnalysisManifest? {
+        guard let reference = session.resultSidecarReference else { return nil }
+        guard session.transcriptTimeDomain == .meetingRelative,
+              let attempt = session.processingAttempts.last(where: {
+                  MeetingResultSidecarStore.fileName(for: $0.id) == reference.fileName
+              }), let backendID = attempt.backendID
+        else { throw MeetingSegmentPlaybackError.unavailable }
+        return try MeetingResultSidecarStore(sessionDirectory: directory).read(
+            expectedAttemptID: attempt.id, expectedBackendID: MeetingBackendID(rawValue: backendID), reference: reference
+        ).analysisManifest
+    }
+
+    static func slices(session: MeetingSession, segment: MeetingTranscriptSegment, manifest: MeetingAnalysisManifest?, directory: URL,
+                       skippingUnreadable: Bool) throws -> [Slice] {
         guard session.retention.audioDeletedAt == nil,
               segment.start.seconds.isFinite, segment.end.seconds.isFinite,
               segment.end > segment.start
         else { throw MeetingSegmentPlaybackError.unavailable }
-        if let reference = session.resultSidecarReference {
-            guard session.transcriptTimeDomain == .meetingRelative,
-                  let attempt = session.processingAttempts.last(where: {
-                      MeetingResultSidecarStore.fileName(for: $0.id) == reference.fileName
-                  }), let backendID = attempt.backendID
-            else { throw MeetingSegmentPlaybackError.unavailable }
-            let sidecar = try MeetingResultSidecarStore(sessionDirectory: directory).read(
-                expectedAttemptID: attempt.id, expectedBackendID: MeetingBackendID(rawValue: backendID), reference: reference
-            )
-            var spans = sidecar.analysisManifest.allSpans
-            if session.timebase.recordingTimePolicy == .hostMonotonicV1 {
-                let tolerance = MeetingAnalysisManifestSchema.mappingToleranceSeconds
-                guard abs(sidecar.analysisManifest.presentationOriginSeconds
-                    - MeetingAnalysisManifest.presentationOrigin(of: session)) <= tolerance else {
-                    throw MeetingSegmentPlaybackError.unavailable
-                }
-                let chunks = Dictionary(session.audioTracks.filter { $0.id == segment.sourceTrackID }.flatMap(\.chunks).map { ($0.id, $0) },
-                                        uniquingKeysWith: { first, _ in first })
-                spans = try spans.filter { span in
-                    guard span.trackID == segment.sourceTrackID else { return false }
-                    do {
-                        guard let chunk = chunks[span.chunkID] else { throw MeetingSegmentPlaybackError.unavailable }
-                        try MeetingHostClockMapping.validatePlaybackSpan(span, chunk: chunk,
-                            origin: sidecar.analysisManifest.presentationOriginSeconds)
-                        return true
-                    } catch {
-                        guard skippingUnreadable else { throw error }
-                        return false
-                    }
-                }
+        if let manifest {
+            let usesClock = session.timebase.recordingTimePolicy == .hostMonotonicV1
+            if usesClock {
+                guard abs(manifest.presentationOriginSeconds - MeetingAnalysisManifest.presentationOrigin(of: session))
+                    <= MeetingAnalysisManifestSchema.mappingToleranceSeconds else { throw MeetingSegmentPlaybackError.unavailable }
             }
-            // The saved result names the captured files. A chunk kept compact since then is read from its compact file.
-            let compactPaths = Dictionary(session.audioTracks.flatMap(\.chunks).compactMap { chunk in
-                chunk.compactAudio.map { (chunk.id, $0.relativeFilePath) }
-            }, uniquingKeysWith: { first, _ in first })
-            return try self.slices(segment: segment, spans: spans, directory: directory,
-                                   compactPaths: compactPaths, skippingUnreadable: skippingUnreadable)
+            let trackChunks = session.audioTracks.lazy.filter { $0.id == segment.sourceTrackID }.flatMap(\.chunks)
+            var chunks: [MeetingAudioChunkID: MeetingAudioChunk] = [:]
+            var compactPaths: [MeetingAudioChunkID: String] = [:]
+            for chunk in trackChunks {
+                try Task.checkCancellation()
+                if usesClock, chunks[chunk.id] == nil { chunks[chunk.id] = chunk }
+                if let compact = chunk.compactAudio, compactPaths[chunk.id] == nil { compactPaths[chunk.id] = compact.relativeFilePath }
+            }
+            var checked: [MeetingAudioChunkID: MeetingHostClockMapping.PlaybackChunk] = [:]
+            // Join the arrays without copying the analysis evidence of every voice into a new array.
+            return try self.slices(
+                segment: segment,
+                spans: manifest.tracks.map(\.spans).joined(),
+                directory: directory,
+                compactPaths: compactPaths,
+                skippingUnreadable: skippingUnreadable
+            ) { span in
+                guard usesClock else { return }
+                let source: MeetingHostClockMapping.PlaybackChunk
+                if let existing = checked[span.chunkID] {
+                    source = existing
+                } else {
+                    guard let chunk = chunks[span.chunkID] else { throw MeetingSegmentPlaybackError.unavailable }
+                    source = .init(trackID: span.trackID, chunk: chunk)
+                    checked[span.chunkID] = source
+                }
+                try source.validate(span, origin: manifest.presentationOriginSeconds)
+            }
         }
         if session.timebase.recordingTimePolicy == .hostMonotonicV1 {
             guard let track = session.audioTracks.first(where: { $0.id == segment.sourceTrackID }) else {
@@ -608,7 +827,7 @@ nonisolated enum MeetingSegmentPlaybackPlan {
                 do {
                     slices += try self.slices(segment: segment, chunk: chunk, origin: origin, directory: directory)
                 } catch {
-                    guard skippingUnreadable else { throw error }
+                    guard skippingUnreadable, !(error is CancellationError) else { throw error }
                 }
             }
             guard !slices.isEmpty else { throw MeetingSegmentPlaybackError.unavailable }
@@ -616,9 +835,7 @@ nonisolated enum MeetingSegmentPlaybackPlan {
         }
         // Legacy transcripts use chunk-relative offsets. Refuse drift-corrected legacy audio
         // without a verified span mapping rather than silently playing the wrong words.
-        guard let track = session.audioTracks.first(where: { $0.id == segment.sourceTrackID }),
-              track.clockDrift == nil,
-              track.captureEras?.contains(where: { $0.clockDrift != nil }) != true
+        guard let track = session.audioTracks.first(where: { $0.id == segment.sourceTrackID }), self.hasSteadyClock(track)
         else { throw MeetingSegmentPlaybackError.unavailable }
         let origin = MeetingAnalysisManifest.presentationOrigin(of: session)
         var slices: [Slice] = []
@@ -626,37 +843,69 @@ nonisolated enum MeetingSegmentPlaybackPlan {
             let offset = chunk.presentationStart.seconds - origin
             let start = max(segment.start.seconds, offset)
             let end = min(segment.end.seconds, chunk.presentationEnd.seconds - origin)
-            guard end > start, let path = MeetingAudioPresentation.relativePlaybackPath(for: chunk) else { continue }
-            let url = try MeetingChunkPathConfinement.containedURL(sessionDirectory: directory, relativePath: path)
-            slices.append(Slice(url: url, start: start - offset, end: end - offset, position: start))
+            guard end > start, let sound = MeetingAudioExporter.sound(of: chunk, hostClock: false) else { continue }
+            let (source, first) = try self.source(of: sound, in: directory)
+            slices.append(Slice(source: source, start: first + start - offset, end: first + end - offset, position: start, duration: end - start))
         }
         guard !slices.isEmpty else { throw MeetingSegmentPlaybackError.unavailable }
         return slices
     }
 
     private static func slices(segment: MeetingTranscriptSegment, chunk: MeetingAudioChunk, origin: Double, directory: URL) throws -> [Slice] {
-        let mapping = try MeetingHostClockMapping.validated(chunk: chunk)
-        guard let asset = chunk.captureAnalysisAsset else { throw MeetingSegmentPlaybackError.unavailable }
-        let url = try MeetingChunkPathConfinement.containedURL(
-            sessionDirectory: directory, relativePath: chunk.compactAudio?.relativeFilePath ?? asset.relativeFilePath
-        )
-        return try mapping.spans.compactMap { clockSpan in
+        let clock = try MeetingHostClockMapping(chunk: chunk)
+        guard let sound = MeetingAudioExporter.sound(of: chunk, hostClock: true) else { throw MeetingSegmentPlaybackError.unavailable }
+        let (source, first) = try self.source(of: sound, in: directory)
+        return try clock.mapping.spans.compactMap { clockSpan in
+            try Task.checkCancellation()
             let start = max(segment.start.seconds, clockSpan.hostStart.seconds - origin)
             let end = min(segment.end.seconds, clockSpan.hostEnd.seconds - origin)
             guard end > start else { return nil }
-            guard let mapped = try MeetingHostClockMapping.piece(in: .init(start: start, end: end), chunk: chunk, origin: origin)
+            guard let mapped = clock.piece(in: .init(start: start, end: end), origin: origin)
             else { throw MeetingSegmentPlaybackError.unavailable }
-            return Slice(url: url, start: mapped.source.start, end: mapped.source.end, position: start)
+            return Slice(source: source, start: first + mapped.source.start, end: first + mapped.source.end, position: start, duration: end - start)
         }
     }
 
-    static func slices(segment: MeetingTranscriptSegment, spans: [MeetingAnalysisSpan], directory: URL,
-                       compactPaths: [MeetingAudioChunkID: String] = [:], skippingUnreadable: Bool = false) throws -> [Slice] {
+    static func slices<Spans: Collection>(
+        segment: MeetingTranscriptSegment, spans: Spans, directory: URL,
+        compactPaths: [MeetingAudioChunkID: String] = [:], skippingUnreadable: Bool = false,
+        validate: (MeetingAnalysisSpan) throws -> Void = { _ in }
+    ) throws -> [Slice] where Spans.Element == MeetingAnalysisSpan {
+        // Always check every piece of this track, even outside a requested paragraph. Sort only
+        // the indices we will play, and only when the manifest was not in presentation order.
+        var selected: [Spans.Index] = []
+        var latestStart = -Double.infinity, ordered = true
+        let from = segment.start.seconds, until = segment.end.seconds
+        for index in spans.indices {
+            try Task.checkCancellation()
+            let span = spans[index]
+            guard span.trackID == segment.sourceTrackID else { continue }
+            do { try validate(span) } catch {
+                guard skippingUnreadable, !(error is CancellationError) else { throw error }
+                continue
+            }
+            let interval = span.presentationInterval
+            guard min(until, interval.end) > max(from, interval.start) else { continue }
+            if interval.start < latestStart { ordered = false }
+            latestStart = interval.start
+            selected.append(index)
+        }
+        if !ordered {
+            try selected.sort {
+                try Task.checkCancellation()
+                return spans[$0].presentationInterval.start < spans[$1].presentationInterval.start
+            }
+        }
         var slices: [Slice] = []
-        for span in spans.filter({ $0.trackID == segment.sourceTrackID }).sorted(by: { $0.presentationInterval.start < $1.presentationInterval.start }) {
-            let start = max(segment.start.seconds, span.presentationInterval.start)
-            let end = min(segment.end.seconds, span.presentationInterval.end)
-            guard end > start else { continue }
+        slices.reserveCapacity(selected.count)
+        // Adjacent pieces usually refer to the same file and frame range. Resolving a recording
+        // opens its container, so reuse just that exact location for this plan.
+        var previous: (sound: MeetingStoredSound, location: (Source, first: Double))?
+        for index in selected {
+            try Task.checkCancellation()
+            let span = spans[index]
+            let start = max(from, span.presentationInterval.start)
+            let end = min(until, span.presentationInterval.end)
             do {
                 let rate = span.presentationMapping.rateRatio
                 guard rate.isFinite, rate > 0 else { throw MeetingSegmentPlaybackError.unavailable }
@@ -665,9 +914,16 @@ nonisolated enum MeetingSegmentPlaybackPlan {
                 guard sourceStart.isFinite, sourceEnd.isFinite, sourceStart >= 0, sourceEnd > sourceStart else {
                     throw MeetingSegmentPlaybackError.unavailable
                 }
-                let url = try MeetingChunkPathConfinement.containedURL(sessionDirectory: directory,
-                    relativePath: compactPaths[span.chunkID] ?? span.storedFile.path)
-                slices.append(Slice(url: url, start: sourceStart, end: sourceEnd, position: start))
+                let sound = compactPaths[span.chunkID].map { MeetingStoredSound(path: $0, byteCount: 0, sha256: "") } ?? span.storedFile
+                let location: (Source, first: Double)
+                if let previous, previous.sound == sound {
+                    location = previous.location
+                } else {
+                    location = try self.source(of: sound, in: directory)
+                    previous = (sound, location)
+                }
+                let (source, first) = location
+                slices.append(Slice(source: source, start: first + sourceStart, end: first + sourceEnd, position: start, duration: end - start))
             } catch {
                 guard skippingUnreadable else { throw error }
             }

@@ -253,7 +253,10 @@ final class MobileDebugAudioInputTests: XCTestCase {
             let masked = try await self.capture(input, storage: .retainedFiles, masked: true)
             let ephemeral = try await self.capture(input, storage: .memoryOnly, masked: true)
             XCTAssertEqual(original.live.count, 6400)
-            XCTAssertTrue(original.saved == original.live)
+            XCTAssertEqual(original.saved.count, original.live.count)
+            // Stored compressed: the same sound, not the same numbers.
+            let change = zip(original.saved, original.live).map { abs($0 - $1) }.reduce(0, +) / Float(max(1, original.live.count))
+            XCTAssertLessThan(change, 0.01)
             XCTAssertTrue(masked.live == original.live)
             XCTAssertTrue(ephemeral.live == original.live)
             XCTAssertTrue(ephemeral.saved.isEmpty)
@@ -295,7 +298,7 @@ final class MobileDebugAudioInputTests: XCTestCase {
         XCTAssertEqual(track.chunks.count, 1)
         let chunk = try XCTUnwrap(track.chunks.first)
         XCTAssertEqual(chunk.finalizationState, .finalized)
-        let file = try AVAudioFile(forReading: dir.appendingPathComponent(chunk.relativeFilePath))
+        let file = try chunk.storedSound.open(at: chunk.fileURL(relativeTo: dir))
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat,
             frameCapacity: AVAudioFrameCount(file.length)))
         try file.read(into: buffer)
@@ -383,7 +386,7 @@ final class MobileDebugAudioInputTests: XCTestCase {
         XCTAssertLessThan(live.frames, 24_000)
         let chunk = try XCTUnwrap(stopped.chunks.first)
         XCTAssertEqual(chunk.finalizationState, .finalized)
-        let audio = try AVAudioFile(forReading: directory.appendingPathComponent(chunk.relativeFilePath))
+        let audio = try chunk.storedSound.open(at: chunk.fileURL(relativeTo: directory))
         XCTAssertEqual(audio.length, 24_000, "Every packet after the rejection is in the file")
 
         let strictEvents = DebugAudioEventProbe()
@@ -753,12 +756,7 @@ final class MobileDebugAudioInputTests: XCTestCase {
         } else {
             do { result = .success(try await capture.stop(sessionID: session.id)) } catch { result = .failure(error) }
         }
-        var savedFrames = 0
-        let files = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
-        for file in files where file.pathExtension == "caf" {
-            savedFrames += Int((try? AVAudioFile(forReading: file).length) ?? 0)
-        }
-        return (events, result, savedFrames)
+        return (events, result, Self.savedFrames(in: dir))
     }
 
     private struct FailedLivePreparationCapture {
@@ -828,15 +826,22 @@ final class MobileDebugAudioInputTests: XCTestCase {
             } catch {}
             nothingRunning = idle && nextStarted
         }
-        var savedFrames = 0
-        for file in Self.audioFiles(in: dir) { savedFrames += Int((try? AVAudioFile(forReading: file).length) ?? 0) }
+        let savedFrames = Self.savedFrames(in: dir)
         return FailedLivePreparationCapture(calls: callsAtStart, events: events, startError: startError, result: result,
                                             savedFrames: savedFrames, nothingRunning: nothingRunning)
     }
 
     private nonisolated static func audioFiles(in directory: URL) -> [URL] {
         let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
-        return files.filter { $0.pathExtension == "caf" }
+        return files.filter { ["caf", "mp4"].contains($0.pathExtension) }
+    }
+
+    /// The sound on the disk that the recording's own list names and that can be read.
+    private nonisolated static func savedFrames(in directory: URL) -> Int {
+        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+        guard let list = try? Data(contentsOf: directory.appendingPathComponent("tracks/microphone/track.json")),
+              let track = try? decoder.decode(MeetingAudioTrack.self, from: list) else { return 0 }
+        return track.chunks.reduce(0) { $0 + Int((try? $1.storedSound.open(at: $1.fileURL(relativeTo: directory)).length) ?? 0) }
     }
 
     private nonisolated static func sample(second: Int) throws -> CMSampleBuffer {

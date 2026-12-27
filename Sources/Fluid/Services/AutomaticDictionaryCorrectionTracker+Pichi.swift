@@ -185,6 +185,22 @@ nonisolated extension DictionaryCorrectionTextMap {
         return words.isEmpty ? nil : text.range(of: words, options: .literal, range: found)
     }
 
+    /// A second edit may touch only one word of a name that replaced a single spoken span.
+    /// Only the complete, unchanged spelling at that same origin can identify the rest of the name.
+    func revisedPhrase(_ phrase: String, original: NSRange, editing range: NSRange, heard: String, replacement: String) -> String? {
+        guard phrase.contains(where: \.isWhitespace), phrase.utf16.count > range.length,
+              heard.utf16.count == range.length else { return nil }
+        let scope = NSRange(location: 0, length: phrase.utf16.count)
+        for part in DictionaryCorrectionReplacementPlan.exactTermRanges(of: heard, in: phrase, scope: scope) {
+            let whole = NSRange(location: range.location - part.location, length: scope.length)
+            guard whole.location >= 0, DictionaryCorrectionReplacementPlan.isValid(whole, in: self.text),
+                  (self.text as NSString).substring(with: whole).utf16.elementsEqual(phrase.utf16),
+                  self.originalWords(for: whole) == original else { continue }
+            return (phrase as NSString).replacingCharacters(in: part, with: replacement)
+        }
+        return nil
+    }
+
     /// Keeps the offsets of the delivered text, which history and audio use, when the field shows it differently.
     init?(delivered: String, shown: String) {
         self.init(originalText: delivered)

@@ -1978,6 +1978,8 @@ struct OnboardingFlowView: View {
             return self.settings.selectedCohereLanguage == language
         case let .cohereV2(language):
             return self.settings.selectedCohereV2Language == language
+        case let .indic(language, _):
+            return self.settings.selectedIndicLanguage == language
         case let .nemotron(language):
             return self.settings.selectedNemotronLanguage == language
         }
@@ -1988,6 +1990,7 @@ struct OnboardingFlowView: View {
         let oldAppleSpeechLocaleIdentifier = self.settings.selectedAppleSpeechLocaleIdentifier
         let oldCohereLanguage = self.settings.selectedCohereLanguage
         let oldCohereV2Language = self.settings.selectedCohereV2Language
+        let oldIndicLanguage = self.settings.selectedIndicLanguage
         let oldNemotronLanguage = self.settings.selectedNemotronLanguage
 
         self.selectedModelRouteID = route.id
@@ -2003,6 +2006,8 @@ struct OnboardingFlowView: View {
             languageChanged = oldCohereLanguage != self.settings.selectedCohereLanguage
         case .cohereV2:
             languageChanged = oldCohereV2Language != self.settings.selectedCohereV2Language
+        case .indic:
+            languageChanged = oldIndicLanguage != self.settings.selectedIndicLanguage
         case .nemotron:
             languageChanged = oldNemotronLanguage != self.settings.selectedNemotronLanguage
         }
@@ -2467,6 +2472,8 @@ private extension OnboardingFlowView {
             return self.settings.selectedCohereLanguage == language
         case let .cohereV2(language):
             return self.settings.selectedCohereV2Language == language
+        case let .indic(language, _):
+            return self.settings.selectedIndicLanguage == language
         case let .nemotron(language):
             return self.settings.selectedNemotronLanguage == language
         }

@@ -9,7 +9,7 @@ This file defines shared principles and non-negotiable boundaries for contributo
 | Topic | Owning guide |
 | --- | --- |
 | Test requirements, locations and verification scope | [Testing](docs/development/testing.md) |
-| Recording continuity, fault isolation and recovery | [Recording reliability](docs/development/recording-reliability.md) |
+| Recording continuity, fault isolation and recovery | [Recording reliability](docs/development/recording-reliability.md), [the recording file](docs/development/recording-format.md) |
 | Worktrees, delegation, native acceptance and cleanup | [Agent workflow](docs/development/agent-workflow.md) |
 | Setup, environments and commands | [Development setup](docs/development/codex.md) |
 | Extension contracts and upstream integration | [Upstream strategy](docs/development/upstream.md) |

@@ -1224,12 +1224,12 @@ nonisolated struct MeetingTranscriptSegment: Codable, Identifiable, Equatable {
     var end: MeetingMediaTime
     var sourceTrackID: MeetingAudioTrackID
     var speakerID: SessionSpeakerID?
-    var text: String
+    @ReadableText var text: String
     /// The initial ASR wording is retained when a user corrects this turn.
     var originalText: String? = nil
     /// The recognized wording of a turn where only words were corrected, by the dictionary or by the
     /// user. Unlike an edited turn it keeps its speaker evidence, so reading stays as it was. Empty when
-    /// cleanup removed the wording of a row that a correction had left without words.
+    /// cleanup removed the wording but a correction still needs to be distinguished from recognition.
     /// Optional so existing archives decode.
     var heardText: String? = nil
     /// Durable manual provenance: privacy intentionally removes originalText, while automatic
@@ -1287,17 +1287,47 @@ nonisolated struct MeetingTranscriptSegment: Codable, Identifiable, Equatable {
         self.isLikelyEcho == true
     }
 
+    /// A word correction may be applied to a manually rewritten paragraph. Its previous wording is then literal too.
+    var readableHeardText: ReadableText? {
+        self.heardText.map {
+            self.isUserTextEdited == true || self.originalText != nil ? ReadableText(wrappedValue: $0) : ReadableText(saved: $0)
+        }
+    }
+
     /// Corrects words of the row and keeps the recognized wording for as long as it differs.
     mutating func correctWords(_ text: String) {
         guard text != self.text else { return }
-        let heard = self.heardText ?? self.text
-        self.text = text
-        self.heardText = heard == text && !heard.isEmpty ? nil : heard
+        let heard = self.readableHeardText ?? self.$text
+        let isHeard = heard.wrappedValue == text && !heard.saved.isEmpty
+        self.$text = isHeard ? heard : ReadableText(wrappedValue: text)
+        self.heardText = isHeard ? nil : heard.saved
     }
 
-    /// Cleanup keeps no recognized wording, only the fact that a row without a letter, such as "%", held words.
+    /// Keep only the fact of a correction when a word became a sign or contains a literal recognition mark.
     mutating func forgetHeardText() {
-        self.heardText = self.heardText != nil && !Self.textContainsLexicalContent(self.text) ? "" : nil
+        guard self.heardText != nil else { return }
+        self.heardText = !Self.textContainsLexicalContent(self.text) || self.text.contains(UnknownLetters.mark) ? "" : nil
+    }
+}
+
+private nonisolated extension MeetingTranscriptSegment {
+    /// Use the synthesized keys so adding a segment field never requires a second list here.
+    static func hasCorrection<Key>(in fields: KeyedDecodingContainer<Key>) throws -> Bool {
+        let row = fields as? KeyedDecodingContainer<CodingKeys>
+        return try row?.decodeIfPresent(Bool.self, forKey: .isUserTextEdited) == true
+            || row?.decodeIfPresent(String.self, forKey: .originalText) != nil
+            || row?.decodeIfPresent(String.self, forKey: .heardText) != nil
+    }
+}
+
+/// The segment knows whether a mark came from recognition. The single string decoded by ReadableText alone cannot tell.
+private nonisolated extension KeyedDecodingContainer {
+    func decode(_: ReadableText.Type, forKey key: Key) throws -> ReadableText {
+        let text = try self.decode(String.self, forKey: key)
+        guard text.utf8.contains(UInt8(ascii: "<")), try !MeetingTranscriptSegment.hasCorrection(in: self) else {
+            return ReadableText(wrappedValue: text)
+        }
+        return ReadableText(saved: text)
     }
 }
 
@@ -1536,11 +1566,19 @@ nonisolated struct MeetingTranscriptDigest: Codable, Equatable, Sendable {
     let heardSpeakerIDs: Set<SessionSpeakerID>
 
     init(_ segments: [MeetingTranscriptSegment]) {
-        let shown = segments.filter { !$0.isEcho }
+        // Each word can carry a full set of timing and speaker evidence. Keep only what the list needs.
+        var text = "", heard = Set<SessionSpeakerID>(), hasText = false
+        for segment in segments where !segment.isEcho {
+            // A correction can leave an empty row. It still separates its neighbours in a search.
+            if hasText { text.append(Self.separator) }
+            text.append(segment.text)
+            hasText = true
+            if let id = segment.speakerID, !heard.contains(id), segment.hasReadableContent { heard.insert(id) }
+        }
         self.segmentCount = segments.count
-        self.hasText = !shown.isEmpty
-        self.text = shown.lazy.map(\.text).joined(separator: Self.separator)
-        self.heardSpeakerIDs = Set(shown.lazy.filter(\.hasReadableContent).compactMap(\.speakerID))
+        self.hasText = hasText
+        self.text = text
+        self.heardSpeakerIDs = heard
     }
 
     init(from _: any Decoder) throws { throw MeetingDomainError.transcriptNotLoaded }
@@ -1652,6 +1690,14 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
         listed.transcriptDigest = MeetingTranscriptDigest(self.transcriptSegments)
         listed.transcriptSegments = []
         return listed
+    }
+
+    /// The meeting with the words of its file, for whatever was made from them before `ReadableText` could read them.
+    var asSaved: MeetingSession {
+        guard self.transcriptSegments.contains(where: { $0.$text.saved != $0.text }) else { return self }
+        var session = self
+        for index in session.transcriptSegments.indices { session.transcriptSegments[index].text = self.transcriptSegments[index].$text.saved }
+        return session
     }
 
     /// The transcript is on the disk and not in this value.
@@ -2443,7 +2489,7 @@ nonisolated extension MeetingSession {
                 segment.speakerAttribution = nil
                 segment.attributionState = .assigned
             }
-            segment.originalText = segment.originalText ?? segment.heardText ?? segment.text
+            segment.originalText = segment.originalText ?? segment.heardText ?? segment.$text.saved
             segment.heardText = nil
             segment.isUserTextEdited = true
             segment.text = text

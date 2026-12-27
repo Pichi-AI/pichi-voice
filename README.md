@@ -81,7 +81,7 @@ pichivoice --help
 
 Everything is closed until you open it. **Settings → AI Agents** has a separate switch for meetings, file transcriptions and dictations, and a change takes effect at once. An agent sends what it reads to its own AI provider.
 
-The same page connects Claude Code, the Claude app, and Codex with ChatGPT for Mac: turn an agent on, and it gets a plugin with this server and instructions for searching and citing. In the Claude app you also confirm the installation there. For any other agent, add the server to its MCP settings:
+The same page connects Claude (its app and Claude Code, with one switch) and Codex with ChatGPT for Mac: turn an agent on, and it gets a plugin with this server and instructions for searching and citing. In the Claude app you also confirm the installation there. For any other agent, add the server to its MCP settings:
 
 ```json
 {

@@ -58,12 +58,16 @@ final class HistoryDictionaryAudioLearningService {
         let approvalID = confirmation?.correctionID
         let alignment = Self.alignmentSelection(history: history, selection: selection, candidate: candidate, plan: plan)
         let identity = "\(selection.entryID.uuidString):\(audio.fileName):\(selection.range.location):\(selection.range.length):\(dictionaryEntry.id.uuidString):\(selection.sourceText)"
-        let evidenceID = Self.stableID(identity)
+        let selectedModel = SettingsStore.shared.selectedSpeechModel
+        guard let modelKey = AppServices.shared.asr.fileTranscriptionProvider.pronunciationProfileModelKey else { return false }
+        let evidenceID = Self.requestID(identity: identity, model: selectedModel.rawValue, modelKey: modelKey)
         let generation = DictionaryMatcherExperiment.generation
         let isValid: @MainActor () -> Bool = {
             guard PrivateProfileStorage.isReadable(selection.profile), PrivateProfileStorage.acceptsNewWork,
+                  SettingsStore.shared.selectedSpeechModel == selectedModel,
+                  AppServices.shared.asr.fileTranscriptionProvider.pronunciationProfileModelKey == modelKey,
                   DictionaryMatcherExperiment.sharedFeaturesEnabled, generation == DictionaryMatcherExperiment.generation,
-                  Self.entryStillEligible(dictionaryEntry, entries: SettingsStore.shared.customDictionaryEntries, allowMissing: wasNew),
+                  DictionaryAudioLearningService.entryStillEligible(dictionaryEntry, entries: SettingsStore.shared.customDictionaryEntries, allowMissing: wasNew),
                   FileManager.default.fileExists(atPath: url.path),
                   let current = TranscriptionHistoryStore.shared.entries.first(where: { $0.id == selection.entryID }) else { return false }
             let approvalStillPresent: Bool
@@ -83,8 +87,8 @@ final class HistoryDictionaryAudioLearningService {
         if wasNew {
             publishTarget = {
                 guard isValid() else { return .rejected }
-                if SettingsStore.shared.customDictionaryEntries.contains(dictionaryEntry) { return .unchanged }
-                guard Self.entryStillEligible(dictionaryEntry, entries: SettingsStore.shared.customDictionaryEntries, allowMissing: true) else { return .rejected }
+                if SettingsStore.shared.customDictionaryEntries.contains(where: { $0.id == dictionaryEntry.id }) { return .unchanged }
+                guard DictionaryAudioLearningService.entryStillEligible(dictionaryEntry, entries: SettingsStore.shared.customDictionaryEntries, allowMissing: true) else { return .rejected }
                 SettingsStore.shared.customDictionaryEntries.append(dictionaryEntry)
                 return .created
             }
@@ -92,16 +96,13 @@ final class HistoryDictionaryAudioLearningService {
             publishTarget = nil
         }
         return DictionaryAudioLearningService.shared.enqueue(entry: dictionaryEntry, evidenceID: evidenceID, isValid: isValid,
-            isCurrentBeforePreparation: isValid, publishTarget: publishTarget, didPublishTarget: {
-                ASRService.invalidateDictionaryCache()
-                DictionaryEntriesChangeNotice.post()
-            }) {
+            isCurrentBeforePreparation: isValid, publishTarget: publishTarget) {
             guard isValid() else { return nil }
             let recording = try await AppServices.shared.asr.historyDictionaryRecording(
                 fileURL: url, recordingID: Self.recordingID(entryID: history.id, fileName: audio.fileName), profile: selection.profile, ownedByLearningWorker: true
             )
             try Task.checkCancellation()
-            guard isValid() else { return nil }
+            guard isValid(), recording.alignment.modelKey == modelKey else { return nil }
             let evidence = try DictionaryLearningAlignmentResolver.resolve(
                 recording: recording, deliveredTextBeforeEdit: alignment.text,
                 selectedUTF16Range: alignment.range, observedText: alignment.observed
@@ -149,9 +150,15 @@ final class HistoryDictionaryAudioLearningService {
         return DictionaryAudioLearningService.correctionTarget(label: corrected, entries: entries)
     }
 
-    static func entryStillEligible(_ entry: SettingsStore.CustomDictionaryEntry, entries: [SettingsStore.CustomDictionaryEntry], allowMissing: Bool) -> Bool {
-        let matches = entries.filter { $0.replacement.caseInsensitiveCompare(entry.replacement) == .orderedSame || $0.id == entry.id }
-        return matches.isEmpty ? allowMissing : matches.count == 1 && matches[0] == entry
+    /// Deleting an old sample must not cancel a replay after an artifact
+    /// change, even if both versions have the same display name.
+    nonisolated static func requestID(identity: String, model: String, modelKey: String) -> UUID {
+        self.stableID("history-request:\(model):\(modelKey.utf8.count):\(modelKey):\(identity)")
+    }
+
+    /// The sample ID also binds the actual alignment returned by the provider.
+    nonisolated static func sampleID(for approval: UUID, modelKey: String) -> UUID {
+        self.stableID("history-sample:\(approval.uuidString):\(modelKey)")
     }
 
     nonisolated private static func stableID(_ text: String) -> UUID {

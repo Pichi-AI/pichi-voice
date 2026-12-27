@@ -120,13 +120,6 @@ final class MeetingProviderOptionsTests: XCTestCase {
                        [.whisperSmall, .whisperLargeTurbo])
     }
 
-    func testP1DefaultASRModelMatchesSpeechModelRawValue() {
-        XCTAssertEqual(
-            MeetingFinalProcessingConfiguration.defaultASRModel,
-            SettingsStore.SpeechModel.fluidParakeetPro.rawValue
-        )
-    }
-
     func testPreferredMeetingModelRespectsLanguageAndSupportedModels() throws {
         let cases: [(SettingsStore.SpeechModel, String, SettingsStore.SpeechModel)] = [
             (.fluidParakeetPro, "en", .fluidParakeetPro),

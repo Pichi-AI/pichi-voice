@@ -14,19 +14,36 @@ final class PichiSettingsSearchTests: XCTestCase {
         try body()
     }
 
-    private func availability(accessibility: Bool = true) -> SettingsSearchAvailability {
+    private func availability(accessibility: Bool = true, season: SeasonalTheme.Kind? = nil) -> SettingsSearchAvailability {
         SettingsSearchAvailability(
             microphoneAuthorized: true,
             accessibilityEnabled: accessibility,
             savesTranscriptionHistory: true,
             savesAudioWithTranscriptionHistory: true,
             overlayAtBottom: true,
-            dictationScreenContextAvailable: true
+            dictationScreenContextAvailable: true,
+            seasonalTheme: season
         )
     }
 
     private func first(_ query: String) -> SettingsSearchTarget? {
         SettingsSearchIndex.results(for: query, availability: self.availability()).first?.target
+    }
+
+    func testOnlyProductLabelsAreTranslatedInSearchAndMeetingPrompts() {
+        let title = SettingsSearchIndex.title(for: .accentColor)
+        let setting = AppSearchHit(kind: .settings, target: .settings(.accentColor), title: title, snippet: "", date: nil)
+        let note = AppSearchHit(kind: .history, target: .history(UUID()), title: title, snippet: "", date: nil)
+        self.withLanguage(.russian) {
+            XCTAssertEqual(AppSearchResultsView.displayTitle(setting), "Акцентный цвет")
+            XCTAssertEqual(AppSearchResultsView.displayTitle(note), "Accent Color")
+            XCTAssertEqual(MeetingDetectionPromptController.promptTitle(nil), "Записать эту встречу?")
+            XCTAssertEqual(MeetingDetectionPromptController.promptTitle("Record this meeting?"), "Record this meeting?")
+        }
+        self.withLanguage(.english) {
+            XCTAssertEqual(AppSearchResultsView.displayTitle(setting), "Accent Color")
+            XCTAssertEqual(MeetingDetectionPromptController.promptTitle(nil), "Record this meeting?")
+        }
     }
 
     func testRowsPichiAddedAreFoundByTheirNames() {
@@ -65,6 +82,34 @@ final class PichiSettingsSearchTests: XCTestCase {
             XCTAssertEqual(self.first(query), target)
             let hidden = SettingsSearchIndex.results(for: query, availability: self.availability(accessibility: false))
             XCTAssertFalse(hidden.contains { $0.target == target }, query)
+        }
+    }
+
+    func testSeasonalSearchUsesTheVisibleRussianTitleOnlyInSeason() {
+        self.withLanguage(.russian) {
+            for (season, target) in [(SeasonalTheme.Kind.snow, SettingsSearchTarget.snowfall), (.summer, .summerSun)] {
+                let key = SettingsSearchIndex.title(for: target)
+                let query = AppLocalization.text(key)
+                XCTAssertNotEqual(query, key)
+                let match = SettingsSearchIndex.results(for: query, availability: self.availability(season: season)).first
+                XCTAssertEqual(match?.target, target)
+                XCTAssertEqual(match?.section, .general)
+                let hidden = SettingsSearchIndex.results(for: query, availability: self.availability())
+                XCTAssertFalse(hidden.contains { $0.target == target })
+            }
+        }
+    }
+
+    func testTypingErrorsPreserveRankingAndExactLabelsAcrossLanguages() {
+        self.withLanguage(.english) {
+            XCTAssertEqual(self.first("clipbord"), .copyToClipboard)
+            XCTAssertEqual(self.first("interface languae"), .interfaceLanguage)
+            XCTAssertEqual(self.first("interfacelanguae"), .interfaceLanguage)
+            XCTAssertNil(self.first("zzz"))
+        }
+        self.withLanguage(.russian) {
+            XCTAssertEqual(self.first("язык интерфейа"), .interfaceLanguage)
+            XCTAssertEqual(self.first("interface language"), .interfaceLanguage)
         }
     }
 

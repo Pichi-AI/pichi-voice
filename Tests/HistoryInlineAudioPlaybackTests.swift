@@ -103,15 +103,10 @@ nonisolated final class AVURLAsset: @unchecked Sendable {
         expect(owner.isPlaying && owner.duration == 60 && player.playCount == 1, "Unchanged guest pipeline publishes one playing synthetic player")
         oldTick(CMTime(seconds: 20, preferredTimescale: 600))
         expect(owner.elapsed == 20, "Current periodic callback updates elapsed")
-        owner.setPosition(500)
-        expect(owner.elapsed == 60, "Seek position clamps to loaded duration")
-        owner.setPosition(.nan)
-        expect(owner.elapsed == 60, "Non-finite seek position is rejected")
-        owner.seek(editing: true)
-        oldTick(CMTime(seconds: 5, preferredTimescale: 600))
-        expect(owner.elapsed == 60, "Periodic callback does not overwrite an active seek")
-        owner.seek(editing: false)
-        expect(player.seekCount == 1, "Current completed seek uses existing player")
+        owner.seek(to: 500)
+        expect(owner.elapsed == 60 && player.lastSeek == 60, "Seek position clamps to loaded duration")
+        owner.seek(to: .nan)
+        expect(owner.elapsed == 60 && player.seekCount == 1, "Non-finite seek position is rejected")
         owner.togglePlayback()
         expect(!owner.isPlaying && player.pauseCount == 1, "Current pause uses owned player")
         owner.togglePlayback()
@@ -124,7 +119,7 @@ nonisolated final class AVURLAsset: @unchecked Sendable {
         profiles.projectionRevision = UUID()
         let playsBefore = player.playCount
         let seeksBefore = player.seekCount
-        owner.togglePlayback(); owner.setPosition(14); owner.seek(editing: false)
+        owner.togglePlayback(); owner.seek(to: 14)
         oldTick(CMTime(seconds: 17, preferredTimescale: 600))
         owner.didReachEnd(item); owner.didFail(item)
         expect(owner.elapsed == 0 && owner.isPlaying && owner.errorMessage == nil, "Revision-stale periodic/end/error callbacks cannot publish")
@@ -222,6 +217,7 @@ nonisolated final class AVURLAsset: @unchecked Sendable {
         try await reopen.prepareForPrivateProfileTransition()
 
         try await Self.testPlayingFromAWord(entry)
+        try await Self.testTheWave(entry)
 
         profiles.select("synthetic-same-id")
         let staleGeneration = HistoryInlineAudioPlayback()
@@ -236,6 +232,37 @@ nonisolated final class AVURLAsset: @unchecked Sendable {
         profiles.conceal()
         try await profiles.prepareRegistered()
         print("History inline audio: \(checks) synthetic assertions passed; no actual AVFoundation playback, audio, profile, device or UI.")
+    }
+
+    /// The picture of the sound comes while it plays, and never from a recording that was closed.
+    @MainActor static func testTheWave(_ entry: TranscriptionHistoryEntry) async throws {
+        let profiles = PrivateProfileService.shared
+        profiles.select("synthetic-wave")
+        let owner = HistoryInlineAudioPlayback()
+        MeetingSoundWave.isHeld = true
+        owner.start(entry: entry)
+        await until { owner.wave != nil && !MeetingSoundWave.continuations.isEmpty }
+        expect(owner.isPlaying && owner.wave == .init(duration: 60, isWhole: false), "It plays while the picture is still being read")
+        MeetingSoundWave.release()
+        await until { owner.wave?.isWhole == true }
+
+        MeetingSoundWave.isHeld = true
+        owner.start(entry: entry)
+        expect(owner.wave == nil, "Another recording begins without the picture of the last one")
+        await until { !MeetingSoundWave.continuations.isEmpty }
+        owner.stop()
+        expect(owner.wave == nil, "A closed player shows no picture")
+        expect(HistoryInlineAssetScenario.loaded.last!.cancellationCount > 0, "Its file is not waited for either")
+        var isJoined = false
+        let transition = Task { @MainActor in
+            try await owner.prepareForPrivateProfileTransition()
+            isJoined = true
+        }
+        for _ in 0..<100 { await Task.yield() }
+        expect(!isJoined, "A change of the person waits for whoever still reads the file")
+        MeetingSoundWave.release()
+        try await transition.value
+        expect(isJoined && owner.wave == nil, "What was read too late is not shown")
     }
 
     /// A click on a word of the text plays from it: at once, or as soon as the recording is there.
@@ -255,8 +282,8 @@ nonisolated final class AVURLAsset: @unchecked Sendable {
         expect(player.lastSeek == 12 && owner.elapsed == 12 && !owner.isApproximate, "Another word needs no loading")
         owner.play(from: .nan, isApproximate: false); owner.play(from: 600, isApproximate: true)
         expect(player.seekCount == 3 && owner.elapsed == 60, "Places outside the recording end with it")
-        owner.setPosition(20)
-        expect(!owner.isApproximate, "A place chosen on the slider is exact")
+        owner.seek(to: 20)
+        expect(!owner.isApproximate && player.lastSeek == 20, "A place chosen on the wave is exact")
         expect(!owner.setPaused(false) && owner.setPaused(true) && !owner.isPlaying && !owner.setPaused(true), "Pausing says whether it did")
         expect(owner.setPaused(false) && owner.isPlaying && owner.elapsed == 20, "It goes on where it was paused")
         owner.didReachEnd(player.currentItem)

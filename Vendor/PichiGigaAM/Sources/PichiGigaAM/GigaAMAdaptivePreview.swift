@@ -21,6 +21,7 @@ public actor GigaAMAdaptivePreview {
     private static let core = 4 * rate
     private static let margin = rate
     private static let longLimit = 22 * rate
+    private static let quietFrames = 16 * 320
     private let decode: Decoder
     private var state = State()
     private var working = false
@@ -55,6 +56,7 @@ public actor GigaAMAdaptivePreview {
 
     public init(decode: @escaping Decoder) { self.decode = decode }
 
+    /// Sample i lives at i % longLimit. Only successful requests advance the ring.
     private var retained: [Float] = []
     private var hash = SHA256()
 
@@ -87,8 +89,7 @@ public actor GigaAMAdaptivePreview {
         defer { self.finishWork() }
         var hash = self.hash
         delta.withUnsafeBytes { hash.update(bufferPointer: $0) }
-        return try await self.process(self.retained + delta, offset: self.state.count - self.retained.count,
-                                      count: totalSampleCount, hash: hash)
+        return try await self.process(delta, offset: self.state.count, count: totalSampleCount, hash: hash)
     }
 
     private func process(_ samples: [Float], offset: Int, count: Int, hash: SHA256) async throws -> Result {
@@ -159,7 +160,13 @@ public actor GigaAMAdaptivePreview {
         // A pause is a chance to reconcile even confident omissions against the exact
         // delivery model. The microphone keeps capturing. Short recognition continues
         // on quiet inputs as well, so a softly spoken new word can reopen the draft.
-        let quiet = Self.hasTrailingQuiet(samples, end: count - offset)
+        let quiet: Bool
+        if samples.count < Self.quietFrames, count >= Self.quietFrames {
+            let tail = try self.window((count - Self.quietFrames)..<count, input: samples, offset: offset)
+            quiet = Self.hasTrailingQuiet(tail)
+        } else {
+            quiet = Self.hasTrailingQuiet(samples)
+        }
         let newSpeech = output.last.map { Self.midpoint($0) > Double(next.checkpointEnd) / Double(Self.rate) } ?? false
         if !quiet || newSpeech {
             next.isVerifiedPause = false
@@ -177,7 +184,7 @@ public actor GigaAMAdaptivePreview {
         next.count = count
         next.digest = hash.finalize()
         self.hash = hash
-        self.retained = Array(samples.suffix(Self.longLimit))
+        self.retain(samples.suffix(count - self.state.count), startingAt: self.state.count)
         self.state = next
         return Result(words: output, stats: stats, needsCanonicalCheckpoint: next.needsCheckpoint)
     }
@@ -211,13 +218,41 @@ public actor GigaAMAdaptivePreview {
         for waiter in waiters { waiter.resume() }
     }
 
-    private func recognize(_ samples: [Float], offset inputOffset: Int, range: Range<Int>, long: Bool) async throws -> [GigaAMWordTiming] {
-        try Task.checkCancellation()
-        guard range.lowerBound >= inputOffset, range.upperBound - inputOffset <= samples.count else {
+    /// Append only new PCM, even after a full-prefix checkpoint. The previous prefix has
+    /// already been verified. A failed decode leaves the old samples available for a retry.
+    private func retain(_ samples: ArraySlice<Float>, startingAt start: Int) {
+        let index = start % Self.longLimit
+        let first = min(samples.count, Self.longLimit - index)
+        self.retained.replaceSubrange(index..<min(index + first, self.retained.count), with: samples.prefix(first))
+        if first < samples.count {
+            self.retained.replaceSubrange(0..<(samples.count - first), with: samples.dropFirst(first))
+        }
+    }
+
+    /// A decoder gets one contiguous window. Read its earlier part directly from the ring
+    /// and its latest part from the pending delta without concatenating the whole history.
+    private func window(_ range: Range<Int>, input: [Float], offset: Int) throws -> [Float] {
+        guard range.lowerBound >= max(0, offset - self.retained.count), range.upperBound <= offset + input.count else {
             throw GigaAMError.invalidAudio
         }
-        let localRange = (range.lowerBound - inputOffset)..<(range.upperBound - inputOffset)
-        let words = try await self.decode(Array(samples[localRange]), long)
+        if range.lowerBound >= offset {
+            return Array(input[(range.lowerBound - offset)..<(range.upperBound - offset)])
+        }
+        let stored = min(range.upperBound, offset) - range.lowerBound
+        let index = range.lowerBound % Self.longLimit
+        let first = min(stored, self.retained.count - index)
+        var samples: [Float] = []
+        samples.reserveCapacity(range.count)
+        samples.append(contentsOf: self.retained[index..<(index + first)])
+        samples.append(contentsOf: self.retained.prefix(stored - first))
+        samples.append(contentsOf: input.prefix(range.count - stored))
+        return samples
+    }
+
+    private func recognize(_ samples: [Float], offset inputOffset: Int, range: Range<Int>, long: Bool) async throws -> [GigaAMWordTiming] {
+        try Task.checkCancellation()
+        let window = try self.window(range, input: samples, offset: inputOffset)
+        let words = try await self.decode(window, long)
         try Task.checkCancellation()
         let offset = Double(range.lowerBound) / Double(Self.rate)
         let duration = Double(range.count) / Double(Self.rate)
@@ -231,10 +266,11 @@ public actor GigaAMAdaptivePreview {
         }
     }
 
-    private static func hasTrailingQuiet(_ samples: [Float], end: Int) -> Bool {
+    private static func hasTrailingQuiet(_ samples: [Float]) -> Bool {
         // Require 320 ms of quiet in every 20 ms frame; one loud burst breaks the pause.
         let frame = 320
-        let start = end - 16 * frame
+        let end = samples.count
+        let start = end - Self.quietFrames
         guard start >= 0 else { return false }
         for first in stride(from: start, to: end, by: frame) {
             var sum: Float = 0

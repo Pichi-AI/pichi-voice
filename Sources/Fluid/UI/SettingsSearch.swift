@@ -20,6 +20,8 @@ enum SettingsSearchTarget: Hashable {
     case interfaceLanguage
     case appearance
     case accentColor
+    case snowfall
+    case summerSun
     case transcriptionSounds
     case automaticUpdates
     case analyticsPrivacy
@@ -95,6 +97,8 @@ enum SettingsSearchTarget: Hashable {
              .interfaceLanguage,
              .appearance,
              .accentColor,
+             .snowfall,
+             .summerSun,
              .automaticUpdates:
             return .general
 
@@ -189,6 +193,7 @@ struct SettingsSearchAvailability {
     let savesAudioWithTranscriptionHistory: Bool
     let overlayAtBottom: Bool
     let dictationScreenContextAvailable: Bool
+    let seasonalTheme: SeasonalTheme.Kind?
 
     static var current: Self {
         let settings = SettingsStore.shared
@@ -198,7 +203,8 @@ struct SettingsSearchAvailability {
             savesTranscriptionHistory: settings.saveTranscriptionHistory,
             savesAudioWithTranscriptionHistory: settings.saveAudioWithTranscriptionHistory,
             overlayAtBottom: settings.overlayPosition == .bottom,
-            dictationScreenContextAvailable: !PrivateAIIntegrationService.dictationContextModelIDs.isEmpty
+            dictationScreenContextAvailable: !PrivateAIIntegrationService.dictationContextModelIDs.isEmpty,
+            seasonalTheme: SeasonalTheme.shared.current
         )
     }
 
@@ -235,6 +241,10 @@ struct SettingsSearchAvailability {
             return self.overlayAtBottom
         case .dictationScreenContext:
             return self.dictationScreenContextAvailable
+        case .snowfall:
+            return self.seasonalTheme == .snow
+        case .summerSun:
+            return self.seasonalTheme == .summer
         default:
             return true
         }
@@ -276,6 +286,8 @@ enum SettingsSearchIndex {
         .init(target: .interfaceLanguage, title: "Interface language", terms: ["Russian English locale translation"]),
         .init(target: .appearance, title: "Appearance", terms: ["Theme", "Light", "Dark", "Brand package", "Import logo"]),
         .init(target: .accentColor, title: "Accent Color", terms: ["appearance theme tint colour preset custom wheel picker"]),
+        .init(target: .snowfall, title: "Snowfall", terms: ["appearance snow winter holiday background animation"]),
+        .init(target: .summerSun, title: "Summer Sun", terms: ["appearance summer sunshine sunlight holiday background animation"]),
         .init(
             target: .transcriptionSounds,
             title: "Transcription Sounds",
@@ -509,8 +521,13 @@ enum SettingsSearchIndex {
         let normalizedQuery = self.normalize(query)
         guard !normalizedQuery.isEmpty else { return [] }
 
+        let allQueryTokens = normalizedQuery.split(separator: " ").map(String.init)
+        let meaningfulQueryTokens = allQueryTokens.filter { !self.queryStopWords.contains($0) }
+        let queryTokens = meaningfulQueryTokens.isEmpty ? allQueryTokens : meaningfulQueryTokens
+        let compactQuery = self.compact(normalizedQuery)
+
         let rankedResults: [(index: Int, result: SettingsSearchResult)] = self.entries.enumerated().compactMap { index, entry in
-            guard let score = self.score(entry, for: normalizedQuery) else { return nil }
+            guard let score = self.score(entry, for: normalizedQuery, tokens: queryTokens, compact: compactQuery) else { return nil }
             return (index, SettingsSearchResult(target: entry.target, score: score))
         }
 
@@ -550,7 +567,7 @@ enum SettingsSearchIndex {
         return results.first?.section
     }
 
-    private static func score(_ entry: Entry, for query: String) -> Int? {
+    private static func score(_ entry: Entry, for query: String, tokens queryTokens: [String], compact compactQuery: String) -> Int? {
         let sourceFields = [
             WeightedField(text: entry.title, weight: 100),
             WeightedField(text: entry.target.section.title, weight: 45),
@@ -562,24 +579,19 @@ enum SettingsSearchIndex {
         }
         let fields = sourceFields + localizedFields
 
-        let allQueryTokens = self.tokens(in: query)
-        let meaningfulQueryTokens = allQueryTokens.filter { !self.queryStopWords.contains($0) }
-        let queryTokens = meaningfulQueryTokens.isEmpty ? allQueryTokens : meaningfulQueryTokens
-        let compactQuery = self.compact(query)
-        let compactCandidates = fields.flatMap { field in
-            var candidates = [self.compact(self.normalize(field.text))]
-            for token in self.tokens(in: field.text) {
-                candidates.append(self.compact(token))
-            }
-            return candidates
+        let candidates = fields.map { field in
+            let normalized = self.normalize(field.text)
+            return (text: normalized, tokens: normalized.split(separator: " ").map(String.init), weight: field.weight)
         }
-        let hasCompactFuzzyMatch = compactQuery.count >= 4 &&
-            compactCandidates.contains(where: { self.isFuzzyMatch(query: compactQuery, candidate: $0) })
+        let hasCompactFuzzyMatch = compactQuery.count >= 4 && candidates.contains { field in
+            self.fuzzyDistance(query: compactQuery, candidate: self.compact(field.text)) != nil ||
+                field.tokens.contains { self.fuzzyDistance(query: compactQuery, candidate: $0) != nil }
+        }
         var score = 0
 
         for queryToken in queryTokens {
-            let bestTokenScore = fields.compactMap { field -> Int? in
-                self.tokens(in: field.text)
+            let bestTokenScore = candidates.compactMap { field -> Int? in
+                field.tokens
                     .compactMap { self.tokenScore(query: queryToken, candidate: $0) }
                     .max()
                     .map { $0 + field.weight }
@@ -592,17 +604,9 @@ enum SettingsSearchIndex {
             }
         }
 
-        let normalizedTitle = self.normalize(entry.title)
-        let normalizedSection = self.normalize(entry.target.section.title)
-        score += self.phraseBonus(query: query, candidate: normalizedTitle, exactBonus: 1000)
-        score += self.phraseBonus(query: query, candidate: normalizedSection, exactBonus: 400)
-
-        for term in entry.terms {
-            score += self.phraseBonus(query: query, candidate: self.normalize(term), exactBonus: 220)
-        }
-        for field in localizedFields {
+        for field in candidates {
             let bonus = field.weight == 100 ? 1000 : (field.weight == 45 ? 400 : 220)
-            score += self.phraseBonus(query: query, candidate: self.normalize(field.text), exactBonus: bonus)
+            score += self.phraseBonus(query: query, candidate: field.text, exactBonus: bonus)
         }
 
         if hasCompactFuzzyMatch {
@@ -635,48 +639,16 @@ enum SettingsSearchIndex {
         if query.count >= 3, candidate.contains(query) {
             return 90
         }
-        if self.isFuzzyMatch(query: query, candidate: candidate) {
-            return 70 - (self.editDistance(query, candidate) * 8)
-        }
-        return nil
+        return self.fuzzyDistance(query: query, candidate: candidate).map { 70 - $0 * 8 }
     }
 
-    private static func isFuzzyMatch(query: String, candidate: String) -> Bool {
-        let tolerance: Int
-        switch query.count {
-        case 0...3:
-            return false
-        case 4...6:
-            tolerance = 1
-        default:
-            tolerance = 2
-        }
-
-        guard abs(query.count - candidate.count) <= tolerance else { return false }
-        return self.editDistance(query, candidate) <= tolerance
-    }
-
-    private static func editDistance(_ lhs: String, _ rhs: String) -> Int {
-        let left = Array(lhs)
-        let right = Array(rhs)
-        guard !left.isEmpty else { return right.count }
-        guard !right.isEmpty else { return left.count }
-
-        var previous = Array(0...right.count)
-        for (leftIndex, leftCharacter) in left.enumerated() {
-            var current = [leftIndex + 1]
-            current.reserveCapacity(right.count + 1)
-
-            for (rightIndex, rightCharacter) in right.enumerated() {
-                current.append(min(
-                    current[rightIndex] + 1,
-                    previous[rightIndex + 1] + 1,
-                    previous[rightIndex] + (leftCharacter == rightCharacter ? 0 : 1)
-                ))
-            }
-            previous = current
-        }
-        return previous[right.count]
+    private static func fuzzyDistance(query: String, candidate: String) -> Int? {
+        let length = query.count
+        guard length >= 4 else { return nil }
+        let tolerance = length < 7 ? 1 : 2
+        guard abs(length - candidate.count) <= tolerance else { return nil }
+        let distance = DictionaryCorrectionEditPolicy.editDistance(query, candidate, limit: tolerance)
+        return distance <= tolerance ? distance : nil
     }
 
     private static func normalize(_ value: String) -> String {
@@ -690,10 +662,6 @@ enum SettingsSearchIndex {
         return String(separated)
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
-    }
-
-    private static func tokens(in value: String) -> [String] {
-        self.normalize(value).split(separator: " ").map(String.init)
     }
 
     private static func compact(_ value: String) -> String {

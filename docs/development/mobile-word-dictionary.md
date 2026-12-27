@@ -21,6 +21,12 @@ code.
 | Settings, Dictionary | Ready-made dictionaries with a switch each, **Load from File**, and the person's own words |
 | A dictionary in that list | A tap on its name shows its words under their first letters, with a search by any part of a word |
 
+Search keeps all substring matches, ignoring case and treating ё like е and a curly apostrophe like a
+straight one. Only an empty result can show **Similar words**. The section lists up to five existing
+spellings at the smallest edit distance in the original order. A query needs at least four letters.
+Seven characters or fewer allow one edit and longer words allow two. Numbers and identifiers such as
+C++ remain available by substring. Suggestions have no effect on transcripts, learned words or audio.
+
 Saving needs no confirmation. Undo takes back the text together with what the dictionary learned from that
 correction, also after the page of the recording was left or other recordings were corrected. Words the person added
 or changed since then stay.
@@ -288,6 +294,8 @@ A dictionary is read and indexed once, off the main thread, when a recording or 
 | What | Where |
 | --- | --- |
 | Rules, file format, learning, saving, privacy, the ready-made dictionaries | `Tests/FluidDictationIntegrationTests/Features/Dictionary` |
+| Shared spelling index and edit distance | `DictionarySpellingIndexTests`, `DictionaryCorrectionEditDistanceTests` |
+| Search with typing, a miss, a suggestion and clearing the query | `MobileWordCorrectionUITests/testDictionarySearchShowsReadOnlySimilarWordsOnlyAfterAMiss` |
 | Live text for other apps | `Tests/MobileIntegrationTests/MobileLocalAPITests.swift`, `MobileKioskRecordingTests.swift` |
 | Library, opened recording, text view | `Tests/MobileIntegrationTests/MobileWordDictionaryTests.swift`, `MobileTranscriptWordsTests.swift`, `MobileTranscriptTextTests.swift` |
 | The whole path on iPhone and iPad | `Tests/MobileUITests/MobileWordCorrectionUITests.swift` with the `word-correction` set of `scripts/dev/stage-mobile-ui-fixtures.py` |

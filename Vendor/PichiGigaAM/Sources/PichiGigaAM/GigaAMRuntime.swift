@@ -458,7 +458,8 @@ public actor GigaAMRuntime {
             let coreEnd = min(samples.count, coreStart + coreSamples)
             let windowStart = max(0, coreStart - overlapSamples)
             let windowEnd = min(samples.count, coreEnd + overlapSamples)
-            let windowSamples = Array(samples[windowStart..<windowEnd])
+            // Hash in place. Only an actual inference call needs an owned PCM array.
+            let windowSamples = samples[windowStart..<windowEnd]
             let digest = self.windowReuse.sessionID.map { _ in GigaAMWindowReuse.digest(windowSamples) }
             let output: GigaAMTranscript
             if let digest, let reused = self.windowReuse.output(coreStart: coreStart, sampleRange: windowStart..<windowEnd,
@@ -468,7 +469,7 @@ public actor GigaAMRuntime {
             } else {
                 self.lastTranscriptionWork.inferredWindows += 1
                 self.lastTranscriptionWork.inferredSamples += windowSamples.count
-                output = try self.infer(windowSamples, cancellation: cancellation, captureEncoderFeatures: capture)
+                output = try self.infer(Array(windowSamples), cancellation: cancellation, captureEncoderFeatures: capture)
                 try Task.checkCancellation()
                 if let digest {
                     self.windowReuse.store(output, coreStart: coreStart, sampleRange: windowStart..<windowEnd,

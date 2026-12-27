@@ -221,7 +221,7 @@ actor DictionaryMatchPlayground {
             let unpaddedCount = chunk.count
             if chunk.count < 16_000 { chunk += repeatElement(0, count: 16_000 - chunk.count) }
             await manager.setPronunciationCustomizationEnabled(true)
-            let result = try await manager.transcribe(chunk, source: .microphone)
+            let result = try await FluidAudioProvider.readable(manager.transcribe(chunk, source: .microphone))
             let features = await manager.consumePronunciationEncoderFeatures()
             transcripts.append(result.text)
             guard let features else { continue }
