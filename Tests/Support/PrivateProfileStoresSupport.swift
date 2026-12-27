@@ -63,6 +63,11 @@ nonisolated struct MeetingSpeakerVoiceSamples: Sendable {
             clips: [Array(samples.prefix(samples.count / 2)), Array(samples.suffix(samples.count / 2))])]
     }
 }
+// These storage-only probes never run a speaker comparison. As with the
+// other inference boundaries here, no evidence is available to confirm.
+nonisolated enum MeetingSpeakerEmbeddingIndex {
+    static func cosineDistance(_ lhs: [Float], _ rhs: [Float]) -> Float? { nil }
+}
 nonisolated enum MeetingSpeakerVoiceMatcher {
     static let maximumDistance: Float = 0.25
     static func distance(_ lhs: MeetingSpeakerVoiceProfile, _ rhs: MeetingSpeakerVoiceProfile) -> Float? { 0 }
