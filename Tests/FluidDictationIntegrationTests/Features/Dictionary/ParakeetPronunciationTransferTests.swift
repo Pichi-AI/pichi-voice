@@ -103,6 +103,25 @@ final class ParakeetPronunciationTransferTests: XCTestCase {
         XCTAssertThrowsError(try Transfer.focalRange(self.inspection(level: 0.25), capture: capture))
     }
 
+    func testIsolatedWordDoesNotAcquireSilentOrUnrecordedContext() throws {
+        let capture = try XCTUnwrap(self.profile().enrollments.first)
+        let audio = self.inspection(level: 0.25)
+        var samples = audio.samples
+        for i in 0..<12_800 where !(2_560..<10_240).contains(i) { samples[i] = 0 }
+        func input() throws -> (samples: [Float], word: Range<Int>?) {
+            let saved = DictionaryAudioInspection(samples: samples, recordedSampleCount: 12_800, frames: audio.frames,
+                words: [], selectedStart: audio.selectedStart, selectedEnd: audio.selectedEnd)
+            return try Transfer.encoderInput(saved, capture: capture)
+        }
+        let single = try input()
+        XCTAssertNil(single.word)
+        XCTAssertEqual(single.samples, Array(repeating: Float(0.25), count: 7_680))
+        for i in 10_240..<11_520 { samples[i] = 0.25 }
+        let sentence = try input()
+        XCTAssertEqual(sentence.word, 2_560..<10_240)
+        XCTAssertEqual(sentence.samples, Array(samples.prefix(12_800)))
+    }
+
     func testAdmittedTransferUsesTargetFramesAndLeavesOnlyOriginalsOnDisk() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

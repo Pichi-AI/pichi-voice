@@ -2627,6 +2627,20 @@ nonisolated struct ParakeetPronunciationTransfer {
         return lower..<upper
     }
 
+    /// Silence around an isolated word is not additional context. Encoding
+    /// it can make unrelated single-word utterances look deceptively close.
+    static func encoderInput(_ inspection: DictionaryAudioInspection, capture: PronunciationEnrollmentCapture) throws
+        -> (samples: [Float], word: Range<Int>?) {
+        let range = try Self.focalRange(inspection, capture: capture)
+        guard inspection.recordedSampleCount <= 240_000 else { throw PronunciationDictionaryStoreError.inconsistentEnrollment }
+        let recorded = Array(inspection.samples.prefix(inspection.recordedSampleCount))
+        guard DictionaryPronunciationExperiment.trimmedRange(recorded, within: 0..<range.lowerBound) != nil ||
+            DictionaryPronunciationExperiment.trimmedRange(recorded, within: range.upperBound..<recorded.count) != nil else {
+            return (Array(recorded[range]), nil)
+        }
+        return (recorded, range)
+    }
+
     @concurrent func frames(
         store: PronunciationDictionaryStore, read: PronunciationDictionaryStore.CaptureRead?, hiddenSize: Int,
         encode: @Sendable ([Float]) async throws -> DictionaryMatchFrames
@@ -2644,10 +2658,7 @@ nonisolated struct ParakeetPronunciationTransfer {
                     } else {
                         inspection = try await store.inspection(for: id)
                     }
-                    let range = try Self.focalRange(inspection, capture: capture)
-                    guard inspection.recordedSampleCount <= 240_000 else { continue }
-                    samples = Array(inspection.samples.prefix(inspection.recordedSampleCount))
-                    word = range
+                    (samples, word) = try Self.encoderInput(inspection, capture: capture)
                 } else {
                     word = nil
                     if let read {
