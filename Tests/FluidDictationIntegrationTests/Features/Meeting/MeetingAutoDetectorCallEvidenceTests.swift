@@ -691,6 +691,15 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         XCTAssertEqual(h.prompts.count, 1)
     }
 
+    func testEmptyZoomWindowListOnlyAcceptsTheFocusedOwnersConference() {
+        let main = "zm.meeting.window.main"
+        XCTAssertEqual(CGWindowSnapshotProvider.titleWindows([1]) { XCTFail(); return nil }, [1])
+        XCTAssertEqual(CGWindowSnapshotProvider.titleWindows([]) { (2, true, main) }, [2])
+        XCTAssertEqual(CGWindowSnapshotProvider.titleWindows([]) { (2, false, main) }, [])
+        XCTAssertEqual(CGWindowSnapshotProvider.titleWindows([]) { (2, true, "settings") }, [])
+        XCTAssertEqual(CGWindowSnapshotProvider.titleWindows([]) { (2, true, nil) }, [])
+    }
+
     func testBackgroundZoomRequiresOneSpecificMeetingInBothWindowLists() async throws {
         let h = DetectorHarness()
         let events = prepare(h)

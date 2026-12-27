@@ -1025,6 +1025,19 @@ final class CGWindowSnapshotProvider: WindowSnapshotProviding {
         return snapshots
     }
 
+    /// Zoom can expose a focused conference window but an empty AXWindows list
+    /// on another desktop. Never substitute a settings dialog or another owner.
+    nonisolated static func titleWindows<Element>(
+        _ listed: [Element],
+        focused: () -> (window: Element, sameProcess: Bool, identifier: String?)?
+    ) -> [Element] {
+        MeetingCommunicationAXProbe.observationWindows(listed, allowFocused: true) {
+            guard let match = focused(), match.sameProcess,
+                  match.identifier == "zm.meeting.window.main" else { return nil }
+            return match.window
+        }
+    }
+
     func titles(processID: Int32) async -> [String] {
         await withCheckedContinuation { continuation in
             self.axQueue.async {
@@ -1032,8 +1045,21 @@ final class CGWindowSnapshotProvider: WindowSnapshotProviding {
                 _ = AXUIElementSetMessagingTimeout(app, Self.axTimeout)
                 var value: CFTypeRef?
                 guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
-                      let windows = value as? [AXUIElement]
+                      let listed = value as? [AXUIElement]
                 else { continuation.resume(returning: []); return }
+                let windows = Self.titleWindows(listed) {
+                    guard NSRunningApplication(processIdentifier: processID)?.bundleIdentifier == "us.zoom.xos",
+                          AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value) == .success,
+                          let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+                    // swiftlint:disable:next force_cast - CF type verified above
+                    let window = value as! AXUIElement
+                    var pid: pid_t = 0
+                    var identifier: CFTypeRef?
+                    guard AXUIElementGetPid(window, &pid) == .success,
+                          AXUIElementCopyAttributeValue(window, kAXIdentifierAttribute as CFString, &identifier) == .success
+                    else { return nil }
+                    return (window, pid == processID, identifier as? String)
+                }
                 var titles: [String] = []
                 for window in windows.prefix(Self.maxAXWindows) {
                     var titleValue: CFTypeRef?
