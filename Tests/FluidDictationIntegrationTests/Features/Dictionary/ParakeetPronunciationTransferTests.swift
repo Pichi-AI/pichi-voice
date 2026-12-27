@@ -109,8 +109,14 @@ final class ParakeetPronunciationTransferTests: XCTestCase {
         var samples = audio.samples
         for i in 0..<12_800 where !(2_560..<10_240).contains(i) { samples[i] = 0 }
         func input() throws -> (samples: [Float], word: Range<Int>?) {
-            let saved = DictionaryAudioInspection(samples: samples, recordedSampleCount: 12_800, frames: audio.frames,
-                words: [], selectedStart: audio.selectedStart, selectedEnd: audio.selectedEnd)
+            let saved = DictionaryAudioInspection(
+                samples: samples,
+                recordedSampleCount: 12_800,
+                frames: audio.frames,
+                words: [],
+                selectedStart: audio.selectedStart,
+                selectedEnd: audio.selectedEnd
+            )
             return try Transfer.encoderInput(saved, capture: capture)
         }
         let single = try input()
