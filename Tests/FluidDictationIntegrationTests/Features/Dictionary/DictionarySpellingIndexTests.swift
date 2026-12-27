@@ -50,13 +50,13 @@ final class DictionarySpellingIndexTests: XCTestCase {
         }
     }
 
-    func testIndexPruningAgreesWithExhaustiveSearch() {
+    func testIndexPruningAgreesWithExhaustiveSearch() throws {
         let stems = ["render", "rendered", "rendering", "renamed", "required", "ending", "bending", "pending"]
         let words = stems.flatMap { stem in ["", "s", "er", "ers"].map { stem + $0 } }
         let index = DictionarySpellingIndex(words)
         for query in ["renderr", "renderind", "bnding", "pendingg", "rendired", "renderers", "red"] {
             let distances = words.map { DictionaryCorrectionEditPolicy.editDistance($0, query) }
-            let best = distances.min()!
+            let best = try XCTUnwrap(distances.min())
             let expected = best <= (query.count < 8 ? 1 : 2) ? words.indices.filter { distances[$0] == best } : []
             for limit in [1, 3, 5] {
                 XCTAssertEqual(index.suggestions(for: query, limit: limit), Array(expected.prefix(limit)), query)

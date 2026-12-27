@@ -124,8 +124,13 @@ final class PichiDictionaryHomeRowTests: XCTestCase {
 
     func testSummariesKeepModelOrderAndExcludeStaleLabelsAndOtherEntries() {
         func profile(_ id: UUID, _ label: String, _ model: String, _ heard: String) -> PronunciationDictionaryProfile {
-            let capture = PronunciationEnrollmentCapture(values: [1], sourceFrameCount: 1, modelKey: model,
-                originalAudioID: UUID(), observedText: heard)
+            let capture = PronunciationEnrollmentCapture(
+                values: [1],
+                sourceFrameCount: 1,
+                modelKey: model,
+                originalAudioID: UUID(),
+                observedText: heard
+            )
             return .init(dictionaryEntryID: id, label: label, modelKey: model, hiddenSize: 1, enrollments: [capture])
         }
         let word = Self.learned, other = Self.plain
