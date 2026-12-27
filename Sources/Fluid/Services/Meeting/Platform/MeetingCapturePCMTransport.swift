@@ -227,6 +227,9 @@ final nonisolated class MeetingCapturePCMConverter {
 
     /// Copy/downmix occurs inside the bounded reservation, before the system reuses its tap PCM.
     static func ownedMonoCopy(of source: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer {
+        // The channel pointers below borrow the tap's storage, even when
+        // the caller passes a temporary buffer.
+        defer { withExtendedLifetime(source) {} }
         let inputFormat = source.format
         let channels = Int(inputFormat.channelCount)
         let length = source.frameLength
@@ -236,8 +239,7 @@ final nonisolated class MeetingCapturePCMConverter {
               inputFormat.commonFormat == .pcmFormatFloat32,
               rate.isFinite, (8_000...192_000).contains(rate),
               let input = source.floatChannelData,
-              let format = AVAudioFormat(commonFormat: .pcmFormatFloat32,
-                                         sampleRate: rate, channels: 1, interleaved: false),
+              let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false),
               let copied = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: length),
               let output = copied.floatChannelData?[0]
         else { throw MeetingCapturePCMError.invalidBuffer }

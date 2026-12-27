@@ -111,6 +111,47 @@ final class MeetingAudioFilePCMChunkSinkTests: XCTestCase {
         XCTAssertEqual(actual, (first + last).withUnsafeBytes { Data($0) })
     }
 
+    func testSavedVoiceMaskSurvivesPacketSplitsAndResetsWithoutChangingTheLiveInput() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        let mask = MeetingVoiceMask(seed: 127)
+        let sink = MeetingAudioFilePCMChunkSink(sessionDirectory: directory, voiceMask: mask)
+        try sink.begin(relativeFilePath: "masked.caf", format: format)
+        let original = (0..<1024).map { sin(Float($0) * 0.1) * 0.45 }
+        var expected = original
+        let reference = MeetingVoiceMask(seed: 127)
+        expected.withUnsafeMutableBufferPointer { reference.process($0) }
+        XCTAssertNotEqual(expected, original)
+        var frame: Int64 = 0
+        for offsets in [[0, 1, 342, 1024], [0, 480, 1024]] {
+            mask.reset()
+            for (first, end) in zip(offsets, offsets.dropFirst()) {
+                let input = Array(original[first..<end])
+                let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(input.count)))
+                buffer.frameLength = buffer.frameCapacity
+                let samples = try XCTUnwrap(buffer.floatChannelData)[0]
+                for index in input.indices { samples[index] = input[index] }
+                let block = try MeetingCapturePCMConverter.sampleBuffer(buffer: buffer, presentationTime: CMTime(value: frame, timescale: 16_000))
+                let receipt = try sink.append(block)
+                let live = try AudioList(sampleBuffer: block)
+                    .interleavedFloat32(frames: input.count, channels: 1, inputASBD: format.streamDescription.pointee)
+                XCTAssertEqual(live, input.withUnsafeBytes { Data($0) })
+                XCTAssertEqual(receipt.framesWritten, Int64(input.count))
+                frame += receipt.framesWritten
+            }
+        }
+        let result = try sink.finalize().get()
+        XCTAssertEqual(result.frameCount, frame)
+        let file = try AVAudioFile(forReading: directory.appendingPathComponent(result.relativeFilePath))
+        let saved = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(frame)))
+        try file.read(into: saved)
+        XCTAssertEqual(Int64(saved.frameLength), frame)
+        let channel = try XCTUnwrap(saved.floatChannelData)[0]
+        XCTAssertEqual((0..<Int(saved.frameLength)).map { channel[$0].bitPattern }, (expected + expected).map(\.bitPattern))
+    }
+
     private func format(_ channels: Int, interleaved: Bool) throws -> AVAudioFormat {
         let tag: AudioChannelLayoutTag
         switch channels {
