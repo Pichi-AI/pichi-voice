@@ -233,12 +233,18 @@ final class GigaAMEncoderDictionaryTests: XCTestCase {
         let cancellation = Task { [comparison] in
             var warmed = comparison
             withUnsafeCurrentTask { $0?.cancel() }
-            do { _ = try Matcher.calibrateEncoderCohorts(references: refs); XCTFail("Cancelled calibration ran") }
-            catch is CancellationError {}
-            do { _ = try warmed.match(first); XCTFail("Cancelled query returned a cached result") }
-            catch is CancellationError {}
-            do { _ = try warmed.matchCorroborated(first); XCTFail("Cancelled corroboration returned a result") }
-            catch is CancellationError {}
+            do {
+                _ = try Matcher.calibrateEncoderCohorts(references: refs)
+                XCTFail("Cancelled calibration ran")
+            } catch is CancellationError {}
+            do {
+                _ = try warmed.match(first)
+                XCTFail("Cancelled query returned a cached result")
+            } catch is CancellationError {}
+            do {
+                _ = try warmed.matchCorroborated(first)
+                XCTFail("Cancelled corroboration returned a result")
+            } catch is CancellationError {}
         }
         try await cancellation.value
     }
