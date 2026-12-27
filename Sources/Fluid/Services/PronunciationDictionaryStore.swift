@@ -110,6 +110,17 @@ actor PronunciationDictionaryStore {
         var profiles: [PronunciationDictionaryProfile]
     }
 
+    // The learning worker publishes one correction at a time. Hold at most one
+    // displaced clip and inspection in memory, never an extra file on disk.
+    private struct PendingLearning {
+        let evidenceID: UUID
+        let publicationID: UUID?
+        let previous: PronunciationDictionaryProfile?
+        var files: [URL: Data] = [:]
+        var metadataInode: UInt64?
+    }
+
+    private var pendingLearning: PendingLearning?
     private let fileURL: URL
     private var document: Document?
     private var revisions: [UUID: UUID] = [:]
@@ -462,6 +473,7 @@ actor PronunciationDictionaryStore {
     /// Actor serialization joins synchronous disk operations before retirement returns.
     func prepareForProfileTransition() {
         self.retired = true
+        self.pendingLearning = nil
         self.document = nil
         self.revisions.removeAll()
         self.replacementGeneration = UUID()
@@ -525,6 +537,7 @@ actor PronunciationDictionaryStore {
         enrollments: [PronunciationEnrollmentCapture],
         automaticMatchingEnabled: Bool = false,
         expectedExistingEnrollments: [PronunciationEnrollmentCapture]? = nil,
+        publication: (evidenceID: UUID, id: UUID?)? = nil,
         canPersist: @Sendable () -> Bool = { true }
     ) throws {
         try self.requireAccess()
@@ -593,16 +606,19 @@ actor PronunciationDictionaryStore {
             automaticMatchingEnabled: automaticMatchingEnabled || existingIndex.map { profiles[$0].automaticMatchingEnabled == true } == true,
             matchThreshold: existingIndex.flatMap { profiles[$0].matchThreshold }
         )
+        let previous = existingIndex.map { profiles[$0] }
         if let index = existingIndex {
             profiles[index] = profile
         } else {
             profiles.append(profile)
         }
-        guard canPersist() else { throw CancellationError() }
-        try self.persist(Document(
-            version: 1,
-            profiles: profiles
-        ))
+        let pending = try publication.map { publication in
+            guard profile.enrollments.contains(where: { $0.originalAudioID == publication.evidenceID }) else {
+                throw PronunciationDictionaryStoreError.staleEvidence
+            }
+            return PendingLearning(evidenceID: publication.evidenceID, publicationID: publication.id, previous: previous)
+        }
+        try self.persist(Document(version: 1, profiles: profiles), pending: pending, canPersist: canPersist)
         didPersist = true
         let retained = Set(profile.enrollments.compactMap(\.inspectionID))
         for id in writtenInspectionIDs where !retained.contains(id) {
@@ -840,6 +856,7 @@ actor PronunciationDictionaryStore {
         evidence: DictionaryLearningAudioEvidence,
         capture: PronunciationEnrollmentCapture,
         expectedRevision: Revision,
+        publicationID: UUID? = nil,
         canPersist: @Sendable () -> Bool = { true }
     ) throws -> Bool {
         try self.requireAccess()
@@ -911,6 +928,7 @@ actor PronunciationDictionaryStore {
                 label: label,
                 modelKey: capture.modelKey,
                 enrollments: [enrolled],
+                publication: (evidenceID, publicationID),
                 canPersist: canPersist
             )
         } catch {
@@ -920,21 +938,62 @@ actor PronunciationDictionaryStore {
         return true
     }
 
-    func removeOriginalAudio(evidenceID: UUID) throws {
-        try self.requireAccess()
-        self.loadIfNeeded()
-        var profiles = self.document?.profiles ?? []
-        let affectedEntries = Set(profiles.filter { $0.enrollments.contains { $0.originalAudioID == evidenceID } }.map(\.dictionaryEntryID))
-        for index in profiles.indices {
-            profiles[index].enrollments.removeAll { $0.originalAudioID == evidenceID }
+    private var metadataInode: UInt64? {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: self.fileURL.path)
+        return (attributes?[.systemFileNumber] as? NSNumber)?.uint64Value
+    }
+
+    private func displacedFiles(audio: Set<UUID>, inspections: Set<UUID>) throws -> [URL: Data] {
+        guard audio.count <= 1, inspections.count <= 1 else { throw PronunciationDictionaryStoreError.inconsistentEnrollment }
+        var files: [URL: Data] = [:]
+        func retain(_ url: URL, maximumBytes: Int) throws {
+            guard let file = try DictionaryCaptureEvidenceFile(url: url, maximumBytes: maximumBytes, profile: self.profile) else { return }
+            defer { file.close() }
+            files[url] = try file.read { $0 }
         }
-        profiles.removeAll { $0.enrollments.isEmpty }
-        try self.persist(Document(
-            version: 1,
-            profiles: profiles
-        ))
-        for entryID in affectedEntries { self.revisions[entryID] = UUID() }
-        try? FileManager.default.removeItem(at: self.audioURL(evidenceID))
+        if let id = audio.first { try retain(self.audioURL(id), maximumBytes: 2_000_000) }
+        if let id = inspections.first { try retain(self.inspectionURL(id), maximumBytes: 24_000_000) }
+        return files
+    }
+
+    func commitOriginalAudio(evidenceID: UUID, publicationID: UUID) {
+        guard self.pendingLearning?.evidenceID == evidenceID, self.pendingLearning?.publicationID == publicationID else { return }
+        self.pendingLearning = nil
+    }
+
+    /// Compensation can run in a cancelled worker. An old worker must never
+    /// remove a newer enrollment, even if it reused the same evidence ID.
+    func removeOriginalAudio(evidenceID: UUID, publicationID: UUID? = nil) throws {
+        try self.requireAccess()
+        guard let pending = self.pendingLearning, pending.evidenceID == evidenceID,
+              pending.publicationID == publicationID else { return }
+        guard let inode = pending.metadataInode, inode == self.metadataInode else {
+            // Another store replaced the metadata. Discard stale in-memory state.
+            self.pendingLearning = nil
+            self.document = nil
+            self.replacementGeneration = UUID()
+            throw PronunciationDictionaryStoreError.staleEvidence
+        }
+        var profiles = self.document?.profiles ?? []
+        guard let index = profiles.firstIndex(where: { $0.enrollments.contains { $0.originalAudioID == evidenceID } }) else { return }
+        let entryID = profiles[index].dictionaryEntryID
+        if let previous = pending.previous {
+            profiles[index] = previous
+        } else {
+            profiles.remove(at: index)
+        }
+        var restored: [URL] = []
+        do {
+            for (url, data) in pending.files {
+                try data.write(to: url, options: .withoutOverwriting)
+                restored.append(url)
+            }
+            try self.persist(Document(version: 1, profiles: profiles))
+            self.revisions[entryID] = UUID()
+        } catch {
+            for url in restored { try? FileManager.default.removeItem(at: url) }
+            throw error
+        }
     }
 
     private struct OriginalAudioRecord: Codable {
@@ -1014,28 +1073,35 @@ actor PronunciationDictionaryStore {
         }
     }
 
-    private func persist(_ updated: Document) throws {
+    private func persist(_ updated: Document, pending: PendingLearning? = nil, canPersist: @Sendable () -> Bool = { true }) throws {
         try self.requireAccess()
+        let old = (self.document?.profiles ?? []).flatMap(\.enrollments)
+        let new = updated.profiles.flatMap(\.enrollments)
+        let removedAudio = Set(old.compactMap(\.originalAudioID)).subtracting(new.compactMap(\.originalAudioID))
+        let removedInspections = Set(old.compactMap(\.inspectionID)).subtracting(new.compactMap(\.inspectionID))
+        var learning = pending
+        if learning != nil {
+            learning?.files = try self.displacedFiles(audio: removedAudio, inspections: removedInspections)
+        }
         try FileManager.default.createDirectory(
             at: self.fileURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        try encoder.encode(updated).write(
-            to: self.fileURL,
-            options: .atomic
-        )
-        let oldIDs = Set((self.document?.profiles ?? []).flatMap(\.enrollments).compactMap(\.originalAudioID))
-        let oldInspectionIDs = Set((self.document?.profiles ?? []).flatMap(\.enrollments).compactMap(\.inspectionID))
-        let newInspectionIDs = Set(updated.profiles.flatMap(\.enrollments).compactMap(\.inspectionID))
+        let data = try encoder.encode(updated)
+        guard canPersist() else { throw CancellationError() }
+        try self.requireAccess()
+        try data.write(to: self.fileURL, options: .atomic)
+        // Every successful write supersedes the previous worker's rollback rights.
+        learning?.metadataInode = self.metadataInode
+        self.pendingLearning = learning
         self.document = updated
         NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
-        for id in oldInspectionIDs.subtracting(newInspectionIDs) {
+        for id in removedInspections {
             try? FileManager.default.removeItem(at: self.inspectionURL(id))
         }
-        let newIDs = Set(updated.profiles.flatMap(\.enrollments).compactMap(\.originalAudioID))
-        for id in oldIDs.subtracting(newIDs) {
+        for id in removedAudio {
             try? FileManager.default.removeItem(at: self.audioURL(id))
         }
     }

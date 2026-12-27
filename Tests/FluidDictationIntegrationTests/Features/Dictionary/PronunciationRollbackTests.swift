@@ -1,0 +1,153 @@
+@testable import FluidVoice_Debug
+import Foundation
+import XCTest
+
+@MainActor
+final class PronunciationRollbackTests: XCTestCase {
+    private let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private let entry = UUID()
+    private var fileURL: URL { self.directory.appendingPathComponent("profiles.json") }
+
+    private func learn(_ store: PronunciationDictionaryStore, evidenceID: UUID, publicationID: UUID) async throws {
+        let evidence = DictionaryLearningAudioEvidence(
+            recordingID: UUID(),
+            modelKey: "synthetic",
+            observedText: "heard",
+            sourceWordRange: 0..<1,
+            sourceSampleRange: 0..<3,
+            focalSampleRange: 1..<3,
+            samples: [0, 0.2, -0.5]
+        )
+        var capture = PronunciationEnrollmentCapture(values: [1, 0], sourceFrameCount: 1, modelKey: "synthetic")
+        capture.pendingInspection = DictionaryAudioInspection(
+            samples: [Float](repeating: 0.25, count: 1280),
+            recordedSampleCount: 1280,
+            frames: [.init(offset: 0, frameDuration: 0.08, hiddenSize: 2, values: [1, 0])],
+            words: [],
+            selectedStart: 0,
+            selectedEnd: 0.08
+        )
+        let inserted = try await store.learnOriginalAudio(
+            entryID: self.entry,
+            label: "Probe",
+            evidenceID: evidenceID,
+            evidence: evidence,
+            capture: capture,
+            expectedRevision: store.revision(for: self.entry),
+            publicationID: publicationID
+        )
+        XCTAssertTrue(inserted)
+    }
+
+    private func fullStore() async throws -> PronunciationDictionaryStore {
+        let store = PronunciationDictionaryStore(fileURL: self.fileURL)
+        for _ in 0..<10 {
+            let evidence = UUID(), publication = UUID()
+            try await self.learn(store, evidenceID: evidence, publicationID: publication)
+            await store.commitOriginalAudio(evidenceID: evidence, publicationID: publication)
+        }
+        return store
+    }
+
+    private func files() throws -> [String: Data] {
+        var result: [String: Data] = [:]
+        for name in try FileManager.default.subpathsOfDirectory(atPath: self.directory.path) {
+            let url = self.directory.appendingPathComponent(name)
+            if try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
+                result[name] = try Data(contentsOf: url)
+            }
+        }
+        return result
+    }
+
+    private func reloaded() async -> [PronunciationDictionaryProfile] {
+        await PronunciationDictionaryStore(fileURL: self.fileURL).allProfiles()
+    }
+
+    func testCancelledPublicationRestoresEveryDisplacedFileAtCapacity() async throws {
+        defer { try? FileManager.default.removeItem(at: self.directory) }
+        let store = try await self.fullStore()
+        let original = await store.allProfiles()
+        let files = try self.files()
+        XCTAssertEqual(files.count, 21)
+        let evidence = UUID(), publication = UUID()
+        try await self.learn(store, evidenceID: evidence, publicationID: publication)
+        XCTAssertEqual(try self.files().count, 21)
+        let inserted = await self.reloaded()
+        XCTAssertEqual(inserted.first?.enrollments.last?.originalAudioID, evidence)
+        XCTAssertNotEqual(inserted.first?.enrollments.first, original.first?.enrollments.first)
+        let rollback = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await store.removeOriginalAudio(evidenceID: evidence, publicationID: publication)
+        }
+        try await rollback.value
+        let reloaded = await self.reloaded()
+        XCTAssertEqual(reloaded, original)
+        XCTAssertEqual(try self.files(), files)
+    }
+
+    func testCommittedPublicationKeepsNewClipAndReleasesDisplacedFiles() async throws {
+        defer { try? FileManager.default.removeItem(at: self.directory) }
+        let store = try await self.fullStore()
+        let evidence = UUID(), publication = UUID()
+        try await self.learn(store, evidenceID: evidence, publicationID: publication)
+        let inserted = await store.allProfiles()
+        await store.commitOriginalAudio(evidenceID: evidence, publicationID: publication)
+        try await store.removeOriginalAudio(evidenceID: evidence, publicationID: publication)
+        let reloaded = await self.reloaded()
+        XCTAssertEqual(reloaded, inserted)
+        XCTAssertEqual(reloaded.first?.enrollments.count, 10)
+        XCTAssertEqual(reloaded.first?.enrollments.last?.originalAudioID, evidence)
+        XCTAssertEqual(try self.files().count, 21)
+    }
+
+    func testDeletionAndRelearningSameIDInvalidateOldPublication() async throws {
+        defer { try? FileManager.default.removeItem(at: self.directory) }
+        let store = try await self.fullStore()
+        let evidence = UUID(), old = UUID(), current = UUID()
+        try await self.learn(store, evidenceID: evidence, publicationID: old)
+        try await store.delete(dictionaryEntryID: self.entry)
+        try await store.removeOriginalAudio(evidenceID: evidence, publicationID: old)
+        XCTAssertEqual(try self.files().count, 1)
+        try await self.learn(store, evidenceID: evidence, publicationID: current)
+        await store.commitOriginalAudio(evidenceID: evidence, publicationID: old)
+        try await store.removeOriginalAudio(evidenceID: evidence, publicationID: old)
+        let reloaded = await self.reloaded()
+        XCTAssertEqual(reloaded.first?.enrollments.count, 1)
+        XCTAssertEqual(reloaded.first?.enrollments.first?.originalAudioID, evidence)
+        try await store.removeOriginalAudio(evidenceID: evidence, publicationID: current)
+        let empty = await self.reloaded()
+        XCTAssertTrue(empty.isEmpty)
+        XCTAssertEqual(try self.files().count, 1)
+    }
+
+    func testDeletionFromReopenedStoreCannotBeReverted() async throws {
+        defer { try? FileManager.default.removeItem(at: self.directory) }
+        let store = try await self.fullStore()
+        let evidence = UUID(), publication = UUID()
+        try await self.learn(store, evidenceID: evidence, publicationID: publication)
+        let other = PronunciationDictionaryStore(fileURL: self.fileURL)
+        try await other.delete(dictionaryEntryID: self.entry)
+        do {
+            try await store.removeOriginalAudio(evidenceID: evidence, publicationID: publication)
+            XCTFail("A worker with stale metadata must not restore deleted audio")
+        } catch PronunciationDictionaryStoreError.staleEvidence {}
+        let loaded = await store.allProfiles()
+        XCTAssertTrue(loaded.isEmpty)
+        XCTAssertEqual(try self.files().count, 1)
+    }
+
+    func testProfileRetirementRejectsPendingRollback() async throws {
+        defer { try? FileManager.default.removeItem(at: self.directory) }
+        let store = try await self.fullStore()
+        let evidence = UUID(), publication = UUID()
+        try await self.learn(store, evidenceID: evidence, publicationID: publication)
+        let files = try self.files()
+        await store.prepareForProfileTransition()
+        do {
+            try await store.removeOriginalAudio(evidenceID: evidence, publicationID: publication)
+            XCTFail("Retired stores must not write to the old profile")
+        } catch PronunciationDictionaryStoreError.staleEvidence {}
+        XCTAssertEqual(try self.files(), files)
+    }
+}
