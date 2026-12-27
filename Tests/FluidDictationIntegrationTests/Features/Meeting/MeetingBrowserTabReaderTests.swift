@@ -30,6 +30,42 @@ private final class ReaderClock {
 final class MeetingBrowserTabReaderTests: XCTestCase {
     private let meeting = BrowserTabURL(host: "meet.google.com", path: "/abc-defg-hij")
 
+    func testOneFrozenChromeCannotHideAnotherProcessInTheSameBundle() async {
+        let clock = ReaderClock()
+        let script = ScriptedBrowserReads([.timedOut, .timedOut, .found(meeting), .found(meeting)])
+        let reader = AXBrowserTabReader(now: { clock.now }, read: { _ in script.next() }, log: { _ in })
+        for _ in 0..<2 { _ = await reader.frontmostTabURL(bundleIdentifier: "com.google.Chrome", processID: 8) }
+        let healthy = await reader.frontmostTabURL(bundleIdentifier: "com.google.Chrome", processID: 9)
+        XCTAssertEqual(healthy, meeting)
+        clock.now.addTimeInterval(0.5)
+        let early = await reader.frontmostTabURL(bundleIdentifier: "com.google.Chrome", processID: 8)
+        XCTAssertNil(early)
+        XCTAssertEqual(script.reads, 3)
+        clock.now.addTimeInterval(0.3)
+        let recovered = await reader.frontmostTabURL(bundleIdentifier: "com.google.Chrome", processID: 8)
+        XCTAssertEqual(recovered, meeting)
+    }
+
+    func testRepeatedStallsBackOffButAResponsiveEmptyWindowResetsTheCounter() async {
+        let clock = ReaderClock()
+        let script = ScriptedBrowserReads([.timedOut, .timedOut, .timedOut, .notFound("no window"), .timedOut, .found(meeting)])
+        let reader = AXBrowserTabReader(now: { clock.now }, read: { _ in script.next() }, log: { _ in })
+        func read() async -> BrowserTabURL? { await reader.frontmostTabURL(bundleIdentifier: "com.google.Chrome", processID: 8) }
+        _ = await read()
+        _ = await read()
+        clock.now.addTimeInterval(0.8)
+        _ = await read()
+        clock.now.addTimeInterval(1)
+        _ = await read()
+        XCTAssertEqual(script.reads, 3)
+        clock.now.addTimeInterval(0.6)
+        _ = await read()
+        _ = await read()
+        let recovered = await read()
+        XCTAssertEqual(recovered, meeting)
+        XCTAssertEqual(script.reads, 6)
+    }
+
     func testBrowserIsReadAgainAfterTheCircuitBreakerCoolsDown() async {
         let clock = ReaderClock()
         let script = ScriptedBrowserReads([.timedOut, .timedOut, .found(self.meeting)])
