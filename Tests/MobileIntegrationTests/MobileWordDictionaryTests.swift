@@ -477,6 +477,117 @@ final class MobileWordDictionaryTests: XCTestCase {
         XCTAssertEqual(try self.corrected("Сижу у печи", by: dictionary), "Сижу у печи")
     }
 
+    /// The checker accepts the first spelling as an ordinary word, then reports it unknown.
+    /// Neither changing the second place nor undoing it should forget the first.
+    func testRepeatedCorrectionSurvivesAChangeOfSpellingCheckerAnswer() async throws {
+        var ordinary = true
+        let dictionary = MobileWordDictionary(folder: self.root, settings: self.settings, checkSpelling: { _, _ in ordinary })
+        let session = UUID(), row = UUID()
+        func correct(_ shown: String, at offset: Int, to written: String) async throws -> MobileWordDictionary.Step {
+            let lesson = await dictionary.learn(
+                .init(heard: "печи", shown: shown, written: written), in: .init(recording: session, row: row, offset: offset), languageCode: "ru", isRussian: true
+            )
+            let step = MobileWordDictionary.Step(correction: UUID(), lesson: try XCTUnwrap(lesson), rows: [row])
+            dictionary.remember(step, of: session)
+            return step
+        }
+        let first = try await correct("печи", at: 7, to: "Pichi")
+        XCTAssertTrue(dictionary.words.isEmpty)
+        ordinary = false
+        let second = try await correct("печи", at: 21, to: "Pichi")
+        let entry = try XCTUnwrap(dictionary.words.first)
+        XCTAssertTrue(entry.triggers.isEmpty)
+        let revised = try await correct("Pichi", at: 21, to: "печку")
+        XCTAssertEqual(self.dictionary().words, [entry])
+        try dictionary.undo(revised, of: session)
+        try dictionary.undo(second, of: session)
+        XCTAssertEqual(self.dictionary().words, [entry])
+        try dictionary.undo(first, of: session)
+        XCTAssertTrue(self.dictionary().words.isEmpty)
+    }
+
+    func testUndoInEitherRecordingKeepsOnlyTheRulesStillConfirmed() async throws {
+        for manual in [false, true] {
+            for second in ["Пичи", "Пиччи"] {
+                for reverse in [false, true] {
+                    let dictionary = self.dictionary(), row = UUID()
+                    if manual { try dictionary.add("Pichi") }
+                    let initial = dictionary.words
+                    let records = [(UUID(), "Пичи"), (UUID(), second)]
+                    var steps: [MobileWordDictionary.Step] = []
+                    for (session, heard) in records {
+                        let lesson = await dictionary.learn(
+                            .init(heard: heard, shown: heard, written: "Pichi"), in: .init(recording: session, row: row, offset: 0), languageCode: "ru", isRussian: true
+                        )
+                        let step = MobileWordDictionary.Step(correction: UUID(), lesson: try XCTUnwrap(lesson), rows: [row])
+                        dictionary.remember(step, of: session)
+                        steps.append(step)
+                    }
+                    let first = reverse ? 1 : 0, last = 1 - first
+                    try dictionary.undo(steps[first], of: records[first].0)
+                    XCTAssertEqual(self.dictionary().words.map(\.triggers), [[records[last].1]])
+                    try dictionary.undo(steps[last], of: records[last].0)
+                    XCTAssertEqual(self.dictionary().words, initial)
+                    if let word = initial.first { try dictionary.remove(word.id) }
+                }
+            }
+        }
+    }
+
+    func testOverlappingSavesKeepOnlyAConfirmedRuleAfterFailureOrUndo() async throws {
+        enum Order: CaseIterable { case firstFails, bothFail, secondThenFailure, secondThenUndo }
+        for manual in [true, false] {
+            for order in Order.allCases {
+                let dictionary = self.dictionary(), sessions = [UUID(), UUID()]
+                if manual { try dictionary.add("Pichi") }
+                let initial = dictionary.words
+                var steps: [MobileWordDictionary.Step] = []
+                for session in sessions {
+                    let place = MobileWordDictionary.Place(recording: session, row: UUID(), offset: 0)
+                    let lesson = await dictionary.learn(.init(heard: "Пичи", shown: "Пичи", written: "Pichi"), in: place, languageCode: "ru", isRussian: true)
+                    steps.append(.init(correction: UUID(), lesson: try XCTUnwrap(lesson)))
+                }
+                if order == .secondThenFailure || order == .secondThenUndo { dictionary.remember(steps[1], of: sessions[1]) }
+                if order == .secondThenUndo {
+                    dictionary.remember(steps[0], of: sessions[0])
+                    try dictionary.undo(steps[0], of: sessions[0])
+                } else {
+                    dictionary.undo(try XCTUnwrap(steps[0].lesson))
+                }
+                if order == .bothFail {
+                    dictionary.undo(try XCTUnwrap(steps[1].lesson))
+                } else {
+                    if order == .firstFails { dictionary.remember(steps[1], of: sessions[1]) }
+                    XCTAssertEqual(self.dictionary().words.map(\.triggers), [["Пичи"]])
+                    try dictionary.undo(steps[1], of: sessions[1])
+                }
+                XCTAssertEqual(self.dictionary().words, initial)
+                if let word = initial.first { try dictionary.remove(word.id) }
+            }
+        }
+    }
+
+    func testAConfirmationOutsideTheUndoLimitStillCounts() async throws {
+        for first in [0, 1] {
+            let dictionary = self.dictionary(), sessions = [UUID(), UUID()]
+            var steps: [MobileWordDictionary.Step] = []
+            for session in sessions {
+                let lesson = await dictionary.learn(
+                    .init(heard: "Пичи", shown: "Пичи", written: "Pichi"), in: .init(recording: session, row: UUID(), offset: 0), languageCode: "ru", isRussian: true
+                )
+                let step = MobileWordDictionary.Step(correction: UUID(), lesson: try XCTUnwrap(lesson))
+                dictionary.remember(step, of: session)
+                steps.append(step)
+            }
+            for _ in 0..<MeetingSessionCoordinator.correctionUndoStackCap {
+                dictionary.remember(.init(correction: UUID()), of: sessions[first])
+            }
+            try dictionary.undo(steps[1 - first], of: sessions[1 - first])
+            XCTAssertEqual(self.dictionary().words.map(\.triggers), [["Пичи"]])
+            try dictionary.remove(XCTUnwrap(dictionary.words.first).id)
+        }
+    }
+
     func testOffersADictionaryThatIsOffAndKnowsTheWord() async throws {
         let dictionary = self.dictionary()
         let offered = await dictionary.listToOffer(for: "ксарелто")

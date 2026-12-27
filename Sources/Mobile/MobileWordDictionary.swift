@@ -43,6 +43,7 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
 
     private let folder: URL
     private let settings: SettingsStore
+    private let checkSpelling: (String, String) -> Bool
     private var loading: Task<(name: String, file: WordDictionaryFile), Error>?
 
     /// What recordings are corrected by, and everything the app knows, to suggest from.
@@ -54,8 +55,12 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
 
     /// What each recording can still take back, the latest last. It stays here because the page of a recording comes and goes.
     private var steps: [MeetingSessionID: [Step]] = [:]
+    /// A page saves one edit at a time. Another page may confirm the word while that save is pending.
+    /// Each pending lesson leaves here on commit or rollback.
+    private var saving: [UUID: Lesson] = [:]
 
-    init(folder: URL, settings: SettingsStore) {
+    init(folder: URL, settings: SettingsStore, checkSpelling: ((String, String) -> Bool)? = nil) {
+        self.checkSpelling = checkSpelling ?? Self.isOrdinary
         self.folder = folder
         self.settings = settings
         self.words = settings.customDictionaryEntries
@@ -137,11 +142,30 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
 
     // MARK: - Learning
 
+    nonisolated struct Place: Hashable, Sendable {
+        let recording: MeetingSessionID
+        let row: MeetingTranscriptSegmentID
+        let offset: Int
+    }
+
+    /// Several places can teach one spelling or rule. Only the last one to go may forget it.
+    struct Learned: Equatable {
+        let id: Entry.ID
+        let isNew: Bool
+        let trigger: String?
+        // A place that is no longer undoable keeps what it confirmed.
+        var keepWord = false
+        var keepTrigger = false
+    }
+
     /// What one correction taught, to take it back together with the correction.
     struct Lesson: Equatable {
+        let id = UUID()
         let words: [String]
         fileprivate let correction: WordDictionaryLearning.Correction
-        fileprivate let row: MeetingTranscriptSegmentID?
+        let place: Place?
+        let spelling: String
+        var learned: Learned?
         /// The person's words before anything was corrected in this place, before this correction and after it.
         fileprivate let start: [Entry]
         fileprivate let before: [Entry]
@@ -163,60 +187,187 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
     /// What was heard tells the place in its row. When the recording has forgotten that, the correction that wrote the
     /// word shown there remembers.
     func learn(
-        _ correction: WordDictionaryLearning.Correction, in row: MeetingTranscriptSegmentID?, isPlaceKnownByWord: Bool = false,
+        _ correction: WordDictionaryLearning.Correction, in place: Place?, isHeardForgotten: Bool = false, isOnlyOneInRow: Bool = false,
         languageCode: String, isRussian: Bool
     ) async -> Lesson? {
         let index = self.everything, prepared = await index.prepared(), enabled = await self.active.prepared()
         guard index === self.everything else {
-            return await self.learn(correction, in: row, isPlaceKnownByWord: isPlaceKnownByWord, languageCode: languageCode, isRussian: isRussian)
+            return await self.learn(
+                correction,
+                in: place,
+                isHeardForgotten: isHeardForgotten,
+                isOnlyOneInRow: isOnlyOneInRow,
+                languageCode: languageCode,
+                isRussian: isRussian
+            )
         }
         let before = self.words, shown = correction.shown
         var correction = correction, start = before, dictionary = prepared, active = enabled
         func restate(heard: String, shown: String) {
             correction = .init(heard: heard, shown: shown, written: correction.written, startsSentence: correction.startsSentence)
         }
-        // The corrections that wrote what is shown there now. The app may have written the word alone, without the dose beside it.
-        let writers = self.steps.values.joined().filter { step in
-            guard let last = step.lesson?.correction else { return false }
-            return [last.written, WordDictionaryLearning.said(last.written, as: last.heard)].contains {
-                WordDictionaryIndex.folded($0) == WordDictionaryIndex.folded(shown)
+        var place = place
+        if let target = place, let history = self.steps[target.recording] {
+            let key = WordDictionaryIndex.folded(shown)
+            // The app may have written the word alone in another row, without the dose beside it.
+            func wrote(_ lesson: Lesson) -> Bool {
+                WordDictionaryIndex.folded(lesson.correction.written) == key || WordDictionaryIndex.folded(lesson.spelling) == key
             }
-        }
-        if isPlaceKnownByWord, let row, let writer = writers.last(where: { $0.rows.contains(row) })?.lesson {
-            restate(heard: writer.correction.heard, shown: shown)
-        }
-        if let last = writers.compactMap(\.lesson).last(where: { $0.row == row && $0.correction.heard == correction.heard }) {
-            restate(heard: last.correction.heard, shown: last.correction.shown)
-            start = self.words(takingBack: last.after, to: last.start)
-            (dictionary, active) = (prepared.replacingOwn(start), enabled.replacingOwn(start))
+            if isHeardForgotten {
+                var seen = Set<Place>()
+                let writer = history.last { step in
+                    guard let lesson = step.lesson, let at = lesson.place, seen.insert(at).inserted else { return false }
+                    return (isOnlyOneInRow || at == target) && step.rows.contains(target.row) && wrote(lesson)
+                }
+                if let lesson = writer?.lesson {
+                    restate(heard: lesson.correction.heard, shown: shown)
+                    if lesson.place?.row == target.row { place = lesson.place }
+                }
+            }
+            if let last = history.last(where: { $0.lesson?.place == place })?.lesson, wrote(last), last.correction.heard == correction.heard {
+                restate(heard: last.correction.heard, shown: last.correction.shown)
+                start = self.takingBack(last, to: last.start, except: place)
+                if start != before { (dictionary, active) = (prepared.replacingOwn(start), enabled.replacingOwn(start)) }
+            }
         }
         var taught = correction
         // A word that is put back is kept from the one it replaces.
         if correction.isPutBack { taught.shown = shown }
         let (after, words) = WordDictionaryLearning.learn(taught, into: start, from: dictionary, active: active) {
-            Self.isOrdinary($0, languageCode: languageCode, isRussian: isRussian)
+            if isRussian, WordSounds($0)?.script == .cyrillic { return WordDictionaryCorrector.kind($0) == .word }
+            return self.checkSpelling($0, languageCode)
         }
         guard after == before || (try? self.save(after)) != nil else { return nil }
-        return Lesson(words: after == before ? [] : words, correction: correction, row: row, start: start, before: before, after: after)
+        let spelling = WordDictionaryLearning.said(correction.written, as: correction.heard)
+        let lesson = Lesson(
+            words: after == before ? [] : words,
+            correction: correction,
+            place: place,
+            spelling: spelling,
+            learned: self.learned(spelling, heard: correction.heard, from: start, to: after),
+            start: start,
+            before: before,
+            after: after
+        )
+        if place != nil, lesson.learned != nil { self.saving[lesson.id] = lesson }
+        return lesson
+    }
+
+    /// Read only the latest lesson of each place. Older ones belong to undo, even when their spelling matches.
+    private func forEachPlace(_ visit: (MeetingSessionID, Int, Lesson) -> Void) {
+        for (recording, history) in self.steps {
+            var visited = Set<Place>()
+            for index in history.indices.reversed() {
+                guard let lesson = history[index].lesson, let place = lesson.place, visited.insert(place).inserted else { continue }
+                visit(recording, index, lesson)
+            }
+        }
+    }
+
+    private func forEachConfirmation(_ visit: (Lesson) -> Void) {
+        self.forEachPlace { _, _, lesson in visit(lesson) }
+        self.saving.values.forEach(visit)
+    }
+
+    private func learned(_ spelling: String, heard: String, from start: [Entry], to after: [Entry]) -> Learned? {
+        guard let word = after.first(where: { $0.replacement == spelling }) else { return nil }
+        let old = start.first { $0.id == word.id }
+        var created = old == nil
+        var trigger = word.triggers.first { old?.triggers.contains($0) != true }
+        if let old, old.replacement == spelling {
+            self.forEachConfirmation { other in
+                guard let learned = other.learned, learned.id == word.id, other.spelling == spelling else { return }
+                if learned.isNew, !learned.keepWord { created = true }
+                if !learned.keepTrigger, other.correction.heard == heard, let shared = learned.trigger, word.triggers.contains(shared) { trigger = shared }
+            }
+        }
+        return created || trigger != nil ? Learned(id: word.id, isNew: created, trigger: trigger) : nil
     }
 
     /// Kept as long as the recording itself can take the change back.
     func remember(_ step: Step, of recording: MeetingSessionID) {
-        self.steps[recording] = self.steps[recording, default: []].suffix(MeetingSessionCoordinator.correctionUndoStackCap - 1) + [step]
+        var step = step
+        if let lesson = step.lesson, let pending = self.saving.removeValue(forKey: lesson.id) { step.lesson = pending }
+        self.steps[recording, default: []].append(step)
+        if self.steps[recording, default: []].count > MeetingSessionCoordinator.correctionUndoStackCap,
+           let expired = self.steps[recording]?.removeFirst().lesson, let learned = expired.learned,
+           self.steps[recording]?.contains(where: { $0.lesson?.place == expired.place }) == false {
+            // Only the remaining undo steps need this information. No separate history survives the cap.
+            func keeping(_ other: Learned?) -> Learned? {
+                var other = other
+                other?.keepWord = true
+                if other?.trigger == learned.trigger { other?.keepTrigger = true }
+                return other
+            }
+            for (session, history) in self.steps {
+                for index in history.indices where history[index].lesson?.learned?.id == learned.id {
+                    self.steps[session]?[index].lesson?.learned = keeping(history[index].lesson?.learned)
+                }
+            }
+            for (id, pending) in self.saving where pending.learned?.id == learned.id { self.saving[id]?.learned = keeping(pending.learned) }
+        }
+        // The checker may have marked the first occurrence ordinary. It confirmed the spelling alone.
+        if let lesson = step.lesson, let learned = lesson.learned, learned.isNew, !lesson.start.contains(where: { $0.id == learned.id }) {
+            self.forEachPlace { session, index, earlier in
+                guard earlier.learned == nil, earlier.spelling == lesson.spelling, earlier.correction.heard == lesson.correction.heard,
+                      !earlier.after.contains(where: { $0.replacement == lesson.spelling }) else { return }
+                self.steps[session]?[index].lesson?.learned = Learned(id: learned.id, isNew: true, trigger: nil)
+            }
+        }
     }
 
-    /// What goes back together with a change of a recording.
-    func step(of correction: UUID) -> Step { self.steps.values.joined().first { $0.correction == correction } ?? Step(correction: correction) }
-
-    func undo(_ step: Step) throws {
-        self.steps = self.steps.mapValues { $0.filter { $0 != step } }
-        if let lesson = step.lesson { self.undo(lesson) }
+    /// Resolve the step after the coordinator has undone its exact correction. A notice may
+    /// predate a confirmation elsewhere, so read the current lesson even when the notice supplied it.
+    func undo(_ step: Step, of recording: MeetingSessionID) throws {
+        var step = step
+        if let correction = step.correction, let index = self.steps[recording]?.lastIndex(where: { $0.correction == correction }) {
+            step = self.steps[recording]?.remove(at: index) ?? step
+            if self.steps[recording]?.isEmpty == true { self.steps[recording] = nil }
+        }
+        if let lesson = step.lesson {
+            let words = self.takingBack(lesson, to: lesson.before, except: nil)
+            if words != self.words { try self.save(words) }
+        }
         if let list = step.list { try self.setEnabled(list, false) }
     }
 
+    /// An uncommitted correction has no place in the undo history.
     func undo(_ lesson: Lesson) {
-        let words = self.words(takingBack: lesson.after, to: lesson.before)
+        let lesson = self.saving.removeValue(forKey: lesson.id) ?? lesson
+        let words = self.takingBack(lesson, to: lesson.before, except: nil)
         if words != self.words { try? self.save(words) }
+    }
+
+    /// A second confirmation may not have changed the dictionary at all. Keep the word and each
+    /// of its mishearings only while another place still confirms them, regardless of undo order.
+    private func takingBack(_ lesson: Lesson, to before: [Entry], except place: Place?) -> [Entry] {
+        var words = self.words(takingBack: lesson.after, to: before)
+        guard let learned = lesson.learned,
+              let index = self.words.firstIndex(where: { $0.id == learned.id && $0.replacement == lesson.spelling }) else { return words }
+        let current = self.words[index]
+        var keepWord = learned.keepWord, keepTrigger = learned.keepTrigger
+        self.forEachConfirmation { other in
+            guard other.place != place, other.learned?.id == current.id, other.spelling == current.replacement else { return }
+            keepWord = true
+            if other.learned?.trigger == learned.trigger { keepTrigger = true }
+        }
+        var word = words.first(where: { $0.id == current.id }) ?? current
+        guard word.replacement == current.replacement else { return words }
+        if let trigger = learned.trigger {
+            if keepTrigger {
+                if current.triggers.contains(trigger), !word.triggers.contains(trigger) { word.triggers.append(trigger) }
+            } else {
+                word.triggers.removeAll { $0 == trigger }
+            }
+        }
+        if !keepWord, learned.isNew, word.triggers.isEmpty {
+            words.removeAll { $0.id == current.id }
+        } else if let old = words.firstIndex(where: { $0.id == current.id }) {
+            words[old] = word
+        } else if keepWord {
+            words.insert(word, at: min(index, words.count))
+        }
+        return words
     }
 
     /// The words as they were before a change of some of them. Whatever has changed since then stays: a word with
@@ -239,8 +390,7 @@ nonisolated struct MobileWordList: Identifiable, Hashable, Sendable {
 
     /// An ordinary word is right in other recordings, whatever it was taken for in this one. So is a word
     /// that nothing on this device can check.
-    private static func isOrdinary(_ word: String, languageCode: String, isRussian: Bool) -> Bool {
-        if WordSounds(word)?.script == .cyrillic, isRussian { return WordDictionaryCorrector.kind(word) == .word }
+    private static func isOrdinary(_ word: String, languageCode: String) -> Bool {
         guard word.allSatisfy({ $0.isLetter || "-'’".contains($0) }) else { return true }
         let languages = UITextChecker.availableLanguages.filter { $0.hasPrefix("en") || $0.hasPrefix(languageCode) }
         guard !languages.isEmpty else { return true }

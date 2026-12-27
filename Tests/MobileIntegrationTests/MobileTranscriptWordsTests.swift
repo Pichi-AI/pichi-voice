@@ -288,15 +288,87 @@ final class MobileTranscriptWordsTests: XCTestCase {
     /// The first "Pichi" still stands in the recording when the second one turns out to be a stove.
     func testAWordTaughtTwiceIsNotForgottenWithOneOfItsPlaces() async throws {
         let fixture = try await MobileWordFixture("Открой печи и закрой печи.", hasLongRows: true, for: self), words = fixture.words
+        var stages: [String] = []
         for _ in 0..<2 {
             try fixture.correct("печи", in: 0, to: "Pichi")
             await words.settle()
+            stages.append("\(fixture.texts), \(String(describing: words.notice?.kind)), \(fixture.dictionary.words.map(\.replacement))")
         }
         let last = try XCTUnwrap(fixture.texts[0].range(of: "Pichi", options: .backwards))
         words.correct("Pichi", at: NSRange(last, in: fixture.texts[0]), of: words.paragraphs[0].id, to: "печку")
         await words.settle()
         XCTAssertEqual(fixture.texts, ["Открой Pichi и закрой печку."])
-        XCTAssertEqual(fixture.dictionary.words.map(\.replacement), ["Pichi"])
+        XCTAssertEqual(fixture.dictionary.words.map(\.replacement), ["Pichi"], "After each tap: \(stages)")
+        XCTAssertEqual(fixture.dictionary.words.map(\.triggers), [[]], "An ordinary word is never a rule")
+        let saved = try await fixture.savedTexts()
+        XCTAssertEqual(saved, fixture.texts)
+    }
+
+    /// Two identical corrections, then both places are changed, in either order. The second
+    /// place is still the same one when a longer word is written before it.
+    func testRepeatedSpellingBelongsToEachPlaceUntilBothAreChanged() async throws {
+        for redactor in [nil, MobileWordRedactor(secret: "Иванов")] {
+            for lastFirst in [false, true] {
+                try await self.checkBothPlaces(lastFirst: lastFirst, redactor: redactor)
+            }
+        }
+    }
+
+    private func checkBothPlaces(lastFirst: Bool, redactor: MobileWordRedactor?) async throws {
+        let fixture = try await MobileWordFixture("Открой печи и закрой печи.", hasLongRows: true, redactor: redactor, for: self)
+        let words = fixture.words
+        for _ in 0..<2 { try fixture.correct("печи", in: 0, to: "Ефремцев") }
+        await words.settle()
+        let entry = try XCTUnwrap(fixture.dictionary.words.first)
+        XCTAssertEqual(entry.replacement, "Ефремцев")
+        XCTAssertTrue(entry.triggers.isEmpty)
+        let both = ["Открой Ефремцев и закрой Ефремцев."]
+        XCTAssertEqual(fixture.texts, both)
+
+        let range = try XCTUnwrap(fixture.texts[0].range(of: "Ефремцев", options: lastFirst ? .backwards : []))
+        words.correct("Ефремцев", at: NSRange(range, in: fixture.texts[0]), of: words.paragraphs[0].id, to: "печку")
+        await words.settle()
+        let one = [lastFirst ? "Открой Ефремцев и закрой печку." : "Открой печку и закрой Ефремцев."]
+        XCTAssertEqual(fixture.texts, one)
+        XCTAssertEqual(fixture.dictionary.words, [entry])
+        try fixture.correct("Ефремцев", in: 0, to: "дверь")
+        await words.settle()
+        XCTAssertEqual(fixture.texts, [lastFirst ? "Открой дверь и закрой печку." : "Открой печку и закрой дверь."])
+        XCTAssertTrue(fixture.dictionary.words.isEmpty, "An obsolete lesson cannot keep a spelling alive")
+
+        let page = try await fixture.openAgain()
+        for expected in [one, both, ["Открой Ефремцев и закрой печи."], fixture.original] {
+            page.undoLatest()
+            await page.settle()
+            XCTAssertEqual(page.paragraphs.map(\.text), expected)
+            let saved = try await fixture.savedTexts()
+            XCTAssertEqual(saved, expected)
+            XCTAssertEqual(fixture.dictionary.words, expected == fixture.original ? [] : [entry])
+        }
+    }
+
+    func testUndoingTheFirstOfTwoRecordingsKeepsTheSecondLesson() async throws {
+        let fixture = try await MobileWordFixture("Открой Пичи.", for: self)
+        let other = try await fixture.another("Закрой Пичи.")
+        try fixture.correct("Пичи", in: 0, to: "Pichi")
+        await fixture.words.settle()
+        let original = try XCTUnwrap(fixture.dictionary.words.first)
+        let paragraph = try XCTUnwrap(other.paragraphs.first)
+        other.correct("Пичи", at: (paragraph.text as NSString).range(of: "Пичи"), of: paragraph.id, to: "Pichi")
+        await other.settle()
+        XCTAssertEqual(other.paragraphs.map(\.text), ["Закрой Pichi."])
+        let page = try await fixture.openAgain()
+        page.undoLatest()
+        await page.settle()
+        let saved = try await fixture.savedTexts()
+        XCTAssertEqual(saved, fixture.original)
+        XCTAssertEqual(fixture.dictionary.words, [original])
+        let correction = try XCTUnwrap(fixture.dictionary.correction())
+        XCTAssertEqual(correction([(["Открой Пичи."], "Открой Пичи."), (["Открой печи."], "Открой печи.")], "ru"), [["Открой Pichi."], nil])
+        other.undoNotice()
+        await other.settle()
+        XCTAssertEqual(other.paragraphs.map(\.text), ["Закрой Пичи."])
+        XCTAssertTrue(fixture.dictionary.words.isEmpty)
     }
 
     func testAWordSaidTwiceIsWrittenOnce() async throws {
