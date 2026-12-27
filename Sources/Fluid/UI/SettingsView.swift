@@ -2330,7 +2330,7 @@ private extension SettingsView {
 
     private var generalPage: some View {
         VStack(alignment: .leading, spacing: FluidSettingsLayout.groupSpacing) {
-            if self.appServices.accountSession.configuration != nil {
+            if self.appServices.accountSession.isConfigured {
                 FluidSettingsGroup {
                     FluidSettingsBlock {
                         DesktopAccountView(account: self.appServices.accountSession,

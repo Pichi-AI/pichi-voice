@@ -1,5 +1,10 @@
 import Foundation
 
+// The app supplies its call module registry. This standalone fixture has one registered module.
+nonisolated enum AnalyticsMeetingApp {
+    static let registeredModuleIDs: Set<String> = ["zoom"]
+}
+
 @main
 enum AnalyticsConfigTests {
     static func main() throws {

@@ -31,6 +31,13 @@ final class PichiMeetingGeneratedTitleTests: XCTestCase {
         try? FileManager.default.removeItem(at: self.directory)
     }
 
+    func testTitleGeneratorFailureCannotPutAProviderReplyInTheLog() async {
+        let result = await MeetingTitleGeneration.title(for: self.meeting(paragraphs: 8)) { _ in
+            throw NSError(domain: "TitleMarker", code: 17, userInfo: [NSLocalizedDescriptionKey: "TranscriptMarker"])
+        }
+        XCTAssertEqual(result, .failed("other.17"))
+    }
+
     func testANameFromTheTranscriptReplacesTheAutomaticPhraseForGood() async throws {
         let store = MeetingSessionStore(rootDirectory: self.directory)
         // Long enough for Pichi's own phrase, which a saved meeting gets on its first read.

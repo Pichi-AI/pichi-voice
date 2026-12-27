@@ -7,6 +7,60 @@ encoded a second time later, and there is no uncompressed copy. Chosen by the ow
 FluidVoice stores a minute per file and source as uncompressed CAF. Pichi keeps its writer, which owns order,
 measured time, gaps and privacy, and replaces only the sink behind it (`MeetingAudioChunkSink`).
 
+## Optional window video on macOS
+
+The separate `tracks/window.mov` counts toward the current profile's video limit, including an interrupted
+movie. `tracks/window.json` version 1 gives the status and the first and last times on the meeting clock.
+Automatic audio retention preserves both files. Full meeting deletion still removes the meeting directory.
+Manual video cleanup lists completed videos older than seven days, oldest first. The user selects the files
+and confirms the count and size. Only the selected unchanged files of completed, unprotected meetings with
+complete transcripts can go. Hold `MeetingAudioReading(session.id)` while playing, exporting or sharing.
+
+Freeze `profile` from `PrivateProfileStorage.current` at admission and read `SettingsStore.shared.meetingVideoQuality`
+once. Before opening the movie and every five seconds on the video task, call
+`let status = await MeetingVideoStorage.shared.check(session: session, directory: sessionDirectory, profile: profile)`.
+Warn on `.nearLimit`. When `!status.allowsVideo`, decline or finish just the video. Audio and transcription have
+their own admission and lifetime. The budget keeps the existing two-source audio reserve plus 1 MB for video
+fragments. File size checks are periodic, so an encoder burst can cross the selected limit.
+
+### Sizing evidence, 26 December 2026
+
+The HEVC writer from `9a6f9e330` (`scripts/diag/video.swift`, class `Track`) encoded 1920 x 1080 synthetic NV12
+frames at 5 fps, with a ten-second fragment interval and no audio. Each input lasted 60 seconds. The slides had
+a heading, twelve text rows and bars, with a new slide every ten seconds. Motion used FFmpeg `testsrc2`.
+Each of the four MOV files decoded to 300 frames at 5 fps in ffprobe. Only the one-minute bytes were measured.
+The remaining columns extrapolate linearly in decimal MB. Each pair gives **video / video plus Mac audio**,
+using the approximate 65 MB per hour for sound below. Transcript, index and working space are additional.
+
+| Input | Resolution and target | Bytes in 60 s | 30 min | 60 min | 90 min |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Slides | 720p, 170 kbit/s | 393,992 | 11.82 / 44.32 | 23.64 / 88.64 | 35.46 / 132.96 |
+| Motion | 720p, 170 kbit/s | 1,301,715 | 39.05 / 71.55 | 78.10 / 143.10 | 117.15 / 214.65 |
+| Slides | 1080p, 400 kbit/s | 583,083 | 17.49 / 49.99 | 34.98 / 99.98 | 52.48 / 149.98 |
+| Motion | 1080p, 400 kbit/s | 3,041,898 | 91.26 / 123.76 | 182.51 / 247.51 | 273.77 / 371.27 |
+
+The macOS writer from `3cfbaccf1` (`MeetingWindowMovieWriter`) also encoded both inputs, this time with
+the frames scaled to the preset resolution before encoding. It uses a one-second keyframe interval and
+two-second fragments after the first second. All four MOV files again decoded to 300 frames in 60 seconds.
+This exercises the writer directly, without screen access, throttling of still windows or an audio device.
+The same extrapolation gives the following estimates in MB.
+
+| Input | Resolution and target | Bytes in 60 s | 30 min | 60 min | 90 min |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Slides | 720p, 170 kbit/s | 2,619,526 | 78.59 / 111.09 | 157.17 / 222.17 | 235.76 / 333.26 |
+| Motion | 720p, 170 kbit/s | 1,431,042 | 42.93 / 75.43 | 85.86 / 150.86 | 128.79 / 226.29 |
+| Slides | 1080p, 400 kbit/s | 4,075,418 | 122.26 / 154.76 | 244.53 / 309.53 | 366.79 / 464.29 |
+| Motion | 1080p, 400 kbit/s | 3,340,591 | 100.22 / 132.72 | 200.44 / 265.44 | 300.65 / 398.15 |
+
+For the 720p slides, ffprobe counted six keyframes totaling 282,565 bytes in the probe and sixty totaling
+2,518,846 bytes in the macOS writer. Keyframes account for 96% of the latter file. The two writers also
+differ in scaling and fragmentation, so this comparison cannot isolate the effect of one setting.
+
+At the nominal rates one hour of video is 76.5 or 180 MB. At the measured rates of the macOS writer, 100
+one-hour 720p videos would take 8.59 GB for motion or 15.72 GB for slides. Including audio brings those
+estimates to 15.09 and 22.22 GB. The defaults are 720p and a 10 GB video budget. Duration, motion, encoder
+behavior and audio activity determine how many meetings fit.
+
 ## Layout
 
 ```mermaid
@@ -88,9 +142,30 @@ takes only files. Recordings made before 0.9.3 keep their CAF or M4A file per mi
 
 A Mac or iPhone version before 0.9.3 cannot play a recording made with this file, but any MP4 player can.
 
-## Sharing, and video later
+## Video playback and recovery
 
-The file is meant to be the thing that is shared. Text, speakers and times can be added as further marks or as a
-timed text track, and video as another track, without a new container: readers take tracks by their number and
-pass over marks they do not know. A part that must not leave the Mac belongs in none of them. Nothing of this
-exists yet.
+The audio container remains independent. The Mac saves a confirmed window to
+`tracks/window.mov` with a `tracks/window.json` clock marker. The transcript player
+combines them at playback time. An audio export does not include the window.
+See [capture scope and recovery](recording-reliability.md#optional-window-video-on-macos).
+
+### Keyframe comparison, 26 December 2026
+
+A separate 720p test kept the writer from `805826cc8`, five frames per second,
+a target of 170 kbit/s and a two-second movie fragment interval. Six synthetic
+grayscale slides with a title, twelve rows and bars changed every ten seconds.
+The encoder received 300 NV12 frames with 60 seconds of timestamps, faster than
+real time. This input differs from the earlier sizing tests.
+
+| Maximum keyframe interval | Keyframes | Final bytes |
+| --- | ---: | ---: |
+| 1 second | 60 | 3,934,434 |
+| 2 seconds | 30 | 2,013,106 |
+| 3 seconds | 20 | 1,386,521 |
+
+The recorder uses three seconds to reduce repeated encoding of text. Seeking can
+require decoding up to three seconds from an earlier keyframe. Copies made before
+finalization after frames 25, 49, 100, 165, 229 and 295 decoded to 15, 45, 95,
+155, 225 and 285 frames with both the one-second and three-second keyframe settings.
+Both completed movies decoded to 300 frames. These samples measure one encoder
+and workload. They do not establish an upper bound on data loss after a crash.

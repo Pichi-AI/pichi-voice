@@ -35,8 +35,20 @@ private final class FakeMicActivity: MicActivitySignalProviding {
 
 @MainActor
 private final class FakeAudioProcessActivity: AudioProcessActivityProviding {
+    var browserInput: Bool?
+
     func snapshot() async -> AudioProcessActivitySnapshot {
-        AudioProcessActivitySnapshot(processes: [], owners: [], queryState: .valid)
+        guard let browserInput else { return .init(processes: [], owners: [], queryState: .valid) }
+        let path = "/Applications/Google Chrome.app"
+        let chrome = MeetingProcessOwner(processID: 8, bundleIdentifier: "com.google.Chrome", bundlePath: path)
+        let browser = AudioProcessDescriptor(
+            processID: 8,
+            bundleIdentifier: "com.google.Chrome",
+            executablePath: path + "/Contents/MacOS/Google Chrome",
+            isInputRunning: browserInput,
+            isOutputRunning: true
+        )
+        return .init(processes: [browser], owners: [chrome], queryState: .valid)
     }
 }
 
@@ -134,6 +146,103 @@ private final class DetectorHarness {
 
 @MainActor
 final class MeetingAutoDetectorCallEvidenceTests: XCTestCase {
+    private nonisolated struct TabProbe: MeetingCommunicationObservationReading {
+        let snapshots: [CommunicationObservationSnapshot]
+        func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?,
+                     allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
+                     completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void) {
+            completion(snapshots.compactMap { snapshot in
+                guard let evidence = modules.resolve(snapshot) else { return nil }
+                return .init(snapshot: snapshot, evidence: evidence, acquiredAtHostTime: 1)
+            })
+        }
+
+        func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?,
+                       documentVersion: MeetingAXDocumentVersion?) -> Bool { true }
+    }
+
+    func testMeetPreviewConflictCannotFallBackToLegacyConnectedTab() async throws {
+        let h = DetectorHarness()
+        let chrome = "com.google.Chrome"
+        let room = "/abc-defg-hij"
+        h.workspace.frontmostProcessID = 8
+        h.detector.handleBackfill([.init(kind: .launched, bundleIdentifier: chrome, processID: 8)])
+        h.browserReader.result = .init(host: "meet.google.com", path: room, callState: .inCall)
+        let leave = CommunicationControlSnapshot(role: "AXButton", labels: ["Leave call"])
+        let join = CommunicationControlSnapshot(role: "AXButton", labels: ["Join now"])
+        func snapshot(_ controls: [CommunicationControlSnapshot], path: String) -> CommunicationObservationSnapshot {
+            .init(bundleIdentifier: chrome, processID: 8, windowID: 12, documentURL: "https://meet.google.com" + path, controls: controls)
+        }
+        func read(_ snapshots: [CommunicationObservationSnapshot]) async -> BrowserTabURL? {
+            let reader = MeetingModuleBrowserTabReader(legacy: h.browserReader, probe: TabProbe(snapshots: snapshots))
+            return await reader.frontmostTabURL(bundleIdentifier: chrome, processID: 8)
+        }
+        let preview = snapshot([join], path: room)
+        let connected = snapshot([leave], path: room)
+        let conflict = await read([snapshot([leave, join], path: room)])
+        XCTAssertNil(conflict)
+        h.detector.handleBrowserTabURL(conflict, pid: 8, bundleIdentifier: chrome, at: h.clock.now())
+        h.detector.handleMicEdge(.init(isActive: true), at: h.clock.now())
+        XCTAssertTrue(h.prompts.isEmpty)
+        let duplicate = await read([preview, connected])
+        XCTAssertNil(duplicate)
+        let other = await read([snapshot([join, leave], path: "/xyz-abcd-efg")])
+        XCTAssertEqual(other?.communicationModuleID, "google-meet")
+        let live = await read([connected])
+        XCTAssertEqual(live?.communicationCallState, .inCall)
+        h.detector.handleBrowserTabURL(live, pid: 8, bundleIdentifier: chrome, at: h.clock.now())
+        XCTAssertEqual(h.prompts.count, 1)
+    }
+
+    func testTeamsLobbyNeedsCallControlsEvenWithAnActiveMicrophone() {
+        for (host, path) in [("teams.live.com", "/v2/pre-join"), ("teams.microsoft.com", "/PREJOIN/meetup-join/123")] {
+            let h = DetectorHarness()
+            let chrome = "com.google.Chrome"
+            h.workspace.frontmostProcessID = 8
+            h.detector.handleBackfill([.init(kind: .launched, bundleIdentifier: chrome, processID: 8)])
+            var tab = BrowserTabURL(host: host, path: path)
+            h.detector.handleBrowserTabURL(tab, pid: 8, bundleIdentifier: chrome, at: h.clock.now())
+            h.detector.handleMicEdge(.init(isActive: true), at: h.clock.now())
+            XCTAssertTrue(h.prompts.isEmpty, host)
+            tab.communicationModuleID = "microsoft-teams"
+            tab.communicationCallState = .inCall
+            tab.callState = .inCall
+            h.detector.handleBrowserTabURL(tab, pid: 8, bundleIdentifier: chrome, at: h.clock.now())
+            XCTAssertEqual(h.prompts.count, 1, host)
+        }
+    }
+
+    func testSameRoomStillConnectedSupersedesMicrophoneReleaseAndWithdrawsCountdown() async throws {
+        let h = DetectorHarness()
+        let episode = try XCTUnwrap(h.confirmChromeMeet())
+        XCTAssertTrue(h.detector.startTapped(episodeID: episode))
+        var withdrawals = 0
+        h.detector.onStillRecordingNudgeWithdrawn = { withdrawals += 1 }
+        h.audioProcessActivity.browserInput = true
+        await h.detector.pollAudioProcessActivity(at: h.clock.now())
+        h.audioProcessActivity.browserInput = false
+        await h.detector.pollAudioProcessActivity(at: h.clock.now())
+        func report(_ state: MeetingBrowserCallState) {
+            let tab = BrowserTabURL(host: "meet.google.com", path: "/abc-defg-hij", callState: state)
+            h.detector.handleBrowserTabURL(tab, pid: 8, bundleIdentifier: "com.google.Chrome", at: h.clock.now())
+            h.detector.tick(at: h.clock.now())
+        }
+        h.advance(MeetingAutoDetector.endSignalGraceSeconds + 1)
+        report(.inCall)
+        XCTAssertEqual(h.nudges, 0)
+        await h.detector.pollAudioProcessActivity(at: h.clock.now())
+        h.advance(MeetingAutoDetector.endSignalGraceSeconds + 1)
+        report(.unknown)
+        XCTAssertEqual(h.nudges, 1)
+        report(.inCall)
+        report(.inCall)
+        XCTAssertEqual(withdrawals, 1)
+        report(.ended)
+        h.advance(MeetingAutoDetector.browserPostCallGraceSeconds + 1)
+        h.detector.tick(at: h.clock.now())
+        XCTAssertEqual(h.nudges, 2)
+    }
+
     func testPhaseOfAnEarlierMeetingTabDoesNotBlockTheNextMeeting() {
         let h = DetectorHarness()
         h.workspace.frontmostProcessID = 8

@@ -818,9 +818,9 @@ final class MeetingAutoDetector {
             }
         case .inCall:
             watched.browserMicResumedAfterRelease = false
-            if watched.browserCallEndedAt != nil || joinedReplacementCall {
-                // A rejoin or connected replacement call invalidates the previous call's
-                // countdown and microphone-release edge. Its old post-call tab cannot rearm it.
+            if watched.browserCallEndedAt != nil || joinedReplacementCall || watched.browserMicReleasedAt != nil {
+                // A connected tab can release its microphone while muted. Require another
+                // full grace period without positive call evidence before asking again.
                 watched.browserMicReleasedAt = nil
                 shouldWithdraw = watched.asked && !watched.silenced
                 watched.asked = false

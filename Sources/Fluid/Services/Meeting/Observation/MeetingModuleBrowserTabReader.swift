@@ -7,7 +7,12 @@ import PichiCallObservation
 @MainActor
 final class MeetingModuleBrowserTabReader: BrowserTabReading {
     private let legacy: any BrowserTabReading
-    init(legacy: (any BrowserTabReading)? = nil) { self.legacy = legacy ?? AXBrowserTabReader() }
+    private let probe: any MeetingCommunicationObservationReading
+
+    init(legacy: (any BrowserTabReading)? = nil, probe: any MeetingCommunicationObservationReading = MeetingCommunicationAXProbe.shared) {
+        self.legacy = legacy ?? AXBrowserTabReader()
+        self.probe = probe
+    }
     func frontmostTabURL(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL? {
         guard var url = await self.legacy.frontmostTabURL(bundleIdentifier: bundleIdentifier, processID: processID) else { return nil }
         let modules = MeetingCommunicationModuleHost.snapshot
@@ -15,12 +20,23 @@ final class MeetingModuleBrowserTabReader: BrowserTabReading {
         guard modules.registry.candidates(bundleIdentifier: bundleIdentifier).contains(where: { $0.matches(bundleIdentifier: bundleIdentifier, documentURL: document) }) else { return url }
         let application = MeetingApplicationIdentity(bundleIdentifier: bundleIdentifier, processID: processID, displayName: bundleIdentifier)
         let observations: [MeetingCommunicationObservation] = await withCheckedContinuation { continuation in
-            MeetingCommunicationAXProbe.shared.request(application: application, boundDocument: document, modules: modules) {
+            self.probe.request(application: application, boundWindowID: nil, boundDocument: document, allowFocusedBrowserWindow: false, modules: modules) {
                 continuation.resume(returning: $0 ?? [])
             }
         }
         guard !Task.isCancelled else { return nil }
-        let matching = observations.filter { $0.snapshot.documentURL == document && $0.evidence.callState != .indeterminate }
+        let bound = observations.filter { $0.snapshot.documentURL == document }
+        // During navigation the outgoing preview and incoming toolbar can coexist.
+        // Do not let an older URL-only reader turn that conflict into a connected call.
+        if bound.contains(where: { observation in
+            guard observation.evidence.callState == .indeterminate,
+                  let registration = modules.registration(id: observation.evidence.moduleID) else { return false }
+            return registration.module.descriptor.callRules.prejoin.contains { selector in
+                observation.snapshot.controls.contains(where: selector.matches)
+            }
+        }) { return nil }
+        let matching = bound.filter { $0.evidence.callState != .indeterminate }
+        guard matching.count <= 1 else { return nil }
         if matching.count == 1, let evidence = matching.first?.evidence {
             url.communicationCallState = evidence.callState; url.communicationModuleID = evidence.moduleID
             switch evidence.callState {

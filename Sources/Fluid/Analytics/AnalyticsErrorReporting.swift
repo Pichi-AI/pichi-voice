@@ -1,12 +1,10 @@
-import AVFoundation
 import Foundation
-import ScreenCaptureKit
 
 nonisolated extension AnalyticsErrorCode {
     init?(_ error: Error) {
         guard !(error is CancellationError) else { return nil }
         self.init(
-            domain: Self.reportedDomain((error as NSError).domain),
+            domain: Self.reportedDomain(error),
             code: Self.reportedToken(MeetingSessionFailure.diagnosticCaseCode(for: error))
         )
     }
@@ -15,18 +13,9 @@ nonisolated extension AnalyticsErrorCode {
 
     // Third-party domains are not reviewed and may embed arbitrary text. App
     // Swift error types are reported by type name; anything else needs review.
-    private static let approvedDomains: Set<String> = [
-        NSURLErrorDomain, NSCocoaErrorDomain, NSPOSIXErrorDomain, NSOSStatusErrorDomain, NSMachErrorDomain,
-        AVFoundationErrorDomain, SCStreamErrorDomain,
-        "ASRService", "AppleSpeechProvider", "DashboardRecommendation", "FluidAudioProvider", "HF",
-        "HistoryDatabase", "HistoryPersistence", "HistoryRecovery", "InferenceAPIController", "LLMClient",
-        "LocalAPIAudioDecoder", "MeetingTitle", "MenuBarManager", "ModelDL", "NemotronProvider",
-        "ParakeetRealtimeProvider", "PichiGigaAMProvider", "ProtectedRecording", "TranscriptionProvider",
-        "WhisperProvider",
-    ]
-
-    private static func reportedDomain(_ domain: String) -> String {
-        if domain.hasPrefix(Self.appModulePrefix) {
+    private static func reportedDomain(_ error: Error) -> String {
+        let domain = (error as NSError).domain
+        if domain.hasPrefix(Self.appModulePrefix), domain == String(reflecting: type(of: error)) {
             return Self.reportedToken(domain.split(separator: ".").last.map(String.init) ?? "")
         }
         return Self.approvedDomains.contains(domain) ? domain : "other"

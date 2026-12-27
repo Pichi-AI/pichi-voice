@@ -30,6 +30,27 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
     /// Grows with every jump to another moment.
     private(set) var seekRevision = 0
     private(set) var player: AVPlayer?
+    #if os(macOS)
+    @Published private(set) var windowVideo: MeetingWindowMovie.Status?
+
+    func hasWindowVideo(in session: MeetingSession) async -> Bool {
+        guard PrivateProfileStorage.isReadable(self.profile), session.audioStorageMode == .retainedFiles,
+              session.requiresEncryptedPersistence != true, session.retention.audioDeletedAt == nil else { return false }
+        let lease = MeetingAudioReading(session.id)
+        defer { withExtendedLifetime(lease) {} }
+        guard let directory = try? await store.existingSessionDirectory(for: session.id, expectedOwnership: session.profileOwnership ?? .guest)
+        else { return false }
+        let available = await MeetingWindowMovie.exists(in: directory)
+        return available && !Task.isCancelled && PrivateProfileStorage.isReadable(self.profile)
+    }
+
+    func playWindowVideo(in session: MeetingSession, places: [MeetingSegmentPlaybackPlan.Place]) {
+        guard let track = MeetingAudioExporter.audibleTracks(of: session).first else { return }
+        // A recording with no recognized words still has a transport.
+        let timeline = places.isEmpty ? [.init(segmentID: session.id, start: 0)] : places
+        self.play(session: session, trackID: track.id, places: timeline, from: .init(position: 0))
+    }
+    #endif
     private var loadTask: Task<Void, Never>?
     private var waveTask: Task<Void, Never>?
     private var wordTask: Task<Void, Never>?
@@ -265,13 +286,23 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
                     }
                     sound = try await Self.paragraph(of: session, segment: segment, directory: directory)
                 }
+                #if os(macOS)
+                var video: MeetingWindowMovie.Status?
+                if session.audioStorageMode == .retainedFiles, session.requiresEncryptedPersistence != true,
+                   session.retention.audioDeletedAt == nil, !session.isLocalContentConcealed {
+                    video = await MeetingWindowMovie.attach(in: directory, to: sound.composition, stretches: sound.stretches)
+                }
+                #endif
                 try Task.checkCancellation()
-                guard let self, self.requestID == requestID else { return }
+                guard let self, self.requestID == requestID, PrivateProfileStorage.isReadable(self.profile) else { return }
                 defer { self.loadTask = nil }
                 let item = AVPlayerItem(asset: sound.composition)
                 item.audioMix = sound.mix
                 let player = AVPlayer(playerItem: item)
                 self.player = player
+                #if os(macOS)
+                self.windowVideo = video
+                #endif
                 self.stretches = sound.stretches
                 self.soundTracks = sound.tracks
                 // The end of a recording whose last sound is gone stays on the slider.
@@ -519,6 +550,9 @@ final class MeetingSegmentPlayback: ObservableObject, PrivateProfileTransitionPa
         self.failureObserver = nil
         self.player?.replaceCurrentItem(with: nil)
         self.player = nil
+        #if os(macOS)
+        self.windowVideo = nil
+        #endif
         self.reading = nil
         self.activeSegmentID = nil
         self.activeSegmentIDs = []

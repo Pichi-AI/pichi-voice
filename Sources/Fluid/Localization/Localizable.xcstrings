@@ -1,6 +1,1213 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Video ends at %@. The full audio mix is included.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video ends at %@. The full audio mix is included."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео заканчивается на отметке %@. Звук включён целиком."
+          }
+        }
+      }
+    },
+    "Sign in and choose the workspace that owns this recording. Guest recordings stay on this device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in and choose the workspace that owns this recording. Guest recordings stay on this device."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Войдите в аккаунт и выберите рабочую область этой записи. Гостевые записи остаются на устройстве."
+          }
+        }
+      }
+    },
+    "Save to Pichi": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save to Pichi"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохранить в Pichi"
+          }
+        }
+      }
+    },
+    "Delete the Pichi copy and all its links? The local recording will stay on this device.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete the Pichi copy and all its links? The local recording will stay on this device."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить копию из Pichi вместе со всеми ссылками? Запись на устройстве останется."
+          }
+        }
+      }
+    },
+    "Delete from Pichi": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete from Pichi"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить из Pichi"
+          }
+        }
+      }
+    },
+    "Choose what to save privately. This does not start analysis or grant anyone access.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose what to save privately. This does not start analysis or grant anyone access."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите материалы для личного хранения. Анализ не запустится. Доступ будет только у вас."
+          }
+        }
+      }
+    },
+    "Only a protected transcript can be sent.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only a protected transcript can be sent."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для отправки подходит только защищённая расшифровка."
+          }
+        }
+      }
+    },
+    "Preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Предпросмотр"
+          }
+        }
+      }
+    },
+    "Preview protected transcript": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview protected transcript"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Посмотреть защищённую расшифровку"
+          }
+        }
+      }
+    },
+    "Saved in your Pichi history": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved in your Pichi history"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись сохранена в вашей истории Pichi"
+          }
+        }
+      }
+    },
+    "Open in Pichi": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open in Pichi"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть в Pichi"
+          }
+        }
+      }
+    },
+    "Share via Pichi": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share via Pichi"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поделиться через Pichi"
+          }
+        }
+      }
+    },
+    "Access until %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access until %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Доступ до %@"
+          }
+        }
+      }
+    },
+    "Only this member can open the link. Send it to them after it is ready.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only this member can open the link. Send it to them after it is ready."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть ссылку сможет только этот получатель. Отправьте её ему, когда она будет готова."
+          }
+        }
+      }
+    },
+    "Grant access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grant access"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Предоставить доступ"
+          }
+        }
+      }
+    },
+    "The Pichi copy and its links were deleted.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Pichi copy and its links were deleted."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Копия из Pichi и все ссылки на неё удалены."
+          }
+        }
+      }
+    },
+    "Access revoked. Your Pichi recording is still saved.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access revoked. Your Pichi recording is still saved."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Доступ отозван. Ваша запись осталась в Pichi."
+          }
+        }
+      }
+    },
+    "Link ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link ready"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ссылка готова"
+          }
+        }
+      }
+    },
+    "Copy link": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy link"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скопировать ссылку"
+          }
+        }
+      }
+    },
+    "Revoke access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revoke access"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отозвать доступ"
+          }
+        }
+      }
+    },
+    "No eligible recipients in this workspace.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No eligible recipients in this workspace."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В рабочей области нет доступных получателей."
+          }
+        }
+      }
+    },
+    "Recipient": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recipient"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Получатель"
+          }
+        }
+      }
+    },
+    "Choose a member": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a member"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите участника"
+          }
+        }
+      }
+    },
+    "Access duration": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access duration"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Срок доступа"
+          }
+        }
+      }
+    },
+    "1 day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 day"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 день"
+          }
+        }
+      }
+    },
+    "Review access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review access"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверить доступ"
+          }
+        }
+      }
+    },
+    "Protected transcript": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Protected transcript"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Защищённая расшифровка"
+          }
+        }
+      }
+    },
+    "Mixed audio": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mixed audio"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Общий звук"
+          }
+        }
+      }
+    },
+    "Window video with mixed audio": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Window video with mixed audio"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео окна со звуком"
+          }
+        }
+      }
+    },
+    "Review the content. Voices, screen, title and participant names may identify people.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review the content. Voices, screen, title and participant names may identify people."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверьте материалы. По голосам, содержимому экрана, заголовку и именам можно узнать участников."
+          }
+        }
+      }
+    },
+    "Check your Pichi account, workspace and sharing permissions.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check your Pichi account, workspace and sharing permissions."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверьте аккаунт Pichi, рабочую область и права на обмен записями."
+          }
+        }
+      }
+    },
+    "This recording changed or was removed. Reopen it before saving.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This recording changed or was removed. Reopen it before saving."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись изменилась или удалена. Откройте её заново перед сохранением."
+          }
+        }
+      }
+    },
+    "Pichi could not verify this recording or access request.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pichi could not verify this recording or access request."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pichi не удалось проверить запись или запрос доступа."
+          }
+        }
+      }
+    },
+    "Only the transcript is redacted on this device. Check it before sending. Audio and video may identify people.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the transcript is redacted on this device. Check it before sending. Audio and video may identify people."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложение обезличивает только текст. Проверьте его перед отправкой. В аудио и видео могут остаться личные данные."
+          }
+        }
+      }
+    },
+    "Download privacy model and preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download privacy model and preview"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загрузить модель и проверить копию"
+          }
+        }
+      }
+    },
+    "I reviewed the protected transcript and approve sending this copy.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I reviewed the protected transcript and approve sending this copy."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Я проверил защищённую расшифровку и разрешаю отправить эту копию."
+          }
+        }
+      }
+    },
+    "Pichi saved the recording before cancellation. It remains in your history.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pichi saved the recording before cancellation. It remains in your history."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pichi успел сохранить запись до отмены. Она осталась в вашей истории."
+          }
+        }
+      }
+    },
+    "Pichi confirmed the save. Retry checking your history to find this recording.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pichi confirmed the save. Retry checking your history to find this recording."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pichi подтвердил сохранение. Повторите проверку истории, чтобы найти запись."
+          }
+        }
+      }
+    },
+    "Could not protect the transcript. No text was sent. Try again or turn off the transcript.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not protect the transcript. No text was sent. Try again or turn off the transcript."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось защитить расшифровку. Текст не отправлен. Повторите попытку или снимите отметку с расшифровки."
+          }
+        }
+      }
+    },
+    "A local privacy model (%@) is needed for the transcript. You can continue without text.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A local privacy model (%@) is needed for the transcript. You can continue without text."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для защиты расшифровки нужно загрузить локальную модель (%@). Можно продолжить без текста."
+          }
+        }
+      }
+    },
+    "The media file exceeds the 500 MB limit.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The media file exceeds the 500 MB limit."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Размер файла превышает 500 МБ."
+          }
+        }
+      }
+    },
+    "Could not complete this action. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not complete this action. Try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось завершить действие. Попробуйте ещё раз."
+          }
+        }
+      }
+    },
+    "No confirmation received. Retry the same request or cancel it. Check Pichi before starting over.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No confirmation received. Retry the same request or cancel it. Check Pichi before starting over."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет подтверждения. Повторите тот же запрос или отмените его. Перед новой попыткой проверьте результат в Pichi."
+          }
+        }
+      }
+    },
+    "Cancellation is unconfirmed. Retry cancellation or check Pichi.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancellation is unconfirmed. Retry cancellation or check Pichi."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отмена не подтверждена. Повторите отмену или проверьте результат в Pichi."
+          }
+        }
+      }
+    },
+    "Checking workspace access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking workspace access"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверяем доступ к рабочей области"
+          }
+        }
+      }
+    },
+    "Preparing a local preview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing a local preview"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Готовим предпросмотр на устройстве"
+          }
+        }
+      }
+    },
+    "Saving to Pichi": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving to Pichi"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сохраняем в Pichi"
+          }
+        }
+      }
+    },
+    "Creating a private link": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Creating a private link"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Создаём закрытую ссылку"
+          }
+        }
+      }
+    },
+    "Cancelling": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelling"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отменяем"
+          }
+        }
+      }
+    },
+    "Checking link access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking link access"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверяем доступ по ссылке"
+          }
+        }
+      }
+    },
+    "Revoking access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revoking access"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отзываем доступ"
+          }
+        }
+      }
+    },
+    "Deleting the Pichi copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deleting the Pichi copy"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удаляем копию из Pichi"
+          }
+        }
+      }
+    },
+    "Record window video": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record window video"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Записать видео окна"
+          }
+        }
+      }
+    },
+    "Choose one window": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose one window"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите одно окно"
+          }
+        }
+      }
+    },
+    "Video ends if this window closes or its title changes. Audio continues.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video ends if this window closes or its title changes. Audio continues."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Если окно закроется или его заголовок изменится, запись видео остановится. Звук продолжит записываться."
+          }
+        }
+      }
+    },
+    "No visible windows with a title.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No visible windows with a title."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет видимых окон с заголовком."
+          }
+        }
+      }
+    },
+    "Starting window video…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starting window video…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запускаем запись видео окна…"
+          }
+        }
+      }
+    },
+    "Recording window video": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording window video"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Идёт запись видео окна"
+          }
+        }
+      }
+    },
+    "Window video saved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Window video saved"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео окна сохранено"
+          }
+        }
+      }
+    },
+    "Video stopped because the window changed or closed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video stopped because the window changed or closed."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись видео остановилась. Окно изменилось или закрылось."
+          }
+        }
+      }
+    },
+    "Video needs Screen Recording access in System Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video needs Screen Recording access in System Settings."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для видео разрешите запись экрана в Системных настройках."
+          }
+        }
+      }
+    },
+    "Video stopped to leave space for audio.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video stopped to leave space for audio."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись видео остановилась, чтобы оставить место для звука."
+          }
+        }
+      }
+    },
+    "Video stopped because the profile changed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video stopped because the profile changed."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись видео остановилась из-за смены профиля."
+          }
+        }
+      }
+    },
+    "The video encoder stopped. Earlier frames may be available.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The video encoder stopped. Earlier frames may be available."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сбой кодирования видео. Часть записи могла сохраниться."
+          }
+        }
+      }
+    },
+    "Video was interrupted. Showing the recovered part.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video was interrupted. Showing the recovered part."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись видео прервалась. Показываем восстановленную часть."
+          }
+        }
+      }
+    },
+    "Window video ended when recording was paused.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Window video ended when recording was paused."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись видео окна завершилась при переходе на паузу."
+          }
+        }
+      }
+    },
+    "Window video is unavailable.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Window video is unavailable."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео окна недоступно."
+          }
+        }
+      }
+    },
+    "Video storage is nearly full.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video storage is nearly full."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Место для видео заканчивается."
+          }
+        }
+      }
+    },
+    "Stop window video": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop window video"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Остановить видео"
+          }
+        }
+      }
+    },
+    "Meeting window video": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meeting window video"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео окна встречи"
+          }
+        }
+      }
+    },
+    "Play recording with video": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play recording with video"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Смотреть запись с видео"
+          }
+        }
+      }
+    },
     "How likely are you to recommend FluidVoice?": {
       "extractionState": "manual",
       "localizations": {
@@ -19094,23 +20301,24 @@
         }
       }
     },
-    "Each message carries the app version and a new random ID, so it is not linked to your installation or profile. It does not depend on the detailed analytics setting.": {
+    "Each message has a new random ID. Only the optional profile code in Feedback can link it to detailed analytics. PostHog may forward messages to the team in Slack.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Each message carries the app version and a new random ID, so it is not linked to your installation or profile. It does not depend on the detailed analytics setting."
+            "value": "Each message has a new random ID. Only the optional profile code in Feedback can link it to detailed analytics. PostHog may forward messages to the team in Slack."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "В каждом сообщении есть версия приложения и новый случайный идентификатор, поэтому оно не связано с вашей установкой или профилем. От настройки подробной аналитики это не зависит."
+            "value": "У каждого сообщения новый случайный идентификатор. Связать отзыв с подробной аналитикой можно по коду профиля, если вы его приложите. PostHog может переслать сообщения команде в Slack."
           }
         }
       }
     },
+
     "Each prompt can have its own provider, model, and optional shortcut.": {
       "extractionState": "manual",
       "localizations": {
@@ -23081,6 +24289,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "Идентификатор каталога"
+          }
+        }
+      }
+    },
+    "Use names from call tiles": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use names from call tiles"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Имена с плиток участников"
+          }
+        }
+      }
+    },
+    "Match voices to tiles in Zoom, Google Meet and Telemost. Zoom window images are checked in memory only. Matched names are saved in the transcript.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Match voices to tiles in Zoom, Google Meet and Telemost. Zoom window images are checked in memory only. Matched names are saved in the transcript."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сопоставлять голоса с плитками в Zoom, Google Meet и Телемосте. Кадры окна Zoom обрабатываются только в памяти. Найденные имена сохраняются в расшифровке."
           }
         }
       }
@@ -30232,6 +31474,363 @@
           "stringUnit": {
             "state": "translated",
             "value": "Язык встречи"
+          }
+        }
+      }
+    },
+    "Window video": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Window video"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео окна встречи"
+          }
+        }
+      }
+    },
+    "Includes past meetings. Video and transcripts are kept separately.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Includes past meetings. Video and transcripts are kept separately."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включая прошедшие встречи. Видео и расшифровки хранятся отдельно."
+          }
+        }
+      }
+    },
+    "Video quality": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video quality"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Качество видео"
+          }
+        }
+      }
+    },
+    "Applies to the next recording. Video stays off until you choose a window.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to the next recording. Video stays off until you choose a window."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для следующей записи. Видео выключено, пока вы не выберете окно."
+          }
+        }
+      }
+    },
+    "Video storage limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video storage limit"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Лимит для видео"
+          }
+        }
+      }
+    },
+    "Changes apply immediately. Nothing is deleted automatically.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changes apply immediately. Nothing is deleted automatically."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Лимит меняется сразу. Автоматического удаления нет."
+          }
+        }
+      }
+    },
+    "%@ of %@ used for video": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ of %@ used for video"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео занимает %@ из %@"
+          }
+        }
+      }
+    },
+    "%dp, %d fps": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%dp, %d fps"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%dp, %d кадр/с"
+          }
+        }
+      }
+    },
+    "Review old videos": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review old videos"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выбрать старые видео"
+          }
+        }
+      }
+    },
+    "Select videos older than 7 days. Audio and transcripts will stay.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select videos older than 7 days. Audio and transcripts will stay."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите видео старше 7 дней. Аудио и расшифровки сохранятся."
+          }
+        }
+      }
+    },
+    "Delete selected videos": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete selected videos"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить выбранные видео"
+          }
+        }
+      }
+    },
+    "Delete selected videos permanently?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete selected videos permanently?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить выбранные видео безвозвратно?"
+          }
+        }
+      }
+    },
+    "Selected: %d. Video size: %@. Audio and transcripts will stay.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected: %d. Video size: %@. Audio and transcripts will stay."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выбрано видео: %d. Объём видео: %@. Аудио и расшифровки сохранятся."
+          }
+        }
+      }
+    },
+    "No eligible videos older than 7 days.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No eligible videos older than 7 days."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет доступных для удаления видео старше 7 дней."
+          }
+        }
+      }
+    },
+    "Selected videos deleted. Audio and transcripts are unchanged.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected videos deleted. Audio and transcripts are unchanged."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выбранные видео удалены. Аудио и расшифровки сохранены."
+          }
+        }
+      }
+    },
+    "Some videos could not be deleted or are now in use. Review the list again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some videos could not be deleted or are now in use. Review the list again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Некоторые видео заняты или их не удалось удалить. Проверьте список ещё раз."
+          }
+        }
+      }
+    },
+    "Could not check video storage. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not check video storage. Try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось проверить место для видео. Повторите попытку."
+          }
+        }
+      }
+    },
+    "Video storage is nearly full. Review old videos or increase the limit.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video storage is nearly full. Review old videos or increase the limit."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Место для видео заканчивается. Проверьте старые видео или увеличьте лимит."
+          }
+        }
+      }
+    },
+    "Video limit reached. Audio and transcription can continue.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video limit reached. Audio and transcription can continue."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Лимит для видео исчерпан. Запись звука и расшифровка могут продолжаться."
+          }
+        }
+      }
+    },
+    "Too little disk space for video. The remaining space is reserved for audio and transcription.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Too little disk space for video. The remaining space is reserved for audio and transcription."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На диске мало места для видео. Оставшееся место отведено под звук и расшифровку."
+          }
+        }
+      }
+    },
+    "Video is unavailable for this recording.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video is unavailable for this recording."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для этой записи видео недоступно."
           }
         }
       }
@@ -60180,19 +61779,19 @@
         }
       }
     },
-    "Your Feedback message and its type. For a message about a call, also the service you chose and the service, app and mode of today’s last recording. App details only if you include them.": {
+    "Feedback includes your message, its type and the call service you select. Optional details include app and model versions, macOS and the detected service and recording mode.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your Feedback message and its type. For a message about a call, also the service you chose and the service, app and mode of today’s last recording. App details only if you include them."
+            "value": "Feedback includes your message, its type and the call service you select. Optional details include app and model versions, macOS and the detected service and recording mode."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ваш отзыв и его тип. Если он о звонке, то ещё выбранный сервис, а также сервис, приложение и режим последней сегодняшней записи. Сведения о приложении только если вы их добавили."
+            "value": "В отзыве передаются сообщение, его тип и выбранный сервис звонка. По желанию можно добавить версии приложения, моделей и macOS, а также распознанный сервис и режим записи."
           }
         }
       }
@@ -72727,19 +74326,87 @@
         }
       }
     },
-    "Filled in from today’s recording. Change it if it’s wrong.": {
+    "The selected service goes with your message. Choose “Not about a meeting” to leave it out.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Filled in from today’s recording. Change it if it’s wrong."
+            "value": "The selected service goes with your message. Choose “Not about a meeting” to leave it out."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Заполнено по сегодняшней записи. Если неверно, выберите другую."
+            "value": "Вместе с сообщением уйдёт выбранный сервис. Чтобы убрать его, выберите «Не про встречу»."
+          }
+        }
+      }
+    },
+    "Detected service and recording mode today: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Detected service and recording mode today: %@"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сервис и режим сегодняшней записи: %@"
+          }
+        }
+      }
+    },
+    "Include profile code": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Include profile code"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приложить код профиля"
+          }
+        }
+      }
+    },
+    "The team can use this code to find your detailed analytics in PostHog. No logs are attached.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The team can use this code to find your detailed analytics in PostHog. No logs are attached."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "По коду команда сможет найти вашу подробную аналитику в PostHog. Журналы не прикрепляются."
+          }
+        }
+      }
+    },
+    "Send shares this message with PostHog and may forward it to the team in Slack.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send shares this message with PostHog and may forward it to the team in Slack."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "По кнопке «Отправить» сообщение уйдёт в PostHog, откуда его могут переслать команде в Slack."
           }
         }
       }

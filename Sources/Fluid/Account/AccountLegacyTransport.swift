@@ -6,6 +6,76 @@ nonisolated struct LegacyAccountHTTPResponse: Sendable {
     let retryAfter: String?
 }
 
+/// Only these operations may leave the text publication path. No caller-supplied
+/// host, path, credential, header or redirect. The upload is a private export.
+nonisolated enum RecordingShareRequest: Sendable {
+    enum Body: Sendable {
+        case text(Data)
+        case multipartFile(URL, bytes: Int)
+    }
+    enum Resource: String, Sendable {
+        case recording = "saved-recordings", grant = "recording-shares"
+
+        func accepts(_ id: String) -> Bool {
+            id.utf8.count == 26 && id.hasPrefix(self == .recording ? "rec_" : "grt_")
+                && id.utf8.dropFirst(4).allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }
+        }
+    }
+
+    case recipients, list(Resource), save(boundary: UUID, body: Body)
+    case grant(id: UUID, recording: String, recipient: Int, expires: Date, transcript: Bool, audio: Bool, video: Bool)
+    case read(Resource, String), cancel(Resource, UUID), delete(Resource, String)
+
+    func request(origin: URL, owner: Int, workspace: Int) throws -> URLRequest {
+        guard owner > 0, workspace > 0 else { throw AccountError.invalidAccount }
+        func base(_ resource: Resource) -> URL { origin.appendingPathComponent("api/" + resource.rawValue) }
+        var request = URLRequest(url: base(.recording))
+        func post(_ url: URL, _ json: [String: Any]) throws {
+            request.url = url
+            request.httpMethod = "POST"
+            request.httpBody = try JSONSerialization.data(withJSONObject: json, options: .sortedKeys)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let query = [URLQueryItem(name: "workspaceId", value: String(workspace))]
+        switch self {
+        case .recipients:
+            request.url = base(.grant).appendingPathComponent("recipients").appending(queryItems: query)
+        case .list(let resource):
+            request.url = base(resource).appending(queryItems: query)
+        case let .read(resource, id), let .delete(resource, id):
+            guard resource.accepts(id) else { throw AccountError.invalidConfiguration }
+            request.url = base(resource).appendingPathComponent(id)
+            if case .delete = self { request.httpMethod = "DELETE" }
+        case let .cancel(resource, id):
+            try post(base(resource).appendingPathComponent("cancel"), ["requestId": id.uuidString.lowercased(), "ownerId": owner])
+        case let .grant(id, recording, recipient, expires, transcript, audio, video):
+            guard Resource.recording.accepts(recording), recipient > 0, recipient != owner,
+                  transcript || audio, !video || audio else { throw AccountError.invalidConfiguration }
+            try post(base(.grant), ["requestId": id.uuidString.lowercased(), "recordingId": recording,
+                "ownerId": owner, "workspaceId": workspace, "recipientId": recipient, "expiresAt": expires.ISO8601Format(),
+                "consent": ["transcript": transcript, "audio": audio, "video": video]])
+        case let .save(boundary, body):
+            request.httpMethod = "POST"
+            request.setValue("multipart/form-data; boundary=\(boundary.uuidString)", forHTTPHeaderField: "Content-Type")
+            switch body {
+            case .text(let data):
+                guard data.count <= 1_048_576 else { throw AccountError.invalidConfiguration }
+                request.httpBody = data
+            case let .multipartFile(file, bytes):
+                guard file.isFileURL, file.lastPathComponent == "multipart",
+                      bytes > 0, bytes <= 501 * 1_048_576,
+                      let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+                      attributes[.type] as? FileAttributeType == .typeRegular,
+                      attributes[.size] as? Int == bytes, let stream = InputStream(url: file)
+                else { throw AccountError.invalidConfiguration }
+                request.httpBodyStream = stream
+                request.setValue(String(bytes), forHTTPHeaderField: "Content-Length")
+            }
+        }
+        return request
+    }
+}
+
 /// Owns the legacy credential in private memory, never the OIDC grant envelope.
 nonisolated protocol LegacyAccountTransporting: Sendable {
     func login(email: String, password: String, captchaToken: String?) async throws -> AccountSnapshot
@@ -15,6 +85,7 @@ nonisolated protocol LegacyAccountTransporting: Sendable {
     func account(validatingWorkspace workspaceID: String, editable: Set<String>) async throws -> AccountSnapshot
     func switchOrganization(_ organizationID: String) async throws -> AccountSnapshot
     func perform(_ request: URLRequest) async throws -> LegacyAccountHTTPResponse
+    func share(_ operation: RecordingShareRequest, owner: Int, workspace: Int) async throws -> LegacyAccountHTTPResponse
     func logout() async throws
     func clearSession() async
     func shutdown() async
@@ -27,6 +98,9 @@ nonisolated protocol LegacyAccountTransporting: Sendable {
 extension LegacyAccountTransporting {
     nonisolated func account(validatingWorkspace workspaceID: String, editable: Set<String>) async throws -> AccountSnapshot {
         try await account()
+    }
+    nonisolated func share(_ operation: RecordingShareRequest, owner: Int, workspace: Int) async throws -> LegacyAccountHTTPResponse {
+        throw AccountError.invalidConfiguration
     }
     nonisolated func sessionCookie() async throws -> LegacyAccountCookie? { nil }
     nonisolated func restoreSession(_ cookie: LegacyAccountCookie) async throws { throw AccountError.invalidState }
@@ -205,9 +279,19 @@ actor LegacyAccountHTTPTransport: LegacyAccountTransporting {
     }
 
     func perform(_ original: URLRequest) async throws -> LegacyAccountHTTPResponse {
+        try validate(original)
+        return try await send(original)
+    }
+
+    func share(_ operation: RecordingShareRequest, owner: Int, workspace: Int) async throws -> LegacyAccountHTTPResponse {
+        guard cookie != nil else { throw AccountError.reauthenticationRequired }
+        let request = try operation.request(origin: configuration.apiBaseURL, owner: owner, workspace: workspace)
+        return try await send(request)
+    }
+
+    private func send(_ original: URLRequest) async throws -> LegacyAccountHTTPResponse {
         try Task.checkCancellation()
         guard !closed, clearing == nil, active.count < 4 else { throw AccountError.busy }
-        try validate(original)
         var request = original
         if let cookie {
             guard cookie.expiresDate.map({ $0 > Date() }) != false else {
@@ -215,7 +299,18 @@ actor LegacyAccountHTTPTransport: LegacyAccountTransporting {
             }
             request.setValue("auth_token=" + cookie.value, forHTTPHeaderField: "Cookie")
         }
-        let id = UUID(), session = self.session, captured = sessionGeneration
+        // A large foreground upload needs a longer resource timeout. Keep the
+        // short timeout of all other account requests, including cancellation.
+        let upload = request.httpBodyStream != nil
+        let session: URLSession
+        if upload {
+            let configuration = self.session.configuration
+            configuration.timeoutIntervalForResource = 3600
+            configuration.timeoutIntervalForRequest = 60
+            session = URLSession(configuration: configuration, delegate: RedirectRefusal(), delegateQueue: nil)
+        } else { session = self.session }
+        defer { if upload { session.invalidateAndCancel() } }
+        let id = UUID(), captured = sessionGeneration
         let task = Task<LegacyAccountHTTPResponse, Error> {
             do {
                 let (stream, response) = try await session.bytes(for: request)
@@ -272,7 +367,7 @@ actor LegacyAccountHTTPTransport: LegacyAccountTransporting {
               request.value(forHTTPHeaderField: "Cookie") == nil,
               request.value(forHTTPHeaderField: "Origin") == nil,
               request.value(forHTTPHeaderField: "Referer") == nil,
-              (request.httpBody?.count ?? 0) <= 1_048_576 else { throw AccountError.invalidConfiguration }
+              request.httpBodyStream == nil, (request.httpBody?.count ?? 0) <= 1_048_576 else { throw AccountError.invalidConfiguration }
     }
     private static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
         guard let value = try? JSONDecoder().decode(type, from: data) else { throw AccountError.invalidResponse }

@@ -217,9 +217,9 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
     func testFormShowsTheMailErrorWhenNeitherRouteCanTakeTheDraft() async {
         let probe = MailRouteProbe()
         let routes = self.routes(probe, composes: false, handlerExists: false, opens: false)
-        let model = FeedbackFormModel(delivery: .email("hello@pichi.ai"), session: self.isolatedSession()) { recipient, subject, body in
+        let model = FeedbackFormModel(delivery: .email("hello@pichi.ai"), session: self.isolatedSession(), composeEmail: { recipient, subject, body in
             FeedbackDelivery.openMailDraft(recipient: recipient, subject: subject, body: body, routes: routes)
-        }
+        })
         model.message = "Draft"
         await model.submit()
         XCTAssertEqual(model.error, FeedbackDelivery.Failure.mailUnavailable.errorDescription)
@@ -234,14 +234,14 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
     func testUnavailableMailAndBlankDraftDoNotReportDelivery() async {
         let delivery = FeedbackDelivery.email("support@example.com")
         do {
-            _ = try await delivery.submit(self.apiSubmission) { _, _, _ in false }
+            _ = try await delivery.submit(self.apiSubmission, composeEmail: { _, _, _ in false })
             XCTFail("Unavailable mail must preserve an actionable failure")
         } catch {
             XCTAssertEqual(error as? FeedbackDelivery.Failure, .mailUnavailable)
         }
         let empty = FeedbackSubmission(email: "", message: "  ", category: .issue, appDetails: nil)
         do {
-            _ = try await delivery.submit(empty) { _, _, _ in XCTFail("Empty draft composed"); return true }
+            _ = try await delivery.submit(empty, composeEmail: { _, _, _ in XCTFail("Empty draft composed"); return true })
             XCTFail("Empty draft accepted")
         } catch {
             XCTAssertEqual(error as? FeedbackClient.Failure, .invalid)
@@ -250,7 +250,7 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
 
     func testSupportOnlyDistributionNeverComposesOrPosts() async {
         do {
-            _ = try await FeedbackDelivery.support.submit(self.apiSubmission) { _, _, _ in XCTFail("Nothing to compose"); return true }
+            _ = try await FeedbackDelivery.support.submit(self.apiSubmission, composeEmail: { _, _, _ in XCTFail("Nothing to compose"); return true })
             XCTFail("Support-only delivery accepted a draft")
         } catch {
             XCTAssertEqual(error as? FeedbackClient.Failure, .notConfigured)
@@ -303,7 +303,7 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         XCTAssertEqual(properties["$ip"] as? String, "")
         XCTAssertNotNil(UUID(uuidString: try XCTUnwrap(properties["distinct_id"] as? String)))
         XCTAssertEqual(properties["$survey_id"] as? String, AppBrand.distribution.feedbackSurveyID)
-        XCTAssertEqual(Set(properties.keys), AnalyticsUploadTransport.feedbackPropertyKeys
+        XCTAssertEqual(Set(properties.keys), AnalyticsUploadTransport.feedbackPropertyKeys.subtracting(["app_version"])
             .union(AnalyticsUploadTransport.surveyPropertyKeys.subtracting(["$survey_response_2"])).union([
                 "$process_person_profile", "$geoip_disable", "$ip", "app_bundle_id", "app_product",
             ]))
@@ -385,27 +385,27 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         let mail = FeedbackDelivery.email("hello@pichi.ai")
         let draft = FeedbackSubmission(email: "", message: "Example", category: .issue, appDetails: nil)
         var composed = 0
-        let handed = await mail.perform(draft) { _, _, _ in composed += 1; return true }
+        let handed = await mail.perform(draft, composeEmail: { _, _, _ in composed += 1; return true })
         XCTAssertEqual(handed, .handedToMail, "A mail handoff must not show the received confirmation")
         XCTAssertEqual(composed, 1)
-        let unavailable = await mail.perform(draft) { _, _, _ in false }
+        let unavailable = await mail.perform(draft, composeEmail: { _, _, _ in false })
         XCTAssertEqual(unavailable, .failed(FeedbackDelivery.Failure.mailUnavailable.localizedDescription))
-        let blank = await mail.perform(FeedbackSubmission(email: "", message: " ", category: .issue, appDetails: nil)) { _, _, _ in true }
+        let blank = await mail.perform(FeedbackSubmission(email: "", message: " ", category: .issue, appDetails: nil), composeEmail: { _, _, _ in true })
         XCTAssertEqual(blank, .failed(FeedbackClient.Failure.invalid.localizedDescription))
-        let support = await FeedbackDelivery.support.perform(draft) { _, _, _ in true }
+        let support = await FeedbackDelivery.support.perform(draft, composeEmail: { _, _, _ in true })
         XCTAssertEqual(support, .failed(FeedbackClient.Failure.notConfigured.localizedDescription))
 
         let session = self.isolatedSession()
         defer { session.invalidateAndCancel() }
         let endpoint = FeedbackDelivery.endpoint(try XCTUnwrap(URL(string: "https://example.invalid/feedback")))
-        let received = await endpoint.perform(self.apiSubmission, session: session) { _, _, _ in XCTFail("No mail for an API"); return true }
+        let received = await endpoint.perform(self.apiSubmission, session: session, composeEmail: { _, _, _ in XCTFail("No mail for an API"); return true })
         XCTAssertEqual(received, .received)
     }
 
     func testFailedDeliveryLogsMethodAndCodeWithoutTheDraft() async {
         var lines: [String] = []
         var reports: [String] = []
-        let report: @MainActor (Error) -> Void = { reports.append(MeetingSessionFailure.diagnosticCode(for: $0)) }
+        let report: @MainActor @Sendable (Error) -> Void = { reports.append(MeetingSessionFailure.diagnosticCode(for: $0)) }
         let draft = FeedbackSubmission(email: "", message: "Private feedback text", category: .issue, appDetails: nil)
         let mail = FeedbackDelivery.email("hello@pichi.ai")
         _ = await mail.perform(draft, composeEmail: { _, _, _ in false }, log: { lines.append($0) }, reportError: report)
@@ -446,29 +446,29 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
 
     private func meetingForm(recent: FeedbackMeetingContext?, drafts: @escaping (String) -> Void) -> FeedbackFormModel {
         FeedbackFormModel(delivery: .email("team@example.com"), session: self.isolatedSession(), meetingPlatforms: self.meetingPlatforms,
-                          loadRecentMeeting: { recent }) { _, _, body in drafts(body); return true }
+                          loadRecentMeeting: { recent }, composeEmail: { _, _, body in drafts(body); return true })
     }
 
-    func testCorrectedMeetingPlatformReachesTheDraftWithWhatWasDetected() async {
+    func testCorrectedMeetingPlatformOmitsDetectionWhenDetailsAreOff() async {
         var drafts: [String] = []
-        let form = self.meetingForm(recent: .init(moduleID: "zoom", applicationName: "zoom.us", mode: "onlineCall")) { drafts.append($0) }
+        let form = self.meetingForm(recent: .init(moduleID: "zoom", mode: .onlineCall)) { drafts.append($0) }
         await form.prefillMeetingPlatform()
         XCTAssertEqual(form.meetingPlatform, .module("zoom"), "Today's recording preselects its detected call")
         form.meetingPlatform = .module("yandex-telemost")
         form.message = "Example"
         await form.submit()
-        XCTAssertEqual(drafts, ["Example\n\nMeeting platform: Яндекс Телемост [yandex-telemost]\nDetected: zoom, app: zoom.us, mode: onlineCall"])
+        XCTAssertEqual(drafts, ["Example\n\nMeeting platform: Яндекс Телемост [yandex-telemost]"])
     }
 
-    func testRecordingWithoutAListedCallPreselectsOtherAndKeepsTheCaptureSource() async {
+    func testRecordingWithoutAListedCallDisclosesOnlyOther() async {
         for moduleID in [nil, "vk-teams"] as [String?] {
             var drafts: [String] = []
-            let form = self.meetingForm(recent: .init(moduleID: moduleID, applicationName: "Google Chrome", mode: "onlineCall")) { drafts.append($0) }
+            let form = self.meetingForm(recent: .init(moduleID: moduleID, mode: .onlineCall)) { drafts.append($0) }
             await form.prefillMeetingPlatform()
             XCTAssertEqual(form.meetingPlatform, .other, "A call outside the list cannot be shown as a listed one")
             form.message = "Example"
             await form.submit()
-            XCTAssertEqual(drafts, ["Example\n\nMeeting platform: other\nDetected: \(moduleID ?? "none"), app: Google Chrome, mode: onlineCall"])
+            XCTAssertEqual(drafts, ["Example\n\nMeeting platform: other"])
         }
     }
 
@@ -481,11 +481,11 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         await form.submit()
         form.meetingPlatform = .module("zoom")
         await form.submit()
-        XCTAssertEqual(drafts, ["Example", "Example\n\nMeeting platform: Zoom [zoom]\nDetected: no recording today"])
+        XCTAssertEqual(drafts, ["Example", "Example\n\nMeeting platform: Zoom [zoom]"])
     }
 
     func testPrefillKeepsAPlatformChosenWhileItLoads() async {
-        let form = self.meetingForm(recent: .init(moduleID: "zoom", applicationName: "zoom.us", mode: "onlineCall")) { _ in }
+        let form = self.meetingForm(recent: .init(moduleID: "zoom", mode: .onlineCall)) { _ in }
         form.meetingPlatform = .module("yandex-telemost")
         await form.prefillMeetingPlatform()
         XCTAssertEqual(form.meetingPlatform, .module("yandex-telemost"))
@@ -498,15 +498,224 @@ final class PichiFeedbackDeliveryTests: XCTestCase {
         XCTAssertTrue(Set(["vk-teams", "trueconf", "linphone"]).isDisjoint(with: ids), "Research-only modules cannot observe a call")
     }
 
+    // MARK: - Profile code
+
+    private func codeForm(session: URLSession, id: @escaping @Sendable () -> String?) -> FeedbackFormModel {
+        FeedbackFormModel(
+            delivery: .analytics(self.analytics),
+            session: session,
+            meetingPlatforms: self.meetingPlatforms,
+            loadRecentMeeting: { .init(moduleID: "zoom", mode: .onlineCall) },
+            loadProfileID: id,
+            composeEmail: { _, _, _ in XCTFail("PostHog delivery must not open mail"); return false }
+        )
+    }
+
+    private func sentProperties() throws -> [String: Any] {
+        let batch = try XCTUnwrap(PostHogBatchProtocol.requests.last?.body["batch"] as? [[String: Any]])
+        XCTAssertEqual(batch.count, 1)
+        XCTAssertEqual(batch.first?["event"] as? String, "survey sent")
+        return try XCTUnwrap(batch.first?["properties"] as? [String: Any])
+    }
+
+    func testProfileCodeAndVersionsAreIndependentInBothSurveyAndSlackFields() async throws {
+        let session = self.batchSession(status: 200)
+        defer { session.invalidateAndCancel() }
+        let id = "F2B19E9A-002B-45DE-A7B2-0752C844F100"
+        let form = self.codeForm(session: session) { id }
+        await form.prefillMeetingPlatform()
+        XCTAssertEqual(form.profileCode, "F2B19E9A")
+        XCTAssertFalse(form.includeProfileCode)
+        XCTAssertFalse(form.includeDetails)
+        XCTAssertTrue(PostHogBatchProtocol.requests.isEmpty)
+        var messages = Set<String>()
+        for (code, details) in [(false, false), (true, false), (false, true), (true, true)] {
+            form.message = "Example"
+            form.includeProfileCode = code
+            form.includeDetails = details
+            await form.submit()
+            let sent = try self.sentProperties()
+            let text = try XCTUnwrap(sent["feedback_text"] as? String)
+            XCTAssertEqual(sent["$survey_response"] as? String, text)
+            XCTAssertEqual(sent["$survey_response_1"] as? String, sent["feedback_category"] as? String)
+            XCTAssertTrue(text.contains("Meeting platform: Zoom [zoom]"))
+            XCTAssertEqual(text.contains("Detected: zoom, onlineCall"), details)
+            XCTAssertEqual(text.contains("App profile code: F2B19E9A"), code)
+            XCTAssertEqual(text.contains(FeedbackSubmission.appDetails), details)
+            XCTAssertEqual(sent["app_version"] != nil, details)
+            XCTAssertFalse(String(describing: sent).contains(id))
+            XCTAssertTrue(messages.insert(try XCTUnwrap(sent["distinct_id"] as? String)).inserted)
+            XCTAssertFalse(form.includeProfileCode)
+            XCTAssertFalse(form.includeDetails)
+        }
+    }
+
+    func testRetryAfterOptOutCannotAttachAnOldOrReplacementProfileCode() async throws {
+        let session = self.batchSession(status: 429)
+        defer { session.invalidateAndCancel() }
+        let reports = try AnalyticsTestReports()
+        let store = try reports.store(.detailed)
+        let form = self.codeForm(session: session) { store.installID }
+        let code = try XCTUnwrap(form.profileCode)
+        form.message = "Example"
+        form.includeProfileCode = true
+        await form.submit()
+        XCTAssertFalse(form.sent)
+        XCTAssertEqual(form.message, "Example")
+        XCTAssertTrue(try XCTUnwrap(self.sentProperties()["feedback_text"] as? String).contains(code))
+        try await reports.setEnabled(false, for: .detailed)
+        XCTAssertNil(form.profileCode)
+        XCTAssertFalse(form.includeProfileCode)
+        try await reports.setEnabled(true, for: .detailed)
+        XCTAssertNotNil(form.profileCode)
+        XCTAssertFalse(form.includeProfileCode)
+        PostHogBatchProtocol.reset(status: 200)
+        await form.submit()
+        XCTAssertTrue(form.sent)
+        XCTAssertEqual(try self.sentProperties()["feedback_text"] as? String, "Example")
+        XCTAssertNil(try self.sentProperties()["app_version"])
+    }
+
+    func testDraftAndCodeStayWithTheProfileThatOpenedTheForm() async throws {
+        let session = self.batchSession(status: 200)
+        defer { session.invalidateAndCancel() }
+        let previous = PrivateProfileStorage.current
+        let admitted = PrivateProfileStorage.acceptsNewWork
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            PrivateProfileStorage.select(previous)
+            if !admitted { PrivateProfileStorage.closeAdmission() }
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let form = self.codeForm(session: session) { "F2B19E9A-002B-45DE-A7B2-0752C844F100" }
+        form.message = "DraftMarker"
+        form.includeProfileCode = true
+        XCTAssertTrue(form.canSend)
+        PrivateProfileStorage.closeAdmission()
+        XCTAssertNil(form.profileCode)
+        XCTAssertFalse(form.canSend)
+        PrivateProfileStorage.select(try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: directory))
+        await form.prefillMeetingPlatform()
+        XCTAssertNil(form.recentMeeting)
+        XCTAssertFalse(form.includeProfileCode)
+        await form.submit()
+        XCTAssertFalse(form.sent)
+        XCTAssertTrue(PostHogBatchProtocol.requests.isEmpty)
+    }
+
+    func testReplacingAPrefilledNoteRequiresANewProfileChoice() {
+        let session = self.isolatedSession()
+        defer { session.invalidateAndCancel() }
+        let form = self.codeForm(session: session) { "F2B19E9A-002B-45DE-A7B2-0752C844F100" }
+        form.includeProfileCode = true
+        form.take(FeedbackDraft(category: .idea, message: "New note", includeDetails: false))
+        XCTAssertFalse(form.includeProfileCode)
+        XCTAssertEqual(form.draft.body, "New note")
+    }
+
+    func testNoCodeForAnInvalidIdentifierOrNonAnalyticsDestination() {
+        let session = self.isolatedSession()
+        defer { session.invalidateAndCancel() }
+        for id in ["", "NameMarker", "/private/PathMarker"] {
+            let form = self.codeForm(session: session) { id }
+            form.includeProfileCode = true
+            XCTAssertNil(form.profileCode)
+            XCTAssertNil(form.draft.appDetails)
+        }
+        for delivery in [FeedbackDelivery.support, .email("test@example.invalid"), .analytics(self.noAnalytics)] {
+            let form = FeedbackFormModel(delivery: delivery, loadProfileID: {
+                XCTFail("A route without analytics must not create or read an identity")
+                return nil
+            })
+            form.includeProfileCode = true
+            XCTAssertNil(form.profileCode)
+            XCTAssertNil(form.draft.appDetails)
+        }
+    }
+
+    func testCancelledFeedbackDoesNotReportAnErrorOrStartARequest() async {
+        let session = self.batchSession(status: 200)
+        defer { session.invalidateAndCancel() }
+        let form = self.codeForm(session: session) { UUID().uuidString }
+        form.message = "Example"
+        let task = Task { @MainActor in await form.submit() }
+        task.cancel()
+        await task.value
+        let result = await form.delivery.perform(
+            form.draft,
+            isStillAllowed: { false },
+            session: session,
+            log: { _ in XCTFail("No failure log for cancellation") },
+            reportError: { _ in XCTFail("No error event for cancellation") }
+        )
+        XCTAssertEqual(result, .cancelled)
+        XCTAssertFalse(form.sent)
+        XCTAssertFalse(form.sending)
+        XCTAssertEqual(form.message, "Example")
+        XCTAssertTrue(PostHogBatchProtocol.requests.isEmpty)
+    }
+
+    func testTransportCancellationPreservesDraftWithoutAnotherErrorReport() async {
+        let session = self.batchSession(status: NSURLErrorCancelled)
+        defer { session.invalidateAndCancel() }
+        let delivery = FeedbackDelivery.analytics(self.analytics)
+        let draft = FeedbackSubmission(email: "", message: "Example", category: .issue, appDetails: nil)
+        let result = await delivery.perform(
+            draft,
+            session: session,
+            log: { _ in XCTFail("Do not log a cancelled request as an error") },
+            reportError: { _ in XCTFail("Do not count cancellation as a failed send") }
+        )
+        XCTAssertEqual(result, .cancelled)
+        XCTAssertEqual(PostHogBatchProtocol.requests.count, 1)
+        let form = self.codeForm(session: session) { "F2B19E9A-002B-45DE-A7B2-0752C844F100" }
+        form.message = draft.message
+        form.includeProfileCode = true
+        await form.submit()
+        XCTAssertEqual(form.message, draft.message)
+        XCTAssertFalse(form.sent)
+        XCTAssertNil(form.error)
+        XCTAssertFalse(form.includeProfileCode)
+    }
+
+    func testProfileSwitchesDriveTheActualFormBeforeSend() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let session = self.batchSession(status: 200)
+        defer { session.invalidateAndCancel() }
+        let form = self.codeForm(session: session) { "F2B19E9A-002B-45DE-A7B2-0752C844F100" }
+        let size = NSSize(width: 680, height: 1100)
+        let host = NSHostingView(rootView: FeedbackView(model: form).frame(width: size.width, height: size.height).appTheme(.light))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        for _ in 0..<100 where AccessibilityTree.switches(under: host).count != 2 {
+            try await Task.sleep(for: .milliseconds(10))
+            host.layoutSubtreeIfNeeded()
+        }
+        let switches = AccessibilityTree.switches(under: host)
+        XCTAssertEqual(switches.map { AccessibilityTree.isOn($0) }, [false, false])
+        AccessibilityTree.press(try XCTUnwrap(switches.last))
+        XCTAssertTrue(form.includeProfileCode)
+        XCTAssertFalse(form.includeDetails)
+        form.message = "Example"
+        await form.submit()
+        XCTAssertTrue(try XCTUnwrap(self.sentProperties()["feedback_text"] as? String).contains("F2B19E9A"))
+        XCTAssertNil(try self.sentProperties()["app_version"])
+    }
+
     func testAppDetailsNameTheSelectedModels() throws {
         let name = "FeedbackAppDetailsTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         self.addTeardownBlock { defaults.removePersistentDomain(forName: name) }
         let settings = SettingsStore(defaults: defaults)
         settings.selectedSpeechModel = .parakeetTDTv2
-        settings.meetingTranscriptionBackendID = MeetingBackendID(rawValue: "synthetic-meeting-backend")
+        settings.meetingTranscriptionBackendID = .productionDefault
+        XCTAssertTrue(FeedbackSubmission.appDetails(settings: settings).hasSuffix("Meeting model: \(MeetingBackendID.productionDefault.rawValue)"))
+        settings.meetingTranscriptionBackendID = MeetingBackendID(rawValue: "/private/ModelMarker")
         let details = FeedbackSubmission.appDetails(settings: settings)
-        XCTAssertTrue(details.hasSuffix("\nDictation model: \(SettingsStore.SpeechModel.parakeetTDTv2.rawValue)\nMeeting model: synthetic-meeting-backend"))
+        XCTAssertTrue(details.hasSuffix("\nDictation model: \(SettingsStore.SpeechModel.parakeetTDTv2.rawValue)\nMeeting model: custom_model"))
     }
 
     func testMailFormGatesShowRecipientAndDraftButtonWithoutEmailField() {
@@ -651,6 +860,10 @@ private final class PostHogBatchProtocol: URLProtocol {
         let status = Self.lock.withLock {
             Self.recorded.append(Request(url: self.request.url, body: body))
             return Self.status
+        }
+        if status == NSURLErrorCancelled {
+            self.client?.urlProtocol(self, didFailWithError: URLError(.cancelled))
+            return
         }
         guard let url = self.request.url,
               let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil) else {

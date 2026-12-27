@@ -70,7 +70,8 @@ class BuildIdentityTests(unittest.TestCase):
             (root / 'Fluid.xcodeproj/xcshareddata/xcschemes').mkdir(parents=True)
             for name in ['MobileRegisteredModelInferenceTests.swift', 'MeetingOwnerVoiceProfileTests.swift',
                          'MeetingTranscriptAssemblerTests.swift', 'Features/Meeting/MeetingLocationAddressTests.swift',
-                         'Features/Meeting/MeetingChunkNumberHoleTests.swift', 'Features/Meeting/MeetingAudioCompactionTests.swift']:
+                         'Features/Meeting/MeetingChunkNumberHoleTests.swift', 'Features/Meeting/MeetingAudioCompactionTests.swift',
+                         'Features/Publication/RecordingShareTests.swift']:
                 if (ROOT / 'Tests/FluidDictationIntegrationTests' / name).is_file():
                     destination = root / 'Tests/FluidDictationIntegrationTests' / name
                     destination.parent.mkdir(parents=True, exist_ok=True)

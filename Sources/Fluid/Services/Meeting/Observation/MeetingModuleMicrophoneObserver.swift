@@ -32,13 +32,16 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     private var oneCallRounds = 0
     private var severalCallsRounds = 0
     private var probeFailures = 0
+    private let speakers: MeetingCallSpeakerMonitor?
 
     init(application: MeetingApplicationIdentity?, snapshot: MeetingCommunicationModuleSnapshot,
          probe: any MeetingCommunicationObservationReading = MeetingCommunicationAXProbe.shared,
          runningOwners: @escaping @Sendable () -> [MeetingProcessOwner] = CoreAudioProcessActivityProvider.runningOwners,
          logger: @escaping @Sendable (String) -> Void = { DebugLogger.shared.info($0, source: "MeetingModuleMicrophoneObserver") },
+         speakers: MeetingCallSpeakerMonitor? = nil,
          onStatus: @escaping MeetingMicrophoneMuteMonitor.StatusHandler = { _ in },
          handler: @escaping MeetingMicrophoneMuteMonitor.Handler) {
+        self.speakers = speakers
         self.selection = application
         self.runningOwners = runningOwners
         self.logger = logger
@@ -129,13 +132,18 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                registration.renderedBundleIdentifiers.contains(bound.bundleIdentifier), let factory = registration.renderedFactory {
                 let binding = MeetingRenderedMicrophoneBinding(observation: observation, previous: self.transition.state)
                 self.reportMuteIfShown(observation.evidence)
-                let rendered = factory(bound, binding, self.onStatus, self.handler)
+                let rendered = factory(bound, binding, self.speakers, self.onStatus, self.handler)
                 self.rendered = rendered
                 self.logger("Meeting mute_observation bound module=\(observation.evidence.moduleID) method=rendered")
                 rendered.start()
                 return
             }
             self.logger("Meeting mute_observation bound module=\(observation.evidence.moduleID) method=accessibility")
+        }
+        if observation.evidence.callState == .inCall, let speakers = self.speakers,
+           let page = self.modules.registration(id: observation.evidence.moduleID)?.speakerPage,
+           let version = self.documentVersion, let document = self.document {
+            speakers.request(page, document: document, version: version)
         }
         self.reportMuteIfShown(observation.evidence)
         let state: MeetingMicrophoneMuteState?

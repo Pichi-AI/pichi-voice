@@ -16,13 +16,45 @@ and local action through localized help and accessibility. A new recording reset
 | Zoom desktop | Own enabled `onMuteAudio:` command in the Meeting menu of the bound focused call window, exact status-only Computer audio state, temporary-unmute HUD, microphone control semantics and local icon proof | Retain last state |
 | Google Meet in Chrome | One Leave call button and one matching microphone control in the pinned Meet document, read through macOS Accessibility. When the browser window list is empty, an explicitly selected browser can bind its focused call window. Later polls keep the original window and document. | Retain last state |
 | Registered native/web modules | Call phase and own microphone selectors in the platform descriptor; validation differs by surface | Retain last state |
-| Unregistered applications or system-audio scope | No owned conference transition evidence | Remain enabled by default |
+| System audio or an application with several running copies | Only one unambiguous connected call can bind | Keep the default until binding, then retain the last state |
+| Unregistered applications | No owned conference transition evidence | Remain enabled by default |
 
 The monitor remembers transitions instead of requiring constant visibility of an unmuted icon. An initial explicit muted observation is a mute transition from the default enabled state. A new recording starts a new state history. The browser observer pins the identities of the accessibility frames that own the controls. Another tab or replacement frame with the same room URL cannot grant microphone access to the original recording.
 
 One `MeetingCallObservationService` schedules discovery and active mute observation and owns the passive PTT listener. Platform modules register contracts through `PichiCallObservation`; the [platform report](../research/communication-platforms-2026-11.md) separates observed client surfaces, provisional rules and disabled research profiles.
 
-Discovery is bounded and cached. Control geometry follows movement and resizing without fixed screen coordinates or user calibration. Zoom can use its rendered self-audio status even when its toolbar is hidden; a small owned HUD provides temporary-unmute evidence. The existing utility polling cadence remains bounded. Pixel fallback samples only a 48 by 48 crop, classified locally at 24 by 24. No OCR, image persistence, image upload or inference model is used. Chrome's native AX role is read through the bounded reader; full screen-reader mode is not enabled.
+Discovery is bounded and cached. Control geometry follows movement and resizing without fixed screen coordinates or user calibration. Zoom can use its rendered self-audio status even when its toolbar is hidden; a small owned HUD provides temporary-unmute evidence. The existing utility polling cadence remains bounded. Microphone icon fallback samples only a 48 by 48 crop, classified locally at 24 by 24. No OCR, image persistence, image upload or inference model is used. Chrome's native AX role is read through the bounded reader; full screen-reader mode is not enabled.
+
+## Identifying speakers from call tiles on Mac
+
+**Use names from call tiles** is off by default. It is available with **Sync microphone with call**. The recording freezes both preferences at admission. Switching off automatic detection does not prevent manual recording. In-room, memory-only, voice-masked, PII-redacted and speaker-label-disabled recordings do not start the tile reader. An observer for microphone control can still run without reading names.
+
+The existing observation service binds a single call. The browser reader uses only the bound AX frame and checks the document before and after reading. It looks for the adapter's tile, name and speaking markers, skipping nested documents, text inputs and lists. Zoom uses the already bound native meeting window. If Zoom has no explicit active-speaker status, an existing screen recording grant allows an in-memory check for a thin green outline. The app checks the window ID, owning process, bundle, layer and bounds, then checks the tile layout again. A muted tile, open microphone alone or two-person roster provides no speaker proof. There is no screen permission request from the naming observer.
+
+For builds with recording pause, the coordinator must call `MeetingCallObservationService.shared.setSpeakerObservationPaused(paused, sessionID: self.activeSession?.id)` from the accepted pause transition. That cancels pending tile evidence, breaks the timeline and keeps mute observation running across the pause. Test this integration on the combined build.
+
+A single optional reader runs outside audio admission. It accepts at most two samples per second. A read taking over 650 ms, a partial read or a gap longer than 1.5 s supplies no interval. Only adjacent agreeing observations count. The bounded timeline holds at most 20,000 turns and uses the host clock of the recording. Only the normal stop path can consume it once for the original session and owner. Recovery and later retries do not look up past calls. The observer writes no images, participant list, page layout or names to logs. The accepted display name and its source become meeting metadata.
+
+A voice needs at least three seconds of overlap with the same tile, covering at least 70% of its non-echo application speech. Different marked names, duplicate names, a name claimed by two voices or uncertain timing prevent a match. The observer never creates a speaker, moves words, assigns the local user or edits the voice profile. An explicit match can replace the calendar's unconfirmed one-on-one guess. A matching invitation, manual correction or confirmed name stays. Without sufficient evidence the existing participant label or calendar result stays. The normal transcript actions correct a name or a word's speaker.
+
+### Conference coverage on 2026-12-26
+
+The table describes code and synthetic checks. No live call or screen was used for this revision. For earlier observations with different builds see the [platform report](../research/communication-platforms-2026-11.md).
+
+| Surface | Implemented path | Synthetic evidence | Still requires a live client |
+| --- | --- | --- | --- |
+| Zoom desktop | Native window, local audio menu/status, optional active status or green tile outline | English and Russian commands and tiles, 1x/2x outlines, muted and multiple outlines, changed layout, missing permission | Gallery and speaker modes, sharing, hidden toolbar, moving windows and revoking access |
+| Google Meet web | Bound document, unique Leave and mic buttons, marked tile with a labelled name | English and Russian buttons, nested and replaced frames, floating self, duplicate and missing indicators | Current Chrome and Safari AX classes, tab replacement, background, mic disabled on entry |
+| Yandex Telemost web | Connected toolbar, bounded depth 20, mic beside Leave, marked tile | English and Russian buttons, deep and ambiguous controls, connecting screen, own tile and text isolation | Current Yandex Browser and Chrome layout, moderator controls, gallery and sharing |
+| Kontur.Talk web | ktalk.ru and subdomains, connected and mic buttons | English and Russian button fixtures, subdomain, detector to exact PID | Tenant domain, own toolbar, joining muted and reconnecting |
+| MTS Link web | Registered Link and Webinar hosts, connected and prejoin controls | English and Russian button fixtures, owner preview rejection | Duplicate self buttons, host and attendee views, prejoin and lobby transitions |
+| Telegram for macOS | Native ru.keepcoder.Telegram call and ringing controls | English and Russian buttons, ringing and competing windows | One-to-one and group calls, local mic controls and separate call window |
+| Cisco Webex | Native meeting clients, Leave button or pop-up, local mic and hold | English and Russian buttons and native process selection | Both app identities, hold/resume, pop-up and sharing toolbars |
+| Teams Live web | Consumer site, hangup-button and microphone-button in the local toolbar | English and Russian controls with required identifiers, peer menu exclusion, prejoin and /v2/ | Localized labels, current toolbar ancestry, lobby and device changes |
+
+Only the first three adapters supply tile names. For each of the eight surfaces, verify a signed build with controlled test participants before claiming client support. Check the initial mute, loss of visibility while muted, explicit unmute, an independent manual mute and both audio tracks. Include a competing app and a stale saved source. Starting from the prompt must use the detected process or fail if it has gone. A manual start retains its source preference, and system audio retains its scope. Confirm the saved transcript after reopening and after a correction. The first explicit mute cannot retract audio already released before its protected boundary.
+
+The offline suites include `MeetingConferenceMatrixTests`, `MeetingDetectedSourceStartTests`, `MeetingCallMicrophoneBindingTests`, `MeetingMicrophoneCaptureTests`, `MeetingMicrophoneWriterPrivacyTests`, `MeetingCallSpeakerPageTests`, `MeetingCallSpeakerNamerTests`, `MeetingZoomParticipantMonitorTests` and `MeetingZoomSpeakerFrameTests`. Run the selected synthetic cases using the [isolated regression runner](codex.md). The hardware probe in the microphone suite is separate.
 
 ## Audio boundary
 
