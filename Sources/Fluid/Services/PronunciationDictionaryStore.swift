@@ -73,9 +73,11 @@ nonisolated struct PronunciationDictionaryProfile: Codable, Equatable, Identifia
         PronunciationDictionaryStore.matchingEnrollments(self.enrollments)
     }
 
-    var id: String {
-        "\(self.dictionaryEntryID.uuidString):\(self.modelKey)"
+    static func identity(entryID: UUID, modelKey: String) -> String {
+        "\(entryID.uuidString):\(modelKey)"
     }
+
+    var id: String { Self.identity(entryID: self.dictionaryEntryID, modelKey: self.modelKey) }
 }
 
 nonisolated enum PronunciationDictionaryStoreError: LocalizedError, Equatable {
@@ -126,6 +128,7 @@ actor PronunciationDictionaryStore {
         private let leaseID: UUID
         private let lock = NSLock()
         private var selectedProfiles: [PronunciationDictionaryProfile]
+        private var donors: [PronunciationDictionaryProfile]
         private var inspections: [UUID: DictionaryCaptureEvidenceFile]
         private var originals: [UUID: DictionaryCaptureEvidenceFile]
         private var selectedReferences: [String: [PronunciationEnrollmentCapture]]
@@ -138,6 +141,7 @@ actor PronunciationDictionaryStore {
 
         fileprivate init(profile: PrivateProfileSnapshot, leaseID: UUID,
                          profiles: [PronunciationDictionaryProfile], omittedSharedProfileCount: Int = 0,
+                         donors: [PronunciationDictionaryProfile] = [],
                          inspections: [UUID: DictionaryCaptureEvidenceFile],
                          originals: [UUID: DictionaryCaptureEvidenceFile],
                          selectedReferences: [String: [PronunciationEnrollmentCapture]]) {
@@ -145,6 +149,7 @@ actor PronunciationDictionaryStore {
             self.omittedSharedProfileCount = omittedSharedProfileCount
             self.leaseID = leaseID
             self.selectedProfiles = profiles
+            self.donors = donors
             self.inspections = inspections
             self.originals = originals
             self.selectedReferences = selectedReferences
@@ -153,6 +158,13 @@ actor PronunciationDictionaryStore {
         var profiles: [PronunciationDictionaryProfile] {
             self.lock.lock(); defer { self.lock.unlock() }
             return self.closed ? [] : self.selectedProfiles
+        }
+
+        /// A donor's stored features belong to another encoder. Only its
+        /// admitted audio may be used, after encoding for this attempt.
+        var transferProfiles: [PronunciationDictionaryProfile] {
+            self.lock.lock(); defer { self.lock.unlock() }
+            return self.closed ? [] : self.donors
         }
 
         func matchingEnrollments(for profile: PronunciationDictionaryProfile) -> [PronunciationEnrollmentCapture] {
@@ -192,9 +204,8 @@ actor PronunciationDictionaryStore {
         func originalAudioSamples(for capture: PronunciationEnrollmentCapture, entryID: UUID) throws -> [Float] {
             self.lock.lock(); defer { self.lock.unlock() }
             guard !self.closed, let id = capture.originalAudioID, let file = self.originals[id],
-                  self.selectedProfiles.contains(where: {
-                      $0.dictionaryEntryID == entryID && self.selectedReferences[$0.id]?.contains(capture) == true
-                  }) else { throw PronunciationDictionaryStoreError.staleEvidence }
+                  self.selectedReferences[PronunciationDictionaryProfile.identity(entryID: entryID, modelKey: capture.modelKey)]?.contains(capture) == true
+            else { throw PronunciationDictionaryStoreError.staleEvidence }
             return try file.read { try PronunciationDictionaryStore.decodeOriginalAudio($0, capture: capture, entryID: entryID) }
         }
 
@@ -211,10 +222,30 @@ actor PronunciationDictionaryStore {
             self.inspections.removeAll()
             self.originals.removeAll()
             self.selectedProfiles.removeAll()
+            self.donors.removeAll()
             self.selectedReferences.removeAll()
         }
 
         deinit { self.closeFiles() }
+    }
+
+    /// Prefer a deliberate manual set, then recent corrections from distinct
+    /// recordings. Sharing an inspection or an original cannot add another vote.
+    nonisolated static func transferCaptures(_ profile: PronunciationDictionaryProfile) -> [PronunciationEnrollmentCapture] {
+        let captures = profile.enrollments
+        guard (1...10).contains(captures.count) else { return [] }
+        let manual = captures.filter { $0.isManualReference && $0.inspectionID != nil }.suffix(3)
+        let contextual = captures.reversed().filter {
+            $0.sourceRecordingID != nil && $0.observedText?.isEmpty == false &&
+                ($0.inspectionID != nil || $0.originalAudioID != nil)
+        }
+        var used = Set<UUID>()
+        return (Array(manual) + contextual).filter { item in
+            let ids = [item.inspectionID, item.originalAudioID, item.sourceRecordingID].compactMap { $0 }
+            guard used.isDisjoint(with: ids) else { return false }
+            used.formUnion(ids)
+            return true
+        }
     }
 
     /// Mandatory exact-model reads preserve their original 128-profile capacity. Shared-family
@@ -225,7 +256,8 @@ actor PronunciationDictionaryStore {
     /// fallback per otherwise unrepresented word precedes extra variants for an admitted word.
     nonisolated func admitCaptureRead(leaseID: UUID, modelKey: String, entryIDs: Set<UUID>, fallbackModelKey: String? = nil,
                                      includingSharedFamilies: Bool = false, maximumReferencesPerProfile: Int = 3,
-                                     referenceSelection: @Sendable (PronunciationDictionaryProfile) -> [PronunciationEnrollmentCapture] = { $0.matchingEnrollments }) throws -> CaptureRead {
+                                     referenceSelection: @Sendable (PronunciationDictionaryProfile) -> [PronunciationEnrollmentCapture] = { $0.matchingEnrollments },
+                                     transfer: (@Sendable (PronunciationDictionaryProfile) -> [PronunciationEnrollmentCapture])? = nil) throws -> CaptureRead {
         try Task.checkCancellation()
         guard (3...10).contains(maximumReferencesPerProfile) else {
             throw PronunciationDictionaryStoreError.inconsistentEnrollment
@@ -235,6 +267,7 @@ actor PronunciationDictionaryStore {
         var exact: [PronunciationDictionaryProfile] = []
         var shared: [PronunciationDictionaryProfile] = []
         var sharedCandidateCount = 0
+        var candidates: [(PronunciationDictionaryProfile, [PronunciationEnrollmentCapture])] = []
         if let metadata = try DictionaryCaptureEvidenceFile(url: self.fileURL, maximumBytes: 16_000_000, profile: profile) {
             defer { metadata.close() }
             let selection = try metadata.read { data in
@@ -270,6 +303,25 @@ actor PronunciationDictionaryStore {
                         selectedEntries.insert(item.dictionaryEntryID)
                         candidatesPerEntry[item.dictionaryEntryID, default: 0] += 1
                         shared.append(item)
+                    }
+                }
+                // Select from the same metadata read. Cross-model candidates
+                // cannot displace any native or compatible-family references.
+                if let transfer {
+                    for item in document.profiles where item.modelKey != modelKey && entryIDs.contains(item.dictionaryEntryID) {
+                        try Task.checkCancellation()
+                        guard selectedIDs.count < 1024 else { break }
+                        guard !selectedIDs.contains(item.id), (candidatesPerEntry[item.dictionaryEntryID] ?? 0) < 8,
+                              selectedEntries.contains(item.dictionaryEntryID) || selectedEntries.count < 128,
+                              isValid(item) else { continue }
+                        let requested = transfer(item)
+                        guard !requested.isEmpty, requested.count <= 10 else { continue }
+                        let valid = Self.transferCaptures(item)
+                        guard requested == valid.filter({ requested.contains($0) }) else { continue }
+                        selectedIDs.insert(item.id)
+                        selectedEntries.insert(item.dictionaryEntryID)
+                        candidatesPerEntry[item.dictionaryEntryID, default: 0] += 1
+                        candidates.append((item, requested))
                     }
                 }
                 return (exact, shared, candidateCount)
@@ -369,13 +421,26 @@ actor PronunciationDictionaryStore {
                 catch { /* Unusable optional evidence never blocks dictation. */ }
             }
         }
+        // Reserve each donor's first three independent samples before extras.
+        // A missing optional clip must not invalidate another word or dictation.
+        for range in [0..<3, 3..<10] {
+            for (donor, captures) in candidates {
+                for capture in captures[range.clamped(to: captures.indices)] {
+                    do { _ = try pinReferences(donor, captures: [capture], optional: true, append: true) }
+                    catch is CancellationError { throw CancellationError() }
+                    catch PronunciationDictionaryStoreError.staleEvidence { throw PronunciationDictionaryStoreError.staleEvidence }
+                    catch { continue }
+                }
+            }
+        }
+        let donors = candidates.compactMap { selectedReferences[$0.0.id] == nil ? nil : $0.0 }
         guard PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork else {
             throw PronunciationDictionaryStoreError.staleEvidence
         }
         try Task.checkCancellation()
         let result = CaptureRead(profile: profile, leaseID: leaseID, profiles: profiles,
             omittedSharedProfileCount: sharedCandidateCount - (profiles.count - exact.count),
-            inspections: inspections,
+            donors: donors, inspections: inspections,
             originals: originals,
             selectedReferences: selectedReferences
         )

@@ -1,0 +1,139 @@
+@testable import FluidVoice_Debug
+import Foundation
+import XCTest
+
+@MainActor
+final class DictionaryTransferLeaseTests: XCTestCase {
+    private typealias Capture = PronunciationEnrollmentCapture
+    private typealias Profile = PronunciationDictionaryProfile
+
+    private func fixture(_ test: (URL, PrivateProfileSnapshot) async throws -> Void) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        let prior = PrivateProfileStorage.current
+        let profile = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: root)
+        PrivateProfileStorage.select(profile)
+        defer {
+            PrivateProfileStorage.select(prior)
+            try? FileManager.default.removeItem(at: root)
+        }
+        try await test(root, profile)
+    }
+
+    private func sample(_ model: String, recorded: UUID? = nil) -> Capture {
+        Capture(values: [1, 0], sourceFrameCount: 1, modelKey: model, observedText: "laveron",
+                sourceRecordingID: recorded, inspectionID: UUID())
+    }
+
+    private func makeProfile(_ captures: [Capture], entryID: UUID = UUID(), key: String = "source") -> Profile {
+        Profile(dictionaryEntryID: entryID, label: "Laveron", modelKey: key, hiddenSize: 2, enrollments: captures)
+    }
+
+    func testIndependentVotesKeepDeliberateTrainingAndTheLastOfRepeatedCorrections() {
+        let manual = (0..<4).map { _ in self.sample("source") }
+        let repeated = UUID()
+        let first = self.sample("source", recorded: repeated)
+        var second = first
+        second.inspectionID = UUID()
+        let third = self.sample("source", recorded: UUID())
+        var alias = third
+        alias.sourceRecordingID = UUID()
+        var invalid = third
+        invalid.observedText = nil
+        var noAudio = first
+        noAudio.inspectionID = nil
+        let donor = self.makeProfile(manual + [first, third, second, alias, invalid, noAudio])
+        XCTAssertEqual(PronunciationDictionaryStore.transferCaptures(donor), Array(manual.suffix(3)) + [alias, second])
+        XCTAssertTrue(PronunciationDictionaryStore.transferCaptures(self.makeProfile(donor.enrollments + [first])).isEmpty)
+        XCTAssertTrue(PronunciationDictionaryStore.transferCaptures(self.makeProfile([])).isEmpty)
+    }
+
+    func testDonorFilesAreOptionalFrozenAndScopedToTheirLease() async throws {
+        try await self.fixture { root, profile in
+            let target = self.sample("target", recorded: UUID())
+            let donor = self.makeProfile((0..<4).map { _ in self.sample("source", recorded: UUID()) })
+            let native = self.makeProfile([target], entryID: donor.dictionaryEntryID, key: "target")
+            let excluded = self.makeProfile([self.sample("source")])
+            let other = self.makeProfile([self.sample("unsupported")], entryID: donor.dictionaryEntryID, key: "unsupported")
+            let store = PronunciationDictionaryStore(fileURL: root.appendingPathComponent("profiles.json"), profile: profile)
+            try await store.replaceAllProfiles([donor, excluded, native, other])
+            let folder = root.appendingPathComponent("pronunciation-inspection", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let inspection = DictionaryAudioInspection(
+                samples: Array(repeating: 0.25, count: 1280),
+                recordedSampleCount: 1280,
+                frames: [.init(offset: 0, frameDuration: 0.08, hiddenSize: 2, values: [1, 0])],
+                words: [],
+                selectedStart: 0,
+                selectedEnd: 0.08
+            )
+            let encoder = PropertyListEncoder()
+            let bytes = try encoder.encode(inspection)
+            func path(_ c: Capture) throws -> URL {
+                folder.appendingPathComponent(try XCTUnwrap(c.inspectionID).uuidString + ".plist")
+            }
+            for c in donor.enrollments.dropFirst() + [target] { try bytes.write(to: path(c)) }
+            let lease = UUID()
+            let ids: Set<UUID> = [donor.dictionaryEntryID]
+            let original = try store.admitCaptureRead(leaseID: lease, modelKey: "target", entryIDs: ids)
+            XCTAssertEqual(original.profiles, [native])
+            XCTAssertTrue(original.transferProfiles.isEmpty)
+            original.close(leaseID: lease)
+            let duplicate = try store.admitCaptureRead(leaseID: lease, modelKey: "target", entryIDs: ids, transfer: { $0.enrollments + $0.enrollments })
+            XCTAssertTrue(duplicate.transferProfiles.isEmpty)
+            duplicate.close(leaseID: lease)
+            let read = try store.admitCaptureRead(
+                leaseID: lease, modelKey: "target", entryIDs: ids,
+                transfer: { $0.modelKey == "source" ? PronunciationDictionaryStore.transferCaptures($0) : [] }
+            )
+            XCTAssertEqual(read.profiles, [native])
+            XCTAssertEqual(read.matchingEnrollments(for: native), [target])
+            XCTAssertEqual(read.transferProfiles, [donor])
+            XCTAssertEqual(read.matchingEnrollments(for: donor), Array(donor.enrollments.dropFirst().reversed()))
+            XCTAssertTrue(read.matchingEnrollments(for: excluded).isEmpty)
+            let pinned = donor.enrollments[1]
+            try Data("replacement".utf8).write(to: path(pinned), options: .atomic)
+            try await store.replaceAllProfiles([native])
+            let next = try store.admitCaptureRead(leaseID: UUID(), modelKey: "target", entryIDs: ids,
+                                                  transfer: PronunciationDictionaryStore.transferCaptures)
+            XCTAssertTrue(next.transferProfiles.isEmpty)
+            read.close(leaseID: UUID())
+            XCTAssertEqual(try read.inspection(for: XCTUnwrap(pinned.inspectionID)), inspection)
+            read.close(leaseID: lease)
+            XCTAssertTrue(read.transferProfiles.isEmpty)
+            XCTAssertTrue(read.matchingEnrollments(for: donor).isEmpty)
+            XCTAssertThrowsError(try read.inspection(for: XCTUnwrap(pinned.inspectionID)))
+        }
+    }
+
+    func testRejectionSurvivesASwitchWithoutMixingIncompatibleFrames() async throws {
+        try await self.fixture { root, profile in
+            let store = DictionaryNegativeExampleStore(url: root.appendingPathComponent("veto.plist"), profile: profile, collectionEnabled: { true })
+            let entry = UUID(), revision = await store.revision()
+            let frames = DictionaryMatchFrames(hiddenSize: 2, values: [1, 0])
+            for model in ["source", "target"] {
+                let evidence = DictionaryAcousticEvidence(id: UUID(), entryID: entry, label: "Laveron",
+                    profileKey: "ref-" + model, modelKey: model, sourceWordRange: 0..<1, frames: frames)
+                try await store.save(.init(evidence: evidence, correctedText: "other", expiresAt: .distantFuture), expectedRevision: revision)
+            }
+            let lease = UUID()
+            let normal = try store.admitCaptureRead(leaseID: lease, modelKey: "source", entryIDs: [entry])
+            defer { normal.close(leaseID: lease) }
+            XCTAssertEqual(normal.frames(entryID: entry, profileKey: "ref-source", modelKey: "source"), [frames])
+            XCTAssertFalse(normal.blocksTransfer(for: entry))
+            let read = try store.admitCaptureRead(leaseID: lease, modelKey: "source", entryIDs: [entry], transferEntryIDs: [entry])
+            XCTAssertTrue(read.blocksTransfer(for: entry))
+            XCTAssertFalse(read.blocksTransfer(for: UUID()))
+            XCTAssertNotEqual(read.contentFingerprint, normal.contentFingerprint)
+            XCTAssertTrue(read.frames(entryID: entry, profileKey: "ref-target", modelKey: "target").isEmpty)
+            XCTAssertEqual(read.frames(entryID: entry, profileKey: "ref-source", modelKey: "source"), [frames])
+            try await store.clear()
+            XCTAssertTrue(read.blocksTransfer(for: entry))
+            let next = try store.admitCaptureRead(leaseID: lease, modelKey: "source", entryIDs: [entry], transferEntryIDs: [entry])
+            XCTAssertFalse(next.blocksTransfer(for: entry))
+            read.close(leaseID: lease)
+            next.close(leaseID: lease)
+            XCTAssertTrue(next.blocksTransfer(for: entry))
+        }
+    }
+}

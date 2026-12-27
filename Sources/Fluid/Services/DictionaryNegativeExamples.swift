@@ -172,6 +172,7 @@ actor DictionaryNegativeExampleStore {
         private let leaseID: UUID
         private let lock = NSLock()
         private var examples: [Example]
+        private var blockedTransfers: Set<UUID>
         private var closed = false
 
         var isOpen: Bool {
@@ -179,7 +180,8 @@ actor DictionaryNegativeExampleStore {
             return !self.closed
         }
 
-        fileprivate init(profile: PrivateProfileSnapshot, leaseID: UUID, examples: [Example]) {
+        fileprivate init(profile: PrivateProfileSnapshot, leaseID: UUID, examples: [Example], blockedTransfers: Set<UUID>) {
+            self.blockedTransfers = blockedTransfers
             self.profile = profile
             self.leaseID = leaseID
             self.examples = examples
@@ -201,6 +203,9 @@ actor DictionaryNegativeExampleStore {
                 append(String(example.frames.values.count))
                 example.frames.values.withUnsafeBytes { digest.update(bufferPointer: $0) }
             }
+            // Foreign frames are never compared in another encoder's space.
+            // The cache still depends on which optional donors were withheld.
+            for id in blockedTransfers.sorted(by: { $0.uuidString < $1.uuidString }) { append(id.uuidString) }
             self.contentFingerprint = digest.finalize().map { String(format: "%02x", $0) }.joined()
         }
 
@@ -214,28 +219,39 @@ actor DictionaryNegativeExampleStore {
             }.map(\.frames)
         }
 
+        func blocksTransfer(for entryID: UUID) -> Bool {
+            self.lock.lock(); defer { self.lock.unlock() }
+            return self.closed || self.blockedTransfers.contains(entryID)
+        }
+
         func close(leaseID: UUID) {
             self.lock.lock(); defer { self.lock.unlock() }
             guard self.leaseID == leaseID else { return }
             self.closed = true
             self.examples.removeAll()
+            self.blockedTransfers.removeAll()
         }
     }
 
     /// Called synchronously by the admitted provider before its first suspension. The
     /// value is independent of later store selection and has no write authority.
     nonisolated func admitCaptureRead(leaseID: UUID, modelKey: String, entryIDs: Set<UUID>, fallbackModelKey: String? = nil,
-                                     fallbackEntryIDs: Set<UUID> = []) throws -> CaptureRead {
+                                     fallbackEntryIDs: Set<UUID> = [], transferEntryIDs: Set<UUID> = []) throws -> CaptureRead {
         try Task.checkCancellation()
         guard let profile = self.profile, PrivateProfileStorage.isReadable(profile),
               PrivateProfileStorage.acceptsNewWork else { throw PronunciationDictionaryStoreError.staleEvidence }
         var examples: [Example] = []
+        var blocked = Set<UUID>()
         if let file = try DictionaryCaptureEvidenceFile(url: self.url, maximumBytes: 32_000_000, profile: profile) {
             defer { file.close() }
             examples = try file.read { data in
                 let all = try PropertyListDecoder().decode([Example].self, from: data)
                 guard all.count <= 32, all.allSatisfy({ $0.frames.isValid }) else {
                     throw PronunciationDictionaryStoreError.inconsistentEnrollment
+                }
+                for example in all where example.modelKey != modelKey && transferEntryIDs.contains(example.entryID) &&
+                    entryIDs.contains(example.entryID) {
+                    blocked.insert(example.entryID)
                 }
                 return all.filter {
                     entryIDs.contains($0.entryID) && ($0.modelKey == modelKey ||
@@ -247,7 +263,7 @@ actor DictionaryNegativeExampleStore {
             throw PronunciationDictionaryStoreError.staleEvidence
         }
         try Task.checkCancellation()
-        return CaptureRead(profile: profile, leaseID: leaseID, examples: examples)
+        return CaptureRead(profile: profile, leaseID: leaseID, examples: examples, blockedTransfers: blocked)
     }
 
     init(
@@ -338,7 +354,8 @@ actor DictionaryNegativeExampleStore {
         var all = try read()
         if all.contains(where: { $0.id == e.id }) { return false }
         // Six examples per word; 32 globally. Only frame features are persisted, no PCM or transcript.
-        all.removeAll { $0.entryID == e.entryID && $0.profileKey != e.profileKey }
+        // Rejections are scoped to one pronunciation snapshot and encoder.
+        // Retain other snapshots until the per-word or global limit evicts them.
         while all.filter({ $0.entryID == e.entryID }).count >= 6 {
             if let index = all.firstIndex(where: { $0.entryID == e.entryID }) { all.remove(at: index) }
         }
