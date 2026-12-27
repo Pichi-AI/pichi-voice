@@ -16,6 +16,7 @@ final class MeetingGenericCallReaderTests: XCTestCase {
         var nextURL: String?
         var fail = false
         var frameURL: String?
+        var replaceMic = false
 
         func role(_ element: String) -> String { roles[element] ?? "AXGroup" }
         func identifier(_ element: String) -> String? { nil }
@@ -33,7 +34,10 @@ final class MeetingGenericCallReaderTests: XCTestCase {
             return windows.removeFirst()
         }
         func windowID(_ window: String, pid: Int32, bundle: String) -> UInt32? { id }
-        func labels(_ button: String) -> [String] { text[button] ?? [] }
+        mutating func labels(_ button: String) -> [String] {
+            defer { if button == "mic", replaceMic { text[button] = ["Test microphone"] } }
+            return text[button] ?? []
+        }
         func validate(_ path: [String]) -> Bool { valid }
 
         func read(browser: Bool = false, pid: Int32 = 12, bundle: String = "example.unknown") -> MeetingGenericCallMatch? {
@@ -61,6 +65,18 @@ final class MeetingGenericCallReaderTests: XCTestCase {
         XCTAssertEqual(tree.read()?.windowID, 32)
         tree.text["exit"] = ["Leave"]
         XCTAssertNil(tree.read(), "A generic exit control is not a call")
+    }
+
+    func testShallowNativeControlsNeedAnActualToolbar() {
+        var tree = Tree()
+        tree.edges["window"] = ["bar"]
+        XCTAssertNil(tree.read())
+        tree.roles["bar"] = "AXToolbar"
+        XCTAssertEqual(tree.read()?.windowID, 32)
+        tree.text["mic"] = ["Mute (someone else)"]
+        XCTAssertNil(tree.read())
+        tree.text["mic"] = ["Mute", "Leave call"]
+        XCTAssertNil(tree.read())
     }
 
     func testSettingsPrejoinErrorsAndUnrelatedControlsFailClosed() {
@@ -101,6 +117,7 @@ final class MeetingGenericCallReaderTests: XCTestCase {
         XCTAssertNil(Tree(id: nil).read())
         XCTAssertNil(Tree(id: 0).read())
         XCTAssertNil(Tree(valid: false).read())
+        XCTAssertNil(Tree(replaceMic: true).read())
         XCTAssertNil(Tree(fail: true).read())
     }
 
@@ -130,7 +147,7 @@ final class MeetingGenericCallReaderTests: XCTestCase {
             "https://meet.google.com/abc-defg-hij", "https://app.zoom.us/settings",
             "https://teams.microsoft.com/room", "https://site.webex.com/room", "https://team.ktalk.ru/abc",
             "https://call.example.invalid/Settings/input", "https://call.example.invalid/prejoin",
-            "file:///Users/preview", "about:blank", "https://@call.example.invalid/room"
+            "https://call.example.invalid/app#/settings/audio", "file:///Users/preview", "about:blank", "https://@call.example.invalid/room"
         ] {
             XCTAssertNil(self.browser(url).read(browser: true), url)
         }
