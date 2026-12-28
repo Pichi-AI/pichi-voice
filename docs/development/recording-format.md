@@ -88,9 +88,47 @@ takes only files. Recordings made before 0.9.3 keep their CAF or M4A file per mi
 
 A Mac or iPhone version before 0.9.3 cannot play a recording made with this file, but any MP4 player can.
 
-## Sharing, and video later
+## Video of the call window
 
-The file is meant to be the thing that is shared. Text, speakers and times can be added as further marks or as a
-timed text track, and video as another track, without a new container: readers take tracks by their number and
-pass over marks they do not know. A part that must not leave the Mac belongs in none of them. Nothing of this
+With call video on, the Mac app writes the picture into a file of its own, `tracks/video.mp4`, and its times
+into `tracks/video.json`. It is not a track of `recording.mp4`: the reader of the sound stops at the first
+fragment that is not its own. The two files share no queue and no writer, so a failed video leaves the sound as
+it is. `MeetingVideoFile` owns both video files and reuses the box writer of `MeetingRecordingContainer`. What
+may get into the picture and when there is none is in [Privacy](../product/privacy.md#call-video-on-mac).
+
+- One HEVC track without sound, 1920×1080, at most 5 pictures a second, about 200 kbit/s on average. A window of
+  another shape is shown whole, with black edges. A still window sends no pictures, and the last one stays.
+- The file grows and ends like the sound's: fragments of about two seconds with a checksum for every frame, then
+  an index and the `mdat` header over everything before it. It appears with the first picture, and only in a
+  `tracks` folder that exists, so deleting the sound removes the video and nothing creates it again.
+- While the disk refuses writes, up to 8 MB of compressed video wait in memory. After that, frames are dropped
+  until the next key frame.
+
+The file's second 0 is its first picture, not the first sound. `video.json` places it on the Mac's host clock,
+the clock of the sound's `origin`:
+
+```json
+{"version":1,"timescale":90000,"origin":900000000,"events":[
+{"at":900000000,"frames":10,"kind":"fragment"},
+{"at":900180000,"kind":"gap","reason":"paused"},
+{"at":901080000,"frames":4,"kind":"fragment"},
+{"at":901260000,"kind":"end"}
+]}
+```
+
+`origin` and `at` are host times in units of `timescale`; `at - origin` is the place in the file. A `fragment`
+gives the time of its first frame and the number of frames. A `gap` says why no pictures follow: `paused`,
+`sourceUnavailable` (no call window), `captureFailed`, `encodingFailed` or `diskBehind`. It lasts until the next
+`fragment`, and a player shows the last picture meanwhile. `end` is written when the file is closed; without it
+the recording was cut short.
+
+After a crash everything up to the last whole fragment plays, even before recovery; about the last three seconds
+can be missing. When the next launch offers the interrupted meeting, `MeetingVideoFile.recover` cuts off a torn
+end, writes the index and repairs a torn last entry of `video.json`. It leaves alone a file that is still being
+written, a finished one and one with a damaged fragment before later video.
+
+## Sharing
+
+The sound's file is meant to be the thing that is shared. Text, speakers and times could be added as further marks:
+readers pass over marks they do not know. A part that must not leave the Mac belongs in none of them. Nothing of this
 exists yet.

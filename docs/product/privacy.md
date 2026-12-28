@@ -46,6 +46,16 @@ When a transcript is ready, an analytics-enabled build may ask how the recording
 
 Mac microphone and computer audio are separate sources. When call microphone sync is enabled, a detected mute in a supported call pauses recording of your microphone. A detected unmute resumes it if Pichi's own microphone control is also on. With sync off, use the microphone control in Pichi to pause recording your voice. Computer audio continues in both cases. Client compatibility, macOS permissions and observation delay affect when Pichi can detect a change.
 
+## Call video on Mac
+
+**Record call video** is a trial feature in the meeting settings and is off by default. With it on, Pichi Voice also records the picture of the call window in recordings that capture computer audio, for now only in the Zoom app. The button in the recording controls turns the video off until the end of the meeting.
+
+The video shows what the call window shows: faces, names, chat inside the window and a screen that another participant shares. Windows attached to the call window can get into it too. Pichi captures only this window, not your screen, so it does not separately record the screen you share. Nothing new is recorded while the meeting is paused; the last picture before the pause stays. Tell the participants about the video.
+
+There is no video when the meeting is encrypted, which includes automatic sending to a Pichi account, when it removes sensitive data or does not save audio, and in an in-room recording. The video also needs Screen Recording access, Accessibility access to find the call window, and enough free disk space. A missing or failed video does not stop the sound.
+
+The video is stored on this Mac next to the sound of the recording and is not encrypted. Other programs with access to your files can read it, and a system backup such as Time Machine can copy it. It is deleted together with the sound: at the end of the **Keep recordings** period, with **Delete Audio** or with the meeting. Pichi Voice does not upload the video. It is not part of audio export, a settings backup, usage analytics or what is sent to a Pichi account.
+
 ## Export and support
 
 The receiving app or service controls retention, indexing and synchronization of exported files. Deleting a local recording does not delete copies you exported or uploaded elsewhere.
