@@ -590,7 +590,7 @@ struct ContentView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .fluidMeetEnabledChanged)) { _ in
                 if self.settings.fluidMeetEnabled, self.appServices.isUIReady {
-                    self.menuBarManager.configure(meetingCoordinator: self.appServices.meetingSessionCoordinator)
+                    self.configureMeetingUpdates()
                 } else if !self.settings.fluidMeetEnabled, self.selectedSidebarItem == .meetingTranscription {
                     self.selectedSidebarItem = .welcome
                 }
@@ -919,6 +919,12 @@ struct ContentView: View {
         self.installShortcutCaptureMonitor()
     }
 
+    private func configureMeetingUpdates() {
+        let coordinator = self.appServices.meetingSessionCoordinator
+        self.menuBarManager.configure(meetingCoordinator: coordinator)
+        self.meetingHistorySnapshot.followSavedMeetings(from: coordinator)
+    }
+
     private func scheduleDelayedAudioInitialization() {
         let privateProfile = PrivateProfileStorage.current
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
@@ -928,7 +934,7 @@ struct ContentView: View {
             Task { @MainActor in
                 await self.appServices.restoreAccountBeforePrivateUI()
                 guard PrivateProfileStorage.isReadable(privateProfile), PrivateProfileStorage.acceptsNewWork else { return }
-                self.menuBarManager.configure(meetingCoordinator: self.appServices.meetingSessionCoordinator)
+                self.configureMeetingUpdates()
                 await AudioStartupGate.shared.scheduleOpenAfterInitialUISettled()
                 await AudioStartupGate.shared.waitUntilOpen()
                 guard PrivateProfileStorage.isReadable(privateProfile), PrivateProfileStorage.acceptsNewWork else { return }

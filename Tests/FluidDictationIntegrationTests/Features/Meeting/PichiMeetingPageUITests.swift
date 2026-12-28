@@ -1221,6 +1221,43 @@ final class PichiMeetingPageUITests: XCTestCase {
 
     // MARK: - Recording
 
+    func testHomeReceivesMenuRecordingAndTitleBeforeFirstMeetingsVisit() async throws {
+        let fixture = try await self.makeFixture()
+        await fixture.history.refresh()
+        let reads = fixture.loads.count
+        fixture.history.followSavedMeetings(from: fixture.coordinator)
+        fixture.history.followSavedMeetings(from: fixture.coordinator)
+        let started = try await fixture.coordinator.startRecording(configuration: MeetingCaptureConfiguration(
+            mode: .inRoom, title: "Menu recording", microphone: MeetingMicrophoneIdentity(captureDeviceID: "mic-1", displayName: "Mic")))
+        XCTAssertFalse(fixture.history.sessions.contains { $0.id == started.id })
+        let finished = try await fixture.coordinator.stopAndTranscribe()
+        XCTAssertEqual(finished.state, .completed)
+        XCTAssertEqual(fixture.history.sessions.first?.id, started.id)
+        XCTAssertEqual(fixture.history.sessions.first?.segmentCount, finished.segmentCount)
+        XCTAssertTrue(fixture.history.sessions.first?.transcriptSegments.isEmpty == true)
+
+        var named = fixture.planning
+        named.title = "Generated while on Home"
+        named.updatedAt = Date()
+        fixture.coordinator.generatedTitleSaved.send(named)
+        func title() -> String? { fixture.history.sessions.first { $0.id == named.id }?.title }
+        XCTAssertEqual(title(), named.title)
+        fixture.coordinator.generatedTitleSaved.send(fixture.planning)
+        XCTAssertEqual(title(), named.title, "A late event cannot restore an old title")
+        var foreign = named
+        foreign.profileOwnership = .init(profileID: "other", issuer: nil, subject: nil, internalUserID: nil, organizationID: nil, workspaceID: nil)
+        foreign.title = "Other profile"
+        fixture.coordinator.generatedTitleSaved.send(foreign)
+        XCTAssertEqual(title(), named.title)
+        foreign.id = UUID()
+        fixture.coordinator.generatedTitleSaved.send(foreign)
+        XCTAssertFalse(fixture.history.sessions.contains { $0.id == foreign.id })
+        XCTAssertEqual(fixture.loads.count, reads, "No second library scan for a saved meeting or title")
+        try await fixture.history.prepareForPrivateProfileTransition()
+        fixture.coordinator.generatedTitleSaved.send(named)
+        XCTAssertTrue(fixture.history.sessions.isEmpty)
+    }
+
     func testRecordingLinksAChosenCalendarEventAndStopsIntoItsResult() async throws {
         let now = Date()
         let weekly = PichiMeetingUIFixtures.event("Weekly sync", start: now.addingTimeInterval(-60))
