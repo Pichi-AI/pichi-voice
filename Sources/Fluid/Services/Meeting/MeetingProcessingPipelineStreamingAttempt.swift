@@ -44,9 +44,14 @@ extension MeetingProcessingPipeline {
             try await preview(emission.safeBatch.livePreview)
         }
         let nonSpeech: MeetingConfidentNonSpeechQuery?
+        let endActivityInput: (@Sendable () -> Void)?
         if let query = attempt.trackConfidentlyNonSpeech {
             nonSpeech = { start, end in await query(track.kind, start, end) }
-        } else { nonSpeech = attempt.request.session.mode == .inRoom ? attempt.confidentlyNonSpeech : nil }
+            endActivityInput = { query.finishInput(for: track.kind) }
+        } else {
+            nonSpeech = attempt.request.session.mode == .inRoom ? attempt.confidentlyNonSpeech : nil
+            endActivityInput = nil
+        }
         let timebase = attempt.request.session.timebase
         let origin = attempt.request.session.mode.capturesComputerAudio || timebase.recordingTimePolicy == .hostMonotonicV1
             ? Double(timebase.startedHostTime) * Double(timebase.machTimebaseNumerator)
@@ -189,6 +194,7 @@ extension MeetingProcessingPipeline {
                 initialPreviewSeconds: Self.pcmDeliverySeconds, previewIntervalSeconds: Self.pcmDeliverySeconds,
                 // Only this source's complete measured quiet interval may suppress ASR.
                 confidentlyNonSpeech: nonSpeech,
+                endActivityInput: endActivityInput,
                 pauseEndpointSilenceSeconds: 0.768,
                 sourceTimeline: sourceTimeline,
                 recognize: { window, offset in

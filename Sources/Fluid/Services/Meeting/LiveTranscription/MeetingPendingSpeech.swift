@@ -492,6 +492,24 @@ nonisolated struct MeetingPendingSpeechProjection {
 
 }
 
+/// The capture-owned activity query also needs to learn when the last possible
+/// buffer has been offered. The processing attempt does not own the capture.
+nonisolated struct MeetingTrackConfidentNonSpeechQuery: Sendable {
+    private weak var capture: MeetingPendingSpeechCapture?
+
+    init(capture: MeetingPendingSpeechCapture) {
+        self.capture = capture
+    }
+
+    func callAsFunction(_ kind: MeetingAudioTrackKind, _ start: Double, _ end: Double) async -> Bool {
+        await self.capture?.awaitConfidentNonSpeech(source: kind == .microphone ? .you : .them, start: start, end: end) ?? false
+    }
+
+    func finishInput(for kind: MeetingAudioTrackKind) {
+        self.capture?.finishInput(source: kind == .microphone ? .you : .them)
+    }
+}
+
 /// Synchronous metadata tee. Reads the caller-owned PCM once without retaining or copying
 /// unbounded audio, retains fixed-size scalar statistics, and coalesces main-runloop delivery.
 /// Optional model inference has a separate bounded worker; the projection lock never guards it.
@@ -546,6 +564,16 @@ final nonisolated class MeetingPendingSpeechCapture: @unchecked Sendable {
 
     func awaitConfidentNonSpeech(source: MeetingLiveSpeaker = .you, start: Double, end: Double) async -> Bool {
         await self.activityWorkers[source]?.awaitConfidentNonSpeech(start: start, end: end) ?? false
+    }
+
+    #if DEBUG
+    func activityWorkerForTesting(_ source: MeetingLiveSpeaker) -> MeetingCaptureSpeechActivityWorker? {
+        self.activityWorkers[source]
+    }
+    #endif
+
+    func finishInput(source: MeetingLiveSpeaker) {
+        self.activityWorkers[source]?.finishInput()
     }
 
     func stopAndWait() async {
@@ -759,6 +787,7 @@ final nonisolated class MeetingCaptureSpeechActivityWorker: @unchecked Sendable 
     private var pendingSeconds: Double = 0
     private var pendingBytes = 0
     private var scheduled = false
+    private var inputEnded = false
     private var closed = false
     private var unavailable = false
     private var epoch: UInt64 = 0
@@ -898,6 +927,10 @@ final nonisolated class MeetingCaptureSpeechActivityWorker: @unchecked Sendable 
                 cursor = max(cursor, item.end); overlaps += 1
             }
             if overlaps > 0, cursor >= end - 0.000_001 { return result(true, "complete-nonspeech") }
+            // scheduled stays true through the last prediction, even when its input
+            // was already removed from the queue. A partial frame can no longer grow
+            // once the source has ended and this worker has drained.
+            if inputEnded && !scheduled { return result(false, "unscored-at-end") }
             let mayAwait = overlaps > 0 && end - cursor <= 2 * 0.256 + 0.000_001
             return result(false, "unscored-tail", mayAwait: mayAwait)
         }
@@ -910,6 +943,12 @@ final nonisolated class MeetingCaptureSpeechActivityWorker: @unchecked Sendable 
             "sourceStartSeconds": String(start), "sourceEndSeconds": String(end), "result": String(result ?? query.result),
             "reason": reason ?? query.reason, "scoredThroughSeconds": String(query.scoredThrough),
             "waitMilliseconds": String(waitMilliseconds)])
+    }
+
+    /// The capture tee has made its last offer. Keep the queue, the model
+    /// and all measured evidence alive until the ordinary joined teardown.
+    func finishInput() {
+        lock.withLock { inputEnded = true }
     }
 
     func stop() {
@@ -929,6 +968,10 @@ final nonisolated class MeetingCaptureSpeechActivityWorker: @unchecked Sendable 
     }
 
     #if DEBUG
+    func mayAwaitTailForTesting(start: Double, end: Double) -> Bool {
+        self.nonSpeechAssessment(start: start, end: end).mayAwaitRightTail
+    }
+
     func drainForTesting() async {
         await withCheckedContinuation { continuation in queue.async { continuation.resume() } }
     }

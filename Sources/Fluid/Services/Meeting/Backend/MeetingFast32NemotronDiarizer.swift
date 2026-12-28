@@ -152,7 +152,7 @@ private final nonisolated class Fast32NemotronDiarizerSession: MeetingResumableN
         try self.clock.validateFinish(totalSamples: totalSamples)
         do {
             if totalSamples > 0 {
-                for chunk in try autoreleasepool(invoking: { try diarizer.finishStream() }) {
+                for chunk in try autoreleasepool(invoking: { try diarizer.finishStream(discardingSpeakerState: true) }) {
                     try self.appendStreamingChunk(chunk)
                 }
             }
@@ -212,7 +212,7 @@ private final nonisolated class Fast32NemotronDiarizerSession: MeetingResumableN
             }
         }
         try Task.checkCancellation()
-        try intervals.append(autoreleasepool(invoking: { try diarizer.finishStream() }))
+        try intervals.append(autoreleasepool(invoking: { try diarizer.finishStream(discardingSpeakerState: true) }))
         try Task.checkCancellation()
         return intervals.finish(duration: Double(source.totalSampleCount) / 16_000)
     }
@@ -266,7 +266,7 @@ private final nonisolated class Fast32NemotronDiarizerSession: MeetingResumableN
         // The last checkpoint intentionally precedes final padding. Restoring that state
         // redoes only the tail flush and cannot duplicate already emitted intervals.
         try Task.checkCancellation()
-        try intervals.append(autoreleasepool(invoking: { try diarizer.finishStream() }))
+        try intervals.append(autoreleasepool(invoking: { try diarizer.finishStream(discardingSpeakerState: true) }))
         try Task.checkCancellation()
         return intervals.finish(duration: Double(count) / 16_000)
     }

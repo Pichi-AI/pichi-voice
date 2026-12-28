@@ -496,6 +496,105 @@ final class MeetingGrowingPhraseTests: XCTestCase {
         }
     }
 
+    func testStopKeepsTheLastWordWhenTheOptionalOwnerEncoderCannotOpen() async throws {
+        // A changing signal in every 500 ms quality block, with different first and last halves.
+        let text = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen last"
+        let speech = Speech(text, secondsPerWord: 0.475, gap: 0.09)
+        let recognizer = SlowRecognizer(speech, policy: .screen, passMilliseconds: 0, visibleThrough: 0)
+        let model = VoiceAtEnd()
+        let saved = Texts()
+        let track = UUID()
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let vector = [Float(1)] + [Float](repeating: 0, count: 255)
+        let snapshot = MeetingOwnerVoiceProfileSnapshot(
+            metadata: .init(generation: UUID(), enrolledAt: Date()),
+            encoderFingerprint: MeetingOwnerVoiceProfileStore.encoderFingerprint,
+            embeddings: [vector, vector]
+        )
+        let runtime = MeetingParakeetNemotronRuntime(
+            asrServiceProvider: { fatalError("The prepared session supplies ASR") },
+            modelLocator: NoSpeakerModel(),
+            voiceModelDirectory: missing,
+            ownerVoiceProfileSnapshot: snapshot
+        )
+        let configuration = MeetingFinalProcessingConfiguration(
+            asrModel: PichiMeetingProviderFactory.gigaamModelID,
+            asrArtifactFingerprint: "synthetic",
+            languageCode: "en",
+            diarizationFingerprint: MeetingNemotronModelProfile.experimentalFast128FP16CPU.streamingImplementationFingerprint,
+            speakerProcessingMode: .streaming
+        )
+        let session = MeetingPreparedStreamingRuntime(
+            runtime: runtime,
+            asr: recognizer,
+            diarizer: MeetingDiarizerBesideRecognition(model),
+            trackID: track,
+            attemptID: UUID(),
+            configuration: configuration,
+            speakerNameFormat: "Speaker %lld",
+            collectOwnerEvidence: true,
+            useAdaptiveOwnerEvidence: true,
+            verifyOwnerDuringCapture: true,
+            ownerVerificationPolicy: .streamingV4,
+            preserveOwnerCadenceAtEOF: true,
+            preserveOwnerEvidenceOnInconclusiveRefresh: true,
+            allowShortOwnerAtEOF: true,
+            onProgress: { progress in
+                XCTAssertFalse(progress.isFinal)
+                XCTAssertEqual(progress.confirmedLocalUserTokens, [])
+            }
+        )
+        let consumer = try MeetingProcessingPipeline.makeProgressiveMemoryAudioConsumer(
+            chunkSeconds: 20,
+            initialPreviewSeconds: 3,
+            previewIntervalSeconds: 3,
+            confidentlyNonSpeech: { _, _ in false },
+            pauseEndpointSilenceSeconds: 0.768,
+            recognize: { window, offset in
+                let value = try await session.recognize(window: window, offset: offset, preview: nil)
+                XCTAssertFalse(value.isFinal)
+                XCTAssertEqual(value.asrStableThroughSample, 124_800)
+                return value.batch
+            },
+            checkpoint: { batch in await saved.add(batch.segments.map(\.text).joined(separator: " ")) },
+            didProcessWindow: { try await session.recordWindowProcessing($0) },
+            finalize: {
+                let final = try await session.finishStreaming()
+                XCTAssertTrue(final.isFinal)
+                XCTAssertEqual(final.acceptedThroughSample, 124_800)
+                XCTAssertEqual(final.processedThroughSample, final.acceptedThroughSample)
+                XCTAssertEqual(final.asrStableThroughSample, final.acceptedThroughSample)
+                XCTAssertEqual(final.activity.count, 1)
+                XCTAssertEqual(final.confirmedLocalUserTokens, [])
+                return final.batch
+            },
+            failure: { XCTFail("Unexpected failure \($0)") }
+        )
+        do {
+            await recognizer.speak(7.8)
+            for offset in [0, 62_400] {
+                XCTAssertTrue(consumer.enqueue(try self.packet(of: speech, frames: 62_400, start: offset)))
+            }
+            let pipeline = UUID().uuidString
+            try await DebugLogger.$pipelineID.withValue(pipeline) { try await consumer.finish() }
+            try session.requireFinished()
+            let words = await saved.all
+            XCTAssertEqual(words, [text])
+            let log = await MeetingDiagnosticsLog.lines(containing: "pipelineID=" + pipeline)
+            let attempts = log.filter { $0.contains("phase=voice.encode ") && $0.contains("event=begin") }
+            XCTAssertEqual(attempts.count, 1, "The missing model must actually be opened for verification")
+            let evidence = try XCTUnwrap(session.ownerEvidence())
+            XCTAssertEqual(MeetingOwnerVoiceVerifier.Policy.streamingV4.forSingleVoiceAtEOF(evidence.samples), .streamingV5Short)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: missing.path))
+            await session.cleanup()
+        } catch {
+            await session.cleanup()
+            throw error
+        }
+        let calls = await model.completions
+        XCTAssertEqual(calls, 1)
+    }
+
     /// Real transport and loop; only the recognizer is a double. A capture packet holds up to four seconds.
     private func recognize(
         seconds: [Double], with recognizer: SlowRecognizer, timing: MeetingPCMWindowComputeTiming = .init(),
@@ -699,5 +798,43 @@ private nonisolated struct NoSpeakerModel: MeetingNemotronModelLocating {
     func locate() throws -> MeetingNemotronModelArtifact { throw MeetingNemotronModelReadinessError.modelNotInstalled(path: "test") }
     func recheck(_ artifact: MeetingNemotronModelArtifact) throws -> MeetingNemotronModelArtifact {
         throw MeetingNemotronModelReadinessError.modelNotInstalled(path: "test")
+    }
+}
+
+/// A native clock which has scored no voices until its right context is flushed.
+private actor VoiceAtEnd: MeetingIncrementalNemotronDiarizerSession {
+    private(set) var completions = 0
+    private var accepted = 0
+
+    func appendStreaming(_ samples: [Float], sourceStartSample: Int) async throws -> MeetingIncrementalDiarizationUpdate {
+        XCTAssertEqual(sourceStartSample, self.accepted)
+        self.accepted += samples.count
+        return .init(
+            activity: [],
+            acceptedThroughSample: self.accepted,
+            processedThroughSample: 0,
+            retainedFromSample: 0,
+            isFinal: false
+        )
+    }
+
+    func finishStreaming(totalSamples: Int) async throws -> MeetingIncrementalDiarizationUpdate {
+        self.completions += 1
+        XCTAssertEqual(totalSamples, self.accepted)
+        let voice = MeetingNemotronSpeakerSegment(slotIndex: 0, start: 0, end: Double(totalSamples) / 16_000)
+        return .init(
+            activity: [voice],
+            acceptedThroughSample: self.accepted,
+            processedThroughSample: totalSamples,
+            retainedFromSample: 0,
+            isFinal: true
+        )
+    }
+
+    func discardActivity(beforeSample: Int) async throws { XCTAssertEqual(beforeSample, 0) }
+    func cleanupStreaming() async {}
+    func diarize(samples: [Float]) async throws -> [MeetingNemotronSpeakerSegment] {
+        XCTFail("A live session must never replay the full recording")
+        return []
     }
 }

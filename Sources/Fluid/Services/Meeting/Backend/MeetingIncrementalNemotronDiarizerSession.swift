@@ -20,6 +20,23 @@ nonisolated struct MeetingIncrementalDiarizationUpdate: Equatable, Sendable {
     let processedThroughSample: Int
     let retainedFromSample: Int
     let isFinal: Bool
+
+    /// Validate the native clock and all intervals before projecting a later acknowledgement.
+    func validate(after previous: Self, accepted: Int, retainedFrom: Int, final: Bool) throws {
+        guard self.acceptedThroughSample == accepted,
+              self.acceptedThroughSample >= previous.acceptedThroughSample,
+              self.processedThroughSample >= previous.processedThroughSample,
+              self.processedThroughSample <= self.acceptedThroughSample,
+              self.retainedFromSample == retainedFrom,
+              self.retainedFromSample <= self.processedThroughSample,
+              self.isFinal == final, !final || self.processedThroughSample == self.acceptedThroughSample,
+              self.activity.count <= 16_384,
+              self.activity.allSatisfy({ (0..<8).contains($0.slotIndex) && $0.start.isFinite && $0.end.isFinite
+                  && $0.start >= Double(self.retainedFromSample) / 16_000 && $0.end > $0.start
+                  && $0.end <= Double(self.processedThroughSample) / 16_000 + 0.000_001 }) else {
+            throw MeetingIncrementalDiarizationError.invalidWatermark
+        }
+    }
 }
 
 nonisolated enum MeetingIncrementalDiarizationError: Error, Equatable {

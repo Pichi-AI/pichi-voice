@@ -145,6 +145,19 @@ def package(root, output, previous=None):
         require(files[name], f"Empty file {name}")
 
     version = validate(files, previous)
+    license_path = root.parent.parent / "LICENSE"
+    require(license_path.is_file() and not license_path.is_symlink(), "Missing project license")
+    license_bytes = license_path.read_bytes()
+    require(hashlib.sha256(license_bytes).hexdigest() ==
+            "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+            "Review the project license before publishing")
+    files["LICENSE.txt"] = license_bytes
+    files["NOTICE.txt"] = (
+        "Pichi Voice for Chrome\n"
+        "Distributed under the GNU General Public License version 3. See LICENSE.txt.\n"
+        "This extension comes without any warranty, to the extent permitted by law.\n"
+        "Source and build instructions: https://github.com/Pichi-AI/pichi-voice\n"
+    ).encode("utf-8")
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         # A fixed timestamp and stored bytes avoid host mtimes and compressor differences.
