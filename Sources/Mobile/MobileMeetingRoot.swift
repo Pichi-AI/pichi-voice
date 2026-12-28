@@ -471,6 +471,7 @@ struct MobileMeetingRoot: View {
                     cloudPublication: cloudPublication, cloudInteraction: cloudInteraction,
                     asr: asr, privacy: privacy, microphones: microphoneSnapshot.identities,
                     required: required, privacyActivation: privacyActivation,
+                    publications: privatePresentation.publications,
                     canReplaySetup: coordinator.isQuiescent && !isBusy && asr.activeExclusiveActivity == nil
                         && asr.downloadingModelId == nil && privateProfile.isPrivateDataVisible
                         && !privateProfile.isTransitioning,
