@@ -398,6 +398,8 @@ struct MeetingRecordingSettings: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            MeetingVideoSettings(retentionPolicy: self.retentionPolicy)
+
             MeetingSettingsGroup(title: "Your preferences") {
                 VStack(spacing: 0) {
                     MeetingAdaptiveSetupRow(

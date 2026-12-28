@@ -158,7 +158,7 @@ final class MeetingVideoCaptureTests: XCTestCase {
         for answersStart in [true, false] {
             var capture: SystemCapture? = SystemCapture(answersStart: answersStart)
             let system = capture?.system
-            weak var stream = capture?.stream
+            weak let stream = capture?.stream
             XCTAssertNotNil(stream)
             stream?.stop()
             capture = nil

@@ -92197,6 +92197,380 @@
           }
         }
       }
+    },
+    "Call video": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Call video"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео звонка"
+          }
+        }
+      }
+    },
+    "Trial feature": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trial feature"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пробная функция"
+          }
+        }
+      }
+    },
+    "Record call video": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record call video"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Записывать видео звонка"
+          }
+        }
+      }
+    },
+    "Records the call window, for now only in the Zoom app. Faces and chat can get into the video, so tell the participants.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Records the call window, for now only in the Zoom app. Faces and chat can get into the video, so tell the participants."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Записывается окно звонка, пока только в программе Zoom. В видео могут попасть лица и чат: предупредите участников."
+          }
+        }
+      }
+    },
+    "Your own screen sharing is not recorded yet. The video is not encrypted and lies next to the sound: choose Reveal Audio in the meeting menu. Meetings with encryption, sensitive data removal or no saved audio have no video. Applies from the next recording, without saving.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your own screen sharing is not recorded yet. The video is not encrypted and lies next to the sound: choose Reveal Audio in the meeting menu. Meetings with encryption, sensitive data removal or no saved audio have no video. Applies from the next recording, without saving."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показ вашего экрана пока не записывается. Видео не зашифровано и лежит рядом со звуком: «Показать аудио в Finder» в меню встречи. Встречи с шифрованием, очисткой чувствительных данных или без сохранения аудио записываются без видео. Действует со следующей записи, сохранять не нужно."
+          }
+        }
+      }
+    },
+    "Recordings are kept until transcription, so the video is deleted with the sound right after it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recordings are kept until transcription, so the video is deleted with the sound right after it."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Записи хранятся до расшифровки: видео удалится вместе со звуком сразу после неё."
+          }
+        }
+      }
+    },
+    "Screen Recording is not allowed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screen Recording is not allowed"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нет доступа к записи экрана"
+          }
+        }
+      }
+    },
+    "Without it there is no video.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Without it there is no video."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Без него видео не будет."
+          }
+        }
+      }
+    },
+    "FluidVoice finds the call window through it. Without it there is no video.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FluidVoice finds the call window through it. Without it there is no video."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Через него FluidVoice находит окно звонка. Без него видео не будет."
+          }
+        }
+      }
+    },
+    "Call video is being recorded. Click to turn it off until the end of the meeting. The sound is not affected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Call video is being recorded. Click to turn it off until the end of the meeting. The sound is not affected."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео звонка записывается. Нажмите, чтобы выключить его до конца встречи. На звук это не влияет."
+          }
+        }
+      }
+    },
+    "Turn off video until the end of the meeting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn off video until the end of the meeting"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выключить видео до конца встречи"
+          }
+        }
+      }
+    },
+    "Call video is being recorded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Call video is being recorded"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео звонка записывается"
+          }
+        }
+      }
+    },
+    "Call video is not being recorded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Call video is not being recorded"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео звонка не записывается"
+          }
+        }
+      }
+    },
+    "No video: the meeting is encrypted, removes sensitive data or does not save audio.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No video: the meeting is encrypted, removes sensitive data or does not save audio."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео нет: для встречи включено шифрование, очистка чувствительных данных или аудио не сохраняется."
+          }
+        }
+      }
+    },
+    "No video: this is an in-room meeting without a call.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No video: this is an in-room meeting without a call."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео нет: это встреча в одной комнате, без звонка."
+          }
+        }
+      }
+    },
+    "No video: Screen Recording is not allowed. Allow it in the meeting settings, and the next recording will have video.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No video: Screen Recording is not allowed. Allow it in the meeting settings, and the next recording will have video."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео нет: нет доступа к записи экрана. Разрешите его в настройках встреч, и видео будет в следующей записи."
+          }
+        }
+      }
+    },
+    "No video: Accessibility access is off. Turn it on in the meeting settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No video: Accessibility access is off. Turn it on in the meeting settings."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео нет: выключен универсальный доступ. Включите его в настройках встреч."
+          }
+        }
+      }
+    },
+    "No video yet: the Zoom call window has not been found. The sound is not affected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No video yet: the Zoom call window has not been found. The sound is not affected."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео пока нет: окно звонка Zoom не найдено. На звук это не влияет."
+          }
+        }
+      }
+    },
+    "No video: the disk is low on space. The sound is not affected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No video: the disk is low on space. The sound is not affected."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео нет: на диске мало места. На звук это не влияет."
+          }
+        }
+      }
+    },
+    "No video because of an error. The sound is not affected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No video because of an error. The sound is not affected."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео нет из-за ошибки. На звук это не влияет."
+          }
+        }
+      }
+    },
+    "Screen recording was stopped in macOS. There is no more video in this meeting. The sound is not affected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screen recording was stopped in macOS. There is no more video in this meeting. The sound is not affected."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Запись экрана остановлена в macOS. До конца встречи видео не будет. На звук это не влияет."
+          }
+        }
+      }
+    },
+    "Video is off until the end of the meeting. The sound is not affected.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Video is off until the end of the meeting. The sound is not affected."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Видео выключено до конца встречи. На звук это не влияет."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

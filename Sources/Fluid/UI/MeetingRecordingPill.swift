@@ -510,6 +510,7 @@ struct MeetingOverlayControlBar<Center: View>: View {
                 self.coordinator.setPaused(!self.coordinator.isPaused)
             }
             .disabled(!self.coordinator.isRecording)
+            MeetingVideoIndicator()
             self.center
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             Button {

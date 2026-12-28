@@ -1,6 +1,7 @@
 import Combine
 import CoreMedia
 @testable import FluidVoice_Debug
+import SwiftUI
 import XCTest
 
 @MainActor
@@ -739,6 +740,146 @@ final class MeetingVideoRecorderTests: XCTestCase {
         await meeting.coordinator.shutdownForTermination()
     }
 
+    func testSwitchInTheSettingsCountsFromTheNextMeeting() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let settings = try self.makeVideoSettingsStore()
+        let meeting = try await VideoMeeting(self, isEnabled: settings.meetingVideoEnabled)
+        let host = PichiMeetingUIHost(
+            MeetingVideoSettings(
+                retentionPolicy: .days7,
+                settings: settings,
+                screenAccess: .init(check: { true }, request: { false }),
+                checkAccessibility: { true }
+            ),
+            size: NSSize(width: 664, height: 500)
+        )
+        defer { host.close() }
+        func press() async throws {
+            let isOn = settings.meetingVideoEnabled
+            await host.settle { AccessibilityTree.element("meeting.settings.video", under: host.view) != nil }
+            AccessibilityTree.press(try XCTUnwrap(AccessibilityTree.element("meeting.settings.video", under: host.view)))
+            await host.settle { settings.meetingVideoEnabled != isOn }
+            XCTAssertNotEqual(settings.meetingVideoEnabled, isOn)
+        }
+
+        _ = try await meeting.start(expectsVideo: false)
+        try await press()
+        await meeting.call.findWindow()
+        XCTAssertEqual(meeting.call.recorder.status, .off)
+        _ = try? await meeting.coordinator.stopAndTranscribe()
+
+        _ = try await meeting.start()
+        await meeting.call.findWindow()
+        XCTAssertEqual(meeting.call.recorder.status, .recording)
+        try await press()
+        XCTAssertEqual(meeting.call.recorder.status, .recording)
+        _ = try? await meeting.coordinator.stopAndTranscribe()
+
+        _ = try await meeting.start(expectsVideo: false)
+        XCTAssertEqual(meeting.call.recorder.status, .off)
+        XCTAssertEqual(meeting.call.capture.count, 1)
+        await meeting.coordinator.shutdownForTermination()
+    }
+
+    func testPressedIndicatorEndsTheVideoAndNotTheMeeting() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let meeting = try await VideoMeeting(self)
+        let call = meeting.call
+        let host = PichiMeetingUIHost(MeetingVideoIndicator(recorder: call.recorder), size: NSSize(width: 40, height: 36))
+        defer { host.close() }
+        let center = NSPoint(x: 20, y: 18)
+        func shows(_ identifier: String) async -> Bool {
+            await host.settle { AccessibilityTree.element(identifier, under: host.view) != nil }
+        }
+        XCTAssertEqual(NSHostingView(rootView: MeetingVideoIndicator(recorder: call.recorder)).fittingSize, .zero, "Without a video it takes no room")
+
+        let session = try await meeting.start()
+        let isAbsent = await shows("meeting.video.unavailable")
+        XCTAssertTrue(isAbsent)
+        XCTAssertEqual(call.recorder.status, .unavailable(.windowNotFound))
+        host.click(center)
+        XCTAssertEqual(call.recorder.status, .unavailable(.windowNotFound), "Only a video that is recorded can be turned off")
+
+        await call.findWindow()
+        let isRecording = await shows("meeting.video.turn-off")
+        XCTAssertTrue(isRecording)
+        XCTAssertTrue(host.window.allowsToolTipsWhenApplicationIsInactive, "The reason can be read while the call's app is active")
+        await call.show(0, at: 0.1)
+        await call.advance(to: 1)
+        host.click(center)
+        await host.settle { call.recorder.status != .recording }
+        XCTAssertEqual(call.recorder.status, .unavailable(.turnedOff))
+        let isOff = await shows("meeting.video.unavailable")
+        XCTAssertTrue(isOff)
+        XCTAssertNil(AccessibilityTree.element("meeting.video.turn-off", under: host.view))
+        await call.settle()
+        XCTAssertTrue(meeting.coordinator.isRecording)
+        XCTAssertEqual(meeting.coordinator.activeSession?.id, session.id)
+        XCTAssertEqual(meeting.coordinator.activeSession?.failures, [])
+
+        let directory = try await meeting.store.existingSessionDirectory(for: session.id)
+        call.folder = try XCTUnwrap(directory)
+        let shown = try await call.shown()
+        XCTAssertEqual(shown.pictures, [0])
+        await meeting.coordinator.shutdownForTermination()
+    }
+
+    func testBarOfTheRecordingShowsItsVideo() async throws {
+        PichiHostedAccessibility.turnOn(for: self)
+        let defaults = SettingsStore.shared.defaults, key = SettingsStore.Keys.meetingVideoEnabled
+        let saved = defaults.object(forKey: key)
+        defer { if let saved { defaults.set(saved, forKey: key) } else { defaults.removeObject(forKey: key) } }
+        defaults.set(true, forKey: key)
+        let meeting = try await VideoMeeting(self)
+        let host = PichiMeetingUIHost(
+            MeetingOverlayControlBar(coordinator: meeting.coordinator) { EmptyView() },
+            size: NSSize(width: 158, height: 36),
+            dark: true
+        )
+        defer { host.close() }
+        func isShown(_ identifier: String) -> Bool { AccessibilityTree.element(identifier, under: host.view) != nil }
+        await host.settle { isShown("meeting.recording.pause") }
+        XCTAssertFalse(isShown("meeting.video.unavailable"))
+
+        // The app's own recorder, which looks for no window in a protected meeting.
+        var session = meeting.call.session
+        session.piiRedactionEnabled = true
+        MeetingVideoRecorder.shared.stateChanged(.recording(session.id), session: session, isPaused: false)
+        await host.settle { isShown("meeting.video.unavailable") }
+        XCTAssertTrue(isShown("meeting.video.unavailable"))
+        MeetingVideoRecorder.shared.stateChanged(.completed(session.id), session: session, isPaused: false)
+        await host.settle { !isShown("meeting.video.unavailable") }
+        XCTAssertFalse(isShown("meeting.video.unavailable"))
+        await meeting.coordinator.shutdownForTermination()
+    }
+
+    func testIndicatorIsDrawnAgainOnlyWhenTheStatusChanges() async throws {
+        let call = try VideoCall(self)
+        var changes = 0
+        let observer = call.recorder.objectWillChange.sink { changes += 1 }
+        defer { observer.cancel() }
+        call.begin()
+        await call.findWindow()
+        XCTAssertEqual(changes, 2, "Looking for the window, then recording")
+        for index in 0..<4 { await call.show(index, at: 0.1 + Double(index)) }
+        call.pause(at: 5)
+        await call.advance(to: 60)
+        call.resume(at: 60)
+        await call.show(4, at: 61)
+        await call.advance(to: 120)
+        await call.poll()
+        XCTAssertEqual(changes, 2)
+        call.end()
+        XCTAssertEqual(changes, 3)
+        await call.settle()
+    }
+
+    private func makeVideoSettingsStore() throws -> SettingsStore {
+        let name = "MeetingVideoRecorderTests-settings-\(UUID().uuidString)"
+        self.addTeardownBlock { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
+        return SettingsStore(defaults: try XCTUnwrap(UserDefaults(suiteName: name)), initializeDesktop: false)
+    }
+
     func testFailedVideoLeavesTheMeetingRecording() async throws {
         let meeting = try await VideoMeeting(self)
         let call = meeting.call
@@ -865,7 +1006,7 @@ private final class VideoCall {
 
     init(
         _ test: XCTestCase,
-        isEnabled: Bool = true,
+        isEnabled: @escaping @MainActor @Sendable @autoclosure () -> Bool = true,
         hasScreenAccess: Bool = true,
         openCapture: MeetingVideoCapture.Open? = nil,
         store: MeetingSessionStore? = nil
@@ -877,7 +1018,7 @@ private final class VideoCall {
         self.world.show(["Leave"])
         let sources = try self.world.sources(), service = self.service
         self.recorder = MeetingVideoRecorder(
-            isEnabled: { isEnabled },
+            isEnabled: isEnabled,
             hasScreenAccess: { hasScreenAccess },
             findDirectory: { session in
                 state.lookups += 1
@@ -904,7 +1045,7 @@ private final class VideoCall {
             disk.release()
             capture.releaseStops()
             encoder.releaseHeld()
-            if let folder = await state.folder { try? FileManager.default.removeItem(at: folder) }
+            if let folder = state.folder { try? FileManager.default.removeItem(at: folder) }
         }
     }
 
@@ -1031,7 +1172,7 @@ private final class VideoMeeting {
     let call: VideoCall
     private let profiles = PrivateProfileService()
 
-    init(_ test: XCTestCase, isEnabled: Bool = true) async throws {
+    init(_ test: XCTestCase, isEnabled: @escaping @MainActor @Sendable @autoclosure () -> Bool = true) async throws {
         let name = "MeetingVideoRecorderTests-\(UUID().uuidString)"
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -1055,14 +1196,14 @@ private final class VideoMeeting {
             failureReporter: { _, _ in },
             activityReporter: { _ in }
         )
-        self.call = try VideoCall(test, isEnabled: isEnabled, store: self.store)
+        self.call = try VideoCall(test, isEnabled: isEnabled(), store: self.store)
         self.call.recorder.observe(self.coordinator, profiles: self.profiles)
     }
 
-    func start() async throws -> MeetingSession {
+    func start(expectsVideo: Bool = true) async throws -> MeetingSession {
         let lookups = self.call.lookups
         let session = try await self.coordinator.startRecording(configuration: Self.configuration)
-        XCTAssertEqual(self.call.lookups, lookups + 1)
+        XCTAssertEqual(self.call.lookups, lookups + (expectsVideo ? 1 : 0))
         // The store answers after the start's own saves.
         _ = try await self.store.existingSessionDirectory(for: session.id)
         return session
