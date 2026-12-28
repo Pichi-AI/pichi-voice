@@ -45,7 +45,7 @@
     const startShare = labels('start sharing your screen', 'начать демонстрацию экрана', 'начать показ экрана');
     const camera = labels('turn on camera', 'turn off camera', 'включить камеру', 'выключить камеру',
         'отключить камеру', 'start video', 'stop video');
-    const excluded = 'aside,nav,[role="listitem"],[role="treeitem"],[role="row"],[role="menu"],' +
+    const excluded = 'nav,[role="listitem"],[role="treeitem"],[role="row"],[role="menu"],' +
         '[role="listbox"],[role="log"],[contenteditable="true"],.oZRSLe,.participants-item';
     const toolbar = '[role="toolbar"],footer,[data-tid="calling-bar"],#horizontalMiddleEnd,' +
         '.toolbar,.call-controls,.meeting-controls,.control-bar,.footer-container,.footer__inner';
@@ -86,6 +86,47 @@
         return count >= 1 && count <= 100000 ? count : null;
     }
 
+    // Roster markers are plain labels. Read only a short, single text node, never
+    // innerText/textContent on a container that could also hold names or messages.
+    function marker(node) {
+        if (node.childNodes.length !== 1 || node.firstChild.nodeType !== 3 || node.firstChild.length > 32) return '';
+        return node.firstChild.nodeValue.trim().toLowerCase();
+    }
+
+    function meetRoster(node) {
+        if (!node.matches('div') || node.getAttribute('role') !== 'button' ||
+            node.getAttribute('aria-expanded') !== 'true' || node.getAttribute('aria-label') ||
+            node.children.length > 4) return null;
+        // The first div contains the two labels. Sibling spans are decorations.
+        const group = node.children[0];
+        if (!group?.matches('div') || group.children.length !== 2) return null;
+        const [caption, number] = group.children;
+        if (!caption.matches('div,span') || !number.matches('div,span') || marker(caption) !== 'contributors') return null;
+        const digits = marker(number);
+        return /^[1-9]\d{0,5}$/.test(digits) && Number(digits) <= 100000 && visible(caption) && visible(number)
+            ? Number(digits) : null;
+    }
+
+    // Telemost renders the toolbar inside a shadow root but its count in a
+    // separate light-DOM widget. Never associate widgets from another room.
+    function telemostRoster(root) {
+        const doc = root.host.ownerDocument;
+        const hosts = doc.querySelectorAll('.yamb-windowed-meeting > div > div > div');
+        const widgets = doc.querySelectorAll('.yamb-call-widget-placement');
+        if (hosts.length !== 1 || hosts[0] !== root.host || root.host.shadowRoot !== root || widgets.length !== 1) return null;
+        const spans = widgets[0].querySelectorAll('[role="button"] div span');
+        if (spans.length > 16) return null;
+        let count = null;
+        for (const span of spans) {
+            if (span.getAttribute('class') || span.closest(excluded)) continue;
+            const match = /^([1-9]\d{0,5})\s+участник(?:а|ов)?$/.exec(marker(span));
+            if (!match || !visible(span)) continue;
+            if (count !== null || Number(match[1]) > 100000) return null;
+            count = Number(match[1]);
+        }
+        return count;
+    }
+
     function wrapper(element, pattern) {
         for (let parent = element; parent; parent = parent.parentElement) {
             if (pattern.test(parent.getAttribute('class') || '')) return parent;
@@ -122,6 +163,11 @@
         let inLobby = false, hasEnded = false, canRejoin = false, paused = false;
         for (const node of controls) {
             if (node.closest(excluded) || (telemost && wrapper(node, /(?:^|\s)selfView[_-]/))) continue;
+            if (provider === 'google-meet') {
+                const roster = meetRoster(node);
+                if (roster !== null && visible(node)) counts.add(roster);
+            }
+            if (node.closest('aside')) continue;
             const text = captions(node);
             if (!text.length) continue;
             const has = set => text.some(value => set.has(value));
@@ -180,6 +226,14 @@
             (!telemost || group.contains(wrapper(m.node, /(?:^|\s)MicrophoneButton[_-]/))));
         if (microphones.length !== 1 || microphones[0].muted === microphones[0].unmuted) return empty();
         const mic = microphones[0];
+        if (provider === 'google-meet') {
+            const flag = mic.node.getAttribute('data-is-muted');
+            if (flag !== null && flag !== String(mic.muted)) return empty();
+        }
+        if (telemost && doc.host) {
+            const roster = telemostRoster(doc);
+            if (roster !== null) counts.add(roster);
+        }
         const ownShares = shares.filter(s => local(s.node));
         const share = ownShares.length === 1 ? ownShares[0] : null;
         return {
