@@ -327,7 +327,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         try self.prepareRootDirectory()
         let directory = self.sessionDirectoryURL(for: session.id)
         if !self.fileSystem.manager.fileExists(atPath: directory.path) {
-            guard session.state != .completed || !session.savesAudio else { throw MeetingSessionStoreError.sessionDeleted }
+            guard !Self.checksSavedAudio(session) else { throw MeetingSessionStoreError.sessionDeleted }
             try self.createPrivateDirectory(directory)
             try self.createPrivateDirectory(directory.appendingPathComponent("tracks", isDirectory: true))
         }
@@ -397,10 +397,19 @@ actor MeetingSessionStore: MeetingSessionStoring {
         return session
     }
 
-    /// Completed recordings can be edited from stale snapshots. Check deletion even when the
-    /// snapshot has no chunks or the whole recording is AAC. Live checkpoints bypass this read.
+    /// An edit can predate dismissal, so check even an offer which still looks unresolved.
+    /// Live capture and processing checkpoints must stay independent of previous manifests.
+    private static func checksSavedAudio(_ session: MeetingSession) -> Bool {
+        guard session.savesAudio else { return false }
+        switch session.state {
+        case .completed, .interrupted, .failed: return true
+        case .preparing, .recording, .recordingDegraded, .stopping, .processing: return false
+        }
+    }
+
+    /// Check deletion even when the snapshot has no chunks or all its sound is AAC.
     private func keepingStoredAudio(_ session: MeetingSession) throws -> MeetingSession {
-        guard session.state == .completed, session.savesAudio else { return session }
+        guard Self.checksSavedAudio(session) else { return session }
         let url = self.sessionManifestURL(for: session.id)
         let directory = url.deletingLastPathComponent()
         var info = stat()
@@ -425,6 +434,9 @@ actor MeetingSessionStore: MeetingSessionStoring {
         var kept = session
         if let deleted = fields.retention.audioDeletedAt ?? session.retention.audioDeletedAt {
             kept.retention.audioDeletedAt = deleted
+            if session.state == .failed || session.state == .interrupted {
+                kept.recoveryResolvedAt = fields.recoveryResolvedAt ?? session.recoveryResolvedAt
+            }
             for index in kept.audioTracks.indices { kept.audioTracks[index].chunks = [] }
             return kept
         }
