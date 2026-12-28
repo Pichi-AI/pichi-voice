@@ -119,14 +119,41 @@ final class MeetingVideoRecorderTests: XCTestCase {
         XCTAssertEqual(accessibility.capture.windows, [Fixture.window])
     }
 
-    func testWithoutASystemCaptureVideoSaysSo() async throws {
-        let call = try VideoCall(self, openCapture: MeetingVideoCapture.system)
+    func testSystemCaptureIsRecordedAndStoppedWithTheMeeting() async throws {
+        let system = VideoTestSystem(windows: [Fixture.window]), stopped = self.expectation(description: "stopped")
+        system.onStop = { stopped.fulfill() }
+        let call = try VideoCall(self, openCapture: MeetingVideoSystemCapture.open(among: system.find))
         call.begin()
         await call.findWindow()
-        XCTAssertEqual(call.recorder.status, .unavailable(.captureUnavailable))
-        XCTAssertNil(call.service.pollingIntervalNanoseconds)
-        XCTAssertEqual(call.clock.pending, 0)
+        XCTAssertEqual(call.recorder.status, .recording)
+        for (index, second) in [(0, 0.1), (1, 1.0)] {
+            let gray = UInt8(20 + 30 * index)
+            await call.advance(to: second)
+            try system.send((gray, gray, gray), at: call.time(second).seconds)
+            await call.settle()
+        }
+        await call.advance(to: 3)
+        call.end()
+        await self.fulfillment(of: [stopped], timeout: 5)
+        await call.settle()
+        let shown = try await call.shown()
+        XCTAssertEqual(shown.pictures, [0, 1])
+        XCTAssertEqual(system.starts, 1)
+    }
+
+    func testWindowThatTheSystemDoesNotHaveIsAskedForAgain() async throws {
+        let system = VideoTestSystem(windows: [])
+        let call = try VideoCall(self, openCapture: MeetingVideoSystemCapture.open(among: system.find))
+        call.begin()
+        await call.findWindow()
+        XCTAssertEqual(call.recorder.status, .unavailable(.failed))
+        XCTAssertEqual(system.starts, 0)
         XCTAssertEqual(try call.files(), [])
+        system.show([Fixture.window])
+        await call.advance(to: 3)
+        XCTAssertEqual(system.starts, 1)
+        call.end()
+        await call.settle()
     }
 
     func testMissingFolderCreatesNothing() async throws {
@@ -661,6 +688,26 @@ final class MeetingVideoRecorderTests: XCTestCase {
 
     // MARK: - With the real meeting
 
+    func testTheAppGivesItsMeetingsToTheRecorder() {
+        _ = AppServices.shared.meetingSessionCoordinator
+        XCTAssertFalse(MeetingVideoRecorder.shared.subscriptions.isEmpty)
+        XCTAssertEqual(MeetingVideoRecorder.shared.status, .off)
+    }
+
+    func testRealMeetingWithVideoSwitchedOffCapturesNothing() async throws {
+        let meeting = try await VideoMeeting(self, isEnabled: false)
+        _ = try await meeting.coordinator.startRecording(configuration: VideoMeeting.configuration)
+        XCTAssertTrue(meeting.coordinator.isRecording)
+        await meeting.call.findWindow()
+        XCTAssertEqual(meeting.call.recorder.status, .off)
+        XCTAssertEqual(meeting.call.capture.count, 0)
+        XCTAssertEqual(meeting.call.lookups, 0)
+        XCTAssertEqual(meeting.call.clock.scheduled, 0)
+        XCTAssertNil(meeting.call.service.pollingIntervalNanoseconds)
+        _ = try? await meeting.coordinator.stopAndTranscribe()
+        await meeting.coordinator.shutdownForTermination()
+    }
+
     func testPauseAndStopOfARealMeeting() async throws {
         let meeting = try await VideoMeeting(self)
         let call = meeting.call
@@ -984,7 +1031,7 @@ private final class VideoMeeting {
     let call: VideoCall
     private let profiles = PrivateProfileService()
 
-    init(_ test: XCTestCase) async throws {
+    init(_ test: XCTestCase, isEnabled: Bool = true) async throws {
         let name = "MeetingVideoRecorderTests-\(UUID().uuidString)"
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -1008,7 +1055,7 @@ private final class VideoMeeting {
             failureReporter: { _, _ in },
             activityReporter: { _ in }
         )
-        self.call = try VideoCall(test, store: self.store)
+        self.call = try VideoCall(test, isEnabled: isEnabled, store: self.store)
         self.call.recorder.observe(self.coordinator, profiles: self.profiles)
     }
 

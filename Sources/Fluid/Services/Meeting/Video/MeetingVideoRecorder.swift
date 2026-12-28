@@ -38,7 +38,7 @@ final class MeetingVideoRecorder: ObservableObject, PrivateProfileTransitionPart
     private var writer: MeetingVideoWriter?
     /// Also those of earlier meetings, until their files are closed.
     private var writers: [MeetingVideoWriter] = []
-    private var subscriptions: Set<AnyCancellable> = []
+    private(set) var subscriptions: Set<AnyCancellable> = []
 
     init(
         isEnabled: @escaping @MainActor () -> Bool = { SettingsStore.shared.meetingVideoEnabled },

@@ -3,7 +3,7 @@ import Foundation
 
 nonisolated enum MeetingVideoAbsence: String {
     case protectedMeeting, noComputerAudio
-    case screenAccessDenied, accessibilityDenied, captureUnavailable
+    case screenAccessDenied, accessibilityDenied
     case windowNotFound, notEnoughSpace, failed
     case stoppedInSystem, turnedOff
 }
@@ -221,8 +221,6 @@ final nonisolated class MeetingVideoWriter: @unchecked Sendable {
                 return true
             }
             if !isWanted { Self.stop(stream) }
-        } catch MeetingVideoCapture.Failure.unavailable {
-            self.end(.captureUnavailable, at: now)
         } catch {
             self.fail(.captureFailed, code: (error as NSError).code)
         }
