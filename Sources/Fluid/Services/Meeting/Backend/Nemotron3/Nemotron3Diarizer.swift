@@ -337,10 +337,16 @@ public nonisolated final class Nemotron3Diarizer {
     /// (possibly short) chunks, and trims the output to the audio's exact frame count.
     /// The diarizer keeps its speaker state afterwards; call `reset()` before a new stream.
     public func finishStream() throws -> [Nemotron3ChunkResult] {
+        try finishStream(discardingSpeakerState: false)
+    }
+
+    /// Only a terminal session that resets or releases this diarizer may discard state.
+    /// Public callers can still use step() after finishStream() and need every FIFO update.
+    func finishStream(discardingSpeakerState: Bool) throws -> [Nemotron3ChunkResult] {
         guard !streamFinished else { return [] }
         streamFinished = true
         do {
-            let results = try runChunks(final: true)
+            let results = try runChunks(final: true, discardingSpeakerState: discardingSpeakerState)
             if detailedProfileEnabled { emitProfile(event: "summary", outcome: "completed", final: true) }
             return results
         } catch {
@@ -351,7 +357,7 @@ public nonisolated final class Nemotron3Diarizer {
         }
     }
 
-    private func runChunks(final: Bool) throws -> [Nemotron3ChunkResult] {
+    private func runChunks(final: Bool, discardingSpeakerState: Bool = false) throws -> [Nemotron3ChunkResult] {
         let start = detailedProfileEnabled ? ProcessInfo.processInfo.systemUptime : 0
         let previousTotal = lastProfile.totalSeconds
         if detailedProfileEnabled { lastProfile.bufferedCallCount += 1 }
@@ -372,6 +378,10 @@ public nonisolated final class Nemotron3Diarizer {
             }
             guard let chunk else { break }
             try Task.checkCancellation()
+            // A short right context can already be covered by the preceding upsampled
+            // output. Only compare after nextChunk has computed the final padded frames.
+            // Any further prediction would be trimmed to zero and only mutate speaker state.
+            if final, discardingSpeakerState, streamedFrameCount == frontend.melFramesComputed { break }
             var result = try autoreleasepool {
                 try step(
                     chunkFeatures: chunk.features, chunkMelLength: chunk.length,

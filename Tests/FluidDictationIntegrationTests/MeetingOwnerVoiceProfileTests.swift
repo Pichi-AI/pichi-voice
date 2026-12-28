@@ -195,6 +195,150 @@ final class MeetingOwnerVoiceProfileTests: XCTestCase {
             embeddings: [[.nan], [.nan]])]).isEmpty)
     }
 
+    func testEmptyOrAnonymousRequestsNeverOpenAnUnavailableOwnerEncoder() async throws {
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let sample = MeetingSpeakerVoiceSamples(
+            token: self.profile(track: UUID(), slot: 0).token,
+            clips: [[Float]](repeating: [Float](repeating: 0.1, count: 48_000), count: 2)
+        )
+        let empty = try MeetingSpeakerVoiceEncoder.encode(samples: [], directory: missing, validateDefaultRoot: false)
+        XCTAssertTrue(empty.isEmpty)
+        let anonymous = MeetingParakeetNemotronRuntime(
+            asrServiceProvider: { fatalError("Voice verification never prepares ASR") },
+            modelLocator: MeetingNemotronModelLocator().withoutOwnerVoiceVerification(),
+            voiceModelDirectory: missing,
+            ownerVoiceProfileSnapshot: self.snapshot()
+        )
+        let results = try await anonymous.speakerVoiceProfiles(samples: [sample])
+        XCTAssertTrue(results.isEmpty)
+        XCTAssertNil(anonymous.ownerVoiceProfileSnapshot)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: missing.path))
+    }
+
+    func testShortOwnerCanOnlyBeExcludedByAPartialMeasurement() throws {
+        let token = self.profile(track: UUID(), slot: 0).token
+        let reference = self.snapshot()
+        for count in [48_000, 58_000, 67_520, 71_999, 72_000, 79_999] {
+            let pair = MeetingSpeakerVoiceSamples(token: token, clips: [
+                [Float](repeating: 0.1, count: count), [Float](repeating: 0.2, count: count)
+            ])
+            let policy = MeetingOwnerVoiceVerifier.Policy.streamingV4.forSingleVoiceAtEOF([pair])
+            let bound = try XCTUnwrap(MeetingOwnerVoiceVerifier.SingleVoiceBound(policy: policy, samples: [pair], owner: reference))
+            XCTAssertEqual(bound.referenceLimit, count < 72_000 ? 0.25 : 0.65)
+            let angles: [Float] = [0, 0.2, 0.7, 0.8, 0.9, 1.1, 1.2, 1.25, 1.3, .pi / 2]
+            for (offset, first) in angles.enumerated() {
+                let second = angles[(offset + 1) % angles.count]
+                let vectors = [self.vector(first), self.vector(second)]
+                let full = MeetingSpeakerVoiceProfile(token: token, embeddings: vectors)
+                var report: MeetingOwnerVoiceVerifier.Diagnostics?
+                func confirmed(_ profiles: [MeetingSpeakerVoiceProfile]) -> Bool {
+                    MeetingOwnerVoiceVerifier.confirmedTokens(
+                        owner: reference,
+                        profiles: profiles,
+                        policy: policy,
+                        clipFramesByToken: [token: [count, count]],
+                        diagnostics: { report = $0 }
+                    ) == [token]
+                }
+                let expected = confirmed([full])
+                var calls = 0
+                let result = try MeetingSpeakerVoiceEncoder.encodeClips([pair], bound: bound) { clip in
+                    defer { calls += 1 }
+                    XCTAssertEqual(clip, pair.clips[calls])
+                    return vectors[calls]
+                }
+                switch result {
+                case .excludedByFirstClip:
+                    XCTAssertEqual(calls, 1)
+                    XCTAssertFalse(expected)
+                case let .measured(profiles):
+                    XCTAssertEqual(calls, 2)
+                    XCTAssertEqual(profiles, [full])
+                    XCTAssertEqual(confirmed(profiles), expected)
+                }
+                XCTAssertEqual(calls, (1 - cos(first)) > bound.referenceLimit ? 1 : 2)
+                if report?.evidencePolicy != nil {
+                    let limit = count < 72_000 ? "0.2500" : "0.6500"
+                    XCTAssertTrue(try XCTUnwrap(report).diagnosticFields.contains("evidenceReferenceLimit=" + limit))
+                }
+            }
+        }
+    }
+
+    func testShortOwnerBoundIsUnavailableToOtherRecipesAndInvalidProofs() throws {
+        let token = self.profile(track: UUID(), slot: 0).token
+        let reference = self.snapshot()
+        let a = [Float](repeating: 0.1, count: 58_000)
+        let pair = MeetingSpeakerVoiceSamples(token: token, clips: [a, a.map { -$0 }])
+        typealias Bound = MeetingOwnerVoiceVerifier.SingleVoiceBound
+        for policy in [MeetingOwnerVoiceVerifier.Policy.legacy, .streamingV2, .streamingV4] {
+            XCTAssertNil(Bound(policy: policy, samples: [pair], owner: reference))
+        }
+        XCTAssertNil(Bound(policy: .streamingV5Short, samples: [pair], owner: nil))
+        XCTAssertNil(Bound(policy: .streamingV5Short, samples: [pair, pair], owner: reference))
+        for clips in [[a], [a, Array(a.dropLast())], [Array(a.prefix(47_999)), Array(a.suffix(47_999))]] {
+            XCTAssertNil(Bound(policy: .streamingV5Short, samples: [.init(token: token, clips: clips)], owner: reference))
+        }
+        var calls = 0
+        let result = try MeetingSpeakerVoiceEncoder.encodeClips([pair, pair], bound: nil) { _ in
+            calls += 1
+            return self.vector(.pi / 2)
+        }
+        guard case let .measured(profiles) = result else { return XCTFail("A rival must always participate in ranking") }
+        XCTAssertEqual(profiles.count, 2)
+        XCTAssertEqual(calls, 4)
+        let bound = try XCTUnwrap(Bound(policy: .streamingV5Short, samples: [pair], owner: reference))
+        let other = MeetingSpeakerVoiceSamples(token: self.profile(track: UUID(), slot: 1).token, clips: pair.clips)
+        XCTAssertFalse(bound.excludes(self.vector(1.5), for: other))
+        let longer = MeetingSpeakerVoiceSamples(token: token, clips: [[Float]](repeating: a + a, count: 2))
+        XCTAssertFalse(bound.excludes(self.vector(1.5), for: longer))
+        let partial = try MeetingSpeakerVoiceEncoder.encodeClips([pair], bound: bound) { _ in
+            calls += 1
+            return calls == 5 ? [] : self.vector(.pi / 2)
+        }
+        guard case let .measured(values) = partial else { return XCTFail("Missing data is not a reference rejection") }
+        XCTAssertTrue(values.isEmpty)
+        XCTAssertEqual(calls, 6)
+    }
+
+    func testShortOwnerUsesBothReferencesAndKeepsEquality() throws {
+        let token = self.profile(track: UUID(), slot: 0).token
+        let a = [Float](repeating: 0.1, count: 64_000)
+        let pair = MeetingSpeakerVoiceSamples(token: token, clips: [a, a.map { -$0 }])
+        let enrolled = self.snapshot()
+        let anchor = self.vector(0)
+        // A vector (3, 1, 1, 1, 1, 1, 1, 1) has norm 4. Its cosine distance
+        // from the first axis is exactly 1/4 even in single precision.
+        let edge = [Float(3)] + [Float](repeating: 1, count: 7) + [Float](repeating: 0, count: 248)
+        XCTAssertEqual(MeetingSpeakerEmbeddingIndex.cosineDistance(anchor, edge), 0.25)
+        let reference = MeetingOwnerVoiceProfileSnapshot(
+            metadata: enrolled.metadata,
+            encoderFingerprint: enrolled.encoderFingerprint,
+            embeddings: [anchor, edge]
+        )
+        let bound = try XCTUnwrap(MeetingOwnerVoiceVerifier.SingleVoiceBound(policy: .streamingV5Short, samples: [pair], owner: reference))
+        XCTAssertFalse(bound.excludes(anchor, for: pair))
+        XCTAssertFalse(bound.excludes(edge, for: pair))
+        let nearFirstOnly = self.vector(-0.4)
+        XCTAssertLessThan(try XCTUnwrap(MeetingSpeakerEmbeddingIndex.cosineDistance(anchor, nearFirstOnly)), 0.25)
+        XCTAssertGreaterThan(try XCTUnwrap(MeetingSpeakerEmbeddingIndex.cosineDistance(edge, nearFirstOnly)), 0.25)
+        XCTAssertTrue(bound.excludes(nearFirstOnly, for: pair))
+        var calls = 0
+        let result = try MeetingSpeakerVoiceEncoder.encodeClips([pair], bound: bound) { _ in
+            calls += 1
+            return calls == 1 ? anchor : edge
+        }
+        guard case let .measured(profiles) = result else { return XCTFail("The reference limit is inclusive") }
+        XCTAssertEqual(calls, 2)
+        let confirmed = MeetingOwnerVoiceVerifier.confirmedTokens(
+            owner: reference,
+            profiles: profiles,
+            policy: .streamingV5Short,
+            clipFramesByToken: [token: [a.count, a.count]]
+        )
+        XCTAssertEqual(confirmed, [token])
+    }
+
     func testV5SingleVoiceWaitsForEOFAndPreservesFirstFullPair() throws {
         let epoch = MeetingAnalysisEpochID(trackID: UUID(), ordinal: 0)
         let audio = (0..<180_800).map { Float(sin(Double($0) * 0.031)) * 0.1 }

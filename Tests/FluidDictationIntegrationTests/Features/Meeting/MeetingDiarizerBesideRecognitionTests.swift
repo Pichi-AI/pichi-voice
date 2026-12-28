@@ -112,6 +112,117 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         await beside.cleanupStreaming()
     }
 
+    func testWorkerCarriesTheRecordingContextThroughTheTerminalPass() async throws {
+        let pipelineID = UUID().uuidString
+        for alreadyRunning in [true, false] {
+            let model = SlowSpeakerModel(), beside = MeetingDiarizerBesideRecognition(model)
+            try await DebugLogger.$pipelineID.withValue(pipelineID) {
+                if alreadyRunning {
+                    _ = try await beside.appendStreaming(self.audio(160), sourceStartSample: 0)
+                    await model.waitForSteps(1)
+                }
+                let count = alreadyRunning ? 160 : 0
+                try await beside.startFinishing(totalSamples: count)
+                if alreadyRunning { await model.finishStep() }
+                _ = try await beside.finishStreaming(totalSamples: count)
+            }
+            let observed = await model.finishPipelineID
+            XCTAssertEqual(observed, pipelineID)
+            await beside.cleanupStreaming()
+        }
+    }
+
+    func testEarlyEndFlushesQueuedAudioAndClipsNewlyMatureVoicesAtTheLateAcknowledgement() async throws {
+        let model = SlowSpeakerModel(), beside = MeetingDiarizerBesideRecognition(model)
+        await model.holdFinish(activity: [
+            .init(slotIndex: 1, start: 0, end: 1),
+            .init(slotIndex: 2, start: 0, end: 0.25),
+            .init(slotIndex: 0, start: 0.4, end: 1.25)
+        ])
+        _ = try await beside.appendStreaming(self.audio(16_000), sourceStartSample: 0)
+        await model.waitForSteps(1)
+        _ = try await beside.appendStreaming(self.audio(4_000), sourceStartSample: 16_000)
+        await self.expect(MeetingIncrementalDiarizationError.nonContiguousInput) {
+            try await beside.startFinishing(totalSamples: 19_999)
+        }
+        try await beside.startFinishing(totalSamples: 20_000)
+        await model.finishStep()
+        await model.finishStep()
+        await model.waitForSteps(3)
+        let during = await model.events
+        XCTAssertEqual(during, ["0+16000", "16000+4000", "finish 20000"])
+        await self.expect(MeetingIncrementalDiarizationError.alreadyFinished) {
+            _ = try await beside.appendStreaming(self.audio(160), sourceStartSample: 20_000)
+        }
+        await self.expect(MeetingIncrementalDiarizationError.nonContiguousInput) {
+            _ = try await beside.finishStreaming(totalSamples: 20_001)
+        }
+        try await beside.discardActivity(beforeSample: 8_001)
+        let held = await model.events
+        XCTAssertEqual(held, during, "never send an acknowledgement while the native finish is busy")
+        await model.finishStep()
+        let result = try await beside.finishStreaming(totalSamples: 20_000)
+        XCTAssertEqual(result.retainedFromSample, 8_001)
+        XCTAssertEqual(result.activity, [
+            .init(slotIndex: 0, start: 8_001.0 / 16_000, end: 1.25),
+            .init(slotIndex: 1, start: 8_001.0 / 16_000, end: 1)
+        ])
+        await self.expect(MeetingIncrementalDiarizationError.alreadyFinished) {
+            _ = try await beside.finishStreaming(totalSamples: 20_000)
+        }
+        await beside.cleanupStreaming()
+        let events = await model.events
+        XCTAssertEqual(events, during + ["discard 8001", "cleanup"])
+    }
+
+    func testEarlyEndFailureOrBadClockCannotBeHiddenByLateDiscard() async throws {
+        for failure in [true, false] {
+            let model = SlowSpeakerModel(), beside = MeetingDiarizerBesideRecognition(model)
+            await model.holdFinish(invalidFloor: !failure)
+            _ = try await beside.appendStreaming(self.audio(16_000), sourceStartSample: 0)
+            try await beside.startFinishing(totalSamples: 16_000)
+            await model.finishStep()
+            await model.waitForSteps(2)
+            try await beside.discardActivity(beforeSample: 1)
+            await model.finishStep(failing: failure)
+            do {
+                _ = try await beside.finishStreaming(totalSamples: 16_000)
+                XCTFail("a failed or invalid early terminal result must not be published")
+            } catch {
+                if failure {
+                    XCTAssertEqual(error as? SlowSpeakerModel.Failure, .step)
+                } else {
+                    XCTAssertEqual(error as? MeetingIncrementalDiarizationError, .invalidWatermark)
+                }
+            }
+            await beside.cleanupStreaming()
+            let events = await model.events
+            XCTAssertEqual(events, ["0+16000", "finish 16000", "cleanup"])
+        }
+    }
+
+    func testCancellationDuringEarlyFinishJoinsBeforeCleanupEvenIfASRAborts() async throws {
+        for waitForFinish in [true, false] {
+            let model = SlowSpeakerModel(), beside = MeetingDiarizerBesideRecognition(model)
+            await model.holdFinish(cancelOnly: true)
+            _ = try await beside.appendStreaming(self.audio(16_000), sourceStartSample: 0)
+            try await beside.startFinishing(totalSamples: 16_000)
+            await model.finishStep()
+            await model.waitForSteps(2)
+            if waitForFinish {
+                let finishing = Task { try await beside.finishStreaming(totalSamples: 16_000) }
+                finishing.cancel()
+                do {
+                    _ = try await finishing.value
+                    XCTFail("expected cancellation")
+                } catch { XCTAssertTrue(error is CancellationError) }
+            }
+            await beside.cleanupStreaming()
+            let events = await model.events
+            XCTAssertEqual(events, ["0+16000", "finish 16000", "cleanup"])
+        }
+    }
+
     func testCleanupJoinsTheRunningStep() async throws {
         let model = SlowSpeakerModel(), beside = MeetingDiarizerBesideRecognition(model)
         _ = try await beside.appendStreaming(self.audio(16_000), sourceStartSample: 0)
@@ -232,6 +343,18 @@ private actor SlowSpeakerModel: MeetingIncrementalNemotronDiarizerSession {
     private var waiter: CheckedContinuation<Bool, Never>?
     private var busy = false
     private var obeysCancellation = false
+    private(set) var finishPipelineID: String?
+    private var heldFinish = false
+    private var terminalActivity: [MeetingNemotronSpeakerSegment] = []
+    private var invalidFloor = false
+    private var cancelOnly = false
+
+    func holdFinish(activity: [MeetingNemotronSpeakerSegment] = [], invalidFloor: Bool = false, cancelOnly: Bool = false) {
+        self.heldFinish = true
+        self.terminalActivity = activity
+        self.invalidFloor = invalidFloor
+        self.cancelOnly = cancelOnly
+    }
 
     var isIdle: Bool { !self.busy }
 
@@ -266,8 +389,27 @@ private actor SlowSpeakerModel: MeetingIncrementalNemotronDiarizerSession {
     }
 
     func finishStreaming(totalSamples: Int) async throws -> MeetingIncrementalDiarizationUpdate {
+        self.finishPipelineID = DebugLogger.pipelineID
         guard !self.busy else { throw MeetingIncrementalDiarizationError.concurrentOperation }
         self.events.append("finish \(totalSamples)")
+        if self.heldFinish {
+            self.busy = true
+            defer { self.busy = false }
+            self.steps += 1
+            if self.cancelOnly { try await Task.sleep(for: .seconds(60)) }
+            let fails = self.permits.isEmpty ? await withCheckedContinuation { self.waiter = $0 } : self.permits.removeFirst()
+            if fails { throw Failure.step }
+            if self.invalidFloor { self.retained += 1 }
+        }
+        if !self.terminalActivity.isEmpty {
+            return .init(
+                activity: self.terminalActivity,
+                acceptedThroughSample: self.accepted,
+                processedThroughSample: self.accepted,
+                retainedFromSample: self.retained,
+                isFinal: true
+            )
+        }
         return self.update(isFinal: true)
     }
 
@@ -287,7 +429,9 @@ private actor SlowSpeakerModel: MeetingIncrementalNemotronDiarizerSession {
     }
 
     private func update(isFinal: Bool) -> MeetingIncrementalDiarizationUpdate {
-        .init(activity: [.init(slotIndex: 0, start: Double(self.retained) / 16_000, end: Double(self.accepted) / 16_000)],
+        .init(activity: self.accepted == self.retained ? [] : [
+            .init(slotIndex: 0, start: Double(self.retained) / 16_000, end: Double(self.accepted) / 16_000)
+        ],
               acceptedThroughSample: self.accepted, processedThroughSample: self.accepted,
               retainedFromSample: self.retained, isFinal: isFinal)
     }

@@ -545,8 +545,62 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
         print("PASS empty Stop and 22 short/full-window silence/speech adapter cases")
     }
 
+    private static func speakerFlushDuringFinalASR() async throws {
+        // Freeze ASR before it can return. The single-source speaker flush must finish
+        // on its own, without changing the live observation or acknowledging any words.
+        for (atStop, emptyMarker, shared) in [(true, false, false), (true, true, false),
+                                              (false, false, false), (true, false, true)] {
+            let recorder = Recorder(), gate = StreamingScopeFixture(blockEncoder: true)
+            let asr = LifecycleASR(recorder, decisions: [false], gate: gate)
+            let beside = MeetingDiarizerBesideRecognition(SyntheticDiarizer(recorder), maximumLag: 0)
+            let runtime = MeetingPreparedStreamingRuntime(
+                runtime: .init(),
+                asr: asr,
+                diarizer: beside,
+                trackID: UUID(),
+                attemptID: UUID(),
+                configuration: .init(),
+                speakerNameFormat: "Speaker %lld",
+                inferenceGate: shared ? MeetingStreamingInferenceGate() : nil,
+                onProgress: { recorder.observation($0) }
+            )
+            let window = MeetingPCMProgressiveWindow.fixture(samples: [0.1, 0.2, 0.3], final: !atStop)
+            if atStop, !emptyMarker { window.fixtureEndRecording() }
+            let operation = Task { try await runtime.recognize(window: window, offset: 0, preview: nil) }
+            if emptyMarker {
+                try await self.waitUntil { await asr.capabilityChecks == 1 }
+                try require(recorder.snapshot == ["dia:0:3"], "Live PCM must not trigger a speaker flush")
+                window.fixtureEndRecording()
+            }
+            let overlap = atStop && !shared
+            try await self.waitUntil {
+                recorder.snapshot.contains("asr:3") && (!overlap || recorder.snapshot.contains("finish:3"))
+            }
+            let during = recorder.snapshot
+            gate.releaseEncoder()
+            let recognized = try await operation.value
+            try require(during.contains("asr:3") && during.contains("finish:3") == overlap,
+                        "Only the last single-source window can flush while ASR is busy: \(during)")
+            try require(!recognized.isFinal && recognized.asrStableThroughSample == 3
+                && recorder.progress.count == 1 && !recorder.progress[0].isFinal,
+                "The early flush cannot publish final activity or duplicate PCM")
+            try await runtime.discardActivity(beforeSample: 1)
+            let final = try await runtime.finishStreaming()
+            try require(final.isFinal && final.retainedFromSample == 1 && final.processedThroughSample == 3
+                && final.activity.first?.start == 1.0 / 16_000 && final.activity.first?.end == 3.0 / 16_000,
+                "The consumed prefix must never reappear in the final speaker result")
+            try runtime.requireFinished()
+            await runtime.cleanup()
+            try require(recorder.snapshot.filter { $0 == "finish:3" }.count == 1
+                && recorder.snapshot.filter { $0 == "dia:0:3" }.count == 1 && recorder.snapshot.last == "cleanup",
+                "Every sample and the terminal step must reach the speaker model exactly once")
+        }
+        print("PASS speaker flush during gated final ASR, empty Stop marker, intermediate window and shared admission")
+    }
+
     static func main() async throws {
         try await multipleSourceScopeAndNativeAdmission()
+        try await speakerFlushDuringFinalASR()
         try await integerClockOwnsTranscriptOffsets()
         try await shortAndEmptyFinalizationMatrix()
         try await asyncNonSpeechAdmission()
@@ -677,7 +731,7 @@ private actor NativeAdmissionProbe: MeetingParakeetASRSession {
         try await v5ShortOwnerProductionRoute()
         try await v5OwnerFinalBoundaries()
         try await v5TwoSourcesAndCancellation()
-        print("42 prepared streaming runtime contract groups passed")
+        print("43 prepared streaming runtime contract groups passed")
     }
 
     private nonisolated static var ownerDecisionLines: [String] {

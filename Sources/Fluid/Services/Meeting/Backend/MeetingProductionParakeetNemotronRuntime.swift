@@ -964,6 +964,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
         offset: TimeInterval, epoch: MeetingAnalysisEpochID, attemptID: UUID,
         timing: MeetingPCMWindowComputeTiming, permitsIntermediateObservations: Bool,
         preview: (@Sendable (MeetingPCMTranscriptBatch) async throws -> Void)?,
+        endOfRecording: (@Sendable (Int) async throws -> Void)? = nil,
         consumePCM: (@Sendable ([Float], Int) async throws -> Void)? = nil
     ) async throws -> MeetingParakeetPhaseResult {
         var samples: [Float] = []
@@ -995,6 +996,12 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
             let hasNewPCM = !update.samples.isEmpty
             if hasNewPCM, let consumePCM {
                 try await consumePCM(update.samples, Int((offset * 16_000).rounded()) + samples.count)
+                try Task.checkCancellation()
+            }
+            // Stop can deliver the last samples or just a marker after a complete preview.
+            // A pause or a full phrase window alone never ends the source.
+            if update.endsRecording, update.isFinal, let endOfRecording {
+                try await endOfRecording(Int((offset * 16_000).rounded()) + update.totalFrames)
                 try Task.checkCancellation()
             }
             if samples.isEmpty { samples = update.samples }
@@ -1331,15 +1338,23 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
     /// model grant; earlier recipes invoke it after ASR and Nemotron residency ends.
     /// Only short, admitted single-speaker excerpts reach this local model; no audio is uploaded.
     func speakerVoiceProfiles(samples: [MeetingSpeakerVoiceSamples]) async throws -> [MeetingSpeakerVoiceProfile] {
+        let result = try await self.speakerVoiceProfiles(samples: samples, bound: nil)
+        guard case let .measured(profiles) = result else { return [] }
+        return profiles
+    }
+
+    func speakerVoiceProfiles(samples: [MeetingSpeakerVoiceSamples], bound: MeetingOwnerVoiceVerifier.SingleVoiceBound?)
+        async throws -> MeetingOwnerVoiceVerifier.Encoding {
         try Task.checkCancellation()
-        // Retained retries use the same immutable profile as live capture. Anonymous profiles
-        // neither advertise an owner snapshot nor load an encoder absent from their resource plan.
-        guard self.ownerVoiceVerificationEnabled, !samples.isEmpty else { return [] }
+        // Anonymous profiles never load an encoder absent from their resource plan.
+        guard self.ownerVoiceVerificationEnabled, !samples.isEmpty else { return .measured([]) }
         let began = MeetingPCMRuntimeDiagnostics.begin(.voice)
         defer { MeetingPCMRuntimeDiagnostics.completed(.voice, since: began, samples: samples.count) }
         return try MeetingSpeakerVoiceEncoder.encode(
-            samples: samples, directory: self.voiceModelDirectory,
-            validateDefaultRoot: self.usesDefaultVoiceModelDirectory
+            samples: samples,
+            directory: self.voiceModelDirectory,
+            validateDefaultRoot: self.usesDefaultVoiceModelDirectory,
+            bound: bound
         )
     }
 

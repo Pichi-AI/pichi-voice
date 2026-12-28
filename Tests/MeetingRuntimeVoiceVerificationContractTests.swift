@@ -45,9 +45,9 @@ nonisolated final class EncoderCalls: @unchecked Sendable {
 nonisolated enum MeetingSpeakerVoiceEncoder {
     static let calls = EncoderCalls()
     static func encode(samples: [MeetingSpeakerVoiceSamples], directory: URL,
-                       validateDefaultRoot: Bool) throws -> [MeetingSpeakerVoiceProfile] {
+                       validateDefaultRoot: Bool, bound: MeetingOwnerVoiceVerifier.SingleVoiceBound?) throws -> MeetingOwnerVoiceVerifier.Encoding {
         self.calls.record()
-        return [.init()]
+        return .measured([.init()])
     }
 }
 nonisolated final class DebugLogger: @unchecked Sendable {
