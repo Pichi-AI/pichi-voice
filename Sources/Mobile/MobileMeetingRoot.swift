@@ -18,7 +18,7 @@ enum MobileRecordingConfirmation {
 
     /// The question before a meeting is transcribed again, from any of its pages. Without text nothing is replaced.
     static func beforeTranscribing(_ session: MeetingSession, restarts: Bool) -> Self? {
-        session.hasTranscriptText ? .transcript(session, restarts: restarts) : nil
+        session.needsTranscript || session.hasTranscriptText ? .transcript(session, restarts: restarts) : nil
     }
 
     var title: String {
@@ -189,7 +189,7 @@ struct MobileMeetingRoot: View {
         self.cloudPublication = cloudPublication
         self._cloudInteraction = StateObject(wrappedValue: MobileCloudInteraction(session: accountSession ?? AppServices.shared.accountSession))
         // Encrypted meetings stay in the Meetings list as locked rows.
-        self._historySnapshot = StateObject(wrappedValue: MeetingHistorySnapshot(keepsConcealed: true, load: { try await store.loadHistory() }))
+        self._historySnapshot = StateObject(wrappedValue: MeetingHistorySnapshot(store: store, keepsConcealed: true))
         self._accountInteraction = StateObject(wrappedValue: MobileAccountInteraction(
             session: accountSession ?? AppServices.shared.accountSession,
             requireTransitionAdmission: { try PrivateProfileService.shared.requireTransitionAdmission() }))
@@ -390,7 +390,17 @@ struct MobileMeetingRoot: View {
             guard Self.listsMicrophones(settingsPath.last), Self.changesMicrophones(note), coordinator.isQuiescent else { return }
             Task { await refreshMicrophones() }
         }
-        .onChange(of: historyPath) { _, _ in leavePage() }
+        .onChange(of: historyPath) { _, path in
+            leavePage()
+            if let words = transcriptWords, words.session.id != path.last {
+                words.endEditing?()
+                transcriptWords = nil
+            }
+        }
+        // After Stop the coordinator already holds the complete recording.
+        .onChange(of: historyPath.last.flatMap { $0 == coordinator.currentSession?.id ? nil : $0 }, initial: true) { _, id in
+            historySnapshot.open(id)
+        }
         .onDisappear {
             // Retire pending work without dismissing a valid same-profile payload.
             privatePresentation.retirePendingWork()
@@ -889,7 +899,21 @@ struct MobileMeetingRoot: View {
             Group {
                 if case .processing(id, let stage) = coordinator.state { processing(session, stage: stage) }
                 else if canPresent(session) {
-                    if session.state == .failed || session.state == .interrupted { recovery(session) } else { transcript(session) }
+                    if session.needsTranscript {
+                        if historySnapshot.unreadableID == id {
+                            VStack(spacing: theme.metrics.spacing.lg) {
+                                Text(AppLocalization.text("The completed transcript could not be loaded."))
+                                Button(AppLocalization.text("Try again")) { historySnapshot.readOpenedAgain() }
+                            }
+                            .font(theme.typography.body).padding(pageInset)
+                        } else {
+                            ProgressView(AppLocalization.text("Preparing your transcript"))
+                        }
+                    } else if session.state == .failed || session.state == .interrupted {
+                        recovery(session)
+                    } else {
+                        transcript(session)
+                    }
                 } else if canAccessOwner(session), session.isLocalContentConcealed { concealedRecording(session) }
                 else { concealedPrivateData }
             }
@@ -903,8 +927,9 @@ struct MobileMeetingRoot: View {
     private func historySummary(_ session: MeetingSession) -> String {
         var parts = [session.startedAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.locale))]
         parts.append(MeetingTranscriptExporter.timestampText(session.duration))
-        if !session.readableSpeakers.isEmpty {
-            parts.append(AppLocalization.format("%lld speakers", Int64(session.readableSpeakers.count)))
+        let speakerCount = session.readableSpeakers.count
+        if speakerCount > 0 {
+            parts.append(AppLocalization.format("%lld speakers", Int64(speakerCount)))
         }
         if case .processing(session.id, let stage) = coordinator.state {
             parts.append(AppLocalization.text(stageTitle(stage)))

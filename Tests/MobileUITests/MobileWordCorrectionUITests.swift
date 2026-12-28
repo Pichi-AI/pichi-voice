@@ -256,6 +256,24 @@ final class MobileWordCorrectionUITests: XCTestCase {
         }
     }
 
+    func testHoldingTheNoticeLeavesTimeToUndo() {
+        self.launch(usesRealTimer: true)
+        self.openRecording()
+        self.capture("40-before-press")
+        self.tapWord("Эликвиз", in: self.texts[1])
+        self.capture("41-before-choice")
+        self.app.buttons["Эликвис"].tap()
+        let message = self.app.staticTexts["Сохранено в словарь"]
+        XCTAssertTrue(message.waitForExistence(timeout: 5))
+        // The normal ten seconds elapse while the finger is down. Do not pause here to review a screenshot.
+        message.press(forDuration: 11)
+        let undo = self.app.buttons["transcript.notice.undo"]
+        XCTAssertTrue(undo.isHittable)
+        undo.tap()
+        XCTAssertTrue(self.paragraph(self.texts[1]).waitForExistence(timeout: 5))
+        self.capture("42-after-undo")
+    }
+
     /// A large text size and a low window leave the word, its menu and the line in sight.
     func testCorrectionFitsLargeTextAndLandscape() {
         for (step, size, orientation) in [
@@ -276,6 +294,7 @@ final class MobileWordCorrectionUITests: XCTestCase {
             self.capture("\(step)-typing")
             self.app.typeText("\n")
             XCTAssertTrue(self.app.descendants(matching: .any)["transcript.notice"].firstMatch.waitForExistence(timeout: 5))
+            if orientation == .portrait { XCTAssertTrue(self.app.buttons["transcript.notice.close"].isHittable) }
             self.capture("\(step)-notice")
             self.app.buttons["transcript.notice.undo"].tap()
             XCTAssertTrue(self.paragraph(self.texts[1]).waitForExistence(timeout: 5))
@@ -286,9 +305,9 @@ final class MobileWordCorrectionUITests: XCTestCase {
 
     private let wordHint = "Имена и слова распознаны автоматически, поэтому возможны ошибки. Нажмите на любое, чтобы исправить."
 
-    private func launch(language: String = "ru", appearance: String = "dark", arguments: [String] = []) {
+    private func launch(language: String = "ru", appearance: String = "dark", arguments: [String] = [], usesRealTimer: Bool = false) {
         self.app.launchEnvironment["PICHI_UI_SAVED_MEETING_REVIEW"] = "1"
-        if ProcessInfo.processInfo.environment["PICHI_SETUP_STEP_REVIEW_DIRECTORY"] != nil {
+        if !usesRealTimer, ProcessInfo.processInfo.environment["PICHI_SETUP_STEP_REVIEW_DIRECTORY"] != nil {
             self.app.launchEnvironment["PICHI_REVIEW_WORD_NOTICES"] = "1"
         }
         self.app.launchArguments = [

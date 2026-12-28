@@ -246,17 +246,37 @@ final class MobileLinkScreenTests: XCTestCase {
             do { try await store.create(session) }
             catch { return XCTFail("record \(number) was not written: \(error)") }
         }
-        var milliseconds: [Int] = []
-        for _ in 0..<3 {
-            let began = ContinuousClock.now
-            let listed: [MeetingSession]
-            do { listed = try await store.loadHistory() }
-            catch { return XCTFail("the history was not read: \(error)") }
-            let elapsed = began.duration(to: .now).components
-            milliseconds.append(Int(elapsed.seconds) * 1000 + Int(elapsed.attoseconds / 1_000_000_000_000_000))
-            XCTAssertEqual(listed.count, 100)
+        // Independent caches read the same files. Measure both the cold list and its next two refreshes.
+        func measure(_ reader: MeetingSessionStore, whole: Bool) async throws -> String {
+            var milliseconds: [Int] = []
+            for _ in 0..<3 {
+                let began = ContinuousClock.now
+                let listed = try await (whole ? reader.loadHistory() : reader.loadHistoryList())
+                let elapsed = began.duration(to: .now).components
+                milliseconds.append(Int(elapsed.seconds) * 1000 + Int(elapsed.attoseconds / 1_000_000_000_000_000))
+                XCTAssertEqual(listed.count, 100)
+                XCTAssertEqual(listed.reduce(0) { $0 + $1.segmentCount }, 20_000)
+                XCTAssertEqual(listed.reduce(0) { $0 + $1.transcriptSegments.count }, whole ? 20_000 : 0)
+                XCTAssertEqual(MeetingListSearch.transcriptMatches("sentence 77 123", in: listed).count, 1)
+            }
+            #if DEBUG
+            let held = await reader.keptSegmentsForTesting
+            XCTAssertEqual(held, whole ? 20_000 : 0)
+            #endif
+            return milliseconds.map(String.init).joined(separator: ",")
         }
-        let line = "PICHI_MEASURE historyRead100ms=\(milliseconds.map(String.init).joined(separator: ","))"
+        let full = try await measure(MeetingSessionStore(rootDirectory: root, keepsTranscripts: true), whole: true)
+        let reader = MeetingSessionStore(rootDirectory: root)
+        let times = try await measure(reader, whole: false)
+        let history = MeetingHistorySnapshot(store: reader, keepsConcealed: true)
+        await history.refresh()
+        let first = try XCTUnwrap(history.sessions.first)
+        history.open(first.id)
+        try await until("The selected transcript opens") { history.sessions.first?.transcriptSegments.count == 200 }
+        XCTAssertEqual(history.sessions.filter { !$0.transcriptSegments.isEmpty }.count, 1)
+        history.open(nil)
+        XCTAssertTrue(history.sessions.allSatisfy(\.needsTranscript))
+        let line = "PICHI_MEASURE historyRead100ms=\(times) whole100ms=\(full)"
         print(line)
         let attachment = XCTAttachment(string: line)
         attachment.name = "history-read-100"
