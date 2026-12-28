@@ -1,12 +1,13 @@
 import AVFoundation
+import CoreML
 @testable import FluidVoice_Debug
 import Foundation
 import XCTest
 
 /// Stage E of `MEETING_TRANSCRIPTION_IMPLEMENTATION_PLAN.md`: opt-in smoke test of the real
 /// Nemotron path — the supplied mlpackage, the production runtime's diarization phase, real audio.
-/// Runs only when FLUIDVOICE_NEMOTRON_SMOKE_TEST=1 is set; never in CI. It asserts structure
-/// (loads, runs, fresh per-epoch state, bounded segments), never model quality.
+/// Real models require explicit opt-in. CI checks the terminal flush using synthetic model
+/// outputs to verify call counts and speaker intervals without downloading weights.
 @MainActor
 final class MeetingNemotronRealModelSmokeTests: XCTestCase {
     private func writeSmokeWAV(into directory: URL, seconds: Double = 6.0) throws -> (url: URL, samples: [Float]) {
@@ -103,6 +104,77 @@ final class MeetingNemotronRealModelSmokeTests: XCTestCase {
         var totalSampleCount: Int { samples.count }
         func readSamples(in range: Range<Int>) async throws -> [Float] { Array(samples[range]) }
     }
+
+    #if arch(arm64)
+    /// Record actual native invocations, with one synthetic active speaker and no model file.
+    private nonisolated final class TailModel: MLModel, @unchecked Sendable {
+        private let lock = NSLock()
+        private var predictions = 0
+        var calls: Int { lock.withLock { predictions } }
+
+        override func prediction(from input: MLFeatureProvider, options: MLPredictionOptions) throws -> MLFeatureProvider {
+            lock.withLock { predictions += 1 }
+            for (name, value) in options.outputBackings {
+                let array = try XCTUnwrap(value as? MLMultiArray)
+                guard array.dataType == .float16 else { throw NSError(domain: "ExpectedFP16Output", code: 1) }
+                array.withUnsafeMutableBufferPointer(ofType: Float16.self) { buffer, _ in
+                    buffer.update(repeating: 0)
+                    if name == "speaker_preds_10ms" {
+                        for index in stride(from: 0, to: buffer.count, by: 8) { buffer[index] = 0.875 }
+                    }
+                }
+            }
+            return try MLDictionaryFeatureProvider(dictionary: options.outputBackings)
+        }
+    }
+
+    func testTerminalFlushSkipsOnlyEmptyPredictionsInLiveReplayAndRestoredSessions() async throws {
+        // At 164800 samples the first prediction already emits all 1031 frames. At 166400
+        // the second prediction still contributes nine frames. Both end before live warmup.
+        for (count, tailFrames, terminalCalls) in [(164_800, 0, 1), (166_400, 9, 2)] {
+            let samples = Array(repeating: Float(0.1), count: count)
+            let config = Nemotron3Config.fast128
+            let model = TailModel()
+            let models = try Nemotron3Models(
+                config: config, model: model, silenceEmbedding: Array(repeating: 0.125, count: 512))
+            let reference = Nemotron3Diarizer(config: config, models: models)
+            reference.appendAudio(samples)
+            XCTAssertTrue(try reference.processBufferedAudio().isEmpty)
+            let checkpoint = try MeetingFast32Checkpoint(
+                sourceSampleCount: count,
+                sampleCursor: count,
+                diarizer: reference.streamingSnapshot(),
+                intervals: MeetingFast32SpeakerIntervals()
+            ).encode(config: config)
+            let chunks = try reference.finishStream()
+            XCTAssertEqual(chunks.last?.frameCount, tailFrames)
+            XCTAssertEqual(model.calls, 2, "Public stateful finish preserves even a FIFO-only update")
+            let expected = [MeetingNemotronSpeakerSegment(slotIndex: 0, start: 0, end: Double(count) / 16_000)]
+
+            let factory = Fast32NemotronDiarizerFactory(config: config, models: models)
+            defer { factory.cleanup() }
+            let epoch = MeetingAnalysisEpochID(trackID: UUID(), ordinal: 0)
+            let live = try await factory.makeDiarizer(epoch: epoch)
+            let streaming = try XCTUnwrap(live as? any MeetingIncrementalNemotronDiarizerSession)
+            _ = try await streaming.appendStreaming(samples, sourceStartSample: 0)
+            let update = try await streaming.finishStreaming(totalSamples: count)
+            XCTAssertEqual(update.processedThroughSample, count)
+            XCTAssertEqual(update.activity, expected)
+            XCTAssertEqual(model.calls, 2 + terminalCalls)
+
+            let replay = try await factory.makeDiarizer(epoch: epoch)
+            let segments = try await replay.diarize(samples: samples)
+            XCTAssertEqual(segments, expected)
+            XCTAssertEqual(model.calls, 2 + 2 * terminalCalls)
+            let resumable = try XCTUnwrap(replay as? any MeetingResumableNemotronDiarizerSession)
+            let restored = try await resumable.diarize(source: ParityReplaySource(samples: samples), restoring: checkpoint) { _ in
+                XCTFail("Restoring the last pre-padding checkpoint should only flush")
+            }
+            XCTAssertEqual(restored, expected)
+            XCTAssertEqual(model.calls, 2 + 3 * terminalCalls)
+        }
+    }
+    #endif
 
     /// Opt-in threshold probe for the cross-epoch voice matcher: cuts each recording where the app
     /// cut it, diarizes every piece with fresh state, and writes each slot's voice embeddings.
