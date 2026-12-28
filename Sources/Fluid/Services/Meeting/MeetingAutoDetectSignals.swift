@@ -316,8 +316,40 @@ extension BrowserTabURL {
     }
 }
 
+/// Optional Chrome observations are hints for a prompt. No media, URLs or permission to unmute.
+nonisolated struct MeetingBrowserSignal: Decodable, Equatable {
+    enum Phase: String, Decodable { case connected, lobby, unknown, ended }
+    enum Mute: String, Decodable { case muted, unmuted, unknown }
+    enum Share: String, Decodable { case active, inactive, unknown }
+    let version: Int
+    let provider: String
+    let session: UUID
+    let sequence: Int
+    let phase: Phase
+    let mute: Mute
+    let sharing: Share
+    let participants: Int?
+    let activeSpeakers: Int?
+
+    var key: String { "page:" + self.session.uuidString }
+}
+
+nonisolated enum MeetingBrowserEvidence: Equatable {
+    case absent, ambiguous, connected(MeetingBrowserSignal)
+}
+
+@MainActor
+protocol MeetingBrowserSignalListening: AnyObject {
+    func start(_ changed: @escaping @MainActor () -> Void)
+    func stop()
+    func forget(_ pid: Int32)
+    func evidence(for pid: Int32) -> MeetingBrowserEvidence
+    func ended(_ key: String, pid: Int32) -> Bool
+}
+
 @MainActor
 protocol BrowserTabReading: AnyObject {
+    var signalSource: (any MeetingBrowserSignalListening)? { get }
     /// nil = unreadable or the circuit breaker tripped — callers must fail closed (no prompt).
     func frontmostTabURL(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL?
     func inputOwnerTab(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL?
@@ -325,6 +357,7 @@ protocol BrowserTabReading: AnyObject {
 }
 
 extension BrowserTabReading {
+    var signalSource: (any MeetingBrowserSignalListening)? { nil }
     func focusUnavailable(bundleIdentifier: String, processID: Int32) -> Bool { false }
     func inputOwnerTab(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL? {
         await frontmostTabURL(bundleIdentifier: bundleIdentifier, processID: processID)

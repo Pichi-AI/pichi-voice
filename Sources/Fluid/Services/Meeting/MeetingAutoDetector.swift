@@ -175,6 +175,7 @@ final class MeetingAutoDetector {
     private let audioProcessActivity: any AudioProcessActivityProviding
     private let windowSnapshotProvider: any WindowSnapshotProviding
     private let browserTabReader: any BrowserTabReading
+    private var pageSignals: (any MeetingBrowserSignalListening)?
     private let activityGate: any DetectionActivityGate
     private let clock: any MeetingClockProviding
     private let isNativeDetectionEnabled: () -> Bool
@@ -316,6 +317,21 @@ final class MeetingAutoDetector {
         guard let events = self.audioProcessActivity.inputEvents else { return }
         let enabled = !self.disarmed && (self.isNativeDetectionEnabled() || self.isBrowserDetectionEnabled()
             || self.watchedRecording != nil || self.recordingAwaitingCall != nil)
+        if enabled && self.isBrowserDetectionEnabled() {
+            if self.pageSignals == nil, let source = self.browserTabReader.signalSource {
+                self.pageSignals = source
+                let generation = self.runGeneration
+                source.start { [weak self] in
+                    guard let self, generation == self.runGeneration, self.inputListening,
+                          self.pageSignals != nil, !self.disarmed, self.isBrowserDetectionEnabled() else { return }
+                    self.inputRevision &+= 1
+                    self.wakeForInput()
+                }
+            }
+        } else {
+            self.pageSignals?.stop()
+            self.pageSignals = nil
+        }
         guard enabled != self.inputListening else { return }
         guard enabled else { self.stopInputListener(); return }
         self.inputListening = true
@@ -327,6 +343,8 @@ final class MeetingAutoDetector {
     }
 
     private func stopInputListener() {
+        self.pageSignals?.stop()
+        self.pageSignals = nil
         self.observePendingJoin(nil)
         if self.inputListening { self.audioProcessActivity.inputEvents?.stop() }
         self.inputListening = false
@@ -533,10 +551,87 @@ final class MeetingAutoDetector {
         }
     }
 
+    /// Match the real owner, not the front tab. An observation cannot supply a
+    /// capture window, a microphone command, a name or a calendar URL.
+    func browserObservation(for pid: Int32) -> MeetingBrowserSignal? {
+        guard self.isBrowserDetectionEnabled(), self.inputListening, !self.disarmed,
+              let record = self.records[pid], record.bundleIdentifier == "com.google.Chrome",
+              record.hasLiveWindow, case let .connected(signal) = self.pageSignals?.evidence(for: pid),
+              record.windowEvidenceKey == signal.key, record.communicationModuleID == signal.provider else { return nil }
+        return signal
+    }
+
+    private func pageEvidenceIsCurrent(_ record: CandidateRecord) -> Bool {
+        if record.windowEvidenceKey?.hasPrefix("page:") == true {
+            return self.browserObservation(for: record.pid) != nil
+        }
+        return record.bundleIdentifier != "com.google.Chrome" || self.pageSignals?.evidence(for: record.pid) != .ambiguous
+    }
+
+    private func observePage(_ record: CandidateRecord, at now: Date) -> Bool {
+        guard record.bundleIdentifier == "com.google.Chrome", self.inputListening else { return false }
+        let pid = record.pid
+        let bound = record.windowEvidenceKey?.hasPrefix("page:") == true
+        let source = self.isBrowserDetectionEnabled() ? self.pageSignals : nil
+        let evidence = source?.evidence(for: pid) ?? .absent
+        if bound, let key = record.windowEvidenceKey, source?.ended(key, pid: pid) == true {
+            self.noteBrowserCallState(.ended, key: key, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
+            let episodeKey = "pid:\(pid)|\(key)"
+            if let episode = self.episodesByKey.removeValue(forKey: episodeKey), !episode.consumed {
+                self.onEpisodeInvalidated?(episode.id)
+            }
+            self.handleBrowserTabURL(nil, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
+            self.records[pid]?.windowEvidenceKey = nil
+            self.records[pid]?.windowEvidenceAt = nil
+            self.records[pid]?.communicationCallState = .ended
+            if case .connected = evidence { self.wakeForInput() }
+            return true
+        }
+        if evidence == .ambiguous {
+            self.handleBrowserTabURL(nil, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
+            return true
+        }
+        guard case let .connected(signal) = evidence,
+              MeetingCommunicationModuleHost.snapshot.registration(id: signal.provider) != nil else {
+            if bound { self.handleBrowserTabURL(nil, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now) }
+            return bound
+        }
+        // An existing AX episode is already tied to a document. Never rebind
+        // it to a page on the strength of the browser PID alone.
+        if !bound && self.episodesByKey.values.contains(where: { $0.pid == pid }) { return false }
+        if bound && record.windowEvidenceKey != signal.key {
+            self.handleBrowserTabURL(nil, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
+            return true
+        }
+        if bound {
+            self.noteBrowserCallState(.inCall, key: signal.key, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
+        }
+        guard record.processAudioWasActive, !self.audioQueryUnknown, !self.ambiguousOwners.contains(pid) else { return true }
+        var current = record
+        current.genericMatch = nil
+        current.verifiedBrowserWindowID = nil
+        current.windowEvidenceWindowID = nil
+        current.windowEvidenceAt = now
+        current.windowEvidenceKey = signal.key
+        current.hasLiveWindow = true
+        current.windowLostAt = nil
+        current.previewSource = nil
+        current.joinedFromPreview = false
+        current.communicationCallState = .inCall
+        current.communicationModuleID = signal.provider
+        current.communicationCallStateSources = [signal.key]
+        current.communicationCallStateReadAt = now
+        self.records[pid] = current
+        self.reportRecordingCommunicationModule()
+        self.attemptConfirm(pid: pid, at: now)
+        return true
+    }
+
     private func pollBrowserTabsIfDue(at now: Date, runGeneration: UInt64, immediate: Bool) async {
         for (pid, record) in self.records where record.tier == .browserTier2 {
             guard self.isCurrentRun(runGeneration), self.sampledRevision == self.inputRevision else { return }
             guard self.needsWindow(record) else { continue }
+            if self.observePage(record, at: now) { continue }
             let lastPoll = self.lastBrowserPollAt[pid]
             guard immediate || lastPoll.map({ now.timeIntervalSince($0) >= 2 }) ?? true else { continue }
             let url: BrowserTabURL?
@@ -589,6 +684,7 @@ final class MeetingAutoDetector {
             self.records[event.processID]?.lastFrontmostAt = now
             DebugLogger.shared.log("app-activated bundle=\(event.bundleIdentifier)", source: "MeetingAutoDetector")
         case .terminated:
+            self.pageSignals?.forget(event.processID)
             self.records[event.processID] = nil
             self.lastLoggedRejectionByPID[event.processID] = nil
             self.lastBrowserPollAt[event.processID] = nil
@@ -1203,20 +1299,23 @@ final class MeetingAutoDetector {
     }
 
     private func noteBrowserCallState(_ url: BrowserTabURL, pid: Int32, bundleIdentifier: String, at now: Date) {
-        guard MeetingBrowserCallEvidence.supports(url) || url.communicationModuleID != nil,
-              var watched = self.watchedRecording, watched.tier == .browserTier2,
+        guard MeetingBrowserCallEvidence.supports(url) || url.communicationModuleID != nil else { return }
+        self.noteBrowserCallState(url.callState, key: "url:\(url.host)\(url.path)", pid: pid, bundleIdentifier: bundleIdentifier, at: now)
+    }
+
+    private func noteBrowserCallState(_ state: MeetingBrowserCallState, key: String, pid: Int32, bundleIdentifier: String, at now: Date) {
+        guard var watched = self.watchedRecording, watched.tier == .browserTier2,
               watched.pid == pid, watched.bundleIdentifier == bundleIdentifier, self.isStillRunning(watched)
         else { return }
-        let key = "url:\(url.host)\(url.path)"
-        let joinedReplacementCall = url.callState == .inCall && watched.browserCallEvidenceKey != key
-        if url.callState == .inCall,
+        let joinedReplacementCall = state == .inCall && watched.browserCallEvidenceKey != key
+        if state == .inCall,
            watched.browserCallEvidenceKey == nil || watched.browserCallEndedAt != nil || watched.browserMicReleasedAt != nil || watched.browserMicResumedAfterRelease
         {
             watched.browserCallEvidenceKey = key
         }
         guard watched.browserCallEvidenceKey == key else { return }
         var shouldWithdraw = false
-        switch url.callState {
+        switch state {
         case .ended:
             if watched.browserCallEndedAt == nil {
                 watched.browserCallEndedAt = now
@@ -1256,7 +1355,7 @@ final class MeetingAutoDetector {
         if self.inputListening {
             guard !self.ambiguousOwners.contains(pid), self.sampledRevision == self.inputRevision,
                   !self.disarmed, record.processAudioWasActive,
-                  record.hasLiveWindow, !self.audioQueryUnknown else { return }
+                  record.hasLiveWindow, self.pageEvidenceIsCurrent(record), !self.audioQueryUnknown else { return }
         }
         if record.tier == .nativeTier1, self.audioQueryUnknown {
             return // a transient HAL failure is not an inactive edge, but cannot confirm anew
@@ -1275,7 +1374,7 @@ final class MeetingAutoDetector {
         let identifiedZoom = self.inputListening && audioEvidenceSource == .process
             && record.bundleIdentifier == "us.zoom.xos" && record.hasLiveWindow
         let joinedInBrowser = self.inputListening && audioEvidenceSource == .process &&
-            record.tier == .browserTier2 && (record.joinedFromPreview || record.verifiedBrowserWindowID != nil)
+            record.tier == .browserTier2 && (record.joinedFromPreview || record.verifiedBrowserWindowID != nil || self.browserObservation(for: pid) != nil)
             && record.communicationCallState == .inCall
         guard frontmostPasses || identifiedZoom || joinedInBrowser else {
             self.logConfirmRejected("frontmost", record: record)
@@ -1352,7 +1451,9 @@ final class MeetingAutoDetector {
             pid: pid,
             tier: episode.tier,
             cta: cta,
-            serviceName: Self.serviceName(forEvidenceKey: evidenceKey),
+            serviceName: self.browserObservation(for: pid).flatMap {
+                MeetingCommunicationModuleHost.snapshot.registration(id: $0.provider)?.module.descriptor.displayName
+            } ?? Self.serviceName(forEvidenceKey: evidenceKey),
             communicationModuleID: record.communicationModuleID
                 ?? MeetingCommunicationModuleHost.nativeModuleID(bundleIdentifier: record.bundleIdentifier),
             browserCallEvidence: evidenceKey.hasPrefix("url:") ? String(evidenceKey.dropFirst(4)) : nil
@@ -1395,7 +1496,7 @@ final class MeetingAutoDetector {
                   let record = self.records[episode.pid], self.shouldObserve(record),
                   record.bundleIdentifier == episode.bundleIdentifier,
                   episode.browserWindowID == nil || episode.browserWindowID == record.verifiedBrowserWindowID,
-                  record.processAudioWasActive, record.hasLiveWindow,
+                  record.processAudioWasActive, record.hasLiveWindow, self.pageEvidenceIsCurrent(record),
                   episode.key == "pid:\(record.pid)|\(record.windowEvidenceKey ?? "")" else { return false }
         }
         return self.activityGate.preflightState() == .ready
@@ -1407,7 +1508,13 @@ final class MeetingAutoDetector {
               let episode = self.episodesByKey.values.first(where: { $0.id == episodeID }) else { return false }
         guard self.inputListening, let record = self.records[episode.pid] else { return true }
         let revision = self.inputRevision
-        if let generic = record.genericMatch {
+        if record.windowEvidenceKey?.hasPrefix("page:") == true {
+            let snapshot = MeetingAudioProcessResolver.resolvingOwners(await self.audioProcessActivity.snapshot())
+            guard snapshot.queryState == .valid, !snapshot.ambiguousOwners.contains(record.pid),
+                  snapshot.ownerActivity?[record.pid] == true,
+                  snapshot.owners.contains(where: { $0.processID == record.pid && $0.bundleIdentifier == record.bundleIdentifier }),
+                  self.browserObservation(for: record.pid)?.key == record.windowEvidenceKey else { return false }
+        } else if let generic = record.genericMatch {
             let current = await self.connectedWindow(for: record)
             guard generic.sameCall(as: current), generic.documentID == nil || self.isBrowserDetectionEnabled() else { return false }
         } else if record.tier == .browserTier2 {
@@ -1593,7 +1700,7 @@ final class MeetingAutoDetector {
                   record.bundleIdentifier == episode.bundleIdentifier,
                   episode.browserWindowID == nil || episode.browserWindowID == record.verifiedBrowserWindowID,
                   episode.key == "pid:\(episode.pid)|\(record.windowEvidenceKey ?? "")",
-                  record.hasLiveWindow,
+                  record.hasLiveWindow, self.pageEvidenceIsCurrent(record),
                   record.processAudioInactiveAt == nil
             else { return false }
             return true

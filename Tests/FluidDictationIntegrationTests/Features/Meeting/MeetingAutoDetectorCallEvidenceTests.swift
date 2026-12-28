@@ -92,6 +92,7 @@ private final class FakeWindowSnapshotProvider: WindowSnapshotProviding {
 
 @MainActor
 private final class FakeBrowserTabReader: BrowserTabReading {
+    var signalSource: (any MeetingBrowserSignalListening)?
     var result: BrowserTabURL?
     var readPIDs: [Int32] = []
     func frontmostTabURL(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL? {
@@ -615,6 +616,116 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
             h.detector.start(externallyDriven: true)
         }
         return changes
+    }
+
+    private func page(_ session: UUID, _ sequence: Int, _ phase: String = "connected",
+                      mute: String = "muted", provider: String = "yandex-telemost") -> Data {
+        let state = phase == "connected" ? mute : "unknown"
+        return Data("""
+        {"version":1,"provider":"\(provider)","session":"\(session)","sequence":\(sequence),"phase":"\(phase)",
+         "mute":"\(state)","sharing":"unknown","participants":null,"activeSpeakers":null}
+        """.utf8)
+    }
+
+    func testBackgroundPagePlusVerifiedInputOffersOnceAndRechecksOwnerOnStart() async throws {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil)
+        h.browserReader.signalSource = source
+        let events = prepare(h, managed: true)
+        h.workspace.frontmostProcessID = 45
+        let service = MeetingCallObservationService(automaticScheduling: false)
+        service.attachDetection(h.detector)
+        h.audioProcessActivity.reading = snapshot(chrome)
+        let shown = expectation(description: "Page notification drives the real observation scheduler")
+        let id = UUID()
+        h.detector.onPromptRequested = { [weak h] request in
+            h?.prompts.append(request)
+            shown.fulfill()
+        }
+        source.receive(8, data: page(id, 1))
+        await fulfillment(of: [shown], timeout: 2)
+        let prompt = try XCTUnwrap(h.prompts.first)
+        XCTAssertEqual(prompt.communicationModuleID, "yandex-telemost")
+        XCTAssertNotNil(prompt.serviceName)
+        XCTAssertNil(prompt.browserCallEvidence)
+        XCTAssertTrue(h.browserReader.readPIDs.isEmpty)
+        let before = h.audioProcessActivity.snapshots
+        for i in 2...32 { source.receive(8, data: page(id, i, mute: "unmuted")) }
+        XCTAssertEqual(h.detector.browserObservation(for: 8)?.mute, .unmuted)
+        XCTAssertEqual(h.audioProcessActivity.snapshots, before)
+        let valid = await h.detector.verifyStart(episodeID: prompt.episodeID)
+        XCTAssertTrue(valid)
+        h.audioProcessActivity.reading = snapshot(chrome, input: false, output: true)
+        let stale = await h.detector.verifyStart(episodeID: prompt.episodeID)
+        XCTAssertFalse(stale)
+        XCTAssertEqual(h.prompts.count, 1)
+        await service.shutdown()
+        XCTAssertNil(events.changed)
+        XCTAssertEqual(source.evidence(for: 8), .absent)
+    }
+
+    func testPageDoesNotOverrideOwnerOrSettingsAndCannotOutliveDisarm() async {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil)
+        h.browserReader.signalSource = source
+        let events = prepare(h)
+        defer { h.detector.stop() }
+        h.workspace.frontmostProcessID = 45
+        h.audioProcessActivity.reading = snapshot(chrome, input: false)
+        let id = UUID()
+        source.receive(8, data: page(id, 1))
+        await h.detector.pollTick()
+        XCTAssertTrue(h.prompts.isEmpty)
+        source.receive(8, data: page(id, 2, "lobby"))
+        source.receive(9, data: page(UUID(), 1))
+        h.audioProcessActivity.reading = snapshot(chrome)
+        events.changed?()
+        await h.detector.pollTick()
+        XCTAssertTrue(h.prompts.isEmpty)
+        h.flags.browserEnabled = false
+        await h.detector.pollTick()
+        source.receive(8, data: page(id, 3))
+        XCTAssertEqual(source.evidence(for: 8), .absent)
+        h.flags.browserEnabled = true
+        await h.detector.pollTick()
+        source.receive(8, data: page(id, 4))
+        h.detector.disarmAndClearTransientState()
+        XCTAssertEqual(source.evidence(for: 8), .absent)
+        XCTAssertTrue(h.prompts.isEmpty)
+    }
+
+    func testPageConflictsExpiryEndAndRejoinCannotReuseOldPrompt() async throws {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil, now: { [clock = h.clock] in clock.now().timeIntervalSince1970 })
+        h.browserReader.signalSource = source
+        _ = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot(chrome)
+        let a = UUID(), b = UUID()
+        source.receive(8, data: page(a, 1))
+        await h.detector.pollTick()
+        let episode = try XCTUnwrap(h.prompts.first?.episodeID)
+        source.receive(8, data: page(b, 1))
+        await h.detector.pollTick()
+        XCTAssertNil(h.detector.automaticTarget)
+        XCTAssertFalse(h.detector.canStart(episodeID: episode))
+        source.receive(8, data: page(b, 2, "unknown"))
+        await h.detector.pollTick()
+        XCTAssertTrue(h.detector.canStart(episodeID: episode))
+        XCTAssertEqual(h.prompts.count, 1)
+        h.advance(10)
+        XCTAssertFalse(h.detector.canStart(episodeID: episode))
+        await h.detector.pollTick()
+        XCTAssertNil(h.detector.automaticTarget)
+        source.receive(8, data: page(a, 3, "ended"))
+        var withdrawn: [UUID] = []
+        h.detector.onEpisodeInvalidated = { withdrawn.append($0) }
+        await h.detector.pollTick()
+        XCTAssertEqual(withdrawn, [episode])
+        source.receive(8, data: page(UUID(), 1))
+        await h.detector.pollTick()
+        XCTAssertEqual(h.prompts.count, 2)
+        XCTAssertFalse(h.detector.canStart(episodeID: episode))
     }
 
     func testInputNotificationDrivesRealServiceWithoutGlobalEdgeOrTimer() async {
