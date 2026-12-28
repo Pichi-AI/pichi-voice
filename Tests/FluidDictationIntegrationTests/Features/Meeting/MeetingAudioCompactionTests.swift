@@ -504,6 +504,91 @@ final class MeetingAudioCompactionTests: XCTestCase {
         XCTAssertNotNil(saved?.audioTracks[0].chunks.first?.compactAudio)
     }
 
+    func testFirstSaveAfterTheWriterWorksForBothFormatsAndRequiresTheActualSound() async throws {
+        for encoding in [MeetingAudioEncoding.linearPCMFloat32CAFV1, .aacLCRecordingV1] {
+            let (store, directory, session) = try await self.finishedWithoutManifest(encoding)
+            let manifest = directory.appendingPathComponent("session.json")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: manifest.path))
+            var changed = session
+            let wrongDigest = String(repeating: "0", count: 64)
+            changed.audioTracks[0].chunks[0].sha256 = wrongDigest
+            changed.audioTracks[0].chunks[0].captureAnalysisAsset?.sha256 = wrongDigest
+            do {
+                try await store.save(changed)
+                XCTFail("A stale hash cannot establish ownership of a first recording")
+            } catch MeetingSessionStoreError.sessionDeleted {}
+            XCTAssertFalse(FileManager.default.fileExists(atPath: manifest.path))
+
+            try await store.save(session)
+            let saved = try await MeetingSessionStore(rootDirectory: self.root).loadTranscript(id: session.id)
+            XCTAssertEqual(saved?.audioTracks.first?.chunks, session.audioTracks.first?.chunks)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: manifest.path))
+        }
+    }
+
+    func testLateAACAndEmptySnapshotsCannotReverseAudioDeletion() async throws {
+        let (store, directory, session) = try await self.finishedWithoutManifest(.aacLCRecordingV1)
+        try await store.save(session)
+        var cleared = session
+        cleared.audioTracks[0].chunks = []
+        let deletedAt = Date(timeIntervalSince1970: 1_780_000_000)
+        cleared.retention.audioDeletedAt = deletedAt
+        try await store.save(cleared)
+        for withFiles in [true, false] {
+            if !withFiles { try await store.deleteAudioFiles(for: session.id) }
+            for withChunks in [true, false] {
+                var stale = session
+                if !withChunks { stale.audioTracks[0].chunks = [] }
+                stale.title = "Late edit \(withFiles) \(withChunks)"
+                try await MeetingSessionStore(rootDirectory: self.root).save(stale)
+                let saved = try await store.loadTranscript(id: session.id)
+                XCTAssertEqual(saved?.title, stale.title)
+                XCTAssertEqual(saved?.retention.audioDeletedAt, deletedAt)
+                XCTAssertEqual(saved?.audioTracks.first?.chunks, [])
+            }
+        }
+        try await store.delete(id: session.id)
+        for stale in [session, cleared] {
+            do {
+                try await MeetingSessionStore(rootDirectory: self.root).save(stale)
+                XCTFail("No retained snapshot should recreate the folder of a deleted recording")
+            } catch MeetingSessionStoreError.sessionDeleted {}
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+    }
+
+    func testCompletedSaveRefusesUnreadableOrForeignAudioMetadata() async throws {
+        let (store, directory, session) = try await self.finishedWithoutManifest(.aacLCRecordingV1)
+        try await store.save(session)
+        let manifest = directory.appendingPathComponent("session.json")
+        let original = try Data(contentsOf: manifest)
+        var stale = session
+        stale.audioTracks[0].chunks = []
+        stale.profileOwnership = .init(
+            profileID: "foreign",
+            issuer: "synthetic",
+            subject: "other",
+            internalUserID: nil,
+            organizationID: nil,
+            workspaceID: nil
+        )
+        do {
+            try await store.save(stale)
+            XCTFail("An empty snapshot cannot change the owner")
+        } catch let error as CocoaError {
+            XCTAssertEqual(error.code, .fileWriteNoPermission)
+        }
+        XCTAssertEqual(try Data(contentsOf: manifest), original)
+
+        let damaged = Data("unreadable synthetic manifest".utf8)
+        try damaged.write(to: manifest, options: .atomic)
+        do {
+            try await store.save(session)
+            XCTFail("An unreadable deletion marker cannot be replaced by an old recording")
+        } catch is DecodingError {}
+        XCTAssertEqual(try Data(contentsOf: manifest), damaged)
+    }
+
     // MARK: - Beside other work
 
     func testARecordingThatStartsWhileTheWorkReadsItsFilesStopsItBeforeTheFirstCopy() async throws {
@@ -678,6 +763,33 @@ final class MeetingAudioCompactionTests: XCTestCase {
     fileprivate static func track(_ timebase: MeetingTimebaseMetadata) -> MeetingAudioTrack {
         MeetingAudioTrack(id: UUID(), kind: .microphone, sourceIdentifier: "synthetic", sourceDisplayName: "Synthetic", format: nil,
                           timebase: timebase, health: .waiting, chunks: [])
+    }
+
+    private func finishedWithoutManifest(_ encoding: MeetingAudioEncoding) async throws -> (MeetingSessionStore, URL, MeetingSession) {
+        let store = MeetingSessionStore(rootDirectory: self.root)
+        var session = MeetingSession(
+            configuration: Self.configuration,
+            timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil)
+        )
+        let directory = try await store.sessionDirectory(for: session.id)
+        let track = Self.track(session.timebase)
+        if encoding == .linearPCMFloat32CAFV1 {
+            session.audioTracks = try await [Self.write(track, into: directory, tones: [440])]
+        } else {
+            let writer = try MeetingAudioChunkWriter(track: track, sessionDirectory: directory, chunkDuration: 60, eventHandler: { _ in })
+            for packet in 0..<20 {
+                XCTAssertTrue(writer.enqueue(try Self.sample(from: packet * 1_600, tone: 440)))
+                _ = await writer.snapshot()
+            }
+            session.audioTracks = [await writer.stop()]
+        }
+        let first = try XCTUnwrap(session.audioTracks.first?.chunks.first)
+        XCTAssertEqual(first.captureAnalysisAsset?.encoding, encoding)
+        XCTAssertEqual(first.finalizationState, .finalized)
+        session.state = .completed
+        session.endedAt = session.startedAt.addingTimeInterval(2)
+        session.transcriptIsComplete = true
+        return (store, directory, session)
     }
 
     private func record(tones: [Double] = MeetingAudioCompactionTests.tones, marked: Bool = true) async throws -> Recording {

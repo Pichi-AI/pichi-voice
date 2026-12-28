@@ -323,10 +323,11 @@ actor MeetingSessionStore: MeetingSessionStoring {
         }
         try unchecked.validateForPersistence()
         try self.validateEncryptionSelection(unchecked)
-        let session = try self.keepingCompactAudio(unchecked)
+        let session = try self.keepingStoredAudio(unchecked)
         try self.prepareRootDirectory()
         let directory = self.sessionDirectoryURL(for: session.id)
         if !self.fileSystem.manager.fileExists(atPath: directory.path) {
+            guard session.state != .completed || !session.savesAudio else { throw MeetingSessionStoreError.sessionDeleted }
             try self.createPrivateDirectory(directory)
             try self.createPrivateDirectory(directory.appendingPathComponent("tracks", isDirectory: true))
         }
@@ -396,27 +397,38 @@ actor MeetingSessionStore: MeetingSessionStoring {
         return session
     }
 
-    /// A completed CAF recording can be edited long after its files were replaced.
-    /// Read the current manifest in this actor turn, even after relaunch. Capture checkpoints,
-    /// transcript-only sessions and recordings stored directly as AAC avoid this read.
-    private func keepingCompactAudio(_ session: MeetingSession) throws -> MeetingSession {
-        guard session.state == .completed, session.savesAudio,
-              session.audioTracks.contains(where: { track in
-                  track.chunks.contains { $0.captureAnalysisAsset?.encoding == .linearPCMFloat32CAFV1 }
-              }) else { return session }
+    /// Completed recordings can be edited from stale snapshots. Check deletion even when the
+    /// snapshot has no chunks or the whole recording is AAC. Live checkpoints bypass this read.
+    private func keepingStoredAudio(_ session: MeetingSession) throws -> MeetingSession {
+        guard session.state == .completed, session.savesAudio else { return session }
         let url = self.sessionManifestURL(for: session.id)
-        guard self.fileSystem.manager.fileExists(atPath: url.path) else { throw MeetingSessionStoreError.sessionDeleted }
-        let current = try self.decodeSession(at: url)
-        guard (session.profileOwnership ?? .guest).matchesPersistedOwner(current.profileOwnership) else {
+        let directory = url.deletingLastPathComponent()
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else {
+            guard errno == ENOENT else { throw CocoaError(.fileReadUnknown) }
+            // The first manifest can follow a finished writer. An old snapshot alone
+            // cannot recreate a deleted session after the in-memory tombstone has gone.
+            guard self.hasStoredSound(session, in: directory) else { throw MeetingSessionStoreError.sessionDeleted }
+            return session
+        }
+        guard self.confinedRegularAssetURL(relativePath: "session.json", sessionDirectory: directory) != nil else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        let needsCopies = session.audioTracks.contains { track in
+            track.chunks.contains { $0.captureAnalysisAsset?.encoding == .linearPCMFloat32CAFV1 && $0.captureAnalysisAsset?.presence == .ready }
+        }
+        let current = needsCopies ? try self.decodeSession(at: url) : nil
+        guard let fields = try current.map(RecoveryFields.init) ?? self.readRecoveryFields(id: session.id),
+              (session.profileOwnership ?? .guest).matchesPersistedOwner(fields.profileOwnership) else {
             throw CocoaError(.fileWriteNoPermission)
         }
         var kept = session
-        if let deleted = current.retention.audioDeletedAt ?? session.retention.audioDeletedAt {
+        if let deleted = fields.retention.audioDeletedAt ?? session.retention.audioDeletedAt {
             kept.retention.audioDeletedAt = deleted
             for index in kept.audioTracks.indices { kept.audioTracks[index].chunks = [] }
             return kept
         }
-        let directory = url.deletingLastPathComponent()
+        guard let current else { return kept }
         for index in kept.audioTracks.indices {
             let track = kept.audioTracks[index]
             guard track.chunks.contains(where: { $0.captureAnalysisAsset?.presence == .ready }),
@@ -434,6 +446,37 @@ actor MeetingSessionStore: MeetingSessionStoring {
             }
         }
         return kept
+    }
+
+    /// A save without a preceding create must be backed by the files it names. Only this
+    /// first write verifies bytes. Later edits use the persisted recording identity.
+    private func hasStoredSound(_ session: MeetingSession, in directory: URL) -> Bool {
+        guard session.retention.audioDeletedAt == nil, session.hasFinalizedAudio else { return false }
+        for track in session.audioTracks {
+            for chunk in track.chunks where chunk.finalizationState == .finalized {
+                guard chunk.storedRelativeFilePath.hasPrefix("tracks/") else { return false }
+                if let copy = chunk.compactAudio {
+                    guard self.assetMatchesDisk(copy, sessionDirectory: directory) else { return false }
+                } else if let capture = chunk.captureAnalysisAsset {
+                    guard capture.role == .captureAnalysis, capture.presence == .ready,
+                          capture.encoding.isCapture, capture.validationIssues().isEmpty,
+                          capture.relativeFilePath == chunk.relativeFilePath, capture.byteCount == chunk.byteCount,
+                          capture.sha256 == chunk.sha256 else { return false }
+                    if capture.encoding == .aacLCRecordingV1 {
+                        guard capture.relativeFilePath == MeetingRecordingStreamSink.relativePath,
+                              capture.recordingTrack == MeetingRecordingStream.Source(track.kind).number,
+                              let start = capture.startFrame, let count = capture.frameCount,
+                              start >= 0, count > 0, start <= Int64.max - count else { return false }
+                    }
+                    guard self.assetMatchesDisk(capture, sessionDirectory: directory) else { return false }
+                } else {
+                    guard let file = self.confinedRegularAssetURL(relativePath: chunk.relativeFilePath, sessionDirectory: directory),
+                          FileSignature(of: file)?.size == chunk.byteCount,
+                          self.sha256(of: file) == chunk.sha256 else { return false }
+                }
+            }
+        }
+        return true
     }
 
     private func readTranscript(id: MeetingSessionID) throws -> MeetingSession? {

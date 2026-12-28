@@ -112,9 +112,12 @@ Their capture and first transcription never saw compressed sound.
   start at once. It takes no mutation gate, which would make a start fail.
 - On the Mac it waits for the charger and for a cool machine. Afterwards the file system compresses
   the recognition results (`MeetingResultFileCompression`): same bytes, size and hash for every reader.
-- When saving an edit to a finished CAF recording, the store checks its current manifest for
-  verified replacement paths and audio deletion. An old edit cannot revert a migration or
-  restore deleted sound, even after a relaunch. Live capture checkpoints skip this lookup.
+- When saving a completed recording with retained audio, the store checks the persisted owner
+  and audio deletion marker, including for AAC and edits without chunks. Older CAF snapshots
+  also inherit verified compact locations. Live capture checkpoints skip this lookup.
+- Use `create` before capture. A first `save` of a completed recording is also supported after
+  the writer has placed its sound in the session directory. That save verifies the referenced
+  files and refuses to recreate a deleted directory from metadata alone.
 - A player or an export holds a `MeetingAudioReading`; captures are not deleted meanwhile.
   Deleting a recording or its sound joins the work first.
 
