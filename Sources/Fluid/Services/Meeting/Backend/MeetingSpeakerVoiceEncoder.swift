@@ -42,6 +42,17 @@ nonisolated enum MeetingSpeakerVoiceEncoder {
         #endif
     }
 
+    /// The first Core ML load can take seconds. A live attempt without idle
+    /// preparation opens the validated graph while PCM is still arriving.
+    /// Leave all inference on the existing serial speaker path.
+    static func prepareGraph(directory: URL, validateDefaultRoot: Bool) throws {
+        #if arch(arm64)
+        try self.withPreparedEncoder(directory: directory, validateDefaultRoot: validateDefaultRoot) { _, _ in
+            try Task.checkCancellation()
+        }
+        #endif
+    }
+
     /// Prime the exact encoder graph on synthetic silence within the existing idle model
     /// lifecycle. No microphone, enrollment/profile or participant identity is involved.
     static func prepare(directory: URL = MeetingSpeakerVoiceModelArtifacts.packageURL(),

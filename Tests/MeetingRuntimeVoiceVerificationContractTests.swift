@@ -4,7 +4,12 @@ import Foundation
 // The test never installs or loads an encoder, voice profile, model or personal recording.
 nonisolated enum AppBrand {
     static let storageNamespace = "owner-verification-contract-tests"
+    static let applicationSupportDirectory = URL(fileURLWithPath: "/synthetic-voice-contract")
     static func format(_ key: String, _ value: String) -> String { key.replacingOccurrences(of: "%@", with: value) }
+}
+nonisolated enum MeetingTimelineTrace { static let enabled = false }
+nonisolated enum PichiStagedModelDirectory {
+    static func refuseLinks(to: URL, in: URL, appFolder: URL) throws { throw Refusal.notUsed }
 }
 nonisolated enum MeetingSpeakerVoiceModelArtifacts { static let revision = "synthetic-pinned-voice-revision" }
 nonisolated struct MeetingAnalysisEpochID: Hashable, Sendable { var trackID = UUID(); var ordinal = 0 }
@@ -74,14 +79,18 @@ private nonisolated enum Refusal: Error { case notUsed }
             let cadenceV1 = ownerV3 + (profile.supportsOwnerVoiceVerification ? ";owner-final=live-cadence-v1" : "")
             let combined = ownerV4 + (profile.supportsOwnerVoiceVerification ? ";owner-final=live-cadence-v1" : "")
             let continuity = combined + (profile.supportsOwnerVoiceVerification ? ";owner-refresh=measured-continuity-v1" : "")
+            let short = continuity + (profile.supportsOwnerVoiceVerification
+                ? ";owner-short=single-final-two-3to5s-v5;short-strict=0.25;near=72000;near-self=0.35;near-anchor=margin" : "")
             try require(profile.legacyOwnerStreamingImplementationFingerprint == ownerV1
                         && profile.ownerV2StreamingImplementationFingerprint == ownerV2
                         && profile.ownerV3StreamingImplementationFingerprint == ownerV3
                         && profile.ownerV4StreamingImplementationFingerprint == ownerV4
                         && profile.ownerCadenceStreamingImplementationFingerprint == cadenceV1
                         && profile.ownerV4CadenceStreamingImplementationFingerprint == combined
-                        && profile.streamingImplementationFingerprint == continuity,
-                        "Earlier literal recipes remain frozen; current recipe adds measured evidence continuity")
+                        && profile.ownerV5StreamingFingerprint == short
+                        && profile.ownerContinuityFingerprint == continuity
+                        && profile.streamingImplementationFingerprint == short,
+                        "Earlier literal recipes remain frozen and new attempts use V5")
             let recipes: [(String, Bool, Bool, Bool, Bool, Bool)] = [
                 (profile.implementationFingerprint, false, false, false, false, false),
                 (ownerV1, true, false, false, false, false),
@@ -90,7 +99,8 @@ private nonisolated enum Refusal: Error { case notUsed }
                 (ownerV4, true, true, true, true, false),
                 (cadenceV1, true, true, true, false, true),
                 (combined, true, true, true, true, true),
-                (continuity, true, true, true, true, true)
+                (continuity, true, true, true, true, true),
+                (short, true, true, true, true, true)
             ]
             for (fingerprint, owner, adaptive, live, full, cadence) in recipes {
                 let supported = profile.supportsOwnerVoiceVerification
@@ -103,10 +113,12 @@ private nonisolated enum Refusal: Error { case notUsed }
                             && profile.preservesStreamingOwnerCadenceAtEOF(implementationFingerprint: fingerprint) == (supported && cadence),
                             "Frozen recipes preserve their independent evidence, live and EOF capabilities")
                 try require(profile.preservesStreamingOwnerEvidenceOnInconclusiveRefresh(implementationFingerprint: fingerprint)
-                            == (supported && fingerprint == continuity),
-                            "Only the current exact recipe may preserve unavailable refresh evidence")
+                            == (supported && (fingerprint == continuity || fingerprint == short)),
+                            "Only continuity recipes may preserve unavailable refresh evidence")
+                try require(profile.allowsShortOwnerAtEOF(implementationFingerprint: fingerprint)
+                            == (supported && fingerprint == short), "Only exact V5 admits a short final pair")
             }
-            for fingerprint in [profile.implementationFingerprint, ownerV1, ownerV2, ownerV3, ownerV4, cadenceV1, combined, continuity] {
+            for fingerprint in [profile.implementationFingerprint, ownerV1, ownerV2, ownerV3, ownerV4, cadenceV1, combined, continuity, short] {
                 for suffix in [";changed", ";compute=cpuAndGPU", ";owner-final=unknown"] {
                     let changed = fingerprint + suffix
                     try require(!profile.acceptsStreamingImplementationFingerprint(changed)
@@ -114,6 +126,7 @@ private nonisolated enum Refusal: Error { case notUsed }
                                 && !profile.verifiesLiveStreamingOwner(implementationFingerprint: changed)
                                 && !profile.usesAdaptiveStreamingOwnerEvidence(implementationFingerprint: changed)
                                 && !profile.requiresFullStreamingOwnerEvidence(implementationFingerprint: changed)
+                                && !profile.allowsShortOwnerAtEOF(implementationFingerprint: changed)
                                 && !profile.preservesStreamingOwnerCadenceAtEOF(implementationFingerprint: changed)
                                 && !profile.preservesStreamingOwnerEvidenceOnInconclusiveRefresh(implementationFingerprint: changed),
                                 "Arbitrary suffixes cannot acquire any owner capability")
@@ -347,9 +360,10 @@ private nonisolated enum Refusal: Error { case notUsed }
         try require(originalAPI(owner, [profile(0)], [], .legacy) == [profile(0).token],
                     "Original four-argument calls retain source compatibility through defaulted metadata")
         let evidenceAPI: (MeetingOwnerVoiceProfileSnapshot?, [MeetingSpeakerVoiceProfile], [MeetingSpeakerIdentityLink],
-                          MeetingOwnerVoiceVerifier.Policy, [MeetingBackendSpeakerToken: [Int]]) -> Set<MeetingBackendSpeakerToken>
+                          MeetingOwnerVoiceVerifier.Policy, [MeetingBackendSpeakerToken: [Int]],
+                          ((MeetingOwnerVoiceVerifier.Diagnostics) -> Void)?) -> Set<MeetingBackendSpeakerToken>
             = MeetingOwnerVoiceVerifier.confirmedTokens
-        try require(evidenceAPI(owner, [profile(0)], [], .streamingV4, [profile(0).token: [80_000, 80_000]]) == [profile(0).token],
+        try require(evidenceAPI(owner, [profile(0)], [], .streamingV4, [profile(0).token: [80_000, 80_000]], nil) == [profile(0).token],
                     "The evidence function API binds the full metadata input")
         func check(_ profiles: [MeetingSpeakerVoiceProfile], _ expected: MeetingOwnerVoiceVerifier.Diagnostics.Outcome,
                    policy: MeetingOwnerVoiceVerifier.Policy = .streamingV2,

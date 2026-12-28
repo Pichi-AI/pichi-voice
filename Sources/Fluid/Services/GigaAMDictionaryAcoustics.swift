@@ -1,7 +1,7 @@
 import Foundation
 import PichiGigaAM
 
-/// The GGUF runtime exposes CTC words, but not its encoder states. These versioned
+/// For runtimes without encoder features, use CTC words with versioned
 /// cepstral templates use the existing CPU audio frontend and add no model weights.
 /// Keeping this adapter outside common orchestration also keeps Parakeet's learned
 /// encoder thresholds away from this different acoustic representation.
@@ -35,10 +35,12 @@ nonisolated enum GigaAMDictionaryAcoustics {
         let anchors: [Anchor]
         let observedSpellings: [String]
         let observedKeys: [String]
+        let needsSpellingSupport: Bool
 
         init(entryID: UUID, label: String, profileKey: String, references: [GigaAMAcousticFeatures],
              calibration: GigaAMAcousticMatcher.Calibration, negatives: [GigaAMAcousticFeatures], anchors: [Anchor] = [],
-             observedSpellings: [String] = []) {
+             observedSpellings: [String] = [], needsSpellingSupport: Bool = false) {
+            self.needsSpellingSupport = needsSpellingSupport
             self.entryID = entryID
             self.label = label
             self.profileKey = profileKey
@@ -85,7 +87,7 @@ nonisolated enum GigaAMDictionaryAcoustics {
             let right = $1.element.capturedAt ?? .distantPast
             return left == right ? $0.offset < $1.offset : left < right
         }) else { return PronunciationDictionaryStore.matchingEnrollments(captures) }
-        let remaining = captures.enumerated().filter { $0.offset != newest.offset }.map(\.element)
+        let remaining = captures.filter { $0.sourceRecordingID != newest.element.sourceRecordingID }
         return [newest.element] + Array(PronunciationDictionaryStore.matchingEnrollments(remaining).suffix(2))
     }
 
@@ -180,7 +182,8 @@ nonisolated enum GigaAMDictionaryAcoustics {
                     } ?? []
                 words.append(Word(entryID: entry.id, label: entry.replacement, profileKey: profileKey,
                                   references: references, calibration: calibration, negatives: negatives, anchors: anchors,
-                                  observedSpellings: profile.enrollments.compactMap(\.observedText)))
+                                  observedSpellings: profile.enrollments.compactMap(\.observedText),
+                                  needsSpellingSupport: !captures.contains(where: \.isManualReference)))
                 bytes += additional
             } catch is CancellationError { throw CancellationError() }
             catch {
@@ -207,6 +210,7 @@ nonisolated enum GigaAMDictionaryAcoustics {
     /// not permission for a text rule. A single such reference needs both the
     /// same observed spelling and a tighter acoustic distance; negatives can veto it.
     static func acceptedDistance(query: GigaAMAcousticFeatures, word: Word, heard: String) throws -> Float? {
+        guard self.supportsSpelling(word: word, heard: heard) else { return nil }
         let regular = try GigaAMAcousticMatcher.match(query: query, references: word.references,
             calibration: word.calibration, negativeReferences: word.negatives)
         var best = regular?.accepted == true ? regular?.distance : nil
@@ -222,11 +226,19 @@ nonisolated enum GigaAMDictionaryAcoustics {
         return best
     }
 
+    private static func supportsSpelling(word: Word, heard: String) -> Bool {
+        guard word.needsSpellingSupport else { return true }
+        let evidence = GigaAMDictionaryLexicalEvidence.compare(heard: heard, canonical: word.label, observedVariants: word.observedSpellings)
+        guard let evidence, !evidence.protectsContent else { return false }
+        return GigaAMDictionaryLexicalEvidence.supportsCorrection(evidence, heard: heard, canonical: word.label, variants: word.observedSpellings)
+    }
+
     /// A weaker sound match is only a candidate when its spelling is already a
     /// recorded error for this term. The caller additionally requires the local
     /// lexicon to reject every source word; ordinary correctly spelled words stay.
     static func corroboratedDistance(query: GigaAMAcousticFeatures, word: Word, heard: String,
                                      normalizedHeard: String? = nil) throws -> Float? {
+        guard self.supportsSpelling(word: word, heard: heard) else { return nil }
         let heardKey = normalizedHeard ?? self.phoneticKey(heard)
         guard !heardKey.isEmpty, !word.observedKeys.isEmpty,
               DictionaryAudioSpan.resemblance(words: [heardKey], run: 0...0, targets: word.observedKeys) >= 0.8,

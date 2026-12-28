@@ -21,7 +21,6 @@ final nonisolated class VoiceVerificationProbe: Sendable {
     init(verificationEnabled: Bool) { self.ownerVoiceVerificationEnabled = verificationEnabled }
 '''
 voice = Path('Sources/Fluid/Services/Meeting/Backend/MeetingSpeakerVoiceModelArtifacts.swift').read_text()
-extension_start = voice.index('extension MeetingNemotronModelProfile {')
 def declaration(text, marker):
     first = text.index(marker)
     cursor = text.index('{', first) + 1
@@ -43,14 +42,13 @@ pure += 'extension MeetingPCMRuntimeDiagnostics {\n'
 diagnostics = Path('Sources/Fluid/Services/Meeting/Backend/MeetingPCMRuntimeDiagnostics.swift').read_text()
 pure += re.search(r'    static let detailedProfilingEnabled[^\n]+', diagnostics).group(0) + '\n'
 pure += declaration(diagnostics, '    static func ownerVerificationObserver(') + '}\n'
-Path(sys.argv[1]).write_text(context + source[start:end] + '\n}\n' + voice[extension_start:] + pure)
+Path(sys.argv[1]).write_text(context + source[start:end] + '\n}\n' + declaration(voice, 'extension MeetingNemotronModelProfile {') + pure)
 PY
 swiftc -swift-version 6 -parse-as-library -default-isolation MainActor \
     -module-cache-path "$pichi_build/ModuleCache" \
     Sources/Fluid/Services/Meeting/Backend/MeetingNemotronModelLocator.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingModelInstaller.swift \
     Sources/Fluid/Services/Meeting/Backend/MeetingNemotronCompiledModelOwner.swift \
-    Sources/Fluid/Services/Meeting/MeetingTimelineTrace.swift \
     "$pichi_build/ActualVoiceAdmission.swift" Tests/MeetingRuntimeVoiceVerificationContractTests.swift \
     -o "$pichi_build/tests"
 env -u PICHI_MEETING_DETAILED_PROFILE "$pichi_build/tests"

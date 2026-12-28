@@ -283,6 +283,30 @@ extension PichiGigaAMIntegrationTests {
         XCTAssertFalse(provider.isReady)
     }
 
+    func testCorrectionOnlyFallbackNeedsSpellingEvenWithPerfectAudio() throws {
+        let row: [Float] = [1] + Array(repeating: 0, count: 39)
+        let sound = try GigaAMAcousticFeatures(values: Array(repeating: row, count: 20).flatMap { $0 })
+        let refs = [sound, sound, sound]
+        let calibration = try XCTUnwrap(GigaAMAcousticMatcher.calibrate(references: refs))
+        func distance(_ heard: String, automatic: Bool) throws -> Float? {
+            let word = GigaAMDictionaryAcoustics.Word(
+                entryID: UUID(),
+                label: "Alpha",
+                profileKey: "synthetic",
+                references: refs,
+                calibration: calibration,
+                negatives: [],
+                observedSpellings: ["Alfa"],
+                needsSpellingSupport: automatic
+            )
+            return try GigaAMDictionaryAcoustics.acceptedDistance(query: sound, word: word, heard: heard)
+        }
+        XCTAssertNil(try distance("Studio", automatic: true))
+        XCTAssertNil(try distance("Alpha 5", automatic: true))
+        XCTAssertNotNil(try distance("Alfa", automatic: true))
+        XCTAssertNotNil(try distance("Studio", automatic: false))
+    }
+
     func testCorrectedContextAnchorStillRequiresItsSpellingAndRejectsNegativeAudio() throws {
         let anchorRow: [Float] = [1] + Array(repeating: 0, count: 39)
         let alternateRow: [Float] = [0.86, sqrt(1 - 0.86 * 0.86)] + Array(repeating: 0, count: 38)

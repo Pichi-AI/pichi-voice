@@ -244,6 +244,43 @@ final class GigaAMDictionaryCacheIdentityXCTests: XCTestCase {
             endOfUtteranceProbability: nil, processingDuration: 0)
     }
 
+    func testCohortDistancesStayWithinEachWordCutAndVetoSet() async throws {
+        let reference = try self.features([0, 1, 2, 3, 4, 5])
+        let other = try self.features([20, 21, 22, 23, 24, 25])
+        let model = "synthetic-checkpoint"
+        let term = GigaAMEncoderDictionary.Term(
+            entryID: UUID(),
+            label: "Alpha",
+            modelKey: model,
+            references: Array(repeating: reference, count: 10),
+            observedVariants: ["Alfa"]
+        )
+        let prepared = try GigaAMEncoderDictionary.prepare(terms: [term], modelKey: model)
+        let word = try XCTUnwrap(prepared.words.first)
+        XCTAssertEqual(word.cohorts.count, 120)
+        let source = self.transcript("Alfa.", [("Alfa.", 0, 0.24)])
+        func replay(_ features: GigaAMEncoderFeatures, veto: GigaAMEncoderFeatures) async throws -> String {
+            var adjusted = term
+            adjusted.negatives = [veto]
+            let result = try await GigaAMEncoderDictionary.correct(
+                transcript: source,
+                features: features,
+                modelKey: model,
+                words: [.init(term: adjusted, cohorts: word.cohorts)],
+                entries: []
+            )
+            return result.text
+        }
+        let matched = try await replay(reference, veto: other)
+        let vetoed = try await replay(reference, veto: reference)
+        let unrelated = try await replay(other, veto: reference)
+        let repeated = try await replay(reference, veto: other)
+        XCTAssertEqual(matched, "Alpha.")
+        XCTAssertEqual(vetoed, source.text)
+        XCTAssertEqual(unrelated, source.text)
+        XCTAssertEqual(repeated, matched)
+    }
+
     func testOneTokenCannotChooseAnUnconfirmedEndingBetweenCompoundNames() async throws {
         let reference = try self.features([0, 1, 2, 3, 4, 5])
         let distant = try self.features([20, 21, 22, 23, 24, 25])
@@ -325,6 +362,46 @@ final class GigaAMDictionaryCacheIdentityXCTests: XCTestCase {
         let claimed = try await read("орбитикс", features: reference,
             entries: [.init(triggers: ["орбитикс"], replacement: "Manual")])
         XCTAssertEqual(claimed, "🙂 орбитикс")
+    }
+
+    func testFallbackDoesNotCountDistinctOffsetsInOneRecordingTwice() {
+        func sample(_ id: UUID, _ offset: Int) -> PronunciationEnrollmentCapture {
+            PronunciationEnrollmentCapture(
+                values: [1, 0],
+                sourceFrameCount: 1,
+                modelKey: "synthetic",
+                observedText: "Alfa",
+                sourceRecordingID: id,
+                sourceFocalRange: offset..<(offset + 1)
+            )
+        }
+        let recording = UUID(), other = sample(UUID(), 0), third = sample(UUID(), 0)
+        let first = sample(recording, 0), last = sample(recording, 100)
+        XCTAssertEqual(GigaAMDictionaryAcoustics.activeCaptures([other, first, last]), [last, other])
+        XCTAssertEqual(GigaAMDictionaryAcoustics.activeCaptures([third, other, first, last]), [last, third, other])
+    }
+
+    func testAnAutomaticallyLearnedWordNeedsTextSupportEvenAfterAVoiceHit() async throws {
+        let reference = try self.features([0, 1, 2, 3, 4, 5])
+        let term = GigaAMEncoderDictionary.Term(
+            entryID: UUID(),
+            label: "Alpha",
+            modelKey: "synthetic",
+            references: [reference, reference, reference],
+            observedVariants: ["Alfa"],
+            needsSpellingSupport: true
+        )
+        let prepared = try GigaAMEncoderDictionary.prepare(terms: [term], modelKey: term.modelKey)
+        for (input, expected) in [("Alfa", "Alpha"), ("Alphaa", "Alpha"), ("Studio", "Studio")] {
+            let result = try await GigaAMEncoderDictionary.correct(
+                transcript: self.transcript(input, [(input, 0, 0.24)]),
+                features: reference,
+                modelKey: term.modelKey,
+                words: prepared.words,
+                entries: []
+            )
+            XCTAssertEqual(result.text, expected)
+        }
     }
 
     func testEncoderDictionaryCorrectionArbitrationWindowsBudgetsAndCancellation() async throws {

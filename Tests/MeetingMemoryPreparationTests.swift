@@ -54,8 +54,20 @@ nonisolated final class MeetingMemoryAudioArchive: Sendable { func clear() {} }
 nonisolated protocol MeetingMemoryAudioConsuming: Sendable {}
 nonisolated final class MeetingArchivedMemoryAudioConsumer: Sendable {}
 nonisolated final class MeetingStreamingPCMController: Sendable { func cancelAndWait() async {} }
+nonisolated struct MeetingProtectedPCMDelivery: Sendable {
+    func checkpoint(_ batch: MeetingPCMTranscriptBatch) throws {
+        preconditionFailure("Preparation must not deliver a transcript")
+    }
+}
+nonisolated struct DebugLogger: Sendable {
+    static let shared = DebugLogger()
+    func warning(_ message: String, source: String) {
+        preconditionFailure("Preparation must not consume an echo observation")
+    }
+}
 actor MeetingStreamingEchoAdmission {
-    func observe(track: MeetingAudioTrack, observation: MeetingStreamingPCMObservation) -> MeetingStreamingPCMObservation { observation }
+    enum Failure: Error { case invalidObservation }
+    func observe(track: MeetingAudioTrack, observation: MeetingStreamingPCMObservation) throws -> MeetingStreamingPCMObservation { observation }
     func admitting(_ batch: MeetingPCMTranscriptBatch) -> MeetingPCMTranscriptBatch { batch }
     func pendingRevisionBatch() -> MeetingPCMTranscriptBatch? { nil }
     func markSealed(trackID: UUID) {}

@@ -124,6 +124,146 @@ final class MeetingOwnerVoiceProfileTests: XCTestCase {
         XCTAssertTrue(MeetingOwnerVoiceVerifier.confirmedTokens(owner: reference, profiles: [reused], policy: .streamingV2).isEmpty)
     }
 
+    @MainActor
+    func testNewV5RecipePreservesEarlierAttemptsAcrossMeetingModels() throws {
+        let profile = MeetingNemotronModelProfile.experimentalFast128FP16CPU
+        let candidate = profile.ownerV5StreamingFingerprint
+        XCTAssertEqual(profile.streamingImplementationFingerprint, candidate)
+        for saved in [profile.implementationFingerprint, profile.legacyOwnerStreamingImplementationFingerprint,
+                      profile.ownerV2StreamingImplementationFingerprint, profile.ownerV3StreamingImplementationFingerprint,
+                      profile.ownerCadenceStreamingImplementationFingerprint, profile.ownerV4StreamingImplementationFingerprint,
+                      profile.ownerV4CadenceStreamingImplementationFingerprint, profile.ownerContinuityFingerprint] {
+            XCTAssertTrue(profile.acceptsStreamingImplementationFingerprint(saved))
+            XCTAssertFalse(profile.allowsShortOwnerAtEOF(implementationFingerprint: saved))
+        }
+        XCTAssertTrue(profile.requiresFullStreamingOwnerEvidence(implementationFingerprint: candidate))
+        XCTAssertTrue(profile.preservesStreamingOwnerCadenceAtEOF(implementationFingerprint: candidate))
+        XCTAssertTrue(profile.preservesStreamingOwnerEvidenceOnInconclusiveRefresh(implementationFingerprint: candidate))
+        XCTAssertTrue(profile.allowsShortOwnerAtEOF(implementationFingerprint: candidate))
+        for model in [SettingsStore.SpeechModel.gigaam, .whisperTiny, .parakeetTDT, .parakeetTDTv2, .fluidParakeetPro] {
+            func config(_ fingerprint: String) -> MeetingFinalProcessingConfiguration {
+                .init(asrModel: model.rawValue, asrArtifactFingerprint: "synthetic", languageCode: model == .gigaam ? "ru" : "en",
+                      diarizationFingerprint: fingerprint, speakerProcessingMode: .streaming)
+            }
+            let frozen = config(candidate)
+            XCTAssertNotEqual(frozen.identityFingerprint, config(profile.ownerContinuityFingerprint).identityFingerprint)
+            XCTAssertTrue(try PichiMeetingProviderFactory.modelLocator(for: frozen).supportsOwnerVoiceVerification)
+            XCTAssertThrowsError(try PichiMeetingProviderFactory.modelLocator(for: config(candidate + ";changed")))
+        }
+    }
+
+    func testV5ShortPairNeedsDistinctEvidenceStrictDistancesAndNoRival() throws {
+        let track = UUID(), reference = self.snapshot()
+        let token = self.profile(track: track, slot: 0).token
+        let a = (0..<48_000).map { Float(sin(Double($0) * 0.031)) * 0.1 }
+        let b = (0..<48_000).map { Float(sin(Double($0) * 0.041)) * 0.1 }
+        let full = MeetingOwnerVoiceVerifier.Policy.streamingV4
+        let input = MeetingSpeakerVoiceSamples(token: token, clips: [a, b])
+        let short = full.forSingleVoiceAtEOF([input])
+        XCTAssertEqual(short, .streamingV5Short)
+        XCTAssertEqual(short.diagnosticName, "streamingV5Short")
+        XCTAssertEqual(short.maximumReferenceDistance, full.maximumReferenceDistance)
+        XCTAssertLessThan(short.maximumQuerySelfDistance, full.maximumQuerySelfDistance)
+        XCTAssertEqual(full.forSingleVoiceAtEOF([input, input]), full)
+        for clips in [[a], [a, a], [a, Array(b.dropLast())], [Array(a.dropLast()), Array(b.dropLast())]] {
+            XCTAssertEqual(full.forSingleVoiceAtEOF([.init(token: token, clips: clips)]), full)
+        }
+        func result(_ first: Float, _ second: Float, frames: [Int] = [48_000, 48_000],
+                    others: [MeetingSpeakerVoiceProfile] = []) -> Set<MeetingBackendSpeakerToken> {
+            let query = MeetingSpeakerVoiceProfile(token: token, embeddings: [self.vector(first), self.vector(second)])
+            return MeetingOwnerVoiceVerifier.confirmedTokens(owner: reference, profiles: [query] + others,
+                policy: short, clipFramesByToken: [token: frames])
+        }
+        XCTAssertEqual(result(0.1, 0.2), [token])
+        XCTAssertEqual(result(0.1, 0.2, frames: [79_999, 79_999]), [token])
+        XCTAssertTrue(result(0.9, 1.1, frames: [71_999, 71_999]).isEmpty)
+        XCTAssertEqual(result(0.9, 1.1, frames: [72_000, 72_000]), [token])
+        XCTAssertTrue(result(1.15, 1.17, frames: [72_000, 72_000]).isEmpty, "Neither clip has the required margin")
+        XCTAssertTrue(result(0.9, 1.3, frames: [72_000, 72_000]).isEmpty, "A good anchor cannot excuse a failed second clip")
+        XCTAssertTrue(result(-0.5, 0.4, frames: [72_000, 72_000]).isEmpty, "The two clips must agree")
+        for proof in [[], [48_000], [47_999, 47_999], [48_000, 48_001], [80_000, 80_000]] {
+            XCTAssertTrue(result(0.1, 0.2, frames: proof).isEmpty)
+        }
+        XCTAssertTrue(result(0.1, 0.1).isEmpty)
+        XCTAssertTrue(result(0.3, 0.8).isEmpty, "The worse reference match exceeds 0.25 although V4 would allow it")
+        XCTAssertTrue(result(-0.45, 0.45).isEmpty, "Each fits enrollment, but the pair disagrees")
+        XCTAssertTrue(result(1.45, 1.5).isEmpty)
+        XCTAssertTrue(result(0.1, .pi / 2).isEmpty)
+        XCTAssertTrue(result(0.1, .nan).isEmpty)
+        XCTAssertTrue(result(0.1, 0.2, others: [self.profile(track: track, slot: 1)]).isEmpty)
+        XCTAssertTrue(result(0.1, 0.2, others: [.init(token: self.profile(track: track, slot: 1).token,
+            embeddings: [[.nan], [.nan]])]).isEmpty)
+    }
+
+    func testV5SingleVoiceWaitsForEOFAndPreservesFirstFullPair() throws {
+        let epoch = MeetingAnalysisEpochID(trackID: UUID(), ordinal: 0)
+        let audio = (0..<180_800).map { Float(sin(Double($0) * 0.031)) * 0.1 }
+        for v5 in [false, true] {
+            var collector = MeetingStreamingOwnerVoiceSamples(epoch: epoch, useAdaptiveOwnerEvidence: true,
+                                                             allowShortOwnerAtEOF: v5)
+            collector.append(audio, sourceStartSample: 0)
+            collector.collect(activity: [.init(slotIndex: 0, start: 0, end: 10.24)], processedThroughSample: 163_840)
+            let live = collector.liveExcerpts(preserveCadenceAtEOF: true)
+            XCTAssertEqual(live.first?.clips.map(\.count), v5 ? nil : [76_000, 76_000])
+            collector.collect(activity: [.init(slotIndex: 0, start: 0, end: 11.30)], processedThroughSample: audio.count, final: true)
+            let final = collector.liveExcerpts(final: true, preserveCadenceAtEOF: true)
+            XCTAssertEqual(final.first?.clips.map(\.count), v5 ? [80_000, 80_000] : nil)
+            XCTAssertTrue(collector.liveExcerpts(final: true, preserveCadenceAtEOF: true).isEmpty)
+        }
+    }
+
+    func testV5QualityAdmissionAndLateMaturityWithBriefCompetitor() throws {
+        let epoch = MeetingAnalysisEpochID(trackID: UUID(), ordinal: 0)
+        let pcm = (0..<184_000).map { Float(sin(Double($0) * 0.031)) * 0.1 }
+        func collect(_ samples: [Float]) -> [MeetingSpeakerVoiceSamples] {
+            var collector = MeetingStreamingOwnerVoiceSamples(epoch: epoch, useAdaptiveOwnerEvidence: true,
+                                                             allowShortOwnerAtEOF: true)
+            collector.append(samples, sourceStartSample: 0)
+            collector.collect(activity: [.init(slotIndex: 0, start: 0, end: Double(samples.count) / 16_000)],
+                              processedThroughSample: samples.count, final: true)
+            return collector.liveExcerpts(final: true, preserveCadenceAtEOF: true)
+        }
+        XCTAssertTrue(collect(Array(pcm.prefix(101_119))).isEmpty)
+        XCTAssertTrue(collect(Array(repeating: 0, count: 128_000)).isEmpty)
+        XCTAssertTrue(collect(Array(repeating: 1, count: 128_000)).isEmpty)
+        let pair = try XCTUnwrap(collect(Array(pcm.prefix(101_120))).first)
+        XCTAssertEqual(pair.clips, [Array(pcm[2_560..<50_560]), Array(pcm[50_560..<98_560])])
+
+        var collector = MeetingStreamingOwnerVoiceSamples(epoch: epoch, useAdaptiveOwnerEvidence: true,
+                                                         allowShortOwnerAtEOF: true)
+        collector.append(pcm, sourceStartSample: 0)
+        collector.collect(activity: [.init(slotIndex: 0, start: 0, end: 10.8), .init(slotIndex: 1, start: 0.4, end: 0.8)],
+                          processedThroughSample: 172_800)
+        XCTAssertFalse(collector.isSingleVoiceCandidate)
+        XCTAssertEqual(collector.liveExcerpts(preserveCadenceAtEOF: true).first?.clips.map(\.count), [76_000, 76_000])
+        collector.collect(activity: [.init(slotIndex: 0, start: 9, end: 11.5)], processedThroughSample: pcm.count, final: true)
+        XCTAssertFalse(collector.isSingleVoiceCandidate, "An earlier rival survives activity eviction")
+        XCTAssertEqual(collector.liveExcerpts(final: true, preserveCadenceAtEOF: true).first?.clips.map(\.count), [80_000, 80_000])
+    }
+
+    func testV5RetainedSingleVoiceUsesTheSameFinalClipsAndProof() async throws {
+        let epoch = MeetingAnalysisEpochID(trackID: UUID(), ordinal: 0)
+        let source = ShortOwnerReplay()
+        let segments = [MeetingNemotronSpeakerSegment(slotIndex: 0, start: 0, end: 8)]
+        let retained = try await MeetingSpeakerVoiceSamples.collectFirstAndLatest(epoch: epoch, source: source,
+            segments: segments, requireSuccessfulRead: true)
+        var live = MeetingStreamingOwnerVoiceSamples(epoch: epoch, useAdaptiveOwnerEvidence: true, allowShortOwnerAtEOF: true)
+        live.append(try await source.readSamples(in: 0..<source.totalSampleCount), sourceStartSample: 0)
+        live.collect(activity: segments, processedThroughSample: source.totalSampleCount, final: true)
+        let final = live.liveExcerpts(final: true, preserveCadenceAtEOF: true)
+        XCTAssertEqual(retained.map(\.clips), final.map(\.clips))
+        let token = try XCTUnwrap(retained.first?.token)
+        let profiles = [MeetingSpeakerVoiceProfile(token: token, embeddings: [self.vector(0.1), self.vector(0.2)])]
+        XCTAssertTrue(MeetingOwnerVoiceVerifier.hasCompleteEncoderResults(samples: retained, profiles: profiles))
+        let frames = MeetingOwnerVoiceVerifier.clipFramesByToken(samples: retained, profiles: profiles)
+        XCTAssertEqual(frames[token], [61_440, 61_440])
+        let policy = MeetingOwnerVoiceVerifier.Policy.streamingV4
+        XCTAssertTrue(MeetingOwnerVoiceVerifier.confirmedTokens(owner: self.snapshot(), profiles: profiles,
+            policy: policy, clipFramesByToken: frames).isEmpty)
+        XCTAssertEqual(MeetingOwnerVoiceVerifier.confirmedTokens(owner: self.snapshot(), profiles: profiles,
+            policy: policy.forSingleVoiceAtEOF(retained), clipFramesByToken: frames), [token])
+    }
+
     func testLocalStoreRoundTripPersistsOnlyBoundedEmbeddingsAndDeletionKeepsFrozenSnapshot() throws {
         let store = try self.privateStore()
         XCTAssertNil(try store.load())
@@ -175,6 +315,13 @@ final class MeetingOwnerVoiceProfileTests: XCTestCase {
         XCTAssertNil(try store.load())
         do { _ = try await service.prepare(samples: [Float](repeating: 0, count: 160_000)); XCTFail("Silence is not enrollment.") }
         catch { XCTAssertTrue(error is MeetingOwnerVoiceProfileError) }
+    }
+}
+
+private nonisolated struct ShortOwnerReplay: MeetingPCMReplaySource {
+    let totalSampleCount = 128_000
+    func readSamples(in range: Range<Int>) async throws -> [Float] {
+        range.map { Float(sin(Double($0) * 0.031)) * 0.1 }
     }
 }
 

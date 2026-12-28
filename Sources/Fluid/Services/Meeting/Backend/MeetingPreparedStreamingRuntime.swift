@@ -100,6 +100,26 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
     private var incompleteOwnerProfiles = Set<MeetingBackendSpeakerToken>()
     private var confirmedOwnerTokens: Set<MeetingBackendSpeakerToken> = []
     private var ownerEncoderUnavailable = false
+    private var ownerPreparation: Task<Void, Never>?
+
+    /// Called before publishing this adapter to the controller. The one worker
+    /// joins the task before encoding, or cancels and joins on every exit.
+    func prepareOwnerGraphIfNeeded() {
+        guard self.verifyOwnerDuringCapture, self.inferenceGate == nil, self.ownerPreparation == nil else { return }
+        self.ownerPreparation = Task(priority: .utility) { [runtime] in
+            await runtime.prepareOwnerGraph()
+        }
+    }
+
+    private func joinOwnerPreparation() async {
+        guard let preparation = self.ownerPreparation else { return }
+        await withTaskCancellationHandler {
+            await preparation.value
+        } onCancel: {
+            preparation.cancel()
+        }
+        self.ownerPreparation = nil
+    }
 
     struct OwnerEvidence: Sendable {
         let samples: [MeetingSpeakerVoiceSamples]
@@ -115,6 +135,7 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
          ownerVerificationPolicy: MeetingOwnerVoiceVerifier.Policy = .streamingV2,
          preserveOwnerCadenceAtEOF: Bool = false,
          preserveOwnerEvidenceOnInconclusiveRefresh: Bool = false,
+         allowShortOwnerAtEOF: Bool = false,
          inferenceGate: MeetingStreamingInferenceGate? = nil,
          onProgress: @escaping @Sendable (MeetingStreamingPCMObservation) async throws -> Void) {
         self.inferenceGate = inferenceGate
@@ -132,7 +153,8 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
         self.preserveOwnerEvidenceOnInconclusiveRefresh = preserveOwnerEvidenceOnInconclusiveRefresh
         self.onProgress = onProgress
         self.ownerSamples = collectOwnerEvidence
-            ? .init(epoch: .init(trackID: trackID, ordinal: 0), useAdaptiveOwnerEvidence: useAdaptiveOwnerEvidence) : nil
+            ? .init(epoch: .init(trackID: trackID, ordinal: 0), useAdaptiveOwnerEvidence: useAdaptiveOwnerEvidence,
+                    allowShortOwnerAtEOF: allowShortOwnerAtEOF && ownerVerificationPolicy == .streamingV4) : nil
     }
 
     func recognize(window: MeetingPCMProgressiveWindow, offset: TimeInterval,
@@ -294,6 +316,8 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
     /// joined cleanup is still awaited before its factory and the prepared ASR can be released.
     func cleanup() async {
         self.lock.withLock { self.closed = true }
+        self.ownerPreparation?.cancel()
+        await self.joinOwnerPreparation()
         await self.diarizer.cleanupStreaming()
         self.speakers.removeAll()
         self.ownerSamples = nil
@@ -356,6 +380,9 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
     private func verifyLiveOwner(final: Bool = false) async throws {
         guard self.verifyOwnerDuringCapture, !self.ownerEncoderUnavailable,
               let samples = self.ownerSamples?.liveExcerpts(final: final, preserveCadenceAtEOF: self.preserveOwnerCadenceAtEOF), !samples.isEmpty else { return }
+        await self.joinOwnerPreparation()
+        let policy = final && self.ownerSamples?.isSingleVoiceCandidate == true
+            ? self.ownerVerificationPolicy.forSingleVoiceAtEOF(samples) : self.ownerVerificationPolicy
         try Task.checkCancellation()
         let began = ProcessInfo.processInfo.systemUptime
         let profiles: [MeetingSpeakerVoiceProfile]
@@ -366,7 +393,7 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
                 self.incompleteOwnerProfiles.formUnion(samples.map(\.token))
                 self.traceOwnerDecision(encodedProfiles: 0, candidateProfiles: self.ownerProfiles.count,
                     fullEvidenceProfiles: self.ownerProfiles.values.filter { $0.clipFrames == [80_000, 80_000] }.count,
-                    outcome: "encoderUnavailablePreserved", final: final, since: began)
+                    outcome: "encoderUnavailablePreserved", final: final, since: began, policy: policy)
                 return
             }
             self.ownerEncoderUnavailable = true
@@ -374,7 +401,7 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
             self.confirmedOwnerTokens.removeAll(keepingCapacity: false)
             DebugLogger.shared.info("mode=streaming owner_verification=unavailable preservedAnonymousSpeech=true", source: "MeetingPCMRuntime")
             self.traceOwnerDecision(encodedProfiles: 0, candidateProfiles: 0, fullEvidenceProfiles: 0,
-                outcome: "encoderUnavailable", final: final, since: began)
+                outcome: "encoderUnavailable", final: final, since: began, policy: policy)
             return
         }
         try Task.checkCancellation()
@@ -419,7 +446,7 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
             self.confirmedOwnerTokens.removeAll(keepingCapacity: false)
             self.traceOwnerDecision(encodedProfiles: profiles.count, candidateProfiles: self.ownerProfiles.count,
                 fullEvidenceProfiles: self.ownerProfiles.values.filter { $0.clipFrames == [80_000, 80_000] }.count,
-                outcome: "incompleteEncoderEvidence", final: final, since: began)
+                outcome: "incompleteEncoderEvidence", final: final, since: began, policy: policy)
             return
         }
         let evidence = self.ownerProfiles.values.sorted { $0.profile.token.label < $1.profile.token.label }
@@ -431,7 +458,7 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
             streaming: true, clipFramesByToken: clipFramesByToken)
         var decisionOutcome: MeetingOwnerVoiceVerifier.Diagnostics.Outcome?
         let measuredOwnerTokens = MeetingOwnerVoiceVerifier.confirmedTokens(owner: self.runtime.ownerVoiceProfileSnapshot,
-            profiles: candidates, policy: self.ownerVerificationPolicy, clipFramesByToken: clipFramesByToken,
+            profiles: candidates, policy: policy, clipFramesByToken: clipFramesByToken,
             diagnostics: { details in
                 decisionOutcome = details.outcome
                 diagnosticObserver?(details)
@@ -443,13 +470,14 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
             ? self.confirmedOwnerTokens.intersection(measuredOwnerTokens) : measuredOwnerTokens
         self.traceOwnerDecision(encodedProfiles: profiles.count, candidateProfiles: candidates.count,
             fullEvidenceProfiles: evidence.filter { $0.clipFrames == [80_000, 80_000] }.count,
-            outcome: decisionOutcome?.rawValue ?? "unavailable", final: final, since: began)
+            outcome: decisionOutcome?.rawValue ?? "unavailable", final: final, since: began, policy: policy)
     }
 
     /// Both successful scoring and optional encoder failure are product decisions.
     /// Keep their scalar trace at the same post-gate boundary as emitted observations.
     private func traceOwnerDecision(encodedProfiles: Int, candidateProfiles: Int,
-                                    fullEvidenceProfiles: Int, outcome: String, final: Bool, since began: Double) {
+                                    fullEvidenceProfiles: Int, outcome: String, final: Bool, since began: Double,
+                                    policy: MeetingOwnerVoiceVerifier.Policy) {
         MeetingTimelineTrace.shared?.record("owner_verification", fields: [
             "attemptID": self.attemptID.uuidString,
             "acceptedThroughSample": String(self.update.acceptedThroughSample),
@@ -457,7 +485,7 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
             "encodedProfiles": String(encodedProfiles), "candidateProfiles": String(candidateProfiles),
             "fullEvidenceProfiles": String(fullEvidenceProfiles),
             "inconclusiveRefreshProfiles": String(self.incompleteOwnerProfiles.count),
-            "policy": self.ownerVerificationPolicy.diagnosticName,
+            "policy": policy.diagnosticName,
             "decisionOutcome": outcome,
             "confirmedCount": String(self.confirmedOwnerTokens.count),
             "confirmedSlots": self.confirmedOwnerTokens.map(\.label).sorted().joined(separator: ","),
@@ -524,6 +552,9 @@ nonisolated struct MeetingStreamingOwnerVoiceSamples: Sendable {
     #endif
     static let maximumAdaptiveVoiceFrames = 8 * (2 * adaptiveClipFrames + qualityBlockFrames)
     private let useAdaptiveOwnerEvidence: Bool
+    private let allowShortOwnerAtEOF: Bool
+    private var observedSlots = Set<Int>()
+    var isSingleVoiceCandidate: Bool { self.allowShortOwnerAtEOF && self.observedSlots.count == 1 }
     private let epoch: MeetingAnalysisEpochID
     private var pcm: [Float] = []
     private var pcmStart = 0
@@ -537,8 +568,9 @@ nonisolated struct MeetingStreamingOwnerVoiceSamples: Sendable {
     private var encodedFrameCounts = [Int](repeating: 0, count: 8)
     private var enabled = true
 
-    init(epoch: MeetingAnalysisEpochID, useAdaptiveOwnerEvidence: Bool = false) {
+    init(epoch: MeetingAnalysisEpochID, useAdaptiveOwnerEvidence: Bool = false, allowShortOwnerAtEOF: Bool = false) {
         self.epoch = epoch; self.useAdaptiveOwnerEvidence = useAdaptiveOwnerEvidence
+        self.allowShortOwnerAtEOF = allowShortOwnerAtEOF
     }
     var retainedPCMFrames: Int { self.pcm.count }
     var retainActivityFromSample: Int? {
@@ -566,15 +598,23 @@ nonisolated struct MeetingStreamingOwnerVoiceSamples: Sendable {
         }
     }
 
-    /// First decision uses two independent 3s clips. Retry after 2s of new clean speech
-    /// until 10s, then after each additional 10s. Final collection always admits pending
-    /// quality blocks; only frozen legacy recipes bypass the same novelty budget at EOF.
+    /// Ordinarily score at 6s, then after 2s of new clean speech until 10s, then each
+    /// additional 10s. The V5 exception below defers an isolated short voice and admits
+    /// first maturity. Final collection always checks pending quality blocks.
     /// Eight counters and the existing fixed PCM/clip budgets bound all retained evidence.
     mutating func liveExcerpts(final: Bool = false, preserveCadenceAtEOF: Bool = false) -> [MeetingSpeakerVoiceSamples] {
         guard self.enabled, self.useAdaptiveOwnerEvidence else { return [] }
         if final { self.flushAdaptivePending() }
         let slots = Set((0..<8).filter { slot in
             let count = self.cleanFrameCounts[slot], prior = self.encodedFrameCounts[slot]
+            if self.allowShortOwnerAtEOF {
+                // A lone short voice cannot be confirmed before EOF. Encode its final pair
+                // once. A rival restores ordinary live competition, even if it is brief.
+                if self.isSingleVoiceCandidate && !final && count < 2 * Self.adaptiveClipFrames { return false }
+                // A lagged update can jump from e.g. 9.5 to 10 clean seconds. The first
+                // full pair is due immediately, regardless of the two-second retry budget.
+                if prior < 2 * Self.adaptiveClipFrames && count >= 2 * Self.adaptiveClipFrames { return true }
+            }
             return count >= 2 * Self.clipFrames && count > prior
                 && (prior == 0 || (final && !preserveCadenceAtEOF) || count - prior >= (prior < 2 * Self.adaptiveClipFrames ? 2 * Self.sampleRate : 10 * Self.sampleRate))
         }.map { "slot-\($0)" })
@@ -681,6 +721,11 @@ nonisolated struct MeetingStreamingOwnerVoiceSamples: Sendable {
     mutating func collect(activity: [MeetingNemotronSpeakerSegment], processedThroughSample: Int, final: Bool = false) {
         guard self.enabled, processedThroughSample >= self.consumedThrough,
               processedThroughSample <= self.accepted else { return }
+        // Remember even discarded, overlapping or sub-threshold rivals. Never infer a
+        // single speaker from the number of profiles that happened to reach the encoder.
+        if self.allowShortOwnerAtEOF && self.observedSlots.count < 2 {
+            self.observedSlots.formUnion(activity.lazy.map(\.slotIndex))
+        }
         // Future frames are not scored yet. Retain the trailing edge until a later update,
         // while excluding every actual voice turn's leading/trailing 160 milliseconds.
         let edge = 2_560

@@ -52,17 +52,19 @@ nonisolated struct MeetingGrowingPhrase: Sendable {
     /// Recognizes the phrase as far as it has been spoken and returns its complete text.
     /// When the last pass over a long phrase takes a while, `draft` gets the last words first.
     mutating func recognize(
-        _ samples: [Float], isFinal: Bool, policy: MeetingGrowingPhrasePolicy,
+        _ samples: [Float], isFinal: Bool, policy: MeetingGrowingPhrasePolicy, wantsDraft: Bool,
         now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         draft: (Pass) async throws -> Void = { _ in },
         with transcribe: ([Float]) async throws -> Pass
     ) async throws -> Pass {
-        if isFinal, self.start > self.unfinished,
+        // A whole pass replaces every draft word. Only run the preceding tail pass for a
+        // listener, or when joining a finished sentence can still use its word boundaries.
+        if isFinal, wantsDraft || !self.finished.isEmpty, self.start > self.unfinished,
            samples.count - self.heard > Self.pause,
            self.costPerSecond * Double(samples.count - self.unfinished) / Self.sampleRate > 2 * Self.quickPass {
             let last = try await self.pass(over: samples, now: now, with: transcribe)
             if self.staysWhole { return last }
-            try await draft(last)
+            if wantsDraft { try await draft(last) }
         }
         let finishes = !isFinal && self.start > self.unfinished && self.lastFinishedWord(heard: self.heard) != nil
         if isFinal || finishes { self.start = self.unfinished }

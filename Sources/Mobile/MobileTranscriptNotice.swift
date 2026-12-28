@@ -22,6 +22,11 @@ struct MobileTranscriptNotice: View {
             guard let notice = self.words.notice else { return }
             UserDefaults.standard.set(true, forKey: Self.wordHintSeenKey)
             AccessibilityNotification.Announcement(self.message(notice)).post()
+            #if DEBUG && targetEnvironment(simulator)
+            // A native screenshot review can take longer than the notice.
+            // Pause its timer only for the interactive review fixture.
+            if ProcessInfo.processInfo.environment["PICHI_REVIEW_WORD_NOTICES"] == "1" { return }
+            #endif
             guard !self.stays(notice), (try? await Task.sleep(for: .seconds(10))) != nil else { return }
             if self.words.notice?.id == notice.id { self.words.notice = nil }
         }

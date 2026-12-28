@@ -77,6 +77,7 @@ preflight = '@MainActor enum PichiMeetingProviderFactory {\n' + factory[start_pr
 }
 '''
 streamingWitnesses = r'''
+    func prepareOwnerGraph() async { self.scope?.event("voice-graph-prepared") }
     var ownerVoiceProfileSnapshot: MeetingOwnerVoiceProfileSnapshot? { self.scope == nil ? nil : .init() }
     var pcmIdentityState: StreamingPinWitness { .init() }
     var pcmSpeakerNameFormat: String { "Speaker %lld" }

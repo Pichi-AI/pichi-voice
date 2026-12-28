@@ -18,6 +18,11 @@ nonisolated enum GigaAMEncoderDictionary {
         var negatives: [GigaAMEncoderFeatures] = []
         /// Exact misspellings from successfully prepared independent corrections.
         var confirmedSpellings: Set<String> = []
+        /// Optional cross-model references must prove themselves against the
+        /// full vocabulary before they can compete with a calibrated term.
+        var supplemented = false
+        /// An automatic-only target has never been deliberately trained as a voice command.
+        var needsSpellingSupport = false
         var extractorVersion = GigaAMEncoderFeatures.extractorVersion
     }
 
@@ -27,10 +32,7 @@ nonisolated enum GigaAMEncoderDictionary {
         return word.lowercased()
     }
 
-    struct Cohort: Sendable {
-        let references: [GigaAMEncoderFeatures]
-        let calibration: GigaAMAcousticMatcher.EncoderCalibration
-    }
+    typealias Cohort = GigaAMAcousticMatcher.EncoderCohort
 
     struct PreparedTerm: Sendable {
         let term: Term
@@ -251,7 +253,12 @@ nonisolated enum GigaAMEncoderDictionary {
             try Task.checkCancellation()
             // All enrolled contrasts are used where possible. Above the native
             // calibration budget, include every other term before extra versions.
-            let others = valid.filter { $0.entryID != term.entryID }
+            // A partial donor can be acoustically indistinguishable from the
+            // prefix of a complete name. It may fail its own calibration, yet
+            // still invalidate every native cohort if used as training data.
+            // Preserve the existing native calibration, including all vetoes.
+            // New terms still see every contrast and share final arbitration.
+            let others = valid.filter { $0.entryID != term.entryID && (term.supplemented || !$0.supplemented) }
             var contrasts = others.compactMap { $0.references.first }
             contrasts += term.negatives
             contrasts += others.flatMap { Array($0.references.dropFirst()) }
@@ -260,21 +267,9 @@ nonisolated enum GigaAMEncoderDictionary {
             // retained references (at most 120). Each is independently subject
             // to the existing leave-one-out and training-contrast calibration.
             // The baseline manual cohort is included without special thresholds.
-            var indices: [[Int]] = []
-            for i in 0..<(term.references.count - 2) {
-                for j in (i + 1)..<(term.references.count - 1) {
-                    for k in (j + 1)..<term.references.count { indices.append([i, j, k]) }
-                }
-            }
-            var cohorts: [Cohort] = []
-            for cohort in indices {
-                try Task.checkCancellation()
-                let refs = cohort.map { term.references[$0] }
-                guard let calibration = try GigaAMAcousticMatcher.calibrateEncoder(
-                    references: refs, contrastReferences: Array(contrasts.prefix(128))
-                ) else { continue }
-                cohorts.append(Cohort(references: refs, calibration: calibration))
-            }
+            let cohorts = try GigaAMAcousticMatcher.calibrateEncoderCohorts(
+                references: term.references, contrastReferences: Array(contrasts.prefix(128))
+            )
             if cohorts.isEmpty { diagnostics.append(.init(.uncalibrated, term.entryID)) }
             else { result.append(PreparedTerm(term: term, cohorts: cohorts)) }
         }
@@ -348,6 +343,11 @@ nonisolated enum GigaAMEncoderDictionary {
                 guard let lexical = GigaAMDictionaryLexicalEvidence.compare(
                     heard: heard, canonical: term.label, observedVariants: term.observedVariants
                 ) else { diagnostics.append(.init(.protectedContent, term.entryID)); continue }
+                if term.needsSpellingSupport,
+                   !GigaAMDictionaryLexicalEvidence.supportsCorrection(lexical, heard: heard, canonical: term.label, variants: term.observedVariants) {
+                    diagnostics.append(.init(.protectedContent, term.entryID))
+                    continue
+                }
                 let terminalLetter = lexical.protectsContent && GigaAMDictionaryLexicalEvidence.recordedTerminalLetterI(
                     heard: heard, canonical: term.label, observedVariants: term.observedVariants)
                 guard !lexical.protectsContent || terminalLetter else {
@@ -376,18 +376,19 @@ nonisolated enum GigaAMEncoderDictionary {
                     observedStemSupport = result
                     return result
                 }
+                guard var comparison = GigaAMAcousticMatcher.EncoderQuery(query: cut, references: term.references, negativeReferences: term.negatives) else {
+                    diagnostics.append(.init(.invalidReferences, term.entryID))
+                    continue
+                }
                 for cohort in prepared.cohorts {
                     try Task.checkCancellation()
-                    if let ordinary = try GigaAMAcousticMatcher.matchEncoder(query: cut, references: cohort.references,
-                        calibration: cohort.calibration, negativeReferences: term.negatives), ordinary.accepted {
+                    if let ordinary = try comparison.match(cohort), ordinary.accepted {
                         if best == nil || ordinary.distance / cohort.calibration.acceptanceDistance < best!.match.distance / best!.limit {
                             best = (ordinary, cohort.calibration.acceptanceDistance, false)
                         }
                     } else if !confident, !terminalLetter, let limit = cohort.calibration.corroboratedAcceptanceDistance,
                        supportsObservedStem(),
-                       let corroborated = try GigaAMAcousticMatcher.matchEncoderCorroborated(
-                        query: cut, references: cohort.references, calibration: cohort.calibration,
-                        negativeReferences: term.negatives), corroborated.accepted {
+                       let corroborated = try comparison.matchCorroborated(cohort), corroborated.accepted {
                         if best == nil || corroborated.distance / limit < best!.match.distance / best!.limit {
                             best = (corroborated, limit, true)
                         }

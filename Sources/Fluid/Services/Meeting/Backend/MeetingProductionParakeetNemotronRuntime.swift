@@ -664,6 +664,25 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
         DebugLogger.shared.info("idle_preparation=adopted resources=streaming", source: "MeetingPCMRuntime")
     }
 
+    /// Single-track mobile capture can start before idle preparation ran. Only
+    /// open the graph. No audio, model inference or profile escapes this scope.
+    func prepareOwnerGraph() async {
+        #if os(iOS) && arch(arm64)
+        guard self.usesDefaultVoiceModelDirectory, !Task.isCancelled else { return }
+        let directory = self.voiceModelDirectory
+        let began = MeetingPCMRuntimeDiagnostics.begin(.voicePrepare)
+        defer { MeetingPCMRuntimeDiagnostics.completed(.voicePrepare, since: began) }
+        do {
+            try await TranscriptionExecutor().runBlocking {
+                try MeetingSpeakerVoiceEncoder.prepareGraph(directory: directory, validateDefaultRoot: true)
+            }
+        } catch {
+            // Verification revalidates and opens its own pinned input on demand.
+            DebugLogger.shared.info("streaming_owner_graph=unavailable", source: "MeetingPCMRuntime")
+        }
+        #endif
+    }
+
     private func takeIdleResources() -> MeetingIdleParakeetNemotronResources? {
         self.idleResources.take()
     }
@@ -745,6 +764,8 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
             implementationFingerprint: fingerprint) ?? false
         let preserveOwnerEvidenceOnInconclusiveRefresh = profile?.preservesStreamingOwnerEvidenceOnInconclusiveRefresh(
             implementationFingerprint: fingerprint) ?? false
+        let allowShortOwnerAtEOF = trackIDs.count == 1 && profile?.allowsShortOwnerAtEOF(
+            implementationFingerprint: fingerprint) == true
         let idleResources = self.takeIdleResources()
         do {
             try idleResources?.claim(configuration: configuration, artifact: artifact)
@@ -771,7 +792,9 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                                 ownerVerificationPolicy: ownerPolicy,
                                 preserveOwnerCadenceAtEOF: preserveOwnerCadenceAtEOF,
                                 preserveOwnerEvidenceOnInconclusiveRefresh: preserveOwnerEvidenceOnInconclusiveRefresh,
+                                allowShortOwnerAtEOF: allowShortOwnerAtEOF,
                                 inferenceGate: inferenceGate, onProgress: { try await onProgress(trackID, $0) })
+                            if idleResources == nil, allowShortOwnerAtEOF { session.prepareOwnerGraphIfNeeded() }
                             sessions[trackID] = session
                         }
                         let prepared = sessions.mapValues { $0 as any MeetingPreparedStreamingPCMProcessing }
@@ -1027,13 +1050,22 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                     DebugLogger.shared.info("progressive_nonspeech_skip offset=\(offset) frames=\(samples.count) sealed=\(update.isFinal)", source: "MeetingPCMRuntime")
                 } else {
                     let draftStarted = timing.beginExclusion()
-                    recognized = try await phrase.recognize(samples, isFinal: update.isFinal, policy: phrasePolicy, draft: { draft in
-                        guard let preview, !draft.words.isEmpty else { return }
-                        try Task.checkCancellation()
-                        try await preview(self.pcmSpeechObservation(output: .init(epochID: epoch, text: draft.result.text,
-                            words: draft.words, sampleRate: 16_000, sampleCount: samples.count, spanSamples: []), epoch: epoch,
-                            offset: offset, duration: Double(samples.count) / 16_000, attemptID: attemptID, isFinal: false))
-                    }, with: { try await session.transcribeWithTimings($0) })
+                    // On Stop the foreground screen can go directly to the definitive pass.
+                    // A reader still wants the last words early, even at a reduced thermal cadence.
+                    let wantsDraft = preview != nil && permitsIntermediateObservations && sessionAllowsObservations
+                        && (!update.endsRecording || phrasePolicy != .screen || MeetingLiveTextAudience.shared.isPresent())
+                    recognized = try await phrase.recognize(samples,
+                        isFinal: update.isFinal,
+                        policy: phrasePolicy,
+                        wantsDraft: wantsDraft,
+                        draft: { draft in
+                            guard let preview, !draft.words.isEmpty else { return }
+                            try Task.checkCancellation()
+                            try await preview(self.pcmSpeechObservation(output: .init(epochID: epoch, text: draft.result.text,
+                                words: draft.words, sampleRate: 16_000, sampleCount: samples.count, spanSamples: []), epoch: epoch,
+                                offset: offset, duration: Double(samples.count) / 16_000, attemptID: attemptID, isFinal: false))
+                        },
+                        with: { try await session.transcribeWithTimings($0) })
                     // Drafts that rest in proportion to their own cost must not switch themselves off.
                     if !update.isFinal, phrasePolicy.rest > 0 { timing.endExclusion(since: draftStarted) }
                 }
@@ -1252,7 +1284,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                         && artifact.profile.requiresFullStreamingOwnerEvidence(
                             implementationFingerprint: configuration.diarizationFingerprint)
                     // Saved batch recipes retain their original read-failure behavior.
-                    // Only V4 treats a strict optional identity reread failure as abstention.
+                    // V4 and later treat a strict optional identity reread failure as abstention.
                     let legacyExcerpts = fullOwnerEvidence ? []
                         : try await MeetingSpeakerVoiceSamples.collect(epoch: epoch, source: source, segments: segments)
                     do {
@@ -1264,8 +1296,12 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
                         let clipFrames = MeetingOwnerVoiceVerifier.clipFramesByToken(samples: excerpts, profiles: profiles)
                         let complete = !fullOwnerEvidence || MeetingOwnerVoiceVerifier.hasCompleteEncoderResults(
                             samples: excerpts, profiles: profiles)
+                        let ownerPolicy: MeetingOwnerVoiceVerifier.Policy = fullOwnerEvidence ? .streamingV4 : .legacy
+                        let singleVoice = fullOwnerEvidence && artifact.profile.allowsShortOwnerAtEOF(
+                            implementationFingerprint: configuration.diarizationFingerprint)
+                            && Set(segments.lazy.map(\.slotIndex)).count == 1
                         confirmedOwner = complete ? MeetingOwnerVoiceVerifier.confirmedTokens(owner: self.ownerVoiceProfileSnapshot, profiles: profiles,
-                            policy: fullOwnerEvidence ? .streamingV4 : .legacy, clipFramesByToken: clipFrames,
+                            policy: singleVoice ? ownerPolicy.forSingleVoiceAtEOF(excerpts) : ownerPolicy, clipFramesByToken: clipFrames,
                             diagnostics: MeetingPCMRuntimeDiagnostics.ownerVerificationObserver(samples: excerpts, profiles: profiles,
                                 streaming: false, clipFramesByToken: clipFrames)) : []
                     } catch { try Task.checkCancellation() }

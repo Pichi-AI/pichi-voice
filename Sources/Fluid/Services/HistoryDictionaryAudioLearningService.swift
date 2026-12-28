@@ -6,6 +6,16 @@ import Foundation
 @MainActor
 final class HistoryDictionaryAudioLearningService {
     static let shared = HistoryDictionaryAudioLearningService()
+    private let historyStore: TranscriptionHistoryStore?
+    private let learning: DictionaryAudioLearningService?
+    private let overlay: DictionaryCorrectionOverlayController?
+
+    init(historyStore: TranscriptionHistoryStore? = nil, learning: DictionaryAudioLearningService? = nil,
+         overlay: DictionaryCorrectionOverlayController? = nil) {
+        self.historyStore = historyStore
+        self.learning = learning
+        self.overlay = overlay
+    }
 
     func enrich(candidate: AutomaticDictionaryCorrectionCandidate, selection: DictionaryHistoryWordSelection, correctionPlan: DictionaryCorrectionReplacementPlan? = nil) async -> AutomaticDictionaryCorrectionCandidate {
         guard DictionaryMatcherExperiment.sharedFeaturesEnabled,
@@ -35,88 +45,165 @@ final class HistoryDictionaryAudioLearningService {
         }
     }
 
-    /// An inline save approves the selected pronunciation and exact same-text repetitions.
-    /// The shared worker owns preparation and persistence, retiring both with the profile.
+    /// Called only after a committed edit. Scope retraction to the selected fragment,
+    /// never to an automatic repeat, a moved neighbour or a removed history row.
+    func retractReplacedApproval(previous: TranscriptionHistoryEntry, range: NSRange, profile: PrivateProfileSnapshot) {
+        guard PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork,
+              let replaced = previous.sourceFragments.first(where: { $0.range == range && $0.isValid(in: previous.sourceTranscriptText) }),
+              let approval = replaced.correctionID, let original = replaced.originalRange else { return }
+        let history = self.historyStore ?? .shared
+        let worker = self.learning ?? .shared
+        let id = previous.id
+        let raw = previous.rawText
+        let edit = DictionaryAudioLearningService.HistoryEdit(entryID: id, original: original, approvalID: approval, requestID: nil, history: history)
+        worker.enqueueRetraction(edit) {
+            guard !Task.isCancelled, PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork,
+                  let current = history.entries.first(where: { $0.id == id }),
+                  current.rawText.utf16.elementsEqual(raw.utf16),
+                  !current.sourceFragments.contains(where: { $0.correctionID == approval }),
+                  let old = try? await worker.retractHistoryApproval(edit) else { return }
+            (self.overlay ?? .shared).withdrawSavedCorrection(old.id)
+        }
+    }
+
+    /// Only a fresh, exactly mapped edit can approve a spelling. "Use original audio"
+    /// is a replay of an existing fragment and stays on the acoustic path.
     @discardableResult
     func enqueueInline(candidate: AutomaticDictionaryCorrectionCandidate, selection: DictionaryHistoryWordSelection, expectedText: String,
                        correctionPlan: DictionaryCorrectionReplacementPlan? = nil) -> Bool {
         guard let plan = correctionPlan ?? DictionaryCorrectionReplacementPlan(sourceText: selection.sourceText,
                   range: selection.range, replacement: candidate.correctedText),
-              selection.isOriginal, candidate.sourceUTF16Range == selection.range,
-              plan.text == expectedText,
+              selection.isOriginal, candidate.negativeCorrection == nil, candidate.sourceUTF16Range == selection.range,
+              plan.isCurrent(in: selection.sourceText), plan.text.utf16.elementsEqual(expectedText.utf16),
               let confirmedRange = plan.mappedRange(selection.range),
               DictionaryCorrectionReplacementPlan.isValid(confirmedRange, in: expectedText),
               (expectedText as NSString).substring(with: confirmedRange) == candidate.correctedText,
               let history = self.currentEntry(selection: selection, candidate: candidate, correctionPlan: plan),
-              history.sourceTranscriptText == expectedText, let audio = history.audio,
-              let url = DictationAudioHistoryStore.scoped(to: selection.profile).audioFileURL(for: history),
-              FileManager.default.fileExists(atPath: url.path),
-              let dictionaryEntry = Self.targetEntry(candidate: candidate, selection: selection,
-                  history: history, entries: SettingsStore.shared.customDictionaryEntries) else { return false }
-        let wasNew = !SettingsStore.shared.customDictionaryEntries.contains(dictionaryEntry)
+              history.sourceTranscriptText.utf16.elementsEqual(expectedText.utf16) else { return false }
+        let worker = self.learning ?? .shared
+        let entries = worker.dictionaryEntries
+        guard let dictionaryEntry = Self.targetEntry(candidate: candidate, selection: selection, history: history, entries: entries) else { return false }
         let confirmation = history.sourceFragments.first { $0.range == confirmedRange && $0.text == candidate.correctedText && $0.isValid(in: expectedText) }
         let approvalID = confirmation?.correctionID
-        let alignment = Self.alignmentSelection(history: history, selection: selection, candidate: candidate, plan: plan)
-        let identity = "\(selection.entryID.uuidString):\(audio.fileName):\(selection.range.location):\(selection.range.length):\(dictionaryEntry.id.uuidString):\(selection.sourceText)"
+        let alignment = history.audio.map { _ in Self.alignmentSelection(history: history, selection: selection, candidate: candidate, plan: plan) }
+        let replay = candidate.heardText == candidate.correctedText
+        guard replay || worker.learningEnabled else { return false }
         let selectedModel = SettingsStore.shared.selectedSpeechModel
-        guard let modelKey = AppServices.shared.asr.fileTranscriptionProvider.pronunciationProfileModelKey else { return false }
-        let evidenceID = Self.requestID(identity: identity, model: selectedModel.rawValue, modelKey: modelKey)
+        let modelKey = history.audio == nil ? nil : AppServices.shared.asr.fileTranscriptionProvider.pronunciationProfileModelKey
         let generation = DictionaryMatcherExperiment.generation
-        let isValid: @MainActor () -> Bool = {
+        let identity = approvalID.map { "\(replay ? "replay" : "edit"):\($0)" } ?? "\(selection.range.location):\(selection.range.length):\(selection.sourceText)"
+        let requestID = modelKey.map {
+            Self.requestID(identity: "\(history.id):\(history.audio?.fileName ?? ""):\(dictionaryEntry.id):\(identity)", model: selectedModel.rawValue, modelKey: $0)
+        }
+        let approved: @MainActor () -> Bool = {
             guard PrivateProfileStorage.isReadable(selection.profile), PrivateProfileStorage.acceptsNewWork,
-                  SettingsStore.shared.selectedSpeechModel == selectedModel,
-                  AppServices.shared.asr.fileTranscriptionProvider.pronunciationProfileModelKey == modelKey,
-                  DictionaryMatcherExperiment.sharedFeaturesEnabled, generation == DictionaryMatcherExperiment.generation,
-                  DictionaryAudioLearningService.entryStillEligible(dictionaryEntry, entries: SettingsStore.shared.customDictionaryEntries, allowMissing: wasNew),
-                  FileManager.default.fileExists(atPath: url.path),
-                  let current = TranscriptionHistoryStore.shared.entries.first(where: { $0.id == selection.entryID }) else { return false }
-            let approvalStillPresent: Bool
-            if let approvalID {
-                approvalStillPresent = current.sourceFragments.contains {
-                    $0.correctionID == approvalID && $0.text == candidate.correctedText && $0.isValid(in: current.sourceTranscriptText)
-                }
-            } else {
-                // Legacy groups have no durable identity. Keep their conservative
-                // snapshot guard until an explicit edit establishes provenance.
-                approvalStillPresent = current.sourceTranscriptText == expectedText
+                  replay || worker.learningEnabled,
+                  let current = (self.historyStore ?? .shared).entries.first(where: { $0.id == history.id }),
+                  current.rawText.utf16.elementsEqual(history.rawText.utf16) else { return false }
+            guard let approvalID else { return current.sourceTranscriptText.utf16.elementsEqual(expectedText.utf16) }
+            return current.sourceFragments.contains {
+                $0.correctionID == approvalID && $0.originalRange == confirmation?.originalRange &&
+                    $0.text == candidate.correctedText && $0.isValid(in: current.sourceTranscriptText)
             }
-            return approvalStillPresent && current.rawText == history.rawText && current.audio == audio &&
-                DictationAudioHistoryStore.scoped(to: selection.profile).audioFileURL(for: current) == url
+        }
+        func enqueueAudio(_ saved: DictionaryAudioLearningService.SavedCorrection?) -> Bool {
+            guard let audio = history.audio, let modelKey, let requestID, let alignment,
+                  let url = DictationAudioHistoryStore.scoped(to: selection.profile).audioFileURL(for: history) else { return false }
+            return self.enqueueAudio(entry: saved?.entry ?? dictionaryEntry,
+                worker: worker,
+                evidenceID: requestID,
+                receipt: saved,
+                isValid: {
+                    guard approved(), SettingsStore.shared.selectedSpeechModel == selectedModel,
+                          AppServices.shared.asr.fileTranscriptionProvider.pronunciationProfileModelKey == modelKey,
+                          DictionaryMatcherExperiment.sharedFeaturesEnabled, generation == DictionaryMatcherExperiment.generation,
+                          FileManager.default.fileExists(atPath: url.path),
+                          let current = (self.historyStore ?? .shared).entries.first(where: { $0.id == history.id }) else { return false }
+                    return current.audio == audio && DictationAudioHistoryStore.scoped(to: selection.profile).audioFileURL(for: current) == url
+                }, prepare: {
+                    let recording = try await AppServices.shared.asr.historyDictionaryRecording(
+                        fileURL: url, recordingID: Self.recordingID(entryID: history.id, fileName: audio.fileName), profile: selection.profile, ownedByLearningWorker: true
+                    )
+                    try Task.checkCancellation()
+                    guard approved(), recording.alignment.modelKey == modelKey else { return nil }
+                    let evidence = try DictionaryLearningAlignmentResolver.resolve(
+                        recording: recording,
+                        deliveredTextBeforeEdit: alignment.text,
+                        selectedUTF16Range: alignment.range,
+                        observedText: alignment.observed
+                    )
+                    // The newly decoded spelling belongs only to the audio sample.
+                    let rawObserved = recording.alignment.words[evidence.sourceWordRange].map(\.text).joined(separator: " ")
+                    guard let observed = DictionaryCorrectionEditPolicy.acousticSpelling(rawObserved) else { return nil }
+                    return DictionaryLearningAudioEvidence(recordingID: evidence.recordingID,
+                        modelKey: evidence.modelKey,
+                        observedText: observed,
+                        sourceWordRange: evidence.sourceWordRange,
+                        sourceSampleRange: evidence.sourceSampleRange,
+                        focalSampleRange: evidence.focalSampleRange,
+                        samples: evidence.samples,
+                        featureFrames: evidence.featureFrames)
+                })
+        }
+        guard !replay, let approvalID, let original = confirmation?.originalRange,
+              history.originalSourceRange(for: confirmedRange) == original,
+              !history.dictionaryReplacements.contains(where: { NSIntersectionRange($0.range, original).length > 0 }),
+              selection.heardText == candidate.heardText,
+              DictionaryCorrectionReplacementPlan.exactTermRanges(of: candidate.heardText, in: selection.sourceText, scope: selection.range) == [selection.range]
+        else { return enqueueAudio(nil) }
+        let edit = DictionaryAudioLearningService.HistoryEdit(entryID: history.id, original: original, approvalID: approvalID, requestID: requestID, history: self.historyStore ?? .shared)
+        let sampleID = requestID.flatMap { id in modelKey.map { Self.sampleID(for: id, modelKey: $0) } } ?? approvalID
+        let wasNew = !entries.contains(dictionaryEntry)
+        return worker.enqueueHistoryEdit {
+            guard approved() else { return }
+            let prior: DictionaryAudioLearningService.SavedCorrection?
+            do { prior = try await worker.supersedeHistoryEdit(edit) } catch { return }
+            let panel = self.overlay ?? DictionaryCorrectionOverlayController.shared
+            if let prior { panel.withdrawSavedCorrection(prior.id) }
+            guard approved(), !Task.isCancelled,
+                  DictionaryAudioLearningService.entryStillEligible(dictionaryEntry, entries: worker.dictionaryEntries, allowMissing: wasNew) else { return }
+            let originalText = (history.rawText as NSString).substring(with: original)
+            guard originalText != candidate.correctedText else { return }
+            let confirmed = originalText == candidate.heardText ||
+                (prior?.correctedText == candidate.heardText && prior?.heardText == originalText)
+            guard confirmed, DictionaryCorrectionEditPolicy.allows(heard: originalText, corrected: candidate.correctedText) else {
+                _ = enqueueAudio(nil)
+                return
+            }
+            let correction = AutomaticDictionaryCorrectionCandidate(heardText: originalText, correctedText: candidate.correctedText)
+            let receipt = worker.saveCorrectionWithoutAudio(candidate: correction, evidenceID: sampleID, learnSpelling: true, history: edit, isValid: approved)
+            if let receipt { panel.showSavedCorrection(receipt) }
+            _ = enqueueAudio(receipt)
+        }
+    }
+
+    private func enqueueAudio(entry dictionaryEntry: SettingsStore.CustomDictionaryEntry, worker: DictionaryAudioLearningService,
+                              evidenceID: UUID, receipt: DictionaryAudioLearningService.SavedCorrection?,
+                              isValid approved: @escaping @MainActor () -> Bool,
+                              prepare: @escaping @MainActor () async throws -> DictionaryLearningAudioEvidence?) -> Bool {
+        let wasNew = !worker.dictionaryEntries.contains(dictionaryEntry)
+        let isValid: @MainActor () -> Bool = {
+            // For published targets the worker validates the expected trigger prefix, including sibling Undo.
+            approved() && (!wasNew || DictionaryAudioLearningService.entryStillEligible(dictionaryEntry, entries: worker.dictionaryEntries, allowMissing: true))
         }
         let publishTarget: (@MainActor () -> DictionaryAudioLearningService.TargetPublication)?
         if wasNew {
             publishTarget = {
                 guard isValid() else { return .rejected }
-                if SettingsStore.shared.customDictionaryEntries.contains(where: { $0.id == dictionaryEntry.id }) { return .unchanged }
-                guard DictionaryAudioLearningService.entryStillEligible(dictionaryEntry, entries: SettingsStore.shared.customDictionaryEntries, allowMissing: true) else { return .rejected }
-                SettingsStore.shared.customDictionaryEntries.append(dictionaryEntry)
-                return .created
+                return worker.publishHistoryTarget(dictionaryEntry)
             }
         } else {
             publishTarget = nil
         }
-        return DictionaryAudioLearningService.shared.enqueue(entry: dictionaryEntry, evidenceID: evidenceID, isValid: isValid,
-            isCurrentBeforePreparation: isValid, publishTarget: publishTarget) {
-            guard isValid() else { return nil }
-            let recording = try await AppServices.shared.asr.historyDictionaryRecording(
-                fileURL: url, recordingID: Self.recordingID(entryID: history.id, fileName: audio.fileName), profile: selection.profile, ownedByLearningWorker: true
-            )
-            try Task.checkCancellation()
-            guard isValid(), recording.alignment.modelKey == modelKey else { return nil }
-            let evidence = try DictionaryLearningAlignmentResolver.resolve(
-                recording: recording, deliveredTextBeforeEdit: alignment.text,
-                selectedUTF16Range: alignment.range, observedText: alignment.observed
-            )
-            // A saved group's displayed spelling is already canonical. Preserve
-            // the freshly aligned original ASR spelling as the learned error,
-            // rather than teaching the matcher that the canonical label failed.
-            let rawObserved = recording.alignment.words[evidence.sourceWordRange].map(\.text).joined(separator: " ")
-            guard let observed = DictionaryCorrectionEditPolicy.acousticSpelling(rawObserved), isValid() else { return nil }
-            return DictionaryLearningAudioEvidence(recordingID: evidence.recordingID, modelKey: evidence.modelKey,
-                observedText: observed, sourceWordRange: evidence.sourceWordRange,
-                sourceSampleRange: evidence.sourceSampleRange, focalSampleRange: evidence.focalSampleRange,
-                samples: evidence.samples, featureFrames: evidence.featureFrames)
-        }
+        return worker.enqueue(entry: dictionaryEntry,
+            evidenceID: evidenceID,
+            isValid: isValid,
+            isCurrentBeforePreparation: wasNew ? isValid : nil,
+            publishTarget: publishTarget,
+            didPersist: { audio in
+                guard receipt?.id == audio.id, !audio.wasAlreadyPresent else { return }
+                (self.overlay ?? .shared).updateSavedCorrection(audio)
+            }, prepare: prepare)
     }
 
     /// Explicit replay of persisted user-confirmed groups, through the same worker
@@ -124,7 +211,7 @@ final class HistoryDictionaryAudioLearningService {
     func enqueueSavedCorrection(entryID: UUID, fragmentIndex: Int, expectedSourceText: String) -> Int {
         let profile = PrivateProfileStorage.current
         guard PrivateProfileStorage.isReadable(profile), PrivateProfileStorage.acceptsNewWork,
-              let entry = TranscriptionHistoryStore.shared.entries.first(where: { $0.id == entryID }),
+              let entry = (self.historyStore ?? .shared).entries.first(where: { $0.id == entryID }),
               entry.sourceTranscriptText == expectedSourceText, entry.correctedRawText != nil, entry.audio != nil,
               (0..<128).contains(fragmentIndex), entry.sourceFragments.indices.contains(fragmentIndex) else { return 0 }
         let fragment = entry.sourceFragments[fragmentIndex]
@@ -147,7 +234,7 @@ final class HistoryDictionaryAudioLearningService {
             guard history.correctedRawText != nil,
                   history.sourceFragments.contains(where: { $0.range == selection.range && $0.isValid(in: history.sourceTranscriptText) }) else { return nil }
         }
-        return DictionaryAudioLearningService.correctionTarget(label: corrected, entries: entries)
+        return DictionaryAudioLearningService.correctionTarget(heard: "", corrected: corrected, entries: entries)?.entry
     }
 
     /// Deleting an old sample must not cancel a replay after an artifact
@@ -172,7 +259,7 @@ final class HistoryDictionaryAudioLearningService {
     private func currentEntry(selection: DictionaryHistoryWordSelection, candidate: AutomaticDictionaryCorrectionCandidate,
                               correctionPlan: DictionaryCorrectionReplacementPlan? = nil) -> TranscriptionHistoryEntry? {
         guard PrivateProfileStorage.isReadable(selection.profile), PrivateProfileStorage.acceptsNewWork,
-              let entry = TranscriptionHistoryStore.shared.entries.first(where: { $0.id == selection.entryID }) else { return nil }
+              let entry = (self.historyStore ?? .shared).entries.first(where: { $0.id == selection.entryID }) else { return nil }
         let expected = (correctionPlan ?? DictionaryCorrectionReplacementPlan(sourceText: selection.sourceText,
             range: selection.range, replacement: candidate.correctedText))?.text
         let currentText = selection.isOriginal ? entry.sourceTranscriptText : (entry.clipboardText ?? "")

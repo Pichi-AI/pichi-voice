@@ -126,6 +126,13 @@ nonisolated enum GigaAMDictionaryLexicalEvidence {
         self.tokens(text)?.map(\.key)
     }
 
+    /// A profile built solely from corrections cannot claim an unrelated word
+    /// by audio alone. All acoustic checks and vetoes still apply afterwards.
+    static func supportsCorrection(_ comparison: Comparison, heard: String, canonical: String, variants: [String]) -> Bool {
+        comparison.matchesObservedVariant || self.supportsCanonicalComponents(heard: heard, canonical: canonical) ||
+            self.observedStemSupport(heard: heard, canonical: canonical, observedVariants: variants)
+    }
+
     /// A recorded spelling may corroborate a grammatical ending, but cannot
     /// authorize a correction by itself. Keep all vowels and component boundaries
     /// here: consonant-only similarity would confuse ordinary words and names.

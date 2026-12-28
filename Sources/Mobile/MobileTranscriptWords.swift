@@ -216,8 +216,9 @@ import Foundation
         if !everywhere {
             step.lesson = await self.dictionary.learn(
                 target.lesson,
-                in: target.row,
-                isPlaceKnownByWord: isHeardForgotten && target.isOnlyOneInRow,
+                in: target.row.map { .init(recording: self.session.id, row: $0, offset: target.offset) },
+                isHeardForgotten: isHeardForgotten,
+                isOnlyOneInRow: target.isOnlyOneInRow,
                 languageCode: languageCode,
                 isRussian: target.isRussian
             )
@@ -274,6 +275,8 @@ import Foundation
         let range: Range<String.Index>
         /// The row where the place begins.
         let row: MeetingTranscriptSegmentID?
+        /// Measured in the original row so earlier corrections can change length.
+        let offset: Int
         /// The row has no second word like this one.
         let isOnlyOneInRow: Bool
         let lesson: WordDictionaryLearning.Correction
@@ -287,9 +290,16 @@ import Foundation
             self.paragraphs = paragraphs
             self.paragraph = place.paragraph
             self.range = place.range
-            let row = words.row(at: place.range.lowerBound), shown = words.text[place.range]
-            self.row = row
-            self.isOnlyOneInRow = !words.rows.contains { $0.id == row && $0.text.ranges(of: shown).count > 1 }
+            let shown = words.text[place.range]
+            let ranges = WordRowEdits.ranges(of: words.rows.map(\.text), in: words.text) ?? []
+            let first = zip(words.rows, ranges).first { place.range.lowerBound < $0.1.upperBound }
+            self.row = first?.0.id
+            if let start = first?.1.lowerBound, start < place.range.lowerBound {
+                self.offset = words.heard(at: start..<place.range.lowerBound).utf16.count
+            } else {
+                self.offset = 0
+            }
+            self.isOnlyOneInRow = (first?.0.text.ranges(of: shown).count ?? 0) <= 1
             self.lesson = .init(
                 heard: words.heard(at: place.range),
                 shown: String(shown),
@@ -424,7 +434,7 @@ import Foundation
         self.notice = nil
         self.enqueue {
             guard let correction = self.coordinator.latestCorrectionID(sessionID: self.session.id) else { return }
-            try await self.undo(self.dictionary.step(of: correction))
+            try await self.undo(Step(correction: correction))
         }
     }
 
@@ -437,7 +447,7 @@ import Foundation
             }
             self.take(session)
         }
-        try self.dictionary.undo(step)
+        try self.dictionary.undo(step, of: self.session.id)
     }
 }
 

@@ -72,6 +72,71 @@ final class MobileLinkScreenTests: XCTestCase {
         #endif
     }
 
+    func testHistoryRefreshDistinguishesProcessingProgressFromASavedResult() {
+        let id = UUID()
+        let progress = MeetingCoordinatorState.processing(id, .transcribing)
+        let finishing = MeetingCoordinatorState.processing(id, .completed)
+        let failure = MeetingSessionFailure(
+            id: UUID(),
+            occurredAt: Date(),
+            domain: .persistence,
+            code: "synthetic",
+            message: "Synthetic save failure",
+            recoverable: true
+        )
+        XCTAssertFalse(MobileMeetingRoot.reloadsHistory(from: .recording(id), to: .stopping(id)))
+        XCTAssertTrue(MobileMeetingRoot.reloadsHistory(from: .stopping(id), to: .processing(id, .pending)))
+        // SwiftUI can see several stages together, including a different recording resuming.
+        XCTAssertTrue(MobileMeetingRoot.reloadsHistory(from: .recordingDegraded(id), to: progress))
+        XCTAssertTrue(MobileMeetingRoot.reloadsHistory(from: .processing(UUID(), .finalizing), to: progress))
+        XCTAssertFalse(MobileMeetingRoot.reloadsHistory(from: .processing(id, .pending), to: progress))
+        XCTAssertFalse(MobileMeetingRoot.reloadsHistory(from: progress, to: finishing))
+        XCTAssertTrue(MobileMeetingRoot.reloadsHistory(from: finishing, to: .completed(id)))
+        XCTAssertTrue(MobileMeetingRoot.reloadsHistory(from: finishing, to: .failed(id, failure)))
+        XCTAssertTrue(MobileMeetingRoot.reloadsHistory(from: .stopping(id), to: .interrupted(id)))
+    }
+
+    func testStopReadsHistoryAtProcessingAndCompletionWithoutCompetingWithTheLiveTail() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("The synthetic window belongs on a task-owned simulator")
+        #else
+        let fixture = try MobileKioskRecordingTests.Fixture(streams: true)
+        addTeardownBlock { await fixture.cleanup() }
+        let recording = try await fixture.coordinator.startRecording(configuration: fixture.configuration)
+        let store = CountingStore(inner: fixture.store)
+        let model = LinkModel()
+        model.answersLink = false
+        let window = try RootWindow(coordinator: fixture.coordinator, store: store, model: model)
+        defer { window.close() }
+        try await until("The window has loaded the recording") { await store.lastRead?.id == recording.id }
+        let beforeStop = await store.historyReads
+
+        // Hold each side of the handoff so the window observes Stop even on a fast simulator.
+        let tail = AsyncStream.makeStream(of: Void.self)
+        await fixture.capture.onStop { _ in for await _ in tail.stream {} }
+        fixture.processing.hold = true
+        defer {
+            tail.continuation.finish()
+            fixture.processing.finish()
+        }
+        let stopped = Task { try await fixture.coordinator.stopAndTranscribe() }
+        try await until("The recording screen shows Stop") { model.shownState == .stopping(recording.id) }
+        tail.continuation.finish()
+        try await until("The list receives the processing recording") { await store.lastRead?.state == .processing }
+        let reads = await store.historyReads
+        XCTAssertEqual(reads, beforeStop + 1)
+        fixture.processing.finish()
+        let result = try await stopped.value
+        try await until("History gets the saved result") { await store.lastRead?.state == .completed }
+        let finalReads = await store.historyReads
+        XCTAssertEqual(finalReads, beforeStop + 2)
+        let saved = await store.lastRead
+        XCTAssertEqual(saved?.id, recording.id)
+        XCTAssertEqual(saved?.transcriptSegments.map(\.text), [MobileKioskRecordingTests.Fixture.secret])
+        XCTAssertEqual(saved?.processingAttempts.last?.id, result.processingAttempts.last?.id)
+        #endif
+    }
+
     /// The page of a recording Pichi could not finish opens by itself once. A link answered later
     /// reads the list again and leaves the person where they were.
     func testALinkDoesNotReopenThePageOfAnUnfinishedRecording() async throws {
@@ -203,11 +268,12 @@ final class MobileLinkScreenTests: XCTestCase {
         @Published var answersLink = true
         /// What the page was drawn with last.
         var shown = true
+        var shownState: MeetingCoordinatorState?
     }
 
     private struct LinkedRoot: View {
         @ObservedObject var model: LinkModel
-        let coordinator: MeetingSessionCoordinator
+        @ObservedObject var coordinator: MeetingSessionCoordinator
         let store: any MeetingSessionStoring
 
         var body: some View {
@@ -219,6 +285,7 @@ final class MobileLinkScreenTests: XCTestCase {
                 microphones: { .init(identities: [], defaultCoreAudioUID: nil) })
                 .environment(\.mobileLinkAnswering, model.answersLink)
                 .environment(\.scenePhase, .active)
+                .onChange(of: coordinator.state) { _, state in model.shownState = state }
         }
     }
 
@@ -282,12 +349,15 @@ final class MobileLinkScreenTests: XCTestCase {
     private actor CountingStore: MeetingSessionStoring {
         private let inner: MeetingSessionStore
         private(set) var historyReads = 0
+        private(set) var lastRead: MeetingSession?
 
         init(inner: MeetingSessionStore) { self.inner = inner }
 
         func loadHistory() async throws -> [MeetingSession] {
             historyReads += 1
-            return try await inner.loadHistory()
+            let sessions = try await inner.loadHistory()
+            lastRead = sessions.first
+            return sessions
         }
         func create(_ session: MeetingSession) async throws { try await inner.create(session) }
         func save(_ session: MeetingSession) async throws { try await inner.save(session) }

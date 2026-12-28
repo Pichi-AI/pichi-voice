@@ -27,7 +27,7 @@ nonisolated enum WordDictionaryLearning {
     /// before the lists that recordings are corrected by, when some are off.
     static func learn(
         _ correction: Correction, into entries: [Entry], from dictionary: WordDictionaryCorrector, active: WordDictionaryCorrector? = nil,
-        isOrdinary: (String) -> Bool
+        confirmed: (Entry, String?) -> Void = { _, _ in }, isOrdinary: (String) -> Bool
     ) -> (entries: [Entry], words: [String]) {
         var entries = entries, words: [String] = []
         for part in self.parts(of: correction) {
@@ -35,7 +35,7 @@ nonisolated enum WordDictionaryLearning {
                 if part.shown != part.heard { self.keep(part.written, in: &entries, from: active ?? dictionary) }
                 continue
             }
-            guard let word = self.learnOne(part, into: &entries, from: dictionary, isOrdinary: isOrdinary) else { continue }
+            guard let word = self.learnOne(part, into: &entries, from: dictionary, confirmed: confirmed, isOrdinary: isOrdinary) else { continue }
             words.append(word)
         }
         return (entries, words)
@@ -220,7 +220,8 @@ nonisolated enum WordDictionaryLearning {
     }
 
     private static func learnOne(
-        _ correction: Correction, into entries: inout [Entry], from dictionary: WordDictionaryCorrector, isOrdinary: (String) -> Bool
+        _ correction: Correction, into entries: inout [Entry], from dictionary: WordDictionaryCorrector,
+        confirmed: (Entry, String?) -> Void, isOrdinary: (String) -> Bool
     ) -> String? {
         let (shown, written) = (correction.shown, correction.written)
         let heardWords = self.words(correction.heard)[...], writtenWords = self.words(written)[...]
@@ -254,7 +255,11 @@ nonisolated enum WordDictionaryLearning {
         // Any other listed word may be right elsewhere, so only a word nobody knows is replaced everywhere.
         let isRule = isUnknown && self.canReplace(pair.heard, by: pair.word, isOrdinary) && (listed != nil || self.isSameCase(pair.heard, pair.word))
         guard isRule || (listed == nil ? self.isWord(pair.word, for: correction.heard) && !self.isOrdinary(pair.word, isOrdinary) : isRespelled)
-        else { return nil }
+        else {
+            // An existing spelling may be confirmed even when the heard word is ordinary.
+            if let place, entries[place].replacement == pair.word { confirmed(entries[place], nil) }
+            return nil
+        }
 
         var entry = place.map { entries[$0] } ?? Entry(triggers: [], replacement: pair.word)
         entry.replacement = pair.word
@@ -263,6 +268,8 @@ nonisolated enum WordDictionaryLearning {
             for heard in [pair.heard, correction.heard] { self.removeRule(for: heard, from: &entries) }
             entries[place ?? 0].triggers.append(pair.heard)
         }
+        // Report the exact entry and the rule in its listed form, even on a repeat.
+        confirmed(entries[place ?? 0], isRule ? pair.heard : nil)
         return pair.word
     }
 

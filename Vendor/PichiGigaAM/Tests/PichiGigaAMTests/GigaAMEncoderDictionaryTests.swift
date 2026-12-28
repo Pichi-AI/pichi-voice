@@ -151,6 +151,104 @@ final class GigaAMEncoderDictionaryTests: XCTestCase {
         catch is CancellationError {} catch { XCTFail("Unexpected error: \(error)") }
     }
 
+    func testSharedCohortDistancesPreserveEveryOrderedCalibrationAndDecision() throws {
+        typealias Matcher = GigaAMAcousticMatcher
+        let unrelated = try self.word(label: 1, frames: 8)
+        let short = try self.word(frames: 3)
+        let query = try self.word(frames: 8, variation: 0.12)
+        let references = try (0..<10).map { try self.word(frames: 8 + $0 % 3, variation: Float($0) / 30) }
+        var mixed = references
+        mixed[1] = short
+        mixed[2] = references[3]
+        mixed[4] = unrelated
+        for refs in [Array(references.prefix(3)), references, mixed] {
+            let contrasts = [unrelated, short]
+            let batches = try Matcher.calibrateEncoderCohorts(references: refs, contrastReferences: contrasts)
+            var expected: [Matcher.EncoderCalibration] = []
+            for i in 0..<(refs.count - 2) {
+                for j in (i + 1)..<(refs.count - 1) {
+                    for k in (j + 1)..<refs.count {
+                        let triple = [refs[i], refs[j], refs[k]]
+                        if let calibration = try Matcher.calibrateEncoder(references: triple, contrastReferences: contrasts) {
+                            expected.append(calibration)
+                        }
+                    }
+                }
+            }
+            XCTAssertFalse(expected.isEmpty)
+            if refs == references { XCTAssertEqual(expected.count, 120) }
+            XCTAssertEqual(batches.map(\.calibration), expected)
+            for negatives in [[short, unrelated], [unrelated, query]] {
+                var comparison = try XCTUnwrap(Matcher.EncoderQuery(query: query, references: refs, negativeReferences: negatives))
+                for cohort in batches {
+                    let plain = try Matcher.matchEncoder(
+                        query: query,
+                        references: cohort.references,
+                        calibration: cohort.calibration,
+                        negativeReferences: negatives
+                    )
+                    let supported = try Matcher.matchEncoderCorroborated(
+                        query: query,
+                        references: cohort.references,
+                        calibration: cohort.calibration,
+                        negativeReferences: negatives
+                    )
+                    XCTAssertEqual(try comparison.match(cohort), plain)
+                    XCTAssertEqual(try comparison.matchCorroborated(cohort), supported)
+                }
+            }
+        }
+    }
+
+    func testCohortInputIdentityDurationBoundsAndContradictions() throws {
+        typealias Matcher = GigaAMAcousticMatcher
+        let refs = try [8, 9, 10, 11].map { try self.word(frames: $0) }
+        let tooLong = try self.word(frames: 40)
+        let another = try self.word(label: 1)
+        let prepared = try Matcher.calibrateEncoderCohorts(references: refs)
+        let last = try XCTUnwrap(prepared.last)
+        var stale = try XCTUnwrap(Matcher.EncoderQuery(query: refs[1], references: [refs[0], refs[1], refs[2], another]))
+        XCTAssertNil(try stale.match(last))
+        var truncated = try XCTUnwrap(Matcher.EncoderQuery(query: refs[1], references: Array(refs.prefix(3))))
+        XCTAssertNil(try truncated.match(last))
+        var mismatch = try XCTUnwrap(Matcher.EncoderQuery(query: tooLong, references: refs))
+        for cohort in prepared { XCTAssertNil(try mismatch.match(cohort)) }
+        var same = try XCTUnwrap(Matcher.EncoderQuery(query: refs[0], references: refs))
+        XCTAssertNil(try same.matchCorroborated(last))
+        let contradictory = [GigaAMEncoderFeatures](repeating: refs[0], count: 4)
+        XCTAssertTrue(try Matcher.calibrateEncoderCohorts(references: contradictory, contrastReferences: [refs[0]]).isEmpty)
+        XCTAssertTrue(try Matcher.calibrateEncoderCohorts(references: Array(refs.prefix(2))).isEmpty)
+        XCTAssertTrue(try Matcher.calibrateEncoderCohorts(references: Array(repeating: refs[0], count: 11)).isEmpty)
+        XCTAssertTrue(try Matcher.calibrateEncoderCohorts(references: refs, contrastReferences: Array(repeating: another, count: 129)).isEmpty)
+        XCTAssertNil(Matcher.EncoderQuery(query: refs[0], references: refs, negativeReferences: Array(repeating: another, count: 33)))
+    }
+
+    func testCancellationStillStopsReusedDistances() async throws {
+        typealias Matcher = GigaAMAcousticMatcher
+        let refs = try [8, 9, 10, 11].map { try self.word(frames: $0) }
+        let groups = try Matcher.calibrateEncoderCohorts(references: refs)
+        let first = try XCTUnwrap(groups.first)
+        var comparison = try XCTUnwrap(Matcher.EncoderQuery(query: refs[0], references: refs))
+        XCTAssertNotNil(try comparison.match(first))
+        let cancellation = Task { [comparison] in
+            var warmed = comparison
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                _ = try Matcher.calibrateEncoderCohorts(references: refs)
+                XCTFail("Cancelled calibration ran")
+            } catch is CancellationError {}
+            do {
+                _ = try warmed.match(first)
+                XCTFail("Cancelled query returned a cached result")
+            } catch is CancellationError {}
+            do {
+                _ = try warmed.matchCorroborated(first)
+                XCTFail("Cancelled corroboration returned a result")
+            } catch is CancellationError {}
+        }
+        try await cancellation.value
+    }
+
     private func word(label: Int = 0, frames: Int = 24, variation: Float = 0) throws -> GigaAMEncoderFeatures {
         var values = [Float](repeating: 0, count: frames * 768)
         for frame in 0..<frames {
