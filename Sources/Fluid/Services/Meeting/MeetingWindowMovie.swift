@@ -193,19 +193,30 @@ final nonisolated class MeetingWindowMovieWriter {
     }
 
     func finish(at time: CMTime, reason: Status) async -> Status {
-        latest = nil
         guard let first, let last else {
+            latest = nil
             if writer.status == .writing { writer.cancelWriting() }
             return reason == .completed ? .unavailable : reason
         }
         // A failed or stalled stream may not stretch a stale picture across the whole meeting.
         let end = max(last + CMTime(value: 1, timescale: 600), min(time, last + CMTime(seconds: 1.25, preferredTimescale: 600)))
+        // A clean stop can arrive before the next heartbeat. Make one nonblocking
+        // attempt to write an already admitted picture without moving the end.
+        var outcome = reason
+        if reason == .completed, time.isNumeric, let latest, latest.time > last,
+           writer.status == .writing, input.isReadyForMoreMediaData {
+            let at = max(latest.time, last + CMTime(value: 1, timescale: encoding.fps))
+            if at < end {
+                do { try append(nil, at: at) } catch { outcome = self.failure }
+            }
+        }
+        latest = nil
         if writer.status == .writing {
             writer.endSession(atSourceTime: end - first)
             input.markAsFinished()
             await writer.finishWriting()
         }
-        let status = writer.status == .completed ? reason : self.failure
+        let status = writer.status == .completed ? outcome : self.failure
         do {
             let movie = MeetingWindowMovie(startSeconds: (first - origin).seconds, endSeconds: (end - origin).seconds, status: status)
             try movie.save(in: directory)
