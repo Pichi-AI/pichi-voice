@@ -1271,6 +1271,7 @@ test('popup is the sole control sender and may only choose a fresh and unique ac
     assert.equal(conflict.multiple, true);
     assert.equal(conflict.selectable, null);
     assert.equal(await host.panel({ select: session(1) }), false);
+    host.deliver(packet(2, empty, session(2)), { ...sender, tab: { ...sender.tab, id: 543 } });
     host.lifecycle.onRemoved.fire(543);
     assert.equal(await host.panel({ select: session(1) }), true);
     assert.equal((await host.panel({ panel: 'read' })).selected, true);
@@ -1440,4 +1441,28 @@ test('the panel distinguishes settings, pre-join, unavailable controls and obser
     await new Promise(setImmediate);
     assert.equal(closed.time.pending(), 0);
     assert.equal(closed.text('headline'), 'Checking this tab…');
+});
+
+test('an unconfirmed departure or a v1 meeting prevents v2 selection until retirement or expiry', async t => {
+    for (const neutral of [true, false]) {
+        const page = tab(t);
+        await settle(page);
+        const host = page.host;
+        const from = { ...sender, tab: { ...sender.tab, id: 991 }, url: 'https://teams.microsoft.com/v2/' };
+        const emit = (i, data) => host.deliver({ ...plain(i, data, session(2)), provider: 'microsoft-teams' }, from);
+        emit(1, call);
+        const read = () => host.panel({ panel: 'read' });
+        assert.equal((await read()).multiple, true);
+        assert.equal((await read()).selectable, null);
+        assert.equal(await host.panel({ select: session(1) }), false);
+        if (neutral) emit(2, empty);
+        host.lifecycle.onRemoved.fire(991);
+        if (!neutral) {
+            page.time.advance(9999);
+            assert.equal((await read()).multiple, true);
+            page.time.advance(1);
+        }
+        assert.equal((await read()).multiple, false);
+        assert.equal(await host.panel({ select: session(1) }), true);
+    }
 });

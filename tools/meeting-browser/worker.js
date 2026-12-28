@@ -4,6 +4,10 @@ importScripts('routing.js');
 const rooms = new Map();
 const checks = new Map();
 const receipts = new Map();
+// Swift counts both protocols by session, including older documents on
+// the same tab. A tab closing does not prove its final frame arrived.
+const activeSessions = new Map();
+let saturatedUntil = 0;
 const pending = [];
 const maximumAge = 1500;
 // Leave room inside the one-second PCM quarantine for host launch and local IPC.
@@ -67,6 +71,12 @@ function connect() {
         if (reply?.ok !== true) return failed();
         awaitingReply = false;
         const item = pending.shift();
+        if (item) {
+            const { session, phase, sequence } = item.event;
+            const previous = activeSessions.get(session);
+            if (phase !== 'connected' && previous && previous.sequence < sequence) activeSessions.delete(session);
+            if (phase === 'connected' && previous?.sequence === sequence) previous.expires = Date.now() + 10000;
+        }
         // A native ACK is confirmation of local delivery, not proof that
         // the Mac is recording or that a particular audio gate opened.
         if (item && item.event.phase === 'connected' && (!item.room || current(item))) {
@@ -89,6 +99,7 @@ async function drain() {
     if (!next) {
         timer = setTimeout(() => {
             rooms.clear();
+            activeSessions.clear();
             drop();
         }, 15000);
         return;
@@ -218,6 +229,11 @@ function accept(message, sender, verifiedRoom) {
     } else {
         rooms.delete(tab);
     }
+    if (event.phase === 'connected') {
+        for (const [id, entry] of activeSessions) if (entry.expires <= started) activeSessions.delete(id);
+        if (activeSessions.size === 24 && !activeSessions.has(event.session)) saturatedUntil = started + 10000;
+        else activeSessions.set(event.session, { sequence: event.sequence, expires: started + 10000 });
+    }
     if (pending.length >= 24) {
         failed();
         if (pending.length >= 24) return;
@@ -244,9 +260,11 @@ chrome.tabs.onUpdated.addListener((tab, changes) => {
     if (changes.status === 'loading') forget(tab);
 });
 
-function otherRoom(tab) {
-    for (const [id, room] of rooms) {
-        if (id !== tab && room.phase === 'connected' && Date.now() - room.seen < 10000) return true;
+function otherRoom(session) {
+    const now = Date.now();
+    if (saturatedUntil > now) return true;
+    for (const [id, entry] of activeSessions) {
+        if (id !== session && entry.expires > now) return true;
     }
     return false;
 }
@@ -264,7 +282,7 @@ async function panel(message) {
     const connected = state.phase === 'connected';
     const available = connected && room?.session === state.session && room.phase === 'connected' &&
         !!room.documentId && Date.now() - room.seen < 10000;
-    const multiple = !!available && otherRoom(tab.id);
+    const multiple = !!available && otherRoom(room.session);
     const delivered = connected && receipt?.session === state.session &&
         receipt.sequence === state.sequence && Date.now() - receipt.seen < 10000;
     return {
@@ -278,7 +296,7 @@ async function panel(message) {
 async function select(tab, expected) {
     const room = rooms.get(tab.id);
     if (!room || room.session !== expected || !room.documentId || room.phase !== 'connected' ||
-        room.selecting || Date.now() - room.seen >= 10000 || otherRoom(tab.id)) return false;
+        room.selecting || Date.now() - room.seen >= 10000 || otherRoom(expected)) return false;
     // Pin only this document/session. Ask it to sample again, never replay the
     // worker's previous observation or grant a pin to a future navigation.
     room.selecting = true;
@@ -286,7 +304,7 @@ async function select(tab, expected) {
     try {
         const confirmed = await chrome.tabs.sendMessage(tab.id, { resample: room.session },
             { frameId: 0, documentId: room.documentId });
-        if (confirmed !== true || rooms.get(tab.id) !== room || room.phase !== 'connected') room.pinned = false;
+        if (confirmed !== true || rooms.get(tab.id) !== room || room.phase !== 'connected' || otherRoom(expected)) room.pinned = false;
     } catch {
         room.pinned = false;
     } finally {
