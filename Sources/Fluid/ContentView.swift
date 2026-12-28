@@ -919,7 +919,7 @@ struct ContentView: View {
         self.installShortcutCaptureMonitor()
     }
 
-    private func configureMeetingUpdates() {
+    func configureMeetingUpdates() {
         Self.configureMeetingUpdates(
             enabled: self.settings.fluidMeetEnabled,
             coordinator: self.appServices.meetingSessionCoordinator,
