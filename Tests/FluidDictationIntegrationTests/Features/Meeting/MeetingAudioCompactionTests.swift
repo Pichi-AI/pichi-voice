@@ -567,6 +567,13 @@ final class MeetingAudioCompactionTests: XCTestCase {
             var dismissed = offer
             dismissed.recoveryResolvedAt = Date(timeIntervalSince1970: 1_780_000_000)
             try await store.save(dismissed)
+            var earlier = offer
+            earlier.title = "Edited before expiry"
+            try await MeetingSessionStore(rootDirectory: self.root).save(earlier)
+            let stored = try await store.loadTranscript(id: offer.id)
+            XCTAssertEqual(stored?.recoveryResolvedAt, dismissed.recoveryResolvedAt)
+            XCTAssertTrue(stored?.hasFinalizedAudio == true)
+            XCTAssertNil(stored?.retention.audioDeletedAt)
             var cleared = dismissed
             let deletion = Date(timeIntervalSince1970: 1_780_000_100)
             cleared.retention.audioDeletedAt = deletion

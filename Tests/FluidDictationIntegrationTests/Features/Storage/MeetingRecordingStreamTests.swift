@@ -37,6 +37,44 @@ final class MeetingRecordingStreamTests: XCTestCase {
         XCTAssertEqual(system, [1: Array(2..<26), 2: Array(2..<10) + Array(20..<26)])
     }
 
+    func testFirstSaveAcceptsAnEarlierMicrophoneTrackInTheSharedFile() async throws {
+        let root = try self.makeDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = MeetingSessionStore(rootDirectory: root)
+        let timebase = MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1,
+                                               machTimebaseDenominator: 1, firstPresentationTime: nil)
+        var meeting = MeetingSession(configuration: .init(
+            mode: .onlineCall, title: "Test", applicationAudioScope: .systemAudio,
+            microphone: .init(captureDeviceID: "test", displayName: "Test"), audioStorageMode: .retainedFiles), timebase: timebase)
+        let directory = try await store.sessionDirectory(for: meeting.id)
+        let stream = try XCTUnwrap(Stream.attach(sessionDirectory: directory))
+        let call = try self.feed(stream, self.application, 10..<40, channels: 2)
+        let early = try self.feed(stream, self.microphone, 5..<40)
+        XCTAssertEqual(early.lowerBound, -24_000)
+        try stream.detach()
+        for (kind, frames) in [(MeetingAudioTrackKind.applicationAudio, call), (.microphone, early)] {
+            let source = Stream.Source(kind)
+            let extent = try MeetingRecordingLibrary.extent(of: Stream.url(in: directory), track: source.number, frames: frames)
+            let path = MeetingRecordingStreamSink.relativePath
+            let audio = MeetingAudioAsset(role: .captureAnalysis, encoding: .aacLCRecordingV1, presence: .ready,
+                                          relativeFilePath: path, byteCount: extent.byteCount, sha256: extent.sha256,
+                                          sampleRate: extent.sampleRate, channelCount: extent.channelCount,
+                                          frameCount: Int64(frames.count), recordingTrack: source.number, startFrame: frames.lowerBound)
+            var chunk = MeetingAudioChunk(id: UUID(), sequence: 0, relativeFilePath: path,
+                presentationStart: .init(value: 48_000 + frames.lowerBound, timescale: 48_000),
+                presentationEnd: .init(value: 48_000 + frames.upperBound, timescale: 48_000),
+                discontinuities: [], sha256: extent.sha256, byteCount: extent.byteCount, finalizationState: .finalized)
+            chunk.captureAnalysisAsset = audio
+            meeting.audioTracks.append(.init(id: UUID(), kind: kind, sourceIdentifier: source.name, sourceDisplayName: source.name,
+                                             format: nil, timebase: timebase, health: .waiting, chunks: [chunk]))
+        }
+        meeting.endedAt = meeting.startedAt.addingTimeInterval(4)
+        meeting.state = .completed
+        try await store.save(meeting)
+        let reopened = try await MeetingSessionStore(rootDirectory: root).loadTranscript(id: meeting.id)
+        XCTAssertEqual(reopened?.audioTracks, meeting.audioTracks)
+    }
+
     func testAKilledRecordingLosesAtMostItsLastSeconds() async throws {
         let running = try self.makeDirectory(); defer { try? FileManager.default.removeItem(at: running) }
         let stream = try XCTUnwrap(Stream.attach(sessionDirectory: running))

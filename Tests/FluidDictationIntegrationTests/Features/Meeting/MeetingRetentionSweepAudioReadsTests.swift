@@ -161,6 +161,72 @@ final class MeetingRetentionSweepAudioReadsTests: XCTestCase {
     }
 
     /// A change of account waits until the sweep has read the library. A sweep that found something to remove forgot it.
+    func testRetryOwnsItsAudioDuringAdmissionEvenBeforeItBecomesActive() async throws {
+        let arbiter = StubArbiter()
+        let library = try await self.library(meetings: 1, startedAgo: 90 * 86_400, arbiter: arbiter)
+        let session = library.meetings[0]
+        let url = library.directory.appendingPathComponent(session.id.uuidString).appendingPathComponent(Self.audioPath)
+        let coordinator = library.coordinator
+        var requests = 0
+        arbiter.beforeAdmission = { [weak coordinator] in
+            let active = try XCTUnwrap(coordinator)
+            requests += 1
+            XCTAssertTrue(active.isPipelineSession(session.id))
+            XCTAssertNil(active.activeSession)
+            await active.sweepExpiredAudio()
+            XCTAssertEqual(active.retentionSweepRevision, 0)
+            XCTAssertTrue(active.hasScheduledRetentionSweep)
+            let held = try await library.store.loadTranscript(id: session.id)
+            XCTAssertTrue(held?.hasFinalizedAudio == true)
+            XCTAssertNil(held?.retention.audioDeletedAt)
+            XCTAssertEqual(try Data(contentsOf: url), Self.audio)
+            throw CancellationError()
+        }
+        defer { arbiter.beforeAdmission = nil }
+        do {
+            _ = try await coordinator.retryProcessing(sessionID: session.id)
+            XCTFail("The arbiter refused the retry")
+        } catch is CancellationError {}
+        XCTAssertEqual(requests, 1)
+        XCTAssertFalse(coordinator.isPipelineSession(session.id))
+        await coordinator.sweepExpiredAudio()
+        XCTAssertEqual(coordinator.retentionSweepRevision, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        await coordinator.shutdownForTermination()
+    }
+
+    func testLegacyGapAndIncompleteEventKeepAudioUntilTheirDatedExpiry() async throws {
+        let library = try await self.library(meetings: 2, startedAgo: 45 * 86_400)
+        library.settings.meetingAudioRetentionPolicy = .afterTranscription
+        for (index, original) in library.meetings.enumerated() {
+            var session = original
+            session.transcriptIsComplete = nil
+            if index == 0 {
+                session.transcriptCoverageGaps = [.init(trackID: session.audioTracks[0].id, start: 0, end: 0.5, reason: .processingFailed)]
+            } else {
+                session.events = [.init(id: UUID(), occurredAt: session.startedAt, kind: .transcriptCoverageIncomplete,
+                                        trackID: nil, detail: "Synthetic gap")]
+            }
+            XCTAssertTrue(session.hasIncompleteTranscriptCoverage)
+            try await library.store.save(session)
+        }
+        await library.coordinator.sweepExpiredAudio()
+        for meeting in library.meetings {
+            let kept = try await library.store.loadTranscript(id: meeting.id)
+            XCTAssertTrue(kept?.hasFinalizedAudio == true)
+            XCTAssertNil(kept?.retention.audioDeletedAt)
+        }
+        XCTAssertEqual(library.files.removals, 0)
+        library.settings.meetingAudioRetentionPolicy = .days30
+        await library.coordinator.sweepExpiredAudio()
+        for meeting in library.meetings {
+            let expired = try await library.store.loadTranscript(id: meeting.id)
+            XCTAssertNotNil(expired?.retention.audioDeletedAt)
+            XCTAssertFalse(try XCTUnwrap(expired).hasFinalizedAudio)
+        }
+        await library.coordinator.shutdownForTermination()
+    }
+
     func testAProfileChangeDuringASweepThatRemovesFilesGoesOn() async throws {
         let library = try await self.library(meetings: 1, startedAgo: 3600)
         let residue = library.directory.appendingPathComponent(library.meetings[0].id.uuidString)
@@ -218,7 +284,9 @@ final class MeetingRetentionSweepAudioReadsTests: XCTestCase {
         let meetings: [MeetingSession]
     }
 
-    private func library(meetings count: Int, startedAgo: TimeInterval, redactor: SweepRedactor? = nil) async throws -> Library {
+    private func library(
+        meetings count: Int, startedAgo: TimeInterval, redactor: SweepRedactor? = nil, arbiter: StubArbiter? = nil
+    ) async throws -> Library {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("MeetingRetentionSweepAudioReadsTests-\(UUID().uuidString)", isDirectory: true)
         let suite = "MeetingRetentionSweepAudioReads.\(UUID().uuidString)"
@@ -246,7 +314,7 @@ final class MeetingRetentionSweepAudioReadsTests: XCTestCase {
             store: store,
             capture: StubCaptureController(),
             processing: StubProcessingController(),
-            audioArbiter: StubArbiter(),
+            audioArbiter: arbiter ?? StubArbiter(),
             settings: settings,
             redactorProvider: { redactor }
         )
@@ -381,8 +449,11 @@ private final class StubProcessingController: MeetingProcessingControlling {
 
 @MainActor
 private final class StubArbiter: MeetingAudioActivityArbitrating {
+    var beforeAdmission: (@MainActor () async throws -> Void)?
+
     func acquireMeetingCapture() async throws -> MeetingAudioActivityLease {
-        MeetingAudioActivityLease(id: UUID())
+        try await self.beforeAdmission?()
+        return MeetingAudioActivityLease(id: UUID())
     }
 
     func release(_ lease: MeetingAudioActivityLease) async {}
