@@ -105,12 +105,11 @@ nonisolated enum DictionaryReplacementProtection {
     }
 }
 
-/// Keep support logs bounded and on one line, including unusual user-defined rules.
+/// Keep the upstream log fields, but never send dictionary or transcript text to the logger.
 nonisolated enum DictionaryReplacementDiagnostics {
     static let maximumEvents = 16
 
-    static func quoted(_ text: String) -> String {
-        let bounded = text.prefix(161)
-        return (String(bounded.prefix(160)) + (bounded.count > 160 ? "…" : "")).debugDescription
+    static func quoted(_: String) -> String {
+        "\"<redacted>\""
     }
 }
