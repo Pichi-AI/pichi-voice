@@ -3974,10 +3974,7 @@ extension MeetingParakeetNemotronBackendTests {
         let speechActivity = MeetingPendingSpeechCapture(originBox: origin,
             activityModel: { try MeetingSileroActivityArtifacts.open() }, activitySources: [.you, .them]) { _ in }
         ownedActivity = speechActivity
-        fixture.attempt.trackConfidentlyNonSpeech = { kind, start, end in
-            await speechActivity.awaitConfidentNonSpeech(source: kind == .microphone ? .you : .them,
-                start: start, end: end)
-        }
+        fixture.attempt.trackConfidentlyNonSpeech = .init(capture: speechActivity)
         let consumers = try await fixture.session.audioTracks.asyncOnlineMap { track in
             try await fixture.pipeline.memoryConsumer(for: fixture.session.id, track: track, eventHandler: { _ in })
         }

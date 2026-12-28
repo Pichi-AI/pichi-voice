@@ -5,7 +5,6 @@ import Foundation
 /// True requires complete, measured non-speech coverage on the original capture clock.
 /// Missing, stale or uncertain activity evidence must return false and preserve recognition.
 typealias MeetingConfidentNonSpeechQuery = @Sendable (TimeInterval, TimeInterval) async -> Bool
-typealias MeetingTrackConfidentNonSpeechQuery = @Sendable (MeetingAudioTrackKind, TimeInterval, TimeInterval) async -> Bool
 
 extension MeetingProcessingPipeline {
     /// PCM input is another input capability of the existing pipeline, not another meeting
@@ -46,6 +45,7 @@ extension MeetingProcessingPipeline {
         initialPreviewSeconds: Double = 3,
         previewIntervalSeconds: Double = 3,
         confidentlyNonSpeech: MeetingConfidentNonSpeechQuery? = nil,
+        endActivityInput: (@Sendable () -> Void)? = nil,
         pauseEndpointSilenceSeconds: Double? = nil,
         sourceTimeline: MeetingPCMSourceTimeline? = nil,
         recognize: @escaping @Sendable (MeetingPCMProgressiveWindow, TimeInterval) async throws -> MeetingPCMTranscriptBatch,
@@ -61,6 +61,7 @@ extension MeetingProcessingPipeline {
                                               maximumShedSeconds: maximumShedSeconds,
                                               initialChunkSeconds: initialPreviewSeconds,
                                               confidentlyNonSpeech: confidentlyNonSpeech,
+                                              endActivityInput: endActivityInput,
                                               pauseEndpointSilenceSeconds: pauseEndpointSilenceSeconds,
                                               sourceTimeline: sourceTimeline,
                                               recognition: .progressive(intervalSeconds: previewIntervalSeconds, recognize),
@@ -314,6 +315,7 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
     private let recognition: Recognition
     private let previewIntervalFrames: Int?
     private let nonSpeechQuery: MeetingConfidentNonSpeechQuery?
+    private let endActivityInput: (@Sendable () -> Void)?
     private let sourceTimeline: MeetingPCMSourceTimeline?
     private let pauseEndpointSilenceFrames: Int?
     private var openProgressiveWindow: MeetingPCMProgressiveWindow?
@@ -349,6 +351,7 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
     init(chunkSeconds: Double, maximumPendingSeconds: Double, maximumShedSeconds: Double,
          initialChunkSeconds: Double?,
          confidentlyNonSpeech: MeetingConfidentNonSpeechQuery? = nil,
+         endActivityInput: (@Sendable () -> Void)? = nil,
          pauseEndpointSilenceSeconds: Double? = nil,
          sourceTimeline: MeetingPCMSourceTimeline? = nil,
          recognition: Recognition,
@@ -375,6 +378,7 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
         self.shed = MeetingLiveAudioShedMeter(maximumEpisodeSeconds: maximumShedSeconds)
         self.recognition = recognition
         self.sourceTimeline = sourceTimeline
+        self.endActivityInput = endActivityInput
         if let sourceTimeline, let confidentlyNonSpeech {
             self.nonSpeechQuery = { start, end in
                 guard let mapped = sourceTimeline.mapInterval(start: start, end: end) else { return false }
@@ -613,6 +617,9 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
             let shedFrames = self.shed.total.frames
             let shedEpisodes = self.shed.episodes
             let task = Task { [self] in
+                // Capture joins the source and its finite converter tail before
+                // finish(). Signal only here, never at a pause or a full window.
+                self.endActivityInput?()
                 if let openShed {
                     self.diagnostic("overload state=ended episode=\(shedEpisodes) \(openShed.logFields) budgetFrames=\(self.maximumPendingFrames)")
                 }
