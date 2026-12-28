@@ -36,6 +36,35 @@ final class MeetingLibraryReadsTests: XCTestCase {
         XCTAssertEqual(list.map(\.id), expected)
     }
 
+    @MainActor
+    func testEqualStartsUseTheSameOrderWhenTheAccountAlsoShowsGuestRecordings() async throws {
+        let previous = PrivateProfileStorage.current
+        defer { PrivateProfileStorage.select(previous) }
+        let guest = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: self.directory)
+        let account = try PrivateProfileStorage.proposed(
+            context: .init(
+                identity: .init(issuer: "https://identity.invalid/history", subject: "test", internalUserID: "test"),
+                organizationID: "organization",
+                workspaceID: "workspace",
+                generation: UUID()
+            ),
+            generation: UUID(),
+            legacyRootDirectory: self.directory
+        )
+        var first = self.meeting("Guest"), second = self.meeting("Account")
+        first.id = try XCTUnwrap(UUID(uuidString: "00000000-0000-4000-8000-000000000001"))
+        second.id = try XCTUnwrap(UUID(uuidString: "00000000-0000-4000-8000-000000000002"))
+        second.profileOwnership = .init(profile: account)
+        try await MeetingSessionStore(rootDirectory: guest.directory("Meetings")).create(first)
+        try await MeetingSessionStore(rootDirectory: account.directory("Meetings")).create(second)
+        PrivateProfileStorage.select(account)
+        let facade = PrivateProfileMeetingStore()
+        let visible = try await facade.loadHistoryList()
+        await facade.finishProfileTransition()
+        XCTAssertEqual(visible.map(\.id), [first.id, second.id])
+        XCTAssertEqual(visible.map(\.profileOwnership), [.guest, second.profileOwnership])
+    }
+
     func testLaunchParsesEveryMeetingAndTheIndexOnce() async throws {
         let writer = MeetingSessionStore(rootDirectory: self.directory)
         let meetings = (0..<4).map { self.meeting("Synthetic \($0)", hoursLater: Double($0)) }
