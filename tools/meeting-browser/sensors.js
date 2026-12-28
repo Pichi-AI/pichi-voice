@@ -1,0 +1,207 @@
+// Isolated-world, read-only snapshots. The caller selects the provider from the tab origin.
+(() => {
+    'use strict';
+
+    const labels = (...values) => new Set(values);
+    const turnOn = ['turn on microphone', 'включить микрофон'];
+    const turnOff = ['turn off microphone', 'выключить микрофон', 'отключить микрофон'];
+    const providers = {
+        'google-meet': {
+            leave: labels('leave call', 'выйти из звонка', 'покинуть звонок'),
+            join: labels('join now', 'ask to join', 'присоединиться', 'запросить доступ'),
+            muted: labels(...turnOn), unmuted: labels(...turnOff)
+        },
+        'yandex-telemost': {
+            // "Завершить звонок" is already rendered while the connection is pending.
+            leave: labels('выйти из встречи', 'покинуть встречу', 'выйти', 'leave meeting', 'leave'),
+            join: labels('подключиться', 'присоединиться', 'join meeting', 'join now'),
+            muted: labels(...turnOn), unmuted: labels(...turnOff)
+        },
+        'kontur-talk': {
+            leave: labels('leave call', 'leave conference', 'leave room', 'выйти из конференции',
+                'завершить звонок', 'покинуть конференцию', 'покинуть комнату'),
+            join: labels('присоединиться', 'присоединиться к встрече', 'подключиться', 'join now', 'join meeting'),
+            muted: labels(...turnOn), unmuted: labels(...turnOff)
+        },
+        'microsoft-teams': {
+            leave: labels('leave', 'leave call', 'hang up', 'покинуть', 'выйти', 'завершить звонок'),
+            join: labels('join now', 'присоединиться', 'присоединиться сейчас'),
+            muted: labels('unmute mic', 'unmute microphone', 'включить микрофон'),
+            unmuted: labels('mute mic', 'mute microphone', 'выключить микрофон', 'отключить микрофон')
+        },
+        zoom: {
+            leave: labels('leave', 'end', 'end meeting', 'leave meeting', 'завершить', 'выйти', 'покинуть конференцию'),
+            join: labels('start', 'join meeting', 'join', 'войти в конференцию', 'войти'),
+            muted: labels('unmute my audio', 'unmute', 'включить мой звук', 'включить звук', ...turnOn),
+            unmuted: labels('mute my audio', 'mute', 'выключить мой звук', 'выключить звук', ...turnOff)
+        }
+    };
+    const ended = labels('you left the meeting', 'you left the call', 'the meeting has ended',
+        'вы вышли из встречи', 'вы покинули встречу', 'вы вышли из звонка', 'встреча завершена');
+    const rejoin = labels('rejoin', 'join again', 'присоединиться снова', 'войти снова', 'вернуться во встречу');
+    const pending = labels('accept call', 'resume call', 'принять звонок', 'возобновить звонок');
+    const stopShare = labels('stop presenting', 'stop sharing', 'stop sharing your screen', 'stop share',
+        'остановить демонстрацию', 'остановить демонстрацию экрана', 'завершить показ экрана', 'прекратить показ');
+    const startShare = labels('start sharing your screen', 'начать демонстрацию экрана', 'начать показ экрана');
+    const camera = labels('turn on camera', 'turn off camera', 'включить камеру', 'выключить камеру',
+        'отключить камеру', 'start video', 'stop video');
+    const excluded = 'aside,nav,[role="listitem"],[role="treeitem"],[role="row"],[role="menu"],' +
+        '[role="listbox"],[role="log"],[contenteditable="true"],.oZRSLe,.participants-item';
+    const toolbar = '[role="toolbar"],footer,[data-tid="calling-bar"],#horizontalMiddleEnd,' +
+        '.toolbar,.call-controls,.meeting-controls,.control-bar,.footer-container,.footer__inner';
+    const empty = (phase = 'unknown') => ({
+        phase, mute: 'unknown', sharing: 'unknown', participants: null, activeSpeakers: null
+    });
+
+    function visible(element) {
+        if (element.closest('[hidden],[inert],[aria-hidden="true"],[disabled],[aria-disabled="true"]')) return false;
+        if (element.checkVisibility) {
+            if (!element.checkVisibility({ opacityProperty: true, visibilityProperty: true,
+                checkOpacity: true, checkVisibilityCSS: true })) return false;
+        } else {
+            for (let node = element; node; node = node.parentElement) {
+                const style = element.ownerDocument.defaultView.getComputedStyle(node);
+                if (style.display === 'none' || style.visibility !== 'visible' || style.opacity === '0') return false;
+            }
+        }
+        const box = element.getBoundingClientRect();
+        return box.width > 0 && box.height > 0;
+    }
+
+    function captions(element) {
+        const raw = [element.getAttribute('aria-label'), element.getAttribute('title')].filter(Boolean);
+        // Only a single text node directly on the control. Never walk descendants for text.
+        if (!raw.length && element.childNodes.length === 1 && element.firstChild.nodeType === 3) {
+            raw.push(element.firstChild.nodeValue);
+        }
+        return raw.filter(value => value.length <= 128).map(value => value.trim().toLowerCase()
+            .replace(/\s+/g, ' ').replace(/\s*\((?:ctrl|alt|cmd|command|⌘|⌥)[+ ⇧⌥⌘a-z0-9-]*\)$/i, ''));
+    }
+
+    function participants(text) {
+        const match = /^(?:participants|people|contributors|show everyone|участники|показать всех|показать участников)(?:[ :]+(\d{1,6})| *\((\d{1,6})\))$/.exec(text)
+            || /^open the participants list pane, (\d{1,6}) participants?$/.exec(text);
+        if (!match) return null;
+        const count = Number(match[1] || match[2]);
+        return count >= 1 && count <= 100000 ? count : null;
+    }
+
+    function wrapper(element, pattern) {
+        for (let parent = element; parent; parent = parent.parentElement) {
+            if (pattern.test(parent.getAttribute('class') || '')) return parent;
+        }
+        return null;
+    }
+
+    function speakerCount(doc, provider) {
+        const meet = provider === 'google-meet';
+        if (!meet && provider !== 'yandex-telemost') return null;
+        const markers = doc.querySelectorAll(meet ? '.oZRSLe' :
+            '[class*="rootTeleMessenger_"],[class*="rootTeleMessenger-"]');
+        if (markers.length > 64) return null;
+        let total = 0;
+        let active = 0;
+        for (const tile of markers) {
+            const classes = meet ? '' : tile.getAttribute('class');
+            if (!meet && !/(?:^|\s)rootTeleMessenger[_-]/.test(classes)) continue;
+            if (!visible(tile)) continue;
+            total++;
+            // One tile may contain several speaking decorations. Count it at most once.
+            if (meet ? Array.from(tile.querySelectorAll('.kssMZb,.v5h6Xc')).some(visible)
+                     : /(?:^|\s)rootStroke[_-]/.test(classes)) active++;
+        }
+        return total ? active : null;
+    }
+
+    function read(doc, provider, profile) {
+        const telemost = provider === 'yandex-telemost';
+        const controls = doc.querySelectorAll('button,[role="button"],[role="switch"],h1,h2,h3,[role="heading"]');
+        if (controls.length > 512) return empty();
+        const exits = [], mics = [], shares = [], cameras = [];
+        const counts = new Set();
+        let inLobby = false, hasEnded = false, canRejoin = false, paused = false;
+        for (const node of controls) {
+            if (node.closest(excluded) || (telemost && wrapper(node, /(?:^|\s)selfView[_-]/))) continue;
+            const text = captions(node);
+            if (!text.length) continue;
+            const has = set => text.some(value => set.has(value));
+            const heading = node.matches('h1,h2,h3,[role="heading"]');
+            const numbers = text.map(participants).filter(count => count !== null);
+            const exit = !heading && has(profile.leave);
+            const muted = !heading && has(profile.muted);
+            const unmuted = !heading && has(profile.unmuted);
+            const stop = !heading && has(stopShare), start = !heading && has(startShare);
+            const join = !heading && has(profile.join), again = !heading && has(rejoin);
+            const end = heading && has(ended), hold = !heading && has(pending);
+            const hasCamera = !heading && has(camera);
+            if (!(exit || muted || unmuted || stop || start || join || again || end || hold || hasCamera || numbers.length)) continue;
+            if (!visible(node)) continue;
+            // Never use one button for two different actions, even during a DOM transition.
+            if ([exit, muted || unmuted, stop || start, join, again, hold, hasCamera].filter(Boolean).length > 1) {
+                return empty();
+            }
+            for (const count of numbers) counts.add(count);
+            if (exit) exits.push(node);
+            if (muted || unmuted) mics.push({ node, muted, unmuted });
+            if (stop || start) shares.push({ node, stop, start });
+            if (hasCamera) cameras.push(node);
+            inLobby ||= join;
+            hasEnded ||= end;
+            canRejoin ||= again;
+            paused ||= hold;
+        }
+
+        if (paused || exits.length > 1 || (exits.length && (inLobby || hasEnded || canRejoin))) return empty();
+        if (!exits.length) {
+            if (hasEnded || canRejoin) return empty(hasEnded && canRejoin && !inLobby ? 'ended' : 'unknown');
+            return empty(inLobby ? 'lobby' : 'unknown');
+        }
+
+        const exit = exits[0];
+        const bar = telemost ? wrapper(exit, /(?:^|\s)toolbar[_-]/) : exit.closest(toolbar);
+        if (telemost && (!bar || !bar.contains(wrapper(exit, /(?:^|\s)endCallButtonWrapper[_-]/)))) return empty();
+        // Some Meet builds have an unlabelled controls strip. Limit the fallback to a
+        // compact group with its own camera and exit, never the meeting stage or body.
+        let group = bar;
+        if (!bar) {
+            for (let p = exit.parentElement, depth = 0; p && depth < 5; p = p.parentElement, depth++) {
+                if (p.matches('body,html,main,[role="main"]')) break;
+                if (p.querySelectorAll('button,[role="button"],[role="switch"]').length > 18) break;
+                if (cameras.some(n => !n.closest(toolbar) && p.contains(n)) && mics.some(m => p.contains(m.node))) {
+                    group = p;
+                    break;
+                }
+            }
+        }
+        if (!group) return empty();
+        const local = node => node !== exit && (telemost ? wrapper(node, /(?:^|\s)toolbar[_-]/) === group :
+            bar ? node.closest(toolbar) === group : !node.closest(toolbar) && group.contains(node));
+        const microphones = mics.filter(m => local(m.node) &&
+            (!telemost || group.contains(wrapper(m.node, /(?:^|\s)MicrophoneButton[_-]/))));
+        if (microphones.length !== 1 || microphones[0].muted === microphones[0].unmuted) return empty();
+        const mic = microphones[0];
+        const ownShares = shares.filter(s => local(s.node));
+        const share = ownShares.length === 1 ? ownShares[0] : null;
+        return {
+            phase: 'connected',
+            mute: mic.muted ? 'muted' : 'unmuted',
+            sharing: share && share.stop !== share.start ? (share.stop ? 'active' : 'inactive') : 'unknown',
+            participants: counts.size === 1 ? counts.values().next().value : null,
+            activeSpeakers: speakerCount(doc, provider)
+        };
+    }
+
+    function inspect(doc, provider) {
+        if (typeof provider !== 'string' || !Object.hasOwn(providers, provider)) return empty();
+        try {
+            return read(doc, provider, providers[provider]);
+        } catch {
+            // A detached frame or a partially replaced subtree is not evidence of hangup.
+            return empty();
+        }
+    }
+
+    const api = Object.freeze({ inspect });
+    globalThis.PichiMeetingSensors = api;
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})();
