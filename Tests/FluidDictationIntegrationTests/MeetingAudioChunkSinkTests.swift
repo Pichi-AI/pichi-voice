@@ -1599,12 +1599,12 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
             let closed = expectation(description: "Mute for \(provider)")
             let resumed = expectation(description: "Unmute again for \(provider)")
             let published = BrowserWriterStates([nil, nil, opened, closed, resumed])
-            let control = MeetingMicrophoneRecordingControl(gate: gate, publish: published.accept)
+            let control = MeetingMicrophoneRecordingControl(gate: gate) { published.accept($0) }
             source.start {}
             source.receive(42, data: page.event(1, "muted", pinned: true))
             let observation = service.makeMicrophoneObservation(
                 application: .init(bundleIdentifier: BrowserMuteFixture.chrome, processID: 42, displayName: "Chrome"),
-                handler: control.observe
+                handler: { control.observe($0) }
             )
             try observation.start()
             XCTAssertEqual(published.states, [.unmuted, .muted], "The mute applies before the audio runtime starts")

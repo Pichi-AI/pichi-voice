@@ -197,25 +197,28 @@ nonisolated extension MeetingCallLink {
 #if os(macOS) && !PICHI_MEETING_MODELS_STANDALONE
 @MainActor
 enum MeetingCallLinkReader {
-    private static let tabReader = AXBrowserTabReader()
+    private static let tabReader = MeetingModuleBrowserTabReader()
 
     /// A browser call is read from its open tab, which must be in a call; a desktop app gives only its service.
-    static func read(_ application: MeetingApplicationIdentity) async -> MeetingCallLink? {
+    static func read(_ application: MeetingApplicationIdentity, reader: (any BrowserTabReading)? = nil) async -> MeetingCallLink? {
         if let service = MeetingCallService(applicationBundleIdentifier: application.bundleIdentifier) {
             return MeetingCallLink(service: service)
         }
         guard MeetingAppRegistry.isBrowserApp(bundleIdentifier: application.bundleIdentifier),
               let processID = application.processID,
-              let url = await self.tabReader.frontmostTabURL(bundleIdentifier: application.bundleIdentifier, processID: processID),
-              MeetingInCallURLMatcher.isInCallURL(host: url.host, path: url.path)
+              let tab = await (reader ?? self.tabReader).frontmostTabURL(bundleIdentifier: application.bundleIdentifier, processID: processID),
+              tab.callState == .inCall, tab.communicationCallState == .inCall,
+              let module = tab.communicationModuleID,
+              MeetingCommunicationModuleHost.snapshot.registration(host: tab.host, path: tab.path)?.module.descriptor.id == module,
+              let url = URL(string: "https://" + tab.host + tab.path)
         else { return nil }
-        return MeetingCallLink(host: url.host, path: url.path)
+        return MeetingCallLink.invitationLink(url)
     }
 }
 #endif
 
 private extension Character {
-    var isASCIIDigit: Bool {
+    nonisolated var isASCIIDigit: Bool {
         ("0"..."9").contains(self)
     }
 }
@@ -224,8 +227,8 @@ private extension Character {
 #if os(macOS) && !PICHI_MEETING_MODELS_STANDALONE
 extension MeetingAutoDetector.PromptRequest {
     nonisolated var calendarCall: MeetingCallLink? {
-        if let browserCallEvidence, let url = URLComponents(string: "https://" + browserCallEvidence), let host = url.host {
-            return MeetingCallLink(host: host, path: url.path)
+        if let browserCallEvidence, let url = URL(string: "https://" + browserCallEvidence) {
+            return MeetingCallLink.invitationLink(url)
         }
         return MeetingCallService(applicationBundleIdentifier: self.bundleIdentifier).map { MeetingCallLink(service: $0) }
     }

@@ -129,7 +129,7 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
         let observation = service.makeMicrophoneObservation(
             application: .init(bundleIdentifier: BrowserMuteFixture.chrome, processID: 42, displayName: "Chrome"),
             onStatus: { if case .bound = $0 { bound.fulfill() } },
-            handler: states.append
+            handler: { states.append($0) }
         )
         try observation.start()
         XCTAssertEqual(states.states, [.muted])
@@ -161,6 +161,75 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
     }
 
     @MainActor
+    func testReopenedPageWithSameURLMustReconfirmTheOriginalAXDocument() async throws {
+        let page = BrowserMuteFixture()
+        let source = MeetingBrowserSignals(transport: nil)
+        let probe = BindingProbe(bundle: BrowserMuteFixture.chrome, url: "https://meet.google.com/abc-defg-hij", leave: "Leave call")
+        let started = expectation(description: "Native setup")
+        let muted = expectation(description: "AX button is muted")
+        let states = BindingStates([started, muted])
+        let service = MeetingCallObservationService(
+            automaticScheduling: false,
+            browserSignals: source,
+            microphoneFactory: { app, _, _, handler in
+                MeetingModuleMicrophoneObserver(application: app, snapshot: MeetingCommunicationModuleHost.snapshot, probe: probe, handler: handler)
+            },
+            keyListenerFactory: { _ in BrowserMuteFixture.Keys() }
+        )
+        let token = service.makeMicrophoneObservation(
+            application: .init(bundleIdentifier: BrowserMuteFixture.chrome, processID: 42, displayName: "Chrome"),
+            handler: { states.append($0) }
+        )
+        probe.configure([42: ("Turn on microphone", 1)])
+        try token.start()
+        service.pollOnce()
+        await fulfillment(of: [started, muted], timeout: 2)
+        try await Task.sleep(for: .milliseconds(15))
+        probe.configure([42: ("Turn off microphone", 2)])
+        source.receive(42, data: page.event(1, "unmuted"))
+        service.pollOnce()
+        source.receive(42, data: page.event(2, "unmuted"))
+        await token.stop()
+        XCTAssertEqual(states.states, [.unmuted, .muted])
+        await service.shutdown()
+    }
+
+    @MainActor
+    func testFreshHeartbeatCanRecoverDelayedUnmuteButNeverAfterEnd() async throws {
+        let page = BrowserMuteFixture("yandex-telemost")
+        let source = MeetingBrowserSignals(transport: nil)
+        let started = expectation(description: "Pinned muted")
+        let opened = expectation(description: "Later fresh confirmation opens")
+        let closed = expectation(description: "End closes")
+        let states = BindingStates([started, opened, closed])
+        let service = MeetingCallObservationService(
+            automaticScheduling: false,
+            browserSignals: source,
+            keyListenerFactory: { _ in BrowserMuteFixture.Keys() }
+        )
+        source.start {}
+        source.receive(42, data: page.event(1, "muted", pinned: true, delay: 250))
+        let token = service.makeMicrophoneObservation(
+            application: .init(bundleIdentifier: BrowserMuteFixture.chrome, processID: 42, displayName: "Chrome"),
+            handler: { states.append($0) }
+        )
+        try token.start()
+        source.receive(42, data: page.event(2, "unmuted", delay: 180))
+        try await Task.sleep(for: .milliseconds(25))
+        XCTAssertEqual(states.states, [.muted])
+        source.receive(42, data: page.event(3, "unmuted"))
+        await fulfillment(of: [started, opened], timeout: 2)
+        source.receive(42, data: page.event(4, "unknown", phase: "ended"))
+        await fulfillment(of: [closed], timeout: 2)
+        source.receive(42, data: page.event(5, "unmuted"))
+        source.receive(42, data: BrowserMuteFixture().event(1, "unmuted", pinned: true))
+        await token.stop()
+        XCTAssertEqual(states.states, [.muted, .unmuted, .muted])
+        await service.shutdown()
+        source.stop()
+    }
+
+    @MainActor
     func testUnrelatedChromeRoomCannotResumeRecordingForAnotherDocument() async throws {
         let source = MeetingBrowserSignals(transport: nil)
         let page = BrowserMuteFixture()
@@ -178,7 +247,7 @@ final class MeetingCallMicrophoneBindingTests: XCTestCase {
         )
         let observation = service.makeMicrophoneObservation(
             application: .init(bundleIdentifier: BrowserMuteFixture.chrome, processID: 42, displayName: "Chrome"),
-            handler: states.append
+            handler: { states.append($0) }
         )
         probe.configure([42: ("Turn on microphone", 1)])
         try observation.start()

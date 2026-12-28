@@ -80,7 +80,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
 
     /// AX can identify the selected tab once, then lose it when another tab
     /// is foregrounded. Never transfer that proof to another document or PID.
-    private func consumePage(_ sample: MeetingBrowserMuteSample) {
+    private func consumePage(_ sample: MeetingBrowserMuteSample, confirmation: MeetingCommunicationObservation? = nil) {
         guard self.running, self.rendered == nil,
               self.selection == nil || self.selection?.bundleIdentifier == "com.google.Chrome",
               self.application?.processID == nil || self.application?.processID == sample.pid else { return }
@@ -96,15 +96,22 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                 self.pendingPage = nil
                 return
             }
-            let verified = sample.matches(self.application, moduleID: self.moduleID, document: self.document)
             let selectedChrome = self.selection?.bundleIdentifier == "com.google.Chrome"
-            let userPicked = selectedChrome && sample.pinned && self.moduleID == nil
+            // A URL from an old AX read does not identify a new browser
+            // document. Require a joint observation of the same room, mute
+            // state and window after the page sample, or an explicit choice.
+            if self.moduleID != nil, !sample.matches(self.application, moduleID: self.moduleID, document: self.document) { return }
+            let verified = confirmation.map {
+                $0.evidence.callState == .inCall && $0.acquiredAtHostTime >= sample.sampledAt &&
+                    (($0.evidence.microphoneState == .muted && signal.mute == .muted) ||
+                     ($0.evidence.microphoneState == .unmuted && signal.mute == .unmuted))
+            } ?? false
+            let userPicked = selectedChrome && sample.pinned
             guard verified || userPicked else {
-                guard self.moduleID == nil else { return }
                 self.pendingPage = sample
                 // A lone muted Chrome room can veto initial intake for Chrome.
                 // It cannot supply a positive grant until its identity is bound.
-                if selectedChrome, signal.mute == .muted {
+                if selectedChrome, signal.mute == .muted, confirmation == nil {
                     self.observePageMute(sample, now: now)
                 }
                 return
@@ -124,8 +131,8 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             // local user intent, the delivery fence and the PCM time checks.
             guard self.pageMuted || previous == nil || previous?.unique != true ||
                     previous?.signal.mute != .unmuted else { return }
-            self.pageMuted = false
             if self.transition.observe(.unmuted, at: sample.sampledAt) {
+                self.pageMuted = false
                 self.publish(.unmuted, at: sample.receivedAt)
             }
         }
@@ -213,10 +220,6 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             self.document = source.documentURL
             self.documentVersion = observation.documentVersion
             if self.boundPage == nil { self.onStatus(.bound) }
-            if let page = self.pendingPage {
-                self.pendingPage = nil
-                self.consumePage(page)
-            }
             if let registration = self.modules.registration(id: observation.evidence.moduleID),
                registration.renderedBundleIdentifiers.contains(bound.bundleIdentifier), let factory = registration.renderedFactory {
                 let binding = MeetingRenderedMicrophoneBinding(observation: observation, previous: self.transition.state)
@@ -228,6 +231,10 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                 return
             }
             self.logger("Meeting mute_observation bound module=\(observation.evidence.moduleID) method=accessibility")
+        }
+        if let pendingPage {
+            self.pendingPage = nil
+            self.consumePage(pendingPage, confirmation: observation)
         }
         if observation.evidence.callState == .inCall, let speakers = self.speakers,
            let page = self.modules.registration(id: observation.evidence.moduleID)?.speakerPage,

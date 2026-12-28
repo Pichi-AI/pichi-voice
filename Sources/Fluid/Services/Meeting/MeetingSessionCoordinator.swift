@@ -5660,7 +5660,8 @@ extension MeetingSessionCoordinator {
                     events: events,
                     recordingStart: session.startedAt,
                     call: call,
-                    calendarOrder: order
+                    calendarOrder: order,
+                    requireRoom: self.requiresCalendarRoom(session)
                 )
                 DebugLogger.shared.log(
                     "Meeting \(session.id): calendar attempt \(attempt + 1) read \(events.count) events for call \(call?.service.rawValue ?? "none"); \(match.logDescription)",
@@ -5683,11 +5684,26 @@ extension MeetingSessionCoordinator {
         }
     }
 
+    private func requiresCalendarRoom(_ session: MeetingSession) -> Bool {
+        #if os(macOS)
+        guard session.mode.capturesComputerAudio,
+              let owner = session.capturedApplication ?? self.detectedCallApplication() else { return false }
+        return MeetingAppRegistry.isBrowserApp(bundleIdentifier: owner.bundleIdentifier)
+        #else
+        return false
+        #endif
+    }
+
     /// A recording of all computer audio has no captured app, so the call auto-detection confirmed stands in.
     private func currentCall(for session: MeetingSession) async -> MeetingCallLink? {
         guard session.mode.capturesComputerAudio,
               let application = session.capturedApplication ?? self.detectedCallApplication()
         else { return nil }
+        if application.capturesAllInstances == true || application.processID == nil,
+           let confirmed = self.detectedCallApplication(),
+           confirmed.bundleIdentifier == application.bundleIdentifier, confirmed.processID != nil {
+            return await self.readCallLink(confirmed)
+        }
         return await self.readCallLink(application)
     }
 
@@ -5757,7 +5773,8 @@ extension MeetingSessionCoordinator {
             recordingStart: session.startedAt,
             recordingEnd: session.endedAt,
             call: session.callLink,
-            calendarOrder: order
+            calendarOrder: order,
+            requireRoom: self.requiresCalendarRoom(session)
         )
         if case let .matched(event) = match {
             if event.id != session.calendarLink?.event.id { session.linkCalendarEvent(event, source: .automatic) }

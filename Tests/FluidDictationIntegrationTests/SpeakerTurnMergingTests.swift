@@ -3299,6 +3299,22 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         XCTAssertNotEqual(result.title, "Errand")
     }
 
+    func testUnreadableBrowserNeverAssignsTheOnlyCalendarEventByTime() async throws {
+        let provider = try FakeCalendarProvider(events: [
+            self.calendarEvent("Different room", startMinutes: -5, endMinutes: 25,
+                               link: .init(service: .konturTalk, room: "tenant/other")),
+        ])
+        let harness = self.makeHarness(calendarProvider: provider, calendarEnabled: true, call: nil)
+        var configuration = self.automaticallyTitledConfiguration()
+        configuration.application = MeetingApplicationIdentity(bundleIdentifier: "com.google.Chrome", processID: 35, displayName: "Chrome")
+        _ = try await harness.coordinator.startRecording(configuration: configuration)
+        try await self.waitForCalendar { !harness.coordinator.calendarChoices.isEmpty }
+        XCTAssertNil(harness.coordinator.activeSession?.calendarLink)
+        let result = try await harness.coordinator.stopAndTranscribe()
+        XCTAssertNil(result.calendarLink)
+        XCTAssertNotEqual(result.title, "Different room")
+    }
+
     func testCalendarMatchRetitlesAutomaticallyNamedRecording() async throws {
         let provider = try FakeCalendarProvider(events: [self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)])
         let harness = self.makeHarness(calendarProvider: provider, calendarEnabled: true)
