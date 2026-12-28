@@ -16,6 +16,55 @@ final class MeetingLibraryReadsTests: XCTestCase {
         try? FileManager.default.removeItem(at: self.directory)
     }
 
+    @MainActor
+    func testSameStartTimeKeepsTheSameOrderAcrossSavesAndReopening() async throws {
+        let writer = MeetingSessionStore(rootDirectory: self.directory)
+        let snapshot = MeetingHistorySnapshot(store: writer)
+        let tied = (0..<8).map { self.meeting("Synthetic \($0)") }.sorted { $0.id.uuidString < $1.id.uuidString }
+        let newest = self.meeting("Newer", hoursLater: 1), oldest = self.meeting("Earlier", hoursLater: -1)
+        let expected = ([newest] + tied + [oldest]).map(\.id)
+        for meeting in [oldest] + Array(tied.reversed()) + [newest] {
+            try await writer.create(meeting)
+            snapshot.applyCommitted(meeting)
+        }
+        XCTAssertEqual(snapshot.sessions.map(\.id), expected)
+        await snapshot.refresh()
+        XCTAssertEqual(snapshot.sessions.map(\.id), expected)
+        let reopened = MeetingSessionStore(rootDirectory: self.directory)
+        let full = try await reopened.loadHistory(), list = try await reopened.loadHistoryList()
+        XCTAssertEqual(full.map(\.id), expected)
+        XCTAssertEqual(list.map(\.id), expected)
+    }
+
+    @MainActor
+    func testEqualStartsUseTheSameOrderWhenTheAccountAlsoShowsGuestRecordings() async throws {
+        let previous = PrivateProfileStorage.current
+        defer { PrivateProfileStorage.select(previous) }
+        let guest = try PrivateProfileStorage.proposed(context: nil, generation: UUID(), legacyRootDirectory: self.directory)
+        let account = try PrivateProfileStorage.proposed(
+            context: .init(
+                identity: .init(issuer: "https://identity.invalid/history", subject: "test", internalUserID: "test"),
+                organizationID: "organization",
+                workspaceID: "workspace",
+                generation: UUID()
+            ),
+            generation: UUID(),
+            legacyRootDirectory: self.directory
+        )
+        var first = self.meeting("Guest"), second = self.meeting("Account")
+        first.id = try XCTUnwrap(UUID(uuidString: "00000000-0000-4000-8000-000000000001"))
+        second.id = try XCTUnwrap(UUID(uuidString: "00000000-0000-4000-8000-000000000002"))
+        second.profileOwnership = .init(profile: account)
+        try await MeetingSessionStore(rootDirectory: guest.directory("Meetings")).create(first)
+        try await MeetingSessionStore(rootDirectory: account.directory("Meetings")).create(second)
+        PrivateProfileStorage.select(account)
+        let facade = PrivateProfileMeetingStore()
+        let visible = try await facade.loadHistoryList()
+        await facade.finishProfileTransition()
+        XCTAssertEqual(visible.map(\.id), [first.id, second.id])
+        XCTAssertEqual(visible.map(\.profileOwnership), [.guest, second.profileOwnership])
+    }
+
     func testLaunchParsesEveryMeetingAndTheIndexOnce() async throws {
         let writer = MeetingSessionStore(rootDirectory: self.directory)
         let meetings = (0..<4).map { self.meeting("Synthetic \($0)", hoursLater: Double($0)) }
@@ -175,7 +224,6 @@ final class MeetingLibraryReadsTests: XCTestCase {
         return session
     }
 
-    /// Meetings of one moment have no order of their own, so a list of them starts an hour apart.
     private func meeting(_ title: String, hoursLater: Double = 0) -> MeetingSession {
         let timebase = MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1,
                                                machTimebaseDenominator: 1, firstPresentationTime: nil)

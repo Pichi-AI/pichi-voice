@@ -143,6 +143,10 @@ final class PichiMeetingHomeListUITests: XCTestCase {
 
     /// The row's button hides its texts from assistive apps, so the test compares what is drawn.
     func testAFinishedRowDrawsItsLengthAndSpeakersInOneLine() async throws {
+        // The row is the subject of this pixel comparison. The canvas positions seasonal particles randomly.
+        let seasonal = SettingsStore.shared.seasonalThemeEnabled
+        defer { SettingsStore.shared.seasonalThemeEnabled = seasonal }
+        SettingsStore.shared.seasonalThemeEnabled = false
         let short = PichiMeetingUIFixtures.withTranscript(PichiMeetingUIFixtures.session("Planning", state: .completed, startedAt: Date()))
         var long = short
         long.endedAt = short.startedAt.addingTimeInterval(2 * 3600 + 5 * 60)

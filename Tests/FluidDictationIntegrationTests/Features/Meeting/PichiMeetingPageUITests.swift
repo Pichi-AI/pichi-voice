@@ -1221,6 +1221,85 @@ final class PichiMeetingPageUITests: XCTestCase {
 
     // MARK: - Recording
 
+    func testWindowConnectsMenuToTheExistingCoordinatorBeforeOpeningMeetings() async throws {
+        let fixture = try await self.makeFixture()
+        let speech = ASRService(meetingModelResidency: MeetingModelResidencyCoordinator())
+        let services = AppServices.forQuitTests(asr: speech, meetings: fixture.coordinator, account: AppServices.shared.accountSession)
+        let menu = MenuBarManager()
+        let settings = PichiKeptSettings(\.fluidMeetEnabled)
+        defer { settings.restore() }
+        SettingsStore.shared.fluidMeetEnabled = true
+        _ = try await fixture.coordinator.startRecording(configuration: MeetingCaptureConfiguration(
+            mode: .inRoom, title: "Menu start", microphone: MeetingMicrophoneIdentity(captureDeviceID: "mic-1", displayName: "Mic")))
+        let root = ContentView.dictationModeSwitchFixture(asr: speech, hasActiveMode: false) { view in
+            view.configureMeetingUpdates(onlyIfCreated: true)
+        }
+            .environmentObject(services)
+            .environmentObject(menu)
+        let host = PichiMeetingUIHost(root, size: NSSize(width: 720, height: 500))
+        defer { host.close() }
+        let recording = await host.settle(timeout: 3) { menu.meetingAnnouncementForTesting == "Meeting recording started" }
+        XCTAssertTrue(recording)
+        _ = try await fixture.coordinator.stopAndTranscribe()
+        let completed = await host.settle(timeout: 3) { menu.meetingAnnouncementForTesting == "Meeting transcription complete" }
+        XCTAssertTrue(completed)
+        XCTAssertNil(menu.requestedNavigationDestination)
+    }
+
+    func testHomeReceivesMenuRecordingAndTitleBeforeFirstMeetingsVisit() async throws {
+        let fixture = try await self.makeFixture()
+        let menu = MenuBarManager()
+        var requests = 0
+        func meetings() -> MeetingSessionCoordinator {
+            requests += 1
+            return fixture.coordinator
+        }
+        ContentView.configureMeetingUpdates(enabled: false, coordinator: meetings(), menu: menu, history: fixture.history)
+        XCTAssertEqual(requests, 0, "Disabled meetings must not create a coordinator")
+        ContentView.configureMeetingUpdates(enabled: true, coordinator: meetings(), menu: menu, history: fixture.history)
+        XCTAssertEqual(requests, 1)
+        fixture.history.followSavedMeetings(from: fixture.coordinator)
+        fixture.coordinator.generatedTitleSaved.send(fixture.planning)
+        XCTAssertFalse(fixture.history.hasLoaded, "One title cannot stand in for a full catalog")
+        await fixture.history.refresh()
+        XCTAssertEqual(fixture.history.sessions.count, 2)
+        let reads = fixture.loads.count
+        let started = try await fixture.coordinator.startRecording(configuration: MeetingCaptureConfiguration(
+            mode: .inRoom, title: "Menu recording", microphone: MeetingMicrophoneIdentity(captureDeviceID: "mic-1", displayName: "Mic")))
+        XCTAssertFalse(fixture.history.sessions.contains { $0.id == started.id })
+        let finished = try await fixture.coordinator.stopAndTranscribe()
+        XCTAssertEqual(finished.state, .completed)
+        XCTAssertEqual(fixture.history.sessions.first?.id, started.id)
+        XCTAssertEqual(fixture.history.sessions.first?.segmentCount, finished.segmentCount)
+        XCTAssertTrue(fixture.history.sessions.first?.transcriptSegments.isEmpty == true)
+
+        var named = fixture.planning
+        named.title = "Generated while on Home"
+        named.updatedAt = Date()
+        fixture.coordinator.generatedTitleSaved.send(named)
+        func title() -> String? { fixture.history.sessions.first { $0.id == named.id }?.title }
+        XCTAssertEqual(title(), named.title)
+        var notifications = 0
+        let observation = fixture.history.objectWillChange.sink { notifications += 1 }
+        defer { observation.cancel() }
+        fixture.coordinator.generatedTitleSaved.send(named)
+        XCTAssertEqual(notifications, 0, "A duplicate event does not invalidate the list")
+        fixture.coordinator.generatedTitleSaved.send(fixture.planning)
+        XCTAssertEqual(title(), named.title, "A late event cannot restore an old title")
+        var foreign = named
+        foreign.profileOwnership = .init(profileID: "other", issuer: nil, subject: nil, internalUserID: nil, organizationID: nil, workspaceID: nil)
+        foreign.title = "Other profile"
+        fixture.coordinator.generatedTitleSaved.send(foreign)
+        XCTAssertEqual(title(), named.title)
+        foreign.id = UUID()
+        fixture.coordinator.generatedTitleSaved.send(foreign)
+        XCTAssertFalse(fixture.history.sessions.contains { $0.id == foreign.id })
+        XCTAssertEqual(fixture.loads.count, reads, "No second library scan for a saved meeting or title")
+        try await fixture.history.prepareForPrivateProfileTransition()
+        fixture.coordinator.generatedTitleSaved.send(named)
+        XCTAssertTrue(fixture.history.sessions.isEmpty)
+    }
+
     func testRecordingLinksAChosenCalendarEventAndStopsIntoItsResult() async throws {
         let now = Date()
         let weekly = PichiMeetingUIFixtures.event("Weekly sync", start: now.addingTimeInterval(-60))

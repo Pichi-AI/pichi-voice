@@ -590,7 +590,7 @@ struct ContentView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .fluidMeetEnabledChanged)) { _ in
                 if self.settings.fluidMeetEnabled, self.appServices.isUIReady {
-                    self.menuBarManager.configure(meetingCoordinator: self.appServices.meetingSessionCoordinator)
+                    self.configureMeetingUpdates()
                 } else if !self.settings.fluidMeetEnabled, self.selectedSidebarItem == .meetingTranscription {
                     self.selectedSidebarItem = .welcome
                 }
@@ -879,6 +879,9 @@ struct ContentView: View {
     }
 
     private func handleContentAppear() {
+        // A menu recording may already be running when a new window opens. Observe its
+        // completion immediately, without bringing a cold coordinator into startup layout.
+        self.configureMeetingUpdates(onlyIfCreated: true)
         self.appear = true
         self.refreshAccessibilityPermissionState()
 
@@ -919,6 +922,25 @@ struct ContentView: View {
         self.installShortcutCaptureMonitor()
     }
 
+    func configureMeetingUpdates(onlyIfCreated: Bool = false) {
+        guard !onlyIfCreated || self.appServices.isMeetingSessionCoordinatorMaterialized else { return }
+        Self.configureMeetingUpdates(
+            enabled: self.settings.fluidMeetEnabled,
+            coordinator: self.appServices.meetingSessionCoordinator,
+            menu: self.menuBarManager,
+            history: self.meetingHistorySnapshot
+        )
+    }
+
+    static func configureMeetingUpdates(
+        enabled: Bool, coordinator: @autoclosure () -> MeetingSessionCoordinator, menu: MenuBarManager, history: MeetingHistorySnapshot
+    ) {
+        guard enabled else { return }
+        let meetings = coordinator()
+        menu.configure(meetingCoordinator: meetings)
+        history.followSavedMeetings(from: meetings)
+    }
+
     private func scheduleDelayedAudioInitialization() {
         let privateProfile = PrivateProfileStorage.current
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
@@ -928,7 +950,7 @@ struct ContentView: View {
             Task { @MainActor in
                 await self.appServices.restoreAccountBeforePrivateUI()
                 guard PrivateProfileStorage.isReadable(privateProfile), PrivateProfileStorage.acceptsNewWork else { return }
-                self.menuBarManager.configure(meetingCoordinator: self.appServices.meetingSessionCoordinator)
+                self.configureMeetingUpdates()
                 await AudioStartupGate.shared.scheduleOpenAfterInitialUISettled()
                 await AudioStartupGate.shared.waitUntilOpen()
                 guard PrivateProfileStorage.isReadable(privateProfile), PrivateProfileStorage.acceptsNewWork else { return }

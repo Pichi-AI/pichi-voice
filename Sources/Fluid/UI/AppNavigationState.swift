@@ -21,8 +21,10 @@ enum SidebarItem: Hashable, CaseIterable {
     case commandMode
     case rewriteMode
 
+    // The recording and file libraries observe speech activity. Building them speculatively
+    // makes every dictation lay out both lists even before their first visit.
+    // AppPageHost still caches each library as soon as the user opens it.
     static let prewarmedPages: [SidebarItem] = [
-        .fileTranscription, .meetingTranscription,
         .customDictionary, .stats, .history, .changelog, .commandMode,
     ]
 

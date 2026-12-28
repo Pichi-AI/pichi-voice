@@ -185,6 +185,21 @@ final class PichiCachedPageTests: XCTestCase {
         }
     }
 
+    func testSpeechLibrariesAreBuiltOnFirstVisitAndReusedAfterSwitchingPages() {
+        let libraries: [SidebarItem] = [.meetingTranscription, .fileTranscription]
+        XCTAssertTrue(Set(libraries).isDisjoint(with: SidebarItem.prewarmedPages))
+        let recorder = Recorder()
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let coordinator = AppPageHost.Coordinator()
+        defer { coordinator.stopPrewarming() }
+        for page in [.welcome] + libraries + [.welcome] + libraries {
+            let host = self.host(page, inputs: self.baseInputs, prewarmPages: SidebarItem.prewarmedPages, recorder: recorder)
+            coordinator.update(host, container: container)
+            XCTAssertEqual(container.subviews.count, 1)
+        }
+        XCTAssertEqual(recorder.builds, [.welcome] + libraries)
+    }
+
     func testCachedPageRebuildsItsRootOnlyWhenAccentOrBrandChanges() {
         let recorder = Recorder()
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))

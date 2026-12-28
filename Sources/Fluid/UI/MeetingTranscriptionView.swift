@@ -601,15 +601,6 @@ struct MeetingTranscriptionView: View {
                 if old == new || old.resumed != new.resumed { self.keepPage(whileContinuing: new.resumed) }
                 self.followOpenedMeeting(new.busySessionID)
             }
-            .onChange(of: self.coordinator.latestCompletedSession?.updatedAt) { _, _ in
-                // A title saved after processing released the meeting can land after the reload above.
-                guard let session = self.coordinator.latestCompletedSession,
-                      self.historySnapshot.sessions.contains(where: { $0.id == session.id }) else { return }
-                self.historySnapshot.applyCommitted(session)
-            }
-            .onReceive(self.coordinator.generatedTitleSaved) { saved in
-                self.historySnapshot.applyCommitted(saved)
-            }
             .onChange(of: self.notesSession.map(MeetingNotesSessionKey.init), initial: true) { _, _ in
                 if let session = self.notesSession {
                     self.notes.show(session)
@@ -620,6 +611,7 @@ struct MeetingTranscriptionView: View {
                 }
             }
             .onAppear {
+                self.historySnapshot.followSavedMeetings(from: self.coordinator)
                 self.appServices.meetingNotes = self.notes
                 // Pichi: notes typed just before a profile switch are saved for the profile that owns them.
                 self.profileService.register(self.notes)

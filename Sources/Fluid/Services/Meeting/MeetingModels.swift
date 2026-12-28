@@ -1683,6 +1683,12 @@ nonisolated struct MeetingSession: Codable, Identifiable, Equatable {
     /// Present only while this value holds no transcript, see `listed`. Never in a file.
     private(set) var transcriptDigest: MeetingTranscriptDigest? = nil
 
+    /// Two recordings may have the exact same start. Break ties the same way in the guest list,
+    /// the combined account history and the local snapshot, independent of directory enumeration.
+    static func historyPrecedes(_ first: Self, _ second: Self) -> Bool {
+        first.startedAt == second.startedAt ? first.id.uuidString < second.id.uuidString : first.startedAt > second.startedAt
+    }
+
     /// The meeting for a list, without the segments of its transcript. One that has none loses nothing and stays whole.
     var listed: MeetingSession {
         guard !self.transcriptSegments.isEmpty else { return self }

@@ -139,8 +139,9 @@ final class FileTranscriptionPrivateProjection: ObservableObject, PrivateProfile
 /// Only profile-bound presentation is replaced on successful activation. The
 /// injected processing services remain alive under their composition owners.
 struct FileTranscriptionProfileHost: View {
-    @ObservedObject var asrService: ASRService
-    @ObservedObject var transcriptionService: FileTranscriptionService
+    // FileTranscriptionView observes both services. This host only owns profile identity.
+    let asrService: ASRService
+    let transcriptionService: FileTranscriptionService
     @ObservedObject private var profiles = PrivateProfileService.shared
     @Binding var revealTarget: AppSearchHit.Target?
 
