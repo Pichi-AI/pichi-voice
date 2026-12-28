@@ -1071,6 +1071,97 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         XCTAssertEqual(h.prompts.count, 1)
     }
 
+    /// Chrome names the call only through the extension's page. That page may not start a recording,
+    /// but a recording the person started themselves still has to ask when this call ends.
+    func testRecordingStartedDuringAPageOnlyCallAsksWhenTheCallEnds() async throws {
+        for endsByPage in [true, false] {
+            let h = DetectorHarness()
+            let source = MeetingBrowserSignals(transport: nil, now: { [clock = h.clock] in clock.now().timeIntervalSince1970 })
+            h.browserReader.signalSource = source
+            let events = prepare(h)
+            defer { h.detector.stop() }
+            h.audioProcessActivity.reading = snapshot(chrome)
+            let id = UUID()
+            source.receive(8, data: page(id, 1, mute: "unmuted", provider: "google-meet"))
+            await h.detector.pollTick()
+            XCTAssertEqual(h.prompts.first?.cta, .setup)
+            XCTAssertNil(h.detector.automaticTarget, "A page selects no source")
+
+            // The call has been running for longer than a start prompt would accept.
+            h.advance(78)
+            source.receive(8, data: page(id, 2, mute: "unmuted", provider: "google-meet"))
+            await h.detector.pollTick()
+            h.gate.isIdle = false
+            let session = recording(of: chrome)
+            AppServices.synchronizeMeetingEndWatch(state: .recording(session.id), session: session, detector: h.detector)
+            await h.detector.pollTick()
+            XCTAssertEqual(h.nudges, 0)
+            XCTAssertNil(h.detector.pendingEndConfirmationSessionID)
+            XCTAssertNil(h.detector.automaticTarget, "Watching the end changes nothing about the source")
+
+            if endsByPage {
+                source.receive(8, data: page(id, 3, "ended", provider: "google-meet"))
+                await h.detector.pollTick()
+                h.advance(MeetingAutoDetector.browserPostCallGraceSeconds + 1)
+            } else {
+                // The extension falls silent while the call goes on. That alone ends nothing.
+                for _ in 0..<3 {
+                    h.advance(MeetingAutoDetector.endSignalGraceSeconds / 2 + 1)
+                    await h.detector.pollTick()
+                }
+                XCTAssertEqual(h.nudges, 0, "A silent page is not the end of a call")
+                // Then the call ends: Chrome lets go of the microphone.
+                h.audioProcessActivity.reading = snapshot(chrome, input: false)
+                events.changed?()
+                await h.detector.pollTick()
+                XCTAssertEqual(h.nudges, 0, "A released microphone needs its grace period")
+                h.advance(MeetingAutoDetector.endSignalGraceSeconds + 1)
+            }
+            await h.detector.pollTick()
+            XCTAssertEqual(h.nudges, 1, "endsByPage=\(endsByPage)")
+            XCTAssertEqual(h.detector.pendingEndConfirmationSessionID, session.id)
+        }
+    }
+
+    func testAmbiguousPagesAndOtherApplicationsDoNotAttachARecording() async {
+        for ambiguous in [true, false] {
+            let h = DetectorHarness()
+            let source = MeetingBrowserSignals(transport: nil)
+            h.browserReader.signalSource = source
+            let events = prepare(h)
+            defer { h.detector.stop() }
+            h.audioProcessActivity.reading = snapshot(chrome)
+            h.gate.isIdle = false
+            let session = recording(of: ambiguous ? chrome : "us.zoom.xos")
+            source.receive(8, data: page(UUID(), 1, provider: "google-meet"))
+            if ambiguous { source.receive(8, data: page(UUID(), 1, provider: "google-meet")) }
+            AppServices.synchronizeMeetingEndWatch(state: .recording(session.id), session: session, detector: h.detector)
+            await h.detector.pollTick()
+            h.audioProcessActivity.reading = snapshot(chrome, input: false)
+            events.changed?()
+            await h.detector.pollTick()
+            h.advance(MeetingAutoDetector.endSignalGraceSeconds + 1)
+            await h.detector.pollTick()
+            XCTAssertEqual(h.nudges, 0, "ambiguous=\(ambiguous)")
+            XCTAssertNil(h.detector.pendingEndConfirmationSessionID)
+        }
+    }
+
+    /// The recording captures every process of the application, as a manual start does.
+    private func recording(of bundle: String) -> MeetingSession {
+        var application = MeetingApplicationIdentity(bundleIdentifier: bundle, processID: nil, displayName: "Call")
+        application.capturesAllInstances = true
+        var session = MeetingSession(
+            configuration: MeetingCaptureConfiguration(
+                mode: .onlineCall, title: "Page call", application: application,
+                microphone: MeetingMicrophoneIdentity(captureDeviceID: "fixture-mic", displayName: "Microphone")
+            ),
+            timebase: MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1)
+        )
+        session.state = .recording
+        return session
+    }
+
     func testInputNotificationDrivesRealServiceWithoutGlobalEdgeOrTimer() async {
         let h = DetectorHarness()
         let events = prepare(h, managed: true)

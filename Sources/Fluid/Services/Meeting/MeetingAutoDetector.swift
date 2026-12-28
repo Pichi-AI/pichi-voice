@@ -1473,7 +1473,9 @@ final class MeetingAutoDetector {
         // A manually started recording can precede the call. Attach its end observation
         // independently of prompt admission: recording itself makes the activity gate busy.
         if let waiting = self.recordingAwaitingCall {
-            guard !evidenceKey.hasPrefix("page:"), !self.audioQueryUnknown, record.processAudioWasActive else { return }
+            // A page may not start a recording or choose its source. Here the person has already
+            // started one, and the page only names the call whose end is worth asking about.
+            guard !self.audioQueryUnknown, record.processAudioWasActive else { return }
             let candidates = self.records.values.filter {
                 (waiting.bundleIdentifier == nil || $0.bundleIdentifier == waiting.bundleIdentifier)
                     && ($0.tier == .nativeTier1 ? self.isNativeDetectionEnabled() : self.isBrowserDetectionEnabled())
@@ -1656,6 +1658,7 @@ final class MeetingAutoDetector {
         self.recordingStopped()
         if let applicationBundleIdentifier, MeetingAppRegistry.tier(forBundleIdentifier: applicationBundleIdentifier) == nil { return }
         self.recordingAwaitingCall = (sessionID, applicationBundleIdentifier)
+        DebugLogger.shared.log("end-of-meeting-watch-waiting bundle=\(applicationBundleIdentifier ?? "any")", source: "MeetingAutoDetector")
         let now = self.clock.now()
         for pid in Array(self.records.keys) {
             guard self.recordingAwaitingCall != nil else { break }
