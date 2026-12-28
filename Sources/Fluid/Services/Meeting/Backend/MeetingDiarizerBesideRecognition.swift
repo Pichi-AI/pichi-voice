@@ -16,6 +16,12 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
     private var waiting: [Float] = []
     private var accepted = 0
     private var retainedFrom = 0
+    /// The native clock advances only once the worker has applied the requested discard.
+    private var releasedThrough = 0
+    private enum End { case recording, flushing, joining }
+    private var end = End.recording
+    /// Hold the result apart from the last live clock used to admit discards until the join.
+    private var terminal: MeetingIncrementalDiarizationUpdate?
     private var latest = MeetingIncrementalDiarizationUpdate(activity: [], acceptedThroughSample: 0,
         processedThroughSample: 0, retainedFromSample: 0, isFinal: false)
     private var step: Task<Void, Never>?
@@ -40,6 +46,7 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
 
     func appendStreaming(_ samples: [Float], sourceStartSample: Int) async throws -> MeetingIncrementalDiarizationUpdate {
         try self.requireOpen()
+        guard self.end == .recording else { throw MeetingIncrementalDiarizationError.alreadyFinished }
         guard !samples.isEmpty, samples.count <= Self.maximumPortion else { throw MeetingIncrementalDiarizationError.invalidInput }
         guard sourceStartSample == self.accepted else { throw MeetingIncrementalDiarizationError.nonContiguousInput }
         self.waiting.append(contentsOf: samples)
@@ -50,19 +57,52 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
             await self.joinStep()
             try self.requireOpen()
         }
-        let floor = Double(self.retainedFrom) / 16_000
-        return .init(activity: self.latest.activity.compactMap {
-            $0.end > floor ? .init(slotIndex: $0.slotIndex, start: max(floor, $0.start), end: $0.end) : nil
-        }, acceptedThroughSample: self.accepted, processedThroughSample: self.latest.processedThroughSample,
-            retainedFromSample: self.retainedFrom, isFinal: false)
+        return self.snapshot()
+    }
+
+    /// Stop has handed off all source PCM. Let the same worker flush the right context
+    /// while ASR seals its last phrase. Only finishStreaming can publish the result.
+    func startFinishing(totalSamples: Int) throws {
+        try self.requireOpen()
+        guard self.end == .recording else { throw MeetingIncrementalDiarizationError.alreadyFinished }
+        guard totalSamples == self.accepted else { throw MeetingIncrementalDiarizationError.nonContiguousInput }
+        self.end = .flushing
+        self.startStep()
     }
 
     func finishStreaming(totalSamples: Int) async throws -> MeetingIncrementalDiarizationUpdate {
+        guard self.end != .joining else { throw MeetingIncrementalDiarizationError.alreadyFinished }
+        guard totalSamples == self.accepted else { throw MeetingIncrementalDiarizationError.nonContiguousInput }
+        if self.end == .recording { try self.startFinishing(totalSamples: totalSamples) }
+        self.end = .joining
         await self.joinStep()
         try self.requireOpen()
-        try await self.releaseActivity()
-        self.latest = try await self.session.finishStreaming(totalSamples: totalSamples)
-        return self.latest
+        guard let terminal else { throw MeetingIncrementalDiarizationError.invalidWatermark }
+        self.latest = terminal
+        self.terminal = nil
+        return self.snapshot()
+    }
+
+    private func snapshot() -> MeetingIncrementalDiarizationUpdate {
+        var activity = self.latest.activity
+        if self.retainedFrom > self.latest.retainedFromSample {
+            let floor = Double(self.retainedFrom) / 16_000
+            activity = activity.compactMap {
+                $0.end > floor ? .init(slotIndex: $0.slotIndex, start: max(floor, $0.start), end: $0.end) : nil
+            }
+            // A late acknowledgement can tie the starts of newly mature voices.
+            // Match the order a native snapshot at that floor would use.
+            if self.latest.isFinal {
+                activity.sort { $0.start == $1.start ? $0.slotIndex < $1.slotIndex : $0.start < $1.start }
+            }
+        }
+        return .init(
+            activity: activity,
+            acceptedThroughSample: self.accepted,
+            processedThroughSample: self.latest.processedThroughSample,
+            retainedFromSample: self.retainedFrom,
+            isFinal: self.latest.isFinal
+        )
     }
 
     /// The model is busy during a step, so it learns about released activity after it.
@@ -72,7 +112,11 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
             throw MeetingIncrementalDiarizationError.invalidWatermark
         }
         self.retainedFrom = beforeSample
-        if self.step == nil { try await self.releaseActivity() }
+        if self.step == nil, self.retainedFrom > self.releasedThrough {
+            self.startStep()
+            await self.joinStep()
+            try self.requireOpen()
+        }
     }
 
     func cleanupStreaming() async {
@@ -80,6 +124,7 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
         self.step?.cancel()
         await self.step?.value
         self.waiting.removeAll(keepingCapacity: false)
+        self.terminal = nil
         await self.session.cleanupStreaming()
     }
 
@@ -104,9 +149,10 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
         await withTaskCancellationHandler { await step.value } onCancel: { step.cancel() }
     }
 
-    private func releaseActivity() async throws {
-        guard self.retainedFrom > self.latest.retainedFromSample else { return }
-        try await self.session.discardActivity(beforeSample: self.retainedFrom)
+    private enum Work {
+        case append([Float], start: Int)
+        case discard(Int)
+        case finish(Int)
     }
 
     private func startStep() {
@@ -115,28 +161,45 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
         // The model blocks its thread for a whole step, so it runs outside this actor. The
         // recognizer goes first: a speaker label can be added later, a late word is late.
         self.step = Task.detached(priority: .utility) {
-            while let portion = await self.nextPortion() {
-                do { try await self.scored(session.appendStreaming(portion.samples, sourceStartSample: portion.start)) }
-                catch { await self.failed(error) }
+            while let work = await self.nextStep() {
+                do {
+                    try Task.checkCancellation()
+                    switch work {
+                    case let .append(samples, start):
+                        let update = try await session.appendStreaming(samples, sourceStartSample: start)
+                        try await self.scored(update, accepted: start + samples.count, final: false)
+                    case let .discard(floor):
+                        try await session.discardActivity(beforeSample: floor)
+                        await self.released(floor)
+                    case let .finish(total):
+                        try await self.scored(session.finishStreaming(totalSamples: total), accepted: total, final: true)
+                    }
+                } catch { await self.failed(error) }
             }
         }
     }
 
-    private func nextPortion() -> (samples: [Float], start: Int)? {
-        guard !self.closed, self.failure == nil, !self.waiting.isEmpty else {
-            self.step = nil
-            return nil
+    private func nextStep() -> Work? {
+        if !self.closed, self.failure == nil {
+            if self.retainedFrom > self.releasedThrough { return .discard(self.retainedFrom) }
+            if !self.waiting.isEmpty {
+                let start = self.accepted - self.waiting.count
+                let portion = Array(self.waiting.prefix(Self.maximumPortion))
+                self.waiting.removeFirst(portion.count)
+                return .append(portion, start: start)
+            }
+            if self.end != .recording, self.terminal == nil, !self.latest.isFinal { return .finish(self.accepted) }
         }
-        let start = self.accepted - self.waiting.count
-        let portion = Array(self.waiting.prefix(Self.maximumPortion))
-        self.waiting.removeFirst(portion.count)
-        return (portion, start)
+        self.step = nil
+        return nil
     }
 
-    private func scored(_ update: MeetingIncrementalDiarizationUpdate) async throws {
-        self.latest = update
-        if !self.closed { try await self.releaseActivity() }
+    private func scored(_ update: MeetingIncrementalDiarizationUpdate, accepted: Int, final: Bool) throws {
+        try update.validate(after: self.latest, accepted: accepted, retainedFrom: self.releasedThrough, final: final)
+        if final { self.terminal = update } else { self.latest = update }
     }
+
+    private func released(_ floor: Int) { self.releasedThrough = floor }
 
     private func failed(_ error: any Error) { self.failure = error }
 }

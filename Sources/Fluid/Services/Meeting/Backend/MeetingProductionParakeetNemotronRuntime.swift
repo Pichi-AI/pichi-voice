@@ -964,6 +964,7 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
         offset: TimeInterval, epoch: MeetingAnalysisEpochID, attemptID: UUID,
         timing: MeetingPCMWindowComputeTiming, permitsIntermediateObservations: Bool,
         preview: (@Sendable (MeetingPCMTranscriptBatch) async throws -> Void)?,
+        endOfRecording: (@Sendable (Int) async throws -> Void)? = nil,
         consumePCM: (@Sendable ([Float], Int) async throws -> Void)? = nil
     ) async throws -> MeetingParakeetPhaseResult {
         var samples: [Float] = []
@@ -995,6 +996,12 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
             let hasNewPCM = !update.samples.isEmpty
             if hasNewPCM, let consumePCM {
                 try await consumePCM(update.samples, Int((offset * 16_000).rounded()) + samples.count)
+                try Task.checkCancellation()
+            }
+            // Stop can deliver the last samples or just a marker after a complete preview.
+            // A pause or a full phrase window alone never ends the source.
+            if update.endsRecording, update.isFinal, let endOfRecording {
+                try await endOfRecording(Int((offset * 16_000).rounded()) + update.totalFrames)
                 try Task.checkCancellation()
             }
             if samples.isEmpty { samples = update.samples }

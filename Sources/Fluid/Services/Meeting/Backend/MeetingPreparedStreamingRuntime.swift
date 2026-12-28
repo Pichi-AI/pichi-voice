@@ -186,6 +186,12 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
         let phase = try await self.runtime.recognizeProgressivePCMPhase(session: self.asr, window: window,
             offset: sourceOffset, epoch: epoch, attemptID: self.attemptID, timing: timing,
             permitsIntermediateObservations: self.pacing.permitsIntermediateObservations, preview: growingPreview,
+            endOfRecording: { totalSamples in
+                guard self.inferenceGate == nil, let beside = self.diarizer as? MeetingDiarizerBesideRecognition else { return }
+                MeetingTimelineTrace.shared?.record("diarizer_finish_requested", fields: [
+                    "attemptID": self.attemptID.uuidString, "totalSamples": String(totalSamples)])
+                try await beside.startFinishing(totalSamples: totalSamples)
+            },
             consumePCM: { samples, start in
                 try Task.checkCancellation()
                 // A coalesced twenty-second ASR delta may exceed the acoustic scoring
@@ -504,19 +510,7 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
     }
 
     private func accept(_ next: MeetingIncrementalDiarizationUpdate, expectedAccepted: Int, final: Bool) throws {
-        guard next.acceptedThroughSample == expectedAccepted,
-              next.acceptedThroughSample >= self.update.acceptedThroughSample,
-              next.processedThroughSample >= self.update.processedThroughSample,
-              next.processedThroughSample <= next.acceptedThroughSample,
-              next.retainedFromSample == self.update.retainedFromSample,
-              next.retainedFromSample <= next.processedThroughSample,
-              next.isFinal == final, !final || next.processedThroughSample == next.acceptedThroughSample,
-              next.activity.count <= 16_384,
-              next.activity.allSatisfy({ (0..<8).contains($0.slotIndex) && $0.start.isFinite && $0.end.isFinite
-                  && $0.start >= Double(next.retainedFromSample) / 16_000 && $0.end > $0.start
-                  && $0.end <= Double(next.processedThroughSample) / 16_000 + 0.000_001 }) else {
-            throw MeetingIncrementalDiarizationError.invalidWatermark
-        }
+        try next.validate(after: self.update, accepted: expectedAccepted, retainedFrom: self.update.retainedFromSample, final: final)
         self.update = next
         self.ownerSamples?.collect(activity: next.activity, processedThroughSample: next.processedThroughSample, final: final)
     }
