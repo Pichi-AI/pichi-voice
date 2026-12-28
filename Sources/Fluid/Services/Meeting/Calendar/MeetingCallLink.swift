@@ -1,4 +1,7 @@
 import Foundation
+#if os(macOS) && !PICHI_MEETING_MODELS_STANDALONE
+import PichiCallObservation
+#endif
 
 nonisolated enum MeetingCallService: String, Codable {
     case googleMeet, zoom, teams, webex, yandexTelemost, konturTalk, mtsLink
