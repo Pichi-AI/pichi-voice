@@ -5618,6 +5618,7 @@ extension MeetingSessionCoordinator {
         let queryEnd = (end ?? start).addingTimeInterval(MeetingCalendarEventMatcher.earlyStart)
         return await Task.detached(priority: .utility) {
             let events = provider.events(from: start, to: queryEnd, excludingCalendarIDs: excluded)
+                .filter { $0.canImport(excluding: excluded) }
             let order = MeetingCalendarSource.ranked(provider.calendars(), order: savedOrder).map(\.id)
             return (events, order)
         }.value

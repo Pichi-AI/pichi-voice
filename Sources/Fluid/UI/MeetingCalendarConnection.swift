@@ -86,7 +86,7 @@ struct MeetingCalendarConnectBanner: View {
         if self.connection.isConnected {
             MeetingNextCalendarCard(excluded: self.settings.meetingCalendarDisabledIDs)
         } else if Self.isShown(connection: self.connection, settings: self.settings) {
-            MeetingCalendarCard(title: AppLocalization.text("Next meeting"), detail: AppLocalization.text("See your next meeting and match recordings to invites.")) {
+            MeetingCalendarCard(title: AppLocalization.text("Next meeting"), detail: AppLocalization.text("See the next invite with a video meeting link.")) {
                 HStack(spacing: self.theme.metrics.spacing.sm) {
                     Button("Connect") { self.showsProviders = true }
                         .fluidAction()
@@ -141,9 +141,14 @@ struct MeetingCalendarProviderSheet: View {
                         .disabled(self.connection.isConnecting)
                         .accessibilityHint("Connect Apple Calendar on this Mac")
                 }
-                self.upcomingProvider("Google Calendar", icon: Image("GoogleCalendar"))
-                self.upcomingProvider("Outlook", icon: Image("MicrosoftOutlook"))
+                self.syncedProvider("Google Calendar", icon: Image("GoogleCalendar"))
+                self.syncedProvider("Outlook", icon: Image("MicrosoftOutlook"))
             }
+            Text("Add Google, Exchange or Yandex (CalDAV) accounts in Calendar on this Mac. Only invitations with a link to a video meeting appear here.")
+                .fluidText(.label)
+                .foregroundStyle(self.theme.look.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("meeting.calendar.sync-hint")
         }
         .frame(width: MeetingDetectionPromptController.panelSize.width)
         .padding(self.theme.metrics.spacing.xl)
@@ -151,9 +156,9 @@ struct MeetingCalendarProviderSheet: View {
         .background(self.theme.look.sheet)
     }
 
-    private func upcomingProvider(_ name: String, icon: Image) -> some View {
+    private func syncedProvider(_ name: String, icon: Image) -> some View {
         FluidSettingsRow(title: name, icon: icon) {
-            Text("Coming soon").fluidText(.label).foregroundStyle(self.theme.look.secondaryText)
+            Text("Via Apple Calendar").fluidText(.label).foregroundStyle(self.theme.look.secondaryText)
         }
         .accessibilityElement(children: .combine)
     }
@@ -249,7 +254,7 @@ struct MeetingNextMeetingContent: View {
 
     private var detail: String {
         if self.isLoading { return AppLocalization.text("Checking your calendar…") }
-        guard let invite else { return AppLocalization.text("Nothing scheduled in the next seven days.") }
+        guard let invite else { return AppLocalization.text("No invites with a video meeting link in the next seven days.") }
         let time = (invite.start..<invite.end).formatted(Date.IntervalFormatStyle(date: .omitted, time: .shortened, locale: AppLocalization.locale))
         return AppLocalization.format("Next meeting · %@, %@", Self.dayLabel(for: invite.start, today: self.today), time)
     }

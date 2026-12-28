@@ -699,6 +699,7 @@ private struct MeetingDetectionPromptContent: View {
         let invite = await Task.detached(priority: .utility) {
             let provider = EventKitMeetingCalendarProvider()
             let events = provider.events(from: now, to: now.addingTimeInterval(MeetingCalendarEventMatcher.earlyStart), excludingCalendarIDs: key.excluded, forPrompt: true)
+                .filter { $0.canImport(excluding: key.excluded) }
             return request.matchingInvite(in: events, at: now)
         }.value
         guard !Task.isCancelled, self.inviteRequest == key else { return }

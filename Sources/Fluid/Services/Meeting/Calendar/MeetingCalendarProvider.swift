@@ -61,51 +61,82 @@ nonisolated struct EventKitMeetingCalendarProvider: MeetingCalendarProviding {
         let store = EKEventStore()
         // Google and Exchange events sync on a timer; this asks for a sync that later reads see.
         if !forPrompt { store.refreshSourcesIfNecessary() }
-        let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
-        return store.events(matching: predicate).compactMap { event in
-            guard !event.isAllDay, event.status != .canceled,
-                  let calendarID = event.calendar?.calendarIdentifier,
-                  !excludingCalendarIDs.contains(calendarID),
-                  let eventStart = event.startDate, let eventEnd = event.endDate
-            else { return nil }
-            let title = MeetingCalendarAttendee.singleLine(event.title)
-            guard !title.isEmpty else { return nil }
-            if forPrompt, Self.declined(event) { return nil }
-            let people = forPrompt ? (attendees: [], unnamedCount: 0) : Self.attendees(of: event)
-            return MeetingCalendarEvent(
-                id: "\(event.calendarItemExternalIdentifier ?? event.eventIdentifier ?? title)|\(eventStart.timeIntervalSince1970)",
-                calendarID: calendarID,
-                title: title,
-                start: eventStart,
-                end: eventEnd,
-                callLinks: Self.callLinks(event),
-                attendees: people.attendees,
-                unnamedAttendeeCount: people.unnamedCount
-            )
-        }
+        let events = Self.invites(in: store, from: start, to: end, excluding: excludingCalendarIDs, includePeople: !forPrompt)
+        return self.access() == .granted && !Task.isCancelled ? events : []
     }
 
-    /// The home page needs only titles and times. Avoid resolving links, names or addresses.
+    /// All three consumers use the same admission rule. The next card and the
+    /// prompt never materialize invitee names or send an invitation body to UI.
     static func next(in store: EKEventStore, from now: Date, until end: Date, excluding ids: Set<String>) -> MeetingInviteSummary? {
         guard Self().access() == .granted else { return nil }
+        let events = self.invites(in: store, from: now, to: end, excluding: ids, includePeople: false, upcoming: true)
+        guard Self().access() == .granted, !Task.isCancelled else { return nil }
+        return MeetingInviteSummary.nextConference(in: events, excluding: ids, after: now)
+    }
+
+    private static func invites(
+        in store: EKEventStore, from start: Date, to end: Date, excluding ids: Set<String>,
+        includePeople: Bool, upcoming: Bool = false
+    ) -> [MeetingCalendarEvent] {
+        guard !Task.isCancelled, end > start else { return [] }
         let calendars = store.calendars(for: .event).filter { !ids.contains($0.calendarIdentifier) }
-        guard !calendars.isEmpty else { return nil }
-        let predicate = store.predicateForEvents(withStart: now, end: end, calendars: calendars)
-        let invites = store.events(matching: predicate).compactMap { event -> MeetingInviteSummary? in
-            guard !event.isAllDay, event.status != .canceled,
-                  let start = event.startDate, let end = event.endDate,
-                  !Self.declined(event)
-            else { return nil }
-            let title = MeetingCalendarAttendee.singleLine(event.title)
-            guard !title.isEmpty else { return nil }
-            return MeetingInviteSummary(
-                id: "\(event.calendarItemExternalIdentifier ?? event.eventIdentifier ?? title)|\(start.timeIntervalSince1970)",
-                title: title,
-                start: start,
-                end: end
+        // An empty calendar predicate can mean every calendar to EventKit.
+        guard !calendars.isEmpty else { return [] }
+        let predicate = store.predicateForEvents(withStart: start, end: end, calendars: calendars)
+        var result = [MeetingCalendarEvent]()
+        for event in store.events(matching: predicate) {
+            guard !Task.isCancelled else { return [] }
+            guard let calendarID = event.calendar?.calendarIdentifier,
+                  !ids.contains(calendarID), let eventStart = event.startDate, let eventEnd = event.endDate,
+                  eventStart < end, eventEnd > start, !upcoming || eventStart > start else { continue }
+            let summary = MeetingInviteSummary(
+                id: event.calendarItemExternalIdentifier ?? event.eventIdentifier ?? "",
+                title: event.title ?? "",
+                start: eventStart,
+                end: eventEnd
             )
+            guard var invite = self.invitation(
+                summary,
+                calendarID: calendarID,
+                allDay: event.isAllDay,
+                cancelled: event.status == .canceled,
+                declined: Self.declined(event),
+                fields: [event.url?.absoluteString, event.structuredLocation?.title, event.location, event.notes]
+            ) else { continue }
+            if includePeople {
+                let people = self.attendees(of: event)
+                invite.attendees = people.attendees
+                invite.unnamedAttendeeCount = people.unnamedCount
+            }
+            result.append(invite)
         }
-        return MeetingInviteSummary.next(in: invites, after: now)
+        return result
+    }
+
+    /// Build a transport-free invitation. Only canonical room references
+    /// survive this boundary, never query parameters, bodies or passcodes.
+    static func invitation(
+        _ summary: MeetingInviteSummary, calendarID: String,
+        allDay: Bool, cancelled: Bool, declined: @autoclosure () -> Bool,
+        fields: @autoclosure () -> [String?]
+    ) -> MeetingCalendarEvent? {
+        guard !allDay, !cancelled, summary.end > summary.start, !declined() else { return nil }
+        let label = MeetingCalendarAttendee.singleLine(summary.title)
+        let links = MeetingCallLink.invitationLinks(in: (fields().compactMap { $0 } + [label]).joined(separator: "\n"))
+        guard !links.isEmpty else { return nil }
+        let name = label.replacingOccurrences(of: #"(?i)https?://[^\s<>]+"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayTitle = name.isEmpty ? AppLocalization.text("Online call") : name
+        let identity = summary.id.isEmpty || summary.id.contains("://") ? displayTitle : summary.id
+        return MeetingCalendarEvent(
+            id: "\(identity)|\(summary.start.timeIntervalSince1970)",
+            calendarID: calendarID,
+            title: displayTitle,
+            start: summary.start,
+            end: summary.end,
+            callLinks: links,
+            attendees: []
+        )
     }
 
     private static func declined(_ event: EKEvent) -> Bool {
@@ -136,11 +167,6 @@ nonisolated struct EventKitMeetingCalendarProvider: MeetingCalendarProviding {
         case .pending: .pending
         default: .unknown
         }
-    }
-
-    private static func callLinks(_ event: EKEvent) -> [MeetingCallLink] {
-        let text = [event.url?.absoluteString, event.location, event.notes].compactMap { $0 }.joined(separator: "\n")
-        return MeetingCallLink.links(in: text)
     }
 }
 #else

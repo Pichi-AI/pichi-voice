@@ -3285,6 +3285,20 @@ final class MeetingSessionCoordinatorTests: XCTestCase {
         XCTAssertTrue(condition())
     }
 
+    func testCalendarNeverAutoLinksLinklessInvitesEvenWhenOnlyOneOverlaps() async throws {
+        var errand = try self.calendarEvent("Errand", startMinutes: -5, endMinutes: 25)
+        errand.callLinks = []
+        let provider = FakeCalendarProvider(events: [errand])
+        let harness = self.makeHarness(calendarProvider: provider, calendarEnabled: true, call: nil)
+        _ = try await harness.coordinator.startRecording(configuration: self.automaticallyTitledConfiguration())
+        try await self.waitForCalendar { provider.readCount > 0 }
+        XCTAssertNil(harness.coordinator.activeSession?.calendarLink)
+        XCTAssertTrue(harness.coordinator.calendarChoices.isEmpty)
+        let result = try await harness.coordinator.stopAndTranscribe()
+        XCTAssertNil(result.calendarLink)
+        XCTAssertNotEqual(result.title, "Errand")
+    }
+
     func testCalendarMatchRetitlesAutomaticallyNamedRecording() async throws {
         let provider = try FakeCalendarProvider(events: [self.calendarEvent("Design review", startMinutes: -5, endMinutes: 25)])
         let harness = self.makeHarness(calendarProvider: provider, calendarEnabled: true)

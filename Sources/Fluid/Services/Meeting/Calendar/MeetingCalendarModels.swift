@@ -121,6 +121,13 @@ nonisolated struct MeetingCalendarEvent: Codable, Equatable, Identifiable {
     var isDeclinedByCurrentUser: Bool {
         self.currentUser?.response == .declined
     }
+
+    /// Require a room at the boundary for new imports. Older, manually linked
+    /// events can still be decoded, shown and unlinked.
+    func canImport(excluding ids: Set<String>) -> Bool {
+        self.end > self.start && !ids.contains(self.calendarID) && !self.isDeclinedByCurrentUser &&
+            self.callLinks?.contains { !($0.room?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) } == true
+    }
 }
 
 nonisolated struct MeetingCalendarLink: Codable, Equatable {
@@ -187,5 +194,9 @@ nonisolated struct MeetingInviteSummary: Equatable, Identifiable {
     static func next(in invites: [Self], after now: Date) -> Self? {
         invites.filter { $0.start > now && $0.end > $0.start }
             .min { ($0.start, $0.title, $0.id) < ($1.start, $1.title, $1.id) }
+    }
+
+    static func nextConference(in events: [MeetingCalendarEvent], excluding ids: Set<String>, after now: Date) -> Self? {
+        self.next(in: events.filter { $0.canImport(excluding: ids) }.map(Self.init), after: now)
     }
 }

@@ -18,7 +18,7 @@ struct MeetingCalendarSettings: View {
                         .fluidText(.rowTitle)
                         .foregroundStyle(self.theme.look.text)
                     // Pichi: the key keeps the parent's product name; the brand package supplies the shown one.
-                    Text(AppBrand.text("Names recordings after the meeting you joined and suggests speaker names from the invite. Read on this Mac; FluidVoice never changes your calendar."))
+                    Text(AppBrand.text("Only invitations with a video meeting link are used for meeting titles and speaker suggestions. FluidVoice reads them on this Mac without changing your calendar."))
                         .fluidText(.label)
                         .foregroundStyle(self.theme.look.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)

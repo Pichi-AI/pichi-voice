@@ -88699,6 +88699,91 @@
         }
       }
     },
+    "See the next invite with a video meeting link.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "See the next invite with a video meeting link."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показывать ближайшую встречу со ссылкой на видеозвонок."
+          }
+        }
+      }
+    },
+    "No invites with a video meeting link in the next seven days.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No invites with a video meeting link in the next seven days."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В ближайшие семь дней нет приглашений со ссылкой на видеозвонок."
+          }
+        }
+      }
+    },
+    "Via Apple Calendar": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Via Apple Calendar"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Через Календарь Apple"
+          }
+        }
+      }
+    },
+    "Add Google, Exchange or Yandex (CalDAV) accounts in Calendar on this Mac. Only invitations with a link to a video meeting appear here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Google, Exchange or Yandex (CalDAV) accounts in Calendar on this Mac. Only invitations with a link to a video meeting appear here."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавьте учётные записи Google, Exchange или Яндекса (CalDAV) в Календарь на этом Mac. Здесь появятся только встречи со ссылкой на видеозвонок."
+          }
+        }
+      }
+    },
+    "Only invitations with a video meeting link are used for meeting titles and speaker suggestions. FluidVoice reads them on this Mac without changing your calendar.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only invitations with a video meeting link are used for meeting titles and speaker suggestions. FluidVoice reads them on this Mac without changing your calendar."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для названий встреч и подсказок об участниках FluidVoice использует только приглашения со ссылкой на видеозвонок. Приложение читает их на этом Mac и не меняет календарь."
+          }
+        }
+      }
+    },
     "Nothing scheduled in the next seven days.": {
       "extractionState": "manual",
       "localizations": {

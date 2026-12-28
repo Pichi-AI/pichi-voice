@@ -171,6 +171,11 @@ final class PichiMeetingCalendarUITests: XCTestCase {
         let list = await host.openedWindow()
         let calendars = try XCTUnwrap(list?.contentView, "Connect lists the calendars\n\(host.dump())")
         XCTAssertEqual(undecided.accessRequests, 0, "The list alone asks for nothing")
+        let hint = AppLocalization.text("Add Google, Exchange or Yandex (CalDAV) accounts in Calendar on this Mac. Only invitations with a link to a video meeting appear here.")
+        let foundHint = await host.settle(timeout: 3) {
+            !AccessibilityTree.elements(labelled: hint, under: calendars).isEmpty
+        }
+        XCTAssertTrue(foundHint)
         let apple = await connectButton(under: calendars)
         AccessibilityTree.press(try XCTUnwrap(apple, "Apple Calendar can be connected"))
         let asked = await host.settle(timeout: 5) { undecided.accessRequests > 0 }

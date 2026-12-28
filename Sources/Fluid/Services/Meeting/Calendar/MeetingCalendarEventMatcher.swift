@@ -90,7 +90,7 @@ nonisolated enum MeetingCalendarEventMatcher {
     private static func isSameMeeting(_ lhs: MeetingCalendarEvent, _ rhs: MeetingCalendarEvent) -> Bool {
         lhs.start == rhs.start && lhs.end == rhs.end
             && lhs.title.caseInsensitiveCompare(rhs.title) == .orderedSame
-            && (lhs.callLinks ?? []) == (rhs.callLinks ?? [])
+            && Set(lhs.callLinks ?? []) == Set(rhs.callLinks ?? [])
     }
 
     private static func onlyBest(
