@@ -63,12 +63,104 @@ nonisolated struct MeetingFast32RuntimeTests {
         try await self.testProfileLogTransport(config: config)
         try self.testThreeMinuteFrontendGeometry(config: config)
         try self.testShortFrontendClockMatrix()
+        try await self.testTerminalTailPredictions()
         try self.testIncrementalClock()
         try self.testIncrementalClockPartitions(config: config, samples: samples)
         try self.testIncrementalClockAllFinalFramePhases(config: config)
         try self.testIncrementalIntervals()
         try await self.testIncrementalSessionLifecycle(config: config)
-        print("PASS fast32 geometry, intervals, cancellation, frontend parity, exact checkpoint continuation, bounded metadata-only profiling, profile log transport and incremental session ownership")
+        print("PASS fast32 geometry, intervals, cancellation, terminal flush parity, frontend parity, exact checkpoint continuation, bounded metadata-only profiling, profile log transport and incremental session ownership")
+    }
+
+    /// Count real adapter invocations without a model file. Each call writes different
+    /// probabilities, so losing, reordering or duplicating a nonempty window is observable.
+    private final class TailPredictionModel: MLModel, @unchecked Sendable {
+        var calls = 0
+        var cancelOnFirstPrediction = false
+
+        override func prediction(from input: MLFeatureProvider, options: MLPredictionOptions) throws -> MLFeatureProvider {
+            calls += 1
+            if calls == 1, cancelOnFirstPrediction { withUnsafeCurrentTask { $0?.cancel() } }
+            for (key, value) in options.outputBackings {
+                guard let array = value as? MLMultiArray, array.dataType == .float16 else {
+                    throw NSError(domain: "ExpectedFP16Output", code: 1)
+                }
+                array.withUnsafeMutableBufferPointer(ofType: Float16.self) { buffer, _ in
+                    buffer.update(repeating: key == "speaker_preds_10ms" ? Float16(calls) / 8 : 0)
+                }
+            }
+            return try MLDictionaryFeatureProvider(dictionary: options.outputBackings)
+        }
+    }
+
+    private static func testTerminalTailPredictions() async throws {
+        let flag = "PICHI_MEETING_DETAILED_PROFILE"
+        let previous = ProcessInfo.processInfo.environment[flag]
+        defer {
+            if let previous { setenv(flag, previous, 1) } else { unsetenv(flag) }
+        }
+        setenv(flag, "1", 1)
+        for name in ["fast128", "fast32-split-w8a8"] {
+            guard let config = Nemotron3Config.preset(named: name) else {
+                throw NSError(domain: "MissingSyntheticProfile", code: 1)
+            }
+            let model = TailPredictionModel()
+            let models = try Nemotron3Models(
+                config: config,
+                model: model,
+                silenceEmbedding: Array(repeating: 0.125, count: 512),
+                preEncodeProjection: config.splitGraph ? Array(repeating: 0, count: 1024 * 512) : nil)
+            let diarizer = Nemotron3Diarizer(config: config, models: models, profileLogSink: { _ in })
+            let core = config.chunkLen * config.subsamplingFactor
+            // Compare the public, state-preserving API with a terminal flush restored from
+            // the same pre-padding checkpoint. Include the first and later core boundaries.
+            // A single sample has zero live frames but one padded frame. Also straddle
+            // the exact 16/17-frame transition with two counts only one sample apart.
+            let boundary = (core + 16) * 160 - 112
+            let counts = (-1...34).map { (core + $0 - 1) * 160 }
+            for count in counts + [1, boundary - 1, boundary, (2 * core + 6) * 160, (2 * core + 16) * 160] {
+                let frames = 1 + (count + 112) / 160
+                let tail = frames % core
+                diarizer.reset()
+                model.calls = 0
+                diarizer.appendAudio(Array(repeating: 0.1, count: count))
+                let early = try diarizer.processBufferedAudio()
+                let snapshot = try diarizer.streamingSnapshot()
+                let reference = try diarizer.finishStream()
+                let expectedCalls = (frames + core - 1) / core
+                try require(model.calls == expectedCalls, "Stateful finish must retain all FIFO updates")
+                let kept = reference.filter { $0.frameCount > 0 }
+                let skip = frames > core && (1...16).contains(tail) ? 1 : 0
+                try require(reference.count - kept.count == skip, "Zero-output boundary changed for \(name), tail \(tail)")
+
+                try diarizer.restoreStreamingSnapshot(snapshot, sampleCursor: count)
+                model.calls = early.count
+                let actual = try diarizer.finishStream(discardingSpeakerState: true)
+                try require(model.calls == expectedCalls - skip && actual.map(\.frameCount) == kept.map(\.frameCount),
+                            "Terminal prediction count or nonempty window lengths changed for \(name), tail \(tail)")
+                try require(actual.map(\.probabilities) == kept.map(\.probabilities) && diarizer.streamedFrameCount == frames,
+                            "Terminal output mismatch for \(name), tail \(tail)")
+                let profile = diarizer.lastProfile
+                try require(profile.chunkCount == kept.count && profile.flushChunkCount == kept.count &&
+                            profile.detailedRowsEmitted == kept.count && profile.melFrameCount == frames &&
+                            profile.outputFrameCount + snapshot.streamedFrameCount == frames,
+                            "Profile must count only real predictions and covered audio")
+                try require(try diarizer.finishStream(discardingSpeakerState: true).isEmpty, "No second flush")
+            }
+            // Cancellation raised by the useful pass must still be observed before a skip.
+            let cancelled = Task {
+                diarizer.reset()
+                model.calls = 0
+                model.cancelOnFirstPrediction = true
+                diarizer.appendAudio(Array(repeating: 0.1, count: (core + 6) * 160))
+                _ = try diarizer.finishStream(discardingSpeakerState: true)
+            }
+            do {
+                try await cancelled.value
+                throw NSError(domain: "ExpectedTailCancellation", code: 1)
+            } catch is CancellationError { }
+            try require(model.calls == 1, "Cancellation must not start another native prediction")
+        }
     }
 
     private static func testShortFrontendClockMatrix() throws {

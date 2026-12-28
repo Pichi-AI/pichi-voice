@@ -21,6 +21,7 @@ extension MeetingPCMProgressiveWindow {
         window.fixtureAppend(samples, final: final)
         return window
     }
+    nonisolated func fixtureEndRecording() { self.seal(endingRecording: true) }
     nonisolated func fixtureAppend(_ samples: [Float], final: Bool) {
         if !samples.isEmpty { samples.withUnsafeBufferPointer { self.append($0, isFinal: final) } }
         else if final { self.seal() }
@@ -105,6 +106,14 @@ streamingWitnesses = r'''
         if scope.failEncoder { throw StreamingScopeFailure.encoder }
         await scope.waitForEncoderRelease()
         return try scope.profilesForCall(samples)
+    }
+    func speakerVoiceProfiles(samples: [MeetingSpeakerVoiceSamples], bound: MeetingOwnerVoiceVerifier.SingleVoiceBound?)
+        async throws -> MeetingOwnerVoiceVerifier.Encoding {
+        let profiles = try await self.speakerVoiceProfiles(samples: samples)
+        if let first = profiles.first?.embeddings.first, let sample = samples.first, bound?.excludes(first, for: sample) == true {
+            return .excludedByFirstClip
+        }
+        return .measured(profiles)
     }
 '''
 # Reuse the actual scorer, validity rules and observer. Only native encoder/model scopes

@@ -12,34 +12,46 @@ nonisolated enum MeetingSpeakerVoiceEncoder {
         directory: URL = MeetingSpeakerVoiceModelArtifacts.packageURL(),
         validateDefaultRoot: Bool = true
     ) throws -> [MeetingSpeakerVoiceProfile] {
+        let result = try self.encode(samples: samples, directory: directory, validateDefaultRoot: validateDefaultRoot, bound: nil)
+        guard case let .measured(profiles) = result else { return [] }
+        return profiles
+    }
+
+    static func encode(samples: [MeetingSpeakerVoiceSamples], directory: URL, validateDefaultRoot: Bool,
+                       bound: MeetingOwnerVoiceVerifier.SingleVoiceBound?) throws -> MeetingOwnerVoiceVerifier.Encoding {
         #if arch(arm64)
-        guard !samples.isEmpty else { return [] }
+        guard !samples.isEmpty else { return .measured([]) }
         return try self.withPreparedEncoder(directory: directory, validateDefaultRoot: validateDefaultRoot) { extractor, mask in
-            var profiles: [MeetingSpeakerVoiceProfile] = []
-            for sample in samples.prefix(MeetingSpeakerVoiceSamples.maximumProfiles) {
-                try Task.checkCancellation()
-                guard sample.clips.count == 2 else { continue }
-                var embeddings: [[Float]] = []
-                for clip in sample.clips {
-                    try Task.checkCancellation()
-                    guard (48_000...160_000).contains(clip.count) else { continue }
-                    let embedding: [Float]? = try autoreleasepool {
-                        let output = try extractor.getEmbeddings(audio: clip, masks: [mask])
-                        guard let embedding = output.first, embedding.count == 256,
-                              embedding.allSatisfy(\.isFinite) else { return nil }
-                        return embedding
-                    }
-                    if let embedding { embeddings.append(embedding) }
-                }
-                if embeddings.count == 2 {
-                    profiles.append(.init(token: sample.token, embeddings: embeddings))
-                }
+            try self.encodeClips(samples, bound: bound) { clip in
+                try autoreleasepool { try extractor.getEmbeddings(audio: clip, masks: [mask]).first ?? [] }
             }
-            return profiles
         }
         #else
-        return []
+        return .measured([])
         #endif
+    }
+
+    static func encodeClips(_ samples: [MeetingSpeakerVoiceSamples], bound: MeetingOwnerVoiceVerifier.SingleVoiceBound?,
+                            extract: ([Float]) throws -> [Float]) throws -> MeetingOwnerVoiceVerifier.Encoding {
+        var profiles: [MeetingSpeakerVoiceProfile] = []
+        for sample in samples.prefix(MeetingSpeakerVoiceSamples.maximumProfiles) {
+            try Task.checkCancellation()
+            guard sample.clips.count == 2 else { continue }
+            var embeddings: [[Float]] = []
+            for (index, clip) in sample.clips.enumerated() {
+                try Task.checkCancellation()
+                guard (48_000...160_000).contains(clip.count) else { continue }
+                let embedding = try extract(clip)
+                guard embedding.count == 256, embedding.allSatisfy(\.isFinite) else { continue }
+                try Task.checkCancellation()
+                if index == 0, samples.count == 1, bound?.excludes(embedding, for: sample) == true {
+                    return .excludedByFirstClip
+                }
+                embeddings.append(embedding)
+            }
+            if embeddings.count == 2 { profiles.append(.init(token: sample.token, embeddings: embeddings)) }
+        }
+        return .measured(profiles)
     }
 
     /// The first Core ML load can take seconds. A live attempt without idle
