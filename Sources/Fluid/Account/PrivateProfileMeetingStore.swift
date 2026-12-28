@@ -450,9 +450,7 @@ actor PrivateProfileMeetingStore: MeetingSessionStoring {
         guard !sessions.isEmpty || (own != nil && guests != nil) else {
             throw MeetingSessionStoreError.historyUnavailable
         }
-        return sessions.sorted {
-            $0.startedAt == $1.startedAt ? $0.id.uuidString < $1.id.uuidString : $0.startedAt > $1.startedAt
-        }
+        return sessions.sorted(by: MeetingSession.historyPrecedes)
     }
 
     private func catalog(from source: MeetingSessionStore, reader: PrivateProfileSnapshot,

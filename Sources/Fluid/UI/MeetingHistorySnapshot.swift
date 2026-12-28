@@ -154,7 +154,7 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
             self.saved[index] = session
         } else {
             self.saved.append(session)
-            self.saved.sort { $0.startedAt > $1.startedAt }
+            self.saved.sort(by: MeetingSession.historyPrecedes)
         }
         if self.unreadableID == session.id { self.unreadableID = nil }
         self.errorMessage = nil

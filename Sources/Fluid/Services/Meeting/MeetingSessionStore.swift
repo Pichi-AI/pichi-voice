@@ -519,7 +519,7 @@ actor MeetingSessionStore: MeetingSessionStoring {
         guard !sessions.isEmpty || !hadReadFailure else {
             throw MeetingSessionStoreError.historyUnavailable
         }
-        return sessions.sorted { $0.startedAt > $1.startedAt }
+        return sessions.sorted(by: MeetingSession.historyPrecedes)
     }
 
     private func catalogIDs() throws -> [MeetingSessionID] {

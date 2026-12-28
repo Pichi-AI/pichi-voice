@@ -16,6 +16,26 @@ final class MeetingLibraryReadsTests: XCTestCase {
         try? FileManager.default.removeItem(at: self.directory)
     }
 
+    @MainActor
+    func testSameStartTimeKeepsTheSameOrderAcrossSavesAndReopening() async throws {
+        let writer = MeetingSessionStore(rootDirectory: self.directory)
+        let snapshot = MeetingHistorySnapshot(store: writer)
+        let tied = (0..<8).map { self.meeting("Synthetic \($0)") }.sorted { $0.id.uuidString < $1.id.uuidString }
+        let newest = self.meeting("Newer", hoursLater: 1), oldest = self.meeting("Earlier", hoursLater: -1)
+        let expected = ([newest] + tied + [oldest]).map(\.id)
+        for meeting in [oldest] + Array(tied.reversed()) + [newest] {
+            try await writer.create(meeting)
+            snapshot.applyCommitted(meeting)
+        }
+        XCTAssertEqual(snapshot.sessions.map(\.id), expected)
+        await snapshot.refresh()
+        XCTAssertEqual(snapshot.sessions.map(\.id), expected)
+        let reopened = MeetingSessionStore(rootDirectory: self.directory)
+        let full = try await reopened.loadHistory(), list = try await reopened.loadHistoryList()
+        XCTAssertEqual(full.map(\.id), expected)
+        XCTAssertEqual(list.map(\.id), expected)
+    }
+
     func testLaunchParsesEveryMeetingAndTheIndexOnce() async throws {
         let writer = MeetingSessionStore(rootDirectory: self.directory)
         let meetings = (0..<4).map { self.meeting("Synthetic \($0)", hoursLater: Double($0)) }
@@ -175,7 +195,6 @@ final class MeetingLibraryReadsTests: XCTestCase {
         return session
     }
 
-    /// Meetings of one moment have no order of their own, so a list of them starts an hour apart.
     private func meeting(_ title: String, hoursLater: Double = 0) -> MeetingSession {
         let timebase = MeetingTimebaseMetadata(startedHostTime: 0, machTimebaseNumerator: 1,
                                                machTimebaseDenominator: 1, firstPresentationTime: nil)
