@@ -1230,6 +1230,7 @@ final class PichiMeetingPageUITests: XCTestCase {
         defer { settings.restore() }
         SettingsStore.shared.fluidMeetEnabled = true
         var installed: ContentView?
+        defer { installed = nil }
         let root = ContentView.dictationModeSwitchFixture(asr: speech, hasActiveMode: false) { installed = $0 }
             .environmentObject(services)
             .environmentObject(menu)
