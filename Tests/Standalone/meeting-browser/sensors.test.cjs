@@ -251,7 +251,11 @@ test('Meet Contributors count comes from the expanded header only, never partici
 });
 
 const widget = (...markers) => wrap('yamb-call-widget-placement', element('div', { role: 'button' }, div(...markers)));
-const lightCount = label => widget(text('span', label));
+const lightCount = label => {
+    const counter = text('span', label);
+    counter.attributes.class = 'generated-style';
+    return widget(counter);
+};
 function shadowCall(...light) {
     const host = div();
     host.ownerDocument = doc(wrap('yamb-windowed-meeting', div(div(host))), ...light);
@@ -281,6 +285,7 @@ test('Telemost rejects detached hosts, duplicate widgets or counts, hidden marke
     hidden.attributes.hidden = '';
     const named = text('span', '3 участника');
     named.attributes.class = 'private';
+    named.attributes.role = 'log';
     Object.defineProperty(named.firstChild, 'nodeValue', { get() { assert.fail('unexpected private text access'); } });
     for (const root of [
         detached, other, shadowCall(count(), count()), shadowCall(count(), wrap('yamb-windowed-meeting', div(div(div())))),

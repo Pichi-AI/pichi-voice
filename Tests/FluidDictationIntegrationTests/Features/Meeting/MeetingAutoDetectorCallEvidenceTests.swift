@@ -627,7 +627,7 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         """.utf8)
     }
 
-    func testBackgroundPagePlusVerifiedInputOffersOnceAndRechecksOwnerOnStart() async throws {
+    func testBackgroundPagePlusVerifiedInputOffersOnlySetupEvenAfterUnmute() async throws {
         let h = DetectorHarness()
         let source = MeetingBrowserSignals(transport: nil)
         h.browserReader.signalSource = source
@@ -648,13 +648,17 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         XCTAssertEqual(prompt.communicationModuleID, "yandex-telemost")
         XCTAssertNotNil(prompt.serviceName)
         XCTAssertNil(prompt.browserCallEvidence)
-        XCTAssertTrue(h.browserReader.readPIDs.isEmpty)
+        XCTAssertEqual(h.browserReader.readPIDs, [8])
+        XCTAssertEqual(prompt.cta, .setup)
+        XCTAssertNil(h.detector.resolvedTarget(for: prompt.episodeID))
+        XCTAssertNil(h.detector.automaticTarget)
+        XCTAssertFalse(h.detector.canStart(episodeID: prompt.episodeID))
         let before = h.audioProcessActivity.snapshots
         for i in 2...32 { source.receive(8, data: page(id, i, mute: "unmuted")) }
         XCTAssertEqual(h.detector.browserObservation(for: 8)?.mute, .unmuted)
         XCTAssertEqual(h.audioProcessActivity.snapshots, before)
         let valid = await h.detector.verifyStart(episodeID: prompt.episodeID)
-        XCTAssertTrue(valid)
+        XCTAssertFalse(valid)
         h.audioProcessActivity.reading = snapshot(chrome, input: false, output: true)
         let stale = await h.detector.verifyStart(episodeID: prompt.episodeID)
         XCTAssertFalse(stale)
@@ -711,12 +715,20 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         XCTAssertFalse(h.detector.canStart(episodeID: episode))
         source.receive(8, data: page(b, 2, "unknown"))
         await h.detector.pollTick()
-        XCTAssertTrue(h.detector.canStart(episodeID: episode))
+        XCTAssertEqual(h.detector.browserObservation(for: 8)?.session, a)
+        XCTAssertFalse(h.detector.canStart(episodeID: episode))
         XCTAssertEqual(h.prompts.count, 1)
         h.advance(10)
+        XCTAssertNil(h.detector.browserObservation(for: 8))
         XCTAssertFalse(h.detector.canStart(episodeID: episode))
         await h.detector.pollTick()
         XCTAssertNil(h.detector.automaticTarget)
+        h.advance(6)
+        await h.detector.pollTick()
+        source.receive(8, data: page(a, 2))
+        await h.detector.pollTick()
+        XCTAssertEqual(h.detector.browserObservation(for: 8)?.session, a)
+        XCTAssertEqual(h.prompts.count, 1)
         source.receive(8, data: page(a, 3, "ended"))
         var withdrawn: [UUID] = []
         h.detector.onEpisodeInvalidated = { withdrawn.append($0) }
@@ -726,6 +738,28 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         await h.detector.pollTick()
         XCTAssertEqual(h.prompts.count, 2)
         XCTAssertFalse(h.detector.canStart(episodeID: episode))
+    }
+
+    func testIndependentlyVerifiedCallStillUsesNativeChecksWithExtensionPresent() async throws {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil)
+        h.browserReader.signalSource = source
+        _ = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot(chrome)
+        h.browserReader.result = call
+        let id = UUID()
+        source.receive(8, data: page(id, 1, provider: "google-meet"))
+        await h.detector.pollTick()
+        let request = try XCTUnwrap(h.prompts.first)
+        XCTAssertEqual(request.cta, .record)
+        XCTAssertTrue(h.detector.canStart(episodeID: request.episodeID))
+        h.browserReader.result = nil
+        let stillValid = await h.detector.verifyStart(episodeID: request.episodeID)
+        XCTAssertFalse(stillValid)
+        h.advance(3)
+        await h.detector.pollTick()
+        XCTAssertEqual(h.prompts.count, 1)
     }
 
     func testInputNotificationDrivesRealServiceWithoutGlobalEdgeOrTimer() async {

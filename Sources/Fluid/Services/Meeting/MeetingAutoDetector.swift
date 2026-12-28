@@ -143,6 +143,7 @@ final class MeetingAutoDetector {
         var windowID: UInt32?
         var confirmedAt: Date
         var browserWindowID: UInt32?
+        var setupOnly = false
         var consumed = false
         var duplicateEpisodeRejectionLogged = false
     }
@@ -598,7 +599,7 @@ final class MeetingAutoDetector {
         }
         // An existing AX episode is already tied to a document. Never rebind
         // it to a page on the strength of the browser PID alone.
-        if !bound && self.episodesByKey.values.contains(where: { $0.pid == pid }) { return false }
+        if !bound && self.episodesByKey.values.contains(where: { $0.pid == pid && !$0.setupOnly }) { return false }
         if bound && record.windowEvidenceKey != signal.key {
             self.handleBrowserTabURL(nil, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
             return true
@@ -631,7 +632,12 @@ final class MeetingAutoDetector {
         for (pid, record) in self.records where record.tier == .browserTier2 {
             guard self.isCurrentRun(runGeneration), self.sampledRevision == self.inputRevision else { return }
             guard self.needsWindow(record) else { continue }
-            if self.observePage(record, at: now) { continue }
+            // Prefer an independently observed AX call. A page alone can offer setup
+            // but never authorizes capture or selects a source. Do not switch evidence
+            // keys underneath an outstanding prompt.
+            if record.windowEvidenceKey?.hasPrefix("page:") == true || self.pageSignals?.evidence(for: pid) == .ambiguous {
+                if self.observePage(record, at: now) { continue }
+            }
             let lastPoll = self.lastBrowserPollAt[pid]
             guard immediate || lastPoll.map({ now.timeIntervalSince($0) >= 2 }) ?? true else { continue }
             let url: BrowserTabURL?
@@ -645,6 +651,8 @@ final class MeetingAutoDetector {
                   self.records[pid]?.incarnation == record.incarnation
             else { continue }
             if !immediate { self.lastBrowserPollAt[pid] = now }
+            if url?.callState != .inCall, url?.communicationCallState != .inCall,
+               self.observePage(record, at: self.clock.now()) { continue }
             if self.inputListening, url?.communicationModuleID == nil, url?.callState != .ended,
                url?.callState != .inCall, record.processAudioWasActive || self.watchedRecording?.pid == pid,
                self.workspaceEvents.frontmostProcessID == pid {
@@ -1386,7 +1394,7 @@ final class MeetingAutoDetector {
         // A manually started recording can precede the call. Attach its end observation
         // independently of prompt admission: recording itself makes the activity gate busy.
         if let waiting = self.recordingAwaitingCall {
-            guard !self.audioQueryUnknown, record.processAudioWasActive else { return }
+            guard !evidenceKey.hasPrefix("page:"), !self.audioQueryUnknown, record.processAudioWasActive else { return }
             let candidates = self.records.values.filter {
                 (waiting.bundleIdentifier == nil || $0.bundleIdentifier == waiting.bundleIdentifier)
                     && ($0.tier == .nativeTier1 ? self.isNativeDetectionEnabled() : self.isBrowserDetectionEnabled())
@@ -1429,7 +1437,8 @@ final class MeetingAutoDetector {
             key: episodeKey,
             windowID: record.tier == .nativeTier1 ? record.windowEvidenceWindowID : nil,
             confirmedAt: now,
-            browserWindowID: record.verifiedBrowserWindowID
+            browserWindowID: record.verifiedBrowserWindowID,
+            setupOnly: evidenceKey.hasPrefix("page:")
         )
         self.episodesByKey[episodeKey] = episode
         self.lastLoggedRejectionByPID[pid] = nil
@@ -1440,7 +1449,7 @@ final class MeetingAutoDetector {
         }
         DebugLogger.shared.log("confirm-accepted bundle=\(record.bundleIdentifier)", source: "MeetingAutoDetector")
         DebugLogger.shared.log("prompt-requested bundle=\(record.bundleIdentifier)", source: "MeetingAutoDetector")
-        let cta: PromptCTA = readiness == .ready ? .record : .setup
+        let cta: PromptCTA = readiness == .ready && !episode.setupOnly ? .record : .setup
         if self.inputListening, !self.records.values.contains(where: { $0.processAudioWasActive && !$0.hasLiveWindow }) {
             self.retryInput?.cancel()
             self.retryInput = nil
@@ -1488,7 +1497,7 @@ final class MeetingAutoDetector {
 
     func canStart(episodeID: UUID) -> Bool {
         guard let episode = self.episodesByKey.values.first(where: { $0.id == episodeID }),
-              !episode.consumed
+              !episode.consumed, !episode.setupOnly
         else { return false }
         if self.audioProcessActivity.inputEvents != nil {
             guard self.inputListening, !self.disarmed, !self.audioQueryUnknown, !self.ambiguousOwners.contains(episode.pid),
@@ -1508,13 +1517,7 @@ final class MeetingAutoDetector {
               let episode = self.episodesByKey.values.first(where: { $0.id == episodeID }) else { return false }
         guard self.inputListening, let record = self.records[episode.pid] else { return true }
         let revision = self.inputRevision
-        if record.windowEvidenceKey?.hasPrefix("page:") == true {
-            let snapshot = MeetingAudioProcessResolver.resolvingOwners(await self.audioProcessActivity.snapshot())
-            guard snapshot.queryState == .valid, !snapshot.ambiguousOwners.contains(record.pid),
-                  snapshot.ownerActivity?[record.pid] == true,
-                  snapshot.owners.contains(where: { $0.processID == record.pid && $0.bundleIdentifier == record.bundleIdentifier }),
-                  self.browserObservation(for: record.pid)?.key == record.windowEvidenceKey else { return false }
-        } else if let generic = record.genericMatch {
+        if let generic = record.genericMatch {
             let current = await self.connectedWindow(for: record)
             guard generic.sameCall(as: current), generic.documentID == nil || self.isBrowserDetectionEnabled() else { return false }
         } else if record.tier == .browserTier2 {
@@ -1683,12 +1686,13 @@ final class MeetingAutoDetector {
     }
 
     func resolvedTarget(for episodeID: UUID) -> ResolvedTarget? {
-        guard let episode = self.episodesByKey.values.first(where: { $0.id == episodeID }) else { return nil }
+        guard let episode = self.episodesByKey.values.first(where: { $0.id == episodeID }), !episode.setupOnly else { return nil }
         return ResolvedTarget(bundleIdentifier: episode.bundleIdentifier, pid: episode.pid, windowID: episode.windowID)
     }
 
     private func publishAutomaticTarget() {
         let eligible = self.episodesByKey.values.filter { episode in
+            guard !episode.setupOnly else { return false }
             if self.inputListening {
                 guard !self.audioQueryUnknown, !self.ambiguousOwners.contains(episode.pid),
                       self.committedRevision == self.inputRevision,
@@ -1749,7 +1753,12 @@ final class MeetingAutoDetector {
             guard var record = self.records[pid] else { continue }
             if let windowLostAt = record.windowLostAt, now.timeIntervalSince(windowLostAt) > Self.windowLossGraceSeconds {
                 record.windowEvidenceAt = nil
-                record.windowEvidenceKey = nil
+                // Preserve only the opaque suppression key for the original episode.
+                // It is not live evidence. Reconnect must not create a second offer.
+                if record.windowEvidenceKey?.hasPrefix("page:") != true ||
+                    now.timeIntervalSince(windowLostAt) >= Self.micReleaseEpisodeEndSeconds {
+                    record.windowEvidenceKey = nil
+                }
                 record.windowEvidenceWindowID = nil
             }
             self.records[pid] = record

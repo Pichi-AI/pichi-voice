@@ -2,6 +2,7 @@
     'use strict';
     if (window !== window.top || chrome.extension.inIncognitoContext) return;
     let session, route, provider, last, tick, heartbeat, sequence = 0, opened = false;
+    let shadow, hadCall = false;
     const empty = { phase: 'unknown', mute: 'unknown', sharing: 'unknown', participants: null, activeSpeakers: null };
     function emit(snapshot) {
         try {
@@ -19,6 +20,29 @@
         }
         last = null;
         session = null;
+        hadCall = false;
+        if (shadow) {
+            shadow = null;
+            observer.disconnect();
+            if (opened) observer.observe(document, options);
+        }
+    }
+    function meetingRoot() {
+        if (provider !== 'yandex-telemost') return document;
+        // The call widget on the outer page has its own duplicate mic button.
+        // Only the meeting stage hosts the toolbar and participant tiles.
+        const hosts = document.querySelectorAll('.yamb-windowed-meeting > div > div > div');
+        const roots = [];
+        if (hosts.length > 32) return null;
+        for (const host of hosts) if (host.shadowRoot) roots.push(host.shadowRoot);
+        const next = roots.length === 1 ? roots[0] : null;
+        if (shadow !== next) {
+            shadow = next;
+            observer.disconnect();
+            observer.observe(document, options);
+            if (shadow) observer.observe(shadow, options);
+        }
+        return roots.length > 1 ? null : shadow || document;
     }
     function refresh(renew = false) {
         if (!opened) return;
@@ -34,10 +58,12 @@
             session = crypto.randomUUID();
             sequence = 0;
         }
-        const snapshot = PichiMeetingSensors.inspect(document, provider);
+        const root = meetingRoot();
+        const snapshot = root ? PichiMeetingSensors.inspect(root, provider) : empty;
         const connected = snapshot.phase === 'connected';
+        hadCall ||= connected;
         const changed = !last || Object.keys(snapshot).some(key => snapshot[key] !== last[key]);
-        if ((changed && (connected || last?.phase === 'connected')) || (renew && connected)) {
+        if ((changed && (connected || last?.phase === 'connected' || (hadCall && snapshot.phase === 'ended'))) || (renew && connected)) {
             emit(snapshot);
             clearTimeout(heartbeat);
             if (connected && session) heartbeat = setTimeout(() => refresh(true), 4000);
@@ -60,12 +86,13 @@
             return;
         }
     });
+    const options = { childList: true, subtree: true, characterData: true, attributes: true,
+        attributeFilter: ['aria-label', 'title', 'disabled', 'aria-disabled', 'aria-hidden', 'hidden',
+            'inert', 'class', 'style', 'role', 'id', 'data-tid', 'data-is-muted', 'aria-expanded'] };
     function open() {
         if (opened) return;
         opened = true;
-        observer.observe(document, { childList: true, subtree: true, characterData: true, attributes: true,
-            attributeFilter: ['aria-label', 'title', 'disabled', 'aria-disabled', 'aria-hidden', 'hidden',
-                'inert', 'class', 'style', 'role', 'id', 'data-tid'] });
+        observer.observe(document, options);
         refresh();
     }
     function close() {

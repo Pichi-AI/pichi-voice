@@ -114,13 +114,13 @@
         const hosts = doc.querySelectorAll('.yamb-windowed-meeting > div > div > div');
         const widgets = doc.querySelectorAll('.yamb-call-widget-placement');
         if (hosts.length !== 1 || hosts[0] !== root.host || root.host.shadowRoot !== root || widgets.length !== 1) return null;
-        const spans = widgets[0].querySelectorAll('[role="button"] div span');
+        const spans = widgets[0].querySelectorAll('[role="button"] > div > span');
         if (spans.length > 16) return null;
         let count = null;
         for (const span of spans) {
-            if (span.getAttribute('class') || span.closest(excluded)) continue;
+            if (span.closest(excluded) || !visible(span)) continue;
             const match = /^([1-9]\d{0,5})\s+участник(?:а|ов)?$/.exec(marker(span));
-            if (!match || !visible(span)) continue;
+            if (!match) continue;
             if (count !== null || Number(match[1]) > 100000) return null;
             count = Number(match[1]);
         }

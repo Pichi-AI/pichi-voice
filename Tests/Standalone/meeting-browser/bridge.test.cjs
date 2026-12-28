@@ -96,6 +96,7 @@ function worker(t) {
 function tab(t, { href = meet, incognito = false, frame = false, snapshot = call, realDOM = false } = {}) {
     const host = worker(t), time = clock(), messages = [], events = {}, scans = [];
     let id = 0, observer, active = false, options;
+    const observed = new Set();
     const location = new URL(href);
     const listen = target => (name, handler) => { (events[target + name] ??= []).push(handler); };
     const document = { addEventListener: listen('document'), querySelectorAll: () => [] };
@@ -106,8 +107,8 @@ function tab(t, { href = meet, incognito = false, frame = false, snapshot = call
         crypto: { randomUUID: () => session(++id) },
         MutationObserver: class {
             constructor(fn) { observer = fn; }
-            observe(target, config) { active = target === document; options = config; }
-            disconnect() { active = false; }
+            observe(target, config) { observed.add(target); active = observed.has(document); options = config; }
+            disconnect() { observed.clear(); active = false; }
         },
         chrome: {
             extension: { inIncognitoContext: incognito },
@@ -120,7 +121,7 @@ function tab(t, { href = meet, incognito = false, frame = false, snapshot = call
         }
     });
     const api = {
-        host, time, messages, location, document, scans, snapshot,
+        host, time, messages, location, document, scans, snapshot, observed,
         observing: () => active, options: () => options,
         mutate(...changes) { if (active) observer(changes.length ? changes : [{ type: 'childList' }]); },
         fire(name, event = {}) {
@@ -245,7 +246,7 @@ test('bursts have a leading deadline, suppress identical snapshots and send full
     const page = tab(t, { snapshot: empty });
     const options = page.options();
     for (const key of ['childList', 'subtree', 'characterData', 'attributes']) assert.equal(options[key], true);
-    for (const key of ['aria-label', 'aria-disabled', 'disabled', 'aria-hidden', 'hidden', 'inert', 'title', 'role', 'class', 'style', 'id', 'data-tid']) {
+    for (const key of ['aria-label', 'aria-disabled', 'disabled', 'aria-hidden', 'hidden', 'inert', 'title', 'role', 'class', 'style', 'id', 'data-tid', 'data-is-muted', 'aria-expanded']) {
         assert.ok(options.attributeFilter.includes(key));
     }
     assert.deepEqual(page.messages, []);
@@ -404,4 +405,43 @@ test('ignore unrelated animation but detect a newly visible nested toolbar in th
         page.time.advance(90);
         assert.deepEqual(page.messages, [packet(1)]);
     }
+});
+
+test('an intermediate DOM teardown does not swallow explicit call end', t => {
+    const page = tab(t);
+    const ended = { ...empty, phase: 'ended' };
+    for (const snapshot of [empty, ended, ended]) {
+        page.snapshot = snapshot;
+        page.mutate();
+        page.time.advance(90);
+    }
+    assert.deepEqual(page.messages, [packet(1), packet(2, empty), packet(3, ended)]);
+    assert.equal(page.time.pending(), 0);
+});
+
+test('Telemost watches one open meeting root, follows replacement and rejects two stages', t => {
+    const page = tab(t, { href: 'https://telemost.yandex.ru/j/fixture', snapshot: empty });
+    const host = { shadowRoot: {} }, next = { shadowRoot: {} };
+    let hosts = [host];
+    page.document.querySelectorAll = selector => selector === '.yamb-windowed-meeting > div > div > div' ? hosts : [];
+    page.snapshot = call;
+    page.mutate();
+    page.time.advance(90);
+    assert.equal(page.scans.at(-1).page, host.shadowRoot);
+    assert.equal(page.observed.has(host.shadowRoot), true);
+    assert.equal(page.observed.has(page.document), true);
+    hosts = [next];
+    page.snapshot = { ...call, mute: 'unmuted' };
+    page.mutate();
+    page.time.advance(90);
+    assert.equal(page.scans.at(-1).page, next.shadowRoot);
+    assert.equal(page.observed.has(host.shadowRoot), false);
+    assert.equal(page.host.sent.at(-1).mute, 'unmuted');
+    hosts = [host, next];
+    page.mutate();
+    page.time.advance(90);
+    assert.equal(page.host.sent.at(-1).phase, 'unknown');
+    assert.equal(page.observed.size, 1);
+    page.fire('freeze');
+    assert.equal(page.observed.size, 0);
 });
