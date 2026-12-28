@@ -42,7 +42,9 @@ function current(item) {
 }
 
 function liveBoundary(item) {
-    if (!item.boundary && !(item.initial && item.attempts > 0 && item.room.sequence === item.event.sequence)) return false;
+    // A duplicate muted sample (for example, a participant count update)
+    // cannot cancel an unacknowledged initial close. An actual open can.
+    if (!item.boundary && !(item.initial && item.attempts > 0 && !item.room.opened)) return false;
     const age = Date.now() - item.event.sampledAtMs;
     return current(item) && age >= -2 && age < boundaryAge;
 }
@@ -228,7 +230,10 @@ function accept(message, sender, verifiedRoom) {
             boundary = room.mute === 'unmuted';
             initial = !room.mute;
         }
-        if (event.phase === 'connected') room.mute = event.mute;
+        if (event.phase === 'connected') {
+            room.mute = event.mute;
+            if (event.mute === 'unmuted') room.opened = true;
+        }
         room.seen = started;
         room.sequence = event.sequence;
         room.phase = event.phase;

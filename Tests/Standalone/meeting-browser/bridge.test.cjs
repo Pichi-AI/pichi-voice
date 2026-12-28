@@ -1582,3 +1582,18 @@ test('late content injection can only establish a home-page room with a document
     await settle({ host });
     assert.equal(host.sent.length, 1);
 });
+
+test('a refreshed count before a negative ACK cannot suppress the first muted sample', async t => {
+    const host = worker(t, { autoReply: false });
+    host.deliver(packet(1));
+    await host.flush();
+    host.time.advance(8);
+    host.deliver(packet(2, { ...call, participants: 7 }, session(1), 8));
+    host.ports[0].onMessage.fire({ ok: false });
+    host.time.advance(30);
+    await host.flush();
+    assert.deepEqual(host.sent, [frame(packet(1)), frame(packet(1))]);
+    host.ports.at(-1).onMessage.fire({ ok: true });
+    host.time.advance(1000);
+    assert.equal(host.sent.length, 2);
+});
