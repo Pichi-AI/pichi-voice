@@ -35,6 +35,12 @@ struct MeetingRecordingSettings: View {
     @State private var openedRetentionPolicy: MeetingAudioRetentionPolicy
     @State private var pendingSave: Save?
     @State private var confirmingSave = false
+    @State private var microphoneEdit: MicrophoneEdit?
+
+    /// An explicit selection can also be "Choose microphone…" (nil).
+    private struct MicrophoneEdit {
+        let selectedID: String?
+    }
 
     /// A confirmation covers only the exact proposal presented to this editor.
     private struct Save: Identifiable {
@@ -80,8 +86,18 @@ struct MeetingRecordingSettings: View {
         self._openedRetentionPolicy = State(initialValue: retentionPolicy.wrappedValue)
     }
 
+    /// Reopening the app or unplugging a mic refreshes the resolved source IDs.
+    /// Only the pickers express an intent to change those settings.
+    private var hasSetupChanges: Bool {
+        guard self.microphoneEdit == nil else { return true }
+        var opened = self.openedDraft
+        opened.selectedMicrophoneID = self.draft.selectedMicrophoneID
+        if !self.draft.applicationSelectionWasEdited { opened.selectedApplicationID = self.draft.selectedApplicationID }
+        return self.draft != opened
+    }
+
     private var hasUnsavedChanges: Bool {
-        self.draft != self.openedDraft || self.retentionPolicy != self.openedRetentionPolicy
+        self.hasSetupChanges || self.retentionPolicy != self.openedRetentionPolicy
     }
 
     static func showsSaveActions(isFirstSetup: Bool, hasUnsavedChanges: Bool) -> Bool {
@@ -137,13 +153,19 @@ struct MeetingRecordingSettings: View {
     }
 
     private var retentionOnly: Bool {
-        self.onSaveRetentionOnly != nil && self.draft == self.openedDraft && self.retentionPolicy != self.openedRetentionPolicy
+        self.onSaveRetentionOnly != nil && !self.hasSetupChanges && self.retentionPolicy != self.openedRetentionPolicy
+    }
+
+    private var selectedMicrophone: MeetingMicrophoneOption? {
+        // A refreshed fallback cannot stand in for a device the user explicitly picked.
+        if let microphoneEdit, microphoneEdit.selectedID != self.draft.selectedMicrophoneID { return nil }
+        return self.microphones.first { $0.id == self.draft.selectedMicrophoneID }
     }
 
     private var canSave: Bool {
         if self.retentionOnly { return true }
         guard Self.languageCodes(modelID: self.meetingModel.rawValue).contains(self.draft.languageCode) else { return false }
-        guard self.microphones.contains(where: { $0.id == self.draft.selectedMicrophoneID }) else { return false }
+        guard self.selectedMicrophone != nil else { return false }
         return self.draft.mode == .inRoom
             || self.draft.applicationAudioScope == .systemAudio
             || self.draft.usesAutomaticApplication
@@ -152,7 +174,7 @@ struct MeetingRecordingSettings: View {
 
     private var saveHelp: String? {
         guard !self.canSave else { return nil }
-        if !self.microphones.contains(where: { $0.id == self.draft.selectedMicrophoneID }) {
+        if self.selectedMicrophone == nil {
             return AppLocalization.text("Choose an available microphone to save this setup.")
         }
         if self.draft.mode == .onlineCall, self.draft.applicationAudioScope == .selectedApplication, !self.draft.usesAutomaticApplication,
@@ -228,6 +250,7 @@ struct MeetingRecordingSettings: View {
               proposal.current == self.settings.meetingAudioRetentionPolicy, proposal.proposed == self.retentionPolicy else { return }
         let saved = proposal.retentionOnly ? self.onSaveRetentionOnly?() == true : self.onSave()
         guard saved else { return }
+        self.microphoneEdit = nil
         self.openedDraft = self.draft
         self.openedRetentionPolicy = self.retentionPolicy
     }
@@ -244,6 +267,7 @@ struct MeetingRecordingSettings: View {
                 if self.hasUnsavedChanges {
                     Button("Cancel") {
                         self.onCancel()
+                        self.microphoneEdit = nil
                         self.openedDraft = self.draft
                         self.openedRetentionPolicy = self.retentionPolicy
                         self.adoptSupportedLanguage()
@@ -344,7 +368,7 @@ struct MeetingRecordingSettings: View {
                             detail: "Capture your side of the conversation."
                         ) {
                             Menu {
-                                Picker("Microphone", selection: self.$draft.selectedMicrophoneID) {
+                                Picker("Microphone", selection: self.microphoneSelection) {
                                     Text("Choose microphone…").tag(String?.none)
                                     ForEach(self.microphones) { option in
                                         Text(option.identity.displayName).tag(Optional(option.id))
@@ -352,7 +376,7 @@ struct MeetingRecordingSettings: View {
                                 }
                                 .pickerStyle(.inline)
                             } label: {
-                                Text(self.microphones.first(where: { $0.id == self.draft.selectedMicrophoneID })?.identity.displayName ?? AppLocalization.text("Choose microphone…"))
+                                Text(self.selectedMicrophone?.identity.displayName ?? AppLocalization.text("Choose microphone…"))
                             }
                             .fluidDropdownStyle(fillsWidth: true)
                             .accessibilityLabel("Default meeting microphone")
@@ -394,7 +418,7 @@ struct MeetingRecordingSettings: View {
             MeetingSettingsGroup(title: "My voice") {
                 MeetingOwnerVoiceSettingsContent(
                     audioArbiter: self.appServices.meetingAudioActivityArbiter,
-                    microphone: self.microphones.first { $0.id == self.draft.selectedMicrophoneID }?.identity
+                    microphone: self.selectedMicrophone?.identity
                 )
             }
 
@@ -407,6 +431,16 @@ struct MeetingRecordingSettings: View {
                 }
             }
         }
+    }
+
+    private var microphoneSelection: Binding<String?> {
+        Binding(
+            get: { self.selectedMicrophone?.id },
+            set: { id in
+                self.microphoneEdit = id == self.openedDraft.selectedMicrophoneID ? nil : MicrophoneEdit(selectedID: id)
+                self.draft.selectedMicrophoneID = id
+            }
+        )
     }
 
     private var applicationSelection: Binding<String?> {

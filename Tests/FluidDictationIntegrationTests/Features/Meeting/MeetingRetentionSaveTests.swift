@@ -16,21 +16,20 @@ final class MeetingRetentionSaveTests: XCTestCase {
             fallbackLanguageCode: "ru"
         )
         @Published var retention = Policy.days7
+        @Published var microphones: [MeetingMicrophoneOption] = []
         var saved: [Policy] = []
         var setups = 0
     }
 
     private struct Editor: View {
         @ObservedObject var changes: Changes
-        let hasMicrophone: Bool
 
         var body: some View {
-            let microphone = MeetingMicrophoneOption(identity: .init(captureDeviceID: "test", displayName: "Test"))
             MeetingRecordingSettings(
                 draft: self.$changes.draft,
                 retentionPolicy: self.$changes.retention,
                 applications: [],
-                microphones: self.hasMicrophone ? [microphone] : [],
+                microphones: self.changes.microphones,
                 readiness: .checking,
                 isFirstSetup: true,
                 onRefreshSources: { XCTFail("A storage edit never asks for permissions") },
@@ -55,8 +54,11 @@ final class MeetingRetentionSaveTests: XCTestCase {
     }
 
     private func editor(_ changes: Changes, hasMicrophone: Bool = false) async -> PichiMeetingUIHost {
-        if hasMicrophone { changes.draft.selectedMicrophoneID = "test" }
-        let host = PichiMeetingUIHost(Editor(changes: changes, hasMicrophone: hasMicrophone), size: NSSize(width: 840, height: 2400))
+        if hasMicrophone {
+            changes.microphones = [MeetingMicrophoneOption(identity: .init(captureDeviceID: "test", displayName: "Test"))]
+            changes.draft.selectedMicrophoneID = "test"
+        }
+        let host = PichiMeetingUIHost(Editor(changes: changes), size: NSSize(width: 840, height: 2400))
         self.addTeardownBlock { @MainActor in host.close() }
         await host.settle(timeout: 3) { self.save(in: host) != nil }
         return host
@@ -85,6 +87,53 @@ final class MeetingRetentionSaveTests: XCTestCase {
         XCTAssertEqual(changes.setups, 0)
         XCTAssertNil(host.window.attachedSheet)
         XCTAssertNil(changes.draft.selectedMicrophoneID)
+    }
+
+    func testAutomaticMicrophoneRefreshDoesNotTurnAStorageEditIntoASetupSave() async throws {
+        for replacement in [nil, "fallback"] {
+            let changes = Changes()
+            changes.draft.applicationAudioScope = .selectedApplication
+            let host = await self.editor(changes, hasMicrophone: true)
+            // A source refresh either loses all inputs or resolves another default.
+            changes.microphones = replacement.map { [MeetingMicrophoneOption(identity: .init(captureDeviceID: $0, displayName: "Fallback"))] } ?? []
+            changes.draft.selectedMicrophoneID = replacement
+            if replacement != nil { changes.draft.selectedApplicationID = "detected-app" }
+            changes.retention = .days30
+            await host.settle(timeout: 0.2)
+            try await self.pressSave(in: host)
+            await host.settle(timeout: 2) { !changes.saved.isEmpty || changes.setups != 0 }
+            XCTAssertEqual(changes.saved, [.days30])
+            XCTAssertEqual(changes.setups, 0)
+            XCTAssertEqual(changes.draft.selectedMicrophoneID, replacement)
+        }
+    }
+
+    func testExplicitMicrophoneSelectionStillSavesTheSetupAlongsideRetention() async throws {
+        let changes = Changes()
+        let host = await self.editor(changes, hasMicrophone: true)
+        changes.microphones.append(.init(identity: .init(captureDeviceID: "selected", displayName: "Second mic")))
+        await host.settle(timeout: 0.2)
+        let name = AppLocalization.text("Default meeting microphone")
+        let menu = try XCTUnwrap(AccessibilityTree.menus(under: host.view).first { $0.name == name }?.menu)
+        let frame = host.window.convertFromScreen(AccessibilityTree.frame(of: menu))
+        let titles = host.chooseFromMenu(at: NSPoint(x: frame.midX, y: frame.midY)) { items in
+            items.firstIndex { $0.title == "Second mic" }
+        }
+        XCTAssertTrue(try XCTUnwrap(titles).contains("Second mic"))
+        await host.settle(timeout: 2) { changes.draft.selectedMicrophoneID == "selected" }
+        XCTAssertEqual(changes.draft.selectedMicrophoneID, "selected")
+        changes.retention = .days30
+        let available = changes.microphones
+        changes.microphones.removeLast()
+        changes.draft.selectedMicrophoneID = "test"
+        await host.settle(timeout: 0.2)
+        XCTAssertEqual(AccessibilityTree.isEnabled(try XCTUnwrap(self.save(in: host))), false)
+        changes.microphones = available
+        changes.draft.selectedMicrophoneID = "selected"
+        try await self.pressSave(in: host)
+        await host.settle(timeout: 2) { !changes.saved.isEmpty || changes.setups != 0 }
+        XCTAssertTrue(changes.saved.isEmpty)
+        XCTAssertEqual(changes.setups, 1)
     }
 
     func testShorteningRetentionWaitsForConfirmationAndCancelDoesNotSave() async throws {
