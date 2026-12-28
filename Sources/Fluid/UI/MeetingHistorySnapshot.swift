@@ -52,10 +52,12 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
     #if os(macOS)
     // Menu bar recordings can finish while Home is the only page the user has opened.
     // Listen to saved results, without instantiating the meetings page or observing live captions.
+    private weak var savedMeetingSource: MeetingSessionCoordinator?
     private var savedMeetings: AnyCancellable?
 
     func followSavedMeetings(from coordinator: MeetingSessionCoordinator) {
-        guard PrivateProfileStorage.isReadable(self.profile) else { return }
+        guard PrivateProfileStorage.isReadable(self.profile), self.savedMeetingSource !== coordinator else { return }
+        self.savedMeetingSource = coordinator
         self.savedMeetings = coordinator.$latestCompletedSession
             .dropFirst()
             .compactMap { $0 }
@@ -63,9 +65,16 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
             .sink { [weak self] session in
                 guard let self, session.state == .completed, PrivateProfileStorage.acceptsNewWork,
                       PrivateProfileStorage.isReadable(self.profile) else { return }
+                // A single event cannot stand in for an unloaded catalog or clear a read failure.
+                guard self.loadedAt != nil, self.errorMessage == nil else {
+                    if self.refreshTask != nil { self.refreshRequested = true }
+                    return
+                }
                 let owner = session.profileOwnership ?? .guest
                 if let row = self.saved.first(where: { $0.id == session.id }) {
                     guard owner.matchesPersistedOwner(row.profileOwnership), row.updatedAt <= session.updatedAt else { return }
+                    // The latest meeting and the title notification can deliver the same save.
+                    if row == (row.needsTranscript ? session.listed : session) { return }
                 } else {
                     // Only the profile's catalog can introduce a shared guest row into an account.
                     guard owner.matches(self.profile) else { return }
@@ -413,6 +422,7 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
     func prepareForPrivateProfileTransition() async throws {
         #if os(macOS)
         self.savedMeetings = nil
+        self.savedMeetingSource = nil
         #endif
         refreshRequested = false
         postponedRefresh?.cancel(); postponedRefresh = nil; loadedAt = nil

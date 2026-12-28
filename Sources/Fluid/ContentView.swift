@@ -920,9 +920,21 @@ struct ContentView: View {
     }
 
     private func configureMeetingUpdates() {
-        let coordinator = self.appServices.meetingSessionCoordinator
-        self.menuBarManager.configure(meetingCoordinator: coordinator)
-        self.meetingHistorySnapshot.followSavedMeetings(from: coordinator)
+        Self.configureMeetingUpdates(
+            enabled: self.settings.fluidMeetEnabled,
+            coordinator: self.appServices.meetingSessionCoordinator,
+            menu: self.menuBarManager,
+            history: self.meetingHistorySnapshot
+        )
+    }
+
+    static func configureMeetingUpdates(
+        enabled: Bool, coordinator: @autoclosure () -> MeetingSessionCoordinator, menu: MenuBarManager, history: MeetingHistorySnapshot
+    ) {
+        guard enabled else { return }
+        let meetings = coordinator()
+        menu.configure(meetingCoordinator: meetings)
+        history.followSavedMeetings(from: meetings)
     }
 
     private func scheduleDelayedAudioInitialization() {

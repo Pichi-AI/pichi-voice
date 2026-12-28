@@ -1223,10 +1223,22 @@ final class PichiMeetingPageUITests: XCTestCase {
 
     func testHomeReceivesMenuRecordingAndTitleBeforeFirstMeetingsVisit() async throws {
         let fixture = try await self.makeFixture()
+        let menu = MenuBarManager()
+        var requests = 0
+        func meetings() -> MeetingSessionCoordinator {
+            requests += 1
+            return fixture.coordinator
+        }
+        ContentView.configureMeetingUpdates(enabled: false, coordinator: meetings(), menu: menu, history: fixture.history)
+        XCTAssertEqual(requests, 0, "Disabled meetings must not create a coordinator")
+        ContentView.configureMeetingUpdates(enabled: true, coordinator: meetings(), menu: menu, history: fixture.history)
+        XCTAssertEqual(requests, 1)
+        fixture.history.followSavedMeetings(from: fixture.coordinator)
+        fixture.coordinator.generatedTitleSaved.send(fixture.planning)
+        XCTAssertFalse(fixture.history.hasLoaded, "One title cannot stand in for a full catalog")
         await fixture.history.refresh()
+        XCTAssertEqual(fixture.history.sessions.count, 2)
         let reads = fixture.loads.count
-        fixture.history.followSavedMeetings(from: fixture.coordinator)
-        fixture.history.followSavedMeetings(from: fixture.coordinator)
         let started = try await fixture.coordinator.startRecording(configuration: MeetingCaptureConfiguration(
             mode: .inRoom, title: "Menu recording", microphone: MeetingMicrophoneIdentity(captureDeviceID: "mic-1", displayName: "Mic")))
         XCTAssertFalse(fixture.history.sessions.contains { $0.id == started.id })
@@ -1242,6 +1254,11 @@ final class PichiMeetingPageUITests: XCTestCase {
         fixture.coordinator.generatedTitleSaved.send(named)
         func title() -> String? { fixture.history.sessions.first { $0.id == named.id }?.title }
         XCTAssertEqual(title(), named.title)
+        var notifications = 0
+        let observation = fixture.history.objectWillChange.sink { notifications += 1 }
+        defer { observation.cancel() }
+        fixture.coordinator.generatedTitleSaved.send(named)
+        XCTAssertEqual(notifications, 0, "A duplicate event does not invalidate the list")
         fixture.coordinator.generatedTitleSaved.send(fixture.planning)
         XCTAssertEqual(title(), named.title, "A late event cannot restore an old title")
         var foreign = named
