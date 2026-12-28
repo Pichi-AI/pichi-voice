@@ -14,7 +14,7 @@
 2. Integrate PR1614 into a separate web candidate based on current main, append a nonconflicting migration, and expose honest import/billing/analysis status. Preserve the current importer, edit ACLs, selected employee, source speaker and criteria. An uncertain billing result must never trigger another automatic debit.
 3. Extend the existing native publication facade and outbox with a cookie wire adapter. Freeze the protected document and explicit selection before transfer. Keep record-time ownership, source identity, opt-in, account isolation and joined cancellation. Fetch authorized selections before Send.
 4. Connect the existing mobile account and publication screens, including Russian/English copy, destination review and explicit confirmation. Do not upload audio, original text, paths or voiceprints, or silently send old history.
-5. Run focused synthetic contract/ownership/retry tests and repository checks, then build the combined candidate. Review it independently, fix material findings and repeat affected checks. Validate native UI on owned iPhone and iPad simulators and retain frames for user review before any physical-device stage.
+5. Run focused synthetic contract/ownership/retry tests and repository checks, then build the combined candidate. Review it independently, fix material findings and repeat affected checks. Validate native UI on owned iPhone and iPad simulators. Review and retain frames under the [native acceptance procedure](agent-workflow.md#native-acceptance).
 
 ## Verification and limits
 

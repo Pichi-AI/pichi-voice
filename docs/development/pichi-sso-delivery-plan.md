@@ -105,7 +105,7 @@ Before releasing a delivery dependency, check its allowed paths, source membersh
 5. Keep upload opt-in separate and off by default. Authentication errors never disable local recording. Account switching must not expose another profile's data.
 6. Pin all candidate SHAs and run combined server/native acceptance. Isolated passing checks do not prove the combined flow.
 7. Perform independent security and architecture review of the integrated commits, fix material findings and repeat affected checks.
-8. Native iPhone/iPad simulator screenshots must be reviewed by the user before the final physical-device stage. Desktop native screenshots follow the same exact-build evidence policy.
+8. The agent reviews the iPhone and iPad simulator screenshots and follows the [native acceptance procedure](agent-workflow.md#native-acceptance) for authorized device tests. Desktop native screenshots follow the same exact-build evidence policy.
 9. Publish draft PRs freely within scope. Do not merge to main, deploy production infrastructure, mutate production identity/data, provision paid services or install on a physical device as part of session startup.
 
 Each feature PR is independently reviewable and testable in its declared dependency context. It is not necessarily mergeable before its prerequisites. Do not squash unrelated session scopes into an integration feature PR.

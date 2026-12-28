@@ -130,4 +130,4 @@ Every gated native screen was inspected before its next action. An independent v
 
 The bounded `ec1d3d47` model-choice followup saved 42 iPad frames (17 changed, 15 unique, 38 missed slots, two capture errors) and 73 iPhone frames (15 changed, 13 unique, three missed slots, zero capture errors). The parent inspected all four full-size gated screenshots and both contact sheets covering the 28 unique decoded frames. No additional material visual issue was found. These captures also have incomplete one-second coverage.
 
-Physical tests were not started. Native screenshots are the review stage required before a physical install. No TestFlight upload, distribution archive, main merge or change to the prepared distribution build was performed.
+Physical tests were not started in this run. For current simulator and device checks, follow the [native acceptance procedure](agent-workflow.md#native-acceptance). No TestFlight upload, distribution archive, main merge or change to the prepared distribution build was performed.
