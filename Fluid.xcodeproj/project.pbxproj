@@ -1074,6 +1074,8 @@
 		C093F64545C6FDD2D79BF559 /* ParakeetArchiveInstallerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F06B51CF3F45AF989D0CA7F /* ParakeetArchiveInstallerTests.swift */; };
 		640AB09C7781553DF72D1156 /* CompactSpeechModelArchiveTransportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01DEEE85A263FAED9ED5DEF8 /* CompactSpeechModelArchiveTransportTests.swift */; };
 		F5E000000000000000000014 /* pichivoice in Embed Helpers */ = {isa = PBXBuildFile; fileRef = F5E000000000000000000005 /* pichivoice */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		CA11B02D0000000000000014 /* pichi-meeting-host in Embed Helpers */ = {isa = PBXBuildFile; fileRef = CA11B02D0000000000000005 /* pichi-meeting-host */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		CA11B02D0000000000000021 /* host.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA11B02D0000000000000020 /* host.swift */; };
 		C0DE123A0000000000000002 /* DictationContextCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE123A0000000000000001 /* DictationContextCaptureTests.swift */; };
 		E01100000000000000000002 /* EditModeRouteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01100000000000000000001 /* EditModeRouteTests.swift */; };
 		C011AB000000000000000003 /* PichiCallObservation in Frameworks */ = {isa = PBXBuildFile; productRef = C011AB000000000000000002; };
@@ -1111,6 +1113,13 @@
 			remoteGlobalIDString = F5E000000000000000000001;
 			remoteInfo = fluidvoice;
 		};
+		CA11B02D0000000000000012 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 7C078D872E3B339200FB7CAC /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = CA11B02D0000000000000001;
+			remoteInfo = PichiMeetingHost;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -1132,6 +1141,7 @@
 			dstSubfolderSpec = 1;
 			files = (
 				F5E000000000000000000014 /* pichivoice in Embed Helpers */,
+				CA11B02D0000000000000014 /* pichi-meeting-host in Embed Helpers */,
 			);
 			name = "Embed Helpers";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -1262,6 +1272,8 @@
 		5F06B51CF3F45AF989D0CA7F /* ParakeetArchiveInstallerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParakeetArchiveInstallerTests.swift; sourceTree = "<group>"; };
 		01DEEE85A263FAED9ED5DEF8 /* CompactSpeechModelArchiveTransportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CompactSpeechModelArchiveTransportTests.swift; sourceTree = "<group>"; };
 		F5E000000000000000000005 /* pichivoice */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = pichivoice; sourceTree = BUILT_PRODUCTS_DIR; };
+		CA11B02D0000000000000005 /* pichi-meeting-host */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "pichi-meeting-host"; sourceTree = BUILT_PRODUCTS_DIR; };
+		CA11B02D0000000000000020 /* host.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = host.swift; path = "tools/meeting-browser/host.swift"; sourceTree = SOURCE_ROOT; };
 		C0DE123A0000000000000001 /* DictationContextCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationContextCaptureTests.swift; sourceTree = "<group>"; };
 		E01100000000000000000001 /* EditModeRouteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditModeRouteTests.swift; sourceTree = "<group>"; };
 		F01D00000000000000000001 /* ClipboardBackupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardBackupTests.swift; sourceTree = "<group>"; };
@@ -1374,6 +1386,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		CA11B02D0000000000000007 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -1383,6 +1402,7 @@
 				2C36C2187970375BBFDC38EA /* Pichi mobile membership */,
 				7C078D912E3B339200FB7CAC /* Sources/Fluid */,
 				F5E000000000000000000010 /* Sources/FluidVoiceCLI */,
+				CA11B02D0000000000000020 /* host.swift */,
 				AEC3C0000000000000000001 /* WebRTCAEC3Notices */,
 				A6E9700000000000000000A1 /* AgentPlugins */,
 				7CDB0A242F3C4D5600FB7CAD /* Tests */,
@@ -1400,6 +1420,7 @@
 				7C078D8F2E3B339200FB7CAC /* FluidVoice Debug.app */,
 				7CDB0A202F3C4D5600FB7CAD /* FluidDictationIntegrationTests.xctest */,
 				F5E000000000000000000005 /* pichivoice */,
+				CA11B02D0000000000000005 /* pichi-meeting-host */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -1591,6 +1612,7 @@
 			);
 			dependencies = (
 				F5E000000000000000000013 /* PBXTargetDependency */,
+				CA11B02D0000000000000013 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				7C078D912E3B339200FB7CAC /* Sources/Fluid */,
@@ -1659,6 +1681,22 @@
 			productReference = F5E000000000000000000005 /* pichivoice */;
 			productType = "com.apple.product-type.tool";
 		};
+		CA11B02D0000000000000001 /* PichiMeetingHost */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CA11B02D0000000000000002 /* Build configuration list for PBXNativeTarget "PichiMeetingHost" */;
+			buildPhases = (
+				CA11B02D0000000000000006 /* Sources */,
+				CA11B02D0000000000000007 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PichiMeetingHost;
+			productName = "pichi-meeting-host";
+			productReference = CA11B02D0000000000000005 /* pichi-meeting-host */;
+			productType = "com.apple.product-type.tool";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -1676,6 +1714,9 @@
 						CreatedOnToolsVersion = 26.0;
 					};
 					F5E000000000000000000001 = {
+						CreatedOnToolsVersion = 26.0;
+					};
+					CA11B02D0000000000000001 = {
 						CreatedOnToolsVersion = 26.0;
 					};
 				};
@@ -1715,6 +1756,7 @@
 				7C078D8E2E3B339200FB7CAC /* fluid */,
 				7CDB0A1F2F3C4D5600FB7CAD /* FluidDictationIntegrationTests */,
 				F5E000000000000000000001 /* fluidvoice */,
+				CA11B02D0000000000000001 /* PichiMeetingHost */,
 			);
 		};
 /* End PBXProject section */
@@ -1914,6 +1956,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		CA11B02D0000000000000006 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CA11B02D0000000000000021 /* host.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -1926,6 +1976,11 @@
 			isa = PBXTargetDependency;
 			target = F5E000000000000000000001 /* fluidvoice */;
 			targetProxy = F5E000000000000000000012 /* PBXContainerItemProxy */;
+		};
+		CA11B02D0000000000000013 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = CA11B02D0000000000000001 /* PichiMeetingHost */;
+			targetProxy = CA11B02D0000000000000012 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -2260,6 +2315,50 @@
 			};
 			name = Release;
 		};
+		CA11B02D0000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = "$(ARCHS_STANDARD)";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				DEVELOPMENT_TEAM = V4J43B279J;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.pichi.voice.meetings;
+				PRODUCT_MODULE_NAME = PichiMeetingHost;
+				PRODUCT_NAME = "pichi-meeting-host";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_DISABLE_PARSE_AS_LIBRARY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		CA11B02D0000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = "$(ARCHS_STANDARD)";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				DEVELOPMENT_TEAM = V4J43B279J;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_BUNDLE_IDENTIFIER = ai.pichi.voice.meetings;
+				PRODUCT_MODULE_NAME = PichiMeetingHost;
+				PRODUCT_NAME = "pichi-meeting-host";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = macosx;
+				SWIFT_DISABLE_PARSE_AS_LIBRARY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -2295,6 +2394,15 @@
 			buildConfigurations = (
 				F5E000000000000000000003 /* Debug */,
 				F5E000000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		CA11B02D0000000000000002 /* Build configuration list for PBXNativeTarget "PichiMeetingHost" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CA11B02D0000000000000003 /* Debug */,
+				CA11B02D0000000000000004 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
