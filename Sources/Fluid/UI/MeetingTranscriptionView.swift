@@ -233,6 +233,7 @@ struct MeetingSetupReadiness: Equatable {
     var showMicrophoneSettingsAction: Bool
     var showScreenRecordingSettingsAction: Bool
     var blockingMessage: String?
+    var sourceIssue: SourceIssue?
 
     static let checking = Self(
         isCheckingSources: true,
@@ -791,6 +792,7 @@ struct MeetingTranscriptionView: View {
     private func canvas(for state: MeetingTranscriptionCanvasState) -> some View {
         let projection = self.privateState.capture()
         let activeSessionID = self.coordinator.activeSession?.id
+        let readiness = self.readiness
         return MeetingTranscriptionCanvas(
             setupDraft: self.$privateState.setupDraft,
             state: state,
@@ -801,7 +803,7 @@ struct MeetingTranscriptionView: View {
             },
             applications: self.applications,
             microphones: self.microphones,
-            readiness: self.readiness,
+            readiness: readiness,
             errorMessage: self.privateState.actionErrorMessage,
             notes: self.notes,
             notesTabSessionID: self.$notesTabSessionID,
@@ -844,8 +846,17 @@ struct MeetingTranscriptionView: View {
                     && self.coordinator.canMutateSession($0, afterOtherEdits: self.historySnapshot.isSavingEdits)
             },
             isWaitingForProcessing: { self.coordinator.waitingProcessing.contains($0) },
-            onRepairSetup: self.repairRecordingSetup,
-            onEditSetup: self.openMeetingSettings,
+            onRepairSetup: {
+                guard self.privateState.accepts(projection), let issue = readiness.repairIssue,
+                      issue == self.readiness.repairIssue else { return }
+                issue.repair(
+                    requestMicrophone: { self.privateState.run { _ in await self.refreshSources(requestPermissions: true, for: issue) } },
+                    microphoneSettings: Self.openMicrophoneSettings,
+                    screenSettings: self.openScreenRecordingSettings,
+                    recordingSettings: self.openMeetingSettings
+                )
+            },
+            onEditSetup: { if self.privateState.accepts(projection) { self.openMeetingSettings() } },
             canRetranscribe: (self.coordinator.isQuiescent || self.coordinator.canQueueProcessing)
                 && self.summaryActivity.selectionLock == nil,
             // Another meeting opened meanwhile is not the one being retried.
@@ -999,19 +1010,20 @@ struct MeetingTranscriptionView: View {
             microphoneStatusText = AppLocalization.text("Access unavailable")
         }
 
+        let needsScreenAccess = self.privateState.setupDraft.mode == .onlineCall && !self.cachedScreenCaptureAccess
+        let sourceIssue = MeetingSetupReadiness.SourceIssue.first(
+            microphone: microphoneStatus,
+            hasMicrophone: !self.microphones.isEmpty,
+            selected: self.privateState.setupDraft.selectedMicrophoneID != nil,
+            needsScreenAccess: needsScreenAccess
+        )
         let blockingMessage: String?
         if self.isRefreshingSources {
             blockingMessage = AppLocalization.text("Checking recording access and sources.")
         } else if let conflictingActivity {
             blockingMessage = AppLocalization.format("Wait for the active %@ to finish.", AppLocalization.text(conflictingActivity.displayName))
-        } else if microphoneStatus == .restricted {
-            blockingMessage = AppLocalization.text("Microphone access is restricted by system policy.")
-        } else if !microphoneReady {
-            blockingMessage = AppLocalization.text("Allow microphone access, then refresh sources.")
-        } else if self.microphones.isEmpty {
-            blockingMessage = AppLocalization.text("Connect a microphone, then refresh sources.")
-        } else if self.privateState.setupDraft.mode == .onlineCall && !self.cachedScreenCaptureAccess {
-            blockingMessage = AppLocalization.text("Allow Screen & System Audio access, then refresh sources.")
+        } else if let sourceIssue {
+            blockingMessage = sourceIssue.message
         } else if self.privateState.setupDraft.mode == .onlineCall && !applicationResolved {
             blockingMessage = self.privateState.setupDraft.usesAutomaticApplication
                 ? AppLocalization.text("No call was detected. Choose its app under Change, or choose In person for microphone-only recording.")
@@ -1045,9 +1057,10 @@ struct MeetingTranscriptionView: View {
             storageReady: self.cachedStorageReady,
             activityStatus: conflictingActivity.map { AppLocalization.format("Wait for %@", AppLocalization.text($0.displayName)) } ?? AppLocalization.text("Ready"),
             activityReady: activityReady,
-            showMicrophoneSettingsAction: microphoneStatus == .denied,
-            showScreenRecordingSettingsAction: self.privateState.setupDraft.mode == .onlineCall && !self.cachedScreenCaptureAccess,
-            blockingMessage: blockingMessage
+            showMicrophoneSettingsAction: sourceIssue == .microphoneSettings,
+            showScreenRecordingSettingsAction: needsScreenAccess,
+            blockingMessage: blockingMessage,
+            sourceIssue: sourceIssue
         )
     }
 
@@ -1062,7 +1075,8 @@ struct MeetingTranscriptionView: View {
     }
 
     private func refreshSourcesFromUserAction() {
-        self.privateState.run { _ in await self.refreshSources(requestPermissions: true) }
+        let issue = self.readiness.repairIssue
+        self.privateState.run { _ in await self.refreshSources(requestPermissions: true, for: issue) }
     }
 
     @MainActor
@@ -1118,7 +1132,7 @@ struct MeetingTranscriptionView: View {
     }
 
     @MainActor
-    private func refreshSources(requestPermissions: Bool) async {
+    private func refreshSources(requestPermissions: Bool, for issue: MeetingSetupReadiness.SourceIssue? = nil) async {
         guard let stamp = self.privateState.capture() else { return }
         guard SettingsStore.shared.fluidMeetEnabled, !self.isRefreshingSources else { return }
         self.isRefreshingSources = true
@@ -1132,7 +1146,7 @@ struct MeetingTranscriptionView: View {
 
         self.privateState.actionErrorMessage = nil
 
-        if requestPermissions, AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+        if requestPermissions, issue == .requestMicrophone, AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
             _ = await Self.requestMicrophoneAccess()
             guard self.privateState.accepts(stamp) else { return }
         }
@@ -1151,7 +1165,7 @@ struct MeetingTranscriptionView: View {
 
         guard self.privateState.setupDraft.mode == .onlineCall else { return }
 
-        if requestPermissions, !CGPreflightScreenCaptureAccess() {
+        if requestPermissions, issue == .screenSettings, self.cachedMicrophoneStatus == .authorized, !CGPreflightScreenCaptureAccess() {
             _ = CGRequestScreenCaptureAccess()
         }
 
@@ -1968,16 +1982,6 @@ struct MeetingTranscriptionView: View {
 
     private func openMeetingSettings() {
         self.onOpenSettings(.recording)
-    }
-
-    private func repairRecordingSetup() {
-        if self.readiness.showMicrophoneSettingsAction {
-            Self.openMicrophoneSettings()
-        } else if self.readiness.showScreenRecordingSettingsAction {
-            self.openScreenRecordingSettings()
-        } else {
-            self.openMeetingSettings()
-        }
     }
 
     private func cancelMeetingSettings() {
@@ -2812,7 +2816,7 @@ private struct MeetingSetupCanvas: View {
                     }
                 }
             }
-            if self.readiness.showScreenRecordingSettingsAction {
+            if self.readiness.repairIssue == .screenSettings {
                 Divider()
                 Button("Allow meeting audio access…", systemImage: "arrow.up.right", action: self.onRepairSetup)
             }
@@ -2888,24 +2892,11 @@ private struct MeetingSetupCanvas: View {
     }
 
     @ViewBuilder private var permissionAction: some View {
-        if !self.readiness.isCheckingSources,
-           self.readiness.showScreenRecordingSettingsAction ||
-           (!self.canStart && (
-               self.readiness.showMicrophoneSettingsAction ||
-                   !self.readiness.microphoneReady || self.draft.selectedMicrophoneID == nil
-           ))
-        {
-            Button(
-                self.readiness.showMicrophoneSettingsAction ? AppLocalization.text("Allow microphone access") :
-                    (
-                        self.readiness.showScreenRecordingSettingsAction ? AppLocalization.text("Allow meeting audio access") :
-                            AppLocalization.text("Set up microphone…")
-                    ),
-                systemImage: self.readiness.showMicrophoneSettingsAction || self.readiness.showScreenRecordingSettingsAction ? "arrow.up.right" : "gearshape",
-                action: self.onRepairSetup
-            )
-            .fluidAction(size: .large)
-            .disabled(self.isStarting)
+        if let issue = self.readiness.repairIssue, let title = issue.buttonTitle {
+            Button(title, systemImage: issue.symbol, action: self.onRepairSetup)
+                .fluidAction(size: .large)
+                .disabled(self.isStarting)
+                .accessibilityIdentifier("meeting.setup.repair")
         }
     }
 

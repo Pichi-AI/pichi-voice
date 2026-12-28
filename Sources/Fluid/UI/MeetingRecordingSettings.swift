@@ -328,17 +328,12 @@ struct MeetingRecordingSettings: View {
                 )
             }
 
-            if self.readiness.showMicrophoneSettingsAction || self.readiness.showScreenRecordingSettingsAction {
+            if let issue = self.readiness.repairIssue, issue != .connectMicrophone, issue != .chooseMicrophone {
                 MeetingSettingsGroup(title: "Permissions need attention") {
-                    Text("Allow the requested access in macOS Settings, then refresh your sources.")
+                    Text(issue.message)
                         .fluidText(.body)
                         .foregroundStyle(self.theme.look.secondaryText)
-                    FluidGlassControlGroup {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: self.theme.metrics.spacing.sm) { self.repairActions }
-                            VStack(alignment: .leading, spacing: self.theme.metrics.spacing.sm) { self.repairActions }
-                        }
-                    }
+                    self.repairActions
                 }
             }
         }
@@ -504,17 +499,25 @@ struct MeetingRecordingSettings: View {
 
     @ViewBuilder
     private var repairActions: some View {
-        if self.readiness.showMicrophoneSettingsAction {
+        switch self.readiness.repairIssue {
+        case .requestMicrophone:
+            Button("Allow microphone access", systemImage: "mic.fill", action: self.onRefreshSources)
+                .fluidAction()
+                .accessibilityIdentifier("meeting.settings.request-microphone")
+        case .microphoneSettings:
             Button("Microphone Settings", systemImage: "mic.fill", action: self.onOpenMicrophoneSettings)
                 .fluidAction()
-        }
-        if self.readiness.showScreenRecordingSettingsAction {
+                .accessibilityIdentifier("meeting.settings.microphone")
+        case .screenSettings:
             Button(
                 "Screen Recording Settings",
                 systemImage: "rectangle.inset.filled.and.person.filled",
                 action: self.onOpenScreenRecordingSettings
             )
             .fluidAction()
+            .accessibilityIdentifier("meeting.settings.screen")
+        default:
+            EmptyView()
         }
     }
 }

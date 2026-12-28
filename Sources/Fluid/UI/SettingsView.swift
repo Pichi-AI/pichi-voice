@@ -2026,28 +2026,36 @@ private extension SettingsView {
     }
 
     private var microphoneAccessGroup: some View {
-        FluidSettingsGroup {
-            FluidSettingsRow(
-                title: self.asr.micStatus == .denied ? "Microphone access is off" : "Microphone access isn't set up",
-                description: "FluidVoice needs the microphone to hear you."
-            ) {
-                if self.asr.micStatus == .notDetermined {
-                    Button("Grant Access") { self.asr.requestMicAccess() }
-                        .fluidAction(.primary)
-                } else if self.asr.micStatus == .denied {
-                    Button("Open Settings") { self.asr.openSystemSettingsForMic() }
-                        .fluidAction(.primary)
+        let status = self.asr.micStatus
+        return FluidSettingsGroup {
+            if status == .notDetermined || status == .denied {
+                FluidSettingsRow(
+                    title: status == .denied ? "Microphone access is off" : "Microphone access isn't set up",
+                    description: "FluidVoice needs the microphone to hear you."
+                ) {
+                    if status == .notDetermined {
+                        Button("Grant Access") { self.asr.requestMicAccess() }
+                            .fluidAction(.primary)
+                    } else {
+                        Button("Open Settings") { self.asr.openSystemSettingsForMic() }
+                            .fluidAction(.primary)
+                    }
                 }
+                self.accessSteps(
+                    status == .notDetermined
+                        ? ["Click **Grant Access** above", "Choose **Allow** in the system dialog"]
+                        : [
+                            "Click **Open Settings** above",
+                            AppBrand.format("Find **%@** in the microphone list", self.appDisplayName),
+                            AppBrand.format("Turn **%@** on to allow access", self.appDisplayName),
+                        ]
+                )
+            } else {
+                FluidSettingsRow(
+                    title: status == .restricted ? "Access restricted" : "Access unavailable",
+                    description: status == .restricted ? "Microphone access is restricted by system policy." : "FluidVoice needs the microphone to hear you."
+                )
             }
-            self.accessSteps(
-                self.asr.micStatus == .notDetermined
-                    ? ["Click **Grant Access** above", "Choose **Allow** in the system dialog"]
-                    : [
-                        "Click **Open Settings** above",
-                        AppBrand.format("Find **%@** in the microphone list", self.appDisplayName),
-                        AppBrand.format("Turn **%@** on to allow access", self.appDisplayName),
-                    ]
-            )
         }
     }
 
