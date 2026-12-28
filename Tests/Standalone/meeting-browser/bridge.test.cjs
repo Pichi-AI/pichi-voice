@@ -5,6 +5,8 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const vm = require('node:vm');
+const { createHash, webcrypto } = require('node:crypto');
+const epoch = 1800000000000;
 
 const root = join(__dirname, '../../../tools/meeting-browser');
 const load = name => readFileSync(join(root, name), 'utf8');
@@ -14,10 +16,16 @@ const scripts = new Map(['worker.js', 'routing.js', 'sensors.js', 'content.js']
 const extension = 'a'.repeat(32);
 const meet = 'https://meet.google.com/abc-defg-hij?private=synthetic#local';
 const session = n => '12345678-1234-4000-8000-' + String(n).padStart(12, '0');
-const sender = { url: meet, id: extension, documentLifecycle: 'active', frameId: 0, tab: { id: 321, incognito: false } };
+const sender = { documentId: 'test-document', url: meet, id: extension, documentLifecycle: 'active', frameId: 0, tab: { id: 321, incognito: false } };
 const empty = { phase: 'unknown', mute: 'unknown', sharing: 'unknown', participants: null, activeSpeakers: null };
 const call = { ...empty, phase: 'connected', mute: 'muted', participants: 2, activeSpeakers: 1 };
-const packet = (sequence, data = call, token = session(1)) => ({ provider: 'google-meet', session: token, sequence, ...data });
+const plain = (sequence, data = call, token = session(1)) => ({ provider: 'google-meet', session: token, sequence, ...data });
+const packet = (sequence, data = call, token = session(1), elapsed = 0) =>
+    ({ ...plain(sequence, data, token), sampledAtMs: epoch + elapsed });
+const frame = (message, room = 'abc-defg-hij', pinned = false) => ({
+    version: 2, ...message, pinned,
+    roomTag: createHash('sha256').update(message.session.toLowerCase() + '\n' + message.provider + '\n' + room).digest('hex')
+});
 
 function clock() {
     let now = 0, handle = 0;
@@ -39,6 +47,7 @@ function clock() {
             }
             assert.fail('unbounded timer loop');
         },
+        Date: { now: () => epoch + now },
         pending: () => timers.size
     };
 }
@@ -48,7 +57,7 @@ function context(t, globals) {
     function network() { attempts.push('network'); }
     t.after(() => assert.deepEqual(attempts, []));
     return vm.createContext({
-        URL, fetch: network, XMLHttpRequest: network, WebSocket: network, EventSource: network,
+        URL, TextEncoder, fetch: network, XMLHttpRequest: network, WebSocket: network, EventSource: network,
         navigator: { sendBeacon: network }, ...globals
     });
 }
@@ -57,12 +66,22 @@ function channel() {
     const listeners = [];
     return {
         addListener(fn) { listeners.push(fn); },
-        fire(...args) { for (const listener of listeners) listener(...args); }
+        fire(...args) { return listeners.map(listener => listener(...args))[0]; }
     };
 }
 
-function worker(t) {
-    const time = clock(), ports = [], sent = [], hosts = [];
+function worker(t, { wall, autoReply = true, digest = (...args) => webcrypto.subtle.digest(...args) } = {}) {
+    const time = clock(), ports = [], sent = [], hosts = [], digests = [], calls = [];
+    const clicked = channel(), controls = channel();
+    const chrome = {
+        action: { onClicked: clicked },
+        tabs: { sendMessage(id, body, target) {
+            calls.push({ id, body: structuredClone(body), target: structuredClone(target) });
+            let result;
+            controls.fire(structuredClone(body), { id: extension }, reply => { result = reply; });
+            return Promise.resolve(result);
+        } }
+    };
     const runtime = {
         id: extension,
         onMessage: channel(),
@@ -73,6 +92,7 @@ function worker(t) {
                 postMessage(frame) {
                     if (this.failed) throw Error('host closed');
                     sent.push(structuredClone(frame));
+                    if (autoReply) this.onMessage.fire({ ok: true });
                 },
                 disconnect() { this.closed = true; this.onDisconnect.fire(); }
             };
@@ -81,12 +101,25 @@ function worker(t) {
         }
     };
     const scope = context(t, {
-        chrome: { runtime }, ...time,
+        chrome: { ...chrome, runtime }, ...time, Date: wall || time.Date,
+        crypto: { subtle: { digest(...args) {
+            const promise = digest(...args);
+            digests.push(promise);
+            return promise;
+        } } },
         importScripts: name => scripts.get(name).runInContext(scope)
     });
     scripts.get(manifest.background.service_worker).runInContext(scope);
     return {
-        ports, hosts, sent, time, routes: scope.PichiMeetingRoutes,
+        ports, hosts, sent, time, controls, calls, digests, routes: scope.PichiMeetingRoutes,
+        click(tab = { ...sender.tab, active: true }) { return clicked.fire(tab); },
+        async flush() {
+            // Allow each Web Crypto completion and the worker VM microtasks it starts to finish.
+            for (const digest of digests) {
+                await digest.catch(() => {});
+                await new Promise(setImmediate);
+            }
+        },
         deliver(message, from = sender) { runtime.onMessage.fire(message, from); }
     };
 }
@@ -94,7 +127,7 @@ function worker(t) {
 // Separate worlds connected only through serialized runtime messages. Sensor fixtures are
 // deterministic except in the integration test, which runs the production DOM reader too.
 function tab(t, { href = meet, incognito = false, frame = false, snapshot = call, realDOM = false } = {}) {
-    const host = worker(t), time = clock(), messages = [], events = {}, scans = [];
+    const time = clock(), host = worker(t, { wall: time.Date }), messages = [], events = {}, scans = [];
     let id = 0, observer, active = false, options;
     const observed = new Set();
     const location = new URL(href);
@@ -112,7 +145,7 @@ function tab(t, { href = meet, incognito = false, frame = false, snapshot = call
         },
         chrome: {
             extension: { inIncognitoContext: incognito },
-            runtime: { sendMessage(message) {
+            runtime: { id: extension, onMessage: host.controls, sendMessage(message) {
                 const copy = structuredClone(message);
                 messages.push(copy);
                 host.deliver(copy, { ...sender, url: location.href });
@@ -144,6 +177,9 @@ test('manifest limits automatic injection and permissions to the five providers 
     assert.equal(manifest.manifest_version, 3);
     assert.deepEqual(manifest.permissions, ['nativeMessaging']);
     assert.equal(manifest.incognito, 'not_allowed');
+    assert.ok(manifest.action.default_title);
+    assert.equal(manifest.action.default_popup, undefined);
+    assert.equal(manifest.key, undefined);
     for (const field of ['host_permissions', 'optional_host_permissions', 'optional_permissions', 'externally_connectable']) {
         assert.deepEqual(manifest[field] ?? [], []);
     }
@@ -159,7 +195,7 @@ test('manifest limits automatic injection and permissions to the five providers 
     ].sort());
 });
 
-test('five supported providers route from the sender URL, without exposing page or tab identity', t => {
+test('five supported providers route from the sender URL, without exposing page or tab identity', async t => {
     for (const [provider, href] of [
         ['google-meet', meet], ['yandex-telemost', 'https://telemost.yandex.ru/j/123456'],
         ['yandex-telemost', 'https://telemost.yandex.com/j/a-b_c/'], ['kontur-talk', 'https://sample.ktalk.ru/team-room'],
@@ -169,8 +205,15 @@ test('five supported providers route from the sender URL, without exposing page 
     ]) {
         const page = tab(t, { href });
         assert.deepEqual(page.scans, [{ page: page.document, provider }]);
-        assert.deepEqual(page.messages, [{ ...packet(1), provider }]);
-        assert.deepEqual(page.host.sent, [{ version: 1, ...packet(1), provider }]);
+        await page.host.flush();
+        const expected = { ...plain(1), provider };
+        if (provider === 'google-meet') {
+            assert.deepEqual(page.messages, [packet(1)]);
+            assert.deepEqual(page.host.sent, [frame(packet(1))]);
+        } else {
+            assert.deepEqual(page.messages, [expected]);
+            assert.deepEqual(page.host.sent, [{ version: 1, ...expected }]);
+        }
         assert.deepEqual(page.host.hosts, ['ai.pichi.voice.meetings']);
     }
 });
@@ -214,7 +257,7 @@ test('frames and private tabs cannot start observation or deliver events through
     assert.deepEqual(host.ports, []);
 });
 
-test('native envelope rejects unrecognized keys, invalid sessions, counters, states and impossible lifecycle data', t => {
+test('native envelope rejects unrecognized keys, invalid sessions, counters, states and impossible lifecycle data', async t => {
     const host = worker(t);
     for (const invalid of [null, 'text', [], {}, { ...packet(1), provider: 'other' }]) host.deliver(invalid);
     for (const key of Object.keys(packet(1))) {
@@ -223,7 +266,9 @@ test('native envelope rejects unrecognized keys, invalid sessions, counters, sta
         host.deliver(missing);
     }
     for (const delta of [
-        { tabId: 1 }, { url: meet }, { name: 'Synthetic' }, { version: 1 }, { session: 'not-a-uuid' },
+        { tabId: 1 }, { url: meet }, { name: 'Synthetic' },
+        { roomTag: '0'.repeat(64) }, { pinned: true }, { mute: 'unknown' },
+        { sampledAtMs: 0 }, { sampledAtMs: epoch + 0.5 }, { sampledAtMs: epoch + 3600 }, { sampledAtMs: epoch - 3600 }, { version: 1 }, { session: 'not-a-uuid' },
         { session: session(1).replace('-4000-', '-3000-') }, { session: session(1).replace('-8000-', '-7000-') },
         { sequence: 0 }, { sequence: -1 }, { sequence: 1.5 }, { sequence: 2 ** 53 }, { sequence: '1' },
         { participants: 0 }, { participants: 100001 }, { participants: 1.1 }, { participants: true },
@@ -235,10 +280,11 @@ test('native envelope rejects unrecognized keys, invalid sessions, counters, sta
     for (const [i, data] of [
         { ...call, participants: 1, activeSpeakers: 0, sharing: 'inactive' },
         { ...call, participants: 100000, activeSpeakers: 64, sharing: 'active' },
-        empty, { ...empty, phase: 'ended' }, { ...empty, phase: 'lobby' }
+        empty, { ...empty, phase: 'lobby' }, { ...empty, phase: 'ended' }
     ].entries()) {
         host.deliver(packet(i + 1, data));
-        assert.deepEqual(host.sent.at(-1), { version: 1, ...packet(i + 1, data) });
+        await host.flush();
+        assert.deepEqual(host.sent.at(-1), frame(packet(i + 1, data)));
     }
 });
 
@@ -265,7 +311,7 @@ test('bursts have a leading deadline, suppress identical snapshots and send full
     page.snapshot = changed;
     page.mutate({ type: 'attributes', attributeName: 'aria-label' });
     page.time.advance(90);
-    assert.deepEqual(page.messages, [packet(1), packet(2, changed)]);
+    assert.deepEqual(page.messages, [packet(1, call, session(1), 90), packet(2, changed, session(1), 270)]);
     assert.equal(page.time.pending(), 1);
 });
 
@@ -274,17 +320,17 @@ test('heartbeat renews unchanged connected state, gives way to changes and stops
     page.time.advance(3999);
     assert.deepEqual(page.messages, [packet(1)]);
     page.time.advance(1);
-    assert.deepEqual(page.messages, [packet(1), packet(2)]);
+    assert.deepEqual(page.messages, [packet(1), packet(2, call, session(1), 4000)]);
     page.snapshot = { ...call, mute: 'unmuted' };
     page.mutate();
     page.time.advance(90);
-    assert.deepEqual(page.messages.at(-1), packet(3, page.snapshot));
+    assert.deepEqual(page.messages.at(-1), packet(3, page.snapshot, session(1), 4090));
     page.snapshot = empty;
     page.fire('visibilitychange');
     page.time.advance(90);
     page.time.advance(10000);
     assert.equal(page.messages.length, 4);
-    assert.deepEqual(page.messages.at(-1), packet(4, empty));
+    assert.deepEqual(page.messages.at(-1), packet(4, empty, session(1), 4180));
     assert.equal(page.time.pending(), 0);
 });
 
@@ -298,7 +344,7 @@ test('no DOM monitoring on home and settings, same-document navigation wakes the
     page.fire('currententrychange');
     page.time.advance(90);
     assert.equal(page.observing(), true);
-    assert.deepEqual(page.messages, [packet(1)]);
+    assert.deepEqual(page.messages, [packet(1, call, session(1), 4090)]);
     page.location.pathname = '/settings';
     page.fire('currententrychange');
     page.time.advance(90);
@@ -306,7 +352,7 @@ test('no DOM monitoring on home and settings, same-document navigation wakes the
     assert.equal(page.time.pending(), 0);
 });
 
-test('SPA navigation retires the previous session, resets sequence and ignores query-only changes', t => {
+test('SPA navigation retires the previous session, resets sequence and ignores query-only changes', async t => {
     const page = tab(t);
     page.location.search = '?private=changed';
     page.fire('popstate');
@@ -315,11 +361,13 @@ test('SPA navigation retires the previous session, resets sequence and ignores q
     page.location.pathname = '/xyz-abcd-xyz';
     page.fire('popstate');
     page.time.advance(90);
-    assert.deepEqual(page.messages, [packet(1), packet(2, empty), packet(1, call, session(2))]);
+    assert.deepEqual(page.messages, [packet(1), packet(2, empty, session(1), 180), packet(1, call, session(2), 180)]);
+    await page.host.flush();
+    assert.deepEqual(page.host.sent, [frame(page.messages[0]), frame(page.messages[1]), frame(page.messages[2], 'xyz-abcd-xyz')]);
     page.location.pathname = '/settings';
     page.mutate();
     page.time.advance(90);
-    assert.deepEqual(page.messages.at(-1), packet(2, empty, session(2)));
+    assert.deepEqual(page.messages.at(-1), packet(2, empty, session(2), 270));
     // The unapproved sender URL takes precedence over forwarding a final neutral frame.
     assert.equal(page.host.sent.length, 3);
     assert.equal(page.time.pending(), 0);
@@ -327,34 +375,35 @@ test('SPA navigation retires the previous session, resets sequence and ignores q
 
 test('native port is reused, expires after inactivity and recovers after disconnect or failed write', t => {
     const host = worker(t);
-    host.deliver(packet(1));
+    const send = n => host.deliver({ ...plain(n), provider: 'kontur-talk' }, { ...sender, url: 'https://ktalk.ru/room' });
+    send(1);
     host.time.advance(14999);
-    host.deliver(packet(2));
+    send(2);
     host.ports[0].onMessage.fire({ ok: true });
     host.time.advance(14999);
     assert.equal(host.ports.length, 1);
     assert.equal(host.ports[0].closed, false);
     host.time.advance(1);
     assert.equal(host.ports[0].closed, true);
-    host.deliver(packet(3));
+    send(3);
     host.ports[1].disconnect();
-    host.deliver(packet(4));
+    send(4);
     host.ports[1].onDisconnect.fire();
     host.ports[2].failed = true;
-    host.deliver(packet(5));
+    send(5);
     assert.equal(host.ports[2].closed, true);
-    host.deliver(packet(6));
+    send(6);
     assert.equal(host.ports.length, 4);
     assert.deepEqual(host.sent.map(event => event.sequence), [1, 2, 3, 4, 6]);
 });
 
-test('isolated script to native port with actual DOM sensor detects a local mute transition', t => {
+test('isolated script to native port with actual DOM sensor detects a local mute transition', async t => {
     const page = tab(t, { realDOM: true });
     const toolbar = {};
     const button = label => ({
         label,
         getAttribute(key) { return key === 'aria-label' ? this.label : null; },
-        matches() { return false; },
+        matches(selector) { return selector.includes('button'); },
         closest(selector) { return selector.includes('[role="toolbar"]') ? toolbar : null; },
         checkVisibility: () => true, getBoundingClientRect: () => ({ width: 20, height: 20 })
     });
@@ -367,9 +416,10 @@ test('isolated script to native port with actual DOM sensor detects a local mute
     page.mutate({ type: 'attributes', attributeName: 'aria-label', target: mic });
     page.time.advance(90);
     const data = { ...call, participants: 3, activeSpeakers: null, sharing: 'active' };
+    await page.host.flush();
     assert.deepEqual(page.host.sent, [
-        { version: 1, ...packet(1, data) },
-        { version: 1, ...packet(2, { ...data, mute: 'unmuted' }) }
+        frame(packet(1, data, session(1), 90)),
+        frame(packet(2, { ...data, mute: 'unmuted' }, session(1), 90))
     ]);
 });
 
@@ -392,7 +442,7 @@ test('freeze and pagehide cancel pending work until resume or persisted pageshow
         page.fire('pageshow', { persisted: true });
         assert.equal(page.observing(), true);
         assert.equal(page.scans.length, 2);
-        assert.deepEqual(page.messages.at(-1), packet(3));
+        assert.deepEqual(page.messages.at(-1), packet(3, call, session(1), 10000));
     }
 });
 
@@ -413,7 +463,8 @@ test('ending retires the session even if a lobby or an empty page intervenes bef
             page.mutate();
             page.time.advance(90);
         }
-        assert.deepEqual(page.messages, [packet(1), packet(2, ended), packet(1, call, session(2))]);
+        assert.deepEqual(page.messages, [packet(1), packet(2, ended, session(1), 90),
+            packet(1, call, session(2), intermediate ? 270 : 180)]);
     }
 });
 
@@ -429,7 +480,7 @@ test('ignore unrelated animation but detect a newly visible nested toolbar in th
         const wrapper = { ...target, querySelector: selector => selector.includes('button') ? {} : null };
         page.mutate(mutation, { ...mutation, target: wrapper });
         page.time.advance(90);
-        assert.deepEqual(page.messages, [packet(1)]);
+        assert.deepEqual(page.messages, [packet(1, call, session(1), 190)]);
     }
 });
 
@@ -441,7 +492,7 @@ test('an intermediate DOM teardown does not swallow explicit call end', t => {
         page.mutate();
         page.time.advance(90);
     }
-    assert.deepEqual(page.messages, [packet(1), packet(2, empty), packet(3, ended)]);
+    assert.deepEqual(page.messages, [packet(1), packet(2, empty, session(1), 90), packet(3, ended, session(1), 180)]);
     assert.equal(page.time.pending(), 0);
 });
 
@@ -470,4 +521,199 @@ test('Telemost watches one open meeting root, follows replacement and rejects tw
     assert.equal(page.observed.size, 1);
     page.fire('freeze');
     assert.equal(page.observed.size, 0);
+});
+
+test('v2 binds exact room forms to the session without query strings, fragments or native identifiers', async t => {
+    for (const [href, provider, code] of [
+        ['https://meet.google.com/ABC-DEFG-HIJ/?local=1#fragment', 'google-meet', 'abc-defg-hij'],
+        ['https://telemost.yandex.ru/j/00123456/#fragment', 'yandex-telemost', '00123456'],
+        ['https://telemost.yandex.com/j/1234567890123456?synthetic=1', 'yandex-telemost', '1234567890123456']
+    ]) {
+        const host = worker(t);
+        const message = { ...packet(1), provider, session: 'ABCDEF01-ABCD-4ADD-8000-123456789ABC' };
+        host.deliver(message, { ...sender, url: href });
+        host.deliver(message, { ...sender, url: href });
+        await host.flush();
+        assert.deepEqual(host.sent, [frame(message, code)]);
+        assert.equal(host.digests.length, 1);
+    }
+    for (const code of ['1234567', '12345678901234567', 'abc-defg-hij', 'room_123']) {
+        const page = tab(t, { href: 'https://telemost.yandex.ru/j/' + code });
+        const data = { ...plain(1), provider: 'yandex-telemost' };
+        assert.deepEqual(page.messages, [data]);
+        assert.deepEqual(page.host.sent, [{ version: 1, ...data }]);
+        await page.host.click();
+        assert.deepEqual(page.host.calls, []);
+    }
+});
+
+test('worker never accepts a downgrade, injected pin or a connected session moved to a different room', async t => {
+    const host = worker(t);
+    host.deliver(plain(1));
+    host.deliver({ ...packet(1), provider: 'zoom' }, { ...sender, url: 'https://zoom.us/wc/join/123456' });
+    host.deliver({ ...plain(1), roomTag: '0'.repeat(64) });
+    host.deliver({ ...plain(1), pinned: true });
+    assert.equal(host.ports.length, 0);
+    host.deliver(packet(1));
+    host.deliver(packet(2), { ...sender, documentId: 'other' });
+    host.deliver(packet(2), { ...sender, url: 'https://meet.google.com/xyz-abcd-xyz' });
+    host.deliver(packet(2));
+    host.deliver(packet(1));
+    await host.flush();
+    assert.deepEqual(host.sent, [frame(packet(1)), frame(packet(2))]);
+    assert.equal(host.digests.length, 1);
+});
+
+test('only the action click on the current document resamples and pins, without a state change', async t => {
+    const page = tab(t);
+    await page.host.flush();
+    for (const fields of [{ active: false }, { incognito: true }, { id: 1001 }]) {
+        await page.host.click({ ...sender.tab, active: true, ...fields });
+    }
+    const reject = () => assert.fail('unexpected page command');
+    page.host.controls.fire({ resample: session(1) }, sender, reject);
+    page.host.controls.fire({ resample: session(1) }, { id: 'other' }, reject);
+    page.host.controls.fire({ resample: session(2) }, { id: extension }, reject);
+    page.host.controls.fire({ resample: session(1), pinned: true }, { id: extension }, reject);
+    assert.equal(page.host.calls.length, 0);
+    assert.equal(page.scans.length, 1);
+    page.time.advance(23);
+    await page.host.click();
+    assert.deepEqual(page.host.calls, [{
+        id: sender.tab.id, target: { frameId: 0, documentId: sender.documentId }, body: { resample: session(1) }
+    }]);
+    assert.deepEqual(page.messages, [packet(1), packet(2, call, session(1), 23)]);
+    assert.deepEqual(page.host.sent, [frame(packet(1)), frame(page.messages[1], 'abc-defg-hij', true)]);
+    page.time.advance(4000);
+    assert.equal(page.host.sent.at(-1).pinned, true);
+    page.time.advance(9);
+    await page.host.click();
+    assert.equal(page.host.sent.at(-1).sampledAtMs, epoch + 4032);
+    page.fire('freeze');
+    assert.equal(page.host.sent.at(-1).pinned, false);
+    page.fire('resume');
+    assert.equal(page.host.sent.at(-1).pinned, false);
+});
+
+test('pin is tied to the current room and cannot carry over a navigation or race a pending navigation', async t => {
+    for (const before of [true, false]) {
+        const page = tab(t);
+        await page.host.flush();
+        if (before) await page.host.click();
+        page.location.pathname = '/xyz-abcd-xyz';
+        if (!before) await page.host.click();
+        page.fire('currententrychange');
+        page.time.advance(90);
+        await page.host.flush();
+        assert.equal(page.host.sent.filter(event => event.pinned).length, before ? 1 : 0);
+        assert.deepEqual(page.host.sent.at(-1), frame(page.messages.at(-1), 'xyz-abcd-xyz'));
+    }
+});
+
+function micChange(attributeName, options = {}) {
+    return {
+        type: 'attributes', attributeName,
+        target: {
+            matches: selector => selector.includes('button'),
+            getAttribute: () => options.label || 'Turn off microphone',
+            getRootNode: () => options.root,
+            closest: selector => {
+                if (selector.includes('MicrophoneButton')) return options.remote ? null : {};
+                return options.remote && selector.includes('listitem') ? {} : null;
+            }
+        }
+    };
+}
+
+test('a background mic change preempts the pending timer and reads once per mutation batch', async t => {
+    for (const attr of ['aria-label', 'title', 'data-is-muted']) {
+        const page = tab(t);
+        await page.host.flush();
+        page.document.hidden = true;
+        page.mutate();
+        page.time.advance(7);
+        page.snapshot = { ...call, mute: 'unmuted' };
+        page.mutate(micChange(attr, { remote: true }), micChange(attr, { label: 'Turn on camera' }));
+        assert.equal(page.scans.length, 1);
+        const before = page.time.Date.now();
+        page.mutate({ type: 'childList' }, micChange(attr), micChange(attr));
+        assert.equal(page.scans.length, 2);
+        assert.equal(page.messages.length, 2);
+        assert.equal(page.host.sent.at(-1).sampledAtMs, before);
+        assert.equal(page.host.sent.at(-1).mute, 'unmuted');
+        page.time.advance(100);
+        assert.equal(page.scans.length, 2);
+        page.mutate(micChange(attr));
+        assert.equal(page.messages.length, 2);
+    }
+});
+
+test('Telemost takes the rapid path only in the active stage, never on the outer duplicate', async t => {
+    const page = tab(t, { href: 'https://telemost.yandex.ru/j/12345678', snapshot: empty });
+    const shadowRoot = {};
+    page.document.querySelectorAll = () => [{ shadowRoot }];
+    page.snapshot = call;
+    page.mutate();
+    page.time.advance(90);
+    await page.host.flush();
+    page.snapshot = { ...call, mute: 'unmuted' };
+    page.mutate(micChange('aria-label', { root: page.document }));
+    assert.equal(page.messages.length, 1);
+    page.time.advance(3);
+    page.mutate(micChange('aria-label', { root: shadowRoot }));
+    assert.equal(page.host.sent.at(-1).sampledAtMs, epoch + 93);
+    assert.equal(page.host.sent.at(-1).mute, 'unmuted');
+    await page.host.click();
+    assert.deepEqual(page.host.sent.at(-1), frame(page.messages.at(-1), '12345678', true));
+});
+
+test('the first digest and per-frame acknowledgements preserve arrival order across sessions', async t => {
+    const host = worker(t, { autoReply: false });
+    host.deliver(packet(1));
+    host.deliver(packet(2, { ...call, mute: 'unmuted' }));
+    host.deliver(packet(1, call, session(2)), { ...sender, tab: { ...sender.tab, id: 200 } });
+    await host.flush();
+    assert.equal(host.sent.length, 1);
+    host.ports[0].onMessage.fire({ ok: true });
+    assert.equal(host.sent[1].mute, 'unmuted');
+    host.ports[0].onMessage.fire({ ok: true });
+    await host.flush();
+    assert.deepEqual(host.sent[2], frame(packet(1, call, session(2))));
+    assert.equal(host.digests.length, 2);
+});
+
+test('failed native acknowledgement, disconnect, timeout or saturation never replay the queued tail', async t => {
+    for (const failure of ['negative', 'disconnect', 'timeout', 'overflow']) {
+        const host = worker(t, { autoReply: false });
+        host.deliver(packet(1));
+        await host.flush();
+        host.deliver(packet(2, { ...call, mute: 'unmuted' }));
+        const old = host.ports[0];
+        if (failure === 'negative') old.onMessage.fire({ ok: false });
+        if (failure === 'disconnect') old.disconnect();
+        if (failure === 'timeout') host.time.advance(1500);
+        if (failure === 'overflow') {
+            for (let i = 3; i <= 24; i++) host.deliver(packet(i));
+        }
+        host.deliver(packet(25, call, session(1), host.time.Date.now() - epoch));
+        old.onMessage.fire({ ok: true });
+        await host.flush();
+        assert.equal(old.closed, true);
+        assert.deepEqual(host.sent.map(event => event.sequence), [1, 25]);
+    }
+});
+
+test('a Web Crypto failure does not downgrade v2 or poison the next sample', async t => {
+    let failed = false;
+    const host = worker(t, { digest: (...args) => {
+        if (failed) return webcrypto.subtle.digest(...args);
+        failed = true;
+        return Promise.reject(Error('unavailable'));
+    } });
+    host.deliver(packet(1));
+    await host.flush();
+    assert.deepEqual(host.sent, []);
+    host.deliver(packet(2));
+    await host.flush();
+    assert.deepEqual(host.sent, [frame(packet(2))]);
 });
