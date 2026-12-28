@@ -4,7 +4,11 @@ importScripts('routing.js');
 const rooms = new Map();
 const pending = [];
 const maximumAge = 1500;
-let port = null, timer, awaitingReply = false;
+// Leave room inside the one-second PCM quarantine for host launch and local IPC.
+// Native admission independently rejects positive observations aged 600 ms.
+const boundaryAge = 750;
+const retryDelays = [0, 30, 90];
+let port = null, timer, urgent, awaitingReply = false;
 
 async function tag(event, code) {
     const value = [event.session.toLowerCase(), event.provider, code].join('\n');
@@ -16,6 +20,8 @@ async function tag(event, code) {
 // stale unmute events to replay when the application becomes available again.
 function drop() {
     clearTimeout(timer);
+    clearTimeout(urgent);
+    urgent = null;
     pending.length = 0;
     awaitingReply = false;
     const old = port;
@@ -23,24 +29,52 @@ function drop() {
     old?.disconnect();
 }
 
+function current(item) {
+    const { room, tab, generation } = item;
+    return rooms.get(tab) === room && room.generation === generation && room.phase === 'connected';
+}
+
+function liveBoundary(item) {
+    if (!item.boundary) return false;
+    const age = Date.now() - item.event.sampledAtMs;
+    return current(item) && age >= -2 && age < boundaryAge;
+}
+
+// Preserve the original close timestamp, even for a short mute/unmute pair.
+// Never replay an opening after a failed write, or transfer the close to a
+// different document. A lost ACK may duplicate a sequence, which Swift rejects.
+function failed() {
+    const retained = new Map();
+    for (const item of pending) {
+        if (item.attempts < retryDelays.length && liveBoundary(item) && !retained.has(item.room)) {
+            // Old async completions must not claim the next attempt.
+            retained.set(item.room, { ...item });
+        }
+    }
+    drop();
+    pending.push(...retained.values());
+    if (pending.length) timer = setTimeout(drain, retryDelays[pending[0].attempts]);
+}
+
 function connect() {
     const host = chrome.runtime.connectNative('ai.pichi.voice.meetings');
     port = host;
     host.onMessage.addListener(reply => {
         if (port !== host || !awaitingReply) return;
-        if (reply?.ok !== true) return drop();
+        if (reply?.ok !== true) return failed();
         awaitingReply = false;
         pending.shift();
         drain();
     });
     host.onDisconnect.addListener(() => {
         void chrome.runtime.lastError;
-        if (port === host) drop();
+        if (port === host) failed();
     });
 }
 
 async function drain() {
     clearTimeout(timer);
+    while (pending[0]?.boundary && !liveBoundary(pending[0])) pending.shift();
     const next = pending[0];
     if (!next) {
         timer = setTimeout(() => {
@@ -49,7 +83,8 @@ async function drain() {
         }, 15000);
         return;
     }
-    timer = setTimeout(drop, maximumAge);
+    next.attempts++;
+    timer = setTimeout(failed, next.boundary ? 140 : maximumAge);
     const { event, room } = next;
     try {
         if (!port) connect();
@@ -58,37 +93,59 @@ async function drain() {
             if (pending[0] !== next) return;
             event.roomTag = room.tag;
         }
-        if (Date.now() - (event.sampledAtMs ?? next.started) > maximumAge) return drop();
+        if (next.boundary && !liveBoundary(next)) return failed();
+        const age = Date.now() - (event.sampledAtMs ?? next.started);
+        if (age > maximumAge || (room && event.mute === 'unmuted' && (age >= 600 || !current(next)))) return failed();
         awaitingReply = true;
         port.postMessage(event);
     } catch {
-        if (pending[0] === next) drop();
+        if (pending[0] === next) failed();
     }
 }
 
 chrome.runtime.onMessage.addListener((message, sender) => {
     const checked = PichiMeetingRoutes.checked(message, sender, chrome.runtime.id);
-    if (!checked) return;
+    if (!checked) {
+        // A final neutral frame from home/settings is correctly refused by the
+        // allowlist. It still invalidates retries for the former document.
+        const previous = rooms.get(sender?.tab?.id);
+        if (previous && sender.id === chrome.runtime.id && sender.frameId === 0 &&
+            sender.documentId === previous.documentId && PichiMeetingRoutes.room(sender.url) !== previous.code) {
+            rooms.delete(sender.tab.id);
+        }
+        return;
+    }
     const { event, code } = checked;
     const tab = sender.tab.id;
     const started = Date.now();
-    let room;
+    let room, boundary = false;
     if (code) {
-        if (Math.abs(started - event.sampledAtMs) > maximumAge) return;
+        const age = started - event.sampledAtMs;
+        if (age < -2 || age > maximumAge || (event.mute === 'unmuted' && age >= 600)) return;
         room = rooms.get(tab);
         if (room?.session === event.session) {
-            if (room.documentId !== sender.documentId || room.provider !== event.provider ||
-                room.sequence >= event.sequence || room.phase === 'ended') return;
+            if (room.sequence >= event.sequence || room.phase === 'ended') return;
             // SPA navigation can retire the old session after the sender URL has
-            // changed. Never attach a connected state to the previous room.
-            if (room.code !== code && event.phase !== 'unknown') return;
+            // changed. Never retry across a document change, even if the stale
+            // sender still uses the previous session.
+            if (room.documentId !== sender.documentId || room.provider !== event.provider ||
+                (room.code !== code && event.phase !== 'unknown')) {
+                room.generation++;
+                room.pinned = false;
+                return;
+            }
         } else {
             rooms.delete(tab);
             if (rooms.size >= 24) rooms.delete(rooms.keys().next().value);
-            room = { code, session: event.session, provider: event.provider, documentId: sender.documentId, pinned: false };
+            room = { code, session: event.session, provider: event.provider, documentId: sender.documentId,
+                generation: 0, pinned: false };
             rooms.set(tab, room);
         }
         if (event.phase !== 'connected' || (room.seen && started - room.seen > 10000)) room.pinned = false;
+        if (event.phase !== 'connected') room.generation++;
+        boundary = typeof room.documentId === 'string' && !!room.documentId &&
+            room.mute === 'unmuted' && event.mute === 'muted' && age < boundaryAge;
+        if (event.phase === 'connected') room.mute = event.mute;
         room.seen = started;
         room.sequence = event.sequence;
         room.phase = event.phase;
@@ -96,9 +153,25 @@ chrome.runtime.onMessage.addListener((message, sender) => {
     } else {
         rooms.delete(tab);
     }
-    if (pending.length >= 24) drop();
-    pending.push({ event, room, started });
+    if (pending.length >= 24) {
+        failed();
+        if (pending.length >= 24) return;
+    }
+    pending.push({ event, room, tab, started, generation: room?.generation, boundary, attempts: 0 });
     if (pending.length === 1) drain();
+    else if (boundary && urgent == null) {
+        // Never wait a full ordinary ACK timeout behind a blocked native port.
+        urgent = setTimeout(() => {
+            urgent = null;
+            if (pending.slice(1).some(liveBoundary)) failed();
+        }, Math.max(0, Math.min(80, event.sampledAtMs + boundaryAge - started - 20)));
+    }
+});
+
+chrome.tabs.onRemoved.addListener(tab => rooms.delete(tab));
+chrome.tabs.onReplaced.addListener((added, removed) => rooms.delete(removed));
+chrome.tabs.onUpdated.addListener((tab, changes) => {
+    if (changes.status === 'loading') rooms.delete(tab);
 });
 
 chrome.action.onClicked.addListener(async tab => {

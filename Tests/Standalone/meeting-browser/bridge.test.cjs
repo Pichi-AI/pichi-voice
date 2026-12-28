@@ -73,9 +73,10 @@ function channel() {
 function worker(t, { wall, autoReply = true, digest = (...args) => webcrypto.subtle.digest(...args) } = {}) {
     const time = clock(), ports = [], sent = [], hosts = [], digests = [], calls = [];
     const clicked = channel(), controls = channel();
+    const lifecycle = { onRemoved: channel(), onReplaced: channel(), onUpdated: channel() };
     const chrome = {
         action: { onClicked: clicked },
-        tabs: { sendMessage(id, body, target) {
+        tabs: { ...lifecycle, sendMessage(id, body, target) {
             calls.push({ id, body: structuredClone(body), target: structuredClone(target) });
             let result;
             controls.fire(structuredClone(body), { id: extension }, reply => { result = reply; });
@@ -87,6 +88,7 @@ function worker(t, { wall, autoReply = true, digest = (...args) => webcrypto.sub
         onMessage: channel(),
         connectNative(name) {
             hosts.push(name);
+            if (runtime.offline) throw Error('native host unavailable');
             const port = {
                 onMessage: channel(), onDisconnect: channel(), closed: false,
                 postMessage(frame) {
@@ -111,7 +113,8 @@ function worker(t, { wall, autoReply = true, digest = (...args) => webcrypto.sub
     });
     scripts.get(manifest.background.service_worker).runInContext(scope);
     return {
-        ports, hosts, sent, time, controls, calls, digests, routes: scope.PichiMeetingRoutes,
+        ports, hosts, sent, time, controls, calls, digests, lifecycle, routes: scope.PichiMeetingRoutes,
+        setOffline(value) { runtime.offline = value; },
         click(tab = { ...sender.tab, active: true }) { return clicked.fire(tab); },
         async flush() {
             // Allow each Web Crypto completion and the worker VM microtasks it starts to finish.
@@ -693,7 +696,7 @@ test('failed native acknowledgement, disconnect, timeout or saturation never rep
         if (failure === 'disconnect') old.disconnect();
         if (failure === 'timeout') host.time.advance(1500);
         if (failure === 'overflow') {
-            for (let i = 3; i <= 24; i++) host.deliver(packet(i));
+            for (let i = 3; i <= 24; i++) host.deliver(packet(i, { ...call, mute: 'unmuted' }));
         }
         host.deliver(packet(25, call, session(1), host.time.Date.now() - epoch));
         old.onMessage.fire({ ok: true });
@@ -716,4 +719,176 @@ test('a Web Crypto failure does not downgrade v2 or poison the next sample', asy
     host.deliver(packet(2));
     await host.flush();
     assert.deepEqual(host.sent, [frame(packet(2))]);
+});
+
+const openMic = { ...call, mute: 'unmuted' };
+
+async function awaitingOpen(t) {
+    const host = worker(t, { autoReply: false });
+    host.deliver(packet(1, openMic));
+    await host.flush();
+    host.time.advance(13);
+    return host;
+}
+
+test('a failed ACK on either side of a mute cannot lose or retime the close boundary', async t => {
+    for (const failure of ['negative', 'disconnect']) {
+        for (const before of [false, true]) {
+            const host = await awaitingOpen(t);
+            const old = host.ports[0];
+            const mute = packet(2, call, session(1), 13);
+            const fail = () => failure === 'disconnect' ? old.disconnect() : old.onMessage.fire({ ok: false });
+            if (before) fail();
+            host.deliver(mute);
+            if (!before) fail();
+            host.time.advance(1);
+            assert.deepEqual(host.sent, [frame(packet(1, openMic)), frame(mute)]);
+            const fresh = host.ports[1];
+            host.deliver(packet(3, openMic, session(1), 14));
+            old.onMessage.fire({ ok: true });
+            assert.equal(host.sent.length, 2);
+            fresh.onMessage.fire({ ok: true });
+            assert.equal(host.sent.at(-1).sequence, 3);
+            fresh.onMessage.fire({ ok: true });
+            host.time.advance(2000);
+            assert.equal(host.hosts.length, 2);
+        }
+    }
+});
+
+test('short mute and unmute buffered behind a stuck ACK preserve the close only', async t => {
+    const host = await awaitingOpen(t);
+    const mute = packet(2, call, session(1), 13);
+    host.deliver(mute);
+    host.time.advance(10);
+    host.deliver(packet(3, openMic, session(1), 23));
+    host.time.advance(69);
+    assert.equal(host.sent.length, 1);
+    host.time.advance(1);
+    assert.deepEqual(host.sent[1], frame(mute));
+    assert.equal(host.ports[0].closed, true);
+    host.ports[0].onMessage.fire({ ok: true });
+    host.ports[1].onMessage.fire({ ok: true });
+    host.time.advance(1200);
+    assert.deepEqual(host.sent.map(event => event.sequence), [1, 2]);
+    const observedAgain = packet(4, openMic, session(1), host.time.Date.now() - epoch);
+    host.deliver(observedAgain);
+    assert.deepEqual(host.sent.at(-1), frame(observedAgain));
+});
+
+test('an ordinary ACK completing on time never triggers a second close', async t => {
+    const host = await awaitingOpen(t);
+    host.deliver(packet(2, call, session(1), 13));
+    host.time.advance(70);
+    const port = host.ports[0];
+    port.onMessage.fire({ ok: true });
+    host.time.advance(20);
+    port.onMessage.fire({ ok: true });
+    host.time.advance(3000);
+    assert.deepEqual(host.sent.map(event => event.sequence), [1, 2]);
+    assert.equal(host.hosts.length, 1);
+});
+
+test('an absent or silent host cannot cause a retry storm or replay after the final failed attempt', async t => {
+    for (const failure of ['offline', 'silent', 'negative']) {
+        const host = await awaitingOpen(t);
+        host.ports[0].onMessage.fire({ ok: true });
+        host.ports[0].disconnect();
+        host.setOffline(failure === 'offline');
+        const mute = packet(2, call, session(1), 13);
+        host.deliver(mute);
+        if (failure === 'negative') {
+            for (const delay of [30, 90, 0]) {
+                host.ports.at(-1).onMessage.fire({ ok: false });
+                host.time.advance(delay);
+            }
+        }
+        host.time.advance(750);
+        assert.equal(host.hosts.length, 4);
+        host.setOffline(false);
+        for (const port of host.ports) port.onMessage.fire({ ok: true });
+        host.time.advance(8000);
+        assert.equal(host.hosts.length, 4);
+        assert.equal(host.time.pending(), 0);
+        const attempts = host.sent.slice(1);
+        assert.equal(attempts.length, failure === 'offline' ? 0 : 3);
+        for (const attempt of attempts) assert.deepEqual(attempt, frame(mute));
+        const heartbeat = packet(3, call, session(1), host.time.Date.now() - epoch);
+        host.deliver(heartbeat);
+        assert.deepEqual(host.sent.at(-1), frame(heartbeat));
+    }
+});
+
+test('a new document, navigation, explicit leave, freeze or lost ownership cancels a retry', async t => {
+    for (const invalidate of [
+        host => host.lifecycle.onRemoved.fire(sender.tab.id),
+        host => host.lifecycle.onReplaced.fire(987, sender.tab.id),
+        host => host.lifecycle.onUpdated.fire(sender.tab.id, { status: 'loading' }),
+        host => host.deliver(packet(3, empty, session(1), 13), { ...sender, url: 'https://meet.google.com/settings' }),
+        host => host.deliver(packet(3, call, session(1), 13), { ...sender, url: 'https://meet.google.com/xyz-abcd-xyz' }),
+        host => host.deliver(packet(3, call, session(1), 13), { ...sender, documentId: 'replacement' }),
+        host => host.deliver(packet(3, { ...empty, phase: 'ended' }, session(1), 13)),
+        host => host.deliver(packet(1, call, session(2), 13), { ...sender, documentId: 'replacement' }),
+        host => host.deliver(packet(1, call, session(2), 13), { ...sender, url: 'https://meet.google.com/xyz-abcd-xyz' }),
+        host => {
+            host.deliver(packet(3, empty, session(1), 13));
+            host.deliver(packet(4, call, session(1), 13));
+        }
+    ]) {
+        const host = await awaitingOpen(t);
+        host.ports[0].onMessage.fire({ ok: true });
+        host.deliver(packet(2, call, session(1), 13));
+        host.ports[0].onMessage.fire({ ok: false });
+        invalidate(host);
+        host.time.advance(40);
+        await host.flush();
+        assert.equal(host.sent.filter(event => event.sequence === 2).length, 1);
+    }
+});
+
+test('a second tab cannot supply the close transition of the first tab', async t => {
+    const host = await awaitingOpen(t);
+    host.deliver(packet(1, call, session(2), 13), {
+        ...sender, tab: { ...sender.tab, id: 1001 }, documentId: 'another'
+    });
+    host.ports[0].onMessage.fire({ ok: false });
+    host.time.advance(1000);
+    await host.flush();
+    assert.equal(host.hosts.length, 1);
+    assert.deepEqual(host.sent, [frame(packet(1, openMic))]);
+});
+
+test('expiry is checked against original capture time for a delayed close and a delayed open', async t => {
+    const host = await awaitingOpen(t);
+    host.ports[0].onMessage.fire({ ok: true });
+    host.time.advance(720);
+    host.deliver(packet(2));
+    host.ports[0].onMessage.fire({ ok: false });
+    host.time.advance(40);
+    host.deliver(packet(3, openMic));
+    assert.deepEqual(host.sent, [frame(packet(1, openMic)), frame(packet(2))]);
+    assert.equal(host.hosts.length, 1);
+});
+
+test('Telemost retries the same sampled close and never a superseded count or unmute', async t => {
+    const host = worker(t, { autoReply: false });
+    const from = { ...sender, url: 'https://telemost.yandex.ru/j/12345678' };
+    const observe = (n, data) => {
+        const event = { ...packet(n, data, session(1), host.time.Date.now() - epoch), provider: 'yandex-telemost' };
+        host.deliver(event, from);
+        return event;
+    };
+    observe(1, openMic);
+    await host.flush();
+    host.ports[0].onMessage.fire({ ok: true });
+    host.time.advance(20);
+    const muted = observe(2, call);
+    host.time.advance(15);
+    observe(3, { ...call, participants: 3 });
+    observe(4, openMic);
+    host.ports[0].disconnect();
+    host.time.advance(30);
+    host.ports[1].onMessage.fire({ ok: true });
+    host.time.advance(1500);
+    assert.deepEqual(host.sent.slice(1), [frame(muted, '12345678'), frame(muted, '12345678')]);
 });
