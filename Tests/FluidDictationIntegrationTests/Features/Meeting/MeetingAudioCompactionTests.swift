@@ -557,6 +557,40 @@ final class MeetingAudioCompactionTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
     }
 
+    func testLateRecoveryEditsCannotUndoTheRemovalOfAnInterruptedRecording() async throws {
+        for state in [MeetingSessionState.interrupted, .failed] {
+            let (store, directory, source) = try await self.finishedWithoutManifest(.aacLCRecordingV1)
+            var offer = source
+            offer.state = state
+            offer.transcriptIsComplete = false
+            try await store.save(offer)
+            var dismissed = offer
+            dismissed.recoveryResolvedAt = Date(timeIntervalSince1970: 1_780_000_000)
+            try await store.save(dismissed)
+            var cleared = dismissed
+            let deletion = Date(timeIntervalSince1970: 1_780_000_100)
+            cleared.retention.audioDeletedAt = deletion
+            cleared.audioTracks[0].chunks = []
+            try await store.save(cleared)
+            try await store.deleteAudioFiles(for: offer.id)
+            for var stale in [dismissed, offer] {
+                stale.title = "Preserved offline edit"
+                try await MeetingSessionStore(rootDirectory: self.root).save(stale)
+                let reopened = try await store.loadTranscript(id: offer.id)
+                XCTAssertEqual(reopened?.title, stale.title)
+                XCTAssertEqual(reopened?.retention.audioDeletedAt, deletion)
+                XCTAssertEqual(reopened?.recoveryResolvedAt, dismissed.recoveryResolvedAt)
+                XCTAssertFalse(try XCTUnwrap(reopened).hasFinalizedAudio)
+            }
+            try await store.delete(id: offer.id)
+            do {
+                try await MeetingSessionStore(rootDirectory: self.root).save(dismissed)
+                XCTFail("Editing a dismissed offer cannot recreate a deleted recording")
+            } catch MeetingSessionStoreError.sessionDeleted {}
+            XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        }
+    }
+
     func testCompletedSaveRefusesUnreadableOrForeignAudioMetadata() async throws {
         let (store, directory, session) = try await self.finishedWithoutManifest(.aacLCRecordingV1)
         try await store.save(session)
