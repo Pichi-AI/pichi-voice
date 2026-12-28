@@ -740,6 +740,32 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         XCTAssertFalse(h.detector.canStart(episodeID: episode))
     }
 
+    func testReplacingTheOnlyPageRetiresItsSetupPromptWithoutClaimingHangup() async throws {
+        let h = DetectorHarness()
+        let source = MeetingBrowserSignals(transport: nil)
+        h.browserReader.signalSource = source
+        _ = prepare(h)
+        defer { h.detector.stop() }
+        h.audioProcessActivity.reading = snapshot(chrome)
+        let first = UUID(), next = UUID()
+        source.receive(8, data: page(first, 1))
+        await h.detector.pollTick()
+        let old = try XCTUnwrap(h.prompts.first?.episodeID)
+        var withdrawn: [UUID] = []
+        h.detector.onEpisodeInvalidated = { withdrawn.append($0) }
+        source.receive(8, data: page(first, 2, "unknown"))
+        source.receive(8, data: page(next, 1, provider: "google-meet"))
+        await h.detector.pollTick()
+        XCTAssertEqual(withdrawn, [old])
+        await h.detector.pollTick()
+        XCTAssertEqual(h.prompts.count, 2)
+        XCTAssertEqual(h.prompts.last?.communicationModuleID, "google-meet")
+        XCTAssertEqual(h.prompts.last?.cta, .setup)
+        XCTAssertEqual(h.detector.browserObservation(for: 8)?.session, next)
+        XCTAssertNil(h.detector.automaticTarget)
+        XCTAssertEqual(h.nudges, 0)
+    }
+
     func testIndependentlyVerifiedCallStillUsesNativeChecksWithExtensionPresent() async throws {
         let h = DetectorHarness()
         let source = MeetingBrowserSignals(transport: nil)

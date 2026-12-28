@@ -588,8 +588,14 @@ final class MeetingAutoDetector {
         let bound = record.windowEvidenceKey?.hasPrefix("page:") == true
         let source = self.isBrowserDetectionEnabled() ? self.pageSignals : nil
         let evidence = source?.evidence(for: pid) ?? .absent
-        if bound, let key = record.windowEvidenceKey, source?.ended(key, pid: pid) == true {
-            self.noteBrowserCallState(.ended, key: key, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
+        let replacement: Bool
+        if case let .connected(next) = evidence { replacement = next.key != record.windowEvidenceKey }
+        else { replacement = false }
+        if bound, let key = record.windowEvidenceKey, replacement || source?.ended(key, pid: pid) == true {
+            // A new document invalidates the old setup offer, not a recording.
+            // Only a positive post-call state can arm the end confirmation.
+            let ended = source?.ended(key, pid: pid) == true
+            if ended { self.noteBrowserCallState(.ended, key: key, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now) }
             let episodeKey = "pid:\(pid)|\(key)"
             if let episode = self.episodesByKey.removeValue(forKey: episodeKey), !episode.consumed {
                 self.onEpisodeInvalidated?(episode.id)
@@ -597,8 +603,9 @@ final class MeetingAutoDetector {
             self.handleBrowserTabURL(nil, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
             self.records[pid]?.windowEvidenceKey = nil
             self.records[pid]?.windowEvidenceAt = nil
-            self.records[pid]?.communicationCallState = .ended
-            if case .connected = evidence { self.wakeForInput() }
+            self.records[pid]?.communicationCallState = ended ? .ended : nil
+            self.records[pid]?.communicationModuleID = nil
+            if replacement { self.wakeForInput() }
             return true
         }
         if evidence == .ambiguous {
@@ -613,10 +620,6 @@ final class MeetingAutoDetector {
         // An existing AX episode is already tied to a document. Never rebind
         // it to a page on the strength of the browser PID alone.
         if !bound && self.episodesByKey.values.contains(where: { $0.pid == pid }) { return false }
-        if bound && record.windowEvidenceKey != signal.key {
-            self.handleBrowserTabURL(nil, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
-            return true
-        }
         if bound {
             self.noteBrowserCallState(.inCall, key: signal.key, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
         }

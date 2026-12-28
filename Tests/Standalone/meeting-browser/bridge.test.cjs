@@ -100,7 +100,7 @@ function tab(t, { href = meet, incognito = false, frame = false, snapshot = call
     const location = new URL(href);
     const listen = target => (name, handler) => { (events[target + name] ??= []).push(handler); };
     const document = { addEventListener: listen('document'), querySelectorAll: () => [] };
-    const window = { addEventListener: listen('window') };
+    const window = { addEventListener: listen('window'), navigation: { addEventListener: listen('window') } };
     window.top = frame ? {} : window;
     const scope = context(t, {
         window, document, location, addEventListener: window.addEventListener, ...time,
@@ -126,7 +126,7 @@ function tab(t, { href = meet, incognito = false, frame = false, snapshot = call
         mutate(...changes) { if (active) observer(changes.length ? changes : [{ type: 'childList' }]); },
         fire(name, event = {}) {
             const target = ['freeze', 'resume', 'visibilitychange'].includes(name) ? 'document' : 'window';
-            for (const action of events[target + name] || []) action(event);
+            for (const action of events[target + name] || []) action({ type: name, ...event });
         }
     };
     for (const name of manifest.content_scripts[0].js) {
@@ -288,6 +288,24 @@ test('heartbeat renews unchanged connected state, gives way to changes and stops
     assert.equal(page.time.pending(), 0);
 });
 
+test('no DOM monitoring on home and settings, same-document navigation wakes the sensor', t => {
+    const page = tab(t, { href: 'https://meet.google.com/' });
+    assert.equal(page.observing(), false);
+    page.mutate();
+    page.time.advance(4000);
+    assert.equal(page.scans.length, 0);
+    page.location.pathname = '/abc-defg-hij';
+    page.fire('currententrychange');
+    page.time.advance(90);
+    assert.equal(page.observing(), true);
+    assert.deepEqual(page.messages, [packet(1)]);
+    page.location.pathname = '/settings';
+    page.fire('currententrychange');
+    page.time.advance(90);
+    assert.equal(page.observing(), false);
+    assert.equal(page.time.pending(), 0);
+});
+
 test('SPA navigation retires the previous session, resets sequence and ignores query-only changes', t => {
     const page = tab(t);
     page.location.search = '?private=changed';
@@ -359,8 +377,8 @@ test('freeze and pagehide cancel pending work until resume or persisted pageshow
     for (const [pause, resume] of [['freeze', 'resume'], ['pagehide', 'pageshow']]) {
         const page = tab(t);
         page.mutate();
-        page.fire(pause);
-        page.fire(pause);
+        page.fire(pause, { persisted: pause === 'pagehide' });
+        page.fire(pause, { persisted: pause === 'pagehide' });
         assert.equal(page.observing(), false);
         assert.deepEqual(page.messages, [packet(1), packet(2, empty)]);
         page.fire('visibilitychange');
@@ -374,8 +392,16 @@ test('freeze and pagehide cancel pending work until resume or persisted pageshow
         page.fire('pageshow', { persisted: true });
         assert.equal(page.observing(), true);
         assert.equal(page.scans.length, 2);
-        assert.deepEqual(page.messages.at(-1), packet(1, call, session(2)));
+        assert.deepEqual(page.messages.at(-1), packet(3));
     }
+});
+
+test('resume on a different route cannot retain the suspended room identity', t => {
+    const page = tab(t);
+    page.fire('freeze');
+    page.location.pathname = '/xyz-abcd-xyz';
+    page.fire('resume');
+    assert.deepEqual(page.messages, [packet(1), packet(2, empty), packet(1, call, session(2))]);
 });
 
 test('ending retires the session even if a lobby or an empty page intervenes before reconnect', t => {

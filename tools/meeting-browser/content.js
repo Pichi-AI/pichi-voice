@@ -12,15 +12,17 @@
             close();
         }
     }
-    function retire() {
+    function retire(suspended = false) {
         clearTimeout(heartbeat);
         if (last?.phase === 'connected') {
             last = null;
             emit(empty);
         }
         last = null;
-        session = null;
-        hadCall = false;
+        if (!suspended) {
+            session = null;
+            hadCall = false;
+        }
         if (shadow) {
             shadow = null;
             observer.disconnect();
@@ -54,7 +56,13 @@
             retire();
             route = current;
             provider = PichiMeetingRoutes.provider(location.href);
-            if (!provider) return;
+            if (!provider) {
+                // On Chrome, a navigation event will wake us when entering a
+                // call from home, chat or settings. Do not track DOM churn there.
+                if (window.navigation) observer.disconnect();
+                return;
+            }
+            observer.observe(document, options);
             session = crypto.randomUUID();
             sequence = 0;
         }
@@ -95,16 +103,17 @@
         observer.observe(document, options);
         refresh();
     }
-    function close() {
+    function close(event) {
         opened = false;
         observer.disconnect();
         clearTimeout(tick);
         tick = null;
-        retire();
+        retire(event?.type === 'freeze' || event?.persisted === true);
     }
     addEventListener('pagehide', close);
     addEventListener('pageshow', event => { if (event.persisted) open(); });
     addEventListener('popstate', schedule);
+    window.navigation?.addEventListener('currententrychange', schedule);
     document.addEventListener('visibilitychange', schedule);
     document.addEventListener('freeze', close);
     document.addEventListener('resume', open);
