@@ -30,11 +30,16 @@ nonisolated struct MeetingVideoSources: Sendable {
 final nonisolated class MeetingVideoWriter: @unchecked Sendable {
     struct Status: Equatable {
         var absence: MeetingVideoAbsence?
-        /// The file is closed, and nothing more is recorded for this meeting.
+        /// Nothing more is recorded for this meeting.
         var isOver = false
+        /// The file is closed too, or given up.
+        var isClosed = false
     }
 
     static let longestRetryDelay = 60.0
+    static let closingRetries = 3
+    /// A shorter refusal of the disk loses nothing and is not shown.
+    static let longestQuietRefusal = CMTime(value: 5, timescale: 1)
     /// How long a picture stands before it is handed to the disk.
     static let settlingTime = CMTime(value: 1, timescale: 1)
 
@@ -83,6 +88,7 @@ final nonisolated class MeetingVideoWriter: @unchecked Sendable {
     private var writtenTime: CMTime?
     private var refusals = 0
     private var settleAt: CMTime?
+    private var diskRefusal: (since: CMTime, isShown: Bool)?
 
     private var spaceCheckedAt = CMTime.zero
     private var wake: (at: CMTime, cancel: @Sendable () -> Void)?
@@ -239,13 +245,13 @@ final nonisolated class MeetingVideoWriter: @unchecked Sendable {
             self.queue.async {
                 // After a failure only a written picture shows that recording works again.
                 guard self.isCapturing, self.captureCount == id, self.status?.absence != .failed else { return }
-                self.show(.init())
+                self.show(.init(absence: self.diskRefusal?.isShown == true ? .failed : nil))
             }
         case let .failed(code):
             self.queue.async {
                 guard !self.isOver, self.captureCount == id else { return }
-                if code == MeetingVideoCapture.stoppedByPersonCode {
-                    self.end(.stoppedInSystem, at: self.sources.now())
+                if let absence = MeetingVideoCapture.finalAbsence(code: code) {
+                    self.end(absence, at: self.sources.now())
                 } else {
                     self.fail(.captureFailed, code: code)
                     self.step()
@@ -327,7 +333,9 @@ final nonisolated class MeetingVideoWriter: @unchecked Sendable {
             return self.compress(picture, at: self.admission.settle(at: now), now: now)
         }
         do {
-            guard try self.file?.flush(at: self.admission.settle(at: now)).diskError != nil else { return }
+            guard let status = try self.file?.flush(at: self.admission.settle(at: now)) else { return }
+            self.noteDisk(status)
+            guard status.diskError != nil else { return self.showWritten() }
             self.refusals += 1
             self.settleAt = now + Self.time(Self.retryDelay(attempt: self.refusals))
         } catch {
@@ -363,6 +371,7 @@ final nonisolated class MeetingVideoWriter: @unchecked Sendable {
 
     private func didWrite(_ time: CMTime, _ status: MeetingVideoFile.Status, of capture: Int) {
         guard self.isCapturing, self.captureCount == capture else { return }
+        self.noteDisk(status)
         guard !status.needsKeyFrame else {
             self.encoder?.requestKeyFrame()
             self.lastPictureIsLost = true
@@ -376,7 +385,21 @@ final nonisolated class MeetingVideoWriter: @unchecked Sendable {
             self.settleAt = self.sources.now() + Self.settlingTime
             self.scheduleWake()
         }
+        self.showWritten()
+    }
+
+    private func showWritten() {
         if self.status?.absence == .failed { self.show(.init()) }
+    }
+
+    private func noteDisk(_ status: MeetingVideoFile.Status) {
+        guard let error = status.diskError else { return self.diskRefusal = nil }
+        let now = self.sources.now(), refusal = self.diskRefusal ?? (now, false)
+        self.diskRefusal = refusal
+        guard !refusal.isShown, status.needsKeyFrame || now - refusal.since >= Self.longestQuietRefusal else { return }
+        self.diskRefusal?.isShown = true
+        self.log("disk", Int(error))
+        self.show(.init(absence: .failed))
     }
 
     // MARK: - Ends
@@ -423,6 +446,7 @@ final nonisolated class MeetingVideoWriter: @unchecked Sendable {
         self.writtenTime = nil
         self.refusals = 0
         self.settleAt = nil
+        if self.diskRefusal?.isShown == false { self.diskRefusal = nil }
         let stoppedAt = self.admission.stop(at: time)
         do { try self.encoder?.finish() } catch { self.log("finish", Self.code(error)) }
         return stoppedAt
@@ -434,11 +458,27 @@ final nonisolated class MeetingVideoWriter: @unchecked Sendable {
         self.retryAt = nil
         self.cancelWake()
         let stoppedAt = self.release(at: time)
-        do { try self.file?.close(at: stoppedAt) } catch { self.log("close", Self.code(error)) }
-        self.file = nil
         self.encoder = nil
+        self.closeFile(absence, at: stoppedAt)
+    }
+
+    private func closeFile(_ absence: MeetingVideoAbsence?, at time: CMTime, retry: Int = 0) {
+        do {
+            // Nothing is written any more into a profile that may be left already.
+            if retry == 0 || !self.lock.withLock({ self.gate.isAbandoned }) { try self.file?.close(at: time) }
+        } catch {
+            if case MeetingVideoFile.Failure.writeFailed = error, retry < Self.closingRetries {
+                let delay = Self.retryDelay(attempt: retry)
+                self.log("close", Self.code(error), retry: delay)
+                self.show(.init(absence: absence, isOver: true))
+                _ = self.sources.after(delay, self.queue) { self.closeFile(absence, at: time, retry: retry + 1) }
+                return
+            }
+            self.log("close", Self.code(error))
+        }
+        self.file = nil
         self.lock.withLock { self.gate.isClosed = true }
-        self.show(.init(absence: absence, isOver: true))
+        self.show(.init(absence: absence, isOver: true, isClosed: true))
         self.resumeWaiting()
     }
 

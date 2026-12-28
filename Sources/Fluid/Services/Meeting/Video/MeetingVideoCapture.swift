@@ -20,7 +20,14 @@ nonisolated enum MeetingVideoCapture {
     /// Returns before the capture runs: starting is slow, and so its errors come as events. Any thread may send events.
     typealias Open = @Sendable (MeetingVideoWindow, @escaping @Sendable (MeetingVideoCaptureEvent) -> Void) throws -> any MeetingVideoCaptureStream
 
-    static let stoppedByPersonCode = SCStreamError.Code.userStopped.rawValue
+    /// The sound's capture does not come back after these either.
+    static func finalAbsence(code: Int) -> MeetingVideoAbsence? {
+        switch SCStreamError.Code(rawValue: code) {
+        case .userStopped: .stoppedInSystem
+        case .userDeclined: .screenAccessDenied
+        default: nil
+        }
+    }
 
     static let system = MeetingVideoSystemCapture.open(among: MeetingVideoSystemWindow.all)
 

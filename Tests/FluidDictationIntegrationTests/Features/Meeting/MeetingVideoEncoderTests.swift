@@ -221,50 +221,6 @@ final class MeetingVideoEncoderTests: XCTestCase {
         XCTAssertLessThanOrEqual(sizes.suffix(50).reduce(0, +), 375_000, "10 s of noise, after the encoder has settled")
     }
 
-    // MARK: - Cancelling
-
-    func testNothingComesOutAfterCancelling() async throws {
-        let recording = Recording(self.directory)
-        try await recording.show(at: 0)
-        let session = recording.sessions[0]
-        session.hold()
-        for index in 1..<3 { XCTAssertTrue(try recording.encode(at: index)) }
-        await session.waitForAnswers(2)
-        recording.encoder.cancel()
-        XCTAssertTrue(session.isInvalidated)
-        session.answer()
-        session.answer(-12903)
-        XCTAssertEqual(recording.frames.count, 1)
-        XCTAssertEqual(recording.failures, [])
-        XCTAssertFalse(try recording.encode(at: 3))
-        XCTAssertNoThrow(try recording.encoder.finish())
-        XCTAssertEqual(recording.sessions.count, 1)
-    }
-
-    func testCancellingWaitsForARunningAnswer() async throws {
-        let recording = Recording(self.directory, isScripted: true)
-        XCTAssertTrue(try recording.encode(at: 0))
-        let session = recording.sessions[0], log = Log(), gate = DispatchSemaphore(value: 0)
-        let isTold = self.expectation(description: "told"), isCancelled = self.expectation(description: "cancelled")
-        recording.onOutput { isTold.fulfill(); gate.wait(); log.add("answer") }
-        DispatchQueue.global().async { session.answer(-12903) }
-        await self.fulfillment(of: [isTold], timeout: 10)
-        let encoder = recording.encoder
-        DispatchQueue.global().async { encoder.cancel(); log.add("cancelled"); isCancelled.fulfill() }
-        await self.fulfillment(of: [session.invalidated], timeout: 10)
-        gate.signal()
-        await self.fulfillment(of: [isCancelled], timeout: 10)
-        XCTAssertEqual(log.entries, ["answer", "cancelled"])
-    }
-
-    func testCancellingWhileTheEncoderStartsLeavesNone() throws {
-        let recording = Recording(self.directory, isScripted: true)
-        recording.onStart { recording.encoder.cancel() }
-        XCTAssertFalse(try recording.encode(at: 0))
-        XCTAssertEqual(recording.sessions.map(\.isInvalidated), [true])
-        XCTAssertEqual(recording.sessions[0].asked.count, 0)
-    }
-
     func testEncoderReleasedInsideItsAnswerDoesNotWaitForItself() async throws {
         let script = Script(), holder = Holder()
         holder.encoder = MeetingVideoEncoder { script } output: { _ in holder.encoder = nil }
@@ -294,13 +250,6 @@ final class MeetingVideoEncoderTests: XCTestCase {
 
 private nonisolated final class Holder: @unchecked Sendable { var encoder: MeetingVideoEncoder? }
 
-private nonisolated final class Log: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: [String] = []
-    var entries: [String] { self.lock.withLock { self.stored } }
-    func add(_ entry: String) { self.lock.withLock { self.stored.append(entry) } }
-}
-
 /// An encoder with a real file behind it. Scripted ones answer only when told to and make no frames.
 private nonisolated final class Recording: @unchecked Sendable {
     let file: MeetingVideoFile
@@ -310,8 +259,6 @@ private nonisolated final class Recording: @unchecked Sendable {
     private var results: [Result<MeetingVideoFile.Frame, MeetingVideoEncoder.Failure>] = []
     private var made: [Script] = []
     private var refusals = 0
-    private var started: (() -> Void)?
-    private var told: (() -> Void)?
     private var answered: (() -> Void)?
 
     init(_ directory: URL, isScripted: Bool = false) {
@@ -324,14 +271,12 @@ private nonisolated final class Recording: @unchecked Sendable {
             }
             let script = Script(isScripted ? nil : try MeetingVideoEncoder.HardwareSession(requiresHardware: false)) { [unowned self] in self.answered?() }
             self.lock.withLock { self.made.append(script) }
-            self.started?()
             return script
         } output: { [unowned self] result in
             if case let .success(frame) = result {
                 do { if try self.file.append(frame).needsKeyFrame { self.encoder.requestKeyFrame() } } catch { XCTFail("\(error)") }
             }
             self.lock.withLock { self.results.append(result) }
-            self.told?()
         }
     }
 
@@ -342,8 +287,6 @@ private nonisolated final class Recording: @unchecked Sendable {
     }
 
     func refuseSessions(_ count: Int) { self.lock.withLock { self.refusals = count } }
-    func onStart(_ action: @escaping () -> Void) { self.started = action }
-    func onOutput(_ action: @escaping () -> Void) { self.told = action }
 
     func encode(at index: Int) throws -> Bool {
         let gray = UInt8(20 + 10 * index)

@@ -102,7 +102,8 @@ may get into the picture and when there is none is in [Privacy](../product/priva
   an index and the `mdat` header over everything before it. It appears with the first picture, and only in a
   `tracks` folder that exists, so deleting the sound removes the video and nothing creates it again.
 - While the disk refuses writes, up to 8 MB of compressed video wait in memory. After that, frames are dropped
-  until the next key frame.
+  until the next key frame. A file that the disk does not let close is tried three more times, after 1, 2 and 4
+  seconds. After that it stays as it is on the disk: without an index, but playable up to its last whole fragment.
 
 The file's second 0 is its first picture, not the first sound. `video.json` places it on the Mac's host clock,
 the clock of the sound's `origin`:

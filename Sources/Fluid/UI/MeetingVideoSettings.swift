@@ -32,7 +32,7 @@ struct MeetingVideoSettings: View {
         FluidSettingsGroup(title: "Call video", hint: "Trial feature") {
             FluidSettingsRow(
                 title: "Record call video",
-                description: "Records the call window, for now only in the Zoom app. Faces and chat can get into the video, so tell the participants.",
+                description: "Records the call window, for now only in the Zoom app. It can show faces, chat and a screen that another participant shares, so tell the participants.",
                 footnote: "Your own screen sharing is not recorded yet. The video is not encrypted and lies next to the sound: choose Reveal Audio in the meeting menu. Meetings with encryption, sensitive data removal or no saved audio have no video. Applies from the next recording, without saving."
             ) {
                 Toggle("Record call video", isOn: self.$settings.meetingVideoEnabled)
@@ -42,7 +42,7 @@ struct MeetingVideoSettings: View {
             if self.settings.meetingVideoEnabled {
                 if self.retentionPolicy == .afterTranscription {
                     FluidSettingsBlock {
-                        FluidWarningLabel("Recordings are kept until transcription, so the video is deleted with the sound right after it.")
+                        FluidWarningLabel("Recordings are kept until transcription: once it succeeds, the video is deleted with the sound.")
                             .accessibilityIdentifier("meeting.settings.video.retention")
                     }
                 }

@@ -113,7 +113,7 @@ final class MeetingVideoCaptureTests: XCTestCase {
         capture.system.end(SCStreamError(.internalError))
         try capture.system.send(at: 1)
         capture.stream.stop()
-        XCTAssertEqual(capture.events, ["started", "failed \(MeetingVideoCapture.stoppedByPersonCode)"])
+        XCTAssertEqual(capture.events, ["started", "failed -3817"])
         XCTAssertEqual(capture.system.stops, 0)
     }
 

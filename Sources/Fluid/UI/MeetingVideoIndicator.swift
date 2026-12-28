@@ -12,13 +12,20 @@ struct MeetingVideoIndicator: View {
         case .off:
             EmptyView()
         case .recording:
-            Button { self.recorder.turnOff() } label: { self.icon("video.fill") }
-                .buttonStyle(.plain)
-                .background(ToolTipsBesideOtherApps())
-                .help(AppLocalization.text("Call video is being recorded. Click to turn it off until the end of the meeting. The sound is not affected.", locale: self.locale))
-                .accessibilityLabel(AppLocalization.text("Turn off video until the end of the meeting", locale: self.locale))
-                .accessibilityValue(AppLocalization.text("Call video is being recorded", locale: self.locale))
-                .accessibilityIdentifier("meeting.video.turn-off")
+            self.turnOffButton(
+                "video.fill",
+                help: AppLocalization.text("Call video is on. Click to turn it off until the end of the meeting. The sound is not affected.", locale: self.locale),
+                value: AppLocalization.text("Call video is on", locale: self.locale)
+            )
+            .accessibilityIdentifier("meeting.video.turn-off")
+        case let .unavailable(absence) where self.recorder.status.canBeTurnedOff:
+            let reason = absence.reason(locale: self.locale)
+            self.turnOffButton(
+                "video.slash.fill",
+                help: "\(reason) \(AppLocalization.text("Click to turn off video until the end of the meeting.", locale: self.locale))",
+                value: reason
+            )
+            .accessibilityIdentifier("meeting.video.unavailable")
         case let .unavailable(absence):
             self.icon("video.slash.fill")
                 .background(ToolTipsBesideOtherApps())
@@ -27,6 +34,15 @@ struct MeetingVideoIndicator: View {
                 .accessibilityValue(absence.reason(locale: self.locale))
                 .accessibilityIdentifier("meeting.video.unavailable")
         }
+    }
+
+    private func turnOffButton(_ name: String, help: String, value: String) -> some View {
+        Button { self.recorder.turnOff() } label: { self.icon(name) }
+            .buttonStyle(.plain)
+            .background(ToolTipsBesideOtherApps())
+            .help(help)
+            .accessibilityLabel(AppLocalization.text("Turn off video until the end of the meeting", locale: self.locale))
+            .accessibilityValue(value)
     }
 
     private func icon(_ name: String) -> some View {
@@ -50,7 +66,7 @@ extension MeetingVideoAbsence {
         case .accessibilityDenied:
             AppLocalization.text("No video: Accessibility access is off. Turn it on in the meeting settings.", locale: locale)
         case .windowNotFound:
-            AppLocalization.text("No video yet: the Zoom call window has not been found. The sound is not affected.", locale: locale)
+            AppLocalization.text("No video yet: the call window has not been found. The sound is not affected.", locale: locale)
         case .notEnoughSpace:
             AppLocalization.text("No video: the disk is low on space. The sound is not affected.", locale: locale)
         case .failed:

@@ -8,6 +8,14 @@ nonisolated enum MeetingVideoStatus: Equatable {
     /// Also while the window is minimized or the meeting is paused.
     case recording
     case unavailable(MeetingVideoAbsence)
+
+    /// There is a video, or it can still begin in this meeting.
+    var canBeTurnedOff: Bool {
+        switch self {
+        case .recording, .unavailable(.windowNotFound), .unavailable(.accessibilityDenied), .unavailable(.failed): true
+        case .off, .unavailable: false
+        }
+    }
 }
 
 /// Follows the recorded meeting and gives it a video of the call's window. Its sound never waits for this and never fails with it.
@@ -43,7 +51,7 @@ final class MeetingVideoRecorder: ObservableObject, PrivateProfileTransitionPart
     init(
         isEnabled: @escaping @MainActor () -> Bool = { SettingsStore.shared.meetingVideoEnabled },
         hasScreenAccess: @escaping @MainActor () -> Bool = { CGPreflightScreenCaptureAccess() },
-        findDirectory: @escaping FindDirectory = MeetingVideoRecorder.storedDirectory,
+        findDirectory: @escaping FindDirectory = { try await MeetingVideoRecorder.storedDirectory(of: $0) },
         makeObservation: @escaping MakeObservation = { MeetingVideoWindowObservation(application: $0, onChange: $1) },
         sources: MeetingVideoSources = .init()
     ) {
@@ -54,8 +62,8 @@ final class MeetingVideoRecorder: ObservableObject, PrivateProfileTransitionPart
         self.sources = sources
     }
 
-    static func storedDirectory(of session: MeetingSession) async throws -> URL? {
-        let store = MeetingSessionStore.shared
+    static func storedDirectory(of session: MeetingSession, in store: (any MeetingSessionStoring)? = nil) async throws -> URL? {
+        let store = store ?? MeetingSessionStore.shared
         guard let owner = session.profileOwnership else { return try await store.existingSessionDirectory(for: session.id) }
         return try await store.existingSessionDirectory(for: session.id, expectedOwnership: owner)
     }
@@ -75,15 +83,15 @@ final class MeetingVideoRecorder: ObservableObject, PrivateProfileTransitionPart
     }
 
     func turnOff() {
-        guard self.writer != nil else { return }
+        guard self.status.canBeTurnedOff else { return }
         self.stopVideo()
         self.show(.unavailable(.turnedOff))
     }
 
     /// The file belongs to the profile that is left, so it is closed first. A video that hangs is given up.
+    /// The meeting itself can go on after this, without its video.
     func prepareForPrivateProfileTransition() async throws {
-        self.stopVideo()
-        self.show(.off)
+        self.turnOff()
         let writers = self.writers
         self.writers = []
         let closing = writers.map { writer in Task { await writer.waitUntilClosed(atMost: Self.longestClosing) } }
@@ -137,7 +145,7 @@ final class MeetingVideoRecorder: ObservableObject, PrivateProfileTransitionPart
     }
 
     private func receive(_ status: MeetingVideoWriter.Status, from writer: MeetingVideoWriter, application: MeetingApplicationIdentity?) {
-        if status.isOver { self.writers.removeAll { $0 === writer } }
+        if status.isClosed { self.writers.removeAll { $0 === writer } }
         guard self.writer === writer else { return }
         self.show(status.absence.map(MeetingVideoStatus.unavailable) ?? .recording)
         if status.isOver {

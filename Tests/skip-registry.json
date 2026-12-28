@@ -189,6 +189,10 @@
    "layer": "manual-private-data",
    "reason": "Set PICHI_SPEAKER_AUDIT_ROOT to an authorized read-only metadata snapshot"
   },
+  "FluidDictationIntegrationTests/MeetingVideoEncoderTests/testRateSettlesUnderItsCeiling()": {
+   "layer": "L4-hardware-or-manual",
+   "reason": "This Mac has no hardware HEVC encoder, and only that one has a hard limit of the rate"
+  },
   "FluidDictationIntegrationTests/MobileRegisteredModelInferenceTests/testDefaultEightSecondSpeakerWindowsForAllRegisteredModels()": {
    "layer": "L3-real-model",
    "reason": "Set PICHI_MOBILE_INFERENCE_ASSETS to an absolute public-model/synthetic-audio directory or application-support."

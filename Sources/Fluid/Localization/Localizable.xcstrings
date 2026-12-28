@@ -92249,19 +92249,19 @@
         }
       }
     },
-    "Records the call window, for now only in the Zoom app. Faces and chat can get into the video, so tell the participants.": {
+    "Records the call window, for now only in the Zoom app. It can show faces, chat and a screen that another participant shares, so tell the participants.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Records the call window, for now only in the Zoom app. Faces and chat can get into the video, so tell the participants."
+            "value": "Records the call window, for now only in the Zoom app. It can show faces, chat and a screen that another participant shares, so tell the participants."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Записывается окно звонка, пока только в программе Zoom. В видео могут попасть лица и чат: предупредите участников."
+            "value": "Записывается окно звонка, пока только в программе Zoom. В видео могут попасть лица, чат и показ экрана других участников: предупредите их."
           }
         }
       }
@@ -92283,19 +92283,19 @@
         }
       }
     },
-    "Recordings are kept until transcription, so the video is deleted with the sound right after it.": {
+    "Recordings are kept until transcription: once it succeeds, the video is deleted with the sound.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recordings are kept until transcription, so the video is deleted with the sound right after it."
+            "value": "Recordings are kept until transcription: once it succeeds, the video is deleted with the sound."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Записи хранятся до расшифровки: видео удалится вместе со звуком сразу после неё."
+            "value": "Записи хранятся до расшифровки: после успешной видео удалится вместе со звуком."
           }
         }
       }
@@ -92351,19 +92351,36 @@
         }
       }
     },
-    "Call video is being recorded. Click to turn it off until the end of the meeting. The sound is not affected.": {
+    "Call video is on. Click to turn it off until the end of the meeting. The sound is not affected.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Call video is being recorded. Click to turn it off until the end of the meeting. The sound is not affected."
+            "value": "Call video is on. Click to turn it off until the end of the meeting. The sound is not affected."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Видео звонка записывается. Нажмите, чтобы выключить его до конца встречи. На звук это не влияет."
+            "value": "Видео звонка включено. Нажмите, чтобы выключить его до конца встречи. На звук это не влияет."
+          }
+        }
+      }
+    },
+    "Click to turn off video until the end of the meeting.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click to turn off video until the end of the meeting."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нажмите, чтобы выключить видео до конца встречи."
           }
         }
       }
@@ -92385,19 +92402,19 @@
         }
       }
     },
-    "Call video is being recorded": {
+    "Call video is on": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Call video is being recorded"
+            "value": "Call video is on"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Видео звонка записывается"
+            "value": "Видео звонка включено"
           }
         }
       }
@@ -92487,19 +92504,19 @@
         }
       }
     },
-    "No video yet: the Zoom call window has not been found. The sound is not affected.": {
+    "No video yet: the call window has not been found. The sound is not affected.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No video yet: the Zoom call window has not been found. The sound is not affected."
+            "value": "No video yet: the call window has not been found. The sound is not affected."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Видео пока нет: окно звонка Zoom не найдено. На звук это не влияет."
+            "value": "Видео пока нет: окно звонка не найдено. На звук это не влияет."
           }
         }
       }

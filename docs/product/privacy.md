@@ -48,7 +48,7 @@ Mac microphone and computer audio are separate sources. When call microphone syn
 
 ## Call video on Mac
 
-**Record call video** is a trial feature in the meeting settings and is off by default. With it on, Pichi Voice also records the picture of the call window in recordings that capture computer audio, for now only in the Zoom app. The button in the recording controls turns the video off until the end of the meeting.
+**Record call video** is a trial feature in the meeting settings and is off by default. With it on, Pichi Voice also records the picture of the call window in recordings that capture computer audio, for now only in the Zoom app. The button in the recording controls turns the video off until the end of the meeting, also before the call window has been found. Signing out during a recording ends its video too; the sound goes on.
 
 The video shows what the call window shows: faces, names, chat inside the window and a screen that another participant shares. Windows attached to the call window can get into it too. Pichi captures only this window, not your screen, so it does not separately record the screen you share. Nothing new is recorded while the meeting is paused; the last picture before the pause stays. Tell the participants about the video.
 

@@ -14,7 +14,7 @@ final nonisolated class MeetingVideoEncoder: @unchecked Sendable {
 
     /// The system's encoder. Tests put another one here to make it fail.
     protocol Session: AnyObject {
-        /// `reply` comes once, later and on another thread. It has no sample when the encoder left the picture out.
+        /// `reply` comes once, later and on another thread, in the order of the pictures. It has no sample when the encoder left the picture out.
         func encode(_ picture: CVPixelBuffer, at time: CMTime, isKey: Bool, reply: @escaping @Sendable (OSStatus, CMSampleBuffer?) -> Void) -> OSStatus
         /// Returns after all replies.
         func complete() -> OSStatus
@@ -23,7 +23,7 @@ final nonisolated class MeetingVideoEncoder: @unchecked Sendable {
     }
 
     /// Called on the encoder's thread, one frame at a time and in order. While it waits, new pictures are left out.
-    /// It may call `requestKeyFrame`, but `finish` and `cancel` would wait for it forever.
+    /// It may call `requestKeyFrame`, but `finish` would wait for it forever.
     typealias Output = @Sendable (Result<MeetingVideoFile.Frame, Failure>) -> Void
 
     static let pictureSize = CGSize(width: 1920, height: 1080)
@@ -42,12 +42,9 @@ final nonisolated class MeetingVideoEncoder: @unchecked Sendable {
     private let makeSession: @Sendable () throws -> Session
     private let output: Output
     private let lock = NSLock()
-    /// Held while `output` runs, so `cancel` can wait for it. Always taken before `lock`.
-    private let delivery = NSLock()
     private var run: Run?
     private var wantsKeyFrame = false
     private var lastTime = CMTime.invalid
-    private var isCancelled = false
 
     init(makeSession: @escaping @Sendable () throws -> Session = { try HardwareSession() }, output: @escaping Output) {
         self.makeSession = makeSession
@@ -61,12 +58,13 @@ final nonisolated class MeetingVideoEncoder: @unchecked Sendable {
         DispatchQueue.global(qos: .utility).async { abandoned.invalidate() }
     }
 
-    /// False when the picture was left out: too many are in work, its time is not later than the last one's, or all is cancelled.
+    /// False when the picture was left out: too many are in work, or its time is not later than the last one's.
     /// Errors come from here or, later, through `output`. Either way the next picture starts a new encoder.
     @discardableResult
     func encode(_ picture: CVPixelBuffer, at time: CMTime) throws -> Bool {
         let isLater = time.isNumeric && !(self.lock.withLock { self.lastTime.isValid && time <= self.lastTime })
-        guard isLater, let run = try self.currentRun() else { return false }
+        guard isLater else { return false }
+        let run = try self.currentRun()
         let isKey: Bool? = self.lock.withLock {
             guard self.run === run, !run.hasFailed, run.picturesInWork < Self.maximumPicturesInWork else { return nil }
             let isKey = self.wantsKeyFrame || !run.isStarted
@@ -104,30 +102,13 @@ final nonisolated class MeetingVideoEncoder: @unchecked Sendable {
         if hasFailed { throw Failure.frameFailed(status) }
     }
 
-    /// Drops what is in work, for good. After it returns `output` is not called and is not running. Any thread.
-    func cancel() {
-        let run = self.lock.withLock {
-            self.isCancelled = true
-            return self.run
-        }
-        if let run { self.end(run) }
-        self.delivery.withLock {}
-    }
-
-    private func currentRun() throws -> Run? {
-        let (current, isCancelled) = self.lock.withLock { (self.run, self.isCancelled) }
-        guard !isCancelled else { return nil }
-        if let current {
+    private func currentRun() throws -> Run {
+        if let current = self.lock.withLock({ self.run }) {
             guard self.lock.withLock({ current.hasFailed }) else { return current }
             self.end(current)
         }
         let run = Run(try self.makeSession())
-        let isWanted = self.lock.withLock {
-            guard !self.isCancelled else { return false }
-            self.run = run
-            return true
-        }
-        guard isWanted else { run.session.invalidate(); return nil }
+        self.lock.withLock { self.run = run }
         return run
     }
 
@@ -146,21 +127,19 @@ final nonisolated class MeetingVideoEncoder: @unchecked Sendable {
     }
 
     private func receive(_ status: OSStatus, _ sample: CMSampleBuffer?, isKey: Bool, from run: Run) {
-        self.delivery.withLock {
-            let isCurrent = self.lock.withLock {
-                guard self.run === run, !run.hasFailed else { return false }
-                if isKey { run.awaitsKeyFrame = false }
-                return true
-            }
-            guard isCurrent else { return }
-            defer { self.lock.withLock { run.picturesInWork -= 1 } }
-            do {
-                guard status == noErr else { throw Failure.frameFailed(status) }
-                if let frame = try Self.frame(sample) { self.output(.success(frame)) }
-            } catch {
-                guard self.fail(run) else { return }
-                self.output(.failure(error as? Failure ?? .frameFailed(OSStatus(truncatingIfNeeded: (error as NSError).code))))
-            }
+        let isCurrent = self.lock.withLock {
+            guard self.run === run, !run.hasFailed else { return false }
+            if isKey { run.awaitsKeyFrame = false }
+            return true
+        }
+        guard isCurrent else { return }
+        defer { self.lock.withLock { run.picturesInWork -= 1 } }
+        do {
+            guard status == noErr else { throw Failure.frameFailed(status) }
+            if let frame = try Self.frame(sample) { self.output(.success(frame)) }
+        } catch {
+            guard self.fail(run) else { return }
+            self.output(.failure(error as? Failure ?? .frameFailed(OSStatus(truncatingIfNeeded: (error as NSError).code))))
         }
     }
 
