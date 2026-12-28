@@ -1959,7 +1959,8 @@ struct MeetingTranscriptionView: View {
     }
 
     private var recordingSettings: some View {
-        MeetingRecordingSettings(
+        let projection = self.privateState.capture()
+        return MeetingRecordingSettings(
             draft: self.$privateState.setupDraft,
             retentionPolicy: self.$privateState.draftMeetingAudioRetentionPolicy,
             applications: self.applications,
@@ -1971,7 +1972,8 @@ struct MeetingTranscriptionView: View {
             onOpenScreenRecordingSettings: { self.openScreenRecordingSettings() },
             onOpenVoiceEngine: self.onOpenVoiceEngine,
             onCancel: self.cancelMeetingSettings,
-            onSave: self.saveMeetingSettings,
+            onSave: { self.privateState.accepts(projection) && self.saveMeetingSettings() },
+            onSaveRetentionOnly: { self.privateState.accepts(projection) && self.saveRetentionOnly() },
             onModelImported: { self.privateState.run { _ in await self.refreshModelReadiness() } }
         )
     }
@@ -1989,6 +1991,22 @@ struct MeetingTranscriptionView: View {
         self.privateState.setupDraft = self.privateState.setupDraftBeforeEditing
         self.privateState.draftMeetingAudioRetentionPolicy = SettingsStore.shared.meetingAudioRetentionPolicy
         self.privateState.run { _ in await self.refreshSources(requestPermissions: false) }
+    }
+
+    /// A storage edit does not configure capture, select inputs or prepare a model.
+    private func saveRetentionOnly() -> Bool {
+        guard self.settings.fluidMeetEnabled, !self.finishRestoredMeetingSettingsIfPending(),
+              self.privateState.capture() != nil else { return false }
+        self.applyRetention(previous: self.settings.meetingAudioRetentionPolicy)
+        self.privateState.actionErrorMessage = nil
+        return true
+    }
+
+    private func applyRetention(previous: MeetingAudioRetentionPolicy) {
+        let proposed = self.privateState.draftMeetingAudioRetentionPolicy
+        guard previous != proposed else { return }
+        self.settings.meetingAudioRetentionPolicy = proposed
+        self.privateState.run { _ in await self.coordinator.sweepExpiredAudio() }
     }
 
     private func saveMeetingSettings() -> Bool {
@@ -2038,11 +2056,8 @@ struct MeetingTranscriptionView: View {
         if self.privateState.setupDraft.followCallMicrophone != self.privateState.setupDraftBeforeEditing.followCallMicrophone {
             settings.meetingFollowCallMicrophone = self.privateState.setupDraft.followCallMicrophone
         }
-        settings.meetingAudioRetentionPolicy = self.privateState.draftMeetingAudioRetentionPolicy
+        self.applyRetention(previous: previousRetentionPolicy)
         NotificationCenter.default.post(name: .meetingRecordingSetupDidSave, object: nil)
-        if previousRetentionPolicy != self.privateState.draftMeetingAudioRetentionPolicy {
-            self.privateState.run { _ in await self.coordinator.sweepExpiredAudio() }
-        }
 
         self.privateState.setupDraft.applicationSelectionWasEdited = false
         self.privateState.setupDraftBeforeEditing = self.privateState.setupDraft

@@ -25,6 +25,7 @@ struct MeetingRecordingSettings: View {
     let onOpenVoiceEngine: () -> Void
     let onCancel: () -> Void
     let onSave: () -> Bool
+    let onSaveRetentionOnly: (() -> Bool)?
 
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var locale
@@ -32,6 +33,17 @@ struct MeetingRecordingSettings: View {
     /// The most recently loaded or saved recording preferences.
     @State private var openedDraft: MeetingTranscriptionSetupDraft
     @State private var openedRetentionPolicy: MeetingAudioRetentionPolicy
+    @State private var pendingSave: Save?
+    @State private var confirmingSave = false
+
+    /// A confirmation covers only the exact proposal presented to this editor.
+    private struct Save: Identifiable {
+        let id = UUID()
+        let draft: MeetingTranscriptionSetupDraft
+        let current: MeetingAudioRetentionPolicy
+        let proposed: MeetingAudioRetentionPolicy
+        let retentionOnly: Bool
+    }
 
     /// The caller owns the recording preferences and applies changes when saved.
     init(
@@ -47,6 +59,7 @@ struct MeetingRecordingSettings: View {
         onOpenVoiceEngine: @escaping () -> Void,
         onCancel: @escaping () -> Void,
         onSave: @escaping () -> Bool,
+        onSaveRetentionOnly: (() -> Bool)? = nil,
         onModelImported: @escaping @MainActor () -> Void = {}
     ) {
         self._draft = draft
@@ -62,6 +75,7 @@ struct MeetingRecordingSettings: View {
         self.onOpenVoiceEngine = onOpenVoiceEngine
         self.onCancel = onCancel
         self.onSave = onSave
+        self.onSaveRetentionOnly = onSaveRetentionOnly
         self._openedDraft = State(initialValue: draft.wrappedValue)
         self._openedRetentionPolicy = State(initialValue: retentionPolicy.wrappedValue)
     }
@@ -122,7 +136,12 @@ struct MeetingRecordingSettings: View {
         self.draft.languageCode = code
     }
 
+    private var retentionOnly: Bool {
+        self.onSaveRetentionOnly != nil && self.draft == self.openedDraft && self.retentionPolicy != self.openedRetentionPolicy
+    }
+
     private var canSave: Bool {
+        if self.retentionOnly { return true }
         guard Self.languageCodes(modelID: self.meetingModel.rawValue).contains(self.draft.languageCode) else { return false }
         guard self.microphones.contains(where: { $0.id == self.draft.selectedMicrophoneID }) else { return false }
         return self.draft.mode == .inRoom
@@ -160,12 +179,57 @@ struct MeetingRecordingSettings: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear { self.adoptSupportedLanguage() }
         .onChange(of: self.settings.selectedSpeechModel) { _, _ in self.adoptSupportedLanguage() }
+        .onChange(of: self.settings.meetingAudioRetentionPolicy) { _, current in
+            self.cancelConfirmation()
+            self.openedRetentionPolicy = current
+            self.retentionPolicy = current
+        }
+        .onChange(of: self.draft) { _, _ in self.cancelConfirmation() }
+        .onChange(of: self.retentionPolicy) { _, _ in self.cancelConfirmation() }
+        .onDisappear { self.cancelConfirmation() }
+        .alert(
+            self.pendingSave?.proposed.changeConfirmationTitle ?? "",
+            isPresented: self.$confirmingSave,
+            presenting: self.pendingSave
+        ) { proposal in
+            Button(AppLocalization.text("Cancel"), role: .cancel) { self.cancelConfirmation() }
+            Button(AppLocalization.text("Change"), role: .destructive) {
+                guard self.pendingSave?.id == proposal.id else { return }
+                self.cancelConfirmation()
+                self.commit(proposal)
+            }
+        } message: { proposal in
+            Text(proposal.proposed.changeConfirmationMessage)
+        }
     }
 
     private func sectionHeading(_ section: MeetingSettingsSection) -> some View {
         Text(AppLocalization.text(section.rawValue))
             .fluidText(.groupTitle)
             .accessibilityAddTraits(.isHeader)
+    }
+
+    private var proposedSave: Save {
+        Save(
+            draft: self.draft,
+            current: self.settings.meetingAudioRetentionPolicy,
+            proposed: self.retentionPolicy,
+            retentionOnly: self.retentionOnly
+        )
+    }
+
+    private func cancelConfirmation() {
+        self.confirmingSave = false
+        self.pendingSave = nil
+    }
+
+    private func commit(_ proposal: Save) {
+        guard self.canSave, proposal.draft == self.draft, proposal.retentionOnly == self.retentionOnly,
+              proposal.current == self.settings.meetingAudioRetentionPolicy, proposal.proposed == self.retentionPolicy else { return }
+        let saved = proposal.retentionOnly ? self.onSaveRetentionOnly?() == true : self.onSave()
+        guard saved else { return }
+        self.openedDraft = self.draft
+        self.openedRetentionPolicy = self.retentionPolicy
     }
 
     private var settingsActions: some View {
@@ -186,12 +250,18 @@ struct MeetingRecordingSettings: View {
                     }
                     .fluidAction()
                 }
-                Button(self.isFirstSetup ? "Save setup" : "Save") {
-                    guard self.onSave() else { return }
-                    self.openedDraft = self.draft
-                    self.openedRetentionPolicy = self.retentionPolicy
+                Button(self.isFirstSetup && !self.retentionOnly ? "Save setup" : "Save") {
+                    guard self.canSave else { return }
+                    let proposal = self.proposedSave
+                    if proposal.current.requiresConfirmation(to: proposal.proposed) {
+                        self.pendingSave = proposal
+                        self.confirmingSave = true
+                    } else {
+                        self.commit(proposal)
+                    }
                 }
                 .fluidAction(.primary)
+                .accessibilityIdentifier("meeting.settings.save")
                 .disabled(!self.canSave)
                 .keyboardShortcut(.defaultAction)
             }
