@@ -318,7 +318,7 @@ private final nonisolated class VideoWindowTestKeys: MeetingCallKeyListening {
     func stop() {}
 }
 
-private final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationReading, @unchecked Sendable {
+final nonisolated class VideoWindowTestWorld: MeetingCommunicationObservationReading, @unchecked Sendable {
     private struct State {
         var owners = [MeetingVideoWindowFixture.owner(MeetingVideoWindowFixture.calls, 42)]
         var buttons: [Int32: [String]?] = [42: []]

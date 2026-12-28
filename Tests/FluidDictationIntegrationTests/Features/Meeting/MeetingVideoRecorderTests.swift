@@ -1,0 +1,1376 @@
+import Combine
+import CoreMedia
+@testable import FluidVoice_Debug
+import XCTest
+
+@MainActor
+final class MeetingVideoRecorderTests: XCTestCase {
+    private typealias Fixture = MeetingVideoWindowFixture
+
+    // MARK: - When there is a video
+
+    func testSwitchedOffNothingIsCreated() async throws {
+        let call = try VideoCall(self, isEnabled: false)
+        call.begin()
+        await call.settle()
+        await call.advance(by: 120)
+        XCTAssertEqual(call.recorder.status, .off)
+        XCTAssertEqual(call.observedApplications.count, 0)
+        XCTAssertEqual(call.lookups, 0)
+        XCTAssertEqual(call.capture.count, 0)
+        XCTAssertEqual(call.encoder.count, 0)
+        XCTAssertEqual(call.clock.queues.count, 0)
+        XCTAssertEqual(call.clock.scheduled, 0)
+        XCTAssertEqual(try call.files(), [])
+        call.end()
+        XCTAssertEqual(call.recorder.status, .off)
+    }
+
+    func testEveryStateOfTheMeeting() async throws {
+        let failure = MeetingSessionFailure(id: UUID(), occurredAt: Date(), domain: .capture, code: "", message: "", recoverable: true)
+        let ends: [(MeetingSessionID) -> MeetingCoordinatorState] = [
+            { .stopping($0) }, { .processing($0, .pending) }, { .completed($0) }, { .interrupted($0) }, { .failed($0, failure) }, { _ in .idle },
+        ]
+        for makeEnd in ends {
+            let call = try VideoCall(self)
+            let id = call.session.id
+            call.recorder.stateChanged(.preparing(id), session: call.session, isPaused: false)
+            await call.settle()
+            XCTAssertEqual(call.recorder.status, .off)
+            XCTAssertEqual(call.lookups, 0)
+
+            call.recorder.stateChanged(.recordingDegraded(id), session: call.session, isPaused: false)
+            await call.findWindow()
+            XCTAssertEqual(call.recorder.status, .recording)
+            for state in [MeetingCoordinatorState.recording(id), .recordingDegraded(id), .recording(id)] {
+                call.recorder.stateChanged(state, session: call.session, isPaused: false)
+                await call.settle()
+            }
+            XCTAssertEqual(call.capture.count, 1)
+            XCTAssertEqual(call.observedApplications.count, 1)
+            XCTAssertEqual(call.recorder.status, .recording)
+
+            call.recorder.stateChanged(makeEnd(id), session: call.session, isPaused: false)
+            XCTAssertEqual(call.recorder.status, .off)
+            await self.fulfillment(of: [call.capture.stopped(0)], timeout: 5)
+            await call.settle()
+            XCTAssertNil(call.service.pollingIntervalNanoseconds)
+            XCTAssertEqual(call.clock.pending, 0)
+        }
+    }
+
+    func testProtectedAndRoomMeetingsHaveNoVideo() async throws {
+        let cases: [(MeetingVideoAbsence, (inout MeetingSession) -> Void)] = [
+            (.protectedMeeting, { $0.requiresEncryptedPersistence = true }),
+            (.protectedMeeting, { $0.audioStorageMode = .memoryOnly }),
+            (.protectedMeeting, { $0.piiRedactionEnabled = true }),
+            (.noComputerAudio, { $0.mode = .inRoom }),
+        ]
+        for (absence, change) in cases {
+            let call = try VideoCall(self)
+            change(&call.session)
+            call.begin()
+            await call.settle()
+            XCTAssertEqual(call.recorder.status, .unavailable(absence))
+            XCTAssertEqual(call.lookups, 0)
+            XCTAssertEqual(call.observedApplications.count, 0)
+            XCTAssertEqual(call.clock.scheduled, 0)
+        }
+    }
+
+    func testOnlyAKnownProgramOrAllOfThemAreSearched() async throws {
+        let chosen = try VideoCall(self)
+        chosen.begin()
+        await chosen.settle()
+        XCTAssertEqual(chosen.observedApplications, [chosen.session.capturedApplication])
+
+        let all = try VideoCall(self)
+        all.session.capturedApplication = nil
+        all.session.applicationAudioScope = .systemAudio
+        all.begin()
+        await all.findWindow()
+        XCTAssertEqual(all.observedApplications, [nil])
+        XCTAssertEqual(all.recorder.status, .recording)
+
+        let unknown = try VideoCall(self)
+        unknown.session.capturedApplication = nil
+        unknown.begin()
+        await unknown.settle()
+        XCTAssertEqual(unknown.observedApplications.count, 0)
+        XCTAssertEqual(unknown.recorder.status, .unavailable(.windowNotFound))
+    }
+
+    func testMissingAccessIsNamed() async throws {
+        let screen = try VideoCall(self, hasScreenAccess: false)
+        screen.begin()
+        await screen.settle()
+        XCTAssertEqual(screen.recorder.status, .unavailable(.screenAccessDenied))
+        XCTAssertEqual(screen.observedApplications.count, 0)
+
+        let accessibility = try VideoCall(self)
+        accessibility.world.accessibilityTrusted = false
+        accessibility.begin()
+        await accessibility.findWindow()
+        XCTAssertEqual(accessibility.recorder.status, .unavailable(.accessibilityDenied))
+        XCTAssertEqual(accessibility.capture.count, 0)
+        accessibility.world.accessibilityTrusted = true
+        await accessibility.poll()
+        XCTAssertEqual(accessibility.recorder.status, .recording)
+        XCTAssertEqual(accessibility.capture.windows, [Fixture.window])
+    }
+
+    func testWithoutASystemCaptureVideoSaysSo() async throws {
+        let call = try VideoCall(self, openCapture: MeetingVideoCapture.system)
+        call.begin()
+        await call.findWindow()
+        XCTAssertEqual(call.recorder.status, .unavailable(.captureUnavailable))
+        XCTAssertNil(call.service.pollingIntervalNanoseconds)
+        XCTAssertEqual(call.clock.pending, 0)
+        XCTAssertEqual(try call.files(), [])
+    }
+
+    func testMissingFolderCreatesNothing() async throws {
+        let call = try VideoCall(self)
+        call.folder = nil
+        call.begin()
+        await call.findWindow()
+        XCTAssertEqual(call.recorder.status, .unavailable(.failed))
+        XCTAssertEqual(call.observedApplications.count, 0)
+    }
+
+    // MARK: - Pictures
+
+    func testFileHasThePicturesOfTheCallAndNoneOfThePause() async throws {
+        let call = try VideoCall(self)
+        call.begin()
+        await call.findWindow()
+        await call.show(0, at: 0.1)
+        await call.show(1, at: 1)
+        await call.advance(to: 1.9)
+        await call.show(5, at: 1.9)
+        call.pause(at: 2)
+        let before = call.capture.count
+        await call.show(5, at: 2.4)
+        await call.settle()
+        await self.fulfillment(of: [call.capture.stopped(0)], timeout: 5)
+        XCTAssertEqual(call.recorder.status, .recording)
+        XCTAssertEqual(call.clock.pending, 0)
+        XCTAssertEqual(call.capture.livePictures, 0)
+        let scheduled = call.clock.scheduled
+        await call.advance(to: 60)
+        XCTAssertEqual(call.clock.scheduled, scheduled)
+        XCTAssertEqual(call.capture.count, before)
+
+        call.resume(at: 60)
+        await call.settle()
+        XCTAssertEqual(call.capture.count, 2)
+        await call.show(6, at: 59.9, capture: 0)
+        await call.show(2, at: 30, arriving: 60.1)
+        await call.show(3, at: 61)
+        await call.advance(to: 63)
+        call.end()
+        await call.settle()
+
+        let shown = try await call.shown()
+        XCTAssertEqual(shown.pictures, [0, 1, 2, 3])
+        XCTAssertEqual(shown.seconds, [0.5, 1, 60.5, 61])
+        XCTAssertEqual(try call.gaps(), ["paused 2.0"])
+        XCTAssertEqual(try call.timeline().events.last.map(call.second), 63)
+    }
+
+    func testPauseHoldsBackPicturesWhileTheQueueIsBusy() async throws {
+        let call = try VideoCall(self)
+        call.begin()
+        await call.findWindow()
+        await call.show(0, at: 0.1)
+        await call.show(1, at: 0.9)
+        await call.show(2, at: 1.2)
+        let release = call.holdQueue()
+        XCTAssertTrue(call.clock.fireNext(before: call.time(1.4)))
+        call.capture.send(3, at: call.time(1.4))
+        call.pause(at: 1.41)
+        call.clock.set(call.time(5))
+        release()
+        await call.settle()
+        call.end()
+        await call.settle()
+        let shown = try await call.shown()
+        XCTAssertEqual(shown.pictures, [0])
+    }
+
+    func testPictureStillInTheEncoderIsWrittenBeforeThePause() async throws {
+        let call = try VideoCall(self)
+        call.begin()
+        await call.findWindow()
+        call.encoder.answerOnlyWhenFinishing()
+        await call.show(0, at: 0.1)
+        await call.advance(to: 0.7)
+        XCTAssertEqual(try call.files(), [])
+        call.pause(at: 0.8)
+        await call.settle()
+        let shown = try await call.shown()
+        XCTAssertEqual(shown.pictures, [0])
+        XCTAssertEqual(try call.gaps(), ["paused 0.8"])
+    }
+
+    func testMinimizedWindowIsStillRecordedWithoutAnyWork() async throws {
+        let call = try VideoCall(self)
+        call.begin()
+        await call.findWindow()
+        await call.show(0, at: 0.1)
+        await call.advance(to: 3)
+        XCTAssertEqual(call.clock.pending, 0)
+        let scheduled = call.clock.scheduled, sessions = call.encoder.count, writes = call.disk.count, spaceReads = call.disk.spaceReads
+        await call.advance(to: 1800)
+        await call.poll()
+        XCTAssertEqual(call.recorder.status, .recording)
+        XCTAssertEqual(call.capture.count, 1)
+        XCTAssertEqual(call.clock.scheduled, scheduled)
+        XCTAssertEqual(call.encoder.count, sessions)
+        XCTAssertEqual(call.disk.count, writes)
+        XCTAssertEqual(call.disk.spaceReads, spaceReads)
+
+        await call.show(1, at: 1800)
+        await call.advance(to: 1802)
+        call.end()
+        await call.settle()
+        let shown = try await call.shown()
+        XCTAssertEqual(shown.pictures, [0, 1])
+        XCTAssertEqual(shown.seconds, [0.5, 1800])
+        XCTAssertEqual(try call.gaps(), [])
+    }
+
+    func testStillPictureReachesTheDiskWithOneCall() async throws {
+        let call = try VideoCall(self)
+        call.begin()
+        await call.findWindow()
+        XCTAssertEqual(call.clock.scheduled, 0)
+        await call.show(0, at: 0.1)
+        XCTAssertEqual(call.clock.pending, 1)
+        await call.advance(to: 0.6)
+        XCTAssertEqual(call.clock.pending, 1)
+        XCTAssertEqual(try call.timeline().events.count, 0)
+        await call.advance(to: 1.6)
+        XCTAssertEqual(try call.timeline().events.map(\.kind), [.fragment])
+        XCTAssertEqual(call.clock.scheduled, 2)
+        XCTAssertEqual(call.clock.pending, 0)
+        let shown = try await call.shown()
+        XCTAssertEqual(shown.pictures, [0])
+    }
+
+    func testStillPictureThatTheEncoderLeftOutIsRepeated() async throws {
+        let call = try VideoCall(self)
+        call.begin()
+        await call.findWindow()
+        call.encoder.leaveOut(2)
+        await call.show(0, at: 0.1)
+        await call.advance(to: 20)
+        XCTAssertEqual(call.clock.pending, 0)
+        call.encoder.leaveOut(1)
+        await call.show(1, at: 20)
+        await call.advance(to: 20.6)
+        call.pause(at: 20.7)
+        await call.settle()
+        await call.advance(to: 40)
+        call.resume(at: 40)
+        await call.settle()
+        await call.advance(to: 60)
+        call.end()
+        await call.settle()
+        let shown = try await call.shown()
+        XCTAssertEqual(shown.pictures, [0], "A picture from before the pause is not repeated after it")
+    }
+
+    func testStillPictureWaitsForADiskThatRefuses() async throws {
+        let call = try VideoCall(self)
+        call.begin()
+        await call.findWindow()
+        call.disk.refuse(true)
+        await call.show(0, at: 0.1)
+        await call.advance(to: 60)
+        XCTAssertEqual(call.recorder.status, .recording)
+        XCTAssertLessThan(call.clock.scheduled, 10, "The disk is asked less and less often")
+        XCTAssertEqual(call.clock.pending, 1)
+        call.disk.refuse(false)
+        await call.advance(to: 125)
+        XCTAssertEqual(call.clock.pending, 0)
+        let shown = try await call.shown()
+        XCTAssertEqual(shown.pictures, [0])
+    }
+
+    func testLostWindowDropsWhatWaitsAndAFoundOneGoesOn() async throws {
+        let call = try VideoCall(self)
+        call.begin()
+        await call.findWindow()
+        await call.show(0, at: 0.1)
+        await call.advance(to: 1.9)
+        await call.show(5, at: 1.9)
+        call.clock.set(call.time(2))
+        call.world.windowExists = false
+        await call.poll()
+        await self.fulfillment(of: [call.capture.stopped(0)], timeout: 5)
+        XCTAssertEqual(call.recorder.status, .unavailable(.windowNotFound))
+        XCTAssertEqual(call.clock.pending, 0)
+
+        call.world.windowExists = true
+        await call.advance(to: 10)
+        await call.poll()
+        XCTAssertEqual(call.recorder.status, .recording)
+        await call.show(1, at: 10.1)
+        await call.advance(to: 12)
+        call.end()
+        await call.settle()
+        let shown = try await call.shown()
+        XCTAssertEqual(shown.pictures, [0, 1])
+        XCTAssertEqual(try call.gaps(), ["sourceUnavailable 2.0"])
+    }
+
+    // MARK: - Failures
+
+    func testFailedCaptureIsTriedAgainLessAndLessOften() async throws {
+        let call = try VideoCall(self)
+        call.begin()
+        await call.findWindow()
+        var expected = 1.0, at = 1.0
+        await call.advance(to: at)
+        for delay in [2.0, 4, 8, 16, 32, 60, 60] {
+            call.capture.fail(-3801)
+            await call.settle()
+            XCTAssertEqual(call.recorder.status, .unavailable(.failed))
+            XCTAssertEqual(call.clock.pending, 1)
+            await call.advance(to: at + delay - 0.01)
+            XCTAssertEqual(Double(call.capture.count), expected, "before \(delay) s")
+            at += delay
+            expected += 1
+            await call.advance(to: at)
+            XCTAssertEqual(Double(call.capture.count), expected, "after \(delay) s")
+        }
+        XCTAssertEqual(call.recorder.status, .unavailable(.failed), "No picture yet")
+        await call.show(0, at: at + 0.1)
+        await call.advance(to: at + 1)
+        XCTAssertEqual(call.recorder.status, .recording)
+        await call.advance(to: at + 61)
+        call.capture.fail(-3801)
+        await call.settle()
+        await call.advance(to: at + 63)
+        XCTAssertEqual(Double(call.capture.count), expected + 1, "A minute of work starts the schedule again")
+        await call.show(1, at: at + 63.1)
+        await call.advance(to: at + 64)
+        call.capture.openError = NSError(domain: "Private", code: 5)
+        call.capture.fail(-3801)
+        await call.settle()
+        await call.advance(to: at + 67.9)
+        XCTAssertEqual(call.capture.refusals, 0, "One picture does not start the schedule again")
+        await call.advance(to: at + 68)
+        XCTAssertEqual(call.capture.refusals, 1)
+        XCTAssertEqual(call.recorder.status, .unavailable(.failed))
+        XCTAssertEqual(call.clock.pending, 1, "A capture that cannot be opened is tried again too")
+        call.pause(at: at + 68)
+        await call.settle()
+        XCTAssertEqual(call.clock.pending, 0)
+    }
+
+    func testFailedEncoderIsReplacedAndTheFileGoesOn() async throws {
+        let call = try VideoCall(self)
+        call.begin()
+        await call.findWindow()
+        await call.show(0, at: 0.1)
+        await call.advance(to: 1)
+        call.encoder.answer(with: -12903)
+        await call.show(5, at: 1)
+        await call.advance(to: 1.5)
+        XCTAssertEqual(call.recorder.status, .unavailable(.failed))
+        call.encoder.answer(with: noErr)
+        call.encoder.refuseToStart(1)
+        await call.advance(to: 3.5)
+        XCTAssertEqual(call.capture.count, 2)
+        await call.show(5, at: 3.5)
+        await call.advance(to: 4)
+        await call.advance(to: 8)
+        XCTAssertEqual(call.capture.count, 3)
+        await call.show(1, at: 8.1)
+        await call.advance(to: 9)
+        XCTAssertEqual(call.recorder.status, .recording)
+        call.end()
+        await call.settle()
+        let shown = try await call.shown()
+        XCTAssertEqual(shown.pictures, [0, 1])
+        XCTAssertEqual(try call.gaps(), ["encodingFailed 1.5"])
+    }
+
+    func testFileThatCannotBeCreatedIsTriedAgain() async throws {
+        let call = try VideoCall(self)
+        let tracks = try XCTUnwrap(call.folder).appendingPathComponent("tracks")
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: tracks.path)
+        call.begin()
+        await call.findWindow()
+        await call.show(5, at: 0.1)
+        await call.advance(to: 1)
+        XCTAssertEqual(call.recorder.status, .unavailable(.failed))
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tracks.path)
+        await call.advance(to: 3)
+        await call.show(0, at: 3)
+        await call.advance(to: 5)
+        XCTAssertEqual(call.recorder.status, .recording)
+        let shown = try await call.shown()
+        XCTAssertEqual(shown.pictures, [0])
+    }
+
+    func testRetryThatFindsTheMeetingDeletedIsTheLast() async throws {
+        let call = try VideoCall(self)
+        call.begin()
+        await call.findWindow()
+        await call.show(0, at: 0.1)
+        await call.advance(to: 1)
+        call.capture.openError = NSError(domain: "Test", code: 5)
+        call.capture.fail(-3801)
+        await call.settle()
+        try FileManager.default.removeItem(at: XCTUnwrap(call.folder))
+        await call.advance(to: 3)
+        XCTAssertEqual(call.capture.refusals, 1)
+        XCTAssertEqual(call.clock.pending, 0)
+        XCTAssertNil(call.service.pollingIntervalNanoseconds)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(call.folder).path))
+    }
+
+    func testCaptureStoppedInTheSystemStaysStopped() async throws {
+        XCTAssertEqual(MeetingVideoCapture.stoppedByPersonCode, -3817)
+        let call = try VideoCall(self)
+        call.begin()
+        await call.findWindow()
+        await call.show(0, at: 0.1)
+        await call.advance(to: 1)
+        call.capture.fail(-3817)
+        await call.settle()
+        XCTAssertEqual(call.recorder.status, .unavailable(.stoppedInSystem))
+        XCTAssertEqual(call.clock.pending, 0)
+        XCTAssertNil(call.service.pollingIntervalNanoseconds)
+        call.pause(at: 2)
+        call.resume(at: 3)
+        await call.poll()
+        await call.advance(to: 300)
+        XCTAssertEqual(call.capture.count, 1)
+        XCTAssertEqual(call.recorder.status, .unavailable(.stoppedInSystem))
+        let shown = try await call.shown()
+        XCTAssertEqual(shown.pictures, [0])
+        XCTAssertEqual(try call.timeline().events.last?.kind, .end)
+    }
+
+    func testMemoryStaysBoundedWhileTheEncoderHangs() async throws {
+        let call = try VideoCall(self)
+        call.begin()
+        await call.findWindow()
+        call.encoder.hold()
+        for index in 0..<100 { await call.show(1, at: 1 + Double(index) / 5) }
+        XCTAssertGreaterThan(call.capture.livePictures, 4)
+        // 4 wait, 4 are in the encoder, 1 is on its way to the queue and 1 can be repeated.
+        XCTAssertLessThanOrEqual(call.capture.livePictures, 10)
+        let release = call.holdQueue()
+        for index in 0..<100 { call.capture.send(1, at: call.time(30 + Double(index) / 5)) }
+        XCTAssertLessThanOrEqual(call.capture.livePictures, 10)
+        release()
+        call.encoder.releaseHeld()
+        await call.settle()
+    }
+
+    // MARK: - Room on the disk
+
+    func testVideoNeedsRoomBesideTheSound() async throws {
+        let least = MeetingPCMStoragePolicy.requiredFreeBytes(trackCount: 2) + 1024 * 1024 * 1024
+        for free in [least - 1, nil] {
+            let call = try VideoCall(self)
+            call.disk.free = free
+            call.begin()
+            await call.findWindow()
+            XCTAssertEqual(call.recorder.status, .unavailable(.notEnoughSpace))
+            XCTAssertEqual(call.observedApplications.count, 0)
+        }
+
+        let call = try VideoCall(self)
+        call.disk.free = least
+        call.begin()
+        await call.findWindow()
+        for index in 0..<45 { await call.show(index / 5 % 5, at: 1 + Double(index) / 5) }
+        XCTAssertEqual(call.disk.spaceReads, 1, "Not before ten seconds have passed")
+        for index in 45..<95 { await call.show(1, at: 1 + Double(index) / 5) }
+        XCTAssertEqual(call.disk.spaceReads, 2)
+        call.disk.free = least - 1024 * 1024 * 1024
+        await call.advance(to: 100)
+        XCTAssertEqual(call.disk.spaceReads, 2, "Without pictures the disk is not asked")
+        XCTAssertEqual(call.recorder.status, .recording)
+        await call.show(5, at: 100)
+        XCTAssertEqual(call.recorder.status, .unavailable(.notEnoughSpace))
+        XCTAssertEqual(call.clock.pending, 0)
+        XCTAssertNil(call.service.pollingIntervalNanoseconds)
+        XCTAssertEqual(try call.timeline().events.last?.kind, .end)
+        let shown = try await call.shown()
+        XCTAssertFalse(shown.pictures.contains(5))
+    }
+
+    // MARK: - Ends
+
+    func testTurnedOffVideoStaysOffUntilTheNextMeeting() async throws {
+        let call = try VideoCall(self)
+        call.begin()
+        await call.findWindow()
+        await call.show(0, at: 0.1)
+        await call.advance(to: 1)
+        await call.show(5, at: 1)
+        call.recorder.turnOff()
+        XCTAssertEqual(call.recorder.status, .unavailable(.turnedOff))
+        await call.settle()
+        call.recorder.stateChanged(.recordingDegraded(call.session.id), session: call.session, isPaused: false)
+        await call.poll()
+        await call.advance(to: 100)
+        XCTAssertEqual(call.recorder.status, .unavailable(.turnedOff))
+        XCTAssertEqual(call.capture.count, 1)
+        XCTAssertEqual(call.clock.pending, 0)
+        XCTAssertNil(call.service.pollingIntervalNanoseconds)
+        let shown = try await call.shown()
+        XCTAssertEqual(shown.pictures, [0])
+        call.end()
+
+        try call.startNextMeeting()
+        call.begin()
+        await call.findWindow()
+        XCTAssertEqual(call.recorder.status, .recording)
+        XCTAssertEqual(call.capture.count, 2)
+    }
+
+    func testChangeOfTheProfileWaitsForTheFile() async throws {
+        let call = try VideoCall(self)
+        call.begin()
+        await call.findWindow()
+        await call.show(0, at: 0.1)
+        await call.advance(to: 1)
+        let writing = call.disk.hold()
+        let recorder = call.recorder
+        var isReady = false
+        let transition = Task {
+            try await recorder.prepareForPrivateProfileTransition()
+            isReady = true
+        }
+        await self.fulfillment(of: [writing], timeout: 5)
+        XCTAssertFalse(isReady)
+        XCTAssertEqual(recorder.status, .off)
+        call.disk.release()
+        try await transition.value
+        XCTAssertEqual(try call.timeline().events.last?.kind, .end)
+        await call.settle()
+        XCTAssertEqual(call.clock.pending, 0)
+        recorder.stateChanged(.recordingDegraded(call.session.id), session: call.session, isPaused: false)
+        await call.settle()
+        XCTAssertEqual(call.observedApplications.count, 1, "The rest of the meeting has no video")
+    }
+
+    func testChangeOfTheProfileGivesUpAVideoThatHangs() async throws {
+        let call = try VideoCall(self)
+        call.begin()
+        await call.findWindow()
+        await call.show(0, at: 0.1)
+        await call.advance(to: 1)
+        let writing = call.disk.hold()
+        let waits = call.clock.expectCall(after: MeetingVideoRecorder.longestClosing)
+        let recorder = call.recorder
+        let transition = Task { try await recorder.prepareForPrivateProfileTransition() }
+        await self.fulfillment(of: [writing, waits], timeout: 5)
+        call.clock.fire(after: MeetingVideoRecorder.longestClosing)
+        try await transition.value
+        call.disk.release()
+        await call.settle()
+        let shown = try await call.shown()
+        XCTAssertEqual(shown.pictures, [0])
+    }
+
+    func testInterruptedMeetingGetsItsIndexOnce() async throws {
+        let call = try VideoCall(self)
+        try autoreleasepool {
+            let file = MeetingVideoFile(sessionDirectory: try XCTUnwrap(call.folder))
+            for frame in try VideoFrames.gray(12) { try file.append(frame) }
+        }
+        let url = MeetingVideoFile.url(in: try XCTUnwrap(call.folder))
+        let torn = try Data(contentsOf: url)
+        for state in [MeetingCoordinatorState.idle, .completed(call.session.id)] {
+            call.recorder.stateChanged(state, session: call.session, isPaused: false)
+            XCTAssertNil(call.recorder.recovery)
+        }
+        for _ in 0..<3 {
+            call.recorder.stateChanged(.interrupted(call.session.id), session: call.session, isPaused: false)
+            await call.recorder.recovery?.value
+        }
+        XCTAssertEqual(call.lookups, 1)
+        XCTAssertNotEqual(try Data(contentsOf: url), torn)
+        let pictures = try await VideoFrames.pictures(url)
+        XCTAssertEqual(pictures.count, 10)
+        XCTAssertEqual(call.capture.count, 0)
+    }
+
+    func testDelayedCallOfTheSystemComesOnItsQueue() async {
+        let sources = MeetingVideoSources(), queue = sources.makeQueue()
+        let called = self.expectation(description: "called")
+        let before = sources.now()
+        let cancel = sources.after(0.01, queue) {
+            dispatchPrecondition(condition: .onQueue(queue))
+            called.fulfill()
+        }
+        await self.fulfillment(of: [called], timeout: 5)
+        cancel()
+        XCTAssertGreaterThanOrEqual((sources.now() - before).seconds, 0.01)
+    }
+
+    func testLogHasOnlyCodesAndNumbers() async throws {
+        let lines = VideoTestLines()
+        DebugLogger.setTestLogObserver { message, _, source, _ in if source == "MeetingVideo" { lines.add(message) } }
+        defer { DebugLogger.setTestLogObserver(nil) }
+        let call = try VideoCall(self)
+        call.session.title = "Private title"
+        call.begin()
+        await call.findWindow()
+        await call.show(0, at: 0.1)
+        await call.advance(to: 1)
+        call.capture.openError = NSError(domain: "Private", code: 5, userInfo: [NSLocalizedDescriptionKey: "Private \(call.folder?.path ?? "")"])
+        call.capture.fail(-3801)
+        await call.settle()
+        await call.advance(to: 3)
+        call.capture.openError = nil
+        try FileManager.default.removeItem(at: XCTUnwrap(call.folder))
+        await call.advance(to: 7)
+        await call.show(1, at: 7)
+        await call.advance(to: 10)
+        call.end()
+        await call.settle()
+        call.folderError = NSError(domain: "Private", code: 9, userInfo: [NSLocalizedDescriptionKey: "Private"])
+        call.recorder.stateChanged(.interrupted(call.session.id), session: call.session, isPaused: false)
+        await call.recorder.recovery?.value
+
+        XCTAssertEqual(lines.all, [
+            "Meeting video recording=false absence=windowNotFound",
+            "Meeting video recording=true absence=none",
+            "Meeting video failure area=captureFailed code=-3801 retrySeconds=2",
+            "Meeting video recording=false absence=failed",
+            "Meeting video failure area=captureFailed code=5 retrySeconds=4",
+            "Meeting video recording=true absence=none",
+            "Meeting video failure area=file code=\(Self.removedCode)",
+            "Meeting video recording=false absence=failed",
+            "Meeting video recording=false absence=none",
+            "Meeting video failure area=recovery code=9",
+        ])
+    }
+
+    private static let removedCode = (MeetingVideoFile.Failure.removed as NSError).code
+
+    // MARK: - With the real meeting
+
+    func testPauseAndStopOfARealMeeting() async throws {
+        let meeting = try await VideoMeeting(self)
+        let call = meeting.call
+        let session = try await meeting.start()
+        await call.findWindow()
+        XCTAssertEqual(call.recorder.status, .recording)
+        await call.show(0, at: 0.1)
+        await call.advance(to: 1.9)
+        await call.show(5, at: 1.9)
+        call.clock.set(call.time(2))
+        meeting.coordinator.setPaused(true)
+        await call.show(5, at: 2.1)
+        await call.advance(to: 10)
+        meeting.coordinator.setPaused(false)
+        await call.settle()
+        await call.show(1, at: 10.1)
+        await call.advance(to: 12)
+        call.recorder.turnOff()
+        await call.settle()
+        XCTAssertTrue(meeting.coordinator.isRecording, "The sound goes on")
+        _ = try? await meeting.coordinator.stopAndTranscribe()
+        XCTAssertEqual(call.recorder.status, .off)
+
+        let directory = try await meeting.store.existingSessionDirectory(for: session.id)
+        call.folder = try XCTUnwrap(directory)
+        let shown = try await call.shown()
+        XCTAssertEqual(shown.pictures, [0, 1])
+        XCTAssertEqual(try call.gaps(), ["paused 2.0"])
+        await meeting.coordinator.shutdownForTermination()
+    }
+
+    func testFailedVideoLeavesTheMeetingRecording() async throws {
+        let meeting = try await VideoMeeting(self)
+        let call = meeting.call
+        let session = try await meeting.start()
+        await call.findWindow()
+        for code in [-3801, -3817] {
+            call.capture.fail(code)
+            await call.settle()
+            XCTAssertTrue(meeting.coordinator.isRecording)
+            XCTAssertEqual(meeting.coordinator.activeSession?.id, session.id)
+            XCTAssertEqual(meeting.coordinator.activeSession?.failures, [])
+        }
+        XCTAssertEqual(call.recorder.status, .unavailable(.stoppedInSystem))
+        await meeting.coordinator.shutdownForTermination()
+    }
+
+    func testStopAndTheNextMeetingDoNotWaitForAVideoThatHangs() async throws {
+        let meeting = try await VideoMeeting(self)
+        let call = meeting.call
+        let first = try await meeting.start()
+        await call.findWindow()
+        await call.show(0, at: 0.1)
+        await call.advance(to: 1)
+        let captureHangs = call.capture.holdStops(), diskHangs = call.disk.hold()
+        _ = try? await meeting.coordinator.stopAndTranscribe()
+        XCTAssertFalse(meeting.coordinator.isRecording)
+        await self.fulfillment(of: [captureHangs, diskHangs], timeout: 5)
+
+        let second = try await meeting.start()
+        await call.settle(isFirstHeld: true)
+        await call.poll(isFirstHeld: true)
+        XCTAssertEqual(call.capture.count, 2)
+        XCTAssertEqual(call.recorder.status, .recording)
+        call.capture.send(5, at: call.time(1.2), capture: 0)
+        call.clock.set(call.time(2))
+        call.capture.send(1, at: call.time(2))
+        await call.settle(isFirstHeld: true)
+        await call.advance(to: 4, isFirstHeld: true)
+        _ = try? await meeting.coordinator.stopAndTranscribe()
+        XCTAssertFalse(meeting.coordinator.isRecording)
+        call.capture.releaseStops()
+        call.disk.release()
+        await call.settle()
+
+        for (id, pictures) in [(first.id, [0]), (second.id, [1])] {
+            let directory = try await meeting.store.existingSessionDirectory(for: id)
+            call.folder = try XCTUnwrap(directory)
+            let shown = try await call.shown()
+            XCTAssertEqual(shown.pictures, pictures)
+            XCTAssertEqual(try call.timeline().events.last?.kind, .end)
+        }
+        await meeting.coordinator.shutdownForTermination()
+    }
+
+    func testDeletedSoundOrMeetingDoesNotComeBack() async throws {
+        for deletesMeeting in [false, true] {
+            for whileClosing in [false, true] {
+                let meeting = try await VideoMeeting(self)
+                let call = meeting.call, store = meeting.store
+                let session = try await meeting.start()
+                await call.findWindow()
+                let found = try await store.existingSessionDirectory(for: session.id)
+                let folder = try XCTUnwrap(found)
+                await call.show(0, at: 0.1)
+                await call.advance(to: 1)
+                XCTAssertTrue(FileManager.default.fileExists(atPath: MeetingVideoFile.url(in: folder).path))
+                if whileClosing {
+                    let closing = call.disk.hold()
+                    call.recorder.turnOff()
+                    await self.fulfillment(of: [closing], timeout: 5)
+                }
+                if deletesMeeting { try await store.delete(id: session.id) } else { try await store.deleteAudioFiles(for: session.id) }
+                call.disk.release()
+                if !whileClosing {
+                    await call.show(1, at: 1.5)
+                    await call.advance(to: 4)
+                    XCTAssertEqual(call.recorder.status, .unavailable(.failed))
+                    XCTAssertEqual(call.clock.pending, 0)
+                }
+                await call.settle()
+                await call.advance(to: 200)
+                let deleted = deletesMeeting ? folder : folder.appendingPathComponent("tracks")
+                XCTAssertFalse(FileManager.default.fileExists(atPath: deleted.path))
+                XCTAssertTrue(meeting.coordinator.isRecording)
+                await meeting.coordinator.shutdownForTermination()
+            }
+        }
+    }
+}
+
+// MARK: - A call with everything around it in the test's hands
+
+@MainActor
+private final class VideoCall {
+    let recorder: MeetingVideoRecorder
+    let service = MeetingCallObservationService(automaticScheduling: false)
+    let world = VideoWindowTestWorld()
+    let clock = VideoTestClock()
+    let capture = VideoTestCapture()
+    let encoder = VideoTestEncoder()
+    let disk = VideoTestDisk()
+    var session: MeetingSession
+    private let state: State
+    private var uptime = 0.0
+
+    private final class State {
+        var folder: URL?
+        var folderError: (any Error)?
+        var lookups = 0
+        var applications: [MeetingApplicationIdentity?] = []
+        var store: MeetingSessionStore?
+    }
+
+    var folder: URL? {
+        get { self.state.folder }
+        set { self.state.folder = newValue }
+    }
+    var folderError: (any Error)? {
+        get { self.state.folderError }
+        set { self.state.folderError = newValue }
+    }
+    var lookups: Int { self.state.lookups }
+    var observedApplications: [MeetingApplicationIdentity?] { self.state.applications }
+
+    init(
+        _ test: XCTestCase,
+        isEnabled: Bool = true,
+        hasScreenAccess: Bool = true,
+        openCapture: MeetingVideoCapture.Open? = nil,
+        store: MeetingSessionStore? = nil
+    ) throws {
+        let state = State()
+        self.state = state
+        self.session = Self.makeSession()
+        state.store = store
+        self.world.show(["Leave"])
+        let sources = try self.world.sources(), service = self.service
+        self.recorder = MeetingVideoRecorder(
+            isEnabled: { isEnabled },
+            hasScreenAccess: { hasScreenAccess },
+            findDirectory: { session in
+                state.lookups += 1
+                if let error = state.folderError { throw error }
+                if let store = state.store { return try await store.existingSessionDirectory(for: session.id) }
+                return state.folder
+            },
+            makeObservation: { application, onChange in
+                state.applications.append(application)
+                return MeetingVideoWindowObservation(service: service, application: application, sources: sources, onChange: onChange)
+            },
+            sources: .init(
+                openCapture: openCapture ?? self.capture.open,
+                makeEncoderSession: self.encoder.makeSession,
+                write: self.disk.write,
+                freeBytes: self.disk.freeBytes,
+                now: self.clock.read,
+                makeQueue: self.clock.makeQueue,
+                after: self.clock.after
+            )
+        )
+        if store == nil { try self.makeFolder() }
+        test.addTeardownBlock { [state, disk = self.disk, capture = self.capture, encoder = self.encoder] in
+            disk.release()
+            capture.releaseStops()
+            encoder.releaseHeld()
+            if let folder = await state.folder { try? FileManager.default.removeItem(at: folder) }
+        }
+    }
+
+    private static func makeSession() -> MeetingSession {
+        MeetingSession(
+            configuration: VideoMeeting.configuration,
+            timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil)
+        )
+    }
+
+    private func makeFolder() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("meeting-video-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("tracks"), withIntermediateDirectories: true)
+        self.folder = folder
+    }
+
+    func startNextMeeting() throws {
+        if let folder = self.folder { try FileManager.default.removeItem(at: folder) }
+        self.session = Self.makeSession()
+        try self.makeFolder()
+    }
+
+    func begin() { self.recorder.stateChanged(.recording(self.session.id), session: self.session, isPaused: false) }
+    func end() { self.recorder.stateChanged(.stopping(self.session.id), session: self.session, isPaused: false) }
+
+    /// The coordinator's own pause is covered with the real meeting.
+    func pause(at seconds: Double) {
+        self.clock.set(self.time(seconds))
+        self.recorder.pauseChanged(true)
+    }
+
+    func resume(at seconds: Double) {
+        self.clock.set(self.time(seconds))
+        self.recorder.pauseChanged(false)
+    }
+
+    func time(_ seconds: Double) -> CMTime { VideoTestClock.start + CMTime(seconds: seconds, preferredTimescale: 1000) }
+
+    /// Everything that was asked for so far is done, also what it asked for in turn.
+    func settle(isFirstHeld: Bool = false) async {
+        for _ in 0..<8 {
+            for queue in self.clock.queues.dropFirst(isFirstHeld ? 1 : 0) { await Self.reach(queue) }
+            await Self.reach(.main)
+            await Task.yield()
+        }
+    }
+
+    private static func reach(_ queue: DispatchQueue) async {
+        await withCheckedContinuation { continuation in queue.async { continuation.resume() } }
+    }
+
+    func holdQueue() -> () -> Void {
+        let held = DispatchSemaphore(value: 0)
+        self.clock.queues.last?.async { held.wait() }
+        return { held.signal() }
+    }
+
+    func poll(isFirstHeld: Bool = false) async {
+        self.uptime += 10
+        self.service.pollOnce(at: self.uptime)
+        await self.service.videoWindowPoll?.value
+        await self.settle(isFirstHeld: isFirstHeld)
+    }
+
+    func findWindow() async {
+        await self.settle()
+        await self.poll()
+    }
+
+    func advance(by seconds: Double) async { await self.advance(until: self.clock.read() + CMTime(seconds: seconds, preferredTimescale: 1000)) }
+    func advance(to seconds: Double, isFirstHeld: Bool = false) async { await self.advance(until: self.time(seconds), isFirstHeld: isFirstHeld) }
+
+    private func advance(until time: CMTime, isFirstHeld: Bool = false) async {
+        await self.settle(isFirstHeld: isFirstHeld)
+        while self.clock.fireNext(before: time) { await self.settle(isFirstHeld: isFirstHeld) }
+        self.clock.set(time)
+    }
+
+    func show(_ index: Int, at seconds: Double, arriving: Double? = nil, capture: Int? = nil) async {
+        await self.advance(to: max(arriving ?? seconds, (self.clock.read() - VideoTestClock.start).seconds))
+        self.capture.send(index, at: self.time(seconds), capture: capture)
+        await self.settle()
+    }
+
+    func files() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: XCTUnwrap(self.folder).appendingPathComponent("tracks").path)
+    }
+
+    func timeline() throws -> MeetingVideoFile.Timeline {
+        try JSONDecoder().decode(MeetingVideoFile.Timeline.self, from: Data(contentsOf: MeetingVideoFile.timelineURL(in: XCTUnwrap(self.folder))))
+    }
+
+    func second(_ event: MeetingVideoFile.Timeline.Event) -> Double { Double(event.at) / 90_000 - VideoTestClock.start.seconds }
+
+    func gaps() throws -> [String] {
+        try self.timeline().events.filter { $0.kind == .gap }.map { "\($0.reason?.rawValue ?? "") \((self.second($0) * 1000).rounded() / 1000)" }
+    }
+
+    /// The seconds are since the start of the test, not of the file.
+    func shown() async throws -> (pictures: [Int], seconds: [Double]) {
+        let pictures = try await VideoFrames.pictures(MeetingVideoFile.url(in: XCTUnwrap(self.folder)))
+        let origin = try Double(self.timeline().origin) / 90_000 - VideoTestClock.start.seconds
+        return (
+            pictures.map { Int(((Double($0.green) - 20) / 30).rounded()) },
+            pictures.map { ((origin + $0.time.seconds) * 1000).rounded() / 1000 }
+        )
+    }
+}
+
+/// The recorder beside the real coordinator and the real store.
+@MainActor
+private final class VideoMeeting {
+    static var configuration: MeetingCaptureConfiguration {
+        .init(
+            mode: .onlineCall,
+            title: "Test",
+            application: MeetingVideoWindowFixture.selection(),
+            microphone: .init(captureDeviceID: "mic-1", displayName: "Mic")
+        )
+    }
+
+    let store: MeetingSessionStore
+    let coordinator: MeetingSessionCoordinator
+    let call: VideoCall
+    private let profiles = PrivateProfileService()
+
+    init(_ test: XCTestCase) async throws {
+        let name = "MeetingVideoRecorderTests-\(UUID().uuidString)"
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defaults.set(SettingsStore.SpeechModel.parakeetTDTv2.rawValue, forKey: SettingsStore.Keys.selectedSpeechModel)
+        defaults.set(MeetingBackendID.productionDefault.rawValue, forKey: SettingsStore.Keys.meetingTranscriptionBackendID)
+        test.addTeardownBlock {
+            try? FileManager.default.removeItem(at: root)
+            UserDefaults(suiteName: name)?.removePersistentDomain(forName: name)
+        }
+        self.store = MeetingSessionStore(rootDirectory: root)
+        self.coordinator = MeetingSessionCoordinator(
+            store: self.store,
+            capture: VideoTestSound(),
+            processing: VideoTestProcessing(),
+            audioArbiter: VideoTestArbiter(),
+            settings: SettingsStore(defaults: defaults, initializeDesktop: false),
+            redactorProvider: { nil },
+            validateRecordingModels: { throw NSError(domain: "MeetingProbe", code: 9) },
+            registeredModelsExistOnDisk: { _ in false },
+            processingLogger: { _ in },
+            failureReporter: { _, _ in },
+            activityReporter: { _ in }
+        )
+        self.call = try VideoCall(test, store: self.store)
+        self.call.recorder.observe(self.coordinator, profiles: self.profiles)
+    }
+
+    func start() async throws -> MeetingSession {
+        let lookups = self.call.lookups
+        let session = try await self.coordinator.startRecording(configuration: Self.configuration)
+        XCTAssertEqual(self.call.lookups, lookups + 1)
+        // The store answers after the start's own saves.
+        _ = try await self.store.existingSessionDirectory(for: session.id)
+        return session
+    }
+}
+
+private final nonisolated class VideoTestClock: @unchecked Sendable {
+    static let start = CMTime(value: 5000, timescale: 1)
+
+    private struct Call {
+        var id: Int
+        var at: CMTime
+        var seconds: Double
+        var queue: DispatchQueue
+        var run: @Sendable () -> Void
+    }
+
+    private let lock = NSLock()
+    private var now = VideoTestClock.start
+    private var calls: [Call] = []
+    private var count = 0
+    private var made: [DispatchQueue] = []
+    private var expected: (seconds: Double, expectation: XCTestExpectation)?
+
+    var scheduled: Int { self.lock.withLock { self.count } }
+    var pending: Int { self.lock.withLock { self.calls.count } }
+    var queues: [DispatchQueue] { self.lock.withLock { self.made } }
+
+    var read: @Sendable () -> CMTime { { self.lock.withLock { self.now } } }
+    var makeQueue: @Sendable () -> DispatchQueue {
+        {
+            let queue = DispatchQueue(label: "meeting-video-test")
+            self.lock.withLock { self.made.append(queue) }
+            return queue
+        }
+    }
+    var after: @Sendable (Double, DispatchQueue, @escaping @Sendable () -> Void) -> @Sendable () -> Void {
+        { seconds, queue, run in
+            let id = self.lock.withLock {
+                self.count += 1
+                let at = self.now + CMTime(seconds: seconds, preferredTimescale: 1_000_000)
+                self.calls.append(.init(id: self.count, at: at, seconds: seconds, queue: queue, run: run))
+                if let expected = self.expected, expected.seconds == seconds { expected.expectation.fulfill() }
+                return self.count
+            }
+            return { self.lock.withLock { self.calls.removeAll { $0.id == id } } }
+        }
+    }
+
+    func set(_ time: CMTime) { self.lock.withLock { self.now = max(self.now, time) } }
+
+    func expectCall(after seconds: Double) -> XCTestExpectation {
+        let expectation = XCTestExpectation(description: "a call after \(seconds) s")
+        self.lock.withLock { self.expected = (seconds, expectation) }
+        return expectation
+    }
+
+    func fire(after seconds: Double) {
+        let calls = self.lock.withLock {
+            defer { self.calls.removeAll { $0.seconds == seconds } }
+            return self.calls.filter { $0.seconds == seconds }
+        }
+        calls.forEach { $0.queue.async(execute: $0.run) }
+    }
+
+    func fireNext(before time: CMTime) -> Bool {
+        let next = self.lock.withLock { () -> Call? in
+            guard let next = self.calls.min(by: { $0.at < $1.at }), next.at <= time else { return nil }
+            self.calls.removeAll { $0.id == next.id }
+            self.now = max(self.now, next.at)
+            return next
+        }
+        guard let next else { return false }
+        next.queue.async(execute: next.run)
+        return true
+    }
+}
+
+private final nonisolated class VideoTestCapture: @unchecked Sendable {
+    private final class Stream: MeetingVideoCaptureStream, @unchecked Sendable {
+        let stopped = XCTestExpectation(description: "capture stopped")
+        let onStop: @Sendable () -> Void
+        init(onStop: @escaping @Sendable () -> Void) { self.onStop = onStop }
+        func stop() {
+            self.stopped.fulfill()
+            self.onStop()
+        }
+    }
+
+    private final class Mark: NSObject {
+        let onEnd: () -> Void
+        init(_ onEnd: @escaping () -> Void) { self.onEnd = onEnd }
+        deinit { self.onEnd() }
+    }
+
+    private let lock = NSLock()
+    private var opened: [(window: MeetingVideoWindow, stream: Stream, report: @Sendable (MeetingVideoCaptureEvent) -> Void)] = []
+    private var live = 0
+    private var error: (any Error)?
+    private var refused = 0
+    private var held: (stops: DispatchSemaphore, isReached: XCTestExpectation)?
+
+    var count: Int { self.lock.withLock { self.opened.count } }
+    var windows: [MeetingVideoWindow] { self.lock.withLock { self.opened.map(\.window) } }
+    var livePictures: Int { self.lock.withLock { self.live } }
+    var refusals: Int { self.lock.withLock { self.refused } }
+    var openError: (any Error)? {
+        get { self.lock.withLock { self.error } }
+        set { self.lock.withLock { self.error = newValue } }
+    }
+
+    func stopped(_ index: Int) -> XCTestExpectation { self.lock.withLock { self.opened[index].stream.stopped } }
+
+    var open: MeetingVideoCapture.Open {
+        { window, report in
+            if let error = self.openError {
+                self.lock.withLock { self.refused += 1 }
+                throw error
+            }
+            let stream = Stream {
+                guard let held = self.lock.withLock({ self.held }) else { return }
+                held.isReached.fulfill()
+                held.stops.wait()
+                held.stops.signal()
+            }
+            self.lock.withLock { self.opened.append((window, stream, report)) }
+            report(.started)
+            return stream
+        }
+    }
+
+    func holdStops() -> XCTestExpectation {
+        let isReached = XCTestExpectation(description: "a stop hangs")
+        isReached.assertForOverFulfill = false
+        self.lock.withLock { self.held = (DispatchSemaphore(value: 0), isReached) }
+        return isReached
+    }
+
+    func releaseStops() {
+        self.lock.withLock {
+            self.held?.stops.signal()
+            self.held = nil
+        }
+    }
+
+    func send(_ index: Int, at time: CMTime, capture: Int? = nil) {
+        let gray = UInt8(20 + 30 * index)
+        guard let picture = try? VideoFrames.buffer((gray, gray, gray), width: 1920, height: 1080) else { return XCTFail("No picture") }
+        self.lock.withLock { self.live += 1 }
+        let mark = Mark { self.lock.withLock { self.live -= 1 } }
+        CVBufferSetAttachment(picture, "mark" as CFString, mark, .shouldNotPropagate)
+        self.report(at: capture)?(.picture(picture, capturedAt: time))
+    }
+
+    func fail(_ code: Int) { self.report(at: nil)?(.failed(code: code)) }
+
+    private func report(at index: Int?) -> (@Sendable (MeetingVideoCaptureEvent) -> Void)? {
+        self.lock.withLock { index.map { self.opened[$0] } ?? self.opened.last }?.report
+    }
+}
+
+/// The system's software encoder that has answered when `encode` returns, unless told otherwise.
+private final nonisolated class VideoTestEncoder: @unchecked Sendable {
+    private typealias Reply = @Sendable (OSStatus, CMSampleBuffer?) -> Void
+
+    private final class Session: MeetingVideoEncoder.Session {
+        private let owner: VideoTestEncoder
+        private let system: MeetingVideoEncoder.HardwareSession
+        private var late: [() -> Void] = []
+        init(_ owner: VideoTestEncoder) throws {
+            self.owner = owner
+            self.system = try .init(requiresHardware: false)
+        }
+
+        func encode(_ picture: CVPixelBuffer, at time: CMTime, isKey: Bool, reply: @escaping @Sendable (OSStatus, CMSampleBuffer?) -> Void) -> OSStatus {
+            switch self.owner.nextAnswer(picture, reply) {
+            case .held: return noErr
+            case .leftOut:
+                reply(noErr, nil)
+                return noErr
+            case let .failure(status):
+                reply(status, nil)
+                return noErr
+            case .late:
+                _ = self.system.encode(picture, at: time, isKey: isKey) { status, sample in self.late.append { reply(status, sample) } }
+                return self.system.complete()
+            case .frame:
+                let status = self.system.encode(picture, at: time, isKey: isKey, reply: reply)
+                return status == noErr ? self.system.complete() : status
+            }
+        }
+
+        func complete() -> OSStatus {
+            self.late.forEach { $0() }
+            self.late = []
+            return noErr
+        }
+
+        func invalidate() { self.system.invalidate() }
+    }
+
+    private enum Answer { case frame, late, leftOut, held, failure(OSStatus) }
+
+    private let lock = NSLock()
+    private var made = 0
+    private var leftOut = 0
+    private var status = noErr
+    private var refusals = 0
+    private var isHolding = false
+    private var isLate = false
+    private var held: [(picture: CVPixelBuffer, reply: Reply)] = []
+
+    var count: Int { self.lock.withLock { self.made } }
+    var makeSession: @Sendable () throws -> any MeetingVideoEncoder.Session {
+        {
+            let isRefused = self.lock.withLock {
+                self.made += 1
+                guard self.refusals > 0 else { return false }
+                self.refusals -= 1
+                return true
+            }
+            if isRefused { throw MeetingVideoEncoder.Failure.cannotStart(-12908) }
+            return try Session(self)
+        }
+    }
+
+    func leaveOut(_ count: Int) { self.lock.withLock { self.leftOut = count } }
+    func answer(with status: OSStatus) { self.lock.withLock { self.status = status } }
+    func refuseToStart(_ count: Int) { self.lock.withLock { self.refusals = count } }
+    func hold() { self.lock.withLock { self.isHolding = true } }
+    func answerOnlyWhenFinishing() { self.lock.withLock { self.isLate = true } }
+
+    func releaseHeld() {
+        let held = self.lock.withLock {
+            defer { self.held = []; self.isHolding = false }
+            return self.held
+        }
+        held.forEach { $0.reply(noErr, nil) }
+    }
+
+    private func nextAnswer(_ picture: CVPixelBuffer, _ reply: @escaping Reply) -> Answer {
+        self.lock.withLock {
+            if self.isHolding {
+                self.held.append((picture, reply))
+                return .held
+            }
+            if self.leftOut > 0 {
+                self.leftOut -= 1
+                return .leftOut
+            }
+            guard self.status == noErr else { return .failure(self.status) }
+            return self.isLate ? .late : .frame
+        }
+    }
+}
+
+private final nonisolated class VideoTestDisk: @unchecked Sendable {
+    private let lock = NSLock()
+    private var writes = 0
+    private var reads = 0
+    private var room: Int64? = 100_000_000_000
+    private var isRefusing = false
+    private var held: (writes: DispatchSemaphore, isReached: XCTestExpectation)?
+
+    var count: Int { self.lock.withLock { self.writes } }
+    var spaceReads: Int { self.lock.withLock { self.reads } }
+    var free: Int64? {
+        get { self.lock.withLock { self.room } }
+        set { self.lock.withLock { self.room = newValue } }
+    }
+
+    var freeBytes: @Sendable (URL) -> Int64? {
+        { _ in
+            self.lock.withLock {
+                self.reads += 1
+                return self.room
+            }
+        }
+    }
+
+    var write: MeetingVideoFile.Write {
+        { file, bytes, offset in
+            let (isRefusing, held) = self.lock.withLock { () -> (Bool, (writes: DispatchSemaphore, isReached: XCTestExpectation)?) in
+                defer { self.held = nil }
+                self.writes += 1
+                return (self.isRefusing, self.held)
+            }
+            if let held {
+                held.isReached.fulfill()
+                self.lock.withLock { self.released = held.writes }
+                held.writes.wait()
+            }
+            guard !isRefusing else {
+                errno = ENOSPC
+                return -1
+            }
+            return pwrite(file, bytes.baseAddress, bytes.count, offset)
+        }
+    }
+
+    private var released: DispatchSemaphore?
+
+    func refuse(_ refuses: Bool) { self.lock.withLock { self.isRefusing = refuses } }
+
+    /// The next write hangs. The later ones do not, so another file is not touched.
+    func hold() -> XCTestExpectation {
+        let isReached = XCTestExpectation(description: "a write hangs")
+        self.lock.withLock { self.held = (DispatchSemaphore(value: 0), isReached) }
+        return isReached
+    }
+
+    func release() {
+        self.lock.withLock {
+            self.held?.writes.signal()
+            self.released?.signal()
+            self.held = nil
+            self.released = nil
+        }
+    }
+}
+
+private final nonisolated class VideoTestLines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [String] = []
+    var all: [String] { self.lock.withLock { self.stored } }
+    func add(_ line: String) { self.lock.withLock { self.stored.append(line) } }
+}
+
+@MainActor
+private final class VideoTestSound: MeetingCaptureControlling, @unchecked Sendable {
+    func preflightPermissions() async throws {}
+    func start(
+        session: MeetingSession,
+        configuration: MeetingCaptureConfiguration,
+        sessionDirectory: URL,
+        eventHandler: @escaping @Sendable (MeetingCaptureEvent) -> Void,
+        liveAudioHandler: (@Sendable (MeetingAudioTrackKind, CMSampleBuffer) -> Void)?
+    ) async throws -> MeetingCaptureStartResult { .init(tracks: [], firstPresentationTime: nil) }
+
+    func stop(sessionID: MeetingSessionID) async throws -> MeetingCaptureStopResult { .init(tracks: [], stoppedAt: Date()) }
+    func setMicrophoneManuallyMuted(_ muted: Bool, sessionID: MeetingSessionID) async throws {}
+    func shutdownForTermination() async {}
+}
+
+@MainActor
+private final class VideoTestProcessing: MeetingProcessingControlling {
+    func process(
+        session: MeetingSession,
+        sessionDirectory: URL,
+        progress: @escaping @MainActor (MeetingProcessingStage) -> Void
+    ) async throws -> MeetingProcessingResult { throw NSError(domain: "MeetingProbe", code: 42) }
+}
+
+@MainActor
+private final class VideoTestArbiter: MeetingAudioActivityArbitrating {
+    func acquireMeetingCapture() async throws -> MeetingAudioActivityLease { .init(id: UUID()) }
+    func release(_ lease: MeetingAudioActivityLease) async {}
+}

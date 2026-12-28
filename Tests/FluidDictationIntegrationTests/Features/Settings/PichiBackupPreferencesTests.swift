@@ -72,8 +72,11 @@ final class PichiBackupPreferencesTests: XCTestCase {
     func testConsentsAndAudioRetentionAreNotInTheBackup() throws {
         try self.withSettings { settings in
             settings.meetingAudioRetentionPolicy = .afterTranscription
+            XCTAssertFalse(settings.meetingVideoEnabled)
+            settings.meetingVideoEnabled = true
+            XCTAssertTrue(settings.meetingVideoEnabled)
             let file = String(decoding: try JSONEncoder().encode(settings.makeBackupPayload()), as: UTF8.self)
-            for name in ["RetentionPolicy", "ImageSharing", "CalendarEnabled", "localAPI", "launchAtStartup", "interfaceLanguage"] {
+            for name in ["RetentionPolicy", "ImageSharing", "CalendarEnabled", "eetingVideo", "localAPI", "launchAtStartup", "interfaceLanguage"] {
                 XCTAssertFalse(file.contains(name), name)
             }
         }
