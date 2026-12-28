@@ -25,7 +25,7 @@ The extension holds observations in memory. A meeting signal expires after ten s
 
 ### Limited Use and support
 
-Pichi Voice's use and transfer of information received from Chrome APIs complies with the [Chrome Web Store User Data Policy](https://developer.chrome.com/docs/webstore/program-policies/user-data), including its Limited Use requirements. Information is used only to provide or improve the meeting status feature. We do not sell user data, transfer it for unrelated purposes, use it for advertising or use it to assess creditworthiness or for lending.
+Pichi Voice's use and transfer of information received from Chrome APIs complies with the [Chrome Web Store User Data Policy](https://developer.chrome.com/docs/webstore/program-policies/policies#limited-use), including its Limited Use requirements. Information is used only to provide or improve the meeting status feature. We do not sell user data, transfer it for unrelated purposes, use it for advertising or use it to assess creditworthiness or for lending.
 
 For questions or privacy requests, contact [Pichi Voice support](https://pichi.ai/voice/support/) or email [hello@pichi.ai](mailto:hello@pichi.ai). Please do not send meeting links or recordings in a support request.
 
@@ -55,6 +55,6 @@ For questions or privacy requests, contact [Pichi Voice support](https://pichi.a
 
 ### Ограничения использования и поддержка
 
-Использование и передача сведений, полученных через API Chrome, соответствуют [правилам Chrome Web Store о данных пользователей](https://developer.chrome.com/docs/webstore/program-policies/user-data), включая требования Limited Use. Сведения служат только для работы и улучшения функции определения состояния встречи. Мы не продаём данные пользователей, не передаём их для посторонних целей и не используем их для рекламы, оценки кредитоспособности или кредитования.
+Использование и передача сведений, полученных через API Chrome, соответствуют [правилам Chrome Web Store о данных пользователей](https://developer.chrome.com/docs/webstore/program-policies/policies#limited-use), включая требования Limited Use. Сведения служат только для работы и улучшения функции определения состояния встречи. Мы не продаём данные пользователей, не передаём их для посторонних целей и не используем их для рекламы, оценки кредитоспособности или кредитования.
 
 Вопросы и запросы можно направить через [поддержку Pichi Voice](https://pichi.ai/voice/support/) или по адресу [hello@pichi.ai](mailto:hello@pichi.ai). Не присылайте ссылки на встречи и записи в обращении.

@@ -34,9 +34,11 @@ class PackageTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name) / "extension"
-        self.output = Path(temp.name) / "release.zip"
-        self.root.mkdir()
+        self.root = Path(temp.name) / "tools" / "extension"
+        self.output = self.root.parent / "release.zip"
+        self.root.mkdir(parents=True)
+        self.license = Path(temp.name) / "LICENSE"
+        self.license.write_bytes((TOOL.parents[2] / "LICENSE").read_bytes())
         self.icons = {str(s): f"icons/{s}.png" for s in (16, 32, 48, 128)}
         self.manifest = {
             "name": "Pichi Voice", "version": "0.3.0", "manifest_version": 3, "minimum_chrome_version": "106",
@@ -85,9 +87,12 @@ class PackageTests(unittest.TestCase):
         self.assertIn("0.3.0", result.stdout)
         self.assertIn(hashlib.sha256(self.output.read_bytes()).hexdigest(), result.stdout)
         with zipfile.ZipFile(self.output) as archive:
-            self.assertCountEqual(archive.namelist(), self.files)
+            self.assertCountEqual(archive.namelist(), [*self.files, "LICENSE.txt", "NOTICE.txt"])
+            self.assertEqual(archive.read("LICENSE.txt"), self.license.read_bytes())
+            self.assertIn(b"General Public License version 3", archive.read("NOTICE.txt"))
             for entry in archive.infolist():
-                self.assertEqual(archive.read(entry), self.files[entry.filename])
+                if entry.filename in self.files:
+                    self.assertEqual(archive.read(entry), self.files[entry.filename])
                 self.assertEqual(entry.external_attr >> 16, 0o100644)
         os.utime(self.root / "worker.js", (1, 1))
         another = self.root.parent / "another.zip"
@@ -96,6 +101,19 @@ class PackageTests(unittest.TestCase):
         previous = subprocess.run(command + ["--previous-version", "0.3"], capture_output=True, text=True)
         self.assertNotEqual(previous.returncode, 0)
         self.assertIn("Version must increase", previous.stderr)
+
+    def test_missing_changed_or_symlinked_license_is_not_distributed(self):
+        self.license.unlink()
+        with self.assertRaises(ValueError):
+            package(self.root, self.output)
+        self.license.write_bytes(b"other data")
+        with self.assertRaises(ValueError):
+            package(self.root, self.output)
+        self.license.unlink()
+        self.license.symlink_to(TOOL.parents[2] / "LICENSE")
+        with self.assertRaises(ValueError):
+            package(self.root, self.output)
+        self.assertFalse(self.output.exists())
 
     def test_version_must_increase_and_repeat_cannot_replace_output(self):
         for old in ("0.3", "0.3.0.1", "1", "0.2.00"):
