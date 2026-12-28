@@ -72,11 +72,14 @@ function channel() {
 
 function worker(t, { wall, autoReply = true, digest = (...args) => webcrypto.subtle.digest(...args) } = {}) {
     const time = clock(), ports = [], sent = [], hosts = [], digests = [], calls = [];
-    const clicked = channel(), controls = channel();
+    const controls = channel();
+    let activeTabs = [{ ...sender.tab, active: true }];
     const lifecycle = { onRemoved: channel(), onReplaced: channel(), onUpdated: channel() };
     const chrome = {
-        action: { onClicked: clicked },
-        tabs: { ...lifecycle, sendMessage(id, body, target) {
+        tabs: { ...lifecycle, async query(query) {
+            assert.deepEqual(structuredClone(query), { active: true, currentWindow: true });
+            return activeTabs;
+        }, sendMessage(id, body, target) {
             calls.push({ id, body: structuredClone(body), target: structuredClone(target) });
             let result;
             controls.fire(structuredClone(body), { id: extension }, reply => { result = reply; });
@@ -85,6 +88,7 @@ function worker(t, { wall, autoReply = true, digest = (...args) => webcrypto.sub
     };
     const runtime = {
         id: extension,
+        getURL: path => 'chrome-extension://' + extension + '/' + path,
         onMessage: channel(),
         connectNative(name) {
             hosts.push(name);
@@ -112,10 +116,20 @@ function worker(t, { wall, autoReply = true, digest = (...args) => webcrypto.sub
         importScripts: name => scripts.get(name).runInContext(scope)
     });
     scripts.get(manifest.background.service_worker).runInContext(scope);
+    function panel(request, from = { id: extension, url: runtime.getURL('popup.html') }) {
+        return new Promise(resolve => {
+            const async = runtime.onMessage.fire(request, from, value => resolve(structuredClone(value)));
+            if (async !== true) resolve(undefined);
+        });
+    }
     return {
         ports, hosts, sent, time, controls, calls, digests, lifecycle, routes: scope.PichiMeetingRoutes,
         setOffline(value) { runtime.offline = value; },
-        click(tab = { ...sender.tab, active: true }) { return clicked.fire(tab); },
+        panel, show(tabs) { activeTabs = tabs; },
+        async click(tab = { ...sender.tab, active: true }) {
+            activeTabs = [tab];
+            return panel({ select: sent.at(-1)?.session || session(1) });
+        },
         async flush() {
             // Allow each Web Crypto completion and the worker VM microtasks it starts to finish.
             for (const digest of digests) {
@@ -183,7 +197,11 @@ test('manifest limits automatic injection and permissions to the five providers 
     assert.deepEqual(manifest.permissions, ['nativeMessaging']);
     assert.equal(manifest.incognito, 'not_allowed');
     assert.ok(manifest.action.default_title);
-    assert.equal(manifest.action.default_popup, undefined);
+    assert.equal(manifest.name, 'Pichi Voice');
+    assert.equal(manifest.action.default_popup, 'popup.html');
+    assert.equal(manifest.action.default_title, '__MSG_actionTitle__');
+    assert.deepEqual(manifest.action.default_icon, manifest.icons);
+    for (const size of [16, 32, 48, 128]) assert.ok(load(manifest.icons[size]).length > 50);
     assert.equal(manifest.key, undefined);
     for (const field of ['host_permissions', 'optional_host_permissions', 'optional_permissions', 'externally_connectable']) {
         assert.deepEqual(manifest[field] ?? [], []);
@@ -1221,4 +1239,205 @@ test('room confirmation cannot forward stale unmute over a newer mute, or surviv
         assert.equal(host.calls.length, 1);
         assert.deepEqual(host.sent, cancel === 'none' ? [frame(telemost(2), '12345678')] : []);
     }
+});
+
+test('popup is the sole control sender and may only choose a fresh and unique active session', async t => {
+    const page = tab(t);
+    await page.host.flush();
+    const host = page.host;
+    const from = { id: extension, url: 'chrome-extension://' + extension + '/popup.html' };
+    for (const bad of [{ ...from, tab: sender.tab }, { ...from, id: 'other' },
+        { ...from, url: from.url + '?command' }, sender, null]) {
+        assert.equal(await host.panel({ select: session(1) }, bad), undefined);
+    }
+    for (const command of [{ select: session(1), panel: 'read' }, { select: true }, { panel: 'setMute' }]) {
+        assert.equal(await host.panel(command), undefined);
+    }
+    assert.equal(await host.panel({ select: session(2) }), false);
+    const current = { ...sender.tab, active: true };
+    for (const tabs of [[], [current, current], [{ ...current, incognito: true }], [{ ...current, id: -1 }]]) {
+        host.show(tabs);
+        assert.equal(await host.panel({ panel: 'read' }), null);
+    }
+    host.show([current]);
+    assert.equal(host.calls.length, 0);
+    const status = await host.panel({ panel: 'read' });
+    assert.deepEqual(status, { ...call, provider: 'google-meet', delivered: true, selected: false,
+        multiple: false, selectable: session(1) });
+    assert.equal(JSON.stringify(status).includes('abc-defg-hij'), false);
+    host.deliver(packet(1, call, session(2)), { ...sender, tab: { ...sender.tab, id: 543 } });
+    await host.flush();
+    const conflict = await host.panel({ panel: 'read' });
+    assert.equal(conflict.multiple, true);
+    assert.equal(conflict.selectable, null);
+    assert.equal(await host.panel({ select: session(1) }), false);
+    host.lifecycle.onRemoved.fire(543);
+    assert.equal(await host.panel({ select: session(1) }), true);
+    assert.equal((await host.panel({ panel: 'read' })).selected, true);
+    host.ports.at(-1).onDisconnect.fire();
+    const lost = await host.panel({ panel: 'read' });
+    assert.equal(lost.selected, false);
+    assert.equal(lost.delivered, false);
+    host.lifecycle.onReplaced.fire(123, sender.tab.id);
+    assert.equal(await host.panel({ select: session(1) }), false);
+});
+
+test('the panel only reports delivery for the matching acknowledged sequence', async t => {
+    const host = worker(t, { autoReply: false });
+    let observed = packet(1);
+    host.controls.addListener((request, from, reply) => { if (request.panel) reply(observed); });
+    host.deliver(observed);
+    await host.flush();
+    const read = () => host.panel({ panel: 'read' });
+    assert.equal((await read()).delivered, false);
+    observed = packet(2, { ...call, participants: 3 });
+    host.deliver(observed);
+    host.ports[0].onMessage.fire({ ok: true });
+    assert.equal((await read()).delivered, false);
+    host.ports[0].onMessage.fire({ ok: true });
+    assert.equal((await read()).delivered, true);
+    host.time.advance(10000);
+    const expired = await read();
+    assert.equal(expired.delivered, false);
+    assert.equal(expired.selectable, null);
+});
+
+function popup(t, page, locale = 'en', send = request => page.host.panel(structuredClone(request))) {
+    const contents = load('popup.html');
+    const messages = JSON.parse(load('_locales/' + locale + '/messages.json'));
+    const events = {};
+    const nodes = [...contents.matchAll(/<([a-z0-9]+)\b([^>]*)>/g)].map(([, tag, raw]) => {
+        const id = raw.match(/\bid="([^"]+)"/)?.[1];
+        const text = raw.match(/data-text="([^"]+)"/)?.[1];
+        return {
+            id, tag, hidden: raw.includes('hidden'), disabled: raw.includes('disabled'),
+            dataset: { text }, setAttribute(name, value) { this[name] = value; },
+            addEventListener(type, fn) { this[type] = fn; }
+        };
+    });
+    const byID = id => {
+        const result = nodes.filter(n => n.id === id);
+        assert.equal(result.length, 1, 'missing or duplicate markup for ' + id);
+        return result[0];
+    };
+    const document = {
+        documentElement: {}, getElementById: byID,
+        querySelectorAll(selector) {
+            assert.equal(selector, '[data-text]');
+            return nodes.filter(n => n.dataset.text);
+        }
+    };
+    const time = clock();
+    const script = new vm.Script(load(manifest.action.default_popup.replace('.html', '.js')), { filename: 'popup.js' });
+    const requests = [];
+    const scope = context(t, {
+        ...time, window: { addEventListener(type, fn) { events[type] = fn; } }, document,
+        chrome: {
+            i18n: { getUILanguage: () => locale, getMessage(key) {
+                assert.ok(messages[key]?.message, 'missing localization ' + key);
+                return messages[key].message;
+            } },
+            runtime: { getManifest: () => manifest, sendMessage(request) {
+                requests.push(structuredClone(request));
+                return send(request);
+            } }
+        }
+    });
+    script.runInContext(scope);
+    assert.equal(document.documentElement.lang, locale);
+    assert.equal(byID('version').textContent, manifest.version);
+    return { node: byID, requests, time, close: () => events.pagehide(),
+        click: () => byID('action').click(), text: id => byID(id).textContent };
+}
+
+test('the actual RU and EN popup selects the current page, follows mute and releases timers on close', async t => {
+    for (const [locale, mic, selected, on] of [
+        ['ru', 'Микрофон выключен', 'Встреча выбрана', 'Микрофон включён'],
+        ['en', 'Microphone off', 'Meeting selected', 'Microphone on']
+    ]) {
+        const page = tab(t);
+        await settle(page);
+        const ui = popup(t, page, locale);
+        await settle(page);
+        assert.equal(ui.text('headline'), mic);
+        assert.equal(ui.text('service'), 'Google Meet');
+        assert.equal(ui.text('people'), '2');
+        assert.equal(ui.text('speaking'), '1');
+        assert.equal(ui.node('action').dataset.state, 'choose');
+        assert.equal(ui.node('presenting').hidden, true);
+        ui.click();
+        ui.click();
+        await settle(page);
+        assert.equal(ui.requests.filter(r => r.select).length, 1);
+        assert.equal(ui.text('action'), selected);
+        assert.equal(ui.node('action').disabled, true);
+        assert.equal(page.host.sent.at(-1).pinned, true);
+        page.snapshot = { ...call, participants: null, activeSpeakers: 0, mute: 'unmuted', sharing: 'active' };
+        page.mutate(micChange('aria-label', { root: page.document }));
+        ui.time.advance(1500);
+        await settle(page);
+        assert.equal(ui.text('headline'), on);
+        assert.equal(ui.node('roster').hidden, true);
+        assert.equal(ui.text('speaking'), '0');
+        assert.equal(ui.node('presenting').hidden, false);
+        assert.equal(page.scans.length, 4);
+        ui.close();
+        assert.equal(ui.time.pending(), 0);
+    }
+});
+
+test('popup works locally without a native host and never claims the microphone is recorded', async t => {
+    const page = tab(t, { snapshot: empty });
+    page.host.setOffline(true);
+    page.snapshot = call;
+    const ui = popup(t, page);
+    await settle(page);
+    ui.time.advance(350);
+    await settle(page);
+    assert.equal(ui.text('headline'), 'Microphone off');
+    assert.equal(ui.text('connection'), 'Not confirmed');
+    assert.equal(ui.node('action').dataset.state, 'retry');
+    assert.equal(ui.node('action').disabled, false);
+    page.host.setOffline(false);
+    ui.click();
+    await settle(page);
+    ui.time.advance(350);
+    await settle(page);
+    assert.equal(ui.node('action').dataset.state, 'choose');
+    assert.equal(ui.requests.some(r => r.select), false);
+    page.location.pathname = '/other';
+    ui.click();
+    await settle(page);
+    assert.equal(ui.node('metrics').hidden, true);
+    assert.match(ui.text('hint'), /changed/);
+    assert.equal(page.host.sent.some(f => f.pinned), false);
+    ui.close();
+});
+
+test('the panel distinguishes settings, pre-join, unavailable controls and observation-only providers', async t => {
+    for (const [href, snapshot, expected, metric] of [
+        ['https://meet.google.com/settings', call, 'No meeting detected', false],
+        [meet, { ...empty, phase: 'lobby' }, 'Waiting for you to join', false],
+        [meet, empty, 'Controls unavailable', false],
+        ['https://teams.microsoft.com/v2/', call, 'Microphone off', true]
+    ]) {
+        const page = tab(t, { href, snapshot });
+        const ui = popup(t, page);
+        await settle(page);
+        assert.equal(ui.text('headline'), expected);
+        assert.equal(ui.node('metrics').hidden, !metric);
+        assert.notEqual(ui.node('action').dataset.state, 'choose');
+        ui.close();
+    }
+    const offline = popup(t, null, 'ru', () => Promise.reject(Error('missing content script')));
+    await new Promise(setImmediate);
+    assert.equal(offline.text('headline'), 'Встреча не найдена');
+    assert.equal(offline.time.pending(), 0);
+    let resolve;
+    const closed = popup(t, null, 'en', () => new Promise(done => { resolve = done; }));
+    closed.close();
+    resolve({ ...call, provider: 'google-meet' });
+    await new Promise(setImmediate);
+    assert.equal(closed.time.pending(), 0);
+    assert.equal(closed.text('headline'), 'Checking this tab…');
 });

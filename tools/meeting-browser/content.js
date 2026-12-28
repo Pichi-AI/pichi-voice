@@ -215,6 +215,14 @@
     chrome.runtime.onMessage.addListener((request, sender, reply) => {
         if (sender.id !== chrome.runtime.id || sender.tab || !opened ||
             !request || Object.keys(request).length !== 1) return;
+        if (request.panel === 'refresh' || request.panel === 'read') {
+            // The popup never receives a URL, title or participant identity.
+            // An explicit refresh can also wake an unloaded home-page sensor.
+            if (request.panel === 'refresh' || route !== location.pathname) refresh(true);
+            if (!provider || !session || !last) return;
+            reply({ provider, session, sequence, ...last });
+            return;
+        }
         if (request.confirmStage === session && session && timed && provider === 'yandex-telemost') {
             // Only the selected top document can attest to its own current,
             // connected, same-origin child. No URL leaves the isolated world.

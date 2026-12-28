@@ -3,6 +3,7 @@ importScripts('routing.js');
 
 const rooms = new Map();
 const checks = new Map();
+const receipts = new Map();
 const pending = [];
 const maximumAge = 1500;
 // Leave room inside the one-second PCM quarantine for host launch and local IPC.
@@ -24,6 +25,7 @@ function drop() {
     clearTimeout(urgent);
     urgent = null;
     pending.length = 0;
+    receipts.clear();
     awaitingReply = false;
     const old = port;
     port = null;
@@ -64,7 +66,14 @@ function connect() {
         if (port !== host || !awaitingReply) return;
         if (reply?.ok !== true) return failed();
         awaitingReply = false;
-        pending.shift();
+        const item = pending.shift();
+        // A native ACK is confirmation of local delivery, not proof that
+        // the Mac is recording or that a particular audio gate opened.
+        if (item && item.event.phase === 'connected' && (!item.room || current(item))) {
+            if (receipts.size >= 24) receipts.delete(receipts.keys().next().value);
+            const { session, sequence, pinned } = item.event;
+            receipts.set(item.tab, { session, sequence, pinned, seen: Date.now() });
+        }
         drain();
     });
     host.onDisconnect.addListener(() => {
@@ -140,7 +149,15 @@ async function confirmTelemost(message, sender) {
     }
 }
 
-chrome.runtime.onMessage.addListener((message, sender) => {
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (sender?.id === chrome.runtime.id && !sender.tab && sender.url === chrome.runtime.getURL('popup.html')) {
+        if (message && Object.keys(message).length === 1 &&
+            (message.panel === 'read' || message.panel === 'refresh' || typeof message.select === 'string')) {
+            panel(message).then(reply, () => reply(null));
+            return true;
+        }
+        return;
+    }
     if (message?.provider === 'yandex-telemost' && PichiMeetingRoutes.telemostHome(sender, chrome.runtime.id)) {
         if (message.phase !== 'connected') checks.delete(sender.tab.id);
         void confirmTelemost(message, sender);
@@ -218,6 +235,7 @@ function accept(message, sender, verifiedRoom) {
 
 function forget(tab) {
     checks.delete(tab);
+    receipts.delete(tab);
     rooms.delete(tab);
 }
 chrome.tabs.onRemoved.addListener(forget);
@@ -226,10 +244,41 @@ chrome.tabs.onUpdated.addListener((tab, changes) => {
     if (changes.status === 'loading') forget(tab);
 });
 
-chrome.action.onClicked.addListener(async tab => {
-    if (!tab?.active || tab.incognito !== false || !Number.isSafeInteger(tab.id)) return;
+function otherRoom(tab) {
+    for (const [id, room] of rooms) {
+        if (id !== tab && room.phase === 'connected' && Date.now() - room.seen < 10000) return true;
+    }
+    return false;
+}
+
+async function panel(message) {
+    const active = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (active.length !== 1) return null;
+    const [tab] = active;
+    if (!tab?.active || tab.incognito !== false || !Number.isSafeInteger(tab.id) || tab.id < 0) return null;
+    if (message.select) return select(tab, message.select);
+    const state = await chrome.tabs.sendMessage(tab.id, message, { frameId: 0 });
+    if (!state) return null;
     const room = rooms.get(tab.id);
-    if (!room || !room.documentId || room.phase !== 'connected' || room.selecting || Date.now() - room.seen > 10000) return;
+    const receipt = receipts.get(tab.id);
+    const connected = state.phase === 'connected';
+    const available = connected && room?.session === state.session && room.phase === 'connected' &&
+        !!room.documentId && Date.now() - room.seen < 10000;
+    const multiple = !!available && otherRoom(tab.id);
+    const delivered = connected && receipt?.session === state.session &&
+        receipt.sequence === state.sequence && Date.now() - receipt.seen < 10000;
+    return {
+        provider: state.provider, phase: state.phase, mute: state.mute, sharing: state.sharing,
+        participants: state.participants, activeSpeakers: state.activeSpeakers,
+        selectable: available && !multiple ? room.session : null, multiple,
+        delivered, selected: !!(delivered && available && room.pinned && receipt.pinned && !multiple)
+    };
+}
+
+async function select(tab, expected) {
+    const room = rooms.get(tab.id);
+    if (!room || room.session !== expected || !room.documentId || room.phase !== 'connected' ||
+        room.selecting || Date.now() - room.seen >= 10000 || otherRoom(tab.id)) return false;
     // Pin only this document/session. Ask it to sample again, never replay the
     // worker's previous observation or grant a pin to a future navigation.
     room.selecting = true;
@@ -237,10 +286,11 @@ chrome.action.onClicked.addListener(async tab => {
     try {
         const confirmed = await chrome.tabs.sendMessage(tab.id, { resample: room.session },
             { frameId: 0, documentId: room.documentId });
-        if (confirmed !== true) room.pinned = false;
+        if (confirmed !== true || rooms.get(tab.id) !== room || room.phase !== 'connected') room.pinned = false;
     } catch {
         room.pinned = false;
     } finally {
         room.selecting = false;
     }
-});
+    return room.pinned;
+}
