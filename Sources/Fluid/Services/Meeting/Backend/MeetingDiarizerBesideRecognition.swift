@@ -157,10 +157,14 @@ actor MeetingDiarizerBesideRecognition: MeetingIncrementalNemotronDiarizerSessio
 
     private func startStep() {
         guard self.step == nil else { return }
+        self.step = self.makeWorker()
+    }
+
+    // Native inference can block its thread for an entire step. Start outside the
+    // actor and inherit the controller and diagnostic context of this recording.
+    private nonisolated func makeWorker() -> Task<Void, Never> {
         let session = self.session
-        // The model blocks its thread for a whole step, so it runs outside this actor. The
-        // recognizer goes first: a speaker label can be added later, a late word is late.
-        self.step = Task.detached(priority: .utility) {
+        return Task(priority: .utility) {
             while let work = await self.nextStep() {
                 do {
                     try Task.checkCancellation()

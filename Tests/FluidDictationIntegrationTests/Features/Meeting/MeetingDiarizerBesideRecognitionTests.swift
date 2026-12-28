@@ -112,6 +112,26 @@ final class MeetingDiarizerBesideRecognitionTests: XCTestCase {
         await beside.cleanupStreaming()
     }
 
+    func testWorkerCarriesTheRecordingContextThroughTheTerminalPass() async throws {
+        let pipelineID = UUID().uuidString
+        for alreadyRunning in [true, false] {
+            let model = SlowSpeakerModel(), beside = MeetingDiarizerBesideRecognition(model)
+            try await DebugLogger.$pipelineID.withValue(pipelineID) {
+                if alreadyRunning {
+                    _ = try await beside.appendStreaming(self.audio(160), sourceStartSample: 0)
+                    await model.waitForSteps(1)
+                }
+                let count = alreadyRunning ? 160 : 0
+                try await beside.startFinishing(totalSamples: count)
+                if alreadyRunning { await model.finishStep() }
+                _ = try await beside.finishStreaming(totalSamples: count)
+            }
+            let observed = await model.finishPipelineID
+            XCTAssertEqual(observed, pipelineID)
+            await beside.cleanupStreaming()
+        }
+    }
+
     func testEarlyEndFlushesQueuedAudioAndClipsNewlyMatureVoicesAtTheLateAcknowledgement() async throws {
         let model = SlowSpeakerModel(), beside = MeetingDiarizerBesideRecognition(model)
         await model.holdFinish(activity: [
@@ -323,6 +343,7 @@ private actor SlowSpeakerModel: MeetingIncrementalNemotronDiarizerSession {
     private var waiter: CheckedContinuation<Bool, Never>?
     private var busy = false
     private var obeysCancellation = false
+    private(set) var finishPipelineID: String?
     private var heldFinish = false
     private var terminalActivity: [MeetingNemotronSpeakerSegment] = []
     private var invalidFloor = false
@@ -368,6 +389,7 @@ private actor SlowSpeakerModel: MeetingIncrementalNemotronDiarizerSession {
     }
 
     func finishStreaming(totalSamples: Int) async throws -> MeetingIncrementalDiarizationUpdate {
+        self.finishPipelineID = DebugLogger.pipelineID
         guard !self.busy else { throw MeetingIncrementalDiarizationError.concurrentOperation }
         self.events.append("finish \(totalSamples)")
         if self.heldFinish {
@@ -407,7 +429,9 @@ private actor SlowSpeakerModel: MeetingIncrementalNemotronDiarizerSession {
     }
 
     private func update(isFinal: Bool) -> MeetingIncrementalDiarizationUpdate {
-        .init(activity: [.init(slotIndex: 0, start: Double(self.retained) / 16_000, end: Double(self.accepted) / 16_000)],
+        .init(activity: self.accepted == self.retained ? [] : [
+            .init(slotIndex: 0, start: Double(self.retained) / 16_000, end: Double(self.accepted) / 16_000)
+        ],
               acceptedThroughSample: self.accepted, processedThroughSample: self.accepted,
               retainedFromSample: self.retained, isFinal: isFinal)
     }
