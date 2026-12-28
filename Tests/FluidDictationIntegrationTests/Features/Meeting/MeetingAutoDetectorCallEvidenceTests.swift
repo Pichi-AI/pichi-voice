@@ -217,6 +217,25 @@ final class MeetingAutoDetectorCallEvidenceTests: XCTestCase {
         }
     }
 
+    func testMissingFocusMayReadAnotherVerifiedWindowButTimeoutCannot() async {
+        let chrome = "com.google.Chrome"
+        let live = CommunicationObservationSnapshot(
+            bundleIdentifier: chrome, processID: 8, windowID: 33,
+            documentURL: "https://meet.google.com/abc-defg-hij",
+            controls: [.init(role: "AXButton", labels: ["Leave call"]), .init(role: "AXButton", labels: ["Turn on microphone"])]
+        )
+        for (outcome, expected) in [(AXBrowserTabReader.ReadOutcome.missingFocusedWindow, true),
+                                    (.timedOut, false), (.notFound("invalid"), false)] {
+            let legacy = AXBrowserTabReader(read: { _ in outcome }, log: { _ in })
+            let reader = MeetingModuleBrowserTabReader(legacy: legacy, probe: TabProbe(snapshots: [live]))
+            let value = await reader.inputOwnerTab(bundleIdentifier: chrome, processID: 8)
+            XCTAssertEqual(value?.verifiedWindowID == 33, expected)
+            XCTAssertFalse(legacy.focusUnavailable(bundleIdentifier: chrome, processID: 9))
+            let withoutInput = await reader.frontmostTabURL(bundleIdentifier: chrome, processID: 8)
+            XCTAssertNil(withoutInput)
+        }
+    }
+
     func testOnlyOneBackgroundCallWithItsOwnMicCanReplaceANonCallWindow() async throws {
         let h = DetectorHarness()
         let chrome = "com.google.Chrome"

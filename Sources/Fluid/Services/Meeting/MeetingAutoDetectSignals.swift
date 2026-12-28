@@ -321,9 +321,11 @@ protocol BrowserTabReading: AnyObject {
     /// nil = unreadable or the circuit breaker tripped — callers must fail closed (no prompt).
     func frontmostTabURL(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL?
     func inputOwnerTab(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL?
+    func focusUnavailable(bundleIdentifier: String, processID: Int32) -> Bool
 }
 
 extension BrowserTabReading {
+    func focusUnavailable(bundleIdentifier: String, processID: Int32) -> Bool { false }
     func inputOwnerTab(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL? {
         await frontmostTabURL(bundleIdentifier: bundleIdentifier, processID: processID)
     }
@@ -1416,6 +1418,11 @@ final class AXBrowserTabReader: BrowserTabReading {
     }
     private var failures: [Browser: Failure] = [:]
     private var probing = Set<Browser>()
+    private var missingFocus: Browser?
+
+    func focusUnavailable(bundleIdentifier: String, processID: Int32) -> Bool {
+        self.missingFocus == Browser(bundle: bundleIdentifier, pid: processID)
+    }
     private var lastLoggedRead: [String: String] = [:]
     private let now: () -> Date
     private let read: @Sendable (Int32) -> ReadOutcome
@@ -1430,6 +1437,7 @@ final class AXBrowserTabReader: BrowserTabReading {
     func frontmostTabURL(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL? {
         guard !Task.isCancelled, processID > 0 else { return nil }
         let browser = Browser(bundle: bundleIdentifier, pid: processID)
+        self.missingFocus = nil
         var isProbe = false
         if let failure = self.failures[browser], failure.delay > 0 {
             let elapsed = self.now().timeIntervalSince(failure.at)
@@ -1450,6 +1458,11 @@ final class AXBrowserTabReader: BrowserTabReading {
 
         guard !Task.isCancelled else { return nil }
         switch outcome {
+        case .missingFocusedWindow:
+            self.missingFocus = browser
+            self.failures[browser] = nil
+            self.logRead("browser-url-read outcome=missing-focus bundle=\(bundleIdentifier)", bundleIdentifier: bundleIdentifier)
+            return nil
         case let .found(url):
             self.failures[browser] = nil
             let inCall = MeetingInCallURLMatcher.isInCallURL(host: url.host, path: url.path)
@@ -1480,6 +1493,7 @@ final class AXBrowserTabReader: BrowserTabReading {
 
     nonisolated enum ReadOutcome {
         case found(BrowserTabURL)
+        case missingFocusedWindow
         case notFound(String)
         case timedOut
     }
@@ -1499,7 +1513,7 @@ final class AXBrowserTabReader: BrowserTabReading {
             var reader = MeetingMuteControlLocator.Reader()
             do {
                 guard let window = try MeetingWindowFocus.recover(app: appElement, pid: processID, reader: &reader)
-                else { return .notFound("focused-window status=\(windowStatus.rawValue)") }
+                else { return .missingFocusedWindow }
                 windowElement = window
             } catch MeetingWindowFocus.FocusError.foreignElement {
                 return .notFound("foreign-focus")

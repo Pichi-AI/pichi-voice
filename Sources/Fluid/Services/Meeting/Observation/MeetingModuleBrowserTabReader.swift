@@ -22,19 +22,25 @@ final class MeetingModuleBrowserTabReader: BrowserTabReading {
     }
 
     private func read(bundleIdentifier: String, processID: Int32, otherWindows: Bool) async -> BrowserTabURL? {
-        guard var url = await self.legacy.frontmostTabURL(bundleIdentifier: bundleIdentifier, processID: processID) else { return nil }
+        let front = await self.legacy.frontmostTabURL(bundleIdentifier: bundleIdentifier, processID: processID)
         guard !Task.isCancelled else { return nil }
         let modules = MeetingCommunicationModuleHost.snapshot
-        let document = "https://" + url.host + url.path
         let application = MeetingApplicationIdentity(bundleIdentifier: bundleIdentifier, processID: processID, displayName: bundleIdentifier)
-        guard modules.registry.candidates(bundleIdentifier: bundleIdentifier).contains(where: { $0.matches(bundleIdentifier: bundleIdentifier, documentURL: document) }) else {
-            guard otherWindows, url.callState == .unknown,
-                  !url.hasLiveMeetingEvidence(bundleIdentifier: bundleIdentifier) else { return url }
+        let document = front.map { "https://" + $0.host + $0.path }
+        guard var url = front, let document, modules.registry.candidates(bundleIdentifier: bundleIdentifier).contains(where: {
+            $0.matches(bundleIdentifier: bundleIdentifier, documentURL: document)
+        }) else {
+            guard otherWindows else { return front }
+            if let front {
+                guard front.callState == .unknown, !front.hasLiveMeetingEvidence(bundleIdentifier: bundleIdentifier) else { return front }
+            } else if !self.legacy.focusUnavailable(bundleIdentifier: bundleIdentifier, processID: processID) {
+                return nil
+            }
             let rows: [MeetingCommunicationObservation]? = await withCheckedContinuation { continuation in
                 self.probe.requestCallWindows(application: application, modules: modules) { continuation.resume(returning: $0) }
             }
             guard !Task.isCancelled else { return nil }
-            return Self.uniqueConnectedWindow(rows, application: application, modules: modules) ?? url
+            return Self.uniqueConnectedWindow(rows, application: application, modules: modules) ?? front
         }
         let observations: [MeetingCommunicationObservation]? = await withCheckedContinuation { continuation in
             // Chrome can return an empty AXWindows array for the selected tab.

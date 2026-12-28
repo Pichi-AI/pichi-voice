@@ -189,9 +189,26 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                 guard browser, allowFocusedBrowserWindow else { return nil }
                 return try MeetingWindowFocus.recover(app: app, pid: pid, reader: &reader)
             }
-            let windows = try Self.observationWindows(
+            let initial = try Self.observationWindows(
                 listed, allowFocused: browser && allowFocusedBrowserWindow, requireFocused: pinnedTab
             ) { try focused(&reader) }
+            // AXWindows can temporarily drop a covered window. A saved element
+            // is only a lookup hint: its process, CG identity, document, frame
+            // and controls must all survive a new read. Never reuse mute state.
+            var windows = initial
+            var retained: [(AXUIElement, UInt32, MeetingAXDocumentVersion)] = []
+            if browser && (otherWindows || (boundWindowID != nil && boundDocument != nil)) {
+                for descriptor in descriptors {
+                    let key = "\(pid):\(descriptor.windowID)"
+                    guard let previous = self.cache[key], let version = previous.surface.documentVersion,
+                          let document = previous.surface.document, boundDocument == nil || boundDocument == document,
+                          !windows.contains(previous.window), MeetingWindowFocus.owned(previous.window, pid: pid) != nil
+                    else { continue }
+                    guard retained.count < 4 else { return nil }
+                    retained.append((previous.window, descriptor.windowID, version))
+                    windows.append(previous.window)
+                }
+            }
             guard windows.count <= 16 else { return nil }
             var results: [MeetingCommunicationObservation] = []
             var candidateDocument: String?
@@ -280,11 +297,17 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                     windowID: descriptor.windowID, documentURL: document,
                     windowIdentifier: try reader.string(window, kAXIdentifierAttribute as String), windowTitle: descriptor.title, controls: controls)
                 guard try current.surface.stillOwnsFrames(reader: &reader) else { self.cache[key] = nil; continue }
+                if let prior = retained.first(where: { $0.0 == window }) {
+                    guard prior.1 == descriptor.windowID, prior.2 == current.surface.documentVersion,
+                          let path = current.areaPath, try reader.validate(path),
+                          try current.surface.controls.allSatisfy({ try reader.validate($0.path) })
+                    else { return nil }
+                }
                 if let evidence = modules.resolve(snapshot) {
                     results.append(.init(snapshot: snapshot, evidence: evidence, acquiredAtHostTime: began, documentVersion: current.surface.documentVersion))
                 }
             }
-            if browser, allowFocusedBrowserWindow, (pinnedTab || listed.isEmpty), let window = windows.first {
+            if browser, allowFocusedBrowserWindow, (pinnedTab || listed.isEmpty && boundWindowID == nil), let window = initial.first {
                 guard let current = try focused(&reader), CFEqual(window, current) else { return nil }
             }
             return results
