@@ -48,6 +48,118 @@ final class MeetingRetentionSweepAudioReadsTests: XCTestCase {
         XCTAssertEqual(counter.audioReads, 1)
     }
 
+    func testExtendingRetentionDuringPrivacyWorkKeepsPreviouslyExpiredAudio() async throws {
+        for replacement in [MeetingAudioRetentionPolicy.never, .days30] {
+            let redactor = SweepRedactor()
+            let library = try await self.library(meetings: 1, startedAgo: 10 * 86_400, redactor: redactor)
+            let session = library.meetings[0]
+            let file = library.directory.appendingPathComponent(session.id.uuidString).appendingPathComponent(Self.audioPath)
+            library.settings.meetingAudioRetentionPolicy = .days7
+            redactor.duringRedaction = { [settings = library.settings] in
+                settings.meetingAudioRetentionPolicy = replacement
+            }
+
+            await library.coordinator.sweepExpiredAudio()
+
+            XCTAssertEqual(redactor.calls, 1, "The setting changed after the first deadline check")
+            let current = try await library.store.loadTranscript(id: session.id)
+            XCTAssertTrue(current?.hasFinalizedAudio == true)
+            XCTAssertNil(current?.retention.audioDeletedAt)
+            XCTAssertEqual(try Data(contentsOf: file), Self.audio)
+            XCTAssertEqual(library.coordinator.retentionSweepRevision, 0)
+            XCTAssertEqual(library.coordinator.hasScheduledRetentionSweep, replacement == .days30)
+
+            // The ordinary explicit action still works regardless of the automatic policy.
+            let deleted = try await library.coordinator.deleteAudio(sessionID: session.id, expectedOwnership: .guest)
+            XCTAssertNotNil(deleted.retention.audioDeletedAt)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+            await library.coordinator.shutdownForTermination()
+        }
+    }
+
+    func testSwitchingToAfterTranscriptionDuringRedactionPreservesIncompleteAudio() async throws {
+        let redactor = SweepRedactor()
+        let library = try await self.library(meetings: 1, startedAgo: 90 * 86_400, redactor: redactor)
+        var session = library.meetings[0]
+        session.transcriptIsComplete = false
+        try await library.store.save(session)
+        redactor.duringRedaction = { [settings = library.settings] in
+            settings.meetingAudioRetentionPolicy = .afterTranscription
+        }
+
+        await library.coordinator.sweepExpiredAudio()
+
+        XCTAssertEqual(redactor.calls, 1)
+        let current = try await library.store.loadTranscript(id: session.id)
+        XCTAssertTrue(current?.hasFinalizedAudio == true)
+        XCTAssertNil(current?.retention.audioDeletedAt)
+        XCTAssertEqual(library.coordinator.retentionSweepRevision, 0)
+        XCTAssertEqual(library.files.removals, 0)
+        await library.coordinator.shutdownForTermination()
+    }
+
+    func testCancellationDuringPrivacyWorkCannotCommitEvenIfTheRedactorReturns() async throws {
+        let redactor = SweepRedactor()
+        let library = try await self.library(meetings: 1, startedAgo: 90 * 86_400, redactor: redactor)
+        redactor.duringRedaction = { withUnsafeCurrentTask { $0?.cancel() } }
+
+        await Task { await library.coordinator.sweepExpiredAudio() }.value
+
+        XCTAssertEqual(redactor.calls, 1)
+        let current = try await library.store.loadTranscript(id: library.meetings[0].id)
+        XCTAssertTrue(current?.hasFinalizedAudio == true)
+        XCTAssertNil(current?.retention.audioDeletedAt)
+        XCTAssertEqual(library.coordinator.retentionSweepRevision, 0)
+        XCTAssertEqual(library.files.removals, 0)
+        await library.coordinator.shutdownForTermination()
+    }
+
+    func testSweepNeverOverwritesAReplacementManifestEvenAtTheSameTimestamp() async throws {
+        let redactor = SweepRedactor()
+        let library = try await self.library(meetings: 1, startedAgo: 90 * 86_400, redactor: redactor)
+        let session = library.meetings[0]
+        let file = library.directory.appendingPathComponent(session.id.uuidString).appendingPathComponent(Self.audioPath)
+        redactor.duringRedaction = { [store = library.store] in
+            var changed = session
+            changed.title = "Changed during privacy admission"
+            try await store.save(changed)
+        }
+
+        await library.coordinator.sweepExpiredAudio()
+
+        XCTAssertEqual(redactor.calls, 1)
+        let current = try await library.store.loadTranscript(id: session.id)
+        XCTAssertEqual(current?.updatedAt, session.updatedAt)
+        XCTAssertEqual(current?.title, "Changed during privacy admission")
+        XCTAssertNil(current?.retention.audioDeletedAt)
+        XCTAssertEqual(try Data(contentsOf: file), Self.audio)
+        XCTAssertEqual(library.coordinator.retentionSweepRevision, 0)
+        XCTAssertTrue(library.coordinator.hasScheduledRetentionSweep)
+
+        // A fresh pass admits that version and retains the updated title.
+        await library.coordinator.sweepExpiredAudio()
+        let expired = try await library.store.loadTranscript(id: session.id)
+        XCTAssertEqual(expired?.title, current?.title)
+        XCTAssertNotNil(expired?.retention.audioDeletedAt)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertEqual(library.coordinator.retentionSweepRevision, 1)
+        await library.coordinator.shutdownForTermination()
+    }
+
+    @MainActor
+    private final class SweepRedactor: TranscriptTextRedacting {
+        var duringRedaction: (@MainActor () async throws -> Void)?
+        private(set) var calls = 0
+
+        func redactWithSpans(_ text: String) async throws -> TranscriptTextRedaction {
+            calls += 1
+            let action = duringRedaction
+            duringRedaction = nil
+            try await action?()
+            return .init(text: text, spans: [])
+        }
+    }
+
     /// A change of account waits until the sweep has read the library. A sweep that found something to remove forgot it.
     func testAProfileChangeDuringASweepThatRemovesFilesGoesOn() async throws {
         let library = try await self.library(meetings: 1, startedAgo: 3600)
@@ -106,7 +218,7 @@ final class MeetingRetentionSweepAudioReadsTests: XCTestCase {
         let meetings: [MeetingSession]
     }
 
-    private func library(meetings count: Int, startedAgo: TimeInterval) async throws -> Library {
+    private func library(meetings count: Int, startedAgo: TimeInterval, redactor: SweepRedactor? = nil) async throws -> Library {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("MeetingRetentionSweepAudioReadsTests-\(UUID().uuidString)", isDirectory: true)
         let suite = "MeetingRetentionSweepAudioReads.\(UUID().uuidString)"
@@ -121,14 +233,23 @@ final class MeetingRetentionSweepAudioReadsTests: XCTestCase {
         let store = MeetingSessionStore(rootDirectory: directory, fileManager: files)
         var meetings: [MeetingSession] = []
         for index in 0..<count {
-            let meeting = try self.finishedMeeting(title: "Synthetic meeting \(index)", in: directory, startedAgo: startedAgo)
+            var meeting = try self.finishedMeeting(title: "Synthetic meeting \(index)", in: directory, startedAgo: startedAgo)
+            if redactor != nil {
+                meeting.piiRedactionEnabled = true
+                meeting.events = [.init(id: UUID(), occurredAt: meeting.startedAt, kind: .wake, trackID: nil, detail: "Synthetic")]
+            }
             try await store.create(meeting)
             try self.writeAudio(of: meeting, in: directory)
             meetings.append(meeting)
         }
-        let coordinator = MeetingSessionCoordinator(store: store, capture: StubCaptureController(),
-                                                    processing: StubProcessingController(), audioArbiter: StubArbiter(),
-                                                    settings: settings)
+        let coordinator = MeetingSessionCoordinator(
+            store: store,
+            capture: StubCaptureController(),
+            processing: StubProcessingController(),
+            audioArbiter: StubArbiter(),
+            settings: settings,
+            redactorProvider: { redactor }
+        )
         return Library(directory: directory, files: files, store: store, settings: settings,
                        coordinator: coordinator, meetings: meetings)
     }

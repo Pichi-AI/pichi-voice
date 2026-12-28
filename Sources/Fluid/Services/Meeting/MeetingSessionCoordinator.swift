@@ -2783,9 +2783,13 @@ final class MeetingSessionCoordinator: ObservableObject {
         return target
     }
 
-    /// Shared by deleteAudio and the sweep — the sweep already holds the gate, so it must not
-    /// call the public guard-throwing API.
-    private func applyAudioDeletion(to inputTarget: MeetingSession, expectedOwnership: MeetingProfileOwnership? = nil) async throws -> MeetingSession {
+    /// Both paths hold the mutation gate. Manual deletion is explicit; only automatic
+    /// deletion must still be authorized by the current retention policy at handoff.
+    private func applyAudioDeletion(
+        to inputTarget: MeetingSession,
+        expectedOwnership: MeetingProfileOwnership? = nil,
+        sweepProfile: PrivateProfileSnapshot? = nil
+    ) async throws -> MeetingSession {
         var target = inputTarget
         guard target.retention.audioDeletedAt == nil else { return target }
         for index in target.audioTracks.indices {
@@ -2796,6 +2800,16 @@ final class MeetingSessionCoordinator: ObservableObject {
         if target.piiRedactionEnabled == true {
             guard let redactor = try self.redactorProvider() else { throw MeetingPrivacyPublicationError.redactorUnavailable }
             target = try await MeetingTranscriptPrivacyPolicy.redactedCopy(session: target, using: redactor, preservingPublicationArtifacts: true)
+        }
+        if let sweepProfile {
+            // Compaction and privacy work can suspend without blocking a change to Settings.
+            // Read the persisted version without opening audio. Even edits that leave the
+            // timestamp alone (location or compact audio) must survive an older sweep.
+            guard let current = try await self.store.loadTranscript(id: inputTarget.id),
+                  current == inputTarget else {
+                throw SweepDeferred(until: Date().addingTimeInterval(60))
+            }
+            try self.requireExpiredAudio(current, owner: expectedOwnership, profile: sweepProfile)
         }
         try await self.store.save(target)
         do {
@@ -2811,6 +2825,27 @@ final class MeetingSessionCoordinator: ObservableObject {
             )
         }
         return target
+    }
+
+    private struct SweepDeferred: Error {
+        let until: Date?
+    }
+
+    /// No suspension between the last check and handing the cleared manifest to the store.
+    private func requireExpiredAudio(
+        _ session: MeetingSession, owner: MeetingProfileOwnership?, profile: PrivateProfileSnapshot
+    ) throws {
+        guard !Task.isCancelled, self.terminationTask == nil,
+              PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(profile),
+              (owner ?? .guest).matchesPersistedOwner(session.profileOwnership) else { throw SweepDeferred(until: nil) }
+        let policy = self.settings.meetingAudioRetentionPolicy
+        guard session.retention.audioDeletedAt == nil, Self.isSweepEligible(session, policy: policy),
+              let deadline = policy.deadline(endedAt: session.endedAt, startedAt: session.startedAt)
+        else { throw SweepDeferred(until: nil) }
+        guard deadline <= Date() else { throw SweepDeferred(until: deadline) }
+        guard self.isSafeToSweep(sessionID: session.id), !self.defersSweepForRecording else {
+            throw SweepDeferred(until: Date().addingTimeInterval(60))
+        }
     }
 
     private func releaseMutationGate() {
@@ -2857,6 +2892,7 @@ final class MeetingSessionCoordinator: ObservableObject {
             self.sweepPending = true
             return
         }
+        let sweepProfile = PrivateProfileStorage.current
         self.isReadingRetentionSessions = true
         // Every way out of the sweep must let go of a profile change that waits for it.
         defer {
@@ -2943,31 +2979,27 @@ final class MeetingSessionCoordinator: ObservableObject {
 
         var deletedAudio = false
         for id in expiredIDs where self.terminationTask == nil {
+            guard !Task.isCancelled, PrivateProfileStorage.acceptsNewWork, PrivateProfileStorage.isReadable(sweepProfile) else { break }
             guard self.isSafeToSweep(sessionID: id) else {
                 // Contended, not expired: retry soon.
                 nextDeadline = min(nextDeadline ?? .distantFuture, Date().addingTimeInterval(60))
                 continue
             }
-            // The decoded snapshot predates the gate. Delete only what is still expired now.
-            let currentPolicy = self.settings.meetingAudioRetentionPolicy
-            guard let session = try? await self.resolveSession(id),
-                  maintenanceOwners[id].map({ $0.matchesPersistedOwner(session.profileOwnership) }) ?? true,
-                  session.retention.audioDeletedAt == nil, Self.isSweepEligible(session, policy: currentPolicy),
-                  let deadline = currentPolicy.deadline(endedAt: session.endedAt, startedAt: session.startedAt)
-            else { continue }
-            guard deadline.timeIntervalSinceReferenceDate <= Date().timeIntervalSinceReferenceDate else {
-                if nextDeadline.map({ deadline < $0 }) ?? true { nextDeadline = deadline }
-                continue
-            }
-
             do {
+                // A cached visible slot can predate a manifest edit. Begin and end this
+                // operation against the same source, retaining the catalog's owner pin.
+                guard let session = try await self.store.loadTranscript(id: id), session.id == id else { continue }
+                let owner = maintenanceOwners[id]
+                try self.requireExpiredAudio(session, owner: owner, profile: sweepProfile)
                 await self.audioCompaction?.remove(id)
-                let target = try await self.applyAudioDeletion(to: session, expectedOwnership: maintenanceOwners[id])
+                let target = try await self.applyAudioDeletion(to: session, expectedOwnership: owner, sweepProfile: sweepProfile)
                 self.refreshSlots(with: target)
                 deletedAudio = true
+            } catch let deferred as SweepDeferred {
+                if let date = deferred.until { nextDeadline = min(nextDeadline ?? .distantFuture, date) }
             } catch {
                 DebugLogger.shared.warning(
-                    "Retention sweep failed for \(session.id): \(error)",
+                    "Retention sweep failed for \(id): \(error)",
                     source: "MeetingSessionCoordinator"
                 )
             }
