@@ -151,10 +151,10 @@ final class MeetingRetentionSweepAudioReadsTests: XCTestCase {
         var duringRedaction: (@MainActor () async throws -> Void)?
         private(set) var calls = 0
 
-        func redactWithSpans(_ text: String) async throws -> TranscriptTextRedaction {
-            calls += 1
-            let action = duringRedaction
-            duringRedaction = nil
+        @MainActor func redactWithSpans(_ text: String) async throws -> TranscriptTextRedaction {
+            self.calls += 1
+            let action = self.duringRedaction
+            self.duringRedaction = nil
             try await action?()
             return .init(text: text, spans: [])
         }
