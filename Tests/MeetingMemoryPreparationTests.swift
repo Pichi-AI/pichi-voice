@@ -14,7 +14,7 @@ nonisolated protocol MeetingIdlePreparedResource: Sendable {
 nonisolated enum MeetingConfigFingerprintEncoding {
     static func encode(_ values: [(String, String)]) -> String { "synthetic" }
 }
-typealias MeetingTrackConfidentNonSpeechQuery = @Sendable (MeetingAudioTrackKind, TimeInterval, TimeInterval) async -> Bool
+nonisolated struct MeetingTrackConfidentNonSpeechQuery: Sendable {}
 typealias MeetingAudioTrackID = UUID
 nonisolated struct MeetingAudioTrack: Sendable { let id = UUID() }
 nonisolated enum MeetingAudioTrackKind: Sendable { case microphone, applicationAudio }

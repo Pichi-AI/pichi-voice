@@ -263,7 +263,7 @@ final class MeetingRecordingClockCoreTests: XCTestCase {
             presentationTime: CMTime(seconds: seconds, preferredTimescale: 1_000_000_000), sampleRate: rate)
     }
 
-    private final class ActivityEvidence: @unchecked Sendable {
+    private final nonisolated class ActivityEvidence: @unchecked Sendable {
         private let lock = NSLock()
         private var resets = 0
         private var values: [(Double, Double, MeetingSpeechActivity)] = []
@@ -273,12 +273,108 @@ final class MeetingRecordingClockCoreTests: XCTestCase {
         }
         var snapshot: (Int, [(Double, Double, MeetingSpeechActivity)]) { lock.withLock { (resets, values) } }
     }
-    private struct QuietModel: MeetingSpeechActivityFrameModel {
+    private nonisolated struct QuietModel: MeetingSpeechActivityFrameModel {
         let evidence: ActivityEvidence
         mutating func probability(samples: [Float], reset: Bool) throws -> Float {
             if reset { evidence.reset() }
             return 0.01
         }
+    }
+
+    private nonisolated struct HeldQuietModel: MeetingSpeechActivityFrameModel {
+        let began: DispatchSemaphore
+        let release: DispatchSemaphore
+        var calls = 0
+        mutating func probability(samples: [Float], reset: Bool) throws -> Float {
+            self.calls += 1
+            if self.calls == 3 {
+                self.began.signal()
+                guard self.release.wait(timeout: .now() + 3) == .success else { throw CancellationError() }
+            }
+            return 0.01
+        }
+    }
+
+    func testSourceEndStillWaitsForTheLastAdmittedActivityPrediction() async throws {
+        let began = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        let worker = MeetingCaptureSpeechActivityWorker(
+            factory: { HeldQuietModel(began: began, release: release) },
+            clock: { 0 },
+            publish: { _, _, _ in }
+        )
+        for index in 0..<3 {
+            let start = Double(index) * 0.256
+            worker.offer(try sample(frames: 4096, at: start), start: start)
+        }
+        XCTAssertEqual(began.wait(timeout: .now() + 3), .success)
+        worker.finishInput()
+        let unblock = Task {
+            try await Task.sleep(for: .milliseconds(40))
+            release.signal()
+        }
+        let scored = await worker.awaitConfidentNonSpeech(start: 0.256, end: 0.768)
+        try await unblock.value
+        XCTAssertTrue(scored, "The queue is empty but the last prediction still owns a full frame")
+        worker.stop()
+        await worker.join()
+    }
+
+    func testStopEndsAPartialActivityWaitButNeverTurnsTheTailIntoSilence() async throws {
+        let evidence = ActivityEvidence()
+        let capture = MeetingPendingSpeechCapture(
+            originBox: MeetingLiveOriginBox(),
+            activityModel: { QuietModel(evidence: evidence) },
+            activitySources: [.you, .them],
+            onUpdate: { _ in }
+        )
+        let gate = MeetingTrackConfidentNonSpeechQuery(capture: capture)
+        let sample = try self.sample(frames: 9_600, at: 0)
+        let started = expectation(description: "The quiet prefix has been delivered")
+        let consumer = try MeetingProcessingPipeline.makeProgressiveMemoryAudioConsumer(
+            chunkSeconds: 2,
+            initialPreviewSeconds: 0.5,
+            previewIntervalSeconds: 0.5,
+            confidentlyNonSpeech: { await gate(.microphone, $0, $1) },
+            endActivityInput: { gate.finishInput(for: .microphone) },
+            recognize: { window, _ in
+                let update = try await window.next()
+                XCTAssertEqual(update?.samples.count, 9_600)
+                started.fulfill()
+                let quiet = await window.confidentlyNonSpeech(start: 0.256, end: 0.6)
+                XCTAssertFalse(quiet, "Unscored audio must go through the recognizer")
+                let last = try await window.next()
+                XCTAssertEqual(last?.endsRecording, true)
+                return .init(segments: [])
+            },
+            checkpoint: { _ in },
+            failure: { _ in XCTFail("Unexpected PCM failure") }
+        )
+        for kind in [MeetingAudioTrackKind.microphone, .applicationAudio] {
+            capture.offer(kind: kind, sampleBuffer: sample)
+        }
+        for _ in 0..<1_000 {
+            if capture.confidentlyNonSpeech(start: 0.256, end: 0.512)
+                && capture.confidentlyNonSpeech(source: .them, start: 0.256, end: 0.512) { break }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        XCTAssertTrue(capture.confidentlyNonSpeech(start: 0.256, end: 0.512))
+        XCTAssertTrue(consumer.enqueue(sample))
+        await fulfillment(of: [started], timeout: 3)
+        let start = ContinuousClock.now
+        try await consumer.finish()
+        let known = await gate(.microphone, 0.256, 0.512)
+        let incomplete = await gate(.microphone, 0.256, 0.6)
+        XCTAssertLessThan(start.duration(to: .now), .milliseconds(300))
+        XCTAssertTrue(known)
+        XCTAssertFalse(incomplete)
+        let other = Task { await gate(.applicationAudio, 0.256, 0.768) }
+        try await Task.sleep(for: .milliseconds(40))
+        capture.offer(kind: .applicationAudio, sampleBuffer: try self.sample(frames: 2_688, at: 0.6))
+        let otherQuiet = await other.value
+        XCTAssertTrue(otherQuiet, "Ending microphone input cannot close the other source")
+        await capture.stopAndWait()
+        let closed = await gate(.microphone, 0.256, 0.512)
+        XCTAssertFalse(closed)
     }
 
     func testSpeechActivityUsesMappedFrameEndsWithoutResettingForDriftOrScoringMuteGaps() async throws {
