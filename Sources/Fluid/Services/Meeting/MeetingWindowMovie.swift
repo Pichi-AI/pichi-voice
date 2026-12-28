@@ -118,7 +118,7 @@ final nonisolated class MeetingWindowMovieWriter {
     private let encoding: MeetingVideoEncoding
     private var first: CMTime?
     private var last: CMTime?
-    private var pixels: CVPixelBuffer?
+    private var latest: (time: CMTime, pixels: CVPixelBuffer)?
     private var blockedAt: CMTime?
 
     init(directory: URL, origin: CMTime, encoding: MeetingVideoEncoding) throws {
@@ -152,11 +152,22 @@ final nonisolated class MeetingWindowMovieWriter {
     }
 
     func append(_ image: CVPixelBuffer?, at time: CMTime) throws {
-        guard time.isNumeric, time >= origin, let frame = image ?? pixels else { return }
-        guard CVPixelBufferGetWidth(frame) == encoding.width, CVPixelBufferGetHeight(frame) == encoding.height else {
-            throw Status.codec
+        guard time.isNumeric, time >= origin else { return }
+        if let last, time <= last { return }
+        if let image {
+            if let latest, time <= latest.time { return }
+            guard CVPixelBufferGetWidth(image) == encoding.width, CVPixelBufferGetHeight(image) == encoding.height else {
+                throw Status.codec
+            }
+            // A slide change can be the last real frame until the next heartbeat.
+            // Keep one surface even when the encoder cannot accept it yet.
+            latest = (time, image)
         }
-        if let last, (time - last).seconds < (image == nil ? 1 : 1 / Double(encoding.fps) - 0.01) { return }
+        guard let latest, time >= latest.time else { return }
+        if let last {
+            let isRepeat = latest.time <= last
+            if (time - last).seconds < (isRepeat ? 1 : 1 / Double(encoding.fps) - 0.01) { return }
+        }
         if first == nil {
             do {
                 try MeetingWindowMovie(startSeconds: (time - origin).seconds, endSeconds: nil, status: .recording).save(in: directory)
@@ -171,9 +182,8 @@ final nonisolated class MeetingWindowMovieWriter {
             if let blockedAt, (time - blockedAt).seconds > 3 { throw Status.codec }
             return
         }
-        guard adaptor.append(frame, withPresentationTime: time - first) else { throw self.failure }
+        guard adaptor.append(latest.pixels, withPresentationTime: time - first) else { throw self.failure }
         blockedAt = nil
-        pixels = frame
         last = time
     }
 
@@ -183,7 +193,7 @@ final nonisolated class MeetingWindowMovieWriter {
     }
 
     func finish(at time: CMTime, reason: Status) async -> Status {
-        pixels = nil
+        latest = nil
         guard let first, let last else {
             if writer.status == .writing { writer.cancelWriting() }
             return reason == .completed ? .unavailable : reason

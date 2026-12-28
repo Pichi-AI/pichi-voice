@@ -156,6 +156,45 @@ final class MeetingWindowVideoTests: XCTestCase {
         XCTAssertEqual(input.end?.1, lastTick)
     }
 
+    func testThrottledSlideIsDecodedOnTheNextEligibleTickWithoutStaleReplacements() async throws {
+        let encoding = MeetingVideoEncoding(size: .init(width: 1280, height: 720), quality: .p720)
+        let writer = try MeetingWindowMovieWriter(directory: folder, origin: origin, encoding: encoding)
+        let dark = try image(40), bright = try image(210)
+        func at(_ ms: Int64) -> CMTime { origin + CMTime(value: ms, timescale: 1_000) }
+        try writer.append(dark, at: at(0))
+        try writer.append(try image(100), at: at(50))
+        try writer.append(bright, at: at(150))
+        try writer.append(dark, at: at(100)) // older than the pending slide
+        try writer.append(dark, at: at(150)) // duplicate timestamp
+        try writer.append(nil, at: at(160)) // still too soon for a picture
+        try writer.append(nil, at: at(250))
+        try writer.append(dark, at: at(200)) // older than the last encoded tick
+        try writer.append(nil, at: at(350)) // too soon to repeat an unchanged slide
+        try writer.append(nil, at: at(1_250))
+        let status = await writer.finish(at: at(1_500), reason: .completed)
+        XCTAssertEqual(status, .completed)
+
+        let asset = AVURLAsset(url: MeetingWindowMovie.url(in: folder))
+        let video = try await asset.loadTracks(withMediaType: .video)
+        let reader = try AVAssetReader(asset: asset)
+        let format = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        let output = AVAssetReaderTrackOutput(track: try XCTUnwrap(video.first), outputSettings: format)
+        reader.add(output)
+        XCTAssertTrue(reader.startReading())
+        var times: [Double] = []
+        while let sample = output.copyNextSampleBuffer() {
+            guard let frame = sample.imageBuffer else { continue }
+            CVPixelBufferLockBaseAddress(frame, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
+            let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(frame)).assumingMemoryBound(to: UInt8.self)
+            let center = CVPixelBufferGetBytesPerRow(frame) * (encoding.height / 2) + 4 * (encoding.width / 2)
+            XCTAssertEqual(Int(base[center]), times.isEmpty ? 40 : 210, accuracy: 10)
+            times.append(sample.presentationTimeStamp.seconds)
+        }
+        XCTAssertEqual(reader.status, .completed)
+        XCTAssertEqual(times, [0, 0.25, 1.25])
+    }
+
     func testRecordingPauseClosesCurrentOrStartingVideoWithoutTouchingAnotherSession() {
         let indicator = MeetingWindowVideoIndicator()
         let first = MeetingWindowVideoInput(), second = MeetingWindowVideoInput()
