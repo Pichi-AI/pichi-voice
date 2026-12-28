@@ -16,7 +16,11 @@ nonisolated struct ScopedConferenceModule: CommunicationObservationModule {
         guard profile.validation != .researchOnly, profile.nativeBundleIdentifiers.isEmpty,
               !profile.urlRules.isEmpty, !profile.callRules.prejoin.isEmpty,
               let semantic = try? SemanticCommunicationModule(descriptor: profile) else { return nil }
-        return .init(module: Self(semantic: semantic, requiresLocalPair: true), requiresExplicitBrowserPhase: true)
+        return .init(
+            module: Self(semantic: semantic, requiresLocalPair: true),
+            requiresExplicitBrowserPhase: true,
+            readsControlsNearLeaveButton: true
+        )
     }
 
     static func registration(_ profile: CommunicationModuleDescriptor) -> MeetingCommunicationModuleRegistration? {

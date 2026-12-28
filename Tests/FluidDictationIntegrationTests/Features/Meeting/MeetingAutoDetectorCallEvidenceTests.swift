@@ -181,11 +181,20 @@ private final class DetectorHarness {
 final class MeetingAutoDetectorCallEvidenceTests: XCTestCase {
     private nonisolated struct TabProbe: MeetingCommunicationObservationReading {
         let snapshots: [CommunicationObservationSnapshot]
+        var unavailable = false
+        func requestCallWindows(application: MeetingApplicationIdentity, modules: MeetingCommunicationModuleSnapshot,
+                                completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void) {
+            completion(unavailable ? nil : snapshots.compactMap { snapshot in
+                guard let evidence = modules.resolve(snapshot) else { return nil }
+                return .init(snapshot: snapshot, evidence: evidence, acquiredAtHostTime: 1)
+            })
+        }
         func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?,
                      allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
                      completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void) {
             XCTAssertTrue(allowFocusedBrowserWindow)
             XCTAssertNotNil(boundDocument)
+            if unavailable { completion(nil); return }
             completion(snapshots.compactMap { snapshot in
                 guard let evidence = modules.resolve(snapshot) else { return nil }
                 return .init(snapshot: snapshot, evidence: evidence, acquiredAtHostTime: 1)
@@ -194,6 +203,45 @@ final class MeetingAutoDetectorCallEvidenceTests: XCTestCase {
 
         func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?,
                        documentVersion: MeetingAXDocumentVersion?) -> Bool { true }
+    }
+
+    func testLostProbeDoesNotReuseStaleMeetConnection() async {
+        let h = DetectorHarness()
+        h.browserReader.result = .init(host: "meet.google.com", path: "/abc-defg-hij", callState: .inCall)
+        for unavailable in [true, false] {
+            let reader = MeetingModuleBrowserTabReader(legacy: h.browserReader, probe: TabProbe(snapshots: [], unavailable: unavailable))
+            let value = await reader.inputOwnerTab(bundleIdentifier: "com.google.Chrome", processID: 8)
+            XCTAssertNotEqual(value?.callState, .inCall)
+            XCTAssertNotEqual(value?.communicationCallState, .inCall)
+            if unavailable { XCTAssertNil(value) }
+        }
+    }
+
+    func testOnlyOneBackgroundCallWithItsOwnMicCanReplaceANonCallWindow() async throws {
+        let h = DetectorHarness()
+        let chrome = "com.google.Chrome"
+        let leave = CommunicationControlSnapshot(role: "AXButton", labels: ["Выйти из встречи"])
+        let mute = CommunicationControlSnapshot(role: "AXButton", labels: ["Включить микрофон"])
+        func snapshot(_ pid: Int32, _ id: UInt32, _ controls: [CommunicationControlSnapshot]) -> CommunicationObservationSnapshot {
+            .init(bundleIdentifier: chrome, processID: pid, windowID: id, documentURL: "https://telemost.yandex.ru/j/12345678901234", controls: controls)
+        }
+        h.browserReader.result = .init(host: "example.invalid", path: "/notes")
+        let live = snapshot(8, 44, [leave, mute])
+        let reader = MeetingModuleBrowserTabReader(legacy: h.browserReader, probe: TabProbe(snapshots: [live]))
+        let focused = await reader.frontmostTabURL(bundleIdentifier: chrome, processID: 8)
+        XCTAssertEqual(focused, h.browserReader.result)
+        let known = await reader.inputOwnerTab(bundleIdentifier: chrome, processID: 8)
+        XCTAssertEqual(known?.verifiedWindowID, 44)
+        XCTAssertEqual(known?.communicationModuleID, "yandex-telemost")
+        XCTAssertEqual(known?.callState, .inCall)
+        for rows in [[snapshot(9, 44, [leave, mute])], [snapshot(8, 44, [leave])], [live, snapshot(8, 45, [leave, mute])]] {
+            let ambiguous = MeetingModuleBrowserTabReader(legacy: h.browserReader, probe: TabProbe(snapshots: rows))
+            let value = await ambiguous.inputOwnerTab(bundleIdentifier: chrome, processID: 8)
+            XCTAssertEqual(value, h.browserReader.result)
+        }
+        h.browserReader.result = .init(host: "meet.google.com", path: "/abc-defg-hij")
+        let preview = await reader.inputOwnerTab(bundleIdentifier: chrome, processID: 8)
+        XCTAssertNotEqual(preview?.callState, .inCall)
     }
 
     func testMeetPreviewConflictCannotFallBackToLegacyConnectedTab() async throws {
@@ -983,6 +1031,28 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         events.changed?()
         await h.detector.pollTick()
         XCTAssertEqual(h.prompts.map(\.pid), [20])
+    }
+
+    func testConfirmedBrowserWindowInBackgroundRechecksExactWindowBeforeStart() async throws {
+        let h = DetectorHarness()
+        let changes = prepare(h)
+        defer { h.detector.stop() }
+        h.workspace.frontmostProcessID = 21
+        h.audioProcessActivity.reading = snapshot(chrome)
+        h.browserReader.result = call
+        h.browserReader.result?.verifiedWindowID = 302
+        changes.changed?()
+        await h.detector.pollTick()
+        let id = try XCTUnwrap(h.prompts.first?.episodeID)
+        let initial = await h.detector.verifyStart(episodeID: id)
+        XCTAssertTrue(initial)
+        h.browserReader.result?.verifiedWindowID = 303
+        let changed = await h.detector.verifyStart(episodeID: id)
+        XCTAssertFalse(changed)
+        changes.changed?()
+        await h.detector.pollTick()
+        XCTAssertNil(h.detector.automaticTarget)
+        XCTAssertFalse(h.detector.canStart(episodeID: id))
     }
 
     func testBrowserRequiresLiveControlsAndSameRoomAtTap() async throws {

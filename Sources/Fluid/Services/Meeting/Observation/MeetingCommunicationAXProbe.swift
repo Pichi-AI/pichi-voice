@@ -46,10 +46,9 @@ nonisolated enum MeetingWindowFocus {
             return element
         }
         let main = try element(app, kAXMainWindowAttribute as String, &reader)
-        var child = try element(app, kAXFocusedUIElementAttribute as String, &reader)
-        if child == nil {
-            child = try element(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute as String, &reader)
-        }
+        // Reader sets a per-element messaging timeout. Never pass a system-wide
+        // element here: doing so would change the timeout of every AX client in Pichi.
+        let child = try element(app, kAXFocusedUIElementAttribute as String, &reader)
         var window: AXUIElement?
         if let child {
             window = try element(child, kAXWindowAttribute as String, &reader)
@@ -79,11 +78,20 @@ nonisolated struct MeetingCommunicationObservation: Sendable {
 }
 
 nonisolated protocol MeetingCommunicationObservationReading: Sendable {
+    func requestCallWindows(application: MeetingApplicationIdentity, modules: MeetingCommunicationModuleSnapshot,
+                            completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void)
     /// An unavailable read must not be counted as another app with zero active calls.
     func request(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?,
                  allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
                  completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void)
     func ownsFocus(application: MeetingApplicationIdentity, windowID: UInt32, boundDocument: String?, documentVersion: MeetingAXDocumentVersion?) -> Bool
+}
+
+extension MeetingCommunicationObservationReading {
+    func requestCallWindows(application: MeetingApplicationIdentity, modules: MeetingCommunicationModuleSnapshot,
+                            completion: @escaping @Sendable ([MeetingCommunicationObservation]?) -> Void) {
+        completion(nil)
+    }
 }
 
 /// Native Teams and Slack wrap their entire web content in a scroll area. Prune history/list
@@ -127,6 +135,19 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
     func request(application: MeetingApplicationIdentity, boundWindowID: UInt32? = nil,
                  boundDocument: String? = nil, allowFocusedBrowserWindow: Bool = false, modules: MeetingCommunicationModuleSnapshot,
                  completion: @escaping Completion) {
+        enqueue(application: application, boundWindowID: boundWindowID, boundDocument: boundDocument,
+                allowFocusedBrowserWindow: allowFocusedBrowserWindow, modules: modules, otherWindows: false, completion: completion)
+    }
+
+    func requestCallWindows(application: MeetingApplicationIdentity, modules: MeetingCommunicationModuleSnapshot,
+                            completion: @escaping Completion) {
+        enqueue(application: application, boundWindowID: nil, boundDocument: nil, allowFocusedBrowserWindow: false,
+                modules: modules, otherWindows: true, completion: completion)
+    }
+
+    private func enqueue(application: MeetingApplicationIdentity, boundWindowID: UInt32?,
+                         boundDocument: String?, allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
+                         otherWindows: Bool, completion: @escaping Completion) {
         let accepted = self.admissionLock.withLock { () -> Bool in
             guard self.admitted < 2 else { return false }
             self.admitted += 1; return true
@@ -135,14 +156,16 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
         self.queue.async {
             defer { self.admissionLock.withLock { self.admitted -= 1 } }
             completion(self.read(application: application, boundWindowID: boundWindowID,
-                                 boundDocument: boundDocument, allowFocusedBrowserWindow: allowFocusedBrowserWindow, modules: modules))
+                                 boundDocument: boundDocument, allowFocusedBrowserWindow: allowFocusedBrowserWindow,
+                                 modules: modules, otherWindows: otherWindows))
         }
     }
 
     func invalidate() { self.queue.async { self.cache.removeAll(); self.lastDiscovery.removeAll() } }
 
     private func read(application: MeetingApplicationIdentity, boundWindowID: UInt32?, boundDocument: String?,
-                      allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot) -> [MeetingCommunicationObservation]? {
+                      allowFocusedBrowserWindow: Bool, modules: MeetingCommunicationModuleSnapshot,
+                      otherWindows: Bool) -> [MeetingCommunicationObservation]? {
         guard AXIsProcessTrusted(), let pid = application.processID,
               NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == application.bundleIdentifier else { return nil }
         let candidates = modules.registry.candidates(bundleIdentifier: application.bundleIdentifier)
@@ -163,7 +186,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                 if let value = try reader.value(app, kAXFocusedWindowAttribute as String) {
                     return MeetingWindowFocus.owned(value, pid: pid)
                 }
-                guard pinnedTab else { return nil }
+                guard browser, allowFocusedBrowserWindow else { return nil }
                 return try MeetingWindowFocus.recover(app: app, pid: pid, reader: &reader)
             }
             let windows = try Self.observationWindows(
@@ -171,13 +194,26 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
             ) { try focused(&reader) }
             guard windows.count <= 16 else { return nil }
             var results: [MeetingCommunicationObservation] = []
+            var candidateDocument: String?
             for window in windows {
+                if otherWindows {
+                    // Only the top-level document of a verified owner's windows.
+                    // Do not enumerate tabs, history or page text.
+                    guard browser, MeetingWindowFocus.owned(window, pid: pid) != nil,
+                          let raw = try reader.string(window, kAXDocumentAttribute as String),
+                          let doc = Self.documentIdentity(raw),
+                          candidates.contains(where: { $0.matches(bundleIdentifier: application.bundleIdentifier, documentURL: doc) })
+                    else { continue }
+                    guard candidateDocument == nil else { return nil }
+                    candidateDocument = doc
+                }
                 guard let frame = try reader.frame(window),
                       let descriptor = MeetingMuteControlLocator.matchingWindow(processID: pid, frame: frame,
                         title: try reader.string(window, kAXTitleAttribute as String), windows: descriptors) else { continue }
                 let key = "\(pid):\(descriptor.windowID)"
                 let rediscover = Self.discoveryInterval(
-                    browser: browser && allowFocusedBrowserWindow, document: boundDocument, windowID: boundWindowID
+                    browser: browser && (allowFocusedBrowserWindow || otherWindows),
+                    document: boundDocument ?? candidateDocument, windowID: boundWindowID
                 )
                 var cached = self.cache[key]
                 if ProcessInfo.processInfo.systemUptime - (self.lastDiscovery[key] ?? -.infinity) >= rediscover { cached = nil; self.cache[key] = nil }
@@ -195,7 +231,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                     if browser {
                         guard let path = try Hierarchy.outerDocument(in: window, reader: &reader), let area = path.last,
                               let rawURL = try reader.documentURL(area), let document = Self.documentIdentity(rawURL),
-                              boundDocument == nil || boundDocument == document,
+                              (boundDocument ?? candidateDocument).map({ $0 == document }) ?? true,
                               candidates.contains(where: { $0.matches(bundleIdentifier: application.bundleIdentifier, documentURL: document) }) else { continue }
                         areaPath = path
                         browserURL = rawURL
@@ -230,6 +266,11 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                 }
                 guard let current = cached else { continue }
                 let document = current.surface.document
+                if otherWindows {
+                    guard let raw = try reader.string(window, kAXDocumentAttribute as String),
+                          let candidateDocument, candidateDocument == document,
+                          Self.documentIdentity(raw) == document else { return nil }
+                }
                 guard boundDocument == nil || boundDocument == document else { self.cache[key] = nil; continue }
                 let controls = try current.surface.controls.compactMap { item -> CommunicationControlSnapshot? in
                     guard let element = item.path.last else { return nil }
@@ -243,7 +284,7 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                     results.append(.init(snapshot: snapshot, evidence: evidence, acquiredAtHostTime: began, documentVersion: current.surface.documentVersion))
                 }
             }
-            if pinnedTab, let window = windows.first {
+            if browser, allowFocusedBrowserWindow, (pinnedTab || listed.isEmpty), let window = windows.first {
                 guard let current = try focused(&reader), CFEqual(window, current) else { return nil }
             }
             return results

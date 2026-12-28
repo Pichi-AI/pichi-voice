@@ -113,6 +113,7 @@ final class MeetingAutoDetector {
         var explicitCallEndedAt: Date?
         var unregistered = false
         var genericMatch: MeetingGenericCallMatch?
+        var verifiedBrowserWindowID: UInt32?
         var previewSource: Preview?
         var joinedFromPreview = false
     }
@@ -141,6 +142,7 @@ final class MeetingAutoDetector {
         var key: String
         var windowID: UInt32?
         var confirmedAt: Date
+        var browserWindowID: UInt32?
         var consumed = false
         var duplicateEpisodeRejectionLogged = false
     }
@@ -537,7 +539,13 @@ final class MeetingAutoDetector {
             guard self.needsWindow(record) else { continue }
             let lastPoll = self.lastBrowserPollAt[pid]
             guard immediate || lastPoll.map({ now.timeIntervalSince($0) >= 2 }) ?? true else { continue }
-            let url = await self.browserTabReader.frontmostTabURL(bundleIdentifier: record.bundleIdentifier, processID: pid)
+            let url: BrowserTabURL?
+            if self.inputListening, record.processAudioWasActive, !self.audioQueryUnknown,
+               !self.ambiguousOwners.contains(pid), self.isBrowserDetectionEnabled() {
+                url = await self.browserTabReader.inputOwnerTab(bundleIdentifier: record.bundleIdentifier, processID: pid)
+            } else {
+                url = await self.browserTabReader.frontmostTabURL(bundleIdentifier: record.bundleIdentifier, processID: pid)
+            }
             guard self.isCurrentRun(runGeneration), self.inputRevision == self.sampledRevision, self.shouldObserve(record),
                   self.records[pid]?.incarnation == record.incarnation
             else { continue }
@@ -813,6 +821,7 @@ final class MeetingAutoDetector {
         }
         guard record.processAudioWasActive else { return }
         record.genericMatch = match
+        record.verifiedBrowserWindowID = nil
         record.hasLiveWindow = true
         record.windowLostAt = nil
         record.windowEvidenceAt = now
@@ -1184,6 +1193,7 @@ final class MeetingAutoDetector {
         let wasLiveWindow = self.records[pid]?.hasLiveWindow == true
         self.records[pid]?.windowEvidenceAt = now
         self.records[pid]?.windowEvidenceKey = "url:\(url.host)\(url.path)"
+        self.records[pid]?.verifiedBrowserWindowID = url.verifiedWindowID
         self.records[pid]?.hasLiveWindow = true
         self.records[pid]?.windowLostAt = nil
         if !wasLiveWindow {
@@ -1265,7 +1275,8 @@ final class MeetingAutoDetector {
         let identifiedZoom = self.inputListening && audioEvidenceSource == .process
             && record.bundleIdentifier == "us.zoom.xos" && record.hasLiveWindow
         let joinedInBrowser = self.inputListening && audioEvidenceSource == .process &&
-            record.tier == .browserTier2 && record.joinedFromPreview && record.communicationCallState == .inCall
+            record.tier == .browserTier2 && (record.joinedFromPreview || record.verifiedBrowserWindowID != nil)
+            && record.communicationCallState == .inCall
         guard frontmostPasses || identifiedZoom || joinedInBrowser else {
             self.logConfirmRejected("frontmost", record: record)
             return
@@ -1318,7 +1329,8 @@ final class MeetingAutoDetector {
             tier: record.tier,
             key: episodeKey,
             windowID: record.tier == .nativeTier1 ? record.windowEvidenceWindowID : nil,
-            confirmedAt: now
+            confirmedAt: now,
+            browserWindowID: record.verifiedBrowserWindowID
         )
         self.episodesByKey[episodeKey] = episode
         self.lastLoggedRejectionByPID[pid] = nil
@@ -1382,6 +1394,7 @@ final class MeetingAutoDetector {
                   self.committedRevision == self.inputRevision,
                   let record = self.records[episode.pid], self.shouldObserve(record),
                   record.bundleIdentifier == episode.bundleIdentifier,
+                  episode.browserWindowID == nil || episode.browserWindowID == record.verifiedBrowserWindowID,
                   record.processAudioWasActive, record.hasLiveWindow,
                   episode.key == "pid:\(record.pid)|\(record.windowEvidenceKey ?? "")" else { return false }
         }
@@ -1398,7 +1411,8 @@ final class MeetingAutoDetector {
             let current = await self.connectedWindow(for: record)
             guard generic.sameCall(as: current), generic.documentID == nil || self.isBrowserDetectionEnabled() else { return false }
         } else if record.tier == .browserTier2 {
-            guard let url = await self.browserTabReader.frontmostTabURL(bundleIdentifier: record.bundleIdentifier, processID: record.pid),
+            guard let url = await self.browserTabReader.inputOwnerTab(bundleIdentifier: record.bundleIdentifier, processID: record.pid),
+                  episode.browserWindowID == nil || episode.browserWindowID == url.verifiedWindowID,
                   url.callState == .inCall || url.communicationCallState == .inCall,
                   record.windowEvidenceKey == "url:\(url.host)\(url.path)" else { return false }
         } else {
@@ -1577,6 +1591,7 @@ final class MeetingAutoDetector {
                   episode.tier == .nativeTier1 || self.isBrowserDetectionEnabled(),
                   let record = self.records[episode.pid],
                   record.bundleIdentifier == episode.bundleIdentifier,
+                  episode.browserWindowID == nil || episode.browserWindowID == record.verifiedBrowserWindowID,
                   episode.key == "pid:\(episode.pid)|\(record.windowEvidenceKey ?? "")",
                   record.hasLiveWindow,
                   record.processAudioInactiveAt == nil

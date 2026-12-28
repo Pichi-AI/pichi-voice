@@ -298,6 +298,8 @@ nonisolated struct BrowserTabURL: Equatable {
     var callState: MeetingBrowserCallState = .unknown
     var communicationCallState: CommunicationCallState? = nil
     var communicationModuleID: String? = nil
+    /// Positive, current control evidence, independent of which browser window has focus.
+    var verifiedWindowID: UInt32?
 }
 
 extension BrowserTabURL {
@@ -318,6 +320,13 @@ extension BrowserTabURL {
 protocol BrowserTabReading: AnyObject {
     /// nil = unreadable or the circuit breaker tripped — callers must fail closed (no prompt).
     func frontmostTabURL(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL?
+    func inputOwnerTab(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL?
+}
+
+extension BrowserTabReading {
+    func inputOwnerTab(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL? {
+        await frontmostTabURL(bundleIdentifier: bundleIdentifier, processID: processID)
+    }
 }
 
 /// Our own recording/dictation/preview state, read without materializing the meeting coordinator.

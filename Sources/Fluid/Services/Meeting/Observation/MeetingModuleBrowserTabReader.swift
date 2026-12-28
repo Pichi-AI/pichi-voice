@@ -14,20 +14,43 @@ final class MeetingModuleBrowserTabReader: BrowserTabReading {
         self.probe = probe
     }
     func frontmostTabURL(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL? {
+        await read(bundleIdentifier: bundleIdentifier, processID: processID, otherWindows: false)
+    }
+
+    func inputOwnerTab(bundleIdentifier: String, processID: Int32) async -> BrowserTabURL? {
+        await read(bundleIdentifier: bundleIdentifier, processID: processID, otherWindows: true)
+    }
+
+    private func read(bundleIdentifier: String, processID: Int32, otherWindows: Bool) async -> BrowserTabURL? {
         guard var url = await self.legacy.frontmostTabURL(bundleIdentifier: bundleIdentifier, processID: processID) else { return nil }
+        guard !Task.isCancelled else { return nil }
         let modules = MeetingCommunicationModuleHost.snapshot
         let document = "https://" + url.host + url.path
-        guard modules.registry.candidates(bundleIdentifier: bundleIdentifier).contains(where: { $0.matches(bundleIdentifier: bundleIdentifier, documentURL: document) }) else { return url }
         let application = MeetingApplicationIdentity(bundleIdentifier: bundleIdentifier, processID: processID, displayName: bundleIdentifier)
-        let observations: [MeetingCommunicationObservation] = await withCheckedContinuation { continuation in
+        guard modules.registry.candidates(bundleIdentifier: bundleIdentifier).contains(where: { $0.matches(bundleIdentifier: bundleIdentifier, documentURL: document) }) else {
+            guard otherWindows, url.callState == .unknown,
+                  !url.hasLiveMeetingEvidence(bundleIdentifier: bundleIdentifier) else { return url }
+            let rows: [MeetingCommunicationObservation]? = await withCheckedContinuation { continuation in
+                self.probe.requestCallWindows(application: application, modules: modules) { continuation.resume(returning: $0) }
+            }
+            guard !Task.isCancelled else { return nil }
+            return Self.uniqueConnectedWindow(rows, application: application, modules: modules) ?? url
+        }
+        let observations: [MeetingCommunicationObservation]? = await withCheckedContinuation { continuation in
             // Chrome can return an empty AXWindows array for the selected tab.
             // The fallback still has to match this exact document and its owner.
             self.probe.request(application: application, boundWindowID: nil, boundDocument: document, allowFocusedBrowserWindow: true, modules: modules) {
-                continuation.resume(returning: $0 ?? [])
+                continuation.resume(returning: $0)
             }
         }
         guard !Task.isCancelled else { return nil }
-        let bound = observations.filter { $0.snapshot.documentURL == document }
+        // A changed focus or a saturated probe cannot re-authorize an older
+        // connected tab. Preserve a URL hint only for non-live legacy metadata.
+        if observations == nil, url.callState == .inCall { return nil }
+        let bound = (observations ?? []).filter {
+            $0.snapshot.documentURL == document && $0.snapshot.processID == processID
+                && $0.snapshot.bundleIdentifier == bundleIdentifier
+        }
         // During navigation the outgoing preview and incoming toolbar can coexist.
         // Do not let an older URL-only reader turn that conflict into a connected call.
         if bound.contains(where: { observation in
@@ -42,7 +65,9 @@ final class MeetingModuleBrowserTabReader: BrowserTabReading {
         if matching.count == 1, let evidence = matching.first?.evidence {
             url.communicationCallState = evidence.callState; url.communicationModuleID = evidence.moduleID
             switch evidence.callState {
-            case .inCall: url.callState = .inCall
+            case .inCall:
+                url.callState = .inCall
+                if evidence.microphoneState != .indeterminate { url.verifiedWindowID = matching[0].snapshot.windowID }
             case .ended: url.callState = .ended
             case .prejoin, .ringing, .onHold, .indeterminate: url.callState = .unknown
             }
@@ -52,10 +77,35 @@ final class MeetingModuleBrowserTabReader: BrowserTabReading {
         guard let legacy = modules.registrations.first(where: {
             $0.allowsLegacyURLDetection && $0.module.matches(bundleIdentifier: bundleIdentifier, documentURL: document)
         }) else { return nil }
+        if url.callState == .inCall { url.callState = .unknown }
         if url.hasLiveMeetingEvidence(bundleIdentifier: bundleIdentifier) {
             url.communicationModuleID = legacy.module.descriptor.id
         }
         return url
+    }
+
+    /// Only one independently confirmed room may substitute for an unrelated
+    /// front window. No inference from a title, the last URL or a mute icon.
+    static func uniqueConnectedWindow(
+        _ rows: [MeetingCommunicationObservation]?,
+        application: MeetingApplicationIdentity,
+        modules: MeetingCommunicationModuleSnapshot
+    ) -> BrowserTabURL? {
+        guard let rows, rows.count == 1, let row = rows.first,
+              row.snapshot.processID == application.processID, row.snapshot.bundleIdentifier == application.bundleIdentifier,
+              row.snapshot.windowID != 0, row.evidence.callState == .inCall,
+              row.evidence.microphoneState != .indeterminate,
+              let document = row.snapshot.documentURL, let components = URLComponents(string: document),
+              components.scheme == "https", components.port == nil || components.port == 443,
+              components.user == nil, components.password == nil, let host = components.host,
+              let registration = modules.registration(id: row.evidence.moduleID),
+              registration.module.matches(bundleIdentifier: application.bundleIdentifier, documentURL: document)
+        else { return nil }
+        return BrowserTabURL(
+            host: host, path: components.path, callState: .inCall,
+            communicationCallState: .inCall, communicationModuleID: row.evidence.moduleID,
+            verifiedWindowID: row.snapshot.windowID
+        )
     }
 }
 #endif

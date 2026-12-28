@@ -136,6 +136,11 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         let telemost = MeetingCommunicationModuleHost.snapshot.registration(id: "yandex-telemost")
         XCTAssertEqual(telemost?.readsControlsNearLeaveButton, true)
         XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.registration(id: "google-meet")?.readsControlsNearLeaveButton, false)
+        for id in ["kontur-talk", "mts-link"] {
+            XCTAssertEqual(MeetingCommunicationModuleHost.snapshot.registration(id: id)?.readsControlsNearLeaveButton, true)
+            let peers = others.filter { $0.path.last != "buttonMic" }
+            XCTAssertTrue(Hierarchy.localMicrophone(near: [leave], among: peers).isEmpty)
+        }
     }
 
     func testTelemostKeepsOnlyLocalToolbarMuteWithParticipantsAndSidebarOpen() throws {
