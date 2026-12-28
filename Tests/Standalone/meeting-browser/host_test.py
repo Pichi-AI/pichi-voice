@@ -7,6 +7,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 
 TOOLS = Path(__file__).resolve().parents[3] / "tools/meeting-browser"
@@ -37,6 +38,34 @@ class HostTests(unittest.TestCase):
             manage("install", EXTENSION, self.root)
         self.assertEqual(self.manifest.read_bytes(), b"foreign")
         self.assertFalse(self.folder.exists())
+
+    def test_sign_before_registration_and_leave_no_partial_installation_on_failure(self):
+        with self.assertRaises(ValueError):
+            manage("install", EXTENSION, self.root, "--unexpected")
+        with self.assertRaises(ValueError):
+            manage("uninstall", EXTENSION, self.root, "b" * 40)
+        compiled = b"fixture"
+        identity = "b" * 40
+
+        def invoke(args, check):
+            self.assertTrue(check)
+            self.assertFalse(self.folder.exists() or self.manifest.exists())
+            binary = Path(args[-1])
+            if args[0] == "xcrun":
+                binary.write_bytes(compiled)
+            elif args[1] == "--force":
+                self.assertEqual(args[args.index("--sign") + 1], identity)
+                self.assertIn("runtime", args)
+                binary.write_bytes(compiled + b"-signed")
+            else:
+                self.assertEqual(args[:3], ["codesign", "--verify", "--strict"])
+                self.assertEqual(binary.read_bytes(), compiled + b"-signed")
+                raise subprocess.CalledProcessError(1, args)
+
+        with mock.patch.object(subprocess, "run", side_effect=invoke):
+            with self.assertRaises(subprocess.CalledProcessError):
+                manage("install", EXTENSION, self.root, identity)
+        self.assertFalse(self.folder.exists() or self.manifest.exists())
 
     def test_installation_and_framing(self):
         manage("install", EXTENSION, self.root)

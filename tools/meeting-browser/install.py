@@ -25,9 +25,12 @@ def create(path, content, mode, created):
         output.write(content)
 
 
-def manage(action, extension_id, support):
+def manage(action, extension_id, support, signing_identity=None):
     require(action in ("install", "uninstall"), "Invalid action")
     require(re.fullmatch("[a-p]{32}", extension_id), "Expected the 32-letter Chrome extension ID")
+    if signing_identity is not None:
+        require(action == "install" and re.fullmatch("[A-Fa-f0-9]{40}", signing_identity),
+                "Expected the signing identity fingerprint for installation")
     folder = support / "PichiMeetingBridge"
     host = folder / "pichi-meeting-host"
     receipt = folder / "installed.sha256"
@@ -48,6 +51,10 @@ def manage(action, extension_id, support):
             built = Path(scratch) / host.name
             subprocess.run(["xcrun", "swiftc", "-O", str(Path(__file__).with_name("host.swift")),
                             "-o", str(built)], check=True)
+            if signing_identity is not None:
+                subprocess.run(["codesign", "--force", "--sign", signing_identity, "--options", "runtime",
+                                "--identifier", NAME, "--timestamp", str(built)], check=True)
+                subprocess.run(["codesign", "--verify", "--strict", str(built)], check=True)
             binary = built.read_bytes()
         manifest.parent.mkdir(parents=True, exist_ok=True)
         folder.mkdir(mode=0o700)
@@ -83,8 +90,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["install", "uninstall"])
     parser.add_argument("extension_id")
+    parser.add_argument("--signing-identity", help="Optional Developer ID Application signing identity fingerprint")
     args = parser.parse_args()
     try:
-        manage(args.action, args.extension_id, Path.home() / "Library/Application Support")
+        manage(args.action, args.extension_id, Path.home() / "Library/Application Support", args.signing_identity)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
