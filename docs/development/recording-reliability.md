@@ -112,8 +112,9 @@ Their capture and first transcription never saw compressed sound.
   start at once. It takes no mutation gate, which would make a start fail.
 - On the Mac it waits for the charger and for a cool machine. Afterwards the file system compresses
   the recognition results (`MeetingResultFileCompression`): same bytes, size and hash for every reader.
-- The store keeps the new places of the last recordings, so a title or a correction that was read
-  before and is saved after cannot name captured files again.
+- When saving an edit to a finished CAF recording, the store checks its current manifest for
+  verified replacement paths and audio deletion. An old edit cannot revert a migration or
+  restore deleted sound, even after a relaunch. Live capture checkpoints skip this lookup.
 - A player or an export holds a `MeetingAudioReading`; captures are not deleted meanwhile.
   Deleting a recording or its sound joins the work first.
 

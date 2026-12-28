@@ -135,8 +135,6 @@ actor MeetingSessionStore: MeetingSessionStoring {
     private let rootDirectory: URL
     private let automaticTitleOwnership: MeetingProfileOwnership
     private let encoder: JSONEncoder
-    /// Pichi: the last recordings whose sound became compact, for a save that began before it.
-    private var latestCompactAudio: [(id: MeetingSessionID, copies: [MeetingAudioChunkID: MeetingAudioAsset])] = []
     private let decoder: JSONDecoder
     private var tombstonedIDs: Set<MeetingSessionID> = []
     private var encryptedSessionIDs: Set<MeetingSessionID> = []
@@ -320,12 +318,12 @@ actor MeetingSessionStore: MeetingSessionStoring {
     }
 
     func save(_ unchecked: MeetingSession) throws {
-        let session = self.keepingCompactAudio(unchecked)
-        guard !self.tombstonedIDs.contains(session.id) else {
+        guard !self.tombstonedIDs.contains(unchecked.id) else {
             throw MeetingSessionStoreError.sessionDeleted
         }
-        try session.validateForPersistence()
-        try self.validateEncryptionSelection(session)
+        try unchecked.validateForPersistence()
+        try self.validateEncryptionSelection(unchecked)
+        let session = try self.keepingCompactAudio(unchecked)
         try self.prepareRootDirectory()
         let directory = self.sessionDirectoryURL(for: session.id)
         if !self.fileSystem.manager.fileExists(atPath: directory.path) {
@@ -394,25 +392,47 @@ actor MeetingSessionStore: MeetingSessionStoring {
                           expectedOwnership: MeetingProfileOwnership?) throws -> MeetingSession? {
         guard var session = try self.readTranscript(id: id), session.retention.audioDeletedAt == nil,
               expectedOwnership.map({ $0.matchesPersistedOwner(session.profileOwnership) }) ?? true else { return nil }
-        // Known before the save, so whoever read the recording earlier cannot bring the old places back.
-        self.latestCompactAudio.removeAll { $0.id == id }
-        self.latestCompactAudio.append((id, copies))
-        if self.latestCompactAudio.count > 3 { self.latestCompactAudio.removeFirst() }
         if session.keepCompactAudio(copies) { try self.save(session) }
         return session
     }
 
-    /// Pichi: a title, a correction or a note may be saved from a copy that was read before the sound
-    /// became compact. It would name captured files that are gone or about to go.
-    private func keepingCompactAudio(_ session: MeetingSession) -> MeetingSession {
-        guard session.retention.audioDeletedAt == nil,
-              let copies = self.latestCompactAudio.last(where: { $0.id == session.id })?.copies else { return session }
-        let directory = self.sessionDirectoryURL(for: session.id)
+    /// A completed CAF recording can be edited long after its files were replaced.
+    /// Read the current manifest in this actor turn, even after relaunch. Capture checkpoints,
+    /// transcript-only sessions and recordings stored directly as AAC avoid this read.
+    private func keepingCompactAudio(_ session: MeetingSession) throws -> MeetingSession {
+        guard session.state == .completed, session.savesAudio,
+              session.audioTracks.contains(where: { track in
+                  track.chunks.contains { $0.captureAnalysisAsset?.encoding == .linearPCMFloat32CAFV1 }
+              }) else { return session }
+        let url = self.sessionManifestURL(for: session.id)
+        guard self.fileSystem.manager.fileExists(atPath: url.path) else { throw MeetingSessionStoreError.sessionDeleted }
+        let current = try self.decodeSession(at: url)
+        guard (session.profileOwnership ?? .guest).matchesPersistedOwner(current.profileOwnership) else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
         var kept = session
-        _ = kept.keepCompactAudio(copies.filter { _, copy in
-            let attributes = try? self.fileSystem.manager.attributesOfItem(atPath: directory.appendingPathComponent(copy.relativeFilePath).path)
-            return (attributes?[.size] as? NSNumber)?.int64Value == copy.byteCount
-        })
+        if let deleted = current.retention.audioDeletedAt ?? session.retention.audioDeletedAt {
+            kept.retention.audioDeletedAt = deleted
+            for index in kept.audioTracks.indices { kept.audioTracks[index].chunks = [] }
+            return kept
+        }
+        let directory = url.deletingLastPathComponent()
+        for index in kept.audioTracks.indices {
+            let track = kept.audioTracks[index]
+            guard track.chunks.contains(where: { $0.captureAnalysisAsset?.presence == .ready }),
+                  let saved = current.audioTracks.first(where: { $0.id == track.id && $0.kind == track.kind }) else { continue }
+            let copies = Dictionary(uniqueKeysWithValues: saved.chunks.compactMap { chunk in
+                chunk.compactAudio.map { (chunk.id, $0) }
+            })
+            guard !copies.isEmpty else { continue }
+            for (position, chunk) in track.chunks.enumerated() {
+                guard chunk.captureAnalysisAsset?.encoding == .linearPCMFloat32CAFV1, let copy = copies[chunk.id],
+                      let replacement = chunk.replacingCapture(with: copy),
+                      let file = self.confinedRegularAssetURL(relativePath: copy.relativeFilePath, sessionDirectory: directory),
+                      FileSignature(of: file)?.size == copy.byteCount else { continue }
+                kept.audioTracks[index].chunks[position] = replacement
+            }
+        }
         return kept
     }
 

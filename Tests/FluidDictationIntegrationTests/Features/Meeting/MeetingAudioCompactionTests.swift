@@ -406,6 +406,104 @@ final class MeetingAudioCompactionTests: XCTestCase {
         XCTAssertNil(silent?.audioTracks[0].chunks.first?.compactAudio)
     }
 
+    func testLateEditsKeepCompactAudioAfterOtherMigrationsAndRelaunch() async throws {
+        let first = try await self.record()
+        let read = try await first.store.loadTranscript(id: first.id)
+        var stale = try XCTUnwrap(read)
+        let otherReader = MeetingSessionStore(rootDirectory: self.root, keepsTranscripts: true)
+        _ = try await otherReader.loadTranscript(id: first.id)
+        await self.compact(first)
+        let paths = (0..<3).map { "tracks/microphone/00000\($0).m4a" }
+        for _ in 0..<4 {
+            let next = try await self.record(tones: [440])
+            await self.compact(next, store: first.store)
+            XCTAssertEqual(try self.soundFiles(next), ["000000.m4a"])
+        }
+
+        // Check the stored metadata directly. A full audio load could repair a stale
+        // manifest from the ledger and hide the regression.
+        let fresh = MeetingSessionStore(rootDirectory: self.root)
+        for (index, writer) in [first.store, otherReader, fresh].enumerated() {
+            stale.title = "Late edit \(index)"
+            try await writer.save(stale)
+            let saved = try await MeetingSessionStore(rootDirectory: self.root).loadTranscript(id: first.id)
+            let edited = try XCTUnwrap(saved)
+            XCTAssertEqual(edited.title, stale.title)
+            XCTAssertEqual(edited.audioTracks[0].chunks.map(\.storedRelativeFilePath), paths)
+            XCTAssertEqual(edited.audioTracks[0].chunks.map(\.sha256), stale.audioTracks[0].chunks.map(\.sha256))
+            self.assertTones(try await self.materialized(edited, in: first.directory))
+        }
+    }
+
+    func testLateEditCannotUndoAudioDeletionOrRecreateADeletedCompactRecording() async throws {
+        let recording = try await self.record(tones: [660])
+        let before = try await self.stored(recording.id)
+        await self.compact(recording)
+        let read = try await recording.store.loadTranscript(id: recording.id)
+        let after = try XCTUnwrap(read)
+        XCTAssertNotNil(after.audioTracks[0].chunks.first?.compactAudio)
+
+        // First simulate the interval after the manifest was cleared but before tracks were removed.
+        var deleted = after
+        let when = Date(timeIntervalSince1970: 1_780_000_000)
+        deleted.retention.audioDeletedAt = when
+        deleted.audioTracks[0].chunks = []
+        try await recording.store.save(deleted)
+        for (index, snapshot) in [before, after].enumerated() {
+            var stale = snapshot
+            stale.title = "Still editable \(index)"
+            let writer = MeetingSessionStore(rootDirectory: self.root)
+            try await writer.save(stale)
+            let saved = try await recording.store.loadTranscript(id: recording.id)
+            XCTAssertEqual(saved?.title, stale.title)
+            XCTAssertEqual(saved?.retention.audioDeletedAt, when)
+            XCTAssertEqual(saved?.audioTracks[0].chunks, [])
+            try await recording.store.deleteAudioFiles(for: recording.id)
+        }
+        try await recording.store.delete(id: recording.id)
+        do {
+            try await MeetingSessionStore(rootDirectory: self.root).save(before)
+            XCTFail("A late edit must not recreate a deleted recording after restarting")
+        } catch MeetingSessionStoreError.sessionDeleted {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: recording.directory.path))
+    }
+
+    func testCompactEditsStayWithTheirOwnerAndLiveCheckpointsSkipTheLookup() async throws {
+        let recording = try await self.record(tones: [440])
+        let before = try await self.stored(recording.id)
+        let writer = MeetingSessionStore(rootDirectory: self.root)
+        var live = before
+        live.state = .recording
+        live.endedAt = nil
+        for _ in 0..<3 { try await writer.save(live) }
+        #if DEBUG
+        let decoded = await writer.parsedFilesForTesting
+        XCTAssertFalse(decoded.contains(before.id.uuidString))
+        #endif
+        try await writer.save(before)
+        await self.compact(recording)
+
+        var foreign = before
+        foreign.profileOwnership = .init(
+            profileID: "foreign",
+            issuer: "synthetic",
+            subject: "other",
+            internalUserID: nil,
+            organizationID: nil,
+            workspaceID: nil
+        )
+        foreign.title = "Another profile"
+        do {
+            try await writer.save(foreign)
+            XCTFail("A compact copy cannot be carried between owners")
+        } catch let error as CocoaError {
+            XCTAssertEqual(error.code, .fileWriteNoPermission)
+        }
+        let saved = try await writer.loadTranscript(id: recording.id)
+        XCTAssertEqual(saved?.title, before.title)
+        XCTAssertNotNil(saved?.audioTracks[0].chunks.first?.compactAudio)
+    }
+
     // MARK: - Beside other work
 
     func testARecordingThatStartsWhileTheWorkReadsItsFilesStopsItBeforeTheFirstCopy() async throws {
