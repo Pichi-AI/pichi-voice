@@ -107,6 +107,14 @@ streamingWitnesses = r'''
         await scope.waitForEncoderRelease()
         return try scope.profilesForCall(samples)
     }
+    func speakerVoiceProfiles(samples: [MeetingSpeakerVoiceSamples], bound: MeetingOwnerVoiceVerifier.SingleVoiceBound?)
+        async throws -> MeetingOwnerVoiceVerifier.Encoding {
+        let profiles = try await self.speakerVoiceProfiles(samples: samples)
+        if let first = profiles.first?.embeddings.first, let sample = samples.first, bound?.excludes(first, for: sample) == true {
+            return .excludedByFirstClip
+        }
+        return .measured(profiles)
+    }
 '''
 # Reuse the actual scorer, validity rules and observer. Only native encoder/model scopes
 # remain witnesses, so this harness cannot manufacture owner acceptance from nonempty input.

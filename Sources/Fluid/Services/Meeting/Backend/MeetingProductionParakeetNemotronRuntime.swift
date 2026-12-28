@@ -1338,15 +1338,23 @@ final nonisolated class MeetingParakeetNemotronRuntime: MeetingParakeetNemotronR
     /// model grant; earlier recipes invoke it after ASR and Nemotron residency ends.
     /// Only short, admitted single-speaker excerpts reach this local model; no audio is uploaded.
     func speakerVoiceProfiles(samples: [MeetingSpeakerVoiceSamples]) async throws -> [MeetingSpeakerVoiceProfile] {
+        let result = try await self.speakerVoiceProfiles(samples: samples, bound: nil)
+        guard case let .measured(profiles) = result else { return [] }
+        return profiles
+    }
+
+    func speakerVoiceProfiles(samples: [MeetingSpeakerVoiceSamples], bound: MeetingOwnerVoiceVerifier.SingleVoiceBound?)
+        async throws -> MeetingOwnerVoiceVerifier.Encoding {
         try Task.checkCancellation()
-        // Retained retries use the same immutable profile as live capture. Anonymous profiles
-        // neither advertise an owner snapshot nor load an encoder absent from their resource plan.
-        guard self.ownerVoiceVerificationEnabled, !samples.isEmpty else { return [] }
+        // Anonymous profiles never load an encoder absent from their resource plan.
+        guard self.ownerVoiceVerificationEnabled, !samples.isEmpty else { return .measured([]) }
         let began = MeetingPCMRuntimeDiagnostics.begin(.voice)
         defer { MeetingPCMRuntimeDiagnostics.completed(.voice, since: began, samples: samples.count) }
         return try MeetingSpeakerVoiceEncoder.encode(
-            samples: samples, directory: self.voiceModelDirectory,
-            validateDefaultRoot: self.usesDefaultVoiceModelDirectory
+            samples: samples,
+            directory: self.voiceModelDirectory,
+            validateDefaultRoot: self.usesDefaultVoiceModelDirectory,
+            bound: bound
         )
     }
 

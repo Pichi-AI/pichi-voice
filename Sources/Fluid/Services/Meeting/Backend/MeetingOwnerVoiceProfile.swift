@@ -71,6 +71,11 @@ nonisolated enum MeetingOwnerVoiceVerifier {
         }
         var ambiguityMargin: Float { 0.10 }
 
+        /// The two halves together must contain nine clean seconds for the near-mature rule.
+        func evidenceLimits(clipFrames: Int) -> Self {
+            self == .streamingV5Short && clipFrames < 72_000 ? .legacy : self
+        }
+
         /// Called only for V5's sole native voice at EOF. Both collectors select disjoint
         /// first/latest halves of the admitted signal. Never accept a repeated PCM clip.
         func forSingleVoiceAtEOF(_ samples: [MeetingSpeakerVoiceSamples]) -> Self {
@@ -89,6 +94,38 @@ nonisolated enum MeetingOwnerVoiceVerifier {
             case .streamingV5Short: "streamingV5Short"
             }
         }
+    }
+
+    /// A single failing reference comparison already rules out a complete-link match.
+    /// Never use a partial measurement for acceptance, ranking or refreshing an identity.
+    nonisolated struct SingleVoiceBound: Sendable {
+        private let references: [[Float]]
+        private let token: MeetingBackendSpeakerToken
+        private let frames: Int
+        let referenceLimit: Float
+
+        init?(policy: Policy, samples: [MeetingSpeakerVoiceSamples], owner: MeetingOwnerVoiceProfileSnapshot?) {
+            guard policy == .streamingV5Short, let owner, MeetingOwnerVoiceProfileStore.isValid(owner),
+                  samples.count == 1, let clips = samples.first?.clips, clips.count == 2,
+                  (48_000..<80_000).contains(clips[0].count), clips[0].count == clips[1].count else { return nil }
+            self.references = owner.embeddings
+            self.token = samples[0].token
+            self.frames = clips[0].count
+            self.referenceLimit = policy.evidenceLimits(clipFrames: clips[0].count).maximumReferenceDistance
+        }
+
+        func excludes(_ embedding: [Float], for sample: MeetingSpeakerVoiceSamples) -> Bool {
+            guard sample.token == self.token, sample.clips.map(\.count) == [self.frames, self.frames] else { return false }
+            return self.references.contains { reference in
+                guard let distance = MeetingSpeakerEmbeddingIndex.cosineDistance(embedding, reference) else { return false }
+                return distance.isFinite && distance > self.referenceLimit
+            }
+        }
+    }
+
+    nonisolated enum Encoding: Sendable {
+        case measured([MeetingSpeakerVoiceProfile])
+        case excludedByFirstClip
     }
 
     /// Attempt-local scalar evidence only. Never includes tokens, profile metadata or vectors.
@@ -120,6 +157,7 @@ nonisolated enum MeetingOwnerVoiceVerifier {
         var bestReferenceDistance: Float?
         var runnerReferenceDistance: Float?
         var winnerMargin: Float?
+        var evidencePolicy: Policy?
 
         /// At most 128 evaluated observations, identified only by their input-array ordinal.
         /// Skipped observations were not measured after an earlier linked observation failed.
@@ -129,7 +167,10 @@ nonisolated enum MeetingOwnerVoiceVerifier {
                 "\($0.ordinal):\($0.gate.rawValue):self=\(scalar($0.selfDistance)):reference=\(scalar($0.referenceDistance))"
                     + ":clips=\($0.clipCount.map(String.init) ?? "unavailable"):frames=\($0.clipFrames.map { $0.map(String.init).joined(separator: "+") } ?? "unavailable"):full=\($0.hasFullEvidence)"
             }.joined(separator: ",")
-            return "policy=\(self.policy.diagnosticName) outcome=\(self.outcome.rawValue)"
+            let evidenceLimits = self.evidencePolicy.map {
+                " evidenceSelfLimit=\(scalar($0.maximumQuerySelfDistance)) evidenceReferenceLimit=\(scalar($0.maximumReferenceDistance))"
+            } ?? ""
+            return "policy=\(self.policy.diagnosticName) outcome=\(self.outcome.rawValue)" + evidenceLimits
                 + " profileCount=\(self.profileCount) validProfiles=\(self.validProfileCount) rejectedProfiles=\(self.rejectedProfileCount)"
                 + " skippedProfiles=\(self.profileCount - self.validProfileCount - self.rejectedProfileCount)"
                 + " validGroups=\(self.validGroupCount) rejectedGroups=\(self.rejectedGroupCount)"
@@ -211,10 +252,12 @@ nonisolated enum MeetingOwnerVoiceVerifier {
             // criterion. Near maturity keep the complete reference gate and
             // require one whole clip to clear *both* anchors by a full margin.
             let query = profiles[0]
-            if frames[0] < 72_000 {
-                guard winner.1 <= Policy.legacy.maximumReferenceDistance,
+            let limits = policy.evidenceLimits(clipFrames: frames[0])
+            report.evidencePolicy = limits
+            if limits == .legacy {
+                guard winner.1 <= limits.maximumReferenceDistance,
                       let consistency = MeetingSpeakerVoiceMatcher.distance(query, query),
-                      consistency <= Policy.legacy.maximumQuerySelfDistance else { return finish(.insufficientEvidence) }
+                      consistency <= limits.maximumQuerySelfDistance else { return finish(.insufficientEvidence) }
             } else {
                 let anchorLimit = policy.maximumReferenceDistance - policy.ambiguityMargin
                 guard query.embeddings.contains(where: { clip in

@@ -392,8 +392,32 @@ final nonisolated class MeetingPreparedStreamingRuntime: MeetingPreparedStreamin
         try Task.checkCancellation()
         let began = ProcessInfo.processInfo.systemUptime
         let profiles: [MeetingSpeakerVoiceProfile]
-        do { profiles = try await self.withNativeOperation { try await self.runtime.speakerVoiceProfiles(samples: samples) } }
-        catch {
+        // At EOF a lone short voice with no previous decision cannot affect another
+        // candidate. A failing first clip is conclusive. Every possible match still
+        // requires both clips and the ordinary verifier.
+        let bound = final && self.ownerProfiles.isEmpty && self.incompleteOwnerProfiles.isEmpty && self.confirmedOwnerTokens.isEmpty
+            ? MeetingOwnerVoiceVerifier.SingleVoiceBound(policy: policy, samples: samples, owner: self.runtime.ownerVoiceProfileSnapshot) : nil
+        do {
+            let result = try await self.withNativeOperation { try await self.runtime.speakerVoiceProfiles(samples: samples, bound: bound) }
+            try Task.checkCancellation()
+            switch result {
+            case let .measured(values): profiles = values
+            case .excludedByFirstClip:
+                if MeetingPCMRuntimeDiagnostics.detailedProfilingEnabled, let bound {
+                    DebugLogger.shared.info("mode=streaming owner_verification_detail=completed policy=\(policy.diagnosticName) outcome=firstClipReference evidenceReferenceLimit=\(bound.referenceLimit)", source: "MeetingPCMRuntime")
+                }
+                self.traceOwnerDecision(
+                    encodedProfiles: 0,
+                    candidateProfiles: 0,
+                    fullEvidenceProfiles: 0,
+                    outcome: "firstClipReference",
+                    final: true,
+                    since: began,
+                    policy: policy
+                )
+                return
+            }
+        } catch {
             try Task.checkCancellation()
             if self.preserveOwnerEvidenceOnInconclusiveRefresh {
                 self.incompleteOwnerProfiles.formUnion(samples.map(\.token))
