@@ -144,6 +144,7 @@ def main() -> None:
     capture = (ROOT / "Sources/Fluid/Services/Meeting/PichiMeetingCaptureExtensions.swift").read_text()
     application_resolver = declaration(capture, "static func resolveRecordingApplication(")
     recording_start = declaration(source, "private func startRecording()")
+    prompt = (ROOT / "Sources/Fluid/UI/MeetingRecordingSourcePrompt.swift").read_text()
     private_projection = "@MainActor\n" + declaration(PROJECTION.read_text(), "final class MeetingViewPrivateProjection:")
     detection_save = "\n".join(declaration(source, marker) for marker in (
         "if self.privateState.setupDraft.autoDetectEnabled != self.privateState.setupDraftBeforeEditing.autoDetectEnabled",
@@ -190,11 +191,13 @@ final class Coordinator { var isQuiescent = true; var activeLanguage = "en" }
     var isTransitioning = false
     func register(_ participant: any PrivateProfileTransitionParticipant) {}
 }
-// The real source prompt (80ac6e4a) is a floating panel with capture-catalogue loading. These
-// handlers only hand the draft microphone to its shortcut entry point, so keep that entry inert.
+// Keep the floating panel inert, but run the real check before a direct page start.
 @MainActor final class MeetingRecordingSourcePromptController {
     static let shared = MeetingRecordingSourcePromptController()
-    func handleShortcut(foreground: MeetingApplicationIdentity? = nil, restoring selection: Any? = nil, microphoneID: String? = nil) {}
+    var pageMicrophone: PageMicrophone?
+    func handleShortcut(microphoneID: String?, pageMicrophone: PageMicrophone?) {}
+    func rememberPageMicrophone(_ microphone: MeetingMicrophoneIdentity) { pageMicrophone = PageMicrophone(microphone: microphone) }
+''' + declaration(prompt, "nonisolated struct PageMicrophone:") + '\n' + declaration(prompt, "func startFromPage(") + r'''
 }
 typealias MeetingSessionID = UUID
 struct MeetingSession { let id: MeetingSessionID }
@@ -203,8 +206,10 @@ struct MeetingApplicationIcon: Equatable, Sendable {}
 enum MeetingAutoDetector {
     struct ResolvedTarget { let bundleIdentifier: String; let pid: Int32; let windowID: UInt32? }
 }
-enum MeetingCaptureError: Error { case applicationNotSelected, applicationUnavailable(String), applicationAmbiguous(String) }
+enum MeetingCaptureError: Error { case applicationNotSelected, applicationUnavailable(String), applicationAmbiguous(String), microphoneUnavailable }
 enum MeetingCaptureSourceCatalog {
+    struct Snapshot { let identities: [MeetingMicrophoneIdentity] }
+    static func microphoneSnapshot() async -> Snapshot { fatalError("An automatic start should not recheck a manual device") }
 ''' + application_resolver + r'''
 }
 ''' + source_declarations + '\n' + draft + '\n' + private_projection + r'''
@@ -329,6 +334,7 @@ struct StartReadiness {
     let blockingMessage: String? = nil
 }
 @MainActor final class StartHarness {
+    var windowVideo: UInt32?
     let settings = SettingsStore.shared
     let coordinator = StartCoordinator()
     let readiness = StartReadiness()

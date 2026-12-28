@@ -274,7 +274,10 @@ struct MeetingRecordingSettings: View {
                             detail: "Capture your side of the conversation."
                         ) {
                             Menu {
-                                Picker("Microphone", selection: self.$draft.selectedMicrophoneID) {
+                                Picker("Microphone", selection: Binding(
+                                    get: { self.draft.selectedMicrophoneID },
+                                    set: { id in self.draft.chooseMicrophone(self.microphones.first { $0.id == id }?.identity) }
+                                )) {
                                     Text("Choose microphone…").tag(String?.none)
                                     ForEach(self.microphones) { option in
                                         Text(option.identity.displayName).tag(Optional(option.id))
