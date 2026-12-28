@@ -34,7 +34,8 @@ def main():
 import Combine
 import SwiftUI
 struct MicOption { var id: String { identity.captureDeviceID }; let identity: MeetingMicrophoneIdentity }
-enum MeetingCaptureError: Error { case applicationNotSelected, applicationUnavailable(String), applicationAmbiguous(String) }
+enum MeetingCaptureError: Error { case applicationNotSelected, applicationUnavailable(String), applicationAmbiguous(String), microphoneUnavailable }
+extension Notification.Name { static let settingsBackupDidRestore = Notification.Name("ProbeBackupDidRestore") }
 enum MeetingAutoDetector { struct ResolvedTarget { var bundleIdentifier: String; var pid: Int32; var windowID: UInt32? } }
 @MainActor final class SettingsStore {
     static let shared = SettingsStore()
@@ -49,6 +50,7 @@ enum MeetingAutoDetector { struct ResolvedTarget { var bundleIdentifier: String;
     var meetingAutoDetectEnabled = true
     var meetingAutoDetectBrowserEnabled = true
     var meetingFollowCallMicrophone = true
+    var preferredInputDeviceUID: String?
     var meetingUseCallSpeakerNames = false
 }
 class MeetingFloatingCaptionsPanel: NSPanel {}
@@ -62,7 +64,7 @@ class MeetingFloatingCaptionsPanel: NSPanel {}
     swift += declaration((ROOT / 'Sources/Fluid/Services/Meeting/MeetingCaptureControlling.swift').read_text(), 'nonisolated struct MeetingMicrophoneCatalogSnapshot:') + '\n'
     swift += declaration((ROOT / 'Sources/Fluid/Services/Meeting/MeetingInstalledCallApplications.swift').read_text(), 'nonisolated struct MeetingInstalledCallApplication:') + '\n'
     swift += declaration((ROOT / 'Sources/Fluid/Services/Meeting/MeetingInstalledCallApplications.swift').read_text(), 'nonisolated struct MeetingApplicationIcon:') + '\n'
-    for marker in ['nonisolated enum MeetingCaptureMode:', 'nonisolated enum MeetingMicrophoneRole:',
+    for marker in ['nonisolated enum MeetingCaptureMode:', 'nonisolated enum MeetingMicrophoneRole:', 'nonisolated enum MeetingMicrophonePreselection',
                    'nonisolated enum MeetingApplicationAudioScope:', 'nonisolated enum MeetingAudioStorageMode:',
                    'nonisolated enum MeetingSpeakerProcessingMode:', 'nonisolated struct MeetingApplicationIdentity:',
                    'nonisolated struct MeetingVideoWindow:', 'nonisolated struct MeetingMicrophoneIdentity:', 'nonisolated struct MeetingRecordingDefaults:']:
@@ -95,7 +97,11 @@ class MeetingFloatingCaptionsPanel: NSPanel {}
     func regenerateDefaultTitleIfNeeded() { titles += 1 }
     func changed() { pendingSourceChoiceRefresh = true; applyPendingSourceChoiceRefresh() }
     func safe() { canRefreshSetupAfterBackupRestore = true; applyPendingSourceChoiceRefresh() }
+    func discover(_ devices: [MeetingMicrophoneIdentity], system: String) {
+        selectPreferredMicrophone(from: devices, systemDefaultUID: system)
+    }
 '''
+    swift += declaration(page, 'private func selectPreferredMicrophone(') + '\n'
     swift += declaration(page, 'private func selectPreferredApplication(') + '\n'
     swift += declaration(page, 'private func applyPendingSourceChoiceRefresh()') + '\n'
     # Exercise the complete source/microphone persistence path; retention and editor state
@@ -254,6 +260,24 @@ final class TargetServices { var meetingAutomaticTarget: MeetingAutoDetector.Res
         check(settings.meetingRecordingDefaults.effectiveApplicationAudioScope == .systemAudio && settings.meetingRecentApplication == nil, "unmodified source cannot overwrite a newer Automatic choice")
         check(sourceEvents.value == beforeSettingsSave, "microphone and language save emits no source event")
         check(settings.meetingRecordingDefaults.microphoneCaptureDeviceID == "custom-mic" && settings.meetingRecordingDefaults.languageCode == "fr", "settings save applies the requested microphone and language")
+        let pagePrompt = MeetingRecordingSourcePromptController.shared
+        let system = MeetingMicrophoneIdentity(captureDeviceID: "system", coreAudioUID: "system", displayName: "Built-in")
+        let picked = page.microphones[0].identity
+        check(pagePrompt.pageMicrophone == nil, "a preselected device is not an explicit choice")
+        page.setupDraft.chooseMicrophone(picked)
+        check(page.saveMeetingSettings(), "an edited input can be saved")
+        let recordingPage = PageHarness()
+        recordingPage.discover([system, picked], system: "system")
+        check(recordingPage.setupDraft.selectedMicrophoneID == picked.captureDeviceID, "separate page honors the explicit save")
+        recordingPage.discover([system], system: "system")
+        check(recordingPage.setupDraft.selectedMicrophoneID == nil, "an unavailable explicit input blocks automatic fallback")
+        recordingPage.discover([system, picked], system: "system")
+        var admitted = false
+        try await pagePrompt.startFromPage(pagePrompt.pageMicrophone, microphone: picked, available: { [system, picked] }) { admitted = true }
+        check(admitted && pagePrompt.pageMicrophone == nil, "a successful start consumes the explicit pick")
+        let nextPage = PageHarness()
+        nextPage.discover([system, picked], system: "system")
+        check(nextPage.setupDraft.selectedMicrophoneID == system.captureDeviceID, "the next setup uses the current system default")
         page.setupDraft.applicationSelectionWasEdited = true
         check(page.saveMeetingSettings(), "settings save accepts the explicit source")
         check(settings.meetingRecordingDefaults.applicationBundleIdentifier == browser.bundleIdentifier && settings.meetingRecentApplication?.bundleIdentifier == browser.bundleIdentifier, "explicit source edit wins as one complete choice")

@@ -647,6 +647,128 @@ final class MeetingRecordingSourceTests: XCTestCase {
         controller.cancel()
     }
 
+    func testOnlyExplicitMicrophoneEditsBridgeSettingsAndPageUntilSuccessfulStart() async throws {
+        let prompt = MeetingRecordingSourcePromptController(showsPanel: false)
+        let chosen = MeetingMicrophoneIdentity(captureDeviceID: "virtual", coreAudioUID: "virtual", displayName: "Input")
+        var editor = MeetingTranscriptionSetupDraft()
+        editor.selectedMicrophoneID = self.mic.captureDeviceID
+        editor.commitMicrophoneChoice(to: prompt)
+        XCTAssertNil(prompt.pageMicrophone, "Saving unrelated settings must not pin a preselection")
+        editor.chooseMicrophone(chosen)
+        XCTAssertNil(prompt.pageMicrophone, "An unsaved edit belongs to Settings")
+        editor.commitMicrophoneChoice(to: prompt)
+        let choice = try XCTUnwrap(prompt.pageMicrophone)
+        var page = MeetingTranscriptionSetupDraft()
+        let devices = [self.mic, chosen]
+        XCTAssertTrue(page.applyExplicitMicrophone(choice.microphone, from: devices))
+        XCTAssertEqual(page.selectedMicrophoneID, chosen.captureDeviceID)
+        for failure: Error in [CancellationError(), MeetingCaptureError.microphoneUnavailable] {
+            do {
+                try await prompt.startFromPage(choice, microphone: chosen, available: { devices }) { throw failure }
+                XCTFail("A failed start cannot consume the choice")
+            } catch {
+                XCTAssertEqual(prompt.pageMicrophone, choice)
+            }
+        }
+        var starts = 0
+        try await prompt.startFromPage(choice, microphone: chosen, available: { devices }) { starts += 1 }
+        XCTAssertEqual(starts, 1)
+        XCTAssertNil(prompt.pageMicrophone)
+        editor.commitMicrophoneChoice(to: prompt)
+        XCTAssertNil(prompt.pageMicrophone, "An old editor must not repeat a consumed edit")
+        var next = MeetingTranscriptionSetupDraft()
+        XCTAssertFalse(next.applyExplicitMicrophone(prompt.pageMicrophone?.microphone, from: devices))
+        try await prompt.startFromPage(nil, microphone: self.mic, available: {
+            XCTFail("No extra device query for the automatic case")
+            return []
+        }) { starts += 1 }
+        XCTAssertEqual(starts, 2)
+    }
+
+    func testExplicitInputCannotBecomeAnUnrelatedDeviceOrEscapeItsProfile() async throws {
+        let prompt = MeetingRecordingSourcePromptController(showsPanel: false)
+        var page = MeetingTranscriptionSetupDraft()
+        var other = self.mic
+        other.coreAudioUID = "replacement"
+        prompt.rememberPageMicrophone(self.mic)
+        let choice = try XCTUnwrap(prompt.pageMicrophone)
+        for catalog in [[], [other]] {
+            XCTAssertTrue(page.applyExplicitMicrophone(choice.microphone, from: catalog))
+            XCTAssertNil(page.selectedMicrophoneID)
+            do {
+                try await prompt.startFromPage(choice, microphone: self.mic, available: { catalog }) {
+                    XCTFail("A stale catalog cannot authorize a replacement")
+                }
+                XCTFail("A missing device must fail before capture")
+            } catch MeetingCaptureError.microphoneUnavailable {}
+            XCTAssertEqual(prompt.pageMicrophone, choice)
+        }
+        XCTAssertTrue(page.applyExplicitMicrophone(choice.microphone, from: [self.mic]))
+        XCTAssertEqual(page.selectedMicrophoneID, self.mic.captureDeviceID)
+        try await prompt.startFromPage(choice, microphone: self.mic, available: { [self.mic] }) {
+            prompt.rememberPageMicrophone(self.mic)
+        }
+        XCTAssertNotNil(prompt.pageMicrophone)
+        XCTAssertNotEqual(prompt.pageMicrophone, choice, "A newer explicit save is for the next recording")
+        do {
+            try await prompt.startFromPage(prompt.pageMicrophone, microphone: self.mic, available: {
+                NotificationCenter.default.post(name: .settingsBackupDidRestore, object: nil)
+                return [self.mic]
+            }) { XCTFail("A restore invalidates the in-flight choice") }
+            XCTFail("A restore supersedes the old start")
+        } catch is CancellationError {}
+        XCTAssertNil(prompt.pageMicrophone)
+        prompt.rememberPageMicrophone(self.mic)
+        let stale = try XCTUnwrap(prompt.pageMicrophone)
+        try await prompt.prepareForPrivateProfileTransition()
+        XCTAssertNil(prompt.pageMicrophone)
+        prompt.handleShortcut(microphoneID: self.mic.captureDeviceID, pageMicrophone: stale)
+        XCTAssertFalse(prompt.isPresented, "A delayed page callback cannot start discovery under the new profile")
+    }
+
+    func testExplicitSettingsMicrophoneReachesPagePickerAndOnlyItsConfirmedRecording() async throws {
+        let chosen = MeetingMicrophoneIdentity(captureDeviceID: "virtual", coreAudioUID: "uid", displayName: "Input")
+        var loaded = self.snapshot()
+        loaded.microphones.identities.append(chosen)
+        var confirmed: [String] = []
+        let prompt = MeetingRecordingSourcePromptController(showsPanel: false, load: { _ in loaded }, start: { snapshot in
+            let request = try snapshot.configuration(applications: loaded.applications, microphones: loaded.microphones.identities)
+            let session = MeetingSession(configuration: request,
+                timebase: .init(startedHostTime: 0, machTimebaseNumerator: 1, machTimebaseDenominator: 1, firstPresentationTime: nil))
+            confirmed.append(session.selectedMicrophone.captureDeviceID)
+        })
+        var editor = MeetingTranscriptionSetupDraft()
+        editor.chooseMicrophone(chosen)
+        editor.commitMicrophoneChoice(to: prompt)
+        let choice = try XCTUnwrap(prompt.pageMicrophone)
+        prompt.handleShortcut()
+        await self.waitUntil { prompt.canConfirm }
+        XCTAssertEqual(prompt.snapshot?.selectedMicrophoneID, self.mic.captureDeviceID, "The menu does not use the page selection")
+        prompt.cancel()
+        prompt.handleShortcut(microphoneID: chosen.captureDeviceID, pageMicrophone: choice)
+        await self.waitUntil { prompt.canConfirm }
+        prompt.confirm()
+        prompt.cancel()
+        XCTAssertEqual(prompt.pageMicrophone, choice)
+        prompt.handleShortcut(microphoneID: chosen.captureDeviceID, pageMicrophone: choice)
+        await self.waitUntil { prompt.canConfirm }
+        XCTAssertTrue(confirmed.isEmpty, "A cancelled confirmation cannot consume the next presentation")
+        loaded.microphones.identities[1].coreAudioUID = "replacement"
+        prompt.confirm()
+        await self.waitUntil { !prompt.isStarting }
+        XCTAssertTrue(confirmed.isEmpty)
+        XCTAssertNotNil(prompt.errorMessage)
+        XCTAssertEqual(prompt.pageMicrophone, choice)
+        loaded.microphones.identities[1] = chosen
+        prompt.refresh()
+        await self.waitUntil { prompt.canConfirm }
+        XCTAssertEqual(prompt.snapshot?.selectedMicrophoneID, chosen.captureDeviceID)
+        prompt.confirm()
+        await self.waitUntil { !prompt.isPresented }
+        XCTAssertEqual(confirmed, [chosen.captureDeviceID])
+        XCTAssertNil(prompt.pageMicrophone)
+    }
+
     func testPageMicrophoneChoiceSurvivesPickerDiscoveryAndConfirmation() async {
         let defaultsBefore = SettingsStore.shared.meetingRecordingDefaults
         let chosen = MeetingMicrophoneIdentity(captureDeviceID: "chosen", coreAudioUID: "chosen", displayName: "Chosen microphone")

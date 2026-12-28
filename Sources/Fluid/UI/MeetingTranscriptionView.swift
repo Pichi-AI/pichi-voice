@@ -51,6 +51,7 @@ struct MeetingTranscriptionSetupDraft: Equatable {
     var usesAutomaticApplication = true
     var applicationSelectionWasEdited = false
     var selectedMicrophoneID: String?
+    private(set) var editedMicrophone: MeetingMicrophoneIdentity?
     /// Once true, the default title stops following the selected application/mode.
     var languageCode: String
     var titleWasEdited = false
@@ -127,6 +128,26 @@ struct MeetingTranscriptionSetupDraft: Equatable {
         self.usesAutomaticApplication = false
         self.selectedApplicationID = nil
         self.selectedApplicationBundleIdentifier = nil
+    }
+
+    mutating func chooseMicrophone(_ microphone: MeetingMicrophoneIdentity?) {
+        self.editedMicrophone = microphone
+        self.selectedMicrophoneID = microphone?.captureDeviceID
+    }
+
+    /// A catalog refresh can hide an unavailable choice. It must never substitute a different input.
+    mutating func applyExplicitMicrophone(_ saved: MeetingMicrophoneIdentity?, from identities: [MeetingMicrophoneIdentity]) -> Bool {
+        guard let choice = self.editedMicrophone ?? saved else { return false }
+        self.selectedMicrophoneID = identities.first {
+            $0.captureDeviceID == choice.captureDeviceID && $0.coreAudioUID == choice.coreAudioUID
+        }?.captureDeviceID
+        return true
+    }
+
+    mutating func commitMicrophoneChoice(to prompt: MeetingRecordingSourcePromptController) {
+        guard let editedMicrophone else { return }
+        prompt.rememberPageMicrophone(editedMicrophone)
+        self.editedMicrophone = nil
     }
 
     mutating func refreshApplicationSelection(
@@ -569,6 +590,8 @@ struct MeetingTranscriptionView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .settingsBackupDidRestore)) { _ in
                 guard self.privateState.capture() != nil else { return }
+                // The page may receive the restore before the prompt observes it.
+                MeetingRecordingSourcePromptController.shared.rememberPageMicrophone(nil)
                 self.privateState.pendingBackupSetupRefresh = true
                 self.applyPendingBackupSetupRefresh()
             }
@@ -1207,6 +1230,8 @@ struct MeetingTranscriptionView: View {
         from identities: [MeetingMicrophoneIdentity],
         systemDefaultUID: String?
     ) {
+        let savedChoice = MeetingRecordingSourcePromptController.shared.pageMicrophone?.microphone
+        if self.privateState.setupDraft.applyExplicitMicrophone(savedChoice, from: identities) { return }
         if let selectedID = self.privateState.setupDraft.selectedMicrophoneID,
            identities.contains(where: { $0.captureDeviceID == selectedID })
         {
@@ -1235,10 +1260,12 @@ struct MeetingTranscriptionView: View {
     private func startRecording() {
         guard let stamp = self.privateState.capture() else { return }
         guard !self.isStarting else { return }
+        let prompt = MeetingRecordingSourcePromptController.shared
+        let choice = prompt.pageMicrophone
         if self.privateState.setupDraft.mode == .onlineCall,
            self.privateState.setupDraft.applicationAudioScope == .selectedApplication,
            self.privateState.setupDraft.selectedApplicationID == nil {
-            MeetingRecordingSourcePromptController.shared.handleShortcut(microphoneID: self.privateState.setupDraft.selectedMicrophoneID)
+            prompt.handleShortcut(microphoneID: self.privateState.setupDraft.selectedMicrophoneID, pageMicrophone: choice)
             return
         }
         let readiness = self.readiness
@@ -1265,7 +1292,12 @@ struct MeetingTranscriptionView: View {
             guard self.privateState.accepts(stamp) else { return }
             do {
                 await self.notes.flushAndWait()
-                _ = try await self.coordinator.startRecording(configuration: configuration)
+                try await prompt.startFromPage(choice, microphone: configuration.microphone, available: {
+                    await MeetingCaptureSourceCatalog.microphoneSnapshot().identities
+                }) {
+                    guard self.privateState.accepts(stamp), !self.privateState.pendingBackupSetupRefresh else { throw CancellationError() }
+                    _ = try await self.coordinator.startRecording(configuration: configuration)
+                }
                 guard self.privateState.accepts(stamp) else { return }
                 // A restore or another window's settings change supersedes this older start.
                 if !self.privateState.pendingBackupSetupRefresh, self.settings.meetingRecordingDefaults == defaultsBeforeStart {
@@ -1846,6 +1878,8 @@ struct MeetingTranscriptionView: View {
     }
 
     private func prepareNewMeetingDraft() {
+        self.privateState.setupDraft.selectedMicrophoneID = nil
+        self.selectPreferredMicrophone(from: self.microphones.map(\.identity), systemDefaultUID: self.cachedSystemDefaultMicrophoneUID)
         self.selectPreferredApplication(from: self.applications.map(\.identity))
         self.resetDraftTitleToDefault()
         self.privateState.actionErrorMessage = nil
@@ -2041,6 +2075,7 @@ struct MeetingTranscriptionView: View {
         defaults.microphoneRole = .unknown
         defaults.languageCode = self.privateState.setupDraft.languageCode
         settings.saveMeetingRecordingSource(defaults, recentApplication: recentApplication)
+        self.privateState.setupDraft.commitMicrophoneChoice(to: .shared)
         let previousRetentionPolicy = settings.meetingAudioRetentionPolicy
         // A detection prompt can change these preferences while Settings is open.
         // Save only switches changed in the current settings visit.
