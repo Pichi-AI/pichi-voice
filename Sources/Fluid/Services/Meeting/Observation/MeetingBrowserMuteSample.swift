@@ -1,0 +1,60 @@
+#if os(macOS)
+import CryptoKit
+import Foundation
+
+/// An optional, per-document observation. This is not permission to record or
+/// a source selection. A room tag only correlates two local observations.
+nonisolated struct MeetingBrowserMuteSample: Sendable {
+    private struct Envelope: Decodable {
+        let sampledAtMs: Int64
+        let roomTag: String
+        let pinned: Bool
+    }
+
+    let pid: Int32
+    let signal: MeetingBrowserSignal
+    let sampledAt: UInt64
+    let receivedAt: UInt64
+    let roomTag: String
+    let pinned: Bool
+    var unique = true
+
+    init?(pid: Int32, signal: MeetingBrowserSignal, data: Data, now: Date = Date(), received: UInt64 = mach_absolute_time()) {
+        guard signal.version == 2, ["google-meet", "yandex-telemost"].contains(signal.provider),
+              let body = try? JSONDecoder().decode(Envelope.self, from: data),
+              body.roomTag.utf8.count == 64, body.roomTag.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+        else { return nil }
+        let age = now.timeIntervalSince1970 * 1_000 - Double(body.sampledAtMs)
+        // Use the local clock for admission. The page timestamp can only move
+        // the safety boundary earlier or disqualify a delayed positive.
+        guard age >= -2, age < 10_000, signal.mute != .unmuted || age < 600 else { return nil }
+        let elapsed = MeetingMicrophoneMuteMonitor.hostTime(nanoseconds: UInt64(max(0, age) * 1_000_000))
+        guard elapsed < received else { return nil }
+        self.pid = pid
+        self.signal = signal
+        self.receivedAt = received
+        self.sampledAt = received - elapsed
+        self.roomTag = body.roomTag
+        self.pinned = body.pinned
+    }
+
+    func samePage(as other: Self) -> Bool {
+        self.pid == other.pid && self.signal.session == other.signal.session &&
+            self.signal.provider == other.signal.provider && self.roomTag == other.roomTag
+    }
+
+    /// Use the same canonical identity as calendar matching. No URL, title,
+    /// password, participant name or join token crosses the native transport.
+    func matches(_ application: MeetingApplicationIdentity?, moduleID: String?, document: String?) -> Bool {
+        guard application?.bundleIdentifier == "com.google.Chrome", application?.processID == self.pid,
+              moduleID == self.signal.provider, let document, let url = URL(string: document),
+              let link = MeetingCallLink.invitationLink(url), let room = link.room,
+              (link.service == .googleMeet && moduleID == "google-meet") ||
+              (link.service == .yandexTelemost && moduleID == "yandex-telemost")
+        else { return false }
+        let input = [self.signal.session.uuidString.lowercased(), self.signal.provider, room].joined(separator: "\n")
+        let hash = SHA256.hash(data: Data(input.utf8))
+        return hash.map { String(format: "%02x", $0) }.joined() == self.roomTag
+    }
+}
+#endif

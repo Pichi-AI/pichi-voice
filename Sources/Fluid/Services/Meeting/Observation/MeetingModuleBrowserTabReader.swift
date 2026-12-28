@@ -6,7 +6,7 @@ import PichiCallObservation
 /// admission. A new service's landing/pre-join page is never enough to confirm a call.
 @MainActor
 final class MeetingModuleBrowserTabReader: BrowserTabReading {
-    let signalSource: (any MeetingBrowserSignalListening)? = MeetingBrowserSignals()
+    let signalSource: (any MeetingBrowserSignalListening)? = MeetingBrowserSignals.shared
     private let legacy: any BrowserTabReading
     private let probe: any MeetingCommunicationObservationReading
 

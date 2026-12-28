@@ -1580,6 +1580,95 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
         XCTAssertEqual(fixture.observations.writerFailures, 0)
     }
 
+    /// Only the Chrome envelope and audio samples are fixtures. Run the actual
+    /// service, observation queue, admission fence, file writer and decoder.
+    @MainActor
+    func testPinnedBrowserMuteControlsTheSavedMicrophoneTrack() async throws {
+        for provider in ["google-meet", "yandex-telemost"] {
+            let fixture = try Fixture(liveClock: true)
+            defer { fixture.removeDirectory() }
+            let gate = fixture.gate, writer = fixture.writer
+            let source = MeetingBrowserSignals(transport: nil)
+            let page = BrowserMuteFixture(provider)
+            let service = MeetingCallObservationService(
+                automaticScheduling: false,
+                browserSignals: source,
+                keyListenerFactory: { _ in BrowserMuteFixture.Keys() }
+            )
+            let opened = expectation(description: "Unmute for \(provider)")
+            let closed = expectation(description: "Mute for \(provider)")
+            let resumed = expectation(description: "Unmute again for \(provider)")
+            let published = BrowserWriterStates([nil, nil, opened, closed, resumed])
+            let control = MeetingMicrophoneRecordingControl(gate: gate, publish: published.accept)
+            source.start {}
+            source.receive(42, data: page.event(1, "muted", pinned: true))
+            let observation = service.makeMicrophoneObservation(
+                application: .init(bundleIdentifier: BrowserMuteFixture.chrome, processID: 42, displayName: "Chrome"),
+                handler: control.observe
+            )
+            try observation.start()
+            XCTAssertEqual(published.states, [.unmuted, .muted], "The mute applies before the audio runtime starts")
+            func offer(_ marker: Float, admitted: Bool) async throws {
+                try await Task.sleep(for: .milliseconds(40))
+                let now = CMClockMakeHostTimeFromSystemUnits(mach_absolute_time()).seconds
+                let sample = try self.sample(marker: marker, at: now - 0.015)
+                let accepted = gate.submit(sample, deliveryQueue: fixture.deliveryQueue) { value in
+                    guard gate.permitsReleasedSample(value) else { return }
+                    writer.enqueue(value)
+                }
+                XCTAssertEqual(accepted, admitted)
+                if admitted {
+                    try await Task.sleep(for: .milliseconds(1050))
+                    gate.checkFreshnessAndDrain()
+                    fixture.deliveryQueue.sync {}
+                }
+            }
+            try await offer(0.95, admitted: false)
+            source.receive(42, data: page.event(2, "unmuted"))
+            await fulfillment(of: [opened], timeout: 2)
+            try await offer(0.25, admitted: true)
+            source.receive(42, data: page.event(3, "muted"))
+            await fulfillment(of: [closed], timeout: 2)
+            try await offer(0.95, admitted: false)
+            source.receive(42, data: page.event(4, "unknown", phase: "unknown"))
+            try await offer(0.95, admitted: false)
+            source.receive(42, data: page.event(5, "unmuted"))
+            await fulfillment(of: [resumed], timeout: 2)
+            try await offer(0.5, admitted: true)
+            control.setManuallyMuted(true)
+            source.receive(42, data: page.event(6, "muted"))
+            try await offer(0.95, admitted: false)
+            source.receive(42, data: page.event(7, "unmuted"))
+            try await offer(0.95, admitted: false)
+            control.beginFinishing()
+            await observation.stop()
+            await service.shutdown()
+            control.finish()
+            await gate.stop()
+            let track = await writer.stop()
+            let saved = try self.readSamples(track, in: fixture.directory)
+            XCTAssertEqual(fixture.observations.writerFailures, 0)
+            XCTAssertEqual(fixture.observations.markers, [0.25, 0.5])
+            XCTAssertTrue(saved.contains { abs($0 - 0.25) < 0.02 })
+            XCTAssertTrue(saved.contains { abs($0 - 0.5) < 0.02 })
+            XCTAssertFalse(saved.contains { $0 > 0.85 }, "Muted PCM reached the saved file for \(provider)")
+            XCTAssertEqual(gate.statistics.retainedBuffers, 0)
+        }
+    }
+
+    private final nonisolated class BrowserWriterStates: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [MeetingMicrophoneMuteState] = []
+        private let arrivals: [XCTestExpectation?]
+
+        init(_ arrivals: [XCTestExpectation?]) { self.arrivals = arrivals }
+        var states: [MeetingMicrophoneMuteState] { self.lock.withLock { self.values } }
+        func accept(_ state: MeetingMicrophoneMuteState) {
+            let index = self.lock.withLock { self.values.append(state); return self.values.count - 1 }
+            if index < self.arrivals.count { self.arrivals[index]?.fulfill() }
+        }
+    }
+
     func testLatchedTransitionsKeepRecordingWithoutVisibleControlsAndExcludeMuteTail() async throws {
         let fixture = try Fixture(admissionPolicy: .latchedTransitions)
         defer { fixture.gate.close(); fixture.removeDirectory() }
@@ -1862,13 +1951,14 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
 
         init(admissionPolicy: MeetingMicrophonePrivacyGate.Configuration.AdmissionPolicy = .latchedTransitions,
              recordingClockPolicy: Bool = false,
+             liveClock: Bool = false,
              onChunkFinalized: @escaping @Sendable () -> Void = {}) throws {
             self.directory = FileManager.default.temporaryDirectory.appendingPathComponent("FluidVoice-WriterPrivacy-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: false,
                 attributes: [.posixPermissions: NSNumber(value: Int16(0o700))])
             let clock = self.clock
             var info = mach_timebase_info_data_t(); mach_timebase_info(&info)
-            let timebase = MeetingTimebaseMetadata(startedHostTime: Clock.ticks(1_000),
+            let timebase = MeetingTimebaseMetadata(startedHostTime: liveClock ? mach_absolute_time() : Clock.ticks(1_000),
                 machTimebaseNumerator: info.numer, machTimebaseDenominator: info.denom, firstPresentationTime: nil,
                 recordingTimePolicy: recordingClockPolicy ? .hostMonotonicV1 : nil)
             let trackID = UUID()
@@ -1876,7 +1966,7 @@ final class MeetingMicrophoneWriterPrivacyTests: XCTestCase {
             self.clockContext = context
             let gate = MeetingMicrophonePrivacyGate(configuration: .init(admissionPolicy: admissionPolicy),
                 clockContext: context,
-                hostTime: { clock.now() }, automaticWatchdog: false)
+                hostTime: { liveClock ? mach_absolute_time() : clock.now() }, automaticWatchdog: false)
             self.gate = gate
             let observations = self.observations
             let track = MeetingAudioTrack(id: trackID, kind: .microphone,

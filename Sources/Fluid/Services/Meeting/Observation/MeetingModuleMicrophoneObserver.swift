@@ -23,6 +23,9 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
     private var documentVersion: MeetingAXDocumentVersion?
     private var nextDiscovery = -Double.infinity
     private var moduleID: String?
+    private var pendingPage: MeetingBrowserMuteSample?
+    private var boundPage: MeetingBrowserMuteSample?
+    private var pageMuted = false
     private var ownedChord: CommunicationPushToTalkChord?
     private var lastPublished: MeetingMicrophoneMuteState?
     private var transition = MeetingMuteTransitionState()
@@ -55,6 +58,86 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             guard !self.running, !self.stopped else { return }
             self.running = true; self.generation &+= 1
             self.publish(.unmuted, at: mach_absolute_time())
+        }
+    }
+
+    /// The capture engine calls start before creating the microphone runtime.
+    /// A known initial mute must reach the gate before start returns.
+    func start(browser: MeetingBrowserMuteSample?) {
+        guard let browser else { self.start(); return }
+        self.queue.sync {
+            guard !self.running, !self.stopped else { return }
+            self.running = true
+            self.generation &+= 1
+            self.consumePage(browser)
+            if self.lastPublished == nil { self.publish(self.transition.state, at: mach_absolute_time()) }
+        }
+    }
+
+    func receiveBrowser(_ sample: MeetingBrowserMuteSample) {
+        self.queue.async { [weak self] in self?.consumePage(sample) }
+    }
+
+    /// AX can identify the selected tab once, then lose it when another tab
+    /// is foregrounded. Never transfer that proof to another document or PID.
+    private func consumePage(_ sample: MeetingBrowserMuteSample) {
+        guard self.running, self.rendered == nil,
+              self.selection == nil || self.selection?.bundleIdentifier == "com.google.Chrome",
+              self.application?.processID == nil || self.application?.processID == sample.pid else { return }
+        let signal = sample.signal
+        let now = mach_absolute_time()
+        let age = MeetingMicrophoneMuteMonitor.elapsed(since: sample.sampledAt, until: now)
+        guard age < 10 else { return }
+        if let bound = self.boundPage {
+            guard bound.samePage(as: sample), bound.signal.sequence < signal.sequence,
+                  bound.signal.phase != .ended else { return }
+        } else {
+            guard sample.unique, signal.phase == .connected else {
+                self.pendingPage = nil
+                return
+            }
+            let verified = sample.matches(self.application, moduleID: self.moduleID, document: self.document)
+            let selectedChrome = self.selection?.bundleIdentifier == "com.google.Chrome"
+            let userPicked = selectedChrome && sample.pinned && self.moduleID == nil
+            guard verified || userPicked else {
+                guard self.moduleID == nil else { return }
+                self.pendingPage = sample
+                // A lone muted Chrome room can veto initial intake for Chrome.
+                // It cannot supply a positive grant until its identity is bound.
+                if selectedChrome, signal.mute == .muted {
+                    self.observePageMute(sample, now: now)
+                }
+                return
+            }
+            self.pendingPage = nil
+            if self.moduleID == nil { self.onStatus(.bound) }
+        }
+        let previous = self.boundPage
+        self.boundPage = sample
+        if signal.phase == .ended || signal.mute == .muted {
+            self.pageMuted = true
+            self.observePageMute(sample, now: now)
+        } else if signal.phase == .connected, signal.mute == .unmuted,
+                  sample.unique, age <= 0.6, (previous?.sampledAt ?? 0) <= sample.sampledAt {
+            // A delayed heartbeat or an AX result queued before the last mute
+            // is not an unmute. All grants still pass through the PTT latch,
+            // local user intent, the delivery fence and the PCM time checks.
+            guard self.pageMuted || previous == nil || previous?.unique != true ||
+                    previous?.signal.mute != .unmuted else { return }
+            self.pageMuted = false
+            if self.transition.observe(.unmuted, at: sample.sampledAt) {
+                self.publish(.unmuted, at: sample.receivedAt)
+            }
+        }
+    }
+
+    private func observePageMute(_ sample: MeetingBrowserMuteSample, now: UInt64) {
+        if !self.reportedMute, sample.signal.mute == .muted {
+            self.reportedMute = true
+            self.onStatus(.microphoneMuted)
+        }
+        if self.transition.observe(.muted, at: now) {
+            self.publish(.muted, at: now, unsafeStart: sample.sampledAt)
         }
     }
 
@@ -122,12 +205,18 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             let source = observation.snapshot
             let bound = MeetingApplicationIdentity(bundleIdentifier: source.bundleIdentifier, processID: source.processID,
                                                   displayName: source.bundleIdentifier, windowID: source.windowID)
+            if let page = self.boundPage,
+               !page.matches(bound, moduleID: observation.evidence.moduleID, document: source.documentURL) { return }
             self.application = bound
             self.moduleID = observation.evidence.moduleID
             self.windowID = source.windowID
             self.document = source.documentURL
             self.documentVersion = observation.documentVersion
-            self.onStatus(.bound)
+            if self.boundPage == nil { self.onStatus(.bound) }
+            if let page = self.pendingPage {
+                self.pendingPage = nil
+                self.consumePage(page)
+            }
             if let registration = self.modules.registration(id: observation.evidence.moduleID),
                registration.renderedBundleIdentifiers.contains(bound.bundleIdentifier), let factory = registration.renderedFactory {
                 let binding = MeetingRenderedMicrophoneBinding(observation: observation, previous: self.transition.state)
@@ -157,6 +246,7 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
             }
         case .prejoin, .indeterminate: state = nil
         }
+        if state == .unmuted, self.pageMuted { return }
         if self.transition.observe(state, at: observation.acquiredAtHostTime) {
             self.publish(self.transition.state, at: observation.acquiredAtHostTime)
         }
@@ -215,6 +305,8 @@ final nonisolated class MeetingModuleMicrophoneObserver: MeetingMicrophoneObserv
                         "polls=\(self.pollRounds) oneCall=\(self.oneCallRounds) severalCalls=\(self.severalCallsRounds) probeFailures=\(self.probeFailures)")
                 }
                 self.running = false; self.stopped = true; self.generation &+= 1
+                self.pendingPage = nil
+                self.boundPage = nil
                 let rendered = self.rendered; self.rendered = nil
                 continuation.resume(returning: rendered)
             }

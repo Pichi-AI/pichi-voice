@@ -1,4 +1,5 @@
 import ApplicationServices
+import CryptoKit
 import Foundation
 import PichiCallObservation
 import XCTest
@@ -73,7 +74,122 @@ private final nonisolated class BindingStates: @unchecked Sendable {
     var states: [MeetingMicrophoneMuteState] { self.lock.withLock { self.values } }
 }
 
+nonisolated struct BrowserMuteFixture {
+    let provider: String
+    let session = UUID()
+    let room: String
+    static let chrome = "com.google.Chrome"
+
+    init(_ provider: String = "google-meet") {
+        self.provider = provider
+        self.room = provider == "google-meet" ? "abc-defg-hij" : "12345678901234"
+    }
+
+    func event(_ sequence: Int, _ mute: String, pinned: Bool = false, phase: String = "connected", delay: Int = 0) -> Data {
+        let message = [self.session.uuidString.lowercased(), self.provider, self.room].joined(separator: "\n")
+        let tag = SHA256.hash(data: Data(message.utf8)).map { String(format: "%02x", $0) }.joined()
+        let time = Int(Date().timeIntervalSince1970 * 1_000) - delay
+        return Data("""
+        {"version":2,"provider":"\(self.provider)","session":"\(self.session.uuidString.lowercased())","sequence":\(sequence),
+        "phase":"\(phase)","mute":"\(mute)","sharing":"unknown","participants":null,"activeSpeakers":null,
+        "sampledAtMs":\(time),"pinned":\(pinned),"roomTag":"\(tag)"}
+        """.utf8)
+    }
+
+    final class Keys: MeetingCallKeyListening {
+        func start() -> Bool { true }
+        func stop() {}
+    }
+}
+
 final class MeetingCallMicrophoneBindingTests: XCTestCase {
+    @MainActor
+    func testVerifiedRoomKeepsFollowingBothPageTransitionsWithoutVisibleAX() async throws {
+        let page = BrowserMuteFixture()
+        let source = MeetingBrowserSignals(transport: nil)
+        let initial = expectation(description: "Initial muted page is respected")
+        let resumed = expectation(description: "The pinned room can resume behind another tab")
+        let muted = expectation(description: "Hidden tab mute")
+        let final = expectation(description: "Hidden tab resumes after conflict clears")
+        let bound = expectation(description: "The current AX room confirms the page")
+        let states = BindingStates([initial, resumed, muted, final])
+        let probe = BindingProbe(bundle: BrowserMuteFixture.chrome, url: "https://meet.google.com/abc-defg-hij", leave: "Leave call")
+        probe.configure([42: ("Turn on microphone", 1)])
+        let service = MeetingCallObservationService(
+            automaticScheduling: false,
+            browserSignals: source,
+            microphoneFactory: { app, _, report, handler in
+                MeetingModuleMicrophoneObserver(application: app, snapshot: MeetingCommunicationModuleHost.snapshot, probe: probe,
+                                                onStatus: report, handler: handler)
+            },
+            keyListenerFactory: { _ in BrowserMuteFixture.Keys() }
+        )
+        source.start {}
+        source.receive(42, data: page.event(1, "muted"))
+        let observation = service.makeMicrophoneObservation(
+            application: .init(bundleIdentifier: BrowserMuteFixture.chrome, processID: 42, displayName: "Chrome"),
+            onStatus: { if case .bound = $0 { bound.fulfill() } },
+            handler: states.append
+        )
+        try observation.start()
+        XCTAssertEqual(states.states, [.muted])
+        service.pollOnce()
+        await fulfillment(of: [initial, bound], timeout: 2)
+        probe.unavailablePID = 42
+        source.stop() // Auto detection was disabled. A live recording still owns its listener.
+        try await Task.sleep(for: .milliseconds(8))
+        source.receive(42, data: page.event(2, "unmuted"))
+        await fulfillment(of: [resumed], timeout: 2)
+        source.receive(42, data: page.event(3, "muted"))
+        await fulfillment(of: [muted], timeout: 2)
+        let other = BrowserMuteFixture()
+        source.receive(42, data: other.event(1, "unmuted", pinned: true))
+        source.receive(42, data: page.event(4, "unmuted"))
+        source.receive(42, data: page.event(3, "unmuted"))
+        source.receive(42, data: other.event(2, "unknown", phase: "ended"))
+        source.receive(42, data: page.event(5, "unmuted", delay: 2_000))
+        source.receive(23, data: page.event(6, "unmuted"))
+        try await Task.sleep(for: .milliseconds(25))
+        XCTAssertEqual(states.states, [.muted, .unmuted, .muted])
+        source.receive(42, data: page.event(6, "unmuted"))
+        await fulfillment(of: [final], timeout: 2)
+        await observation.stop()
+        source.receive(42, data: page.event(7, "muted"))
+        XCTAssertEqual(source.evidence(for: 42), .absent)
+        XCTAssertEqual(states.states, [.muted, .unmuted, .muted, .unmuted])
+        await service.shutdown()
+    }
+
+    @MainActor
+    func testUnrelatedChromeRoomCannotResumeRecordingForAnotherDocument() async throws {
+        let source = MeetingBrowserSignals(transport: nil)
+        let page = BrowserMuteFixture()
+        let probe = BindingProbe(bundle: BrowserMuteFixture.chrome, url: "https://meet.google.com/dif-fere-ntx", leave: "Leave call")
+        let started = expectation(description: "Initial native state")
+        let muted = expectation(description: "Native mic disabled")
+        let states = BindingStates([started, muted])
+        let service = MeetingCallObservationService(
+            automaticScheduling: false,
+            browserSignals: source,
+            microphoneFactory: { app, _, _, handler in
+                MeetingModuleMicrophoneObserver(application: app, snapshot: MeetingCommunicationModuleHost.snapshot, probe: probe, handler: handler)
+            },
+            keyListenerFactory: { _ in BrowserMuteFixture.Keys() }
+        )
+        let observation = service.makeMicrophoneObservation(
+            application: .init(bundleIdentifier: BrowserMuteFixture.chrome, processID: 42, displayName: "Chrome"),
+            handler: states.append
+        )
+        probe.configure([42: ("Turn on microphone", 1)])
+        try observation.start()
+        service.pollOnce()
+        await fulfillment(of: [started, muted], timeout: 2)
+        source.receive(42, data: page.event(1, "unmuted", pinned: true))
+        await observation.stop()
+        XCTAssertEqual(states.states, [.unmuted, .muted])
+        await service.shutdown()
+    }
+
     func testOnlyBoundBrowserDocumentSuppliesTilesAndStopRetiresReader() async throws {
         let probe = BindingProbe()
         let app = MeetingApplicationIdentity(bundleIdentifier: probe.bundle, processID: 42, displayName: "Browser")

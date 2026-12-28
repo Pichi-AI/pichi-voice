@@ -17,9 +17,16 @@ extension MeetingCallDetectionDriving {
 
 nonisolated protocol MeetingMicrophoneObservationPolling: AnyObject, Sendable {
     func start()
+    func start(browser: MeetingBrowserMuteSample?)
+    func receiveBrowser(_ sample: MeetingBrowserMuteSample)
     func requestPoll()
     func handleSharedPTT(_ event: MeetingMutePTTListener.Event)
     func stop() async
+}
+
+nonisolated extension MeetingMicrophoneObservationPolling {
+    func start(browser: MeetingBrowserMuteSample?) { self.start() }
+    func receiveBrowser(_ sample: MeetingBrowserMuteSample) {}
 }
 
 nonisolated protocol MeetingCallKeyListening: AnyObject, Sendable {
@@ -29,7 +36,7 @@ nonisolated protocol MeetingCallKeyListening: AnyObject, Sendable {
 
 @MainActor
 final class MeetingCallObservationService {
-    static let shared = MeetingCallObservationService()
+    static let shared = MeetingCallObservationService(browserSignals: .shared)
     typealias MicrophoneFactory = @Sendable (MeetingApplicationIdentity?, MeetingCallSpeakerMonitor?, @escaping MeetingMicrophoneMuteMonitor.StatusHandler,
         @escaping MeetingMicrophoneMuteMonitor.Handler) -> any MeetingMicrophoneObservationPolling
     typealias KeyListenerFactory = @Sendable (@escaping @Sendable (MeetingMutePTTListener.Event) -> Void) -> any MeetingCallKeyListening
@@ -38,6 +45,7 @@ final class MeetingCallObservationService {
     private let microphoneFactory: MicrophoneFactory
     private let keyListenerFactory: KeyListenerFactory
     private let automaticScheduling: Bool
+    private let browserSignals: MeetingBrowserSignals?
     private struct ActiveObservation {
         let driver: any MeetingMicrophoneObservationPolling
         let delivery: DeliveryFence
@@ -92,11 +100,12 @@ final class MeetingCallObservationService {
         }
     }
 
-    init(automaticScheduling: Bool = true,
+    init(automaticScheduling: Bool = true, browserSignals: MeetingBrowserSignals? = nil,
          microphoneFactory: @escaping MicrophoneFactory = { application, speakers, onStatus, handler in
              MeetingCommunicationModuleHost.makeMicrophoneDriver(application: application, speakers: speakers, onStatus: onStatus, handler: handler)
          }, keyListenerFactory: @escaping KeyListenerFactory = { MeetingMutePTTListener(keyCodes: MeetingCommunicationModuleHost.observedKeyCodes, handler: $0) }) {
         self.automaticScheduling = automaticScheduling
+        self.browserSignals = browserSignals
         self.microphoneFactory = microphoneFactory
         self.keyListenerFactory = keyListenerFactory
     }
@@ -154,7 +163,10 @@ final class MeetingCallObservationService {
         }
         self.microphones[id] = ActiveObservation(driver: microphone, delivery: delivery, speakers: speakers)
         self.keyRouter.add(microphone, id: id)
-        microphone.start()
+        let initial = self.browserSignals?.observeMicrophone(id: id, application: application) { [weak microphone] sample in
+            microphone?.receiveBrowser(sample)
+        }
+        microphone.start(browser: initial)
         if self.keyListener == nil {
             let router = self.keyRouter
             let listener = self.keyListenerFactory { event in router.route(event) }
@@ -168,6 +180,7 @@ final class MeetingCallObservationService {
         if let stopping = self.stoppingMicrophones[id] { await stopping.value; return }
         guard let observation = self.microphones.removeValue(forKey: id) else { return }
         observation.delivery.beginDraining()
+        self.browserSignals?.removeMicrophone(id: id)
         self.keyRouter.remove(id: id)
         if self.microphones.isEmpty {
             self.keyListener?.stop()

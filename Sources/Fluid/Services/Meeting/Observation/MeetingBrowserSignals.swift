@@ -1,14 +1,22 @@
 #if os(macOS)
 import Foundation
 
-/// A page can suggest that we recheck the browser process. It cannot select a
-/// capture window, grant microphone admission or bind a URL to a calendar event.
+/// Discovery and an already running call share one optional local transport.
+/// No page event selects a recording source or starts a recording.
 @MainActor
 final class MeetingBrowserSignals: MeetingBrowserSignalListening {
+    static let shared = MeetingBrowserSignals()
+
     private struct Entry {
         let pid: Int32
         let signal: MeetingBrowserSignal
         let expires: TimeInterval
+        let microphone: MeetingBrowserMuteSample?
+    }
+
+    private struct Listener {
+        let pid: Int32?
+        let notify: (MeetingBrowserMuteSample) -> Void
     }
 
     private static let keys: Set<String> = [
@@ -18,6 +26,8 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
     private let now: () -> TimeInterval
     private var entries: [UUID: Entry] = [:]
     private var changed: (() -> Void)?
+    private var listeners: [UUID: Listener] = [:]
+    private var listening = false
     private var saturatedUntil: TimeInterval = 0
 
     convenience init() {
@@ -31,14 +41,49 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
 
     func start(_ changed: @escaping @MainActor () -> Void) {
         self.changed = changed
+        self.listen()
+    }
+
+    private func listen() {
+        guard !self.listening else { return }
+        self.listening = true
         self.transport?.start { [weak self] pid, data in self?.receive(pid, data: data) }
     }
 
     func stop() {
         self.changed = nil
+        self.stopIfUnused()
+    }
+
+    private func stopIfUnused() {
+        guard self.listeners.isEmpty, self.changed == nil, self.listening else { return }
+        self.listening = false
         self.entries.removeAll()
         self.saturatedUntil = 0
         self.transport?.stop()
+    }
+
+    /// A selection covering multiple Chrome processes must still identify a
+    /// single document, not merely the first browser with an open microphone.
+    func observeMicrophone(
+        id: UUID, application: MeetingApplicationIdentity?,
+        notify: @escaping (MeetingBrowserMuteSample) -> Void
+    ) -> MeetingBrowserMuteSample? {
+        guard application == nil || application?.bundleIdentifier == "com.google.Chrome" else { return nil }
+        let pid = application?.capturesAllInstances == true ? nil : application?.processID
+        self.listeners[id] = Listener(pid: pid, notify: notify)
+        self.listen()
+        let now = self.now()
+        guard now >= self.saturatedUntil else { return nil }
+        let active = self.entries.values.filter {
+            $0.expires > now && $0.signal.phase == .connected && (pid == nil || pid == $0.pid)
+        }
+        return active.count == 1 ? active[0].microphone : nil
+    }
+
+    func removeMicrophone(id: UUID) {
+        self.listeners[id] = nil
+        self.stopIfUnused()
     }
 
     func forget(_ pid: Int32) {
@@ -66,11 +111,10 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
     /// Coalesce heartbeats and counter changes. Reconcile ownership when call
     /// state changes or a new mute can invalidate a shortcut.
     func receive(_ pid: Int32, data: Data) {
-        guard let changed, pid > 1, data.count <= 2048,
+        guard self.listening, pid > 1, data.count <= 2048,
               let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              Set(fields.keys) == Self.keys,
               let signal = try? JSONDecoder().decode(MeetingBrowserSignal.self, from: data),
-              signal.version == 1, (1...9_007_199_254_740_991).contains(signal.sequence),
+              (1...9_007_199_254_740_991).contains(signal.sequence),
               signal.session.uuid.6 >> 4 == 4, signal.session.uuid.8 >> 6 == 2,
               ["google-meet", "kontur-talk", "microsoft-teams", "zoom", "yandex-telemost"].contains(signal.provider),
               signal.participants.map({ (1...100_000).contains($0) }) ?? true,
@@ -78,21 +122,42 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
               signal.phase == .connected ? signal.mute != .unknown :
                   (signal.mute == .unknown && signal.sharing == .unknown && signal.participants == nil && signal.activeSpeakers == nil)
         else { return }
+        let sample: MeetingBrowserMuteSample?
+        switch signal.version {
+        case 1:
+            guard Set(fields.keys) == Self.keys else { return }
+            sample = nil
+        case 2:
+            guard Set(fields.keys) == Self.keys.union(["sampledAtMs", "roomTag", "pinned"]),
+                  let value = MeetingBrowserMuteSample(pid: pid, signal: signal, data: data) else { return }
+            sample = value
+        default: return
+        }
         let now = self.now()
         self.entries = self.entries.filter { $0.value.expires > now }
         let previous = self.entries[signal.session]
         if let previous {
             guard previous.pid == pid, previous.signal.provider == signal.provider,
+                  previous.signal.version == signal.version, previous.microphone?.roomTag == sample?.roomTag,
                   previous.signal.sequence < signal.sequence, previous.signal.phase != .ended else { return }
         } else if self.entries.count >= 24 {
             let wasSaturated = self.saturatedUntil > now
             self.saturatedUntil = now + 10
-            if !wasSaturated { changed() }
+            if !wasSaturated { self.changed?() }
             return
         }
-        self.entries[signal.session] = Entry(pid: pid, signal: signal, expires: now + 10)
+        self.entries[signal.session] = Entry(pid: pid, signal: signal, expires: now + 10, microphone: sample)
+        if var sample {
+            for listener in self.listeners.values where listener.pid == nil || listener.pid == pid {
+                sample.unique = now >= self.saturatedUntil && !self.entries.values.contains {
+                    (listener.pid == nil || listener.pid == $0.pid) && $0.signal.phase == .connected &&
+                        $0.signal.session != signal.session
+                }
+                listener.notify(sample)
+            }
+        }
         if previous?.signal.phase != signal.phase || (signal.mute == .muted && previous?.signal.mute != .muted) {
-            changed()
+            self.changed?()
         }
     }
 }

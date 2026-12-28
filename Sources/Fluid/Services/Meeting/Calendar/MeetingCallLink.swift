@@ -87,7 +87,7 @@ nonisolated struct MeetingCallLink: Codable, Hashable {
 
 // Pichi: a service or an ordinary calendar entry is not an invitation to a call.
 // Never open a URL, unwrap a redirect or retain a query, fragment or password.
-extension MeetingCallLink {
+nonisolated extension MeetingCallLink {
     static func invitationLink(_ url: URL) -> MeetingCallLink? {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme?.lowercased() == "https", parts.user == nil, parts.password == nil,
