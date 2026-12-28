@@ -125,6 +125,53 @@ final class MeetingBrowserTransportTests: XCTestCase {
         XCTAssertEqual(source.evidence(for: 8), .absent)
     }
 
+    func testOnlyAuthenticatedCurrentBrowserMetadataReachesRecordingSubscribers() throws {
+        let source = MeetingBrowserSignals(transport: nil)
+        let id = UUID()
+        var updates: [MeetingBrowserMuteSample] = []
+        let chrome = MeetingApplicationIdentity(bundleIdentifier: "com.google.Chrome", processID: 42, displayName: "Chrome")
+        let page = BrowserMuteFixture()
+        let signal = page.event(1, "muted", pinned: true)
+        let initial = source.observeMicrophone(id: id, application: chrome) { updates.append($0) }
+        XCTAssertNil(initial)
+        defer { source.removeMicrophone(id: id) }
+        let values = try XCTUnwrap(JSONSerialization.jsonObject(with: signal) as? [String: Any])
+        for (field, value) in [
+            ("roomTag", "unrelated" as Any), ("provider", "zoom"), ("url", "unwanted"),
+            ("pinned", "true"), ("sampledAtMs", -1), ("version", 1)
+        ] {
+            var invalid = values
+            invalid[field] = value
+            source.receive(42, data: try JSONSerialization.data(withJSONObject: invalid))
+        }
+        source.receive(42, data: page.event(1, "unmuted", delay: 1_000))
+        source.receive(42, data: page.event(1, "muted", delay: -3_000))
+        source.receive(42, data: Data(self.frame(UUID()).utf8))
+        source.receive(99, data: BrowserMuteFixture().event(1, "unmuted"))
+        XCTAssertTrue(updates.isEmpty)
+        source.receive(42, data: signal)
+        XCTAssertEqual(updates.count, 1)
+        let update = try XCTUnwrap(updates.first)
+        XCTAssertTrue(update.pinned)
+        XCTAssertFalse(update.unique, "A second connected v1 tab must also prevent positive admission")
+        XCTAssertTrue(update.matches(chrome, moduleID: "google-meet", document: "https://meet.google.com/abc-defg-hij?authuser=fixture"))
+        XCTAssertFalse(update.matches(chrome, moduleID: "google-meet", document: "https://meet.google.com/xxx-yyyy-zzz"))
+        source.removeMicrophone(id: id)
+        source.receive(42, data: page.event(2, "unmuted"))
+        XCTAssertEqual(updates.count, 1)
+        XCTAssertEqual(source.evidence(for: 42), .absent)
+    }
+
+    func testMicrophoneSubscriptionDoesNotObserveANonbrowserSelection() {
+        let source = MeetingBrowserSignals(transport: nil)
+        let id = UUID()
+        let zoom = MeetingApplicationIdentity(bundleIdentifier: "us.zoom.xos", processID: 52, displayName: "Zoom")
+        XCTAssertNil(source.observeMicrophone(id: id, application: zoom) { _ in XCTFail("Unrelated source") })
+        source.receive(42, data: BrowserMuteFixture().event(1, "muted"))
+        XCTAssertEqual(source.evidence(for: 42), .absent)
+        source.removeMicrophone(id: id)
+    }
+
     func testMissingHostAndInsecureDirectoryDoNotOpenSocket() async throws {
         let path = try self.makeDirectory()
         let transport = MeetingBrowserTransport(directory: path)
