@@ -11,10 +11,15 @@ const connected = { ...unknown, phase: 'connected', mute: 'muted' };
 function element(tag, attributes = {}, ...children) {
     const node = {
         tag, attributes, children,
-        childNodes: children,
+        childNodes: children, firstChild: children[0] ?? null, nodeType: 1,
         getAttribute(key) { return this.attributes[key] ?? null; },
         matches(selector) {
             return selector.split(',').some(part => {
+                // Simple ancestor and direct-child selectors for the Telemost light DOM.
+                const direct = part.lastIndexOf(' > ');
+                if (direct >= 0) return this.matches(part.slice(direct + 3)) && this.parentElement?.matches(part.slice(0, direct));
+                const space = part.lastIndexOf(' ');
+                if (space >= 0) return this.matches(part.slice(space + 1)) && !!this.parentElement?.closest(part.slice(0, space));
                 if (part.startsWith('.')) return (this.attributes.class || '').split(/\s+/).includes(part.slice(1));
                 if (part.startsWith('#')) return this.attributes.id === part.slice(1);
                 if (!part.startsWith('[')) return part === this.tag;
@@ -43,7 +48,7 @@ function element(tag, attributes = {}, ...children) {
 }
 function text(tag, label) {
     const node = element(tag);
-    node.firstChild = { nodeType: 3, nodeValue: label };
+    node.firstChild = { nodeType: 3, nodeValue: label, length: label.length };
     node.childNodes = [node.firstChild];
     return node;
 }
@@ -199,4 +204,88 @@ test('a single button cannot provide both camera and mic, or mic and sharing', (
 
 test('bounded control scans fail closed on oversized documents', () => {
     assert.deepEqual(meet(call(), ...Array.from({ length: 512 }, () => button('Other'))), unknown);
+});
+
+const div = (...children) => element('div', {}, ...children);
+const meetingControls = (muted, flag) => div(
+    div(div(button('Leave call'))),
+    div(button(muted ? 'Turn on microphone' : 'Turn off microphone', { 'data-is-muted': flag }),
+        button('Turn off camera'), button('Share screen'), button('People')),
+    ...Array.from({ length: 5 }, () => button('Other'))
+);
+const contributors = (value, props = {}) => element('div', { role: 'button', 'aria-expanded': 'true', ...props },
+    div(text('div', 'Contributors'), text('div', value)), element('span'), element('span'));
+
+test('Meet ten-control group three ancestors up corroborates local mute with data-is-muted', () => {
+    for (const muted of [true, false]) {
+        const controls = meetingControls(muted, String(muted));
+        assert.equal(controls.querySelectorAll('button').length, 10);
+        assert.deepEqual(meet(controls), { ...connected, mute: muted ? 'muted' : 'unmuted' });
+        assert.deepEqual(meet(meetingControls(muted, String(!muted))), unknown);
+        assert.deepEqual(meet(meetingControls(muted, 'ambiguous')), unknown);
+    }
+    assert.deepEqual(meet(bar(button('Leave call'), button('Microphone', { 'data-is-muted': 'true' }))), unknown);
+});
+
+test('Meet Contributors count comes from the expanded header only, never participant labels or a generic People button', () => {
+    const sample = (...nodes) => meet(meetingControls(true, 'true'), ...nodes);
+    assert.deepEqual(sample(element('aside', {}, contributors('1'))), { ...connected, participants: 1 });
+    assert.deepEqual(sample(contributors('10'), button('Participants 11')), connected);
+    assert.deepEqual(sample(contributors('10'), contributors('12')), connected);
+    for (const value of ['0', '100001', '12.5', '1 participant', '-1']) {
+        assert.deepEqual(sample(contributors(value)), connected);
+    }
+    for (const properties of [{ 'aria-expanded': 'false' }, { 'aria-label': 'Other' }, { hidden: '' }]) {
+        assert.deepEqual(sample(contributors('4', properties)), connected);
+    }
+    const chat = contributors('2');
+    const nested = contributors('3');
+    const row = contributors('4');
+    for (const node of [chat, nested, row]) {
+        Object.defineProperty(node.children[0].children[0].firstChild, 'nodeValue', {
+            get() { assert.fail('unexpected text access outside the expanded header'); }
+        });
+    }
+    assert.deepEqual(sample(element('div', { role: 'log' }, chat), wrap('oZRSLe', nested),
+        element('div', { role: 'row' }, row)), { ...connected, activeSpeakers: 0 });
+});
+
+const widget = (...markers) => wrap('yamb-call-widget-placement', element('div', { role: 'button' }, div(...markers)));
+const lightCount = label => widget(text('span', label));
+function shadowCall(...light) {
+    const host = div();
+    host.ownerDocument = doc(wrap('yamb-windowed-meeting', div(div(host))), ...light);
+    const root = element('#shadow-root', {}, teleBar('_'));
+    host.shadowRoot = root;
+    root.host = host;
+    return root;
+}
+const teleRoot = root => inspect(root, 'yandex-telemost');
+
+test('Telemost binds a light-DOM count to a unique shadow toolbar and accepts all three Russian plural forms', () => {
+    for (const [label, count] of [['1 участник', 1], ['2 участника', 2], ['11\u00a0участников', 11]]) {
+        assert.deepEqual(teleRoot(shadowCall(lightCount(label))), { ...connected, participants: count });
+    }
+    const controls = shadowCall(lightCount('2 участника'));
+    controls.children.push(button('Участники 3'));
+    assert.deepEqual(teleRoot(controls), connected);
+});
+
+test('Telemost rejects detached hosts, duplicate widgets or counts, hidden markers and unrelated text', () => {
+    const count = () => lightCount('2 участника');
+    const detached = shadowCall(count());
+    detached.host.shadowRoot = null;
+    const other = shadowCall(count());
+    other.host.ownerDocument = shadowCall(count()).host.ownerDocument;
+    const hidden = text('span', '2 участника');
+    hidden.attributes.hidden = '';
+    const named = text('span', '3 участника');
+    named.attributes.class = 'private';
+    Object.defineProperty(named.firstChild, 'nodeValue', { get() { assert.fail('unexpected private text access'); } });
+    for (const root of [
+        detached, other, shadowCall(count(), count()), shadowCall(count(), wrap('yamb-windowed-meeting', div(div(div())))),
+        shadowCall(widget(text('span', '1 участник'), text('span', '1 участник'))), shadowCall(widget(hidden, named)),
+        shadowCall(text('span', '2 участника')), shadowCall(lightCount('0 участников')),
+        shadowCall(lightCount('100001 участников')), shadowCall(lightCount('2 участника в чате'))
+    ]) assert.deepEqual(teleRoot(root), connected);
 });
