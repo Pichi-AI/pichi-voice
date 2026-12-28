@@ -69,7 +69,7 @@ extension MeetingVideoAbsence {
             AppLocalization.text("No video yet: the call window has not been found. The sound is not affected.", locale: locale)
         case .notEnoughSpace:
             AppLocalization.text("No video: the disk is low on space. The sound is not affected.", locale: locale)
-        case .failed:
+        case .failed, .failedForGood:
             AppLocalization.text("No video because of an error. The sound is not affected.", locale: locale)
         case .stoppedInSystem:
             AppLocalization.text("Screen recording was stopped in macOS. There is no more video in this meeting. The sound is not affected.", locale: locale)
