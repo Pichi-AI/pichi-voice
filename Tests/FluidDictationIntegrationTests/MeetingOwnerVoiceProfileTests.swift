@@ -281,6 +281,44 @@ final class MeetingOwnerVoiceProfileTests: XCTestCase {
         XCTAssertEqual(calls, 6)
     }
 
+    func testShortOwnerUsesBothReferencesAndKeepsEquality() throws {
+        let token = self.profile(track: UUID(), slot: 0).token
+        let a = [Float](repeating: 0.1, count: 64_000)
+        let pair = MeetingSpeakerVoiceSamples(token: token, clips: [a, a.map { -$0 }])
+        let enrolled = self.snapshot()
+        let anchor = self.vector(0)
+        // A vector (3, 1, 1, 1, 1, 1, 1, 1) has norm 4. Its cosine distance
+        // from the first axis is exactly 1/4 even in single precision.
+        let edge = [Float(3)] + [Float](repeating: 1, count: 7) + [Float](repeating: 0, count: 248)
+        XCTAssertEqual(MeetingSpeakerEmbeddingIndex.cosineDistance(anchor, edge), 0.25)
+        let reference = MeetingOwnerVoiceProfileSnapshot(
+            metadata: enrolled.metadata,
+            encoderFingerprint: enrolled.encoderFingerprint,
+            embeddings: [anchor, edge]
+        )
+        let bound = try XCTUnwrap(MeetingOwnerVoiceVerifier.SingleVoiceBound(policy: .streamingV5Short, samples: [pair], owner: reference))
+        XCTAssertFalse(bound.excludes(anchor, for: pair))
+        XCTAssertFalse(bound.excludes(edge, for: pair))
+        let nearFirstOnly = self.vector(-0.4)
+        XCTAssertLessThan(try XCTUnwrap(MeetingSpeakerEmbeddingIndex.cosineDistance(anchor, nearFirstOnly)), 0.25)
+        XCTAssertGreaterThan(try XCTUnwrap(MeetingSpeakerEmbeddingIndex.cosineDistance(edge, nearFirstOnly)), 0.25)
+        XCTAssertTrue(bound.excludes(nearFirstOnly, for: pair))
+        var calls = 0
+        let result = try MeetingSpeakerVoiceEncoder.encodeClips([pair], bound: bound) { _ in
+            calls += 1
+            return calls == 1 ? anchor : edge
+        }
+        guard case let .measured(profiles) = result else { return XCTFail("The reference limit is inclusive") }
+        XCTAssertEqual(calls, 2)
+        let confirmed = MeetingOwnerVoiceVerifier.confirmedTokens(
+            owner: reference,
+            profiles: profiles,
+            policy: .streamingV5Short,
+            clipFramesByToken: [token: [a.count, a.count]]
+        )
+        XCTAssertEqual(confirmed, [token])
+    }
+
     func testV5SingleVoiceWaitsForEOFAndPreservesFirstFullPair() throws {
         let epoch = MeetingAnalysisEpochID(trackID: UUID(), ordinal: 0)
         let audio = (0..<180_800).map { Float(sin(Double($0) * 0.031)) * 0.1 }
