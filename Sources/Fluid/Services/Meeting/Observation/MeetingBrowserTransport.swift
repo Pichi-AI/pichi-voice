@@ -35,7 +35,9 @@ final class MeetingBrowserTransport {
 
 /// All mutable state belongs to queue. One bounded read per dispatch keeps stop() responsive.
 private final nonisolated class MeetingSocketServer: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "ai.pichi.voice.meetings.socket", qos: .utility)
+    // Events serve an interactive control. The native host has only 500 ms to
+    // receive its acknowledgement, including time waiting for this queue.
+    private let queue = DispatchQueue(label: "ai.pichi.voice.meetings.socket", qos: .userInitiated)
     private let directory: String
     private let resolveBrowser: @Sendable (pid_t, String) -> pid_t?
     private let slots = DispatchSemaphore(value: 8)

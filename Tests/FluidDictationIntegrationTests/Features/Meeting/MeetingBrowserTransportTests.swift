@@ -67,8 +67,16 @@ final class MeetingBrowserTransportTests: XCTestCase {
         try await self.waitForSocket(path, present: true)
         let session = UUID()
         let body = self.frame(session)
-        XCTAssertTrue(Self.send(Data((body.dropLast() + ",\"pid\":9}").utf8), to: path))
-        XCTAssertTrue(Self.send(Data(body.utf8), to: path))
+        // Run the sender independently like Chrome. A blocking read on the UI
+        // actor would prevent that actor from draining a burst of observations.
+        let delivered = await Task.detached(priority: .userInitiated) {
+            let bad = Data((body.dropLast() + ",\"pid\":9}").utf8)
+            for _ in 0..<4 {
+                if !Self.send(bad, to: path) { return false }
+            }
+            return Self.send(Data(body.utf8), to: path)
+        }.value
+        XCTAssertTrue(delivered)
         await self.fulfillment(of: [received], timeout: 1)
         guard case let .connected(event) = source.evidence(for: 42) else { return XCTFail("Missing observation") }
         XCTAssertEqual(event.session, session)
