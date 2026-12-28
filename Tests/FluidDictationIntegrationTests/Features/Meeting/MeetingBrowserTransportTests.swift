@@ -172,6 +172,31 @@ final class MeetingBrowserTransportTests: XCTestCase {
         source.removeMicrophone(id: id)
     }
 
+    func testRegistrationAfterLaunchActivatesOnlyAnEnabledConsumerWithoutReplacingItsSocket() async throws {
+        let path = try self.makeDirectory()
+        let transport = MeetingBrowserTransport(directory: path) { actual, _ in actual == getpid() ? 42 : nil }
+        let source = MeetingBrowserSignals(transport: transport)
+        source.start {}
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path + "/events.sock"))
+        self.mockHost(in: path)
+        source.retryRegistrationIfNeeded()
+        try await self.waitForSocket(path, present: true)
+        let first = try FileManager.default.attributesOfItem(atPath: path + "/events.sock")[.systemFileNumber] as? NSNumber
+        XCTAssertNotNil(first)
+        source.retryRegistrationIfNeeded()
+        let body = Data(self.frame(UUID()).utf8)
+        let sent = await Task.detached { Self.send(body, to: path) }.value
+        XCTAssertTrue(sent)
+        let second = try FileManager.default.attributesOfItem(atPath: path + "/events.sock")[.systemFileNumber] as? NSNumber
+        XCTAssertEqual(first, second)
+        source.stop()
+        try await self.waitForSocket(path, present: false)
+        source.retryRegistrationIfNeeded()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path + "/events.sock"))
+    }
+
     func testMissingHostAndInsecureDirectoryDoNotOpenSocket() async throws {
         let path = try self.makeDirectory()
         let transport = MeetingBrowserTransport(directory: path)

@@ -45,6 +45,75 @@ final class MeetingBrowserRegistrationTests: XCTestCase {
         return fixture
     }
 
+    @MainActor
+    func testSetupActionRegistersBeforeOpeningChromeAndRequiresRealEvidenceForConnectedState() async throws {
+        let fixture = try self.fixture()
+        let application = fixture.root.appendingPathComponent("Google Chrome.app")
+        var now = 12.0
+        let signals = MeetingBrowserSignals(transport: nil, now: { now })
+        signals.start {}
+        defer { signals.stop() }
+        var attempts = 0
+        let model = MeetingBrowserSetup(registration: fixture.registration, signals: signals, browser: { application }) { url, browser in
+            attempts += 1
+            XCTAssertEqual(fixture.registration.status(), .ready)
+            XCTAssertEqual(browser, application)
+            XCTAssertEqual(url.absoluteString, "https://chromewebstore.google.com/detail/pichi-voice/meljhadhpchgnbnclhchopgnilnimncc")
+            if attempts == 1 { throw CocoaError(.fileReadUnknown) }
+        }
+        await model.refresh()
+        XCTAssertEqual(model.state, .absent)
+        XCTAssertEqual(model.state.action, "Install in Chrome")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.bridge.path))
+        await model.perform()
+        XCTAssertEqual(model.state, .openFailed)
+        let identity = try Data(contentsOf: fixture.receipt)
+        await model.perform()
+        XCTAssertEqual(model.state, .ready)
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(try Data(contentsOf: fixture.receipt), identity)
+        let packet = """
+        {"version":1,"provider":"google-meet","session":"\(UUID().uuidString)","sequence":1,
+         "phase":"connected","mute":"muted","sharing":"unknown","participants":null,"activeSpeakers":null}
+        """
+        signals.receive(23, data: Data(packet.utf8))
+        await model.refresh()
+        XCTAssertEqual(model.state, .connected)
+        now += 10
+        await model.perform()
+        XCTAssertEqual(model.state, .ready)
+        XCTAssertEqual(attempts, 2)
+    }
+
+    @MainActor
+    func testSetupNeverTakesOverAnotherExtensionOrRegistersWithoutChrome() async throws {
+        let fixture = try self.fixture()
+        var installed = false
+        let model = MeetingBrowserSetup(registration: fixture.registration, signals: MeetingBrowserSignals(transport: nil),
+                                        browser: { installed ? fixture.root : nil }) { _, _ in XCTFail("Unexpected store launch") }
+        await model.refresh()
+        XCTAssertEqual(model.state, .noChrome)
+        await model.perform()
+        XCTAssertEqual(try fixture.files(fixture.support), [])
+        installed = true
+        await model.perform()
+        XCTAssertEqual(model.state, .absent)
+        let cancelled = Task { @MainActor in await model.perform() }
+        cancelled.cancel()
+        await cancelled.value
+        XCTAssertEqual(try fixture.files(fixture.support), [])
+        try fixture.directory(fixture.chrome)
+        let other = Data("existing connector".utf8)
+        try other.write(to: fixture.manifest)
+        XCTAssertEqual(chmod(fixture.manifest.path, 0o600), 0)
+        await model.perform()
+        XCTAssertEqual(model.state, .failed)
+        await model.perform()
+        XCTAssertEqual(model.state, .other)
+        XCTAssertEqual(try Data(contentsOf: fixture.manifest), other)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.bridge.path))
+    }
+
     func testStoreRegistrationProducesOnlyThePinnedOriginAndMatchesTheInstallerReceipt() throws {
         let fixture = try self.fixture()
         let registration = fixture.registration

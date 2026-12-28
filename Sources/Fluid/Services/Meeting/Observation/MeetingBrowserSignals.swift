@@ -45,9 +45,21 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
     }
 
     private func listen() {
-        guard !self.listening else { return }
+        let wasListening = self.listening
         self.listening = true
-        self.transport?.start { [weak self] pid, data in self?.receive(pid, data: data) }
+        self.transport?.start(ifMissing: wasListening) { [weak self] pid, data in self?.receive(pid, data: data) }
+    }
+
+    /// Registration can happen after the detector tried to bind a socket.
+    /// Retry only for a consumer that is already enabled. Do not take over
+    /// an existing listener or interrupt a recording during a setup check.
+    func retryRegistrationIfNeeded() {
+        if self.listening { self.listen() }
+    }
+
+    var hasRecentMeetingSignal: Bool {
+        let now = self.now()
+        return self.entries.values.contains { $0.expires > now && $0.signal.phase == .connected }
     }
 
     func stop() {

@@ -16,10 +16,10 @@ final class MeetingBrowserTransport {
         self.server = MeetingSocketServer(directory: directory, resolveBrowser: resolveBrowser)
     }
 
-    func start(_ receive: @escaping @MainActor @Sendable (Int32, Data) -> Void) {
-        self.generation &+= 1
+    func start(ifMissing: Bool = false, _ receive: @escaping @MainActor @Sendable (Int32, Data) -> Void) {
+        if !ifMissing { self.generation &+= 1 }
         let generation = self.generation
-        self.server.start { [weak self] pid, data in
+        self.server.start(ifMissing: ifMissing) { [weak self] pid, data in
             guard self?.generation == generation else { return }
             receive(pid, data)
         }
@@ -52,8 +52,9 @@ private final nonisolated class MeetingSocketServer: @unchecked Sendable {
         self.resolveBrowser = resolveBrowser ?? { Self.chromeParent(of: $0, expected: $1) }
     }
 
-    func start(_ receive: @escaping @MainActor @Sendable (Int32, Data) -> Void) {
+    func start(ifMissing: Bool, _ receive: @escaping @MainActor @Sendable (Int32, Data) -> Void) {
         self.queue.async { [self] in
+            if ifMissing, self.source != nil { return }
             self.closeListener()
             guard let fd = self.listenSocket() else { return }
             let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: self.queue)

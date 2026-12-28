@@ -519,7 +519,10 @@ struct MeetingRecordingSettings: View {
     }
 
     private var integrationSettings: some View {
-        MeetingCalendarSettings()
+        VStack(alignment: .leading, spacing: self.theme.metrics.spacing.lg) {
+            MeetingBrowserSettings()
+            MeetingCalendarSettings()
+        }
     }
 
     @ViewBuilder

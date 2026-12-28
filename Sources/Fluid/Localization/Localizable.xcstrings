@@ -1,6 +1,261 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Browser": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browser"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Браузер"
+          }
+        }
+      }
+    },
+    "Pichi Voice for Chrome": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pichi Voice for Chrome"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pichi Voice для Chrome"
+          }
+        }
+      }
+    },
+    "Install in Chrome": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install in Chrome"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Установить в Chrome"
+          }
+        }
+      }
+    },
+    "Open Chrome Web Store": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Chrome Web Store"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Открыть магазин Chrome"
+          }
+        }
+      }
+    },
+    "Check connection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check connection"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверить связь"
+          }
+        }
+      }
+    },
+    "Checking the Chrome connection…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking the Chrome connection…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Проверяем связь с Chrome…"
+          }
+        }
+      }
+    },
+    "Follow microphone changes in Google Meet and Telemost, even in a background tab. Confirm installation in Chrome.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow microphone changes in Google Meet and Telemost, even in a background tab. Confirm installation in Chrome."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отслеживайте микрофон в Google Meet и Телемосте даже в фоновой вкладке. Подтвердите установку в Chrome."
+          }
+        }
+      }
+    },
+    "Preparing the connection on this Mac…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing the connection on this Mac…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Готовим подключение на этом Mac…"
+          }
+        }
+      }
+    },
+    "The Mac connector is ready. Add Pichi Voice in Chrome, then open the extension during a meeting to check the connection.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Mac connector is ready. Add Pichi Voice in Chrome, then open the extension during a meeting to check the connection."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На Mac всё готово. Добавьте Pichi Voice в Chrome и откройте расширение во время звонка для проверки связи."
+          }
+        }
+      }
+    },
+    "A meeting signal reached this Mac. Check the microphone indicator when recording.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A meeting signal reached this Mac. Check the microphone indicator when recording."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сигнал встречи получен. Во время записи проверяйте индикатор микрофона."
+          }
+        }
+      }
+    },
+    "Another local connector is present. It was left unchanged. Open the extension during a meeting to check the connection.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another local connector is present. It was left unchanged. Open the extension during a meeting to check the connection."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На Mac уже настроена другая версия. Она сохранена. Для проверки связи откройте расширение во время встречи."
+          }
+        }
+      }
+    },
+    "Install Google Chrome on this Mac to use the extension.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install Google Chrome on this Mac to use the extension."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Для работы расширения установите Google Chrome на этот Mac."
+          }
+        }
+      }
+    },
+    "Use a signed Pichi Voice build with the Chrome connector.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use a signed Pichi Voice build with the Chrome connector."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Нужна подписанная версия Pichi Voice с поддержкой расширения Chrome."
+          }
+        }
+      }
+    },
+    "Could not prepare the Chrome connector. Check your installation and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not prepare the Chrome connector. Check your installation and try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не удалось настроить связь с Chrome. Проверьте установку Pichi Voice и повторите попытку."
+          }
+        }
+      }
+    },
+    "The connector is ready, but Chrome could not open the store. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The connector is ready, but Chrome could not open the store. Try again."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На Mac всё готово. Не удалось открыть магазин Chrome. Повторите попытку."
+          }
+        }
+      }
+    },
     "Video ends at %@. The full audio mix is included.": {
       "extractionState": "manual",
       "localizations": {
