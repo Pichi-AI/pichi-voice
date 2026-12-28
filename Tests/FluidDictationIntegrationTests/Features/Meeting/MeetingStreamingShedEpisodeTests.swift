@@ -137,6 +137,26 @@ final class MeetingStreamingShedEpisodeTests: XCTestCase {
         XCTAssertEqual(rig.runtime.evidence.count("scope-open"), 1)
     }
 
+    /// The speaker model scores sound only together with the sound after it, so at a mute it stays
+    /// behind the recognizer. The last words are then shown before their speaker is known, and are
+    /// stored once sound comes again. Their waves must not wait for that.
+    func testMutedMicrophoneShowsItsLastWordsWhileTheirSpeakerIsStillUnknown() async throws {
+        let rig = try await self.startRecording(diarizationLagFrames: 40_000)
+        let coordinator = rig.coordinator
+        func stored() -> Int { coordinator.activeSession?.transcriptSegments.count ?? 0 }
+        func shown() -> String { coordinator.liveTranscript.partials[.you]?.text ?? "" }
+
+        try await Self.offerMicrophone(rig.capture, halfSeconds: 0..<6)
+        try await Self.onlineSettle("The last word before the mute is shown") { shown().contains("synthetic-40000") }
+        try await Self.onlineSettle("No wave is left") { !coordinator.pendingSpeech.tokens.contains { $0.source == .you } }
+        XCTAssertLessThan(stored(), 6, "This speaker model has not reached the last words")
+
+        try await Self.offerMicrophone(rig.capture, halfSeconds: 40..<48, afterGap: true)
+        try await Self.onlineSettle("The words before the mute are stored after unmute") {
+            (coordinator.activeSession?.transcriptSegments ?? []).filter { $0.start.seconds < 4 }.count == 6
+        }
+    }
+
     private struct Rig {
         let pipeline: MeetingProcessingPipeline
         let runtime: OnlinePipelineRuntime
@@ -148,7 +168,7 @@ final class MeetingStreamingShedEpisodeTests: XCTestCase {
     }
 
     /// A started recording with saved audio and live text. Only the devices and the model are replaced.
-    private func startRecording(hold: OnlinePipelineHold? = nil) async throws -> Rig {
+    private func startRecording(hold: OnlinePipelineHold? = nil, diarizationLagFrames: Int = 0) async throws -> Rig {
         let suite = "OnlineStreamingCoordinator.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         let settings = SettingsStore(defaults: defaults)
@@ -156,7 +176,7 @@ final class MeetingStreamingShedEpisodeTests: XCTestCase {
         settings.meetingTranscriptionBackendID = .productionDefault
         settings.meetingAudioRetentionPolicy = .never
         let store = MeetingSessionStore(rootDirectory: try self.makeTempSessionDirectory())
-        let service = OnlinePipelineService(), runtime = OnlinePipelineRuntime(hold: hold)
+        let service = OnlinePipelineService(), runtime = OnlinePipelineRuntime(hold: hold, diarizationLagFrames: diarizationLagFrames)
         let pipeline = MeetingProcessingPipeline(asrServiceProvider: { service }, managesModelResidency: true,
             serializationGate: MeetingProcessingSerializationGate(), meetingRuntimeFactory: { _ in runtime })
         let processing = OnlineCoordinatorProcessing(pipeline: pipeline, runtime: runtime)
@@ -468,7 +488,11 @@ private final nonisolated class OnlinePipelineEvidence: @unchecked Sendable {
 private final nonisolated class OnlinePipelineRuntime: MeetingParakeetNemotronRunning, @unchecked Sendable {
     let evidence = OnlinePipelineEvidence()
     let hold: OnlinePipelineHold?
-    init(hold: OnlinePipelineHold? = nil) { self.hold = hold }
+    /// How far the speaker model stays behind the recognizer until the recording ends.
+    let diarizationLagFrames: Int
+    init(hold: OnlinePipelineHold? = nil, diarizationLagFrames: Int = 0) {
+        self.hold = hold; self.diarizationLagFrames = diarizationLagFrames
+    }
     var supportsStreamingPCMProcessing: Bool { true }
     var supportsMultiTrackStreamingPCMProcessing: Bool { true }
     func preparePCMResources(attemptID: UUID, configuration: MeetingFinalProcessingConfiguration) async throws { evidence.record("prepare") }
@@ -478,7 +502,7 @@ private final nonisolated class OnlinePipelineRuntime: MeetingParakeetNemotronRu
         evidence.record("scope-open")
         defer { evidence.record("scope-cleaned") }
         try await body(OnlinePipelinePrepared(track: trackID, attempt: attemptID, evidence: evidence,
-            hold: hold, progress: onProgress))
+            hold: hold, diarizationLagFrames: diarizationLagFrames, progress: onProgress))
     }
     func withPreparedStreamingPCMTracks(trackIDs: [UUID], attemptID: UUID, configuration: MeetingFinalProcessingConfiguration,
         onProgress: nonisolated(nonsending) @escaping @Sendable (UUID, MeetingStreamingPCMObservation) async throws -> Void,
@@ -487,7 +511,7 @@ private final nonisolated class OnlinePipelineRuntime: MeetingParakeetNemotronRu
         defer { evidence.record("scope-cleaned") }
         let sessions = Dictionary(uniqueKeysWithValues: trackIDs.map { track in
             (track, OnlinePipelinePrepared(track: track, attempt: attemptID, evidence: evidence,
-                hold: hold,
+                hold: hold, diarizationLagFrames: diarizationLagFrames,
                 progress: { try await onProgress(track, $0) }) as any MeetingPreparedStreamingPCMProcessing)
         })
         try await body(sessions)
@@ -509,13 +533,14 @@ private actor OnlinePipelinePrepared: MeetingPreparedStreamingPCMProcessing {
     let attempt: UUID
     let evidence: OnlinePipelineEvidence
     let hold: OnlinePipelineHold?
+    let diarizationLagFrames: Int
     let progress: @Sendable (MeetingStreamingPCMObservation) async throws -> Void
     var accepted = 0
     init(track: UUID, attempt: UUID, evidence: OnlinePipelineEvidence,
-        hold: OnlinePipelineHold? = nil,
+        hold: OnlinePipelineHold? = nil, diarizationLagFrames: Int = 0,
         progress: @escaping @Sendable (MeetingStreamingPCMObservation) async throws -> Void) {
         self.track = track; self.attempt = attempt; self.evidence = evidence
-        self.hold = hold; self.progress = progress
+        self.hold = hold; self.diarizationLagFrames = diarizationLagFrames; self.progress = progress
     }
     func recognize(window: MeetingPCMProgressiveWindow, offset: TimeInterval,
         preview: (nonisolated(nonsending) @Sendable (MeetingPCMTranscriptBatch) async throws -> Void)?) async throws -> MeetingStreamingPCMObservation {
@@ -544,12 +569,13 @@ private actor OnlinePipelinePrepared: MeetingPreparedStreamingPCMProcessing {
     }
     func discardActivity(beforeSample: Int) async throws {}
     private func observation(batch: MeetingPCMTranscriptBatch, final: Bool, asrStable: Int? = nil) -> MeetingStreamingPCMObservation {
-        let end = Double(accepted) / 16_000
+        let processed = final ? accepted : max(0, accepted - diarizationLagFrames)
+        let end = Double(processed) / 16_000
         let epoch = MeetingAnalysisEpochID(trackID: track, ordinal: 0)
         var activity: [MeetingBackendSpeakerActivity] = []
         if end > 0 { activity.append(.init(token: .init(analysisEpochID: epoch, label: "a"), start: 0, end: min(10, end))) }
         if end > 10 { activity.append(.init(token: .init(analysisEpochID: epoch, label: "b"), start: 10, end: end)) }
-        return .init(batch: batch, activity: activity, acceptedThroughSample: accepted, processedThroughSample: accepted,
+        return .init(batch: batch, activity: activity, acceptedThroughSample: accepted, processedThroughSample: processed,
             retainedFromSample: 0, isFinal: final, asrStableThroughSample: asrStable)
     }
 }
