@@ -4598,9 +4598,13 @@ extension DictationE2ETests {
             firstValid = !revokeFirst
             idle = true
             worker.activityDidEnd()
-            // Wait for completed publications, not a fixed number of scheduler turns.
-            // A cold settings subscriber can delay the first multi-entry disk batch.
+            // The settings notification precedes the final commitOriginalAudio await.
+            // Wait for the queue to release that request within the same five-second budget.
+            let deadline = ContinuousClock.now + .seconds(5)
             await fulfillment(of: [published], timeout: 5)
+            while worker.pendingCount > 0, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
             XCTAssertEqual(worker.pendingCount, 0)
             let profiles = await store.allProfiles()
             XCTAssertEqual(profiles.count, revokeFirst ? 4 : 5)
