@@ -527,7 +527,12 @@ final class TranscriptionHistoryStore: ObservableObject {
     private var canAccess: Bool {
         !self.transitioning && !self.retired && self.profile.map(PrivateProfileStorage.isReadable) != false
     }
-    private var recordingWrites: [UUID: DictationHistoryWriteAdmission] = [:]
+    /// A clear request applies to the displayed rows and to the writers it would revoke.
+    /// New writers can precede a visible row. Keep both checks constant time.
+    private(set) var clearRevision: UInt64 = 0
+    @Published private var recordingWrites: [UUID: DictationHistoryWriteAdmission] = [:] {
+        didSet { self.clearRevision &+= 1 }
+    }
     var admittedRecordingWriteCount: Int { self.recordingWrites.count }
 
     /// Deleting this row also cancels its audio writer before the file can be attached.
@@ -548,7 +553,10 @@ final class TranscriptionHistoryStore: ObservableObject {
     @Published private(set) var persistenceError: String?
 
     @Published private var visibleEntries: [TranscriptionHistoryEntry] = [] {
-        didSet { self.lastSearch = nil }
+        didSet {
+            self.lastSearch = nil
+            self.clearRevision &+= 1
+        }
     }
     /// One History pass asks for the same list several times. Any change or concealment drops it.
     private var lastSearch: (query: String, starredOnly: Bool, pinnedFirst: Bool, entries: [TranscriptionHistoryEntry])?

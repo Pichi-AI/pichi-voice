@@ -10,7 +10,6 @@ struct StatsView: View {
     @ObservedObject private var settings = SettingsStore.shared
     @Environment(\.theme) private var theme
 
-    @State private var showResetConfirmation: Bool = false
     @State private var showShareSheet = false
     @State private var showWPMEditor: Bool = false
     @State private var editingWPM: String = ""
@@ -35,7 +34,6 @@ struct StatsView: View {
         .onAppear { self.statsStore.activate(self.statsOwner) }
         .onFluidPagePresented { self.presented = true }
         .onDisappear {
-            self.showResetConfirmation = false
             self.presented = false
             self.statsStore.deactivate(self.statsOwner)
         }
@@ -290,18 +288,11 @@ struct StatsView: View {
         HStack {
             Spacer()
 
-            Button("Clear History and Reset Stats…") {
-                self.showResetConfirmation = true
-            }
-            .fluidAction(.destructive, quiet: true)
-            .disabled(self.historyStore.isLoading || self.historyStore.entries.isEmpty)
+            HistoryClearButton(label: Text("Clear History and Reset Stats…"), history: self.historyStore)
 
             Spacer()
         }
         .padding(.top, self.theme.metrics.spacing.sm)
-        .confirmsDictationHistoryDeletion(isPresented: self.$showResetConfirmation, count: self.historyStore.entries.count) {
-            self.historyStore.clearAllHistory()
-        }
     }
 
     // MARK: - Helpers

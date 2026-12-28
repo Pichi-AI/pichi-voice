@@ -1,6 +1,40 @@
 import AppKit
 import Combine
 
+/// Capture the scope of one destructive confirmation. A changed history must be
+/// reviewed again, even if the number of visible rows happens to be the same.
+@MainActor
+struct HistoryClearRequest {
+    let id = UUID()
+    let count: Int
+    private let store: ObjectIdentifier
+    private let revision: UInt64
+    private let profile: PrivateProfileSnapshot
+    private let projectionRevision: UUID
+
+    static func canRequest(_ history: TranscriptionHistoryStore) -> Bool {
+        let profiles = PrivateProfileService.shared
+        return !profiles.isTransitioning && profiles.isPrivateDataVisible && PrivateProfileStorage.acceptsNewWork
+            && history.hasLoaded && !history.isLoading && !history.entries.isEmpty && history.admittedRecordingWriteCount == 0
+    }
+
+    init?(_ history: TranscriptionHistoryStore) {
+        guard Self.canRequest(history) else { return nil }
+        self.count = history.entries.count
+        self.store = ObjectIdentifier(history)
+        self.revision = history.clearRevision
+        self.profile = PrivateProfileStorage.current
+        self.projectionRevision = PrivateProfileService.shared.projectionRevision
+    }
+
+    func confirm(in history: TranscriptionHistoryStore) {
+        guard self.store == ObjectIdentifier(history), self.revision == history.clearRevision,
+              self.projectionRevision == PrivateProfileService.shared.projectionRevision,
+              PrivateProfileStorage.isReadable(self.profile), Self.canRequest(history) else { return }
+        history.clearAllHistory()
+    }
+}
+
 // MARK: - Joined history projection lifetime
 
 /// One history view owns its transient payloads and readers. Source replacement is
@@ -21,7 +55,6 @@ final class HistoryPrivateProjection: ObservableObject, PrivateProfileTransition
     @Published var searchQuery = ""
     @Published var pinnedOnly = false
     @Published var pinRevealRequest: HistoryPinRevealRequest?
-    @Published var showClearConfirmation = false
     @Published private(set) var pendingDeletion: Deletion?
     @Published var showReportConfirmation = false
     @Published var selectedReportEntry: TranscriptionHistoryEntry?
@@ -213,7 +246,7 @@ final class HistoryPrivateProjection: ObservableObject, PrivateProfileTransition
         self.closeReport()
         self.searchQuery = ""; self.pinnedOnly = false; self.pinRevealRequest = nil
         self.pendingDeletion = nil
-        self.showClearConfirmation = false; self.showReportConfirmation = false
+        self.showReportConfirmation = false
         self.availableAudioFiles = []; self.audioEntryID = nil; self.copiedEntryID = nil
         self.exportError = nil
         self.audioAvailabilityRevision = UUID()

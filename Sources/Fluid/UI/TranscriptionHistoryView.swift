@@ -42,15 +42,44 @@ nonisolated struct HistoryColumnLayout {
     }
 }
 
-extension View {
-    /// Stats and History remove the same dictation data.
-    func confirmsDictationHistoryDeletion(isPresented: Binding<Bool>, count: Int, delete: @escaping () -> Void) -> some View {
-        self.alert("Delete all dictations?", isPresented: isPresented) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete all", role: .destructive, action: delete)
-        } message: {
-            Text("All dictations (\(count)), including pinned ones, will be permanently deleted from this Mac along with their transcripts and saved audio. Your statistics will reset.")
-        }
+/// Both pages clear the same store, including recordings outside the current search.
+struct HistoryClearButton: View {
+    let label: Text
+    @ObservedObject var history: TranscriptionHistoryStore
+    @ObservedObject private var profiles = PrivateProfileService.shared
+    @State private var pending: HistoryClearRequest?
+
+    init(label: Text, history: TranscriptionHistoryStore) {
+        self.label = label
+        self.history = history
+    }
+
+    var body: some View {
+        Button { self.pending = HistoryClearRequest(self.history) } label: { self.label }
+            .fluidAction(.destructive, quiet: true)
+            .disabled(!HistoryClearRequest.canRequest(self.history))
+            .alert(
+                "Delete all dictations?",
+                isPresented: Binding(
+                    get: { self.pending != nil },
+                    set: { if !$0 { self.pending = nil } }
+                ),
+                presenting: self.pending
+            ) { request in
+                Button("Cancel", role: .cancel) { self.pending = nil }
+                Button("Delete all", role: .destructive) {
+                    guard self.pending?.id == request.id else { return }
+                    self.pending = nil
+                    withAnimation(.easeInOut(duration: 0.2)) { request.confirm(in: self.history) }
+                }
+            } message: { request in
+                Text("All dictations (\(request.count)), including pinned ones, will be permanently deleted from this Mac along with their transcripts and saved audio. Your statistics will reset.")
+            }
+            .onChange(of: self.history.clearRevision) { _, _ in self.pending = nil }
+            .onChange(of: self.profiles.projectionRevision) { _, _ in self.pending = nil }
+            .onChange(of: self.profiles.isTransitioning) { _, changing in if changing { self.pending = nil } }
+            .onReceive(NotificationCenter.default.publisher(for: PrivateProfileService.willConceal)) { _ in self.pending = nil }
+            .onDisappear { self.pending = nil }
     }
 }
 
@@ -154,13 +183,6 @@ struct TranscriptionHistoryView: View {
         }
         .onChange(of: self.audioAvailabilityRequest, initial: true) { _, request in
             self.projection.scanAudio(fileNames: request.fileNames)
-        }
-        .confirmsDictationHistoryDeletion(isPresented: self.$projection.showClearConfirmation, count: self.historyStore.entries.count) {
-            guard self.projection.isVisible else { return }
-            withAnimation(.easeInOut(duration: 0.2)) {
-                self.historyStore.clearAllHistory()
-                self.selectedEntryID = nil
-            }
         }
         .alert(
             "Delete this dictation?",
@@ -578,11 +600,7 @@ struct TranscriptionHistoryView: View {
                 Spacer()
 
                 if !self.historyStore.entries.isEmpty {
-                    Button("Clear All") {
-                        guard self.projection.isVisible else { return }
-                        self.projection.showClearConfirmation = true
-                    }
-                    .fluidAction(.destructive, quiet: true)
+                    HistoryClearButton(label: Text("Clear All"), history: self.historyStore)
                 }
             }
             .padding(.leading, self.theme.metrics.spacing.lg)

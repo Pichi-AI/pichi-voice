@@ -226,6 +226,26 @@ final class HistoryRecordingTests: XCTestCase {
         XCTAssertTrue(DictationAudioHistoryStore.shared.audioFileExists(for: note))
     }
 
+    func testNewRecordingDismissesClearAllWithoutTouchingEitherAudioFile() async throws {
+        try await self.store.waitUntilLoaded()
+        let first = try self.addNote()
+        let host = PichiMeetingUIHost(TranscriptionHistoryView(), size: NSSize(width: 1_000, height: 720))
+        defer { host.close() }
+        let watchdog = PichiModalWatchdog()
+        defer { watchdog.stop() }
+        await host.press(AppLocalization.text("Clear All"))
+        let sheet = await host.presentedSheet(timeout: 5)
+        XCTAssertNotNil(sheet)
+
+        let second = try self.addNote()
+        await host.settle(timeout: 5) { host.window.attachedSheet == nil }
+        XCTAssertNil(host.window.attachedSheet)
+        for row in [first, second] {
+            XCTAssertTrue(self.store.entries.contains { $0.id == row.id })
+            XCTAssertTrue(DictationAudioHistoryStore.shared.audioFileExists(for: row))
+        }
+    }
+
     func testAudioDeletionRequiresConfirmationForTheOriginalRowEvenBeforeTheScanCompletes() async throws {
         let first = try self.addNote()
         let second = try self.addNote()
