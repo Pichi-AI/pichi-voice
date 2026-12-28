@@ -213,10 +213,20 @@
         retire(event?.type === 'freeze' || event?.persisted === true);
     }
     chrome.runtime.onMessage.addListener((request, sender, reply) => {
+        if (sender.id !== chrome.runtime.id || sender.tab || !opened ||
+            !request || Object.keys(request).length !== 1) return;
+        if (request.confirmStage === session && session && timed && provider === 'yandex-telemost') {
+            // Only the selected top document can attest to its own current,
+            // connected, same-origin child. No URL leaves the isolated world.
+            if (location.pathname === route && stage && frame && last?.phase === 'connected' &&
+                confirmedFrame?.deref() === stage && telemostDocument(frame) === stage) {
+                reply(PichiMeetingRoutes.room(location.href));
+            }
+            return;
+        }
         // Only the extension worker may ask for a fresh observation of this exact
         // session. The page cannot request a pin or issue a command.
-        if (sender.id !== chrome.runtime.id || sender.tab || !opened || !timed ||
-            !request || Object.keys(request).length !== 1 || request.resample !== session ||
+        if (!timed || request.resample !== session ||
             !session || location.pathname !== route || last?.phase !== 'connected') return;
         refresh(true);
         reply(last?.phase === 'connected' && session === request.resample);
@@ -224,6 +234,14 @@
     addEventListener('pagehide', close);
     addEventListener('pageshow', event => { if (event.persisted) open(); });
     addEventListener('popstate', schedule);
+    // Creating a Telemost room mounts its iframe in the existing home
+    // document. A captured load also wakes the sensor if History events were
+    // missed. Never attach an idle mutation observer to the chat page.
+    addEventListener('load', event => {
+        if (opened && !provider && route !== location.pathname &&
+            event.target?.matches?.('.yamb-windowed-meeting iframe') &&
+            PichiMeetingRoutes.provider(location.href) === 'yandex-telemost') schedule();
+    }, true);
     window.navigation?.addEventListener('currententrychange', schedule);
     document.addEventListener('visibilitychange', schedule);
     document.addEventListener('freeze', close);

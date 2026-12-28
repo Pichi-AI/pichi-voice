@@ -129,7 +129,7 @@ function worker(t, { wall, autoReply = true, digest = (...args) => webcrypto.sub
 
 // Separate worlds connected only through serialized runtime messages. Sensor fixtures are
 // deterministic except in the integration test, which runs the production DOM reader too.
-function tab(t, { href = meet, incognito = false, frame = false, snapshot = call, realDOM = false } = {}) {
+function tab(t, { href = meet, incognito = false, frame = false, snapshot = call, realDOM = false, initialURL = false } = {}) {
     const time = clock(), host = worker(t, { wall: time.Date }), messages = [], events = {}, scans = [];
     let id = 0, observer, active = false, options;
     const observed = new Set();
@@ -151,7 +151,9 @@ function tab(t, { href = meet, incognito = false, frame = false, snapshot = call
             runtime: { id: extension, onMessage: host.controls, sendMessage(message) {
                 const copy = structuredClone(message);
                 messages.push(copy);
-                host.deliver(copy, { ...sender, url: location.href });
+                const from = { ...sender, url: initialURL ? href : location.href, origin: location.origin };
+                if (initialURL) queueMicrotask(() => host.deliver(copy, from));
+                else host.deliver(copy, from);
                 return Promise.resolve();
             } }
         }
@@ -895,8 +897,8 @@ test('Telemost retries the same sampled close and never a superseded count or un
 
 // Only the top document runs the extension. These test doubles model the
 // browser's ordinary same-origin iframe API, including document replacements.
-function stageFixture(t, { realDOM = false, href = 'https://telemost.yandex.ru/j/12345678' } = {}) {
-    const page = tab(t, { href, snapshot: empty, realDOM });
+function stageFixture(t, { realDOM = false, href = 'https://telemost.yandex.ru/j/12345678', initialURL = false } = {}) {
+    const page = tab(t, { href, snapshot: empty, realDOM, initialURL });
     const container = {};
     const url = 'https://telemost.yandex.ru/private-join/12345678';
     function makeFrame() {
@@ -1118,4 +1120,105 @@ test('real Telemost sensor forwards only the verified inner mic and the outer co
     child.defaultView.location.pathname = '/private-join/00000000';
     child.defaultView.navigation.dispatchEvent(new Event('currententrychange'));
     assert.equal(page.host.sent.at(-1).phase, 'unknown');
+});
+
+const home = 'https://telemost.yandex.ru/';
+const homeSender = { ...sender, url: home, origin: new URL(home).origin };
+const telemost = sequence => ({ ...packet(sequence), provider: 'yandex-telemost' });
+async function settle(page) {
+    await new Promise(setImmediate);
+    await page.host.flush();
+}
+
+test('New call in Telemost home confirms a live child when Chrome retains the original sender URL', async t => {
+    for (const wake of ['currententrychange', 'load']) {
+        const stage = stageFixture(t, { href: home, initialURL: true });
+        const { page, child } = stage;
+        assert.equal(page.observing(), false);
+        page.fire('load', { target: { matches: () => true } });
+        assert.equal(page.time.pending(), 0);
+        page.location.pathname = '/j/12345678';
+        page.fire(wake, { target: { matches: s => s === '.yamb-windowed-meeting iframe' } });
+        page.time.advance(90);
+        await settle(page);
+        const probe = { id: sender.tab.id, body: { confirmStage: session(1) },
+            target: { frameId: 0, documentId: sender.documentId } };
+        assert.deepEqual(page.host.calls, [probe]);
+        assert.deepEqual(page.host.sent, [frame(page.messages[0], '12345678')]);
+        await page.host.click();
+        await settle(page);
+        assert.equal(page.host.sent.at(-1).pinned, true);
+        for (const mute of ['unmuted', 'muted']) {
+            page.snapshot = { ...call, mute };
+            page.time.advance(37);
+            page.mutate(micChange('aria-label', { root: child }));
+            await settle(page);
+            assert.deepEqual(page.host.sent.at(-1), frame(page.messages.at(-1), '12345678', true));
+        }
+        assert.equal(page.host.calls.filter(c => c.body.confirmStage).length, 1);
+        assert.ok(!JSON.stringify(page.host.sent).includes('/private-join/'));
+        page.location.pathname = '/';
+        page.fire('currententrychange');
+        page.time.advance(90);
+        await settle(page);
+        assert.equal(page.host.sent.at(-1).phase, 'unknown');
+        assert.equal(page.host.sent.at(-1).pinned, false);
+        assert.equal(page.observing(), false);
+    }
+});
+
+test('no bare host, settings, other origin, detached frame, forged session or stale attestation can grant a room', async t => {
+    const host = worker(t);
+    for (const patch of [{ url: home + 'settings' }, { origin: 'https://telemost.yandex.com' },
+        { frameId: 1 }, { id: 'bad' }, { documentId: '' }, { documentLifecycle: 'cached' },
+        { url: 'http://telemost.yandex.ru/', origin: 'http://telemost.yandex.ru' },
+        { url: 'https://telemost.yandex.ru.invalid/', origin: 'https://telemost.yandex.ru.invalid' },
+        { url: 'https://u@telemost.yandex.ru/' }, { tab: { id: 1, incognito: true } }]) {
+        host.deliver(telemost(1), { ...homeSender, ...patch });
+    }
+    assert.equal(host.calls.length, 0);
+    assert.equal(host.routes.checked(telemost(1), homeSender, extension), null);
+    host.deliver(telemost(1), homeSender);
+    await new Promise(setImmediate);
+    assert.equal(host.calls.length, 1);
+    assert.equal(host.hosts.length, 0);
+    for (const code of [null, 12345678, 'short', '0000000', '12345678/other', '12345678?secret',
+        '12345678901234567', 'https://telemost.yandex.ru/j/12345678']) {
+        assert.equal(host.routes.checked(telemost(1), homeSender, extension, code), null);
+    }
+    for (const change of [
+        s => { s.iframe.isConnected = false; },
+        s => { s.page.location.pathname = '/j/87654321'; },
+        s => { s.child.defaultView.location.pathname = '/private-join/12345679'; },
+        s => { s.page.fire('freeze'); },
+        async s => {
+            await Promise.resolve();
+            s.page.host.lifecycle.onRemoved.fire(sender.tab.id);
+        }
+    ]) {
+        const stage = stageFixture(t, { href: home, initialURL: true });
+        const { page } = stage;
+        page.location.pathname = '/j/12345678';
+        page.fire('currententrychange');
+        page.time.advance(90);
+        await change(stage);
+        await settle(page);
+        assert.deepEqual(page.host.sent, []);
+    }
+});
+
+test('room confirmation cannot forward stale unmute over a newer mute, or survive navigation', async t => {
+    for (const cancel of ['none', 'load', 'neutral', 'expiry']) {
+        const host = worker(t);
+        host.controls.addListener((body, from, reply) => reply('12345678'));
+        host.deliver({ ...telemost(1), mute: 'unmuted' }, homeSender);
+        host.deliver(telemost(2), homeSender);
+        if (cancel === 'load') host.lifecycle.onUpdated.fire(sender.tab.id, { status: 'loading' });
+        if (cancel === 'neutral') host.deliver({ ...telemost(3), ...empty }, homeSender);
+        if (cancel === 'expiry') host.time.advance(600);
+        await new Promise(setImmediate);
+        await host.flush();
+        assert.equal(host.calls.length, 1);
+        assert.deepEqual(host.sent, cancel === 'none' ? [frame(telemost(2), '12345678')] : []);
+    }
 });

@@ -2,6 +2,7 @@
 importScripts('routing.js');
 
 const rooms = new Map();
+const checks = new Map();
 const pending = [];
 const maximumAge = 1500;
 // Leave room inside the one-second PCM quarantine for host launch and local IPC.
@@ -103,8 +104,53 @@ async function drain() {
     }
 }
 
+// Resolve a Telemost room created from the home screen once per document
+// and session. A URL from the page, an outer widget or a reply from another
+// document must never be enough to authorize a microphone transition.
+async function confirmTelemost(message, sender) {
+    const { documentId, tab: { id } } = sender;
+    const existing = rooms.get(id);
+    if (existing?.session === message.session && existing.documentId === documentId &&
+        existing.home === sender.origin) {
+        accept(message, sender, existing.code);
+        return;
+    }
+    if (message.phase !== 'connected' || typeof message.session !== 'string' || message.session.length !== 36 ||
+        !Number.isSafeInteger(message.sequence) || message.sequence <= 0) return;
+    const previous = checks.get(id);
+    if (previous?.documentId === documentId && previous.latest.session === message.session) {
+        if (previous.latest.sequence < message.sequence) previous.latest = message;
+        return;
+    }
+    if (checks.size >= 24) return;
+    const check = { documentId, latest: message };
+    checks.set(id, check);
+    const expiry = setTimeout(() => {
+        if (checks.get(id) === check) checks.delete(id);
+    }, 600);
+    try {
+        const code = await chrome.tabs.sendMessage(id, { confirmStage: message.session }, { documentId, frameId: 0 });
+        if (checks.get(id) !== check || typeof code !== 'string') return;
+        accept(check.latest, sender, code);
+    } catch {
+        // The document may close or be replaced before the first sample.
+    } finally {
+        clearTimeout(expiry);
+        if (checks.get(id) === check) checks.delete(id);
+    }
+}
+
 chrome.runtime.onMessage.addListener((message, sender) => {
-    const checked = PichiMeetingRoutes.checked(message, sender, chrome.runtime.id);
+    if (message?.provider === 'yandex-telemost' && PichiMeetingRoutes.telemostHome(sender, chrome.runtime.id)) {
+        if (message.phase !== 'connected') checks.delete(sender.tab.id);
+        void confirmTelemost(message, sender);
+        return;
+    }
+    accept(message, sender);
+});
+
+function accept(message, sender, verifiedRoom) {
+    const checked = PichiMeetingRoutes.checked(message, sender, chrome.runtime.id, verifiedRoom);
     if (!checked) {
         // A final neutral frame from home/settings is correctly refused by the
         // allowlist. It still invalidates retries for the former document.
@@ -117,6 +163,7 @@ chrome.runtime.onMessage.addListener((message, sender) => {
     }
     const { event, code } = checked;
     const tab = sender.tab.id;
+    checks.delete(tab);
     const started = Date.now();
     let room, boundary = false;
     if (code) {
@@ -138,6 +185,7 @@ chrome.runtime.onMessage.addListener((message, sender) => {
             rooms.delete(tab);
             if (rooms.size >= 24) rooms.delete(rooms.keys().next().value);
             room = { code, session: event.session, provider: event.provider, documentId: sender.documentId,
+                home: verifiedRoom ? sender.origin : null,
                 generation: 0, pinned: false };
             rooms.set(tab, room);
         }
@@ -166,12 +214,16 @@ chrome.runtime.onMessage.addListener((message, sender) => {
             if (pending.slice(1).some(liveBoundary)) failed();
         }, Math.max(0, Math.min(80, event.sampledAtMs + boundaryAge - started - 20)));
     }
-});
+}
 
-chrome.tabs.onRemoved.addListener(tab => rooms.delete(tab));
-chrome.tabs.onReplaced.addListener((added, removed) => rooms.delete(removed));
+function forget(tab) {
+    checks.delete(tab);
+    rooms.delete(tab);
+}
+chrome.tabs.onRemoved.addListener(forget);
+chrome.tabs.onReplaced.addListener((added, removed) => forget(removed));
 chrome.tabs.onUpdated.addListener((tab, changes) => {
-    if (changes.status === 'loading') rooms.delete(tab);
+    if (changes.status === 'loading') forget(tab);
 });
 
 chrome.action.onClicked.addListener(async tab => {

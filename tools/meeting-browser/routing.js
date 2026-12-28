@@ -24,12 +24,30 @@
         return null;
     }
     const fields = ['provider', 'session', 'sequence', 'phase', 'mute', 'sharing', 'participants', 'activeSpeakers'];
-    function checked(message, sender, id) {
+    // A same-document navigation can leave the messaging context at the URL
+    // where it was created. The home page alone is never room evidence.
+    function telemostHome(sender, id) {
+        if (!sender || sender.id !== id || sender.frameId !== 0 || sender.documentLifecycle !== 'active' ||
+            typeof sender.documentId !== 'string' || !sender.documentId || sender.tab?.incognito !== false ||
+            !Number.isSafeInteger(sender.tab.id) || sender.tab.id < 0) return false;
+        try {
+            const url = new URL(sender.url);
+            return url.origin === sender.origin && url.protocol === 'https:' && !url.port &&
+                !url.username && !url.password && url.pathname === '/' &&
+                /^telemost\.yandex\.(ru|com)$/.test(url.hostname);
+        } catch { return false; }
+    }
+    function checked(message, sender, id, verifiedRoom) {
         if (!sender || sender.id !== id || sender.frameId !== 0 || sender.tab?.incognito !== false ||
             !Number.isSafeInteger(sender.tab.id) || sender.tab.id < 0 ||
             (sender.documentLifecycle && sender.documentLifecycle !== 'active')) return null;
-        const service = provider(sender.url);
-        const code = room(sender.url);
+        let service = provider(sender.url);
+        let code = room(sender.url);
+        if (verifiedRoom !== undefined) {
+            if (!telemostHome(sender, id) || typeof verifiedRoom !== 'string' || !/^\d{8,16}$/.test(verifiedRoom)) return null;
+            service = 'yandex-telemost';
+            code = verifiedRoom;
+        }
         if (!service || !message || typeof message !== 'object' || Array.isArray(message) ||
             Object.keys(message).length !== fields.length + (code ? 1 : 0) || message.provider !== service ||
             (code && (!Object.hasOwn(message, 'sampledAtMs') || !Number.isSafeInteger(message.sampledAtMs) ||
@@ -51,5 +69,5 @@
         // The local code is separate from the native payload and never supplied by the content script.
         return { event, code };
     }
-    globalThis.PichiMeetingRoutes = Object.freeze({ provider, room, checked });
+    globalThis.PichiMeetingRoutes = Object.freeze({ provider, room, checked, telemostHome });
 })();
