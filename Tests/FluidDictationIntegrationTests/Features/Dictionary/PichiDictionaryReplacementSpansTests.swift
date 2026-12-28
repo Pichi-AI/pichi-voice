@@ -1,5 +1,6 @@
 @testable import FluidVoice_Debug
 import Foundation
+import os
 import XCTest
 
 /// Pichi: a word corrected from the sound is replaced in the finished text by its place, not by a search. Emoji, quotes,
@@ -114,10 +115,62 @@ final class PichiDictionaryReplacementSpansTests: XCTestCase {
         XCTAssertTrue(events.isEmpty, "Unchanged text must not report a replacement")
     }
 
-    func testQuotedLogTextStaysOnOneShortLine() {
-        let quoted = DictionaryReplacementDiagnostics.quoted("a\n\t\"b")
-        XCTAssertFalse(quoted.contains("\n") || quoted.contains("\t"))
-        XCTAssertTrue(quoted.contains("\\n") && quoted.contains("\\\""))
-        XCTAssertEqual(DictionaryReplacementDiagnostics.quoted(String(repeating: "x", count: 10_000)).count, 163)
+    func testQuotedLogTextNeverIncludesDictionaryValues() {
+        for value in ["", "Zarbina", "Ёжик\n\t\"$1", "🙂 Е\u{308}лка", String(repeating: "x", count: 10_000)] {
+            XCTAssertEqual(DictionaryReplacementDiagnostics.quoted(value), "\"<redacted>\"")
+        }
     }
 }
+
+#if DEBUG
+extension PichiDictionaryCorrectionFlowTests {
+    func testConfirmedSpellingLogsOnlyReasonAndReplacementMetadata() async throws {
+        await DictionaryAudioLearningService.prepareSpellingLookup()
+        let trigger = "Zarbina", heard = trigger.uppercased(), label = "Pichhii"
+        let pipeline = UUID().uuidString
+        let lines = OSAllocatedUnfairLock(initialState: [String]())
+        DebugLogger.setTestLogObserver { message, level, source, pipelineID in
+            guard pipelineID == pipeline else { return }
+            lines.withLock { $0.append("[\(level.rawValue)] [\(source)] \(message)") }
+        }
+        defer { DebugLogger.setTestLogObserver(nil) }
+
+        func confirm() throws -> DictionaryAudioLearningService.SavedCorrection {
+            var candidate = AutomaticDictionaryCorrectionCandidate(heardText: trigger, correctedText: label)
+            candidate.observationID = "\(UUID()):0:\(trigger.utf16.count)"
+            return try XCTUnwrap(self.learning.saveCorrectionWithoutAudio(
+                candidate: candidate, evidenceID: candidate.id, learnSpelling: true, isValid: { true }
+            ))
+        }
+
+        var expectedRanges = Set<String>()
+        let entryID = try DebugLogger.$pipelineID.withValue(pipeline) {
+            let first = try confirm()
+            XCTAssertNil(first.addedTrigger)
+            let saved = try confirm()
+            XCTAssertEqual(saved.addedTrigger, trigger)
+            let input = "🙂 " + Array(repeating: heard, count: 17).joined(separator: " ")
+            let output = ASRService.applyCustomDictionary(input, onReplacement: { id, range, original, corrected in
+                expectedRanges.insert("utf16Location=\(range.location) utf16Length=\(range.length)")
+                XCTAssertEqual(id, saved.entry.id)
+                XCTAssertEqual((input as NSString).substring(with: range), heard)
+                XCTAssertEqual(original, heard)
+                XCTAssertEqual(corrected, label)
+            })
+            XCTAssertEqual(output, input.replacingOccurrences(of: heard, with: label))
+            XCTAssertEqual(expectedRanges.count, 17, "The log limit must not truncate the replacement trace")
+            return saved.entry.id
+        }
+
+        let events = lines.withLock { $0 }
+        for word in [trigger, heard, label] {
+            XCTAssertFalse(events.contains { $0.range(of: word, options: .caseInsensitive) != nil })
+        }
+        XCTAssertTrue(events.contains("[INFO] [DictionaryLearning] DICTIONARY_CORRECTION trigger_skipped reason=protected_spelling"))
+        let details = events.filter { $0.hasPrefix("[DEBUG] [CustomDictionary] DICTIONARY_REPLACEMENT stage=exact_rule entryID=\(entryID) ") }
+        XCTAssertEqual(details.count, 16)
+        XCTAssertEqual(expectedRanges.filter { range in details.contains { $0.hasSuffix(range) } }.count, 16)
+        XCTAssertTrue(events.contains("[INFO] [CustomDictionary] DICTIONARY_REPLACEMENT_SUMMARY total=17 omitted=1"))
+    }
+}
+#endif

@@ -149,11 +149,6 @@ actor MeetingSessionStore: MeetingSessionStoring {
     /// last, so one action does not parse it twice, and the lists read these.
     private var listedSessions: [MeetingSessionID: (file: FileSignature, session: MeetingSession)] = [:]
     private let keepsTranscripts: Bool
-    #if os(macOS)
-    private static let keepsTranscriptsByDefault = false
-    #else
-    private static let keepsTranscriptsByDefault = true
-    #endif
     private var parsedIndex: (file: FileSignature, index: SessionIndex)?
 
     private struct FileSignature: Equatable {
@@ -191,9 +186,9 @@ actor MeetingSessionStore: MeetingSessionStoring {
 
     init(rootDirectory: URL? = nil, fileManager: FileManager = .default,
          encryptionCipher: MeetingRecordingCipher? = nil,
-         automaticTitleOwnership: MeetingProfileOwnership = .guest, keepsTranscripts: Bool? = nil) {
+         automaticTitleOwnership: MeetingProfileOwnership = .guest, keepsTranscripts: Bool = false) {
         self.automaticTitleOwnership = automaticTitleOwnership
-        self.keepsTranscripts = keepsTranscripts ?? Self.keepsTranscriptsByDefault
+        self.keepsTranscripts = keepsTranscripts
         self.encryptionCipher = encryptionCipher
         self.fileSystem = MeetingSessionFileSystem(manager: fileManager)
         #if DEBUG

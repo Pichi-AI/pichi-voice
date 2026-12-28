@@ -108,6 +108,106 @@ final class ParakeetPronunciationTransferTests: XCTestCase {
         XCTAssertNotEqual(next.sourceKey, plan.sourceKey)
     }
 
+    func testWarmSelectionRechecksDonorsConsentAndExactFeedbackBytes() throws {
+        let source = self.profile(count: 4)
+        let other = self.profile(model: GigaAMModelCatalog.downloadableModel)
+        let plan = try XCTUnwrap(self.select([source, other]).first)
+        XCTAssertEqual(plan.vetoKeys.count, 2)
+        func repeatSelection(_ profile: PronunciationDictionaryProfile, automatic: Bool = true) -> Transfer? {
+            Transfer.select(
+                [profile], native: [], target: self.target, labels: [self.entry.id: self.entry.replacement],
+                automaticLearning: automatic, reusing: [plan.source.id: plan]
+            ).first
+        }
+        let hit = try XCTUnwrap(repeatSelection(source))
+        XCTAssertEqual(hit.cacheKey, plan.cacheKey)
+        XCTAssertEqual(hit.vetoKeys, [plan.sourceKey])
+        XCTAssertNil(repeatSelection(source, automatic: false))
+        var mixed = source
+        for i in 0..<3 {
+            mixed.enrollments[i].sourceRecordingID = nil
+            mixed.enrollments[i].sourceFocalRange = nil
+            mixed.enrollments[i].observedText = nil
+        }
+        let full = try XCTUnwrap(self.select([mixed]).first)
+        let manual = try XCTUnwrap(Transfer.select(
+            [mixed], native: [], target: self.target, labels: [self.entry.id: self.entry.replacement],
+            automaticLearning: false, reusing: [mixed.id: full]
+        ).first)
+        XCTAssertEqual(manual.sourceKey, full.sourceKey)
+        XCTAssertEqual(manual.captures.count, 3)
+        XCTAssertNotEqual(manual.cacheKey, full.cacheKey)
+        var changed = source
+        changed.enrollments[0].inspectionID = UUID()
+        XCTAssertNotEqual(try XCTUnwrap(repeatSelection(changed)).cacheKey, hit.cacheKey)
+        let sample = source.enrollments[0]
+        var vector = sample.values
+        vector[1] = -Float.zero
+        changed.enrollments[0] = .init(
+            values: vector, sourceFrameCount: sample.sourceFrameCount, modelKey: sample.modelKey,
+            observedText: sample.observedText, sourceRecordingID: sample.sourceRecordingID,
+            sourceFocalRange: sample.sourceFocalRange, extractorVersion: sample.extractorVersion, inspectionID: sample.inspectionID
+        )
+        XCTAssertEqual(changed, source)
+        let next = try XCTUnwrap(repeatSelection(changed))
+        XCTAssertNotEqual(next.sourceKey, hit.sourceKey)
+        XCTAssertEqual(next.sourceKey, DictionaryNegativeEvidenceResolver.profileKey(changed))
+    }
+
+    func testWarmFramesBuildOnePrototypeAndRetireItWithTheExactSubset() throws {
+        let plan = try XCTUnwrap(self.select([self.profile()]).first)
+        let values = [[Float]](repeating: [0, 1], count: 6).flatMap { $0 }
+        let frames = Array(repeating: DictionaryMatchFrames(hiddenSize: 2, values: values), count: 3)
+        let bytes = frames.count * values.count * MemoryLayout<Float>.size
+        var cache = FluidAudioProvider.TemporalReferenceCache(byteLimit: bytes)
+        var calls = 0
+        func prototype() -> PronunciationEmbedding? {
+            calls += 1
+            return plan.prototype(frames, hiddenSize: 2)
+        }
+        XCTAssertTrue(cache.needsWarmup([], transfers: [plan], edges: [:]))
+        XCTAssertFalse(cache.insert([], for: plan.cacheKey, prototype: prototype()))
+        for _ in 0..<8 {
+            XCTAssertTrue(cache.insert(frames, for: plan.cacheKey, prototype: prototype()))
+            cache.retain(keys: [plan.cacheKey])
+            XCTAssertFalse(cache.needsWarmup([], transfers: [plan], edges: [:]))
+            XCTAssertEqual(cache.transferPrototype(for: plan.cacheKey, hiddenSize: 2)?.values, [0, 1])
+            XCTAssertNil(cache.transferPrototype(for: plan.cacheKey, hiddenSize: 3))
+        }
+        XCTAssertFalse(cache.insert(frames, for: "other", prototype: prototype()))
+        XCTAssertEqual(calls, 1)
+        XCTAssertEqual(cache.byteCount, bytes)
+        cache.retain(keys: ["other"])
+        XCTAssertNil(cache.transferPrototype(for: plan.cacheKey, hiddenSize: 2))
+        XCTAssertTrue(cache.needsWarmup([], transfers: [plan], edges: [:]))
+        XCTAssertTrue(cache.insert(frames, for: plan.cacheKey, prototype: prototype()))
+        XCTAssertEqual(calls, 2)
+        cache.removeAll()
+        XCTAssertEqual(cache.byteCount, 0)
+        XCTAssertNil(cache.transferPrototype(for: plan.cacheKey, hiddenSize: 2))
+    }
+
+    func testWarmTransferDoesNotSuppressMissingNativeEdges() throws {
+        let plan = try XCTUnwrap(self.select([self.profile()]).first)
+        let native = PronunciationDictionaryProfile(
+            dictionaryEntryID: UUID(), label: "Native", modelKey: self.target, hiddenSize: 2,
+            enrollments: (0..<3).map { _ in
+                .init(values: [1, 0], sourceFrameCount: 1, modelKey: self.target, inspectionID: UUID())
+            }
+        )
+        let key = DictionaryNegativeEvidenceResolver.profileKey(native)
+        let values = [[Float]](repeating: [1, 0], count: 6).flatMap { $0 }
+        let frames = Array(repeating: DictionaryMatchFrames(hiddenSize: 2, values: values), count: 3)
+        var cache = FluidAudioProvider.TemporalReferenceCache()
+        XCTAssertTrue(cache.insert(frames, for: plan.cacheKey, prototype: plan.prototype(frames, hiddenSize: 2)))
+        XCTAssertTrue(cache.needsWarmup([(native, key)], transfers: [plan], edges: [:]))
+        XCTAssertTrue(cache.insert(frames, for: key))
+        XCTAssertTrue(cache.needsWarmup([(native, key)], transfers: [plan], edges: [:]))
+        let edge = try XCTUnwrap(plan.prototype(frames, hiddenSize: 2))
+        let edges = Dictionary(uniqueKeysWithValues: native.enrollments.compactMap(\.inspectionID).map { ($0, edge) })
+        XCTAssertFalse(cache.needsWarmup([(native, key)], transfers: [plan], edges: edges))
+    }
+
     func testInspectionUsesOnlyLocalFocalPCMAndRejectsPaddingOrInconsistentCuts() throws {
         var capture = try XCTUnwrap(self.profile().enrollments.first)
         let range = try Transfer.focalRange(self.inspection(level: 0.25), capture: capture)
@@ -179,9 +279,8 @@ final class ParakeetPronunciationTransferTests: XCTestCase {
         )
         defer { read.close(leaseID: lease) }
         XCTAssertTrue(read.profiles.isEmpty)
-        let plan = try XCTUnwrap(Transfer.select(
-            read.transferProfiles, native: [], target: target, labels: [self.entry.id: label], automaticLearning: true, read: read
-        ).first)
+        let plan = try XCTUnwrap(Transfer.select(admitted: read, native: [], reusing: [:]).first)
+        XCTAssertEqual(plan.cacheKey, self.select(read.transferProfiles).first?.cacheKey)
         let frames = try await plan.frames(store: store, read: read, hiddenSize: 2) { samples in
             XCTAssertEqual(samples.count, 12_800)
             XCTAssertEqual(samples.first, 0.9)
@@ -200,11 +299,17 @@ final class ParakeetPronunciationTransferTests: XCTestCase {
             .init(hiddenSize: 2, values: samples[3_000] == 0.2 ? [.nan, 0] : [0, 1])
         }
         XCTAssertTrue(invalid.isEmpty)
+        let rejected = try await plan.frames(store: store, read: read, hiddenSize: 2) { samples in
+            XCTAssertEqual(samples[3_000], 0.1, "After the first of three fails the remaining two cannot qualify")
+            throw PronunciationDictionaryStoreError.inconsistentEnrollment
+        }
+        XCTAssertTrue(rejected.isEmpty)
         do {
             _ = try await plan.frames(store: store, read: read, hiddenSize: 2) { _ in throw CancellationError() }
             XCTFail("Cancellation cannot be downgraded to an optional miss")
         } catch is CancellationError {}
         read.close(leaseID: lease)
+        XCTAssertTrue(Transfer.select(admitted: read, native: [], reusing: [plan.source.id: plan]).isEmpty)
         do {
             _ = try await plan.frames(store: store, read: read, hiddenSize: 2) { _ in
                 XCTFail("Closed admission must not fall back to live audio")

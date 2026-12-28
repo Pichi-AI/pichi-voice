@@ -393,6 +393,7 @@ final class MobileCaptureInterruptionTests: XCTestCase {
         var interrupted = try await rig.coordinator.stopAndTranscribe()
         interrupted.state = .interrupted
         for restarts in [false, true] {
+            XCTAssertNotNil(MobileRecordingConfirmation.beforeTranscribing(interrupted.listed, restarts: restarts))
             guard case let .transcript(session, kept)? = MobileRecordingConfirmation.beforeTranscribing(interrupted, restarts: restarts) else {
                 XCTFail("The page asks before it replaces text"); continue
             }

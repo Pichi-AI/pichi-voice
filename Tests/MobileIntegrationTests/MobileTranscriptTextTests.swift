@@ -225,6 +225,57 @@ final class MobileTranscriptTextTests: XCTestCase {
         XCTAssertFalse(UIPasteboard.general.contains(pasteboardTypes: ["public.rtf", "com.apple.flat-rtfd"]))
     }
 
+    func testNoticeTimerFollowsThePressAndAccessibilityChanges() async throws {
+        let fixture = try await MobileWordFixture("Пичи.", for: self), words = fixture.words
+        func dismissal(voiceOver: Bool = false, switchControl: Bool = false, size: DynamicTypeSize = .large,
+                       pressing: Bool = false) -> (showsClose: Bool, timerID: UUID?) {
+            MobileTranscriptNotice.dismissal(for: words.notice, voiceOver: voiceOver, switchControl: switchControl,
+                                             typeSize: size, pressing: pressing)
+        }
+        XCTAssertNil(dismissal().timerID)
+        try fixture.correct("Пичи", in: 0, to: "Pichi")
+        await words.settle()
+        let id = try XCTUnwrap(words.notice?.id)
+        XCTAssertEqual(dismissal().timerID, id)
+        XCTAssertNil(dismissal(pressing: true).timerID)
+        XCTAssertFalse(dismissal(pressing: true).showsClose, "The buttons must not move under the finger")
+        for mode in [dismissal(voiceOver: true), dismissal(switchControl: true), dismissal(size: .accessibility1)] {
+            XCTAssertTrue(mode.showsClose)
+            XCTAssertNil(mode.timerID)
+        }
+        XCTAssertEqual(dismissal(size: .xxxLarge).timerID, id)
+
+        words.correct("missing", at: NSRange(location: 0, length: 7), of: words.paragraphs[0].id, to: "other")
+        let error = try XCTUnwrap(words.notice)
+        XCTAssertNotEqual(error.id, id)
+        XCTAssertFalse(error.canUndo)
+        XCTAssertFalse(dismissal(voiceOver: true).showsClose)
+        XCTAssertEqual(dismissal(voiceOver: true).timerID, error.id, "A message without actions still leaves by itself")
+    }
+
+    func testNarrowNoticeMakesRoomForUndoCloseAndTheDictionaryOffer() async throws {
+        let fixture = try await MobileWordFixture("Назначили Эликвиз.", for: self)
+        try fixture.correct("Эликвиз", in: 0, to: "Эликвис")
+        await fixture.words.settle()
+        XCTAssertNotNil(fixture.words.notice?.list)
+        func measure(_ width: CGFloat, _ size: DynamicTypeSize) -> CGSize {
+            let host = UIHostingController(rootView: MobileTranscriptNotice(words: fixture.words).dynamicTypeSize(size))
+            host.safeAreaRegions = []
+            return host.sizeThatFits(in: CGSize(width: width, height: 2_000))
+        }
+        let wide = measure(720, .large), narrow = measure(320, .accessibility5)
+        XCTAssertGreaterThanOrEqual(wide.height, 44)
+        XCTAssertLessThan(wide.height, 2 * 44, "The ordinary line stays compact")
+        XCTAssertLessThanOrEqual(narrow.width, 320)
+        XCTAssertGreaterThan(narrow.height, 3 * 44, "Room for the large message and actions")
+        XCTAssertLessThan(narrow.height, 568, "The notice must leave room for the transcript on a narrow phone")
+        fixture.words.undoNotice()
+        await fixture.words.settle()
+        let saved = try await fixture.savedTexts()
+        XCTAssertEqual(saved, fixture.original)
+        XCTAssertNil(fixture.words.notice)
+    }
+
     /// Whoever comes back to the recording is not told of an old correction.
     func testTheLineLeavesWithThePage() async throws {
         let fixture = try await MobileWordFixture("Откройте Пичи сегодня.", for: self), stage = try Stage(fixture)

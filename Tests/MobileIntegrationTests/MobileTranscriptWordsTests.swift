@@ -447,6 +447,32 @@ final class MobileTranscriptWordsTests: XCTestCase {
         XCTAssertEqual(fixture.accepted.count, 3)
     }
 
+    func testReturningWhileTheLastEditSavesStillCopiesTheEditedWords() async throws {
+        let redactor = MobileWordRedactor(secret: "Ефремцев")
+        let fixture = try await MobileWordFixture("Откройте Пичи сегодня.", "Окно закройте.", redactor: redactor, for: self)
+        let other = try await fixture.holdRecording(by: redactor)
+        defer { redactor.isHeld = false }
+        let words = fixture.words
+        words.endEditing = {
+            words.endEditing = nil
+            do { try fixture.correct("Пичи", in: 0, to: "Pichi") }
+            catch { XCTFail("Could not finish editing: \(error)") }
+        }
+        let leaving = Task { await words.finishEditing() }
+        for _ in 0..<100 where words.isEditing { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(words.isEditing)
+        XCTAssertEqual(fixture.texts.first, "Откройте Pichi сегодня.")
+        leaving.cancel()
+        let sending = Task { await MobileMeetingRoot.saved(fixture.session, with: words) }
+        redactor.isHeld = false
+        try await other.value
+        await leaving.value
+        let sent = await sending.value
+        XCTAssertTrue(MeetingTranscriptExporter.text(for: sent).contains("Откройте Pichi сегодня."))
+        let stored = try await fixture.savedTexts()
+        XCTAssertEqual(stored.first, "Откройте Pichi сегодня.")
+    }
+
     /// Copy and export ask for the recording right after the tap, before the correction is saved.
     func testWhatIsSentOutHasTheWordsOnTheScreen() async throws {
         let fixture = try await MobileWordFixture("Звонил Эфремцев про ксорелто.", for: self)

@@ -45,8 +45,8 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
         PrivateProfileService.shared.register(self)
     }
 
-    convenience init(store: any MeetingSessionStoring) {
-        self.init(load: { try await store.loadHistoryList() }, read: { try await store.loadTranscript(id: $0) })
+    convenience init(store: any MeetingSessionStoring, keepsConcealed: Bool = false) {
+        self.init(keepsConcealed: keepsConcealed, load: { try await store.loadHistoryList() }, read: { try await store.loadTranscript(id: $0) })
     }
 
     // MARK: - The transcript of the open meeting
@@ -69,8 +69,8 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
     /// The whole meeting, as the list shows it, for a file made from the list.
     func withTranscript(_ session: MeetingSession) async throws -> MeetingSession {
         guard session.needsTranscript else { return session }
-        guard let stored = try await self.read?(session.id), !stored.isLocalContentConcealed,
-              (stored.profileOwnership ?? .guest) == (session.profileOwnership ?? .guest) else { throw MeetingDomainError.transcriptNotLoaded }
+        guard !session.isLocalContentConcealed, let stored = try await self.read?(session.id),
+              self.canShow(stored, for: session) else { throw MeetingDomainError.transcriptNotLoaded }
         return self.edited(stored)
     }
 
@@ -84,9 +84,17 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
         }
     }
 
+    /// Keeping a locked row in the list never grants access to its words. A refresh or a
+    /// profile transition may have replaced the row while its transcript was being read.
+    private func canShow(_ session: MeetingSession, for row: MeetingSession) -> Bool {
+        session.id == row.id && !session.needsTranscript && !session.isLocalContentConcealed && !row.isLocalContentConcealed
+            && (row.profileOwnership ?? .guest).matchesPersistedOwner(session.profileOwnership)
+            && session.updatedAt >= row.updatedAt
+    }
+
     private func readOpened() {
         let previous = self.reading
-        guard let read, let id = self.openedID, self.saved.contains(where: { $0.id == id && $0.needsTranscript }) else {
+        guard let read, let id = self.openedID, self.saved.contains(where: { $0.id == id && $0.needsTranscript && !$0.isLocalContentConcealed }) else {
             previous?.task.cancel()
             return
         }
@@ -101,14 +109,12 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
             self.reading = nil
             // A save that ended meanwhile has brought the newer meeting.
             guard self.openedID == id, let index = self.saved.firstIndex(where: { $0.id == id && $0.needsTranscript }) else { return }
-            guard let session, self.keepsConcealed || !session.isLocalContentConcealed else {
+            guard let session, self.canShow(session, for: self.saved[index]) else {
                 self.unreadableID = id
                 return
             }
-            let isOlder = session.updatedAt < self.saved[index].updatedAt
             self.saved[index] = session
             self.unreadableID = nil
-            if isOlder { await self.refresh() }
         }
         self.reading = (id, task)
     }
@@ -118,14 +124,17 @@ final class MeetingHistorySnapshot: ObservableObject, PrivateProfileTransitionPa
     private func withKeptTranscripts(_ sessions: [MeetingSession]) async -> [MeetingSession] {
         guard let read else { return sessions }
         let kept = { (listed: MeetingSession) in
-            listed.needsTranscript && self.keepsTranscript(of: listed.id)
-                ? self.saved.first { $0.id == listed.id && !$0.needsTranscript } : nil
+            listed.needsTranscript && !listed.isLocalContentConcealed && self.keepsTranscript(of: listed.id)
+                ? self.saved.first { $0.id == listed.id && !$0.needsTranscript && !$0.isLocalContentConcealed } : nil
         }
         var changed: [MeetingSessionID: MeetingSession] = [:]
         for listed in sessions {
-            guard let shown = kept(listed), shown.listed != listed, let session = try? await read(listed.id),
-                  self.keepsConcealed || !session.isLocalContentConcealed else { continue }
-            changed[listed.id] = session
+            guard let shown = kept(listed), shown.listed != listed else { continue }
+            // On a failed read fall back to the new row. The old transcript no longer belongs to it.
+            changed[listed.id] = listed
+            if let session = try? await read(listed.id), self.canShow(session, for: listed) {
+                changed[listed.id] = session
+            }
         }
         return sessions.map { changed[$0.id] ?? kept($0) ?? $0 }
     }

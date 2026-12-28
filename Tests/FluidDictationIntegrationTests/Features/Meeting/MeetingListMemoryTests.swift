@@ -308,6 +308,51 @@ final class MeetingListMemoryTests: XCTestCase {
         await self.wait { self.held(snapshot) == [meeting.id] }
     }
 
+    func testALockedRowStaysInTheListWithoutReadingItsWords() async throws {
+        var hidden = self.meeting()
+        hidden.requiresEncryptedPersistence = true
+        hidden.profileOwnership = nil
+        let row = hidden.listed
+        XCTAssertTrue(row.isLocalContentConcealed)
+        let snapshot = MeetingHistorySnapshot(keepsConcealed: true, load: { [row] }, read: { _ in
+            XCTFail("A locked recording must not request a transcript")
+            return nil
+        })
+        await snapshot.refresh()
+        snapshot.open(row.id)
+        await snapshot.refresh()
+        XCTAssertEqual(snapshot.sessions, [row])
+        XCTAssertTrue(MeetingListSearch.transcriptMatches("two", in: snapshot.sessions).isEmpty)
+        do {
+            _ = try await snapshot.withTranscript(row)
+            XCTFail("There is nothing to share")
+        } catch { XCTAssertEqual(error as? MeetingDomainError, .transcriptNotLoaded) }
+    }
+
+    func testAChangedRowNeverReusesAnOlderOrUnavailableTranscript() async {
+        let old = self.meeting(), reads = Reads()
+        var revision = old
+        revision.updatedAt = old.updatedAt.addingTimeInterval(5)
+        revision.transcriptSegments[0].text = "revised"
+        let row = revision.listed
+        let snapshot = MeetingHistorySnapshot(keepsConcealed: true, load: { [row] }, read: { try await reads.read($0) })
+        snapshot.open(old.id)
+        snapshot.applyCommitted(old)
+        let refresh = Task { await snapshot.refresh() }
+        await self.wait { await reads.asked.count == 1 }
+        await reads.finish(row.id, with: .failure(Refused()))
+        await refresh.value
+        await self.wait { await reads.asked.count == 2 }
+        XCTAssertEqual(snapshot.sessions, [row])
+        await reads.finish(row.id, with: .success(old))
+        await self.wait { snapshot.unreadableID == row.id }
+        XCTAssertEqual(self.held(snapshot), [])
+        snapshot.readOpenedAgain()
+        await self.wait { await reads.asked.count == 3 }
+        await reads.finish(row.id, with: .success(revision))
+        await self.wait { snapshot.sessions == [revision] }
+    }
+
     func testASaveDuringTheReadIsNotReplacedByTheOlderMeeting() async {
         let meeting = self.meeting(), reads = Reads()
         let snapshot = await self.snapshot([meeting], reads)
