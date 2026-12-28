@@ -11,7 +11,7 @@ nonisolated enum ZoomCommunicationModule {
             MeetingMicrophoneMuteMonitor(application: application, controlPlatform: .zoom,
                 renderedStatus: MeetingZoomMuteStatusObserver(), binding: binding, onStatus: onStatus, handler: handler)
         }, nativeCallStatusFactory: { MeetingZoomMuteStatusObserver() },
-        legacyWindowMatcher: { MeetingAppRegistry.isZoomMeetingWindowTitle($0 ?? "") }, allowsLegacyURLDetection: true)
+        legacyWindowMatcher: { MeetingAppRegistry.isZoomMeetingWindowTitle($0 ?? "") }, allowsLegacyURLDetection: true, allowsCallWindowVideo: true)
     }
 }
 #endif

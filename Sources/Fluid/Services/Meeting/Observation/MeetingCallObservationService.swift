@@ -43,6 +43,8 @@ final class MeetingCallObservationService {
     private var scheduledIntervalNanoseconds: UInt64?
     private var detectionPoll: Task<Void, Never>?
     private var detectionPollID: UUID?
+    private weak var videoWindow: MeetingVideoWindowObservation?
+    private(set) var videoWindowPoll: Task<Void, Never>?
     private var generation: UInt64 = 0
     private var lastDetectionPoll = -Double.infinity
     private var shuttingDown = false
@@ -97,7 +99,7 @@ final class MeetingCallObservationService {
     var activeMicrophoneObservationCount: Int { self.microphones.count }
     var hasDetectionDriver: Bool { self.detectionDriver != nil }
     var pollingIntervalNanoseconds: UInt64? {
-        guard self.detectionDriver != nil || !self.microphones.isEmpty else { return nil }
+        guard self.detectionDriver != nil || self.videoWindow != nil || !self.microphones.isEmpty else { return nil }
         return self.microphones.isEmpty ? 2_000_000_000 : 250_000_000
     }
 
@@ -119,6 +121,20 @@ final class MeetingCallObservationService {
         // Retain the task slot until its bounded native work returns. Restarting detection
         // cannot accumulate old HAL/AX requests while cancellation is being joined.
         self.detectionPoll?.cancel()
+        self.reconcileScheduler()
+    }
+
+    /// One recording at a time shows its call. A later observation retires the earlier one.
+    func attachVideoWindow(_ observation: MeetingVideoWindowObservation) {
+        guard !self.shuttingDown, self.videoWindow !== observation else { return }
+        self.videoWindow?.stop()
+        self.videoWindow = observation
+        self.reconcileScheduler()
+    }
+
+    func detachVideoWindow(_ observation: MeetingVideoWindowObservation) {
+        guard self.videoWindow === observation else { return }
+        self.videoWindow = nil
         self.reconcileScheduler()
     }
 
@@ -172,6 +188,7 @@ final class MeetingCallObservationService {
     func pollOnce(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         if self.pollingIntervalNanoseconds == nil { self.reconcileScheduler(); return }
         for microphone in self.microphones.values { microphone.driver.requestPoll() }
+        self.pollVideoWindow(at: uptime)
         guard let driver = self.detectionDriver, self.detectionPoll == nil,
               uptime - self.lastDetectionPoll >= 2 else { return }
         self.lastDetectionPoll = uptime
@@ -185,6 +202,14 @@ final class MeetingCallObservationService {
         }
     }
 
+    private func pollVideoWindow(at uptime: TimeInterval) {
+        guard self.videoWindowPoll == nil, let videoWindow = self.videoWindow, videoWindow.isDue(at: uptime) else { return }
+        self.videoWindowPoll = Task { [weak self] in
+            await videoWindow.poll(at: uptime)
+            self?.videoWindowPoll = nil
+        }
+    }
+
     func shutdown() async {
         self.shuttingDown = true
         self.detectionDriver?.stopManagedObservation()
@@ -194,11 +219,13 @@ final class MeetingCallObservationService {
         let scheduler = self.scheduler
         self.scheduler = nil
         self.scheduledIntervalNanoseconds = nil
+        self.videoWindow?.stop()
         self.detectionPoll?.cancel()
         let poll = self.detectionPoll
         let ids = Set(self.microphones.keys).union(self.stoppingMicrophones.keys)
         for id in ids { await self.stopMicrophone(id: id) }
         await poll?.value
+        await self.videoWindowPoll?.value
         await scheduler?.value
         MeetingCommunicationAXProbe.shared.invalidate()
         self.shuttingDown = false
