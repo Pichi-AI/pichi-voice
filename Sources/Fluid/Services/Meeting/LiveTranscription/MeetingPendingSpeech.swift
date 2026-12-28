@@ -566,6 +566,12 @@ final nonisolated class MeetingPendingSpeechCapture: @unchecked Sendable {
         await self.activityWorkers[source]?.awaitConfidentNonSpeech(start: start, end: end) ?? false
     }
 
+    #if DEBUG
+    func activityWorkerForTesting(_ source: MeetingLiveSpeaker) -> MeetingCaptureSpeechActivityWorker? {
+        self.activityWorkers[source]
+    }
+    #endif
+
     func finishInput(source: MeetingLiveSpeaker) {
         self.activityWorkers[source]?.finishInput()
     }
@@ -962,6 +968,10 @@ final nonisolated class MeetingCaptureSpeechActivityWorker: @unchecked Sendable 
     }
 
     #if DEBUG
+    func mayAwaitTailForTesting(start: Double, end: Double) -> Bool {
+        self.nonSpeechAssessment(start: start, end: end).mayAwaitRightTail
+    }
+
     func drainForTesting() async {
         await withCheckedContinuation { continuation in queue.async { continuation.resume() } }
     }
