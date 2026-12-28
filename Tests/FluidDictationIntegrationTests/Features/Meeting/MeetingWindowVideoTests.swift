@@ -173,8 +173,36 @@ final class MeetingWindowVideoTests: XCTestCase {
         try writer.append(nil, at: at(1_250))
         let status = await writer.finish(at: at(1_500), reason: .completed)
         XCTAssertEqual(status, .completed)
+        let times = try await decodedSlideTimes(in: folder, encoding: encoding)
+        XCTAssertEqual(times, [0, 0.25, 1.25])
+    }
 
-        let asset = AVURLAsset(url: MeetingWindowMovie.url(in: folder))
+    func testCleanStopBeforeHeartbeatWritesThePendingSlideOnlyInsideTheRecording() async throws {
+        let encoding = MeetingVideoEncoding(size: .init(width: 1280, height: 720), quality: .p720)
+        let start = origin + CMTime(value: 2, timescale: 1)
+        let dark = try image(40), bright = try image(210)
+        let cases: [(Status, Int64)] = [
+            (.completed, 800), (.completed, 200), (.completed, 120),
+            (.paused, 800), (.windowChanged, 800), (.permission, 800), (.interrupted, 800), (.codec, 800)
+        ]
+        for (reason, milliseconds) in cases {
+            let directory = folder.appendingPathComponent("\(reason.rawValue)-\(milliseconds)")
+            try FileManager.default.createDirectory(at: directory.appendingPathComponent("tracks"), withIntermediateDirectories: true)
+            let writer = try MeetingWindowMovieWriter(directory: directory, origin: origin, encoding: encoding)
+            try writer.append(dark, at: start)
+            try writer.append(bright, at: start + CMTime(value: 1, timescale: 10))
+            let stop = start + CMTime(value: milliseconds, timescale: 1_000)
+            let status = await writer.finish(at: stop, reason: reason)
+            XCTAssertEqual(status, reason)
+            let index = try XCTUnwrap(MeetingWindowMovie.read(in: directory))
+            XCTAssertEqual(try XCTUnwrap(index.endSeconds), (stop - origin).seconds, accuracy: 0.0001)
+            let times = try await decodedSlideTimes(in: directory, encoding: encoding)
+            XCTAssertEqual(times, reason == .completed && milliseconds == 800 ? [0, 0.2] : [0], directory.lastPathComponent)
+        }
+    }
+
+    private func decodedSlideTimes(in directory: URL, encoding: MeetingVideoEncoding) async throws -> [Double] {
+        let asset = AVURLAsset(url: MeetingWindowMovie.url(in: directory))
         let video = try await asset.loadTracks(withMediaType: .video)
         let reader = try AVAssetReader(asset: asset)
         let format = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
@@ -192,7 +220,7 @@ final class MeetingWindowVideoTests: XCTestCase {
             times.append(sample.presentationTimeStamp.seconds)
         }
         XCTAssertEqual(reader.status, .completed)
-        XCTAssertEqual(times, [0, 0.25, 1.25])
+        return times
     }
 
     func testRecordingPauseClosesCurrentOrStartingVideoWithoutTouchingAnotherSession() {
