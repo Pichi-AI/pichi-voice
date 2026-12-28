@@ -118,6 +118,44 @@ final class MeetingWindowVideoTests: XCTestCase {
         XCTAssertEqual(input.end?.0, .windowChanged)
     }
 
+    func testHeartbeatCannotReplaceTheOnlyPendingSlideOrMoveItsTimestamp() async throws {
+        let input = MeetingWindowVideoInput()
+        let slide = try image(200)
+        let changed = origin + CMTime(value: 2, timescale: 1)
+        input.offer(nil, at: origin)
+        input.offer(try image(), at: origin + CMTime(value: 1, timescale: 1))
+        input.offer(slide, at: changed)
+        for second in 3...30 { input.offer(nil, at: origin + CMTime(value: Int64(second), timescale: 1)) }
+        input.stop(.completed)
+        var delivered: [MeetingWindowVideoInput.Frame] = []
+        for await frame in input.frames { delivered.append(frame) }
+        XCTAssertEqual(delivered.map(\.time), [changed])
+        XCTAssertTrue(delivered.first?.pixels === slide)
+    }
+
+    func testAfterSlideDeliveryTicksResumeAndStopClosesBothProducers() async throws {
+        let input = MeetingWindowVideoInput()
+        let slide = try image()
+        var stream = input.frames.makeAsyncIterator()
+        input.offer(slide, at: origin)
+        let picture = await stream.next()
+        XCTAssertTrue(picture?.pixels === slide)
+        let lastTick = origin + CMTime(value: 2, timescale: 1)
+        input.offer(nil, at: origin + CMTime(value: 1, timescale: 1))
+        input.offer(nil, at: lastTick)
+        input.stop(.paused, at: lastTick)
+        input.offer(slide, at: lastTick + CMTime(value: 1, timescale: 1))
+        input.offer(nil, at: lastTick + CMTime(value: 2, timescale: 1))
+        input.stop(.completed)
+        let heartbeat = await stream.next()
+        XCTAssertEqual(heartbeat?.time, lastTick)
+        XCTAssertNil(heartbeat?.pixels)
+        let end = await stream.next()
+        XCTAssertNil(end)
+        XCTAssertEqual(input.end?.0, .paused)
+        XCTAssertEqual(input.end?.1, lastTick)
+    }
+
     func testRecordingPauseClosesCurrentOrStartingVideoWithoutTouchingAnotherSession() {
         let indicator = MeetingWindowVideoIndicator()
         let first = MeetingWindowVideoInput(), second = MeetingWindowVideoInput()
@@ -167,6 +205,10 @@ final class MeetingWindowVideoTests: XCTestCase {
         let bytes = Data("synthetic".utf8)
         try bytes.write(to: audio)
         var result: Status?
+        // Hold the consumer back until both producers have offered an item.
+        // The MOV must begin at the real slide's PTS and decode its pixels.
+        input.offer(try image(), at: origin + CMTime(value: 1, timescale: 1))
+        input.offer(nil, at: stillTime)
         let capture = MeetingWindowVideoCapture(
             input: input,
             directory: folder,
@@ -179,7 +221,6 @@ final class MeetingWindowVideoTests: XCTestCase {
             progress: { state, _ in result = state }
         )
         try await wait { source.started }
-        input.offer(try image(), at: origin + CMTime(value: 1, timescale: 1))
         try await wait { result == .recording }
         // Exercise a real still-frame repeat before attempting to substitute a light picture.
         let checks = source.verified

@@ -19,20 +19,35 @@ final nonisolated class MeetingWindowVideoInput: @unchecked Sendable {
     }
     private let lock = NSLock()
     private var terminal: (Status, CMTime)?
-    private let channel = AsyncStream<Frame>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    var frames: AsyncStream<Frame> { channel.stream }
+    private var pending: Frame?
+    private let wake = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    var frames: AsyncCompactMapSequence<AsyncStream<Void>, Frame> {
+        wake.stream.compactMap { [self] in
+            lock.withLock {
+                defer { pending = nil }
+                return pending
+            }
+        }
+    }
     var end: (Status, CMTime)? { lock.withLock { terminal } }
 
     func offer(_ pixels: CVPixelBuffer?, at time: CMTime) {
-        guard time.isNumeric, end == nil else { return }
-        channel.continuation.yield(Frame(pixels: pixels, time: time))
+        guard time.isNumeric else { return }
+        lock.withLock {
+            // An idle screen may never send this slide again. A timer can
+            // refresh a previous tick, but only a real frame can replace pixels.
+            guard terminal == nil, pixels != nil || pending?.pixels == nil else { return }
+            let shouldWake = pending == nil
+            pending = Frame(pixels: pixels, time: time)
+            if shouldWake { wake.continuation.yield(()) }
+        }
     }
 
     func stop(_ reason: Status, at time: CMTime = CMClockGetTime(CMClockGetHostTimeClock())) {
         lock.withLock {
             if terminal == nil { terminal = (reason, time) }
         }
-        channel.continuation.finish()
+        wake.continuation.finish()
     }
 }
 
