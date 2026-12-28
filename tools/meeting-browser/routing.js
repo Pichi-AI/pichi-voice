@@ -17,14 +17,23 @@
             /^\/wc\/(?:join\/\d+|\d+\/(?:join|start|meeting))\/?$/.test(path)) return 'zoom';
         return null;
     }
-    const fields = ['phase', 'mute', 'sharing', 'participants', 'activeSpeakers'];
+    function room(raw) {
+        const service = provider(raw);
+        if (service === 'google-meet') return new URL(raw).pathname.split('/')[1].toLowerCase();
+        if (service === 'yandex-telemost') return /^\/j\/(\d{8,16})\/?$/.exec(new URL(raw).pathname)?.[1] ?? null;
+        return null;
+    }
+    const fields = ['provider', 'session', 'sequence', 'phase', 'mute', 'sharing', 'participants', 'activeSpeakers'];
     function checked(message, sender, id) {
         if (!sender || sender.id !== id || sender.frameId !== 0 || sender.tab?.incognito !== false ||
             !Number.isSafeInteger(sender.tab.id) || sender.tab.id < 0 ||
             (sender.documentLifecycle && sender.documentLifecycle !== 'active')) return null;
         const service = provider(sender.url);
-        if (!service || !message || typeof message !== 'object' ||
-            Object.keys(message).length !== 8 || message.provider !== service ||
+        const code = room(sender.url);
+        if (!service || !message || typeof message !== 'object' || Array.isArray(message) ||
+            Object.keys(message).length !== fields.length + (code ? 1 : 0) || message.provider !== service ||
+            (code && (!Object.hasOwn(message, 'sampledAtMs') || !Number.isSafeInteger(message.sampledAtMs) ||
+                message.sampledAtMs <= 0)) ||
             !fields.every(key => Object.hasOwn(message, key)) ||
             typeof message.session !== 'string' ||
             !/^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/i.test(message.session) ||
@@ -32,12 +41,15 @@
         const { session, sequence, phase, mute, sharing, participants, activeSpeakers } = message;
         const count = (n, min, max) => n === null || (Number.isInteger(n) && n >= min && n <= max);
         if (!['unknown', 'lobby', 'connected', 'ended'].includes(phase) ||
-            !['unknown', 'muted', 'unmuted'].includes(mute) ||
+            !['unknown', 'muted', 'unmuted'].includes(mute) || (phase === 'connected' && mute === 'unknown') ||
             !['unknown', 'active', 'inactive'].includes(sharing) ||
             !count(participants, 1, 100000) || !count(activeSpeakers, 0, 64) ||
             (phase !== 'connected' && (mute !== 'unknown' || sharing !== 'unknown' ||
                                       participants !== null || activeSpeakers !== null))) return null;
-        return { version: 1, provider: service, session, sequence, phase, mute, sharing, participants, activeSpeakers };
+        const event = { version: code ? 2 : 1, provider: service, session, sequence, phase, mute, sharing, participants, activeSpeakers };
+        if (code) event.sampledAtMs = message.sampledAtMs;
+        // The local code is separate from the native payload and never supplied by the content script.
+        return { event, code };
     }
-    globalThis.PichiMeetingRoutes = Object.freeze({ provider, checked });
+    globalThis.PichiMeetingRoutes = Object.freeze({ provider, room, checked });
 })();
