@@ -195,6 +195,26 @@ final class MeetingOwnerVoiceProfileTests: XCTestCase {
             embeddings: [[.nan], [.nan]])]).isEmpty)
     }
 
+    func testEmptyOrAnonymousRequestsNeverOpenAnUnavailableOwnerEncoder() async throws {
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let sample = MeetingSpeakerVoiceSamples(
+            token: self.profile(track: UUID(), slot: 0).token,
+            clips: [[Float]](repeating: [Float](repeating: 0.1, count: 48_000), count: 2)
+        )
+        let empty = try MeetingSpeakerVoiceEncoder.encode(samples: [], directory: missing, validateDefaultRoot: false)
+        XCTAssertTrue(empty.isEmpty)
+        let anonymous = MeetingParakeetNemotronRuntime(
+            asrServiceProvider: { fatalError("Voice verification never prepares ASR") },
+            modelLocator: MeetingNemotronModelLocator().withoutOwnerVoiceVerification(),
+            voiceModelDirectory: missing,
+            ownerVoiceProfileSnapshot: self.snapshot()
+        )
+        let results = try await anonymous.speakerVoiceProfiles(samples: [sample])
+        XCTAssertTrue(results.isEmpty)
+        XCTAssertNil(anonymous.ownerVoiceProfileSnapshot)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: missing.path))
+    }
+
     func testShortOwnerCanOnlyBeExcludedByAPartialMeasurement() throws {
         let token = self.profile(track: UUID(), slot: 0).token
         let reference = self.snapshot()
