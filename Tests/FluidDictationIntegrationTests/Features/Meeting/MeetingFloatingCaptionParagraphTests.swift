@@ -210,7 +210,9 @@ final class MeetingFloatingCaptionParagraphTests: XCTestCase {
         // (about 130 pt in the integration gate) until the next update. One capture tick, which
         // recording sends continuously, settles it without moving the visible tail.
         let settled = try XCTUnwrap(floating.followWithCaptureTicks(limit: 1),
-            "The pinned panel rests at the grown tail after the next capture tick")
+            "The pinned panel rests at the grown tail after the next capture tick. "
+                + "Tick \(floating.source.pending.revision) observed \(floating.source.observedTick), "
+                + "before \(grown), after \(String(describing: floating.geometry()))")
         XCTAssertGreaterThan(settled.documentHeight, started.documentHeight + 20, "The tail bubble grew by whole lines")
         XCTAssertEqual(grown.visibleMaxY, settled.visibleMaxY, accuracy: 2,
             "The pinned panel followed the growing tail bubble before any capture tick")
@@ -242,6 +244,8 @@ final class MeetingFloatingCaptionParagraphTests: XCTestCase {
     private final class Source: ObservableObject {
         @Published var snapshot: MeetingLiveTranscriptSnapshot
         @Published var pending: MeetingPendingSpeechSnapshot = .empty
+        // Track delivery without publishing an extra update that could scroll the list.
+        var observedTick: UInt64 = 0
         init(snapshot: MeetingLiveTranscriptSnapshot) { self.snapshot = snapshot }
     }
 
@@ -253,6 +257,7 @@ final class MeetingFloatingCaptionParagraphTests: XCTestCase {
         var body: some View {
             MeetingLiveTranscriptScrollList(snapshot: self.source.snapshot, pending: self.source.pending,
                 hidesPartialFromAccessibility: false, documentStyle: self.documentStyle)
+                .onChange(of: self.source.pending.revision) { _, revision in self.source.observedTick = revision }
                 .padding(14)
                 .frame(width: 400, height: 480, alignment: .topLeading)
         }
@@ -268,6 +273,7 @@ final class MeetingFloatingCaptionParagraphTests: XCTestCase {
             let documentHeight: CGFloat
             let visibleHeight: CGFloat
             let visibleMaxY: CGFloat
+            var atBottom: Bool { abs(self.documentHeight - self.visibleMaxY) <= 2 }
         }
 
         let source: Source
@@ -285,19 +291,27 @@ final class MeetingFloatingCaptionParagraphTests: XCTestCase {
             self.window.contentView = self.view
         }
 
-        /// Runs layout and run-loop turns until the condition holds and the geometry has
-        /// been unchanged for 60 ms (detached row and paragraph composition plus the
-        /// deferred follow scroll have landed). Nil when that does not happen in time.
+        /// Count stability only after this update is visible. An old layout can sit still
+        /// while rows are being composed. One slow run-loop turn is not a settled layout.
         func settle(cap: TimeInterval = 20, until condition: (Geometry) -> Bool) -> Geometry? {
-            let deadline = Date().addingTimeInterval(cap)
+            let deadline = ContinuousClock.now.advanced(by: .seconds(cap))
             var previous: Geometry?
-            var stableSince = Date()
-            while Date() < deadline {
+            var stableSince = ContinuousClock.now
+            var turns = 0
+            while ContinuousClock.now < deadline {
                 self.view.layoutSubtreeIfNeeded()
                 RunLoop.main.run(until: Date().addingTimeInterval(0.002))
-                let current = self.geometry()
-                if current != previous { previous = current; stableSince = Date() }
-                if let current, condition(current), Date().timeIntervalSince(stableSince) >= 0.06 { return current }
+                guard let current = self.geometry(), condition(current) else {
+                    previous = nil
+                    continue
+                }
+                if current != previous {
+                    previous = current
+                    stableSince = .now
+                    turns = 0
+                }
+                turns += 1
+                if turns >= 4, stableSince.duration(to: .now) >= .milliseconds(60) { return current }
             }
             return nil
         }
@@ -307,11 +321,16 @@ final class MeetingFloatingCaptionParagraphTests: XCTestCase {
         /// Capture-meter publications with an empty waveform set, as recording sends them,
         /// until the list rests at the tail. Nil when `limit` ticks do not get there.
         func followWithCaptureTicks(limit: Int = 10) -> Geometry? {
-            for _ in 0..<limit {
+            for tick in 0..<limit {
                 self.pendingRevision += 1
-                self.source.pending = MeetingPendingSpeechSnapshot(isCapturing: true, revision: self.pendingRevision)
-                if let geometry = self.settle(until: { _ in true }),
-                   abs(geometry.documentHeight - geometry.visibleMaxY) <= 2 { return geometry }
+                let revision = self.pendingRevision
+                self.source.pending = MeetingPendingSpeechSnapshot(isCapturing: true, revision: revision)
+                // Intermediate ticks can correct an estimate. On the final tick, wait for
+                // the actual bottom within the same deadline, without posting another tick.
+                let geometry = self.settle { current in
+                    self.source.observedTick == revision && (tick + 1 < limit || current.atBottom)
+                }
+                if let geometry, geometry.atBottom { return geometry }
             }
             return nil
         }
