@@ -12,7 +12,7 @@ final class MeetingBrowserSetup: ObservableObject {
     typealias Open = @MainActor (URL, URL) async throws -> Void
 
     enum State: Equatable {
-        case checking, absent, preparing, ready, connected, other, noChrome, unavailable, failed, openFailed
+        case checking, absent, preparing, ready, connected, other, noChrome, unavailable, failed, openFailed, listingFailed
 
         var detail: String {
             switch self {
@@ -26,6 +26,7 @@ final class MeetingBrowserSetup: ObservableObject {
             case .unavailable: "Use a signed Pichi Voice build with the Chrome connector."
             case .failed: "Could not prepare the Chrome connector. Check your installation and try again."
             case .openFailed: "The connector is ready, but Chrome could not open the store. Try again."
+            case .listingFailed: "Chrome could not open the store. The local connector is unchanged."
             }
         }
 
@@ -39,6 +40,8 @@ final class MeetingBrowserSetup: ObservableObject {
         }
 
         var busy: Bool { self == .checking || self == .preparing }
+
+        var showsListing: Bool { self == .connected || self == .other || self == .listingFailed }
     }
 
     @Published private(set) var state = State.checking
@@ -105,6 +108,21 @@ final class MeetingBrowserSetup: ObservableObject {
             self.state = .openFailed
         }
     }
+
+    /// An existing developer or enterprise registration is not permission to
+    /// change the trusted extension ID. The listing remains directly accessible.
+    func visitListing() async {
+        guard self.state.showsListing, !Task.isCancelled else { return }
+        guard let application = self.browser() else { self.state = .noChrome; return }
+        self.revision &+= 1
+        let original = self.state
+        self.state = .preparing
+        do {
+            try await self.open(Registration.storeURL, application)
+            self.state = original
+            await self.refresh()
+        } catch { self.state = .listingFailed }
+    }
 }
 
 struct MeetingBrowserSettings: View {
@@ -115,17 +133,21 @@ struct MeetingBrowserSettings: View {
     var body: some View {
         FluidManagementGroup(title: "Browser") {
             MeetingAdaptiveSetupRow(title: "Pichi Voice for Chrome", detail: self.setup.state.detail, trailingSwitch: true) {
-                Button(AppLocalization.text(self.setup.state.action)) {
-                    guard self.action == nil else { return }
-                    self.action = Task {
-                        await self.setup.perform()
-                        if !Task.isCancelled { self.action = nil }
+                VStack(alignment: .trailing) {
+                    Button(AppLocalization.text(self.setup.state.action)) {
+                        self.startAction()
+                    }
+                    .fluidAction()
+                    .disabled(self.setup.state.busy)
+                    .accessibilityHint(Text(AppLocalization.text(self.setup.state.detail)))
+                    .accessibilityIdentifier("meeting.settings.chrome-extension")
+
+                    if self.setup.state.showsListing {
+                        Button("Open Chrome Web Store") { self.startAction(listingOnly: true) }
+                            .buttonStyle(.link)
+                            .accessibilityIdentifier("meeting.settings.chrome-store")
                     }
                 }
-                .fluidAction()
-                .disabled(self.setup.state.busy)
-                .accessibilityHint(Text(AppLocalization.text(self.setup.state.detail)))
-                .accessibilityIdentifier("meeting.settings.chrome-extension")
             }
         }
         .task(id: self.refreshID) { await self.setup.refresh() }
@@ -135,6 +157,15 @@ struct MeetingBrowserSettings: View {
         .onDisappear {
             self.action?.cancel()
             self.action = nil
+        }
+    }
+
+    private func startAction(listingOnly: Bool = false) {
+        guard self.action == nil else { return }
+        self.action = Task {
+            if listingOnly { await self.setup.visitListing() }
+            else { await self.setup.perform() }
+            if !Task.isCancelled { self.action = nil }
         }
     }
 }

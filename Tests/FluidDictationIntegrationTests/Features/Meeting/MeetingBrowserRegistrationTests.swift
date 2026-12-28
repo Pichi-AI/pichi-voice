@@ -114,6 +114,35 @@ final class MeetingBrowserRegistrationTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.bridge.path))
     }
 
+    @MainActor
+    func testExistingDeveloperInstallationCanOpenTheListingWithoutChangingTheTrustedExtension() async throws {
+        let fixture = try self.fixture()
+        try fixture.directory(fixture.chrome)
+        let original = Data("existing connector".utf8)
+        try original.write(to: fixture.manifest)
+        XCTAssertEqual(chmod(fixture.manifest.path, 0o600), 0)
+        var openings: [URL] = []
+        let model = MeetingBrowserSetup(registration: fixture.registration, signals: MeetingBrowserSignals(transport: nil),
+                                        browser: { fixture.root }) { url, _ in
+            openings.append(url)
+            if openings.count == 1 { throw CocoaError(.fileReadUnknown) }
+        }
+        XCTAssertFalse(model.state.showsListing)
+        await model.visitListing()
+        XCTAssertTrue(openings.isEmpty)
+        await model.refresh()
+        XCTAssertEqual(model.state, .other)
+        XCTAssertTrue(model.state.showsListing)
+        await model.visitListing()
+        XCTAssertEqual(model.state, .listingFailed)
+        XCTAssertTrue(model.state.showsListing)
+        await model.visitListing()
+        XCTAssertEqual(model.state, .other)
+        XCTAssertEqual(openings, [Registration.storeURL, Registration.storeURL])
+        XCTAssertEqual(try Data(contentsOf: fixture.manifest), original)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.bridge.path))
+    }
+
     func testStoreRegistrationProducesOnlyThePinnedOriginAndMatchesTheInstallerReceipt() throws {
         let fixture = try self.fixture()
         let registration = fixture.registration

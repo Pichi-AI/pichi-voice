@@ -30,6 +30,21 @@ final class PichiSettingsSearchTests: XCTestCase {
         SettingsSearchIndex.results(for: query, availability: self.availability()).first?.target
     }
 
+    func testBrowserExtensionSearchOpensTheVisibleMeetingIntegrationsSection() {
+        let target = SettingsSearchTarget.meetingIntegrations
+        XCTAssertEqual(target.section, .fluidMeet)
+        self.withLanguage(.english) {
+            for term in ["Install in Chrome", "Chrome Web Store", "browser extension", "Telemost"] {
+                XCTAssertEqual(self.first(term), target, term)
+            }
+        }
+        self.withLanguage(.russian) {
+            for term in ["расширение", "Хром", "браузер", "Установить в Chrome", "Телемост"] {
+                XCTAssertEqual(self.first(term), target, term)
+            }
+        }
+    }
+
     func testOnlyProductLabelsAreTranslatedInSearchAndMeetingPrompts() {
         let title = SettingsSearchIndex.title(for: .accentColor)
         let setting = AppSearchHit(kind: .settings, target: .settings(.accentColor), title: title, snippet: "", date: nil)
