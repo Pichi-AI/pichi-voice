@@ -455,11 +455,12 @@ final class MobileTranscriptWordsTests: XCTestCase {
         let words = fixture.words
         words.endEditing = {
             words.endEditing = nil
-            XCTAssertNoThrow(try fixture.correct("Пичи", in: 0, to: "Pichi"))
+            do { try fixture.correct("Пичи", in: 0, to: "Pichi") }
+            catch { XCTFail("Could not finish editing: \(error)") }
         }
         let leaving = Task { await words.finishEditing() }
-        try await Task.sleep(for: .milliseconds(150))
-        XCTAssertNil(words.endEditing)
+        for _ in 0..<100 where words.isEditing { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(words.isEditing)
         XCTAssertEqual(fixture.texts.first, "Откройте Pichi сегодня.")
         leaving.cancel()
         let sending = Task { await MobileMeetingRoot.saved(fixture.session, with: words) }
