@@ -73,7 +73,7 @@ function channel() {
 function worker(t, { wall, autoReply = true, digest = (...args) => webcrypto.subtle.digest(...args) } = {}) {
     const time = clock(), ports = [], sent = [], hosts = [], digests = [], calls = [];
     const controls = channel();
-    let activeTabs = [{ ...sender.tab, active: true }];
+    let activeTabs = [{ ...sender.tab, active: true }], delayed;
     const lifecycle = { onRemoved: channel(), onReplaced: channel(), onUpdated: channel() };
     const chrome = {
         tabs: { ...lifecycle, async query(query) {
@@ -81,6 +81,7 @@ function worker(t, { wall, autoReply = true, digest = (...args) => webcrypto.sub
             return activeTabs;
         }, sendMessage(id, body, target) {
             calls.push({ id, body: structuredClone(body), target: structuredClone(target) });
+            if (delayed) return delayed;
             let result;
             controls.fire(structuredClone(body), { id: extension }, reply => { result = reply; });
             return Promise.resolve(result);
@@ -125,7 +126,7 @@ function worker(t, { wall, autoReply = true, digest = (...args) => webcrypto.sub
     return {
         ports, hosts, sent, time, controls, calls, digests, lifecycle, routes: scope.PichiMeetingRoutes,
         setOffline(value) { runtime.offline = value; },
-        panel, show(tabs) { activeTabs = tabs; },
+        panel, show(tabs) { activeTabs = tabs; }, delay(value) { delayed = value; },
         async click(tab = { ...sender.tab, active: true }) {
             activeTabs = [tab];
             return panel({ select: sent.at(-1)?.session || session(1) });
@@ -164,9 +165,9 @@ function tab(t, { href = meet, incognito = false, frame = false, snapshot = call
             extension: { inIncognitoContext: incognito },
             runtime: { id: extension, onMessage: host.controls, sendMessage(message) {
                 const copy = structuredClone(message);
-                messages.push(copy);
+                messages.push(copy.navigated || copy);
                 const from = { ...sender, url: initialURL ? href : location.href, origin: location.origin };
-                if (initialURL) queueMicrotask(() => host.deliver(copy, from));
+                if (initialURL || copy.navigated) queueMicrotask(() => host.deliver(copy, from));
                 else host.deliver(copy, from);
                 return Promise.resolve();
             } }
@@ -385,7 +386,7 @@ test('SPA navigation retires the previous session, resets sequence and ignores q
     page.fire('popstate');
     page.time.advance(90);
     assert.deepEqual(page.messages, [packet(1), packet(2, empty, session(1), 180), packet(1, call, session(2), 180)]);
-    await page.host.flush();
+    await settle(page);
     assert.deepEqual(page.host.sent, [frame(page.messages[0]), frame(page.messages[1]), frame(page.messages[2], 'xyz-abcd-xyz')]);
     page.location.pathname = '/settings';
     page.mutate();
@@ -603,6 +604,8 @@ test('only the action click on the current document resamples and pins, without 
     page.time.advance(23);
     await page.host.click();
     assert.deepEqual(page.host.calls, [{
+        id: sender.tab.id, target: { frameId: 0, documentId: sender.documentId }, body: { canSelect: session(1) }
+    }, {
         id: sender.tab.id, target: { frameId: 0, documentId: sender.documentId }, body: { resample: session(1) }
     }]);
     assert.deepEqual(page.messages, [packet(1), packet(2, call, session(1), 23)]);
@@ -1192,11 +1195,11 @@ test('no bare host, settings, other origin, detached frame, forged session or st
         { url: 'http://telemost.yandex.ru/', origin: 'http://telemost.yandex.ru' },
         { url: 'https://telemost.yandex.ru.invalid/', origin: 'https://telemost.yandex.ru.invalid' },
         { url: 'https://u@telemost.yandex.ru/' }, { tab: { id: 1, incognito: true } }]) {
-        host.deliver(telemost(1), { ...homeSender, ...patch });
+        host.deliver({ navigated: telemost(1) }, { ...homeSender, ...patch });
     }
     assert.equal(host.calls.length, 0);
     assert.equal(host.routes.checked(telemost(1), homeSender, extension), null);
-    host.deliver(telemost(1), homeSender);
+    host.deliver({ navigated: telemost(1) }, homeSender);
     await new Promise(setImmediate);
     assert.equal(host.calls.length, 1);
     assert.equal(host.hosts.length, 0);
@@ -1229,10 +1232,10 @@ test('room confirmation cannot forward stale unmute over a newer mute, or surviv
     for (const cancel of ['none', 'load', 'neutral', 'expiry']) {
         const host = worker(t);
         host.controls.addListener((body, from, reply) => reply('12345678'));
-        host.deliver({ ...telemost(1), mute: 'unmuted' }, homeSender);
-        host.deliver(telemost(2), homeSender);
+        host.deliver({ navigated: { ...telemost(1), mute: 'unmuted' } }, homeSender);
+        host.deliver({ navigated: telemost(2) }, homeSender);
         if (cancel === 'load') host.lifecycle.onUpdated.fire(sender.tab.id, { status: 'loading' });
-        if (cancel === 'neutral') host.deliver({ ...telemost(3), ...empty }, homeSender);
+        if (cancel === 'neutral') host.deliver({ navigated: { ...telemost(3), ...empty } }, homeSender);
         if (cancel === 'expiry') host.time.advance(600);
         await new Promise(setImmediate);
         await host.flush();
@@ -1465,4 +1468,117 @@ test('an unconfirmed departure or a v1 meeting prevents v2 selection until retir
         assert.equal((await read()).multiple, false);
         assert.equal(await host.panel({ select: session(1) }), true);
     }
+});
+
+test('a second room never inherits the tag or choice of a stale messaging context', async t => {
+    for (const service of ['google-meet', 'yandex-telemost']) {
+        const stage = service === 'google-meet' ? { page: tab(t, { initialURL: true }) } :
+            stageFixture(t, { initialURL: true });
+        stage.sample?.();
+        const page = stage.page;
+        await settle(page);
+        await page.host.click();
+        await settle(page);
+        assert.equal(page.host.sent.at(-1).pinned, true);
+        const code = service === 'google-meet' ? 'xyz-abcd-xyz' : '87654321';
+        if (stage.iframe) {
+            page.location.pathname = '/j/' + code;
+            stage.iframe.src = home + 'private-join/' + code;
+            stage.mount(stage.iframe, stage.iframe.src);
+        } else page.location.pathname = '/' + code;
+        page.fire('currententrychange');
+        page.time.advance(90);
+        await settle(page);
+        const latest = page.host.sent.at(-1);
+        assert.deepEqual(latest, frame(page.messages.at(-1), code));
+        assert.equal(latest.pinned, false);
+        assert.notEqual(latest.session, session(1));
+        assert.equal((await page.host.panel({ panel: 'read' })).selected, false);
+    }
+    const page = tab(t, { href: 'https://meet.google.com/', initialURL: true });
+    page.location.pathname = '/abc-defg-hij';
+    page.fire('currententrychange');
+    page.time.advance(90);
+    await settle(page);
+    assert.deepEqual(page.host.sent, [frame(page.messages[0])]);
+});
+
+test('background replacement of the local microphone button preserves a 60 ms mute without timers', async t => {
+    for (const service of ['google-meet', 'yandex-telemost']) {
+        const stage = service === 'google-meet' ? { page: tab(t, { snapshot: openMic }) } : stageFixture(t);
+        const { page } = stage;
+        page.snapshot = openMic;
+        stage.sample?.();
+        await settle(page);
+        page.document.hidden = true;
+        const root = stage.child || page.document;
+        const swap = remote => ({
+            type: 'childList',
+            target: { getRootNode: () => root,
+                closest: s => remote && s.includes('listitem') || !remote && service === 'yandex-telemost' && s.includes('MicrophoneButton') },
+            addedNodes: [micChange('title', { root, remote }).target]
+        });
+        page.snapshot = call;
+        const scans = page.scans.length;
+        page.mutate(swap(true));
+        assert.equal(page.scans.length, scans);
+        page.mutate(swap(false));
+        page.time.advance(60);
+        page.snapshot = openMic;
+        page.mutate(swap(false));
+        const frames = page.host.sent;
+        assert.deepEqual(frames.map(x => x.mute), ['unmuted', 'muted', 'unmuted']);
+        assert.equal(frames[2].sampledAtMs - frames[1].sampledAtMs, 60);
+    }
+});
+
+test('a lost initial mute ACK retries promptly on the original session and never follows a new document', async t => {
+    for (const navigating of [true, false]) {
+        const host = worker(t, { autoReply: false });
+        host.deliver(packet(1));
+        await host.flush();
+        host.ports[0].onMessage.fire({ ok: false });
+        if (navigating) host.lifecycle.onUpdated.fire(sender.tab.id, { status: 'loading' });
+        host.time.advance(30);
+        await host.flush();
+        assert.deepEqual(host.sent, navigating ? [frame(packet(1))] : [frame(packet(1)), frame(packet(1))]);
+        if (!navigating) host.ports.at(-1).onMessage.fire({ ok: true });
+        host.time.advance(4000);
+        assert.equal(host.sent.length, navigating ? 1 : 2);
+    }
+});
+
+test('an unresponsive tab cannot pin a later heartbeat or block the popup indefinitely', async t => {
+    const page = tab(t);
+    await settle(page);
+    let finish;
+    const host = page.host;
+    host.delay(new Promise(resolve => { finish = resolve; }));
+    const choice = host.panel({ select: session(1) });
+    const status = host.panel({ panel: 'read' });
+    await new Promise(setImmediate);
+    page.time.advance(4000);
+    assert.equal(host.sent.at(-1).pinned, false);
+    host.time.advance(900);
+    assert.equal(await choice, false);
+    assert.equal(await status, null);
+    finish(true);
+    host.delay(null);
+    await settle(page);
+    page.time.advance(4000);
+    assert.equal(host.sent.at(-1).pinned, false);
+    assert.equal(await host.panel({ select: session(1) }), true);
+});
+
+test('late content injection can only establish a home-page room with a document-specific response', async t => {
+    const host = worker(t);
+    host.controls.addListener((request, from, reply) => {
+        if (request.confirmStage === session(1)) reply('12345678');
+    });
+    host.deliver(telemost(1), homeSender);
+    await settle({ host });
+    assert.deepEqual(host.sent, [frame(telemost(1), '12345678')]);
+    host.deliver({ ...telemost(2), session: session(2) }, homeSender);
+    await settle({ host });
+    assert.equal(host.sent.length, 1);
 });

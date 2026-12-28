@@ -42,7 +42,7 @@ function current(item) {
 }
 
 function liveBoundary(item) {
-    if (!item.boundary) return false;
+    if (!item.boundary && !(item.initial && item.attempts > 0 && item.room.sequence === item.event.sequence)) return false;
     const age = Date.now() - item.event.sampledAtMs;
     return current(item) && age >= -2 && age < boundaryAge;
 }
@@ -94,7 +94,7 @@ function connect() {
 
 async function drain() {
     clearTimeout(timer);
-    while (pending[0]?.boundary && !liveBoundary(pending[0])) pending.shift();
+    while ((pending[0]?.boundary || (pending[0]?.initial && pending[0].attempts)) && !liveBoundary(pending[0])) pending.shift();
     const next = pending[0];
     if (!next) {
         timer = setTimeout(() => {
@@ -105,7 +105,7 @@ async function drain() {
         return;
     }
     next.attempts++;
-    timer = setTimeout(failed, next.boundary ? 140 : maximumAge);
+    timer = setTimeout(failed, next.boundary || next.initial ? 140 : maximumAge);
     const { event, room } = next;
     try {
         if (!port) connect();
@@ -124,14 +124,14 @@ async function drain() {
     }
 }
 
-// Resolve a Telemost room created from the home screen once per document
+// Resolve same-document Meet and Telemost navigation once per document
 // and session. A URL from the page, an outer widget or a reply from another
 // document must never be enough to authorize a microphone transition.
-async function confirmTelemost(message, sender) {
+async function confirmStage(message, sender) {
     const { documentId, tab: { id } } = sender;
     const existing = rooms.get(id);
     if (existing?.session === message.session && existing.documentId === documentId &&
-        existing.home === sender.origin) {
+        existing.verifiedOrigin === sender.origin) {
         accept(message, sender, existing.code);
         return;
     }
@@ -169,9 +169,14 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
         }
         return;
     }
-    if (message?.provider === 'yandex-telemost' && PichiMeetingRoutes.telemostHome(sender, chrome.runtime.id)) {
-        if (message.phase !== 'connected') checks.delete(sender.tab.id);
-        void confirmTelemost(message, sender);
+    // At document_idle Chrome may have created the messaging context before
+    // navigation, but the content script may first run after it.
+    const late = message?.provider && !PichiMeetingRoutes.provider(sender?.url);
+    const navigated = late ? message : Object.keys(message ?? {}).length === 1 && message?.navigated;
+    if (navigated?.provider &&
+        PichiMeetingRoutes.stageSource(sender, chrome.runtime.id) === navigated.provider) {
+        if (navigated.phase !== 'connected') checks.delete(sender.tab.id);
+        void confirmStage(navigated, sender);
         return;
     }
     accept(message, sender);
@@ -193,7 +198,7 @@ function accept(message, sender, verifiedRoom) {
     const tab = sender.tab.id;
     checks.delete(tab);
     const started = Date.now();
-    let room, boundary = false;
+    let room, boundary = false, initial = false;
     if (code) {
         const age = started - event.sampledAtMs;
         if (age < -2 || age > maximumAge || (event.mute === 'unmuted' && age >= 600)) return;
@@ -213,14 +218,16 @@ function accept(message, sender, verifiedRoom) {
             rooms.delete(tab);
             if (rooms.size >= 24) rooms.delete(rooms.keys().next().value);
             room = { code, session: event.session, provider: event.provider, documentId: sender.documentId,
-                home: verifiedRoom ? sender.origin : null,
+                verifiedOrigin: verifiedRoom ? sender.origin : null,
                 generation: 0, pinned: false };
             rooms.set(tab, room);
         }
         if (event.phase !== 'connected' || (room.seen && started - room.seen > 10000)) room.pinned = false;
         if (event.phase !== 'connected') room.generation++;
-        boundary = typeof room.documentId === 'string' && !!room.documentId &&
-            room.mute === 'unmuted' && event.mute === 'muted' && age < boundaryAge;
+        if (typeof room.documentId === 'string' && room.documentId && event.mute === 'muted' && age < boundaryAge) {
+            boundary = room.mute === 'unmuted';
+            initial = !room.mute;
+        }
         if (event.phase === 'connected') room.mute = event.mute;
         room.seen = started;
         room.sequence = event.sequence;
@@ -238,7 +245,10 @@ function accept(message, sender, verifiedRoom) {
         failed();
         if (pending.length >= 24) return;
     }
-    pending.push({ event, room, tab, started, generation: room?.generation, boundary, attempts: 0 });
+    // A newer sample takes precedence over an initial mute waiting for a
+    // retry. A true closing edge remains in the queue with its original time.
+    if (!port && pending[0]?.initial && pending[0].room === room && pending[0].attempts) pending.shift();
+    pending.push({ event, room, tab, started, generation: room?.generation, initial, boundary, attempts: 0 });
     if (pending.length === 1) drain();
     else if (boundary && urgent == null) {
         // Never wait a full ordinary ACK timeout behind a blocked native port.
@@ -269,13 +279,21 @@ function otherRoom(session) {
     return false;
 }
 
+async function bounded(operation) {
+    let timeout;
+    const deadline = new Promise(resolve => { timeout = setTimeout(() => resolve(null), 900); });
+    try {
+        return await Promise.race([operation, deadline]);
+    } finally { clearTimeout(timeout); }
+}
+
 async function panel(message) {
-    const active = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (active.length !== 1) return null;
+    const active = await bounded(chrome.tabs.query({ active: true, currentWindow: true }));
+    if (active?.length !== 1) return null;
     const [tab] = active;
     if (!tab?.active || tab.incognito !== false || !Number.isSafeInteger(tab.id) || tab.id < 0) return null;
     if (message.select) return select(tab, message.select);
-    const state = await chrome.tabs.sendMessage(tab.id, message, { frameId: 0 });
+    const state = await bounded(chrome.tabs.sendMessage(tab.id, message, { frameId: 0 }));
     if (!state) return null;
     const room = rooms.get(tab.id);
     const receipt = receipts.get(tab.id);
@@ -300,11 +318,16 @@ async function select(tab, expected) {
     // Pin only this document/session. Ask it to sample again, never replay the
     // worker's previous observation or grant a pin to a future navigation.
     room.selecting = true;
-    room.pinned = true;
+    const target = { frameId: 0, documentId: room.documentId };
+    const generation = room.generation;
+    const valid = () => rooms.get(tab.id) === room && room.phase === 'connected' &&
+        generation === room.generation && Date.now() - room.seen < 10000 && !otherRoom(expected);
     try {
-        const confirmed = await chrome.tabs.sendMessage(tab.id, { resample: room.session },
-            { frameId: 0, documentId: room.documentId });
-        if (confirmed !== true || rooms.get(tab.id) !== room || room.phase !== 'connected' || otherRoom(expected)) room.pinned = false;
+        const ready = await bounded(chrome.tabs.sendMessage(tab.id, { canSelect: expected }, target));
+        if (ready !== true || !valid()) return false;
+        room.pinned = true;
+        const confirmed = await bounded(chrome.tabs.sendMessage(tab.id, { resample: expected }, target));
+        if (confirmed !== true || !valid()) room.pinned = false;
     } catch {
         room.pinned = false;
     } finally {

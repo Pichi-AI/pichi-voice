@@ -5,11 +5,13 @@
     let stage = null, frame = null, frameListeners, confirmedFrame, awaitingLoad = false;
     let hadCall = false, timed = false;
     const empty = { phase: 'unknown', mute: 'unknown', sharing: 'unknown', participants: null, activeSpeakers: null };
+    const initialPath = location.pathname;
     function emit(snapshot, sampledAtMs = Date.now()) {
         try {
             const message = { provider, session, sequence: ++sequence, ...snapshot };
             if (timed) message.sampledAtMs = sampledAtMs;
-            chrome.runtime.sendMessage(message).catch(() => {});
+            const navigated = timed && route !== initialPath;
+            chrome.runtime.sendMessage(navigated ? { navigated: message } : message).catch(() => {});
         } catch {
             // Extension was removed or reloaded.
             close();
@@ -162,18 +164,34 @@
     }
     // A candidate only bypasses batching. The sensor still verifies visibility,
     // conflicting controls and ownership of the local toolbar on every transition.
-    function microphoneChange({ type, attributeName, target }) {
-        if (type !== 'attributes' || !['aria-label', 'title', 'data-is-muted'].includes(attributeName) ||
-            !target?.matches('button,[role=button],[role=switch]') ||
-            target.closest('aside,[role=row],[role=listitem],[role=log],.oZRSLe')) return false;
+    const unrelated = 'aside,[role=row],[role=listitem],[role=log],.oZRSLe';
+    const micGroup = '[class*="MicrophoneButton_"],[class*="MicrophoneButton-"]';
+    function candidate(target) {
+        if (!target?.matches?.('button,[role=button],[role=switch]') || target.closest(unrelated)) return false;
         if (provider === 'yandex-telemost') {
-            return target.getRootNode() === (stage || document) &&
-                !!target.closest('[class*="MicrophoneButton_"],[class*="MicrophoneButton-"]');
+            return target.getRootNode() === (stage || document) && !!target.closest(micGroup);
         }
         if (provider !== 'google-meet') return false;
         const label = target.getAttribute('aria-label') || target.getAttribute('title') || '';
         return label.length <= 128 &&
             /^(?:turn (?:on|off) microphone|(?:включить|выключить|отключить) микрофон)(?:\s*\(|$)/i.test(label.trim());
+    }
+    function microphoneChange({ type, attributeName, target, addedNodes }) {
+        if (type === 'attributes') {
+            return ['aria-label', 'title', 'data-is-muted'].includes(attributeName) && candidate(target);
+        }
+        if (type !== 'childList' || !target?.closest || target.closest(unrelated)) return false;
+        // A call can replace the button rather than changing its label. In
+        // a background tab the next timer may be later than a whole mute.
+        if (provider === 'yandex-telemost' && target.getRootNode() === (stage || document) &&
+            target.closest(micGroup)) return true;
+        if (!addedNodes) return false;
+        for (let i = 0; i < Math.min(addedNodes.length, 16); i++) {
+            const node = addedNodes[i];
+            if (candidate(node) || (provider === 'yandex-telemost' && node?.matches?.(micGroup) &&
+                node.getRootNode() === (stage || document))) return true;
+        }
+        return false;
     }
     const observer = new MutationObserver(changes => {
         if (frame && (!frame.isConnected || changes.some(change => change.target === frame &&
@@ -223,13 +241,18 @@
             reply({ provider, session, sequence, ...last });
             return;
         }
-        if (request.confirmStage === session && session && timed && provider === 'yandex-telemost') {
+        if (request.confirmStage === session && session && timed) {
             // Only the selected top document can attest to its own current,
             // connected, same-origin child. No URL leaves the isolated world.
-            if (location.pathname === route && stage && frame && last?.phase === 'connected' &&
-                confirmedFrame?.deref() === stage && telemostDocument(frame) === stage) {
+            if (location.pathname !== route || last?.phase !== 'connected') return;
+            if (provider === 'google-meet' || (provider === 'yandex-telemost' && stage && frame &&
+                confirmedFrame?.deref() === stage && telemostDocument(frame) === stage)) {
                 reply(PichiMeetingRoutes.room(location.href));
             }
+            return;
+        }
+        if (request.canSelect === session && session && timed) {
+            reply(location.pathname === route && last?.phase === 'connected');
             return;
         }
         // Only the extension worker may ask for a fresh observation of this exact

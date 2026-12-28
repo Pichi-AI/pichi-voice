@@ -26,15 +26,16 @@
     const fields = ['provider', 'session', 'sequence', 'phase', 'mute', 'sharing', 'participants', 'activeSpeakers'];
     // A same-document navigation can leave the messaging context at the URL
     // where it was created. The home page alone is never room evidence.
-    function telemostHome(sender, id) {
+    function stageSource(sender, id) {
         if (!sender || sender.id !== id || sender.frameId !== 0 || sender.documentLifecycle !== 'active' ||
             typeof sender.documentId !== 'string' || !sender.documentId || sender.tab?.incognito !== false ||
             !Number.isSafeInteger(sender.tab.id) || sender.tab.id < 0) return false;
         try {
             const url = new URL(sender.url);
-            return url.origin === sender.origin && url.protocol === 'https:' && !url.port &&
-                !url.username && !url.password && url.pathname === '/' &&
-                /^telemost\.yandex\.(ru|com)$/.test(url.hostname);
+            if (url.origin !== sender.origin || url.protocol !== 'https:' || url.port || url.username || url.password ||
+                (url.pathname !== '/' && !room(sender.url))) return false;
+            if (url.hostname === 'meet.google.com') return 'google-meet';
+            return /^telemost\.yandex\.(ru|com)$/.test(url.hostname) ? 'yandex-telemost' : false;
         } catch { return false; }
     }
     function checked(message, sender, id, verifiedRoom) {
@@ -44,8 +45,10 @@
         let service = provider(sender.url);
         let code = room(sender.url);
         if (verifiedRoom !== undefined) {
-            if (!telemostHome(sender, id) || typeof verifiedRoom !== 'string' || !/^\d{8,16}$/.test(verifiedRoom)) return null;
-            service = 'yandex-telemost';
+            service = stageSource(sender, id);
+            if (!service || typeof verifiedRoom !== 'string') return null;
+            const pattern = service === 'google-meet' ? /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/ : /^\d{8,16}$/;
+            if (!pattern.test(verifiedRoom)) return null;
             code = verifiedRoom;
         }
         if (!service || !message || typeof message !== 'object' || Array.isArray(message) ||
@@ -69,5 +72,5 @@
         // The local code is separate from the native payload and never supplied by the content script.
         return { event, code };
     }
-    globalThis.PichiMeetingRoutes = Object.freeze({ provider, room, checked, telemostHome });
+    globalThis.PichiMeetingRoutes = Object.freeze({ provider, room, checked, stageSource });
 })();
