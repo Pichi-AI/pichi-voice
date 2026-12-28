@@ -569,6 +569,19 @@ final class MeetingAutoDetector {
         return record.bundleIdentifier != "com.google.Chrome" || self.pageSignals?.evidence(for: record.pid) != .ambiguous
     }
 
+    /// A browser process may own several documents. Never infer a safe microphone
+    /// or a target window from a page message. A contrary hint can veto a shortcut.
+    private func requiresExplicitSetup(_ record: CandidateRecord) -> Bool {
+        if record.windowEvidenceKey?.hasPrefix("page:") == true { return true }
+        guard record.bundleIdentifier == "com.google.Chrome", let source = self.pageSignals else { return false }
+        switch source.evidence(for: record.pid) {
+        case .absent: return false
+        case .ambiguous: return true
+        case let .connected(signal):
+            return signal.provider != record.communicationModuleID || signal.mute != .unmuted || record.verifiedBrowserWindowID == nil
+        }
+    }
+
     private func observePage(_ record: CandidateRecord, at now: Date) -> Bool {
         guard record.bundleIdentifier == "com.google.Chrome", self.inputListening else { return false }
         let pid = record.pid
@@ -599,7 +612,7 @@ final class MeetingAutoDetector {
         }
         // An existing AX episode is already tied to a document. Never rebind
         // it to a page on the strength of the browser PID alone.
-        if !bound && self.episodesByKey.values.contains(where: { $0.pid == pid && !$0.setupOnly }) { return false }
+        if !bound && self.episodesByKey.values.contains(where: { $0.pid == pid }) { return false }
         if bound && record.windowEvidenceKey != signal.key {
             self.handleBrowserTabURL(nil, pid: pid, bundleIdentifier: record.bundleIdentifier, at: now)
             return true
@@ -1438,7 +1451,7 @@ final class MeetingAutoDetector {
             windowID: record.tier == .nativeTier1 ? record.windowEvidenceWindowID : nil,
             confirmedAt: now,
             browserWindowID: record.verifiedBrowserWindowID,
-            setupOnly: evidenceKey.hasPrefix("page:")
+            setupOnly: self.requiresExplicitSetup(record)
         )
         self.episodesByKey[episodeKey] = episode
         self.lastLoggedRejectionByPID[pid] = nil
@@ -1505,7 +1518,7 @@ final class MeetingAutoDetector {
                   let record = self.records[episode.pid], self.shouldObserve(record),
                   record.bundleIdentifier == episode.bundleIdentifier,
                   episode.browserWindowID == nil || episode.browserWindowID == record.verifiedBrowserWindowID,
-                  record.processAudioWasActive, record.hasLiveWindow, self.pageEvidenceIsCurrent(record),
+                  record.processAudioWasActive, record.hasLiveWindow, !self.requiresExplicitSetup(record),
                   episode.key == "pid:\(record.pid)|\(record.windowEvidenceKey ?? "")" else { return false }
         }
         return self.activityGate.preflightState() == .ready
@@ -1704,7 +1717,7 @@ final class MeetingAutoDetector {
                   record.bundleIdentifier == episode.bundleIdentifier,
                   episode.browserWindowID == nil || episode.browserWindowID == record.verifiedBrowserWindowID,
                   episode.key == "pid:\(episode.pid)|\(record.windowEvidenceKey ?? "")",
-                  record.hasLiveWindow, self.pageEvidenceIsCurrent(record),
+                  record.hasLiveWindow, !self.requiresExplicitSetup(record),
                   record.processAudioInactiveAt == nil
             else { return false }
             return true

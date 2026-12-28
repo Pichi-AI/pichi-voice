@@ -63,8 +63,8 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
         }
     }
 
-    /// Coalesce heartbeats and metadata changes. Only a change in call evidence
-    /// needs a full owner reconciliation. Expiry is checked on every read, including Start.
+    /// Coalesce heartbeats and counter changes. Reconcile ownership when call
+    /// state changes or a new mute can invalidate a shortcut.
     func receive(_ pid: Int32, data: Data) {
         guard let changed, pid > 1, data.count <= 2048,
               let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -91,7 +91,9 @@ final class MeetingBrowserSignals: MeetingBrowserSignalListening {
             return
         }
         self.entries[signal.session] = Entry(pid: pid, signal: signal, expires: now + 10)
-        if previous?.signal.phase != signal.phase { changed() }
+        if previous?.signal.phase != signal.phase || (signal.mute == .muted && previous?.signal.mute != .muted) {
+            changed()
+        }
     }
 }
 #endif

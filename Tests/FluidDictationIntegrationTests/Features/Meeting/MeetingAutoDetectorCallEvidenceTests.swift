@@ -749,11 +749,19 @@ final class MeetingProcessInputDetectionTests: XCTestCase {
         h.audioProcessActivity.reading = snapshot(chrome)
         h.browserReader.result = call
         let id = UUID()
-        source.receive(8, data: page(id, 1, provider: "google-meet"))
+        h.browserReader.result?.verifiedWindowID = 150
+        source.receive(8, data: page(id, 1, mute: "unmuted", provider: "google-meet"))
         await h.detector.pollTick()
         let request = try XCTUnwrap(h.prompts.first)
         XCTAssertEqual(request.cta, .record)
         XCTAssertTrue(h.detector.canStart(episodeID: request.episodeID))
+        source.receive(8, data: page(id, 2, provider: "google-meet"))
+        XCTAssertFalse(h.detector.canStart(episodeID: request.episodeID))
+        await h.detector.pollTick()
+        XCTAssertNil(h.detector.automaticTarget)
+        let muted = await h.detector.verifyStart(episodeID: request.episodeID)
+        XCTAssertFalse(muted)
+        source.receive(8, data: page(id, 3, mute: "unmuted", provider: "google-meet"))
         h.browserReader.result = nil
         let stillValid = await h.detector.verifyStart(episodeID: request.episodeID)
         XCTAssertFalse(stillValid)
