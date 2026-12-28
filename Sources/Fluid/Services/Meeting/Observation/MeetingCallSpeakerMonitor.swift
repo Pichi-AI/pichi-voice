@@ -99,7 +99,8 @@ nonisolated enum MeetingCallSpeakerAXSource {
             document: document,
             urlFingerprint: version.urlFingerprint,
             frames: version.frames,
-            controls: []
+            controls: [],
+            embeddedFingerprint: version.embeddedFingerprint
         )
         var reader = MeetingMuteControlLocator.Reader()
         reader.nodesRemaining = 1_500

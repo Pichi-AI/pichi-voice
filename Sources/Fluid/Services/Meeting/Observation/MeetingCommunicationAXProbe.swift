@@ -260,7 +260,14 @@ final nonisolated class MeetingCommunicationAXProbe: MeetingCommunicationObserva
                     let connected = matching.flatMap { $0.descriptor.callRules.connected }
                     let microphones = matching.flatMap { $0.descriptor.microphoneRules.muted + $0.descriptor.microphoneRules.unmuted }
                     var anchors: [Hierarchy.Control] = [], buttons: [Hierarchy.Control] = [], phases: [Hierarchy.Control] = []
-                    var surface = try Hierarchy.surface(prefix: areaPath ?? [window], browserURL: browserURL, browserDepth: depth, reader: &reader) { item, reader in
+                    let frameRule = registrations.count == 1 ? registrations.first?.ownsEmbeddedCall : nil
+                    var surface = try Hierarchy.surface(
+                        prefix: areaPath ?? [window],
+                        browserURL: browserURL,
+                        browserDepth: depth,
+                        ownsEmbeddedCall: frameRule,
+                        reader: &reader
+                    ) { item, reader in
                         guard let element = item.path.last else { return false }
                         let value = try self.control(element, ancestors: item.ancestors, reader: &reader)
                         guard selectors.contains(where: { $0.matches(value) }) else { return false }

@@ -16,6 +16,8 @@ nonisolated struct MeetingCommunicationModuleRegistration: Sendable {
     /// tab reader supplies a URL, the detector must require explicit call controls.
     var requiresExplicitBrowserPhase = false
     var browserControlDepth = 16
+    /// Optional exact correspondence between a room page and its embedded call.
+    var ownsEmbeddedCall: (@Sendable (String, String) -> Bool)? = nil
     var readsControlsNearLeaveButton = false
     struct Toolbar: Sendable {
         let root: String

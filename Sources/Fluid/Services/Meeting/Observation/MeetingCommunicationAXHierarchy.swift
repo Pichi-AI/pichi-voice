@@ -31,6 +31,7 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
     struct DocumentVersion: Equatable {
         let urlFingerprint: Int
         let frames: [Element]
+        var embeddedFingerprint: Int?
     }
 
     struct Surface {
@@ -40,19 +41,25 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
         let urlFingerprint: Int?
         let frames: [Element]
         let controls: [Control]
+        var embeddedFingerprint: Int?
 
         var documentVersion: DocumentVersion? {
-            self.urlFingerprint.map { DocumentVersion(urlFingerprint: $0, frames: self.frames) }
+            self.urlFingerprint.map { DocumentVersion(urlFingerprint: $0, frames: self.frames, embeddedFingerprint: self.embeddedFingerprint) }
         }
 
         func keeping(_ controls: [Control]) -> Self {
-            Self(document: self.document, urlFingerprint: self.urlFingerprint, frames: self.frames, controls: controls)
+            Self(document: self.document, urlFingerprint: self.urlFingerprint, frames: self.frames,
+                 controls: controls, embeddedFingerprint: self.embeddedFingerprint)
         }
 
         func stillOwnsFrames<R: MeetingCommunicationAXHierarchyReading>(reader: inout R) throws -> Bool where R.Element == Element {
             guard let top = self.frames.first else { return self.document == nil }
             guard let url = try reader.documentURL(top), url.hashValue == self.urlFingerprint,
                   MeetingCommunicationAXProbe.documentIdentity(url) == self.document else { return false }
+            if let embeddedFingerprint {
+                guard self.frames.count == 2, let child = try reader.documentURL(self.frames[1]) else { return false }
+                return child.hashValue == embeddedFingerprint
+            }
             return try self.frames.dropFirst().allSatisfy { try reader.documentURL($0) == url }
         }
     }
@@ -121,30 +128,31 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
     /// Keep controls from a single document. An iframe may represent a different call even
     /// on the same conferencing host. A matching call and microphone from separate frames
     /// must never combine into a microphone admission decision.
-    static func surface<R: MeetingCommunicationAXHierarchyReading>(prefix: [Element], browserURL: String?, browserDepth: Int = 16, reader: inout R,
+    static func surface<R: MeetingCommunicationAXHierarchyReading>(prefix: [Element], browserURL: String?, browserDepth: Int = 16,
+        ownsEmbeddedCall: (@Sendable (String, String) -> Bool)? = nil, reader: inout R,
         relevant: (Control, inout R) throws -> Bool) throws -> Surface? where R.Element == Element {
         guard let root = prefix.last else { return nil }
         let document = browserURL.flatMap(MeetingCommunicationAXProbe.documentIdentity)
         guard browserURL == nil || document != nil else { return nil }
         let outerFrame = browserURL == nil ? [] : [root]
         var pending: [([Element], [String], [Element])] = [(prefix, [], outerFrame)]
-        var controls: [Control] = [], owner: [Element]?, visitedControls = 0
+        var embedded: (frames: [Element], fingerprint: Int)?
+        var candidates: [(Control, [Element])] = []
         while let (path, ancestors, inheritedFrames) = pending.popLast(), let node = path.last {
             let role = try reader.role(node)
             var frames = inheritedFrames
             if let browserURL, role == "AXWebArea", path.count > prefix.count {
-                guard try reader.documentURL(node) == browserURL else { continue }
+                guard let url = try reader.documentURL(node) else { continue }
+                if url != browserURL {
+                    guard frames.count == 1, ownsEmbeddedCall?(browserURL, url) == true else { continue }
+                    guard embedded == nil else { return nil }
+                    embedded = (frames + [node], url.hashValue)
+                }
                 frames.append(node)
             }
             if ["AXButton", "AXCheckBox", "AXSwitch", "AXToggleButton", "AXMenuButton", "AXPopUpButton"].contains(role) {
-                visitedControls += 1
-                guard visitedControls <= 128 else { return nil }
-                let control = Control(path: path, ancestors: ancestors)
-                if try relevant(control, &reader) {
-                    guard controls.count < 32, owner == nil || owner == frames else { return nil }
-                    owner = frames
-                    controls.append(control)
-                }
+                guard candidates.count < 128 else { return nil }
+                candidates.append((Control(path: path, ancestors: ancestors), frames))
                 continue
             }
             // Meet nests its own microphone thirteen levels below the web area.
@@ -155,7 +163,19 @@ nonisolated struct MeetingCommunicationAXHierarchy<Element: Equatable> {
             for child in try reader.children(node) { pending.append((path + [child], next, frames)) }
             guard pending.count <= 512 else { return nil }
         }
-        return .init(document: document, urlFingerprint: browserURL?.hashValue, frames: owner ?? outerFrame, controls: controls)
+        // Decide which frame owns the call before asking the selectors about
+        // buttons. A sidebar mute or hang-up must not enter the frame's toolbar.
+        var controls: [Control] = [], owner: [Element]? = embedded?.frames
+        for (control, frames) in candidates {
+            if let embedded, embedded.frames != frames { continue }
+            if try relevant(control, &reader) {
+                guard controls.count < 32, owner == nil || owner == frames else { return nil }
+                owner = frames
+                controls.append(control)
+            }
+        }
+        return .init(document: document, urlFingerprint: browserURL?.hashValue, frames: owner ?? outerFrame,
+                     controls: controls, embeddedFingerprint: embedded?.fingerprint)
     }
 }
 typealias MeetingAXDocumentVersion = MeetingCommunicationAXHierarchy<AXUIElement>.DocumentVersion

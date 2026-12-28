@@ -50,6 +50,70 @@ final class MeetingCommunicationAXHierarchyTests: XCTestCase {
         }
     }
 
+    func testWindowedTelemostOwnsOnlyTheControlsInItsExactCallFrame() throws {
+        let top = "https://telemost.yandex.ru/j/12345678901234?fixture=1"
+        let child = "https://telemost.yandex.ru/private-join/12345678901234?test=2"
+        let registration = try XCTUnwrap(TelemostCommunicationModule.registration)
+        let rule = try XCTUnwrap(registration.ownsEmbeddedCall)
+        XCTAssertTrue(rule(top, child))
+        for other in [
+            "https://telemost.yandex.ru/private-join/12345678901235",
+            "https://telemost.yandex.com/private-join/12345678901234",
+            "https://telemost.yandex.ru.attacker.invalid/private-join/12345678901234",
+            "https://user@telemost.yandex.ru/private-join/12345678901234",
+            "https://telemost.yandex.ru:8123/private-join/12345678901234",
+            "https://telemost.yandex.ru/private-join/12345678901234/other",
+            "http://telemost.yandex.ru/private-join/12345678901234"
+        ] {
+            XCTAssertFalse(rule(top, other))
+        }
+        XCTAssertFalse(rule("https://telemost.yandex.ru/j/fixture", "https://telemost.yandex.ru/private-join/fixture"))
+        var tree = Tree(
+            links: ["frameHome": ["buttonSidebar", "stage"], "stage": ["frameVideo"],
+                    "frameVideo": ["toolbar"], "toolbar": ["buttonLocal", "buttonLeave"]],
+            urls: ["frameHome": top, "frameVideo": child]
+        )
+        func inspect() throws -> Hierarchy.Surface? {
+            try Hierarchy.surface(
+                prefix: ["frameHome"],
+                browserURL: top,
+                ownsEmbeddedCall: rule,
+                reader: &tree
+            ) { _, _ in true }
+        }
+        let call = try XCTUnwrap(inspect())
+        XCTAssertEqual(call.frames, ["frameHome", "frameVideo"])
+        XCTAssertEqual(Set(call.controls.compactMap { $0.path.last }), ["buttonLocal", "buttonLeave"])
+        XCTAssertTrue(try call.stillOwnsFrames(reader: &tree))
+        let pinned = call.keeping(call.controls)
+        tree.urls["frameVideo"] = child + "&changed=1"
+        XCTAssertFalse(try pinned.stillOwnsFrames(reader: &tree))
+        XCTAssertNotEqual(try inspect()?.documentVersion, call.documentVersion)
+        tree.urls["frameVideo"] = child
+        tree.links["stage"] = ["frameVideo", "frameDuplicate"]
+        tree.urls["frameDuplicate"] = child
+        XCTAssertNil(try inspect())
+    }
+
+    func testEmbeddedTelemostNeverJoinsAcrossFramesAndMustStillOwnItsParent() throws {
+        let parent = "https://telemost.yandex.com/j/1234567890"
+        let inner = "https://telemost.yandex.com/private-join/1234567890"
+        let rule = try XCTUnwrap(TelemostCommunicationModule.registration?.ownsEmbeddedCall)
+        var tree = Tree(
+            links: ["frameOuter": ["buttonLeave", "frameChild"], "frameChild": ["buttonLocal"]],
+            urls: ["frameOuter": parent, "frameChild": inner]
+        )
+        let surface = try XCTUnwrap(Hierarchy.surface(
+            prefix: ["frameOuter"],
+            browserURL: parent,
+            ownsEmbeddedCall: rule,
+            reader: &tree
+        ) { _, _ in true })
+        XCTAssertEqual(surface.controls.compactMap { $0.path.last }, ["buttonLocal"])
+        tree.urls["frameOuter"] = parent + "?other"
+        XCTAssertFalse(try surface.stillOwnsFrames(reader: &tree))
+    }
+
     func testFocusedWindowUsedOnlyForEmptyInventoryAndSelectedBrowser() {
         XCTAssertEqual(MeetingCommunicationAXProbe.observationWindows(["one", "two"], allowFocused: true) {
             XCTFail("The complete inventory has priority"); return "two"
