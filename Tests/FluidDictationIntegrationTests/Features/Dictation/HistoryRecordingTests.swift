@@ -46,7 +46,7 @@ final class HistoryRecordingTests: XCTestCase {
             defer { host.close() }
             await host.settle(timeout: 5) { self.says("Сохранённое аудио", in: host) || AccessibilityTree.texts(under: host.view).contains { $0.contains("Сохранённое аудио") } }
             await host.press("Аудио")
-            let plays = await host.settle(timeout: 5) { self.says("Приостановить запись", in: host) }
+            let plays = await host.settle(timeout: 5) { self.says("Приостановить воспроизведение", in: host) }
             XCTAssertTrue(plays, "\(AccessibilityTree.texts(under: host.view).sorted())")
             XCTAssertTrue(self.says("Закрыть аудиоплеер", in: host))
             XCTAssertTrue(self.says("Позиция воспроизведения", in: host))
@@ -55,8 +55,8 @@ final class HistoryRecordingTests: XCTestCase {
             XCTAssertTrue(ended, "The button offers to play again when the recording is over")
             XCTAssertTrue(self.says("0:01", in: host), "The time stays at the end")
             await host.press("Воспроизвести запись")
-            await host.settle(timeout: 5) { self.says("Приостановить запись", in: host) }
-            await host.press("Приостановить запись")
+            await host.settle(timeout: 5) { self.says("Приостановить воспроизведение", in: host) }
+            await host.press("Приостановить воспроизведение")
             let paused = await host.settle(timeout: 5) { self.says("Воспроизвести запись", in: host) }
             XCTAssertTrue(paused)
 
@@ -73,7 +73,7 @@ final class HistoryRecordingTests: XCTestCase {
         playback.start(entry: entry)
         let host = PichiMeetingUIHost(HistoryInlineAudioView(playback: playback, onClose: {}), size: NSSize(width: 600, height: 200))
         defer { host.close(); playback.stop() }
-        await host.press("Pause recording")
+        await host.press("Pause playback")
         await host.settle(timeout: 5) { self.says("Play recording", in: host) }
         let slider = try XCTUnwrap(AccessibilityTree.elements(labelled: "Recording position", under: host.view).first)
         for _ in 0..<12 { AccessibilityTree.change(slider, by: 1) }
@@ -92,7 +92,7 @@ final class HistoryRecordingTests: XCTestCase {
         playback.start(entry: entry)
         let host = PichiMeetingUIHost(HistoryInlineAudioView(playback: playback, onClose: {}), size: NSSize(width: 600, height: 200))
         defer { host.close(); playback.stop() }
-        await host.press("Pause recording")
+        await host.press("Pause playback")
         await host.settle(timeout: 5) { playback.wave?.isComplete == true && !playback.isPlaying }
         XCTAssertEqual(try XCTUnwrap(playback.wave).duration, playback.duration)
         XCTAssertTrue(try XCTUnwrap(playback.wave).powers.contains { $0 != nil })
@@ -204,6 +204,87 @@ final class HistoryRecordingTests: XCTestCase {
         XCTAssertTrue(fresh.playback.setPaused(false))
         XCTAssertTrue(fresh.playback.isPlaying)
         XCTAssertFalse(old.playback.hasPlayer)
+    }
+
+    func testCancellingClearAllHistoryKeepsPinnedDictationAndItsRecording() async throws {
+        try await self.store.waitUntilLoaded()
+        let note = try self.addNote()
+        self.store.toggleStar(id: note.id)
+        self.store.selectedEntryID = note.id
+        let host = PichiMeetingUIHost(TranscriptionHistoryView(), size: NSSize(width: 1_000, height: 720))
+        defer { host.close() }
+        let watchdog = PichiModalWatchdog()
+        defer { watchdog.stop() }
+        await host.press(AppLocalization.text("Clear All"))
+        let sheet = await host.presentedSheet(timeout: 5)
+        let confirmation = try XCTUnwrap(sheet)
+        let cancel = try XCTUnwrap(PichiMeetingUIHost.alertButtons(in: confirmation).first { $0.keyEquivalent == "\u{1b}" })
+        cancel.performClick(nil)
+        await host.settle(timeout: 5) { host.window.attachedSheet == nil }
+        XCTAssertNil(host.window.attachedSheet)
+        XCTAssertTrue(self.store.entries.contains { $0.id == note.id && $0.isStarred })
+        XCTAssertTrue(DictationAudioHistoryStore.shared.audioFileExists(for: note))
+    }
+
+    func testAudioDeletionRequiresConfirmationForTheOriginalRowEvenBeforeTheScanCompletes() async throws {
+        let first = try self.addNote()
+        let second = try self.addNote()
+        let page = HistoryPrivateProjection()
+        let audio = DictationAudioHistoryStore.shared
+        XCTAssertTrue(page.availableAudioFiles.isEmpty)
+        page.requestDeletion(of: first.id)
+        let cancelled = try XCTUnwrap(page.pendingDeletion)
+        XCTAssertTrue(audio.audioFileExists(for: first))
+        page.cancelDeletion()
+        XCTAssertNil(page.pendingDeletion)
+
+        page.requestDeletion(of: first.id)
+        let confirmed = try XCTUnwrap(page.pendingDeletion)
+        self.store.selectedEntryID = second.id
+        page.confirmDeletion(cancelled)
+        XCTAssertTrue(self.store.entries.contains { $0.id == first.id })
+        XCTAssertTrue(audio.audioFileExists(for: first))
+        XCTAssertEqual(page.pendingDeletion?.entryID, first.id)
+
+        page.audioEntryID = first.id
+        page.confirmDeletion(confirmed)
+        XCTAssertNil(page.audioEntryID)
+        XCTAssertNil(page.pendingDeletion)
+        XCTAssertFalse(self.store.entries.contains { $0.id == first.id })
+        XCTAssertFalse(audio.audioFileExists(for: first))
+        XCTAssertTrue(audio.audioFileExists(for: second))
+        XCTAssertEqual(self.store.selectedEntryID, second.id)
+        await self.store.finishPendingWrites()
+    }
+
+    func testHistoryConcealmentInvalidatesAnOpenAudioDeletion() async throws {
+        let note = try self.addNote()
+        let page = HistoryPrivateProjection()
+        page.requestDeletion(of: note.id)
+        let request = try XCTUnwrap(page.pendingDeletion)
+        try await page.prepareForPrivateProfileTransition()
+        XCTAssertNil(page.pendingDeletion)
+        page.confirmDeletion(request)
+        XCTAssertTrue(self.store.entries.contains { $0.id == note.id })
+        XCTAssertTrue(DictationAudioHistoryStore.shared.audioFileExists(for: note))
+    }
+
+    func testTextWithoutAudioNeedsConfirmationOnlyWhileTheRowCanStillReceiveAudio() async throws {
+        let page = HistoryPrivateProjection()
+        let note = UUID()
+        self.notes.append(note)
+        let write = try self.store.admitRecordingWrite(entryID: note)
+        self.store.addEntry(id: note, rawText: "text", processedText: "text", appName: "Test", windowTitle: "", admission: write)
+        page.requestDeletion(of: note)
+        let target = page.pendingDeletion?.entryID
+        page.cancelDeletion()
+        try await write.finish()
+        XCTAssertEqual(target, note)
+        XCTAssertTrue(self.store.entries.contains { $0.id == note })
+        page.requestDeletion(of: note)
+        XCTAssertNil(page.pendingDeletion)
+        XCTAssertFalse(self.store.entries.contains { $0.id == note })
+        await self.store.finishPendingWrites()
     }
 
     func testAMissingRecordingSaysSo() async throws {

@@ -35,6 +35,7 @@ struct StatsView: View {
         .onAppear { self.statsStore.activate(self.statsOwner) }
         .onFluidPagePresented { self.presented = true }
         .onDisappear {
+            self.showResetConfirmation = false
             self.presented = false
             self.statsStore.deactivate(self.statsOwner)
         }
@@ -289,22 +290,17 @@ struct StatsView: View {
         HStack {
             Spacer()
 
-            Button("Reset All Stats") {
+            Button("Clear History and Reset Stats…") {
                 self.showResetConfirmation = true
             }
             .fluidAction(.destructive, quiet: true)
-            .disabled(self.historyStore.entries.isEmpty)
+            .disabled(self.historyStore.isLoading || self.historyStore.entries.isEmpty)
 
             Spacer()
         }
         .padding(.top, self.theme.metrics.spacing.sm)
-        .alert("Reset All Stats", isPresented: self.$showResetConfirmation) {
-            Button("Cancel", role: .cancel) {}
-            Button("Reset Everything", role: .destructive) {
-                self.historyStore.clearAllHistory()
-            }
-        } message: {
-            Text("This will permanently delete all \(self.historyStore.entries.count) transcriptions and reset all statistics. This action cannot be undone.")
+        .confirmsDictationHistoryDeletion(isPresented: self.$showResetConfirmation, count: self.historyStore.entries.count) {
+            self.historyStore.clearAllHistory()
         }
     }
 

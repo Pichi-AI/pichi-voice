@@ -108,6 +108,25 @@ final class AppLocalizationTests: XCTestCase {
                        "Не удалось перезапустить приложение. Предыдущая версия сохранена по адресу: \(path).")
     }
 
+    func testHistoryDeletionWarnsAboutAudioAndPinnedDictationsInBothLanguages() {
+        let copy = [
+            "Clear History and Reset Stats…": "Очистить историю и сбросить статистику…",
+            "Delete all dictations?": "Удалить все диктовки?",
+            "Delete this dictation?": "Удалить эту диктовку?",
+            "The recording and transcript will be permanently deleted from this Mac.": "Запись и расшифровка будут безвозвратно удалены с этого Mac.",
+            "Pause playback": "Приостановить воспроизведение",
+        ]
+        for (key, russian) in copy {
+            XCTAssertEqual(AppLocalization.text(key, language: .russian, bundle: .main), russian)
+            XCTAssertEqual(AppLocalization.text(key, language: .english, bundle: .main), key)
+        }
+        let key = "All dictations (%lld), including pinned ones, will be permanently deleted from this Mac along with their transcripts and saved audio. Your statistics will reset."
+        let english = AppLocalization.format(key, language: .english, bundle: .main, arguments: [Int64(21)])
+        let russian = AppLocalization.format(key, language: .russian, bundle: .main, arguments: [Int64(21)])
+        for part in ["(21)", "pinned", "transcripts", "saved audio", "statistics"] { XCTAssertTrue(english.contains(part)) }
+        for part in ["(21)", "закреплённые", "расшифровки", "аудиозаписи", "Статистика"] { XCTAssertTrue(russian.contains(part)) }
+    }
+
     func testHoldSpaceMuteCopyUsesCompiledEnglishAndRussianResources() {
         let copy = [
             "Hold Space to Mute": "Отключать микрофон при удержании пробела",

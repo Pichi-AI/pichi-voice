@@ -24,7 +24,7 @@ struct HistoryInlineAudioView: View {
                             Image(systemName: self.playback.isPlaying ? "pause.fill" : "play.fill")
                         }
                         .fluidAction(size: .icon, quiet: true)
-                        .accessibilityLabel(AppLocalization.text(self.playback.isPlaying ? "Pause recording" : "Play recording"))
+                        .accessibilityLabel(AppLocalization.text(self.playback.isPlaying ? "Pause playback" : "Play recording"))
                         Text(Self.timeLabel(position)).fluidMonospacedDigit().frame(width: 42)
                         MeetingSoundWaveSlider(
                             wave: self.playback.wave, position: position, duration: self.playback.duration, isPlaying: self.playback.isPlaying,

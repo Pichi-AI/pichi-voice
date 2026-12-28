@@ -12,10 +12,17 @@ final class HistoryPrivateProjection: ObservableObject, PrivateProfileTransition
         let revision: UUID
     }
 
+    struct Deletion {
+        let entryID: UUID
+        let ticket: Ticket
+        let id = UUID()
+    }
+
     @Published var searchQuery = ""
     @Published var pinnedOnly = false
     @Published var pinRevealRequest: HistoryPinRevealRequest?
     @Published var showClearConfirmation = false
+    @Published private(set) var pendingDeletion: Deletion?
     @Published var showReportConfirmation = false
     @Published var selectedReportEntry: TranscriptionHistoryEntry?
     /// The entry whose player is open. Whatever closes the player ends its sound at once.
@@ -109,6 +116,32 @@ final class HistoryPrivateProjection: ObservableObject, PrivateProfileTransition
         }
     }
 
+    /// A row menu can outlive its rendering. Resolve the current entry before
+    /// deciding whether a click would also discard a saved or pending recording.
+    func requestDeletion(of entryID: UUID) {
+        guard let ticket = self.capture(), self.pendingDeletion == nil,
+              let entry = self.historyStore.entries.first(where: { $0.id == entryID }) else { return }
+        if entry.audio != nil || self.historyStore.hasPendingRecordingWrite(for: entryID) {
+            self.pendingDeletion = Deletion(entryID: entryID, ticket: ticket)
+        } else {
+            self.deleteEntry(entryID)
+        }
+    }
+
+    func cancelDeletion() { self.pendingDeletion = nil }
+
+    func confirmDeletion(_ request: Deletion) {
+        guard request.id == self.pendingDeletion?.id else { return }
+        self.pendingDeletion = nil
+        guard self.isCurrent(request.ticket), self.historyStore.entries.contains(where: { $0.id == request.entryID }) else { return }
+        self.deleteEntry(request.entryID)
+    }
+
+    private func deleteEntry(_ entryID: UUID) {
+        if self.audioEntryID == entryID { self.audioEntryID = nil }
+        self.historyStore.deleteEntry(id: entryID)
+    }
+
     func openAudio(_ entry: TranscriptionHistoryEntry) {
         guard self.isVisible else { return }
         self.playback.start(entry: entry)
@@ -179,6 +212,7 @@ final class HistoryPrivateProjection: ObservableObject, PrivateProfileTransition
         self.exportPanel = nil
         self.closeReport()
         self.searchQuery = ""; self.pinnedOnly = false; self.pinRevealRequest = nil
+        self.pendingDeletion = nil
         self.showClearConfirmation = false; self.showReportConfirmation = false
         self.availableAudioFiles = []; self.audioEntryID = nil; self.copiedEntryID = nil
         self.exportError = nil

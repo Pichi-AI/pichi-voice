@@ -12651,19 +12651,19 @@
         }
       }
     },
-    "Clear All History": {
+    "Clear History and Reset Stats…": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Clear All History"
+            "value": "Clear History and Reset Stats…"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Очистить всю историю"
+            "value": "Очистить историю и сбросить статистику…"
           }
         }
       }
@@ -17132,6 +17132,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Удалить модель для итогов?"
+          }
+        }
+      }
+    },
+    "Delete this dictation?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete this dictation?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить эту диктовку?"
           }
         }
       }
@@ -42750,23 +42767,6 @@
         }
       }
     },
-    "Reset All Stats": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reset All Stats"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Сбросить всю статистику"
-          }
-        }
-      }
-    },
     "Reset Default": {
       "extractionState": "manual",
       "localizations": {
@@ -42780,23 +42780,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Сбросить настройки по умолчанию"
-          }
-        }
-      }
-    },
-    "Reset Everything": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reset Everything"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Сбросить всё"
           }
         }
       }
@@ -54534,36 +54517,19 @@
       },
       "extractionState": "manual"
     },
-    "This will permanently delete all %lld transcription entries, including pinned entries. This action cannot be undone.": {
+    "All dictations (%lld), including pinned ones, will be permanently deleted from this Mac along with their transcripts and saved audio. Your statistics will reset.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This will permanently delete all %lld transcription entries, including pinned entries. This action cannot be undone."
+            "value": "All dictations (%lld), including pinned ones, will be permanently deleted from this Mac along with their transcripts and saved audio. Your statistics will reset."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Будут безвозвратно удалены все записи расшифровок (%lld), включая закреплённые. Это действие нельзя отменить."
-          }
-        }
-      }
-    },
-    "This will permanently delete all %lld transcriptions and reset all statistics. This action cannot be undone.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This will permanently delete all %lld transcriptions and reset all statistics. This action cannot be undone."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Будут безвозвратно удалены все расшифровки (%lld) и сброшена вся статистика. Это действие нельзя отменить."
+            "value": "С этого Mac будут безвозвратно удалены расшифровки и аудиозаписи всех диктовок (%lld), включая закреплённые. Статистика обнулится."
           }
         }
       }
@@ -73539,6 +73505,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Название расшифровки"
+          }
+        }
+      }
+    },
+    "Delete all dictations?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete all dictations?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить все диктовки?"
           }
         }
       }

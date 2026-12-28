@@ -42,6 +42,18 @@ nonisolated struct HistoryColumnLayout {
     }
 }
 
+extension View {
+    /// Stats and History remove the same dictation data.
+    func confirmsDictationHistoryDeletion(isPresented: Binding<Bool>, count: Int, delete: @escaping () -> Void) -> some View {
+        self.alert("Delete all dictations?", isPresented: isPresented) {
+            Button("Cancel", role: .cancel) {}
+            Button("Delete all", role: .destructive, action: delete)
+        } message: {
+            Text("All dictations (\(count)), including pinned ones, will be permanently deleted from this Mac along with their transcripts and saved audio. Your statistics will reset.")
+        }
+    }
+}
+
 struct TranscriptionHistoryView: View {
     @ObservedObject private var historyStore = TranscriptionHistoryStore.shared
     @ObservedObject private var settings = SettingsStore.shared
@@ -143,17 +155,25 @@ struct TranscriptionHistoryView: View {
         .onChange(of: self.audioAvailabilityRequest, initial: true) { _, request in
             self.projection.scanAudio(fileNames: request.fileNames)
         }
-        .alert("Clear All History", isPresented: self.$projection.showClearConfirmation) {
-            Button("Cancel", role: .cancel) {}
-            Button("Clear All", role: .destructive) {
-                guard self.projection.isVisible else { return }
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    self.historyStore.clearAllHistory()
-                    self.selectedEntryID = nil
-                }
+        .confirmsDictationHistoryDeletion(isPresented: self.$projection.showClearConfirmation, count: self.historyStore.entries.count) {
+            guard self.projection.isVisible else { return }
+            withAnimation(.easeInOut(duration: 0.2)) {
+                self.historyStore.clearAllHistory()
+                self.selectedEntryID = nil
             }
-        } message: {
-            Text("This will permanently delete all \(self.historyStore.entries.count) transcription entries, including pinned entries. This action cannot be undone.")
+        }
+        .alert(
+            "Delete this dictation?",
+            isPresented: Binding(
+                get: { self.projection.pendingDeletion != nil },
+                set: { if !$0 { self.projection.cancelDeletion() } }
+            ),
+            presenting: self.projection.pendingDeletion
+        ) { request in
+            Button("Cancel", role: .cancel) { self.projection.cancelDeletion() }
+            Button("Delete", role: .destructive) { self.projection.confirmDeletion(request) }
+        } message: { _ in
+            Text("The recording and transcript will be permanently deleted from this Mac.")
         }
         .alert("Report Sent", isPresented: self.$projection.showReportConfirmation) {
             Button("OK", role: .cancel) {}
@@ -484,12 +504,7 @@ struct TranscriptionHistoryView: View {
         Divider()
 
         Button(role: .destructive) {
-            guard self.projection.isVisible else { return }
-            if self.projection.audioEntryID == entry.id { self.projection.audioEntryID = nil }
-            self.historyStore.deleteEntry(id: entry.id)
-            if self.selectedEntryID == entry.id {
-                self.selectedEntryID = self.filteredEntries.first(where: { $0.id != entry.id })?.id
-            }
+            self.projection.requestDeletion(of: entry.id)
         } label: {
             Label("Delete", systemImage: "trash")
         }

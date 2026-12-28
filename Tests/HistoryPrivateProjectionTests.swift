@@ -62,6 +62,9 @@ struct TranscriptionHistoryEntry: Identifiable, Sendable {
     static let shared = TranscriptionHistoryStore()
     var entries: [TranscriptionHistoryEntry] = []
     var selectedEntryID: UUID?
+    var pendingWrite: UUID?
+    func hasPendingRecordingWrite(for entryID: UUID) -> Bool { self.pendingWrite == entryID }
+    func deleteEntry(id: UUID) { self.entries.removeAll { $0.id == id } }
 }
 nonisolated final class DictationAudioHistoryStore: @unchecked Sendable {
     static func scoped(to _: PrivateProfileSnapshot) -> DictationAudioHistoryStore { .init() }
@@ -132,6 +135,15 @@ enum DictationAudioHistoryError: Error { case audioMissing }
         history.selectedEntryID = entry.id
         let owner = HistoryPrivateProjection()
         expect(owner.isVisible, "Unchanged guest projection stays visible")
+        let silent = TranscriptionHistoryEntry(id: UUID(), rawText: "silent", processedText: "silent", processingModel: nil, audio: nil)
+        history.entries.append(silent)
+        history.pendingWrite = silent.id
+        owner.requestDeletion(of: silent.id)
+        expect(owner.pendingDeletion?.entryID == silent.id && history.entries.count == 2, "A pending writer can still attach audio")
+        owner.cancelDeletion()
+        history.pendingWrite = nil
+        owner.requestDeletion(of: silent.id)
+        expect(owner.pendingDeletion == nil && history.entries.map(\.id) == [entry.id], "Text alone is deleted in one action")
         let ticket = owner.capture()!
         expect(owner.isCurrent(ticket), "Fresh exact profile/revision ticket accepted")
         PrivateProfileStorage.acceptsNewWork = false
@@ -153,6 +165,8 @@ enum DictationAudioHistoryError: Error { case audioMissing }
         active.searchQuery = "synthetic search"
         active.pinnedOnly = true
         active.pinRevealRequest = .init(entryID: entry.id)
+        active.requestDeletion(of: entry.id)
+        guard let request = active.pendingDeletion else { preconditionFailure("An audio row must ask first") }
         active.showClearConfirmation = true
         active.showReportConfirmation = true
         active.openAudio(entry)
@@ -171,6 +185,9 @@ enum DictationAudioHistoryError: Error { case audioMissing }
         await until { gate.started }
         profiles.conceal()
         expect(!active.isVisible, "Conceal hides private content before asynchronous cleanup")
+        expect(active.pendingDeletion == nil, "Concealment cancels an open deletion")
+        active.confirmDeletion(request)
+        expect(history.entries.map(\.id) == [entry.id], "A stale alert cannot delete from a concealed profile")
         expect(active.comment.isEmpty && active.selectedReportEntry == nil && active.exportError == nil,
             "Synchronous conceal notification clears payloads even before the async participant is called")
         var finished = false

@@ -529,6 +529,12 @@ final class TranscriptionHistoryStore: ObservableObject {
     }
     private var recordingWrites: [UUID: DictationHistoryWriteAdmission] = [:]
     var admittedRecordingWriteCount: Int { self.recordingWrites.count }
+
+    /// Deleting this row also cancels its audio writer before the file can be attached.
+    func hasPendingRecordingWrite(for entryID: UUID) -> Bool {
+        self.canAccess && self.recordingWrites[entryID]?.revoked == false
+    }
+
     fileprivate func allowsDictionaryEvidence(_ admission: DictationHistoryWriteAdmission) -> Bool {
         self.validates(admission) && admission.write.saveGeneration == self.audioSaveGeneration
     }
