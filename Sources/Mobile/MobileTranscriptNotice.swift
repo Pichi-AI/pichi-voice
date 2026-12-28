@@ -1,60 +1,87 @@
 import SwiftUI
 
-/// What was just corrected and the way back, on a line below the text. It never covers the text and
-/// leaves by itself.
+/// What was just corrected and the way back, below the text.
 struct MobileTranscriptNotice: View {
     @ObservedObject var words: MobileTranscriptWords
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
     @Environment(\.accessibilitySwitchControlEnabled) private var isSwitchControlOn
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @GestureState private var isPressing = false
 
     /// The page stops explaining the word menu once a correction was made.
     static let wordHintSeenKey = "MobileTranscriptWordHintSeen"
 
     var body: some View {
+        let dismissal = Self.dismissal(for: self.words.notice, voiceOver: self.isVoiceOverOn,
+            switchControl: self.isSwitchControlOn, typeSize: self.typeSize, pressing: self.isPressing)
         VStack(spacing: 0) {
             if let notice = self.words.notice {
-                self.line(notice).transition(.move(edge: .bottom).combined(with: .opacity))
+                self.line(notice, showsClose: dismissal.showsClose)
+                    .simultaneousGesture(DragGesture(minimumDistance: 0).updating(self.$isPressing) { _, down, _ in down = true })
+                    .transition(self.reduceMotion ? .identity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.easeOut(duration: 0.2), value: self.words.notice?.id)
-        .task(id: self.words.notice?.id) {
+        .animation(self.reduceMotion ? nil : .easeOut(duration: 0.2), value: self.words.notice?.id)
+        .onChange(of: self.words.notice?.id, initial: true) {
             guard let notice = self.words.notice else { return }
             UserDefaults.standard.set(true, forKey: Self.wordHintSeenKey)
             AccessibilityNotification.Announcement(self.message(notice)).post()
+        }
+        .task(id: dismissal.timerID) {
+            guard let id = dismissal.timerID else { return }
             #if DEBUG && targetEnvironment(simulator)
             // A native screenshot review can take longer than the notice.
             // Pause its timer only for the interactive review fixture.
             if ProcessInfo.processInfo.environment["PICHI_REVIEW_WORD_NOTICES"] == "1" { return }
             #endif
-            guard !self.stays(notice), (try? await Task.sleep(for: .seconds(10))) != nil else { return }
-            if self.words.notice?.id == notice.id { self.words.notice = nil }
+            guard (try? await Task.sleep(for: .seconds(10))) != nil, !Task.isCancelled else { return }
+            if self.words.notice?.id == id { self.words.notice = nil }
         }
         // Whoever comes back to the recording is past that correction.
         .onDisappear { self.words.notice = nil }
     }
 
-    /// Someone who gets to a button step by step needs it to stay, and closes the line when done.
-    private func stays(_ notice: MobileTranscriptWords.Notice) -> Bool {
-        (self.isVoiceOverOn || self.isSwitchControlOn) && (notice.canUndo || notice.others != nil || notice.list != nil)
+    /// A press pauses dismissal without moving the buttons. Changing accessibility settings while
+    /// the line is visible also cancels or restarts its timer, without repeating the announcement.
+    static func dismissal(for notice: MobileTranscriptWords.Notice?, voiceOver: Bool, switchControl: Bool,
+                          typeSize: DynamicTypeSize, pressing: Bool) -> (showsClose: Bool, timerID: UUID?) {
+        guard let notice else { return (false, nil) }
+        let manual = (voiceOver || switchControl || typeSize.isAccessibilitySize)
+            && (notice.canUndo || notice.others != nil || notice.list != nil)
+        return (manual, manual || pressing ? nil : notice.id)
     }
 
-    private func line(_ notice: MobileTranscriptWords.Notice) -> some View {
-        ViewThatFits(in: .horizontal) {
+    private func line(_ notice: MobileTranscriptWords.Notice, showsClose: Bool) -> some View {
+        // A dictionary name can be an imported file name. Leave room for its actions.
+        let message = Text(self.message(notice)).lineLimit(notice.canUndo ? 3 : nil)
+        let undo = self.undo(notice, showsClose: showsClose)
+        let offer = self.offer(notice)
+        return ViewThatFits(in: .horizontal) {
             HStack(spacing: self.theme.metrics.spacing.lg) {
-                Text(self.message(notice))
+                message
                 Spacer(minLength: 0)
-                self.offer(notice)
-                self.undo(notice)
+                offer
+                undo
             }
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: self.theme.metrics.spacing.lg) {
-                    Text(self.message(notice))
+                    message
                     Spacer(minLength: 0)
-                    self.undo(notice)
+                    undo
                 }
-                self.offer(notice)
+                offer
             }
+            VStack(alignment: .leading, spacing: 0) {
+                message
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: self.theme.metrics.spacing.lg) { undo }
+                    VStack(alignment: .leading, spacing: 0) { undo }
+                }
+                offer
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .font(self.theme.typography.bodySmall).foregroundStyle(self.theme.palette.primaryText)
         .buttonStyle(.borderless)
@@ -74,14 +101,17 @@ struct MobileTranscriptNotice: View {
         }
     }
 
-    @ViewBuilder private func undo(_ notice: MobileTranscriptWords.Notice) -> some View {
+    @ViewBuilder private func undo(_ notice: MobileTranscriptWords.Notice, showsClose: Bool) -> some View {
         if notice.canUndo { self.button(AppLocalization.text("transcript.word.undo"), "undo") { self.words.undoNotice() } }
-        if self.stays(notice) { self.button(AppLocalization.text("Close"), "close") { self.words.notice = nil } }
+        if showsClose { self.button(AppLocalization.text("Close"), "close") { self.words.notice = nil } }
     }
 
     private func button(_ title: String, _ name: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Text(title).lineLimit(1).frame(minHeight: 44).contentShape(Rectangle()) }
-            .accessibilityIdentifier("transcript.notice.\(name)")
+        Button(action: action) {
+            Text(title).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("transcript.notice.\(name)")
     }
 
     private func message(_ notice: MobileTranscriptWords.Notice) -> String {
