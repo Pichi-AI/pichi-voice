@@ -1229,18 +1229,15 @@ final class PichiMeetingPageUITests: XCTestCase {
         let settings = PichiKeptSettings(\.fluidMeetEnabled)
         defer { settings.restore() }
         SettingsStore.shared.fluidMeetEnabled = true
-        var installed: ContentView?
-        defer { installed = nil }
-        let root = ContentView.dictationModeSwitchFixture(asr: speech, hasActiveMode: false) { installed = $0 }
+        _ = try await fixture.coordinator.startRecording(configuration: MeetingCaptureConfiguration(
+            mode: .inRoom, title: "Menu start", microphone: MeetingMicrophoneIdentity(captureDeviceID: "mic-1", displayName: "Mic")))
+        let root = ContentView.dictationModeSwitchFixture(asr: speech, hasActiveMode: false) { view in
+            view.configureMeetingUpdates(onlyIfCreated: true)
+        }
             .environmentObject(services)
             .environmentObject(menu)
         let host = PichiMeetingUIHost(root, size: NSSize(width: 720, height: 500))
         defer { host.close() }
-        await host.settle(timeout: 3) { installed != nil }
-        let view = try XCTUnwrap(installed)
-        view.configureMeetingUpdates()
-        _ = try await fixture.coordinator.startRecording(configuration: MeetingCaptureConfiguration(
-            mode: .inRoom, title: "Menu start", microphone: MeetingMicrophoneIdentity(captureDeviceID: "mic-1", displayName: "Mic")))
         let recording = await host.settle(timeout: 3) { menu.meetingAnnouncementForTesting == "Meeting recording started" }
         XCTAssertTrue(recording)
         _ = try await fixture.coordinator.stopAndTranscribe()

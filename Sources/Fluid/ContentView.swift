@@ -879,6 +879,9 @@ struct ContentView: View {
     }
 
     private func handleContentAppear() {
+        // A menu recording may already be running when a new window opens. Observe its
+        // completion immediately, without bringing a cold coordinator into startup layout.
+        self.configureMeetingUpdates(onlyIfCreated: true)
         self.appear = true
         self.refreshAccessibilityPermissionState()
 
@@ -919,7 +922,8 @@ struct ContentView: View {
         self.installShortcutCaptureMonitor()
     }
 
-    func configureMeetingUpdates() {
+    func configureMeetingUpdates(onlyIfCreated: Bool = false) {
+        guard !onlyIfCreated || self.appServices.isMeetingSessionCoordinatorMaterialized else { return }
         Self.configureMeetingUpdates(
             enabled: self.settings.fluidMeetEnabled,
             coordinator: self.appServices.meetingSessionCoordinator,
