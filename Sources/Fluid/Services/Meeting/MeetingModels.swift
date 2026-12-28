@@ -1393,6 +1393,27 @@ nonisolated enum MeetingAudioRetentionPolicy: String, Codable, CaseIterable {
         }
     }
 
+    /// A dated policy can expire audio saved for an incomplete transcript even
+    /// when the old policy kept it for a retry after transcription.
+    func requiresConfirmation(to newValue: Self) -> Bool {
+        guard self != newValue, newValue != .never else { return false }
+        if let current = self.retentionDays, let proposed = newValue.retentionDays {
+            return proposed < current
+        }
+        return true
+    }
+
+    var changeConfirmationTitle: String {
+        AppLocalization.format("Apply “%@” to saved audio?", AppLocalization.text(self.displayName))
+    }
+
+    var changeConfirmationMessage: String {
+        if self == .afterTranscription {
+            return AppLocalization.text("This may permanently delete audio from earlier recordings right away. Transcripts will be kept.")
+        }
+        return AppLocalization.text("Audio older than this limit may be deleted immediately, even if the transcript is incomplete. This cannot be undone. Transcripts will be kept.")
+    }
+
     func deadline(endedAt: Date?, startedAt: Date) -> Date? {
         let completedAt = endedAt ?? startedAt
         if self == .afterTranscription { return completedAt }
