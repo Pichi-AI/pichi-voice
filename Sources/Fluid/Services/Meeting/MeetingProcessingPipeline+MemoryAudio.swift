@@ -47,6 +47,7 @@ extension MeetingProcessingPipeline {
         confidentlyNonSpeech: MeetingConfidentNonSpeechQuery? = nil,
         endActivityInput: (@Sendable () -> Void)? = nil,
         pauseEndpointSilenceSeconds: Double? = nil,
+        idleBoundarySeconds: Double? = nil,
         sourceTimeline: MeetingPCMSourceTimeline? = nil,
         recognize: @escaping @Sendable (MeetingPCMProgressiveWindow, TimeInterval) async throws -> MeetingPCMTranscriptBatch,
         checkpoint: @escaping @Sendable (MeetingPCMTranscriptBatch) async throws -> Void,
@@ -63,6 +64,7 @@ extension MeetingProcessingPipeline {
                                               confidentlyNonSpeech: confidentlyNonSpeech,
                                               endActivityInput: endActivityInput,
                                               pauseEndpointSilenceSeconds: pauseEndpointSilenceSeconds,
+                                              idleBoundarySeconds: idleBoundarySeconds,
                                               sourceTimeline: sourceTimeline,
                                               recognition: .progressive(intervalSeconds: previewIntervalSeconds, recognize),
                                               checkpoint: checkpoint, didProcessWindow: didProcessWindow,
@@ -338,6 +340,9 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
     private let endActivityInput: (@Sendable () -> Void)?
     private let sourceTimeline: MeetingPCMSourceTimeline?
     private let pauseEndpointSilenceFrames: Int?
+    private let idleBoundarySeconds: Double?
+    private var lastAdmissionUptime: TimeInterval = 0
+    private var idleWatch: Task<Void, Never>?
     private var openProgressiveWindow: MeetingPCMProgressiveWindow?
     private var openProgressiveStart: TimeInterval = 0
     private var openProgressiveScheduled = false
@@ -373,6 +378,7 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
          confidentlyNonSpeech: MeetingConfidentNonSpeechQuery? = nil,
          endActivityInput: (@Sendable () -> Void)? = nil,
          pauseEndpointSilenceSeconds: Double? = nil,
+         idleBoundarySeconds: Double? = nil,
          sourceTimeline: MeetingPCMSourceTimeline? = nil,
          recognition: Recognition,
          checkpoint: @escaping @Sendable (MeetingPCMTranscriptBatch) async throws -> Void,
@@ -413,6 +419,12 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
         } else {
             self.pauseEndpointSilenceFrames = nil
         }
+        if let idleBoundarySeconds {
+            guard idleBoundarySeconds.isFinite, idleBoundarySeconds >= 0.1, idleBoundarySeconds <= 30 else {
+                throw MeetingMemoryAudioError.invalidBudget
+            }
+        }
+        self.idleBoundarySeconds = idleBoundarySeconds
         switch recognition {
         case .sealed: self.previewIntervalFrames = nil
         case .progressive(let interval, _):
@@ -557,6 +569,7 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
                 }
             }
             self.startWorkerIfNeededLocked()
+            self.watchForIdleSourceLocked()
             return .accepted
         }
         if let overloadNote { self.diagnostic(overloadNote) }
@@ -579,6 +592,42 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
             self.tail = []
             self.emittedInitialWindow = true
         }
+    }
+
+    /// Called with the transport lock held. A muted, paused or lost source delivers no further
+    /// packets, so no later source gap can close its last words. One task watches the open
+    /// window; packets only move its deadline. Audio that was merely late opens the next window.
+    private func watchForIdleSourceLocked() {
+        guard let idleBoundarySeconds else { return }
+        self.lastAdmissionUptime = ProcessInfo.processInfo.systemUptime
+        guard self.idleWatch == nil, self.openProgressiveWindow != nil else { return }
+        self.idleWatch = Task(priority: .userInitiated) { [weak self] in
+            var wait = idleBoundarySeconds
+            while true {
+                do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+                guard let remaining = self?.sealIdleSource(after: idleBoundarySeconds) else { return }
+                wait = remaining
+            }
+        }
+    }
+
+    /// Returns the time left until the open window would be idle, or nil once there is nothing to watch.
+    private func sealIdleSource(after idleSeconds: Double) -> Double? {
+        let (remaining, sealedFrames) = self.lock.withLock { () -> (Double?, Int?) in
+            guard self.accepting, self.terminalError == nil, let window = self.openProgressiveWindow else {
+                self.idleWatch = nil
+                return (nil, nil)
+            }
+            let remaining = self.lastAdmissionUptime + idleSeconds - ProcessInfo.processInfo.systemUptime
+            guard remaining <= 0 else { return (max(remaining, 0.01), nil) }
+            let frames = window.totalFrames
+            self.sealSourceBoundaryLocked()
+            self.startWorkerIfNeededLocked()
+            self.idleWatch = nil
+            return (nil, frames)
+        }
+        if let sealedFrames { self.diagnostic("source_idle window sealed frames=\(sealedFrames)") }
+        return remaining
     }
 
     // Only the consumer mutates capture window ownership. Endpointing adds no worker or
@@ -633,6 +682,8 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
         let task = self.lock.withLock { () -> Task<Void, Error> in
             if let finishTask { return finishTask }
             self.accepting = false
+            self.idleWatch?.cancel()
+            self.idleWatch = nil
             if !self.tail.isEmpty, self.terminalError == nil {
                 self.jobs.append(.sealed(self.tail, self.tailStart))
                 self.tail = []
@@ -746,6 +797,8 @@ private final nonisolated class MeetingPipelineMemoryAudioConsumer: MeetingMemor
             let state = (self.pendingFrames, self.jobs.count, self.shed.open.map { " \($0.logFields)" } ?? "")
             self.terminalError = error
             self.accepting = false
+            self.idleWatch?.cancel()
+            self.idleWatch = nil
             self.tail.removeAll(keepingCapacity: false)
             self.openProgressiveWindow?.cancel(error)
             self.activeProgressiveWindow?.cancel(error)
