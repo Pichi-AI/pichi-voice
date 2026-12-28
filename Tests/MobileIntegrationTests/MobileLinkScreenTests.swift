@@ -128,6 +128,8 @@ final class MobileLinkScreenTests: XCTestCase {
         fixture.processing.finish()
         let result = try await stopped.value
         try await until("History gets the saved result") { await store.lastRead?.state == .completed }
+        let transcriptReads = await store.transcriptReads
+        XCTAssertEqual(transcriptReads, 0, "Stop already has the complete transcript")
         let finalReads = await store.historyReads
         XCTAssertEqual(finalReads, beforeStop + 2)
         let saved = await store.lastRead
@@ -369,6 +371,7 @@ final class MobileLinkScreenTests: XCTestCase {
     private actor CountingStore: MeetingSessionStoring {
         private let inner: MeetingSessionStore
         private(set) var historyReads = 0
+        private(set) var transcriptReads = 0
         private(set) var lastRead: MeetingSession?
 
         init(inner: MeetingSessionStore) { self.inner = inner }
@@ -386,7 +389,10 @@ final class MobileLinkScreenTests: XCTestCase {
             -> (session: MeetingSession, directory: URL)? {
             try await inner.loadExistingSource(id: id, expectedOwnership: expectedOwnership)
         }
-        func loadTranscript(id: MeetingSessionID) async throws -> MeetingSession? { try await inner.loadTranscript(id: id) }
+        func loadTranscript(id: MeetingSessionID) async throws -> MeetingSession? {
+            transcriptReads += 1
+            return try await inner.loadTranscript(id: id)
+        }
         func loadAll() async throws -> [MeetingSession] { try await inner.loadAll() }
         func loadRecoverable() async throws -> [MeetingSession] { try await inner.loadRecoverable() }
         func sessionDirectory(for id: MeetingSessionID) async throws -> URL { try await inner.sessionDirectory(for: id) }

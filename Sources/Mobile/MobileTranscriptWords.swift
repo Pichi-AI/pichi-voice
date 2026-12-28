@@ -367,6 +367,12 @@ import Foundation
         }
     }
 
+    /// Closing the editor can enqueue one last correction.
+    func finishEditing() async {
+        self.endEditing?()
+        await self.settle()
+    }
+
     /// The recording once everything asked for so far is saved.
     @discardableResult
     func settle() async -> MeetingSession {
@@ -454,10 +460,7 @@ import Foundation
 /// A correction made just before the account changes, even one still being typed, is a word learned and a text saved.
 /// Both belong to the profile that is still open, so they are finished, or taken back together, before it closes.
 extension MobileTranscriptWords: PrivateProfileTransitionSaving {
-    func saveBeforePrivateProfileTransition() async {
-        self.endEditing?()
-        await self.settle()
-    }
+    func saveBeforePrivateProfileTransition() async { await self.finishEditing() }
 
     func prepareForPrivateProfileTransition() async throws { await self.settle() }
 }

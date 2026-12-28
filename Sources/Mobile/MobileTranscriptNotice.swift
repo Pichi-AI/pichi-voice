@@ -14,8 +14,13 @@ struct MobileTranscriptNotice: View {
     static let wordHintSeenKey = "MobileTranscriptWordHintSeen"
 
     var body: some View {
-        let dismissal = Self.dismissal(for: self.words.notice, voiceOver: self.isVoiceOverOn,
-            switchControl: self.isSwitchControlOn, typeSize: self.typeSize, pressing: self.isPressing)
+        let dismissal = Self.dismissal(
+            for: self.words.notice,
+            voiceOver: self.isVoiceOverOn,
+            switchControl: self.isSwitchControlOn,
+            typeSize: self.typeSize,
+            pressing: self.isPressing
+        )
         VStack(spacing: 0) {
             if let notice = self.words.notice {
                 self.line(notice, showsClose: dismissal.showsClose)
@@ -109,6 +114,8 @@ struct MobileTranscriptNotice: View {
     private func button(_ title: String, _ name: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                .font(self.theme.typography.bodySmallStrong)
+                .foregroundStyle(self.theme.palette.accentText)
                 .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
         .accessibilityIdentifier("transcript.notice.\(name)")

@@ -102,6 +102,7 @@ struct MobileMeetingRoot: View {
         get { privatePresentation.settingsPath }
         nonmutating set { privatePresentation.settingsPath = newValue }
     }
+    @ScaledMetric(relativeTo: .body) private var preferredSidebarWidth: CGFloat = 220
     @State private var columnVisibility = NavigationSplitViewVisibility.all
     @StateObject private var historySnapshot: MeetingHistorySnapshot
     private var sessions: [MeetingSession] { historySnapshot.sessions }
@@ -236,7 +237,7 @@ struct MobileMeetingRoot: View {
                                                 registry: screenAwake)
             } else if UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular {
                 NavigationSplitView(columnVisibility: $columnVisibility) {
-                    sidebar.navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 260)
+                    sidebar.navigationSplitViewColumnWidth(min: 200, ideal: min(340, max(220, preferredSidebarWidth)), max: 340)
                 } detail: {
                     navigation(for: destination)
                 }.navigationSplitViewStyle(.balanced)
@@ -390,12 +391,13 @@ struct MobileMeetingRoot: View {
             guard Self.listsMicrophones(settingsPath.last), Self.changesMicrophones(note), coordinator.isQuiescent else { return }
             Task { await refreshMicrophones() }
         }
-        .onChange(of: historyPath) { _, path in
-            leavePage()
-            if let words = transcriptWords, words.session.id != path.last {
-                words.endEditing?()
-                transcriptWords = nil
-            }
+        .onChange(of: historyPath) { _, _ in leavePage() }
+        .task(id: historyPath.last) {
+            // A fast return must still find the queue that owns an edit made on the way out.
+            guard let words = transcriptWords, words.session.id != historyPath.last else { return }
+            await words.finishEditing()
+            guard !Task.isCancelled, transcriptWords === words, words.session.id != historyPath.last else { return }
+            transcriptWords = nil
         }
         // After Stop the coordinator already holds the complete recording.
         .onChange(of: historyPath.last.flatMap { $0 == coordinator.currentSession?.id ? nil : $0 }, initial: true) { _, id in
