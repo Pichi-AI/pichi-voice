@@ -1442,13 +1442,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                             sessionDirectory: sessionDirectory,
                             privacyRedactor: recordingRedactor,
                             delivery: delivery,
-                            trackConfidentlyNonSpeech: { [weak pendingSpeechCapture] kind, start, end in
-                                await pendingSpeechCapture?.awaitConfidentNonSpeech(
-                                    source: kind == .microphone ? .you : .them,
-                                    start: start,
-                                    end: end
-                                ) ?? false
-                            }
+                            trackConfidentlyNonSpeech: .init(capture: pendingSpeechCapture)
                         )
                     } else {
                         _ = try await self.processing.prepareMemoryAudio(
@@ -1476,13 +1470,7 @@ final class MeetingSessionCoordinator: ObservableObject {
                                     "utf16Count": String(self.liveTranscript.partials[source]?.text.utf16.count ?? 0),
                                     "publicationScope": "accepted-coordinator-assignment-not-render-frame",
                                 ])
-                            }, trackConfidentlyNonSpeech: { [weak pendingSpeechCapture] kind, start, end in
-                                await pendingSpeechCapture?.awaitConfidentNonSpeech(
-                                    source: kind == .microphone ? .you : .them,
-                                    start: start,
-                                    end: end
-                                ) ?? false
-                            }
+                            }, trackConfidentlyNonSpeech: .init(capture: pendingSpeechCapture)
                         )
                     }
                 } catch {
